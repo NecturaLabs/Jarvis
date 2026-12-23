@@ -80,7 +80,8 @@ def chat_title(value: object) -> str:
 def provisional_title(message: str) -> str:
     """Keep the existing first-message fallback if inference is unavailable."""
     text = _one_line(redact(_seen(message)))
-    return "New chat" if MARK in text else text[:MAX_TITLE].rstrip() or "New chat"
+    new = TEXTS["new"]
+    return new if MARK in text else text[:MAX_TITLE].rstrip() or new
 
 
 def never_answered(title: str, said: Sequence[Message]) -> bool:

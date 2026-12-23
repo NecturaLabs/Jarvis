@@ -302,6 +302,8 @@ fn blend_parts(text: &str) -> Option<Vec<(String, f64)>> {
     Some(parts)
 }
 
+/// The voice of a blend. `None` when a share is too small to be written: read again it would be no
+/// blend, and nothing could speak with it.
 fn blended(parts: &[(String, f64)]) -> Option<Voice> {
     let listed: Vec<_> = kokoro().collect();
     let of = |id: &str| listed.iter().find(|voice| voice.id == id);
@@ -309,7 +311,11 @@ fn blended(parts: &[(String, f64)]) -> Option<Voice> {
     let same = parts
         .iter()
         .all(|(id, _)| of(id).is_some_and(|voice| voice.gender == heaviest.gender));
-    let written = parts.iter().map(|(id, weight)| format!("{id}*{weight:.2}"));
+    let written = parts.iter().map(|(id, weight)| {
+        let weight = format!("{weight:.2}");
+        (weight != "0.00").then(|| format!("{id}*{weight}"))
+    });
+    let written: Vec<_> = written.collect::<Option<_>>()?;
     let shares = parts.iter().map(|(id, weight)| {
         let percent = (weight * 100.0).round_ties_even().to_string();
         CATALOGUE.said("share", &[("percent", &percent), ("name", &plain(id))])
@@ -317,7 +323,7 @@ fn blended(parts: &[(String, f64)]) -> Option<Voice> {
     let shares: Vec<_> = shares.collect();
     Some(Voice {
         engine: Engine::Kokoro,
-        id: written.collect::<Vec<_>>().join("+"),
+        id: written.join("+"),
         accent: heaviest.accent.clone(),
         gender: if same { &heaviest.gender } else { "mixed" }.to_owned(),
         grade: "blend".into(),

@@ -1627,6 +1627,10 @@ reused), where without the mark it came back in 0.1 s. Without the mark, though,
 system prompt reused nothing (1.8 s against 0.2 s), so Jarvis keeps it and gives the cache room instead:
 `strata.conversation_cache_slots` and `strata.conversation_cache_min_tokens` ([configuration](configuration.md)).
 
+The filters' rules carry the mark for a look-up of the terminal client
+([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)): one prefix for a first look and one for a second, for
+each choice of filters that are on.
+
 The web chat sends no mark. A turn that starts from the pinned prefix is never parked, so a pinned chat
 read its whole history again on every turn, and each prompt it pinned stayed in the cache for good.
 Unpinned, a chat is parked whole after each turn and comes back whole, and Strata evicts the least

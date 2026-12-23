@@ -253,6 +253,29 @@ pub fn refused(request: &str, account: Option<&String>, what: &str, why: &str) {
     }
 }
 
+/// A message could not be started. Its page hears that it is not saved.
+pub fn not_started(request: &str, account: &str, error: &anyhow::Error) {
+    let line = "A message could not start";
+    let event = Event::new(Level::Error, "web.run.not_started", line);
+    failed(event, request, account, error);
+}
+
+/// Chats could not be deleted. They stay, with what waits in them, and their page hears so.
+pub fn not_deleted(request: &str, account: &str, error: &anyhow::Error) {
+    let line = "Chats could not be deleted";
+    let event = Event::new(Level::Error, "web.chats.not_deleted", line);
+    failed(event, request, account, error);
+}
+
+fn failed(event: Event, request: &str, account: &str, error: &anyhow::Error) {
+    event
+        .request(request)
+        .code("account", account)
+        .error(kind(error))
+        .outcome(Outcome::Failed)
+        .write();
+}
+
 /// What there may be so many of at once and no more.
 #[derive(Clone, Copy, Debug)]
 pub enum Full {

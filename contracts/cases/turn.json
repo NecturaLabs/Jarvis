@@ -1,0 +1,32 @@
+{
+  "about": "One request between the Rust program and Python's worker (ADR 0070): who says which line. Each side plays the other's.",
+  "reply": [
+    ["rust", {"do": "reply", "profile": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "meta": {"version": 1, "chat": "cccccccccccccccccccccccccccccccc", "request": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "display": "Read my notes", "prompt": "Read my notes", "effort": "low", "web_owner": false, "session": "", "sent_ms": 1, "started_at": 1.5, "title": "Read my notes", "resumes": 0, "existing": false, "checkpoint": null, "images": []}, "known": false, "words": "Read my notes", "clip": "", "speak": false, "opus": false, "waited_s": 0.5, "file": null, "events": null, "seq": 0, "goes_on": false}],
+    ["python", {"say": "event", "kind": "started", "values": {"id": "cccccccccccccccccccccccccccccccc", "title": "Read my notes"}}],
+    ["python", {"say": "want"}],
+    ["rust", {"say": "turn"}],
+    ["python", {"say": "event", "kind": "step", "values": {"kind": "tool", "step_id": 1, "op": "read_file", "detail": "notes.md"}}],
+    ["python", {"say": "gives"}],
+    ["python", {"say": "checkpoint", "at": 1, "state": {"version": 1, "words": "The first half."}}],
+    ["rust", {"say": "kept", "at": 1}],
+    ["python", {"say": "event", "kind": "step", "values": {"kind": "tool_done", "step_id": 1, "outcome": "ok"}}],
+    ["python", {"say": "reads"}],
+    ["rust", {"say": "steer", "id": "55555555555555555555555555555555", "text": "Shortly."}],
+    ["python", {"say": "event", "kind": "steered", "values": {"count": 1}}],
+    ["python", {"say": "want"}],
+    ["rust", {"say": "ahead", "count": 1}],
+    ["python", {"say": "event", "kind": "model_wait", "values": {"waiting": true, "ahead": 1}}],
+    ["rust", {"say": "ahead", "count": 0}],
+    ["python", {"say": "event", "kind": "model_wait", "values": {"waiting": true, "ahead": 0}}],
+    ["rust", {"say": "turn"}],
+    ["python", {"say": "event", "kind": "model_wait", "values": {"waiting": false, "ahead": 0}}],
+    ["python", {"say": "gives"}],
+    ["python", {"say": "leaves"}],
+    ["python", {"say": "ending"}],
+    ["python", {"say": "event", "kind": "text", "values": {"text": "I read it. Shortly.", "accepted": true}}],
+    ["python", {"say": "event", "kind": "done", "values": {"text": "I read it. Shortly.", "sent": 1, "timings": {"waited_s": 0.5}, "turn": 0, "request": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "steered": 1, "title_pending": true}}],
+    ["python", {"say": "title", "chat": "cccccccccccccccccccccccccccccccc", "until": 1, "words": "Read my notes\n\nShortly.", "reply": "I read it. Shortly."}],
+    ["python", {"say": "over", "timings": {"waited_s": 0.5}, "failed": ""}],
+    ["python", {"say": "end"}]
+  ]
+}

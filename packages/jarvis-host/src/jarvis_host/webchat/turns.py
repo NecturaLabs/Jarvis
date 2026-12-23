@@ -46,6 +46,18 @@ class Turns(Protocol):
         ...
 
 
+class Keeper(Turns, Protocol):
+    """The Rust program, for a request that it keeps in its line (`turn_worker.py`)."""
+
+    def ending(self) -> None:
+        """Say that the reply is done: the profile's next request may follow at once."""
+        ...
+
+    def title(self, key: str, until: int, words: str, reply: str) -> None:
+        """Ask for a name for this new chat once nobody needs the model."""
+        ...
+
+
 class TurnHeldTooLongError(ModelError):
     """A worker held the model's turn for longer than one model call may take."""
 

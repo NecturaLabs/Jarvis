@@ -198,3 +198,174 @@ fn a_call_that_cannot_be_read_is_not_answered() {
     let args = json!({"args": {"text": "x"}, "request": own(), "whose": "owner"});
     assert_eq!(call("memory_save", args, json!({}), &stop), None);
 }
+
+/// A file with one note, and what changes it.
+fn notes() -> (tempfile::TempDir, Value, [Value; 3]) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("notes.json");
+    let state = jarvis_system::state::State {
+        path: &file,
+        version: 1,
+    };
+    state
+        .write_text(br#"{"notes": [{"text": "Never sing.", "at": 1}], "version": 1}"#)
+        .unwrap();
+    let changes = [
+        json!({"note": "Hum."}),
+        json!({"remove": 1}),
+        json!({"note": "Hum.", "remove": 1}),
+    ];
+    (folder, json!({"file": file}), changes)
+}
+
+fn text_of(setting: &Value) -> Option<String> {
+    std::fs::read_to_string(setting["file"].as_str().unwrap()).ok()
+}
+
+/// `tests/test_notes.py` holds Python to the same cases.
+#[test]
+fn the_shared_cases_of_the_notes() {
+    let cases = include_str!("../../../contracts/cases/notes.json");
+    let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+    assert!(cases.len() >= 30);
+    for case in cases {
+        let (_folder, setting, _) = notes();
+        let file = setting["file"].as_str().unwrap();
+        match case["before"].as_str() {
+            Some(before) => std::fs::write(file, before).unwrap(),
+            None => std::fs::remove_file(file).unwrap(),
+        }
+        let mut request = own();
+        for (name, fact) in case["request"].as_object().into_iter().flatten() {
+            let name = if name == "foreign" { "heard" } else { name };
+            request[name] = fact.clone();
+        }
+        let ask = |step: &str, args: &Value| {
+            let args = json!({"step": step, "args": args, "request": request, "whose": "owner"});
+            call(notes::NAME, args, setting.clone(), &Stop::default()).unwrap()
+        };
+        let held = &ask("prepare", &case["args"])["done"];
+        assert_eq!(held["drops"], case["drops"], "{}", case["about"]);
+        let said = ask("run", held);
+        if case["said"] == "refused" {
+            let text = &*facts::notes().refused;
+            let refused = json!({"failed": {"kind": "refused", "text": text}});
+            assert_eq!(said, refused, "{}", case["about"]);
+        } else {
+            let done = &said["done"];
+            let said = json!({"text": done["text"], "ok": done["ok"]});
+            assert_eq!(said, case["said"], "{}", case["about"]);
+            assert_eq!(done["outside"], false);
+        }
+        let mut after = text_of(&setting);
+        if after.as_deref() != case["before"].as_str() {
+            after = after.map(|text| {
+                let mut parts = text.split("\"at\": ");
+                let first = parts.next().unwrap().to_owned();
+                parts.fold(first, |text, part| {
+                    let rest = part.trim_start_matches(|letter: char| letter.is_ascii_digit());
+                    assert_eq!(part.len() - rest.len(), 10, "seconds: {part}");
+                    text + "\"at\": 0" + rest
+                })
+            });
+        }
+        assert_eq!(
+            after.as_deref(),
+            case["after"].as_str(),
+            "{}",
+            case["about"]
+        );
+    }
+}
+
+/// Another program may put a good file in its place at that moment, so only a change moves it, under the
+/// lock.
+#[test]
+fn a_look_leaves_a_file_that_cannot_be_used_where_it_is() {
+    for bad in ["{cut short", r#"{"notes": [], "version": 2}"#] {
+        let (folder, setting, changes) = notes();
+        std::fs::write(setting["file"].as_str().unwrap(), bad).unwrap();
+        let ask = |step: &str, args: &Value| {
+            let args = json!({"step": step, "args": args, "request": own(), "whose": "owner"});
+            call(notes::NAME, args, setting.clone(), &Stop::default()).unwrap()
+        };
+        let held = &ask("prepare", &changes[0])["done"];
+        assert_eq!(text_of(&setting).as_deref(), Some(bad));
+        assert_eq!(ask("run", held)["done"]["ok"], true);
+        let files = std::fs::read_dir(folder.path()).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let is_aside = |file: &PathBuf| file.to_string_lossy().contains(".bad-");
+        let aside: Vec<_> = files.filter(is_aside).collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read_to_string(&aside[0]).unwrap(), bad);
+    }
+}
+
+#[test]
+fn only_the_users_own_request_changes_a_note() {
+    let (_folder, setting, changes) = notes();
+    let before = text_of(&setting);
+    for fact in FACTS {
+        for unknown in [None, Some(Value::Null), Some(json!("no")), Some(json!(0))] {
+            for args in &changes {
+                let mut request = own();
+                match unknown.clone() {
+                    None => drop(request.as_object_mut().unwrap().remove(fact)),
+                    Some(value) => request[fact] = value,
+                }
+                let said = asked(notes::NAME, args.clone(), request, json!("owner"), &setting);
+                assert_eq!(said["failed"]["kind"], "refused", "{fact} {unknown:?}");
+            }
+        }
+    }
+    for mix in 0..32 {
+        let facts: Vec<_> = (0..FACTS.len()).map(|bit| mix >> bit & 1 != 0).collect();
+        let request: Map<_, _> = FACTS
+            .iter()
+            .zip(&facts)
+            .map(|(name, is)| ((*name).to_owned(), (*is).into()))
+            .collect();
+        if facts[0] && !facts[2] {
+            continue; // the shared cases have it
+        }
+        for args in &changes {
+            let request = request.clone().into();
+            let said = asked(notes::NAME, args.clone(), request, json!("owner"), &setting);
+            assert_eq!(said["failed"]["kind"], "refused", "{facts:?}");
+        }
+    }
+    assert_eq!(text_of(&setting), before);
+}
+
+#[test]
+fn a_change_of_the_notes_that_nobody_waits_for_is_not_made() {
+    let (_folder, setting, changes) = notes();
+    let before = text_of(&setting);
+    let stop = Stop::default();
+    stop.set();
+    for args in changes {
+        let args = json!({"args": args, "request": own(), "whose": "owner"});
+        let said = call(notes::NAME, args, setting.clone(), &stop).unwrap();
+        assert_eq!(said["failed"]["kind"], "stopped", "{said}");
+    }
+    assert_eq!(text_of(&setting), before);
+}
+
+/// Another change came between what was asked and the change.
+#[test]
+fn a_change_held_to_other_notes_is_not_made() {
+    let (_folder, setting, _) = notes();
+    let before = text_of(&setting);
+    for drops in [
+        json!([]),
+        json!(["Hum."]),
+        json!(["Never sing.", "Hum."]),
+        json!("x"),
+    ] {
+        let args = json!({"remove": 1, "drops": drops});
+        let said = asked(notes::NAME, args, own(), json!("owner"), &setting);
+        assert_eq!(said["done"]["text"], facts::notes().say("changed", &[]));
+        assert_eq!(said["done"]["ok"], false);
+    }
+    assert_eq!(text_of(&setting), before);
+}

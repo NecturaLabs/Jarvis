@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::*;
 
@@ -189,4 +189,28 @@ fn only_the_one_call_in_the_right_form_is_a_verdict() {
     ] {
         assert_eq!(filters.verdict(&not_one), Verdict::Unjudged, "{not_one}");
     }
+}
+
+#[test]
+fn only_a_filter_with_a_switch_is_ever_off() {
+    let chosen = |chosen: Value| off(chosen.as_object().unwrap());
+    let all: Map<String, Value> = FILTERS
+        .iter()
+        .map(|filter| (filter.name.clone(), false.into()))
+        .collect();
+    let with_switch: Vec<_> = FILTERS
+        .iter()
+        .filter(|filter| filter.has_switch)
+        .map(|filter| filter.name.clone())
+        .collect();
+    assert!(!with_switch.is_empty() && with_switch.len() < FILTERS.len());
+    assert_eq!(off(&all), with_switch);
+    // Only a plain no is one.
+    for on in [json!(true), json!(null), json!(0), json!("false")] {
+        let all = all.keys().map(|name| (name.clone(), on.clone()));
+        assert_eq!(off(&all.collect()), Vec::<String>::new(), "{on}");
+    }
+    let at_first = FILTERS.iter().filter(|filter| !filter.on_at_first);
+    let at_first: Vec<_> = at_first.map(|filter| filter.name.clone()).collect();
+    assert_eq!(chosen(json!({"no filter": false})), at_first);
 }

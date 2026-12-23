@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 
 use super::{AfterChange as _, Answer, Api, Asked, Said};
 use crate::{
-    link::Question,
     store::{
         access::{Identity, Kept},
         clock,
@@ -90,10 +89,10 @@ impl Api {
             .iter()
             .map(|profile| self.devices.revoke_profile(profile))
             .collect();
-        self.ask(Question::StopProfiles {
-            profiles: &profiles,
-        })
-        .after_change()?;
+        for profile in &profiles {
+            self.life.queues.clear(profile);
+            self.life.stop_profile(profile);
+        }
         for result in signed_out {
             result.after_change()?;
         }

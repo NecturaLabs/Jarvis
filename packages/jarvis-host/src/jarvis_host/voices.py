@@ -225,7 +225,13 @@ def blend_id(parts: tuple[tuple[str, float], ...]) -> str:
     return "+".join(f"{voice_id}*{weight:.2f}" for voice_id, weight in parts)
 
 
-def _blend(parts: tuple[tuple[str, float], ...]) -> Voice:
+def _blend(parts: tuple[tuple[str, float], ...]) -> Voice | None:
+    """Return the voice of a blend, or None when a share is too small to be written.
+
+    Read again, such a blend would be none, and nothing could speak with it.
+    """
+    if any(f"{weight:.2f}" == "0.00" for _id, weight in parts):
+        return None
     listed = {v.id: v for v in VOICES}
     heaviest = listed[parts[0][0]]
     genders = {listed[voice_id].gender for voice_id, _weight in parts}

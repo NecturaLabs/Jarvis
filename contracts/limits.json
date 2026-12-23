@@ -6,6 +6,25 @@
     "listed": 100,
     "title_characters": 72
   },
+  "queue": {
+    "chat": 20,
+    "account": 40
+  },
+  "run": {
+    "memory_bytes": 4194304,
+    "file_bytes": 67108864,
+    "essential_bytes": 16777216,
+    "page_bytes": 8388608,
+    "steers": 8
+  },
+  "work": {
+    "sign_ms": 5000,
+    "silence_ms": 30000
+  },
+  "early_stop": {
+    "seconds": 60,
+    "account": 32
+  },
   "personality": {
     "characters": 4000
   },
@@ -156,6 +175,13 @@
     "topics": 6,
     "topic_characters": 40,
     "kept": 100000
+  },
+  "look_up": {
+    "bytes": 16384,
+    "at_once": 8,
+    "characters": 32000,
+    "answer_s": 240,
+    "reaches_s": 60
   },
   "model_call": {
     "bytes": 25165824,

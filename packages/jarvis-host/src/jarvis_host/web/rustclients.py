@@ -76,10 +76,14 @@ def _raise_refused(said: dict[str, Any]) -> None:
 class RustTools:
     """One conversation's calls to the program: its cookies and what it read are kept apart."""
 
-    def __init__(self, program: ToolProgram) -> None:
-        """Call `program` under a new session, forgotten when this object is gone."""
+    def __init__(self, program: ToolProgram, stopped: Callable[[], bool] | None = None) -> None:
+        """Call `program` under a new session, forgotten when this object is gone.
+
+        A call ends with an `OperationStoppedError` once `stopped` says that nobody wants it.
+        """
         super().__init__()
         self._program = program
+        self._stopped = stopped
         self._session = str(next(_SESSIONS))
         weakref.finalize(self, program.forget, self._session).atexit = False
 
@@ -102,7 +106,14 @@ class RustTools:
         a call to make again here.
         """
         return self._program.call(
-            name, args, session=self._session, within=within, setting=setting, redirect=redirect
+            name,
+            args,
+            session=self._session,
+            within=within,
+            setting=setting,
+            redirect=redirect,
+            stopped=self._stopped,
+            only_reads=self._stopped is not None,
         )
 
     def ask_service(
@@ -323,18 +334,23 @@ class RustPages(PageReader):
         return fetched(said["url"], data, said["kind"], said["content_type"])
 
 
-def chosen_clients(config: Config, python: Clients) -> Clients:
-    """Return the web tools' clients: Python's, or the program's when the settings choose it."""
+def chosen_clients(
+    config: Config, python: Clients, stopped: Callable[[], bool] | None = None
+) -> Clients:
+    """Return the web tools' clients: Python's, or the program's when the settings choose it.
+
+    The program's stop once `stopped` says so. Python's end by their own limits.
+    """
     if config.tools.web != "rust":
         return python
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
 
     program = toolprogram.shared(toolprogram.chosen(config.tools))
-    tools = RustTools(program)
+    tools = RustTools(program, stopped)
     return Clients(
         search=RustSearch(config.research.searxng_url, tools),
         weather=python.weather,
         reddit=RustArchive(tools, public_client),
-        pages=RustPages(RustTools(program), public_client),  # a session that `forget` ends
+        pages=RustPages(RustTools(program, stopped), public_client),  # a session that `forget` ends
         tools=tools,
     )

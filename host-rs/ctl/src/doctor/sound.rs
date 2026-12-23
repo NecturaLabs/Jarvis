@@ -375,7 +375,7 @@ pub fn speech_process(known: &Known, no_service: bool) -> Part {
 
 /// Whether the process says hello in the words of this version. That loads no voice and no model.
 fn says_hello(known: &Known) -> Option<bool> {
-    let mut process: UnixStream = status::runtime_socket("speech.sock")?;
+    let mut process: UnixStream = status::runtime_socket("speech.sock").ok()?;
     let peer = socket_peercred(&process).ok()?;
     if peer.uid != rustix::process::getuid() {
         return Some(false);

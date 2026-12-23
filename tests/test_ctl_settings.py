@@ -385,6 +385,26 @@ def test_the_running_service_takes_the_change_or_says_why_not(
     assert not any("restart" in call for call in left.asked)
 
 
+@pytest.mark.parametrize("words", [["pc-audio", "off"], ["speed", "2", "--agent"]], ids=" ".join)
+def test_a_running_service_that_has_no_room_was_not_told(two: Two, words: list[str]) -> None:
+    """The user must not read "off" while a service still listens."""
+    two.keep()
+    paths.runtime_dir().mkdir(parents=True, exist_ok=True)
+    place = str(paths.runtime_dir() / "control.sock")
+    with socket.socket(socket.AF_UNIX) as door, contextlib.ExitStack() as waiting:
+        door.bind(place)
+        door.listen(0)
+        for _ in range(3):
+            one = waiting.enter_context(socket.socket(socket.AF_UNIX))
+            one.setblocking(False)
+            with contextlib.suppress(BlockingIOError):
+                one.connect(place)
+        left = two.program(*words)
+
+    assert left.code == 1
+    assert "saved, but the voice service could not apply it" in left.out + left.err
+
+
 @pytest.mark.parametrize(
     "words",
     [["tools", "sing", "off"], ["language", "add", "fr", "--agent"], ["wake", "azure", "--agent"]],

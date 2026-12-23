@@ -38,7 +38,8 @@ if TYPE_CHECKING:
     from jarvis.config import ToolsConfig
 
 LOG = logging.getLogger(__name__)
-# Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/tools/src/lib.rs.
+# Both ends must speak the same one: raise it in contracts/doctor.json with `PROTOCOL` in
+# host-rs/tools/src/lib.rs.
 NAME: Final = "jarvis-tools"
 PROTOCOL: Final[int] = contract.doctor()["programs"][NAME]
 BUILT = hostprogram.BUILT / NAME

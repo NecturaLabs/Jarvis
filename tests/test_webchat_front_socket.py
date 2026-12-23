@@ -380,6 +380,7 @@ def test_a_call_is_cancelled_while_the_model_reads_and_in_line(pairs: tuple[Pair
             assert wait_until(lambda: held(rust))
             ws.send_json({"type": "cancel", "id": 2})
             assert finish_turn(ws, 2) == [{"type": "interrupted", "id": 2}]
+            assert not held(rust)  # it gave its place back first, so the next call may come
         assert len(rust.strata.heard) == 1
         assert len(calls_of(rust)) == 2
         assert said(run_turn(ws, 3, "plain", stream=True)) == "Hi you"

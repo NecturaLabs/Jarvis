@@ -687,7 +687,14 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     assert set(needs.text.strip("[]").split(", ")) == ci.keys() - {"check"}
     condition = gate.items.get("if")
     assert isinstance(condition, Scalar)
-    assert condition.text == "always()"
+    # A pull request into `dev` from here was tested with its push. `main` always asks for it.
+    fork = "github.event.pull_request.head.repo.full_name != github.repository"
+    own = f"github.base_ref != 'dev' || {fork}"
+    assert condition.text == f"always() && ({own})"
+    for job in needs.text.strip("[]").split(", "):
+        skipped = ci[job].items.get("if")
+        assert isinstance(skipped, Scalar)
+        assert skipped.text == own
     rejection = steps(gate)[0]
     guard = rejection.items["if"]
     command = rejection.items["run"]

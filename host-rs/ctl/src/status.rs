@@ -166,13 +166,18 @@ pub fn first_line(service: &mut UnixStream, end: Instant) -> io::Result<Vec<u8>>
     Ok(read)
 }
 
-/// The running voice service, at its socket. `None` when none runs.
+/// The running voice service, at its socket. `None` when none runs, or none that has room.
 pub fn service() -> Option<UnixStream> {
+    reached().ok()
+}
+
+/// The running voice service. `WouldBlock` for one that has no room for one more who asks.
+pub fn reached() -> io::Result<UnixStream> {
     runtime_socket("control.sock")
 }
 
-/// The socket called `name` of a part of Jarvis that runs. `None` when nobody is there.
-pub fn runtime_socket(name: &str) -> Option<UnixStream> {
+/// The part of Jarvis behind the socket called `name`.
+pub fn runtime_socket(name: &str) -> io::Result<UnixStream> {
     let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let runtime = runtime
         .filter(|folder| folder.is_absolute())
@@ -183,11 +188,11 @@ pub fn runtime_socket(name: &str) -> Option<UnixStream> {
 }
 
 /// Opens the service's socket without a wait, which has no end when too many wait there already.
-fn connect(path: &Path) -> Option<UnixStream> {
+fn connect(path: &Path) -> io::Result<UnixStream> {
     let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
-    let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None).ok()?;
-    net::connect(&socket, &SocketAddrUnix::new(path).ok()?).ok()?;
+    let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    net::connect(&socket, &SocketAddrUnix::new(path)?)?;
     let service = UnixStream::from(socket);
-    service.set_nonblocking(false).ok()?;
-    Some(service)
+    service.set_nonblocking(false)?;
+    Ok(service)
 }

@@ -15,9 +15,9 @@ pub type Change<'a> = (&'a [&'a str], Value);
 
 /// Returns `text`, the content of a settings file, with `changes` in it.
 ///
-/// A value that is the default is taken out, so that the default of a later release reaches the
-/// install. Every line that is not about a changed key stays as it is, comments too, and so does a
-/// key that has its new value already. A table of the user's own names changes entry by entry. An
+/// A value that is the default is not written, and the one it replaces is taken out, so that the
+/// default of a later release reaches the install. Every line that is not about a changed key stays
+/// as it is, comments too, and so does a key that has its new value already, the default or not. A table of the user's own names changes entry by entry. An
 /// older file is brought up to date the same way.
 ///
 /// # Errors
@@ -36,7 +36,8 @@ pub fn changed(text: &str, changes: &[Change<'_>], folders: &Folders) -> Result<
     }
     for (path, value) in changes {
         let is_default = shipped(path, folders).is_some_and(|shipped| same(&shipped, value));
-        written = if is_default || value.is_null() {
+        let is_there = says(&written, path)?.is_some_and(|now| same(&now, value));
+        written = if value.is_null() || (is_default && !is_there) {
             without(&written, path)?
         } else {
             set(&written, path, value)?
@@ -49,14 +50,19 @@ pub fn changed(text: &str, changes: &[Change<'_>], folders: &Folders) -> Result<
     Ok(written)
 }
 
-/// Makes the key at `path` say `value`, and leaves alone what says it already.
-fn set(text: &str, path: &[&str], value: &Value) -> Result<String, Refused> {
+/// What the key at `path` says, if it is there.
+fn says(text: &str, path: &[&str]) -> Result<Option<Value>, Refused> {
     let file = parsed(text)?;
     let mut item = Some(file.as_item());
     for name in path {
         item = item.and_then(|item| item.as_table_like()?.get(name));
     }
-    let now = item.map(from_toml);
+    Ok(item.map(from_toml))
+}
+
+/// Makes the key at `path` say `value`, and leaves alone what says it already.
+fn set(text: &str, path: &[&str], value: &Value) -> Result<String, Refused> {
+    let now = says(text, path)?;
     if now.as_ref().is_some_and(|now| same(now, value)) {
         return Ok(text.to_owned());
     }

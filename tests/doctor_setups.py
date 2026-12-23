@@ -238,15 +238,16 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
             whole[section][key] = value
     if often(0.1):
         whole["boundaries"] = {"classes": {"sing": "deny"}}
-    for section, key, name, protocol in (
-        ("tools", "program", "jarvis-tools", 4),
-        ("webchat", "program", "jarvis-web", 13),
-        ("webchat", "engine_program", "jarvis-engine", 2),
-        ("agent", "engine_program", "jarvis-engine", 2),
+    for section, key, name in (
+        ("tools", "program", "jarvis-tools"),
+        ("webchat", "program", "jarvis-web"),
+        ("webchat", "engine_program", "jarvis-engine"),
+        ("agent", "engine_program", "jarvis-engine"),
     ):
         if often(0.4):
             path = home / "programs" / f"{section}-{name}"
             whole[section][key] = str(path)
+            protocol = contract.doctor()["programs"][name]
             speaks = any_of.choice((protocol, protocol, protocol + 1))
             line = any_of.choice(
                 (f"echo {name} 1.0 protocol {speaks} sources {'0' * 64}", "exit 1")
