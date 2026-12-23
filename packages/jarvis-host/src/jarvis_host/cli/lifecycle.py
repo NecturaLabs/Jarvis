@@ -352,11 +352,11 @@ def _follow_log_files(query: logread.LogQuery) -> int:
     except KeyboardInterrupt:
         return 0
     except BrokenPipeError:
-        _leave_closed_pipe()
+        leave_closed_pipe()
     return 0
 
 
-def _leave_closed_pipe() -> None:
+def leave_closed_pipe() -> None:
     """Python would try to flush the closed pipe again on exit."""
     with Path(os.devnull).open("wb") as sink:
         os.dup2(sink.fileno(), sys.stdout.fileno())
@@ -393,7 +393,7 @@ def cmd_logs(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         return 0
     except BrokenPipeError:
-        _leave_closed_pipe()
+        leave_closed_pipe()
         return 0
     except OSError as exc:
         print(f"jarvis: could not read the journal: {exc}", file=sys.stderr)
