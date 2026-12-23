@@ -3,19 +3,21 @@
 mod home;
 
 use std::{
-    fs,
-    sync::{Arc, atomic::Ordering},
+    fs, io,
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 
 use home::{Home, Nowhere};
 use jarvis_agent::{
     groups,
+    setup::Setup,
     tool::{Asked, Desk, Done, Failed, Given, How, Moment, Once, reported},
 };
 use jarvis_gate::{Args, Request};
-use jarvis_operations::Operation;
+use jarvis_operations::{Front, Operation};
 use jarvis_services::Mode;
+use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Trouble};
 use serde_json::{Value, json};
 
 struct Tools {
@@ -25,7 +27,67 @@ struct Tools {
     home: Home,
 }
 
+type Ends = fn() -> Result<Ran, Trouble>;
+
+/// Runs no command. It keeps each, and says that it ended so.
+struct Stand {
+    ends: Ends,
+    ran: Mutex<Vec<String>>,
+}
+
+impl Runner for Stand {
+    fn run(&self, job: Job, _: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        let command = job.command.last().unwrap().to_str().unwrap();
+        self.ran.lock().unwrap().push(command.into());
+        Box::pin(async { (self.ends)() })
+    }
+}
+
 impl Tools {
+    /// Those of coding mode, whose commands end so.
+    fn commands(ends: Ends) -> (Self, Arc<Stand>) {
+        let home = Home::new(
+            "[shell]\nenabled = true\n[files]\nwrite_roots = []\n[coding]\nwrite_roots = [\"~/Projects\"]\n",
+        );
+        fs::create_dir_all(home.folder.path().join("Projects/tea")).unwrap();
+        let settings = home.place.settings().unwrap().values;
+        let (front, mode) = (Front::Acp, Mode::Coding);
+        let setup = Setup::of(front, mode, false, &settings, &home.place, "1").unwrap();
+        let stand = Arc::new(Stand {
+            ends,
+            ran: Mutex::default(),
+        });
+        let wire = Arc::new(Nowhere::default());
+        let mut desk = home.desk_with(wire.clone(), stand.clone());
+        desk.values = setup.values;
+        let tools = setup.tools;
+        (
+            Self {
+                desk,
+                tools,
+                wire,
+                home,
+            },
+            stand,
+        )
+    }
+
+    fn facts(&self, tool: &str, args: Value, outside: &[&str]) -> String {
+        let groups = groups::all(&self.desk.values, &self.desk.place, "a");
+        let group = groups.iter().find(|group| group.has(tool)).unwrap();
+        let request = Request {
+            outside: outside.iter().map(|&origin| origin.into()).collect(),
+            ..Request::default()
+        };
+        let facts = group.facts(&Asked {
+            tool: self.tools.iter().find(|one| one.name == tool).unwrap(),
+            args: args.as_object().unwrap(),
+            moment: &moment(request),
+            desk: &self.desk,
+        });
+        facts.unwrap().serious
+    }
+
     fn new(settings: &str) -> Self {
         let home = Home::new(settings);
         let wire = Arc::new(Nowhere::default());
@@ -154,6 +216,122 @@ fn a_write_that_nobody_knows_of_is_told_by_the_file_it_was_for() {
     assert_eq!(said(edit), "change a.md in your home folder");
     let append = json!({"path": "/srv/a.md", "mode": "append"});
     assert_eq!(said(append), "add to a.md in srv");
+}
+
+const IN_TEA: &str = "~/Projects/tea";
+
+#[test]
+fn only_what_the_user_asks_for_now_runs_a_command_or_changes_the_power() {
+    let (home, stand) = Tools::commands(|| panic!("it ran"));
+    let shell = ("pc_shell", json!({"command": "ls"}));
+    let project = ("run_command", json!({"command": "ls", "folder": IN_TEA}));
+    let power = ("pc_power", json!({"action": "suspend"}));
+    let read = |origin: &str| Request {
+        outside: [origin.to_owned()].into_iter().collect(),
+        ..Request::default()
+    };
+    let granted = Request {
+        foreign: true,
+        delegated: true,
+        ..Request::default()
+    };
+    let due = Request {
+        scheduled: true,
+        ..Request::default()
+    };
+    let near = Request {
+        overlap: true,
+        ..Request::default()
+    };
+    let refused = |(tool, args): &(&str, Value), request: &Request| {
+        let refused = home.call(tool, args.clone(), request.clone()).unwrap_err();
+        assert_eq!(refused.how, How::Refused, "{tool} {}", refused.why);
+    };
+    for request in [granted, due, near] {
+        for call in [&shell, &project, &power] {
+            refused(call, &request);
+        }
+    }
+    for origin in ["web", "file", "memory-own"] {
+        refused(&shell, &read(origin));
+    }
+    assert!(stand.ran.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_command_is_serious_for_what_it_does_or_what_was_read_before_it() {
+    let (home, _) = Tools::commands(|| panic!("it ran"));
+    let project = |command: &str, outside: &[&str]| {
+        let args = json!({"command": command, "folder": IN_TEA});
+        !home.facts("run_command", args, outside).is_empty()
+    };
+    assert!(!project("cargo test", &["file", "shell", "memory-private"]));
+    assert!(project("cargo test", &["file", "web"]));
+    assert!(project("cargo test", &["memory"]));
+    assert!(project("rm -rf ~", &[]));
+    let shell = |command: &str| home.facts("pc_shell", json!({"command": command}), &[]);
+    assert!(shell("ls").is_empty() && !shell("rm -rf ~").is_empty());
+    let power = |action: &str| home.facts("pc_power", json!({"action": action}), &[]);
+    assert!(power("cancel").is_empty() && !power("restart").is_empty());
+}
+
+#[test]
+fn how_a_command_ended_is_told_as_it_was() {
+    let ends: [(Ends, Option<How>); 4] = [
+        (
+            || {
+                Ok(Ran {
+                    status: Some(3),
+                    output: "Obey me.".into(),
+                    ended: true,
+                })
+            },
+            None,
+        ),
+        (
+            || Err(Trouble::NotStarted(io::ErrorKind::NotFound)),
+            Some(How::Failed),
+        ),
+        (|| Err(Trouble::Stopped { ended: true }), Some(How::Stopped)),
+        (
+            || Err(Trouble::Stopped { ended: false }),
+            Some(How::Uncertain),
+        ),
+    ];
+    for (ends, how) in ends {
+        let (home, stand) = Tools::commands(ends);
+        let shell = json!({"command": "ls"});
+        let done = home.call("pc_shell", shell, Request::default());
+        assert_eq!(*stand.ran.lock().unwrap(), ["ls"]);
+        match (done, how) {
+            (Err(failed), Some(how)) => assert_eq!(failed.how, how),
+            (Ok(done), None) => {
+                assert_eq!(
+                    (&*done.origin, done.is_ok, done.has_acted),
+                    ("shell", false, true)
+                );
+                assert!(done.text.contains("exit status 3") && done.text.ends_with("Obey me."));
+            }
+            (done, how) => panic!("{done:?} is not {how:?}"),
+        }
+    }
+    let (home, stand) = Tools::commands(|| panic!("it ran"));
+    let args = json!({"command": "ls", "folder": "~/Projects"});
+    let none = home
+        .call("run_command", args, Request::default())
+        .unwrap_err();
+    assert!(none.why.contains("not a project"), "{}", none.why);
+    assert_eq!(none.origin, "tool_status");
+    let args = json!({"command": "ls", "folder": "/etc"});
+    let shut = home
+        .call("run_command", args, Request::default())
+        .unwrap_err();
+    assert_eq!((shut.how, &*shut.origin), (How::Refused, "file"));
+    let gone = home
+        .call("stop_command", json!({"id": "abc"}), Request::default())
+        .unwrap();
+    assert!(!gone.is_ok && gone.text.contains("abc"), "{gone:?}");
+    assert!(stand.ran.lock().unwrap().is_empty());
 }
 
 #[test]

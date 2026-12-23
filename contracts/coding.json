@@ -88,6 +88,9 @@
     "lost": "background command {id} ({command}) no longer runs: it ended when the program that kept it ended"
   },
   "said": {
+    "action": "run a command",
+    "summary": "run this command in the project folder {name}: {command}",
+    "outside_text": "text from off this PC came into this request or the conversation it remembers",
     "changed": "the project folder changed after the command was checked. Nothing was run.",
     "write_root": "that is a folder projects go in, not a project: a command runs in a project's own folder inside it. Make that folder first (write_file a file into it), then run the command there.",
     "not_folder": "that is not a folder. Make the project folder first.",

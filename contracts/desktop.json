@@ -34,6 +34,28 @@
     "letters": 5,
     "site": 80
   },
+  "calls": {
+    "begin_s": 10.0,
+    "within_s": {
+      "pc_windows": 10.0,
+      "installed_programs": 10.0,
+      "pc_screenshot": 60.0,
+      "check_app": 10.0,
+      "open_app": 45.0,
+      "open_url": 20.0,
+      "check_window": 10.0,
+      "pc_window": 45.0,
+      "check_close": 10.0,
+      "pc_window_close": 20.0,
+      "check_volume": 10.0,
+      "pc_volume": 30.0,
+      "check_media": 60.0,
+      "pc_media": 60.0,
+      "check_power": 10.0,
+      "pc_power": 60.0
+    },
+    "lost": "the tool program ended or hung after it was told to do it"
+  },
   "background": "special:jarvis",
   "stable_id": "[0-9a-f]{1,16}",
   "address": "0x[0-9a-f]{1,16}",
@@ -225,6 +247,7 @@
     },
     "power": {
       "action": "change the PC's power",
+      "serious": "it changes the PC's power",
       "suspend": "suspend the PC",
       "restart": "restart the PC",
       "shut_down": "shut the PC down",
