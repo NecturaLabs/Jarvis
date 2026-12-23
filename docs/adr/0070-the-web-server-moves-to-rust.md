@@ -111,9 +111,16 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - WebSocket frames are read and written in `socket.rs`, without a library. The ones there are hand over a message
     when all of it has come, and here its bytes must count before that. No extension is offered.
 - The program also answers for hosted sites (ADR 0061): `/api/sites`, `/gateway/v1/sites` and the pages below `/sites/`.
-  - Making a release, `create` and the action `release`, stays with the Python server for now: it reads the HTML of
-    the build. So does what a chat does with a site.
-  - It looks at everything that can be refused before it changes the file, so nothing has to be taken back.
+  - It makes sites and their releases, too. It reads a page as Python's `html.parser` does, takes the files that
+    the page names from the account's own workspace, and puts what a page needs into it. No link is followed, a file
+    with a second name or one that changes while it is read is refused, and so are files that hold keys or logins.
+  - A release is one transaction. Visitors get the one before it until then, also when the program ends on the way.
+    Right before it the program asks once more whether the account may still use the site and is signed in, and a
+    computer's account is not paused.
+  - One release of an account is built at a time, and four in all. Another one waits up to 5 seconds and then hears
+    that the server is busy.
+  - What a chat does with a site stays with the Python server until requests are answered in Rust. The tool of a
+    request will call the same functions (`api/releases.rs`), with its own stop.
   - Everyone who opens a file at the same time shares one copy of it. A visitor who asks for a large file many times
     and takes nothing costs its bytes once.
 - The program also answers the terminal client's voice: dictation, listening for the wake word, and speech. It

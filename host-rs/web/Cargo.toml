@@ -37,10 +37,12 @@ jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
 jarvis-tools-memory = { path = "../tools-memory" }
+jarvis-tools-pc = { path = "../tools-pc" }
 jarvis-tools-spotify = { path = "../tools-spotify" }
 jarvis-tools-web = { path = "../tools-web" }
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 percent-encoding = "=2.3.2"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 regex-lite = "=0.1.9"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }

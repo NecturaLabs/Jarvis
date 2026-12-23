@@ -1,9 +1,10 @@
 //! The sites accounts host, each with its releases and how often it was opened.
 //!
-//! The rules are those of `webchat/site_store.py`. Everything that can be refused is looked at before
-//! the first change, so a refusal leaves the file as it was.
+//! The rules are those of `webchat/site_store.py`. A change is one transaction: a release is there whole or
+//! not at all, and until then visitors get the one before it.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError, Weak},
 };
@@ -11,7 +12,8 @@ use std::{
 use jarvis_contracts::Json;
 use rusqlite::{OptionalExtension as _, Row, Transaction, params};
 
-use super::{Db, clock, now};
+use super::{Db, base64url, clock, now, random};
+use crate::release::{Files, PAGE};
 
 /// What people are told about their sites.
 pub const TEXTS: Json = jarvis_contracts::TEXTS.at("sites");
@@ -23,7 +25,11 @@ const HOUR: f64 = 3600.0;
 const DAY: i64 = 86_400;
 /// What Python calls 1 January 1970, counted from the first day of year 1.
 const FIRST_DAY: i64 = 719_163;
-const PAGE: &str = "index.html";
+/// What the releases of one account may take together.
+const LARGEST: i64 = jarvis_contracts::LIMITS
+    .at("site")
+    .at("account_bytes")
+    .whole() as i64;
 const SELECT: &str = "SELECT site.site_id, profile, rel, title, visibility, created, expires, \
      coalesce(head.version, 0), coalesce(head.previous, 0), coalesce(head.revision, 0), \
      coalesce(head.updated, 0) FROM site LEFT JOIN head USING(site_id)";
@@ -79,21 +85,41 @@ impl Site {
 }
 
 /// What to do with the releases of a site.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Action {
+#[derive(Clone, Copy)]
+pub enum Action<'a> {
     Edit,
     Rollback,
     Resume,
+    Release(&'a Files),
 }
 
 /// A change to a site that was read at `revision`.
 pub struct Change<'a> {
     pub revision: i64,
-    pub action: Action,
+    pub action: Action<'a>,
     pub title: &'a str,
     pub visibility: &'a str,
     /// For how long it stays online from now.
     pub hours: Option<f64>,
+}
+
+/// A site for a folder that has none.
+pub struct New<'a> {
+    pub profile: &'a str,
+    pub folder: &'a str,
+    pub title: &'a str,
+    pub visibility: &'a str,
+    pub hours: f64,
+    /// Whether one that is there already is refused, though it is the same.
+    pub is_first: bool,
+}
+
+/// Whoever wants a change, asked while nobody else can change the file.
+pub struct Asks<'a> {
+    /// `None` when they may no longer have it.
+    pub showing: &'a dyn Fn() -> anyhow::Result<Option<Showing>>,
+    /// Whether they stopped it, asked last of all.
+    pub is_stopped: &'a dyn Fn() -> bool,
 }
 
 /// Whether a page can be shown to the people it is for.
@@ -108,9 +134,11 @@ pub struct Showing {
 /// Why a site was not changed.
 #[derive(Debug, PartialEq)]
 pub enum Refused {
-    Conflict(&'static str),
+    Conflict(Cow<'static, str>),
     Invalid(&'static str),
     TooMuch(&'static str),
+    /// Whoever asks may no longer have it, and is told why by whoever let them in.
+    Unwelcome,
 }
 
 /// Which file of a site at which revision: every change makes a new one, also of what is private now.
@@ -151,37 +179,69 @@ impl Sites {
         self.db.read(|db| get(db, id))
     }
 
+    /// Makes a site with its first release, and returns it with how often it was opened today. A folder
+    /// that has the same site already keeps it as it is.
+    pub fn create(&self, new: &New<'_>, files: &Files, asks: &Asks<'_>) -> Done {
+        let id = base64url(&random::<24>()?);
+        self.db.change_unless(|db| {
+            let there = db
+                .prepare_cached(&format!("{SELECT} WHERE profile = ? AND rel = ?"))?
+                .query_row([new.profile, new.folder], Site::read)
+                .optional()?;
+            if let Some(site) = there {
+                if new.is_first || site.visibility != new.visibility || site.title != new.title {
+                    let words = TEXTS.at("taken").words();
+                    let words = words.replace("{visibility}", &site.visibility);
+                    return Ok(Err(Refused::Conflict(words.into())));
+                }
+                let views = views(db, &site.id)?;
+                return Ok(Ok((site, views)));
+            }
+            let created = clock();
+            let site = Site {
+                id,
+                profile: new.profile.to_owned(),
+                folder: new.folder.to_owned(),
+                title: new.title.to_owned(),
+                visibility: new.visibility.to_owned(),
+                created,
+                expires: created + new.hours * HOUR,
+                version: 0,
+                previous: 0,
+                revision: 0,
+                updated: None,
+            };
+            db.execute(
+                "INSERT INTO site (site_id, profile, rel, title, visibility, created, expires) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    site.id,
+                    site.profile,
+                    site.folder,
+                    site.title,
+                    site.visibility,
+                    site.created,
+                    site.expires
+                ],
+            )?;
+            let change = Change {
+                revision: 0,
+                action: Action::Release(files),
+                title: new.title,
+                visibility: new.visibility,
+                hours: None,
+            };
+            make(db, &site, &change, asks)
+        })
+    }
+
     /// Changes a site and returns it, with how often it was opened today.
-    pub fn change(
-        &self,
-        id: &str,
-        change: &Change<'_>,
-        showing: Showing,
-    ) -> anyhow::Result<Result<(Site, i64), Refused>> {
-        self.db.change(|db| {
+    pub fn change(&self, id: &str, change: &Change<'_>, asks: &Asks<'_>) -> Done {
+        self.db.change_unless(|db| {
             let Some(site) = get(db, id)? else {
                 return Ok(Err(Refused::Invalid(TEXTS.at("missing").words())));
             };
-            let next = match next(db, &site, change, showing)? {
-                Ok(next) => next,
-                Err(refused) => return Ok(Err(refused)),
-            };
-            db.execute(
-                "UPDATE site SET title = ?, visibility = ?, expires = ? WHERE site_id = ?",
-                params![change.title, change.visibility, next.expires, id],
-            )?;
-            db.execute(
-                "INSERT OR REPLACE INTO head (site_id, version, previous, revision, updated) \
-                 VALUES (?, ?, ?, ?, ?)",
-                params![
-                    id,
-                    next.version,
-                    next.previous,
-                    next.revision,
-                    next.updated.unwrap_or_default()
-                ],
-            )?;
-            Ok(Ok((next, views(db, id)?)))
+            make(db, &site, change, asks)
         })
     }
 
@@ -190,7 +250,7 @@ impl Sites {
         self.db.change(|db| {
             if get(db, id)?.is_none_or(|site| site.revision != revision) {
                 let words = TEXTS.at("changed_stop").words();
-                return Ok(Err(Refused::Conflict(words)));
+                return Ok(Err(Refused::Conflict(words.into())));
             }
             db.execute("DELETE FROM site WHERE site_id = ?", [id])?;
             Ok(Ok(()))
@@ -239,6 +299,63 @@ impl Sites {
     }
 }
 
+/// A site that was changed, with how often it was opened today, or why it was not.
+type Done = anyhow::Result<Result<(Site, i64), Refused>>;
+
+/// Makes one change to a site.
+fn make(db: &Transaction<'_>, site: &Site, change: &Change<'_>, asks: &Asks<'_>) -> Done {
+    let Some(showing) = (asks.showing)()? else {
+        return Ok(Err(Refused::Unwelcome));
+    };
+    let next = match next(db, site, change, showing)? {
+        Ok(next) => next,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    db.execute(
+        "UPDATE site SET title = ?, visibility = ?, expires = ? WHERE site_id = ?",
+        params![next.title, next.visibility, next.expires, next.id],
+    )?;
+    if let Action::Release(files) = change.action {
+        db.execute(
+            "DELETE FROM asset WHERE site_id = ? AND version <> ?",
+            params![next.id, next.previous],
+        )?;
+        let mut keep = db.prepare_cached(
+            "INSERT INTO asset (site_id, version, path, data) VALUES (?, ?, ?, ?)",
+        )?;
+        for (path, data) in files {
+            keep.execute(params![next.id, next.version, path, data])?;
+        }
+    }
+    db.execute(
+        "INSERT OR REPLACE INTO head (site_id, version, previous, revision, updated) \
+         VALUES (?, ?, ?, ?, ?)",
+        params![
+            next.id,
+            next.version,
+            next.previous,
+            next.revision,
+            next.updated.unwrap_or_default()
+        ],
+    )?;
+    if (asks.is_stopped)() {
+        return Ok(Err(Refused::Invalid(TEXTS.at("cancelled").words())));
+    }
+    let views = views(db, &next.id)?;
+    Ok(Ok((next, views)))
+}
+
+/// The bytes an account's releases take without those that a new one of `site` replaces.
+fn kept(db: &Transaction<'_>, site: &Site) -> rusqlite::Result<i64> {
+    db.prepare_cached(
+        "SELECT coalesce(sum(length(data)), 0) FROM asset JOIN site USING(site_id) \
+         WHERE profile = ? AND (site_id <> ? OR version = ?)",
+    )?
+    .query_row(params![site.profile, site.id, site.version], |row| {
+        row.get(0)
+    })
+}
+
 /// A site as `change` leaves it, when it may.
 fn next(
     db: &Transaction<'_>,
@@ -247,12 +364,15 @@ fn next(
     showing: Showing,
 ) -> rusqlite::Result<Result<Site, Refused>> {
     let invalid = |name| Ok(Err(Refused::Invalid(TEXTS.at(name).words())));
-    let (resumes, rolls_back) = (
-        change.action == Action::Resume,
-        change.action == Action::Rollback,
-    );
+    let resumes = matches!(change.action, Action::Resume);
+    let rolls_back = matches!(change.action, Action::Rollback);
+    let files = match change.action {
+        Action::Release(files) => Some(files),
+        _ => None,
+    };
+    let brings_content = rolls_back || files.is_some();
     if site.revision != change.revision {
-        return Ok(Err(Refused::Conflict(TEXTS.at("changed").words())));
+        return Ok(Err(Refused::Conflict(TEXTS.at("changed").words().into())));
     }
     if resumes && site.version == 0 {
         return invalid("nothing_to_resume");
@@ -265,7 +385,7 @@ fn next(
         ..site.clone()
     };
     // Another release keeps the time already chosen. An expired site gets the default time.
-    if resumes || change.hours.is_some() || (rolls_back && site.expires <= clock()) {
+    if resumes || change.hours.is_some() || (brings_content && site.expires <= clock()) {
         next.expires = clock() + change.hours.unwrap_or(HOURS) * HOUR;
     }
     if rolls_back {
@@ -275,20 +395,32 @@ fn next(
         (next.version, next.previous) = (site.previous, site.version);
         next.updated = Some(clock());
     }
-    if next.version == 0 {
+    let page = if let Some(files) = files {
+        let Some(page) = files.get(PAGE).filter(|page| !page.is_empty()) else {
+            return invalid("empty");
+        };
+        let new: usize = files.values().map(Vec::len).sum();
+        let new = i64::try_from(new).unwrap_or(LARGEST);
+        if kept(db, site)? + new > LARGEST {
+            return invalid("full");
+        }
+        (next.version, next.previous) = (next.revision, site.version);
+        next.updated = Some(clock());
+        i64::try_from(page.len()).ok()
+    } else if next.version == 0 {
         return Ok(Ok(next));
-    }
-    let page: Option<i64> = db
-        .prepare_cached(
+    } else {
+        db.prepare_cached(
             "SELECT length(data) FROM asset WHERE site_id = ? AND version = ? AND path = ?",
         )?
         .query_row(params![next.id, next.version, PAGE], |row| row.get(0))
-        .optional()?;
+        .optional()?
+    };
     let Some(page) = page.filter(|page| *page > 0) else {
         return invalid("unverified");
     };
     let is_published = !site.is_public() && next.is_public();
-    if resumes || rolls_back || is_published {
+    if resumes || brings_content || is_published {
         if showing.left.is_some_and(|left| left < page) {
             return Ok(Err(Refused::TooMuch(TEXTS.at("transfer").words())));
         }
@@ -316,4 +448,87 @@ fn views(db: &Transaction<'_>, id: &str) -> rusqlite::Result<i64> {
 /// Today in UTC, as Python counts days.
 fn today() -> i64 {
     now().div_euclid(DAY) + FIRST_DAY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::tests::Kept;
+
+    const SCHEMA: &str = "CREATE TABLE site (site_id TEXT PRIMARY KEY, profile TEXT, rel TEXT, title TEXT, \
+         visibility TEXT, created REAL, expires REAL, UNIQUE(profile, rel)); \
+         CREATE TABLE head (site_id TEXT PRIMARY KEY, version INTEGER, previous INTEGER, revision INTEGER, \
+         updated REAL); \
+         CREATE TABLE asset (site_id TEXT, version INTEGER, path TEXT, data BLOB, \
+         PRIMARY KEY(site_id, version, path)); \
+         CREATE TABLE site_view (site_id TEXT, day INTEGER, views INTEGER)";
+
+    fn files(page: &str) -> Files {
+        Files::from([(PAGE.to_owned(), page.as_bytes().to_vec())])
+    }
+
+    /// A stop comes after everything was written, and still leaves nothing of it.
+    #[test]
+    fn what_is_stopped_or_unwelcome_leaves_the_file_as_it_was() {
+        let kept = Kept::new(SCHEMA);
+        let sites = Sites::new(kept.db());
+        let shown = || {
+            Ok(Some(Showing {
+                left: None,
+                is_shown: true,
+            }))
+        };
+        let new = New {
+            profile: "me",
+            folder: "web",
+            title: "Web",
+            visibility: "private",
+            hours: 1.0,
+            is_first: false,
+        };
+        let asks = |is_stopped| Asks {
+            showing: &shown,
+            is_stopped,
+        };
+        let stopped = sites.create(&new, &files("one"), &asks(&|| true)).unwrap();
+        let words = TEXTS.at("cancelled").words();
+        assert_eq!(stopped.unwrap_err(), Refused::Invalid(words));
+        assert!(sites.of("me").unwrap().is_empty());
+
+        let (site, _) = sites
+            .create(&new, &files("one"), &asks(&|| false))
+            .unwrap()
+            .unwrap();
+        let two = files("two");
+        let change = Change {
+            revision: 1,
+            action: Action::Release(&two),
+            title: "Web",
+            visibility: "private",
+            hours: None,
+        };
+        let gone = Asks {
+            showing: &|| Ok(None),
+            is_stopped: &|| false,
+        };
+        let failed = Asks {
+            showing: &|| anyhow::bail!("no answer"),
+            is_stopped: &|| false,
+        };
+        let stopped = sites.change(&site.id, &change, &asks(&|| true)).unwrap();
+        assert_eq!(stopped.unwrap_err(), Refused::Invalid(words));
+        let gone = sites.change(&site.id, &change, &gone).unwrap();
+        assert_eq!(gone.unwrap_err(), Refused::Unwelcome);
+        assert!(sites.change(&site.id, &change, &failed).is_err());
+        let now = sites.get(&site.id).unwrap().unwrap();
+        assert_eq!((now.version, now.revision), (1, 1));
+        assert_eq!(**sites.file(&now, PAGE).unwrap().unwrap(), *b"one");
+
+        let (now, _) = sites
+            .change(&site.id, &change, &asks(&|| false))
+            .unwrap()
+            .unwrap();
+        assert_eq!((now.version, now.previous, now.revision), (2, 1, 2));
+        assert_eq!(**sites.file(&now, PAGE).unwrap().unwrap(), *b"two");
+    }
 }

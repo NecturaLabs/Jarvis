@@ -149,10 +149,10 @@ def _host_rel(body: dict[str, object]) -> str | workspace_api.Answer:
     """The requested workspace folder, cleaned, or the error reply when it is missing."""
     rel = body.get("path")
     if not isinstance(rel, str) or not rel.strip():
-        return _error(HTTPStatus.BAD_REQUEST, "A path is required.")
+        return _error(HTTPStatus.BAD_REQUEST, SAID["path"])
     rel = "/".join(part for part in rel.strip().split("/") if part not in {"", "."})
     if not rel or any(part.startswith(".") for part in rel.split("/")):
-        return _error(HTTPStatus.BAD_REQUEST, "A path is required.")
+        return _error(HTTPStatus.BAD_REQUEST, SAID["path"])
     return rel
 
 
@@ -237,7 +237,7 @@ def _candidate(
     root = site.chat.sandbox.workspaces.mount(profile)
     files = collect(root, rel)
     if "build" in body and body["build"] != fingerprint(files):
-        raise SiteConflictError("The build changed since verification.")
+        raise SiteConflictError(SAID["rebuilt"])
     return files
 
 
@@ -248,7 +248,7 @@ def _parse_create(
     if isinstance(rel, workspace_api.Answer):
         return rel
     if not _folder_exists(site, profile, rel):
-        return _error(HTTPStatus.NOT_FOUND, "That folder is not in the workspace.")
+        return _error(HTTPStatus.NOT_FOUND, SAID["no_folder"])
     visibility = _visibility(body)
     if isinstance(visibility, workspace_api.Answer):
         return visibility
@@ -295,7 +295,7 @@ def create_site(
         return _error(status, str(exc))
     except (SiteError, WorkspaceError, OSError, ValueError) as exc:
         return _error(
-            HTTPStatus.BAD_REQUEST, str(exc) if isinstance(exc, SiteError) else "Build unavailable."
+            HTTPStatus.BAD_REQUEST, str(exc) if isinstance(exc, SiteError) else SAID["unavailable"]
         )
     return workspace_api.Answer(HTTPStatus.OK, {"site": _entry(site, record)})
 
@@ -390,7 +390,7 @@ def _apply(  # ruff: ignore[too-many-parameters] - guarded update and cancellati
         return _error(status, str(exc))
     except (SiteError, WorkspaceError, OSError, ValueError) as exc:
         return _error(
-            HTTPStatus.BAD_REQUEST, str(exc) if isinstance(exc, SiteError) else "Build unavailable."
+            HTTPStatus.BAD_REQUEST, str(exc) if isinstance(exc, SiteError) else SAID["unavailable"]
         )
     return workspace_api.Answer(HTTPStatus.OK, {"site": _entry(site, record)})
 

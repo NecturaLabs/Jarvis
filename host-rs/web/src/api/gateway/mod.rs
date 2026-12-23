@@ -52,6 +52,7 @@ pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
     .at("model_call")
     .at("bytes")
     .whole();
+const SITES_CREATE: &str = "/gateway/v1/sites/create";
 const SITES_UPDATE: &str = "/gateway/v1/sites/update";
 const SITES_DELETE: &str = "/gateway/v1/sites/delete";
 const SPOTIFY_ACTION: &str = "/gateway/v1/spotify/action";
@@ -100,7 +101,7 @@ pub fn largest_body(path: &str) -> usize {
     match path {
         COMPLETIONS => LARGEST_CALL,
         voice::SPEECH => voice::LARGEST_BODY,
-        SITES_UPDATE | SITES_DELETE => LARGEST_SMALL,
+        SITES_CREATE | SITES_UPDATE | SITES_DELETE => LARGEST_SMALL,
         SPOTIFY_ACTION => spotify::LARGEST_BODY,
         _ if research::is_look_up(path) => research::LARGEST_BODY,
         _ => LARGEST_BODY,
@@ -156,6 +157,7 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "wake") => Api::wake_info,
         (false, "vad/model") => Api::vad_model,
         (false, "sites") => Api::sites,
+        (true, "sites/create") => Api::create_site,
         (true, "sites/update") => Api::change_site,
         (true, "sites/delete") => Api::delete_site,
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),

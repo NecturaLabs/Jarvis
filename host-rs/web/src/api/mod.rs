@@ -13,6 +13,7 @@ mod oauth;
 mod own;
 mod owner;
 mod places;
+mod releases;
 pub mod room;
 mod send;
 mod shared;
@@ -350,6 +351,9 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/devices/deny") => Member(|api, asked, user| api.decide(asked, user, false)),
         (true, "/api/devices/revoke") => Member(Api::revoke_device),
         (false, "/api/sites") => Member(|api, asked, user| api.sites(asked, &user.profile)),
+        (true, "/api/sites/create") => {
+            Member(|api, asked, user| api.create_site(asked, &user.profile))
+        }
         (true, "/api/sites/update") => {
             Member(|api, asked, user| api.change_site(asked, &user.profile))
         }
@@ -457,6 +461,8 @@ pub struct Api {
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
+    /// The accounts whose sites are built now, each of which may take much memory.
+    builds: Walks,
     /// The requests of accounts.
     life: Arc<Life>,
     /// Pages that follow a request.
@@ -536,6 +542,7 @@ impl Api {
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
+            builds: Walks::default(),
             pages: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),
         })
