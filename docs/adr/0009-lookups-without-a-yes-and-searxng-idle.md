@@ -162,7 +162,17 @@ pages and of 2,500 given ones, 700 of them with a signature, a token or a long i
 **The terminal client decides for itself.** The server does not know the client's conversation, so `cli-rs/outgoing` applies
 the same rules on the computer, before a page is asked for. It covers `web_read`, the one tool there that takes an address, in
 the terminal, an editor, `jarvis -p` and for the people in a call. A chat keeps what it was given as digests in its own
-file: a resumed or summarized chat still knows it, and a new one starts with none. What was piped in or attached counts as the user's.
-A command the client runs is not looked into: it follows the rules for commands.
+file: a resumed or summarized chat still knows it, and a new one starts with none. A chat from before this rule that read
+text from outside counts as one with text of the web.
+
+- Of a search, what it found gives addresses, never the words that were searched for, which stand at the start of the result.
+  A look-up that failed gives none. `gives` in the gateway's result names the part that counts.
+- The addresses of the user's own hosted sites count, also after a page was read: the server makes them. A site's title and
+  folder give none, because the model can write them.
+- What was piped in counts as the user's. An editor's link to a file hands on only the file's name, so an address in that file
+  counts as one from a file, once it is read.
+- In the callers' own chat, what the callers say gives addresses. In Python, words heard in PC audio give none. The callers
+  know such an address already, and their chat holds nothing of the user's and is never part of the user's chats.
+- A command the client runs is not looked into: it follows the rules for commands.
 
 `contracts/cases/addresses.json` holds the cases, `outgoing` in `contracts/web.json` the limits and words, for both languages.

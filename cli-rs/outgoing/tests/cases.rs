@@ -84,6 +84,9 @@ fn only_the_newest_addresses_are_kept_and_nothing_else_is_taken_back() {
     assert_eq!(given.newest().len(), most);
     let again = Given::restored(given.newest());
     assert_eq!(again.newest(), given.newest());
+    let long: Vec<_> = (0..=most).map(|n| format!("{n:032x}")).collect();
+    let cut = Given::restored(long.iter().map(String::as_str));
+    assert_eq!(cut.newest(), long[1..]);
     let other = ["", "https://site.example/1", "ABCDEF", "é", &"g".repeat(32)];
     assert!(Given::restored(other).newest().is_empty());
 }

@@ -91,8 +91,10 @@ What the people in the call say goes to your signed-in server to find the wake w
 
 ## Which pages Jarvis opens
 
-An address that you wrote, piped in or attached, or that a search or a page showed in the chat, opens as it is. One from
-a file, a preview or a command does too, until text of the web comes into the chat.
+An address that you wrote or piped in, that a search found or a page showed in the chat, or that belongs to one of your
+hosted sites, opens as it is. One from a file, a preview or a command does too, until text of the web comes into the chat.
+A file that an editor links to counts as a file: only its name comes with your message. In the chat of a call, what the
+callers say counts like your own words do in yours.
 One that Jarvis put together itself is refused when it holds a key, a token, a password or a card number, unless it leads to
 this computer. The crate `outgoing` holds the rule, and `host-rs/tools-web` reads addresses with it, too. The chat keeps
 digests of the addresses, never the addresses, so a resumed or compacted chat still knows them.

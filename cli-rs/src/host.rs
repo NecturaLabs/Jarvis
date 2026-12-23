@@ -349,8 +349,8 @@ impl Tools for Client {
             return Ok(not_for_callers());
         }
         if tools::media(call.name) {
-            let result = self.preview(&call, cancel, approve);
-            self.learn(call.name, &result);
+            let mut result = self.preview(&call, cancel, approve);
+            self.learn(call.name, &mut result);
             return Ok(result);
         }
         if tools::document(call.name) {
@@ -363,7 +363,7 @@ impl Tools for Client {
             reviewed,
             ..
         } = call;
-        let result = if name == "web_read" {
+        let mut result = if name == "web_read" {
             match self.page(args) {
                 Ok(args) => self.gateway.execute(name, &args, cancel),
                 Err(refused) => refused,
@@ -376,7 +376,7 @@ impl Tools for Client {
         } else {
             self.local.execute(name, args, outside, cancel, approve)
         };
-        self.learn(name, &result);
+        self.learn(name, &mut result);
         Ok(result)
     }
     fn built(&mut self, output: &str) {
@@ -388,13 +388,13 @@ impl Tools for Client {
         cancel: &AtomicBool,
         searches: &mut SearchLimits,
     ) -> Value {
-        let result = match self.page(args) {
+        let mut result = match self.page(args) {
             Ok(args) => self
                 .gateway
                 .read_with_search_limits(&args, cancel, searches),
             Err(refused) => refused,
         };
-        self.learn("web_read", &result);
+        self.learn("web_read", &mut result);
         result
     }
     fn read_results(
@@ -426,6 +426,7 @@ impl Workspace for Client {
     }
     fn user_words(&mut self, words: &str) {
         self.local.user_words(words);
+        self.has_web(); // Before this request is one of its turns.
         self.gave(words);
         if self.for_callers {
             // Theirs are the only words of the request. A page that was read may not name what is

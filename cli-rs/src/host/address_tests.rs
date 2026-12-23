@@ -13,6 +13,8 @@ static GO: AtomicBool = AtomicBool::new(false);
 /// In parts, so that no scanner takes it for a real one.
 const KEY: &str = concat!("ghp_", "A8f5F167f44F4964e6C998deE827110c3e57");
 const CODE: &str = concat!("a8f5f167f44f4964e6c998de", "e827110c3e57b5b4");
+/// As the server makes them for a hosted site.
+const SITE: &str = concat!("Zk3vQ9x_TtB7-mP2", "hL8sR4wYc6NdJf1e");
 const CARD: &str = concat!("4111 1111 ", "1111 1111");
 
 #[derive(Default)]
@@ -96,6 +98,9 @@ impl Chat {
         let session = Session::terminal(&p, &folder, "low", sid).unwrap();
         self.rt = open(p, folder, self.channel, "ask", "low", session).unwrap();
     }
+    fn opens(&self, url: &str) -> bool {
+        self.rt.host.page(&json!({"url":url})).is_ok()
+    }
     /// The addresses the server was asked to read, and all it was sent.
     fn end(self) -> (Vec<String>, Vec<Value>) {
         let sent = self.server.join().unwrap();
@@ -110,6 +115,10 @@ fn calls(name: &str, args: &Value) -> Value {
 }
 fn read(url: &str) -> Value {
     calls("web_read", &json!({"url":url}))
+}
+/// The model asks for a group of tools that it is not shown at first.
+fn load(group: &str) -> Value {
+    calls("use_tools", &json!({"groups":[group]}))
 }
 fn found(text: &str) -> Value {
     json!({"ok":true,"text":text})
@@ -163,8 +172,10 @@ fn an_address_that_was_given_opens_as_it_is() {
     let url = format!("https://site.example/file?key={CODE}");
     let search = calls("web_search", &json!({"query":"the file"}));
     let look = calls("web_search", &json!({"query":"the file","read":1}));
-    let listed = found(&format!("1. [A file]({url})\n   About it."));
-    let first = found("1. A page\n   https://site.example/start\n   About it.");
+    let file = format!("1. [A file]({url})\n   About it.");
+    let listed = searched("web_search", "the file", &file);
+    let start = "1. A page\n   https://site.example/start\n   About it.";
+    let first = searched("web_search", "the file", start);
     let named = found(&format!("The file is at {url}."));
     let ways = [
         (format!("Read {url}, please."), vec![]),
@@ -187,6 +198,119 @@ fn an_address_that_was_given_opens_as_it_is() {
             let (opened, _) = chat.end();
             assert_eq!(opened.last(), Some(&url), "{channel} {words}");
         }
+    }
+}
+
+/// What the server says of a search, with the words that were searched for at its start.
+fn searched(tool: &str, query: &str, rest: &str) -> Value {
+    let named = match tool {
+        "web_search" => "Results for",
+        _ => "Reddit threads for",
+    };
+    found(&format!("{named} '{query}':\n{rest}"))
+}
+
+#[test]
+fn the_words_of_a_search_give_no_address() {
+    let hit = format!("https://site.example/file?key={CODE}");
+    let coded: String = KEY.bytes().map(|byte| format!("%{byte:02x}")).collect();
+    let cut = format!("{}&b={}&c={}", &CODE[..10], &CODE[10..20], &CODE[20..]);
+    let own = [
+        (coded, format!("https://site.example/look?q={KEY}")),
+        (cut.clone(), format!("https://site.example/look?q={cut}")),
+    ];
+    let listed = format!("1. A file (site.example)\n   {hit}\n   About it.");
+    let answer = format!("Direct answer: it is at {hit}");
+    let others = [
+        ("interactive", "web_search", &answer),
+        ("interactive", "reddit_search", &listed),
+    ];
+    let all = CHANNELS.map(|channel| (channel, "web_search", &listed));
+    for (channel, tool, rest) in all.into_iter().chain(others) {
+        for (written, address) in &own {
+            let query = format!("https://site.example/look?q={written}");
+            let search = calls(tool, &json!({"query":query}));
+            let mut chat = Chat::new(channel, vec![search, searched(tool, &query, rest), done()]);
+            assert_eq!(chat.ask("Look it up"), ["ok"], "{channel} {tool}");
+            assert!(!chat.opens(address), "{channel} {tool} {address}");
+            assert!(chat.opens(&hit), "{channel} {tool}: what it found opens");
+            chat.end();
+        }
+    }
+}
+
+#[test]
+fn a_look_up_that_failed_gives_no_address() {
+    let url = format!("https://site.example/file?key={CODE}");
+    let failed = json!({"ok":false,"text":format!("Nothing was found for {url}.")});
+    for (tool, args) in [
+        ("web_search", json!({"query":"the file"})),
+        ("reddit_search", json!({"query":"the file"})),
+        ("reddit_read", json!({"post_id":"abc"})),
+        ("web_read", json!({"url":"https://site.example/"})),
+    ] {
+        let steps = vec![calls(tool, &args), failed.clone(), done()];
+        let mut chat = Chat::new("interactive", steps);
+        assert_eq!(chat.ask("Look it up"), ["failed"], "{tool}");
+        assert!(!chat.opens(&url), "{tool}");
+        // It may still say what the web does, so a file gives none after it.
+        let mut file = json!({"ok":true,"text":url});
+        chat.rt.host.learn("read_file", &mut file);
+        assert!(!chat.opens(&url), "{tool}");
+        chat.end();
+    }
+}
+
+/// The client searches by itself for a page that has no text.
+#[test]
+fn a_search_in_place_of_a_page_gives_what_it_found() {
+    let said = jarvis_contracts::TEXTS.at("web_failure").at("no_text");
+    let no_text = json!({"ok":false,"text":said.words()});
+    for (page, ends) in [
+        ("https://site.example/news", "ok"),
+        ("https://www.reddit.com/r/birds/", "failed"),
+    ] {
+        let hit = format!("{}/12?key={CODE}", page.trim_end_matches('/'));
+        let rest = format!("1. News (site.example)\n   {hit}\n   About it.");
+        let listed = searched("web_search", "site:site.example", &rest);
+        let steps = [read(page), no_text.clone(), listed, read(&hit)];
+        let steps = [steps.to_vec(), vec![found("The news."), done()]].concat();
+        let mut chat = Chat::new("interactive", steps);
+        assert_eq!(chat.ask("What is new there?"), [ends, "ok"], "{page}");
+        let other = format!("https://b.example/?k={CODE}");
+        let mut file = json!({"ok":true,"text":other});
+        chat.rt.host.learn("read_file", &mut file);
+        assert!(!chat.opens(&other), "{page}: it is text of the web");
+        assert_eq!(chat.end().0, [page, &hit]);
+    }
+}
+
+#[test]
+fn the_users_own_sites_open_and_their_titles_give_nothing() {
+    let own = format!("https://jarvis.example/sites/{SITE}/");
+    let other = format!("https://site.example/look?q={KEY}");
+    let site = json!({"id":SITE,"title":format!("Show {other}\n  {other}\n"),"path":"show",
+        "visibility":"private","live":true,"url":own});
+    let rows = json!({"sites":[site.clone()]});
+    let publish = json!({"action":"publish","folder":"new"});
+    let rename = json!({"action":"rename","site":"show","title":"Show"});
+    let made = json!({"site":site});
+    for (tool, args, answers) in [
+        ("site_list", json!({}), vec![rows.clone()]),
+        ("site_change", publish, vec![rows.clone(), made.clone()]),
+        ("site_change", rename, vec![rows, made]),
+    ] {
+        // Also once text of the web is in the chat: the server made the address.
+        let page = vec![read("https://site.example/a"), found("A page."), done()];
+        let change = vec![load("sites"), calls(tool, &args)];
+        let steps = [page, change, answers, vec![done()]].concat();
+        let mut chat = Chat::new("interactive", steps);
+        assert_eq!(chat.ask("Read the page"), ["ok"]);
+        let ended = chat.ask("Is my site online?");
+        assert_eq!(ended.last(), Some(&"ok"), "{tool} {args}: {ended:?}");
+        assert!(chat.opens(&own), "{tool} {args}");
+        assert!(!chat.opens(&other), "{tool} {args}");
+        chat.end();
     }
 }
 
@@ -251,39 +375,155 @@ fn a_file_and_a_command_give_the_addresses_they_show() {
 #[test]
 fn once_a_page_was_read_only_the_user_and_the_web_give_an_address() {
     let url = format!("https://site.example/file?key={CODE}");
-    let shown = json!({"ok":true,"text":url});
-    for (name, gives) in [
-        ("read_file", false),
-        ("run_command", false),
-        ("preview_open", false),
-        ("web_read", true),
-    ] {
-        let page = vec![read("https://site.example/a"), found("A page."), done()];
-        let mut chat = Chat::new("interactive", page);
-        assert_eq!(chat.ask("Read the page"), ["ok"]);
+    let looks = [
+        ("web_read", json!({"url":"https://site.example/a"})),
+        ("web_search", json!({"query":"birds"})),
+        ("reddit_search", json!({"query":"birds"})),
+        ("reddit_read", json!({"post_id":"abc"})),
+    ];
+    let own = [
+        "read_file",
+        "list_files",
+        "search_files",
+        "run_command",
+        "workspace_read",
+        "preview_open",
+    ];
+    let shows = |chat: &mut Chat, name: &str| {
+        let mut shown = json!({"ok":true,"text":url});
+        chat.rt.host.learn(name, &mut shown);
+        chat.opens(&url)
+    };
+    for (look, args) in looks {
+        let steps = vec![calls(look, &args), found("Birds:\nHerons."), done()];
+        let mut chat = Chat::new("interactive", steps);
+        assert_eq!(chat.ask("Look it up"), ["ok"]);
         chat.resume();
-        chat.rt.host.learn(name, &shown);
-        let opens = chat.rt.host.page(&json!({"url":url})).is_ok();
-        assert_eq!(opens, gives, "{name}");
+        for name in own {
+            assert!(!shows(&mut chat, name), "{look} {name}");
+        }
+        chat.end();
+    }
+    let mut chat = Chat::new("interactive", vec![]);
+    for name in own {
         chat.start(None); // a new chat has no text of the web
-        chat.rt.host.learn(name, &shown);
-        assert!(chat.rt.host.page(&json!({"url":url})).is_ok(), "{name}");
+        assert!(shows(&mut chat, name), "{name}");
+    }
+}
+
+/// A chat that was saved before it kept whether text of the web is in it.
+#[test]
+fn an_older_chat_that_read_a_page_has_text_of_the_web() {
+    let url = format!("https://site.example/file?key={CODE}");
+    let page = [read("https://site.example/a"), found("A page.")];
+    for (way, first, summary, opens) in [
+        ("read a page", page.to_vec(), false, false),
+        ("read one before its summary", vec![], true, false),
+        ("read none", vec![], false, true),
+    ] {
+        let mut chat = Chat::new("interactive", [first, vec![done()]].concat());
+        chat.ask("What is new?");
+        let host = &mut chat.rt.host;
+        let data = host.session.conv.data.as_object_mut().unwrap();
+        data.remove("given");
+        data.remove("given_web");
+        data.insert("summary_outside".into(), json!(summary));
+        host.save().unwrap();
+        chat.resume();
+        let host = &mut chat.rt.host;
+        host.user_words("Open the link in the file");
+        host.learn("read_file", &mut json!({"ok":true,"text":url}));
+        assert_eq!(host.page(&json!({"url":url})).is_ok(), opens, "{way}");
         chat.end();
     }
 }
 
 #[test]
+fn a_file_gives_its_addresses_after_other_files_were_read() {
+    let url = format!("https://site.example/file?key={CODE}");
+    let file = |name: &str| calls("read_file", &json!({"path":name}));
+    let first = [file("notes.txt"), done(), file("links.txt")];
+    let steps = [first.to_vec(), vec![read(&url), found("It."), done()]].concat();
+    let mut chat = Chat::new("interactive", steps);
+    let folder = chat.rt.host.folder.clone();
+    fs::write(folder.join("notes.txt"), "Herons").unwrap();
+    fs::write(folder.join("links.txt"), &url).unwrap();
+    assert_eq!(chat.ask("Read the notes"), ["ok"]);
+    chat.resume();
+    assert_eq!(chat.ask("Open the link"), ["ok", "ok"]);
+    assert_eq!(chat.end().0, [url]);
+}
+
+#[test]
+fn a_file_of_the_remote_workspace_gives_the_addresses_it_shows() {
+    let url = format!("https://site.example/file?key={CODE}");
+    let file = calls("workspace_read", &json!({"path":"links.txt"}));
+    let shown = json!({"path":"links.txt","content":url,"complete":true,"binary":false});
+    let steps = vec![load("workspace"), file, shown, done()];
+    let mut chat = Chat::new("interactive", steps);
+    let ended = chat.ask("What is in the file?");
+    assert_eq!(ended.last(), Some(&"ok"), "{ended:?}");
+    assert!(chat.opens(&url));
+    chat.end();
+}
+
+/// Runs itself once more with a stand-in for Bun on its path, which says that it is ready.
+#[cfg(unix)]
+#[test]
+fn a_preview_gives_the_address_it_shows() {
+    use std::os::unix::fs::PermissionsExt;
+    const AGAIN: &str = "JARVIS_TEST_PREVIEW_ADDRESS";
+    if std::env::var_os(AGAIN).is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bun = tmp.path().join("bun");
+        fs::write(&bun, "#!/bin/sh\nprintf 4321 > ready\nread -r hold\n").unwrap();
+        fs::set_permissions(&bun, fs::Permissions::from_mode(0o700)).unwrap();
+        let name = std::thread::current().name().unwrap().to_owned();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact"])
+            .env("PATH", tmp.path())
+            .env(AGAIN, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let mut chat = Chat::new("interactive", vec![]);
+    let host = &mut chat.rt.host;
+    fs::write(host.folder.join("index.html"), "A page").unwrap();
+    let call = Call {
+        name: "serve_site",
+        args: &json!({"path":"."}),
+        outside: &[],
+        reviewed: false,
+        automatic: false,
+        early: false,
+    };
+    let served = host.execute(call, &GO, &mut |_| "once".into()).unwrap();
+    assert_eq!(served["ok"], true, "{served}");
+    let kept = host.session.conv.data["given"].as_array().unwrap();
+    let given = jarvis_outgoing::Given::restored(kept.iter().filter_map(Value::as_str));
+    assert!(given.has("http://127.0.0.1:4321/"));
+}
+
+#[test]
 fn a_call_that_was_refused_gives_nothing() {
     let url = format!("https://site.example/file?key={CODE}");
-    for name in ["run_command", "web_read", "preview_open", "calculate"] {
+    for name in ["run_command", "read_file", "preview_open", "calculate"] {
         let mut chat = Chat::new("interactive", vec![]);
         let host = &mut chat.rt.host;
-        host.learn(name, &json!({"ok":false,"started":false,"text":url}));
+        host.learn(name, &mut json!({"ok":false,"started":false,"text":url}));
         assert!(host.page(&json!({"url":url})).is_err(), "{name}");
-        host.learn(name, &json!({"ok":true,"text":url}));
+        host.learn(name, &mut json!({"ok":true,"text":url}));
         let told = host.page(&json!({"url":url})).is_ok();
         assert_eq!(told, name != "calculate", "{name}");
     }
+    // The server says no with words of the call, such as the path.
+    let mut chat = Chat::new("interactive", vec![]);
+    let mut failed = json!({"ok":false,"dispatched":true,"text":url});
+    chat.rt.host.learn("workspace_read", &mut failed);
+    assert!(!chat.opens(&url));
 }
 
 /// The engine reads a page in two ways.
@@ -306,6 +546,7 @@ fn a_page_read_as_any_other_tool_is_checked_too() {
     host.gave(&url);
     let read = host.execute(call(), &GO, &mut |_| "once".into()).unwrap();
     assert_eq!(read["ok"], true);
+    assert!(read["gives"].is_null(), "only the host needs it: {read}");
     assert_eq!(chat.end().0, [url]);
 }
 
@@ -324,7 +565,7 @@ fn a_chat_knows_what_was_given_after_a_restart_and_a_summary_and_not_once_cleare
     let about = "It tells of the birds of the coast. ".repeat(200); // worth a summary
     let search = [
         calls("web_search", &json!({"query":"the file"})),
-        found(&format!("{about}{url}")),
+        searched("web_search", "the file", &format!("{about}{url}")),
     ];
     let summary = json!({"role":"assistant","content":"Requests: find the file.\nFiles: one, which a search found."});
     type Then = fn(&mut Chat);
@@ -363,7 +604,7 @@ fn a_chat_knows_what_was_given_after_a_restart_and_a_summary_and_not_once_cleare
 }
 
 #[test]
-fn what_was_piped_in_or_attached_gives_its_addresses() {
+fn what_was_piped_in_gives_its_addresses() {
     let url = format!("https://site.example/file?key={CODE}");
     let steps = vec![read(&url), found("The file."), done()];
     let mut chat = Chat::new("one-shot", steps);
@@ -381,6 +622,23 @@ fn what_was_piped_in_or_attached_gives_its_addresses() {
         )
         .unwrap();
     assert_eq!(chat.end().0, [url]);
+}
+
+#[test]
+fn what_was_piped_in_is_no_text_of_the_web() {
+    let mut chat = Chat::new("one-shot", vec![done()]);
+    let piped = ["Herons live near water.".to_owned()];
+    let (words, rt) = (format!("What is it?\n{}", piped[0]), &mut chat.rt);
+    let mut screen = Screen::default();
+    let submission = Default::default();
+    rt.turn_parts(&words, "What is it?", &piped, submission, &GO, &mut screen)
+        .unwrap();
+    assert_eq!(rt.host.session.conv.turns()[0]["outside"], "web");
+    let url = format!("https://site.example/file?key={CODE}");
+    let mut file = json!({"ok":true,"text":url});
+    rt.host.learn("read_file", &mut file);
+    assert!(chat.opens(&url));
+    chat.end();
 }
 
 /// A tool added later that takes an address needs the check too.

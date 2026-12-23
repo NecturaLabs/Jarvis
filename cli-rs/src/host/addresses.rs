@@ -39,21 +39,32 @@ impl Client {
         self.session.conv.data[GIVEN] = json!(given.newest());
     }
 
-    /// Remember the addresses in a result. A call that was refused tells of none, and once text of
+    /// Whether text of the web is in the chat. One that was saved before this was kept has some
+    /// when a turn or its summary read text from outside.
+    pub(super) fn has_web(&mut self) -> bool {
+        let conv = &mut self.session.conv;
+        if !conv.data[WEB].is_boolean() {
+            let mut origins = conv.turns().iter().map(|turn| turn["outside"].as_str());
+            let read = origins.any(|from| from.is_some_and(|from| !from.is_empty()));
+            conv.data[WEB] = json!(read || conv.data["summary_outside"] == true);
+        }
+        conv.data[WEB] == true
+    }
+
+    /// Remember the addresses in a result. Of what the server looked up, the gateway says which
+    /// part is not the model's own words. A call that was refused tells of none, and once text of
     /// the web is in the chat, neither does a file, a command or a preview: a page could have the
     /// model write an address there and read it back.
-    pub(super) fn learn(&mut self, name: &str, result: &Value) {
-        if result["ok"] != true && result["dispatched"] != true {
-            return;
+    pub(super) fn learn(&mut self, name: &str, result: &mut Value) {
+        let gives = result.as_object_mut().and_then(|all| all.remove("gives"));
+        for text in gives.iter().filter_map(Value::as_array).flatten() {
+            self.gave(text.as_str().unwrap_or_default());
         }
-        let data = &mut self.session.conv.data;
-        if is_web(name) {
-            data[WEB] = json!(true);
-        } else if !is_work(name) || data[WEB] == true {
-            return;
-        }
-        if let Some(text) = result["text"].as_str() {
-            self.gave(text);
+        let (ok, sent) = (result["ok"] == true, result["dispatched"] == true);
+        if is_web(name) && (ok || sent) {
+            self.session.conv.data[WEB] = json!(true);
+        } else if is_work(name) && (ok || sent && tools::local(name)) && !self.has_web() {
+            self.gave(result["text"].as_str().unwrap_or_default());
         }
     }
 
