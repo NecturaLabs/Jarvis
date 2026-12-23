@@ -1404,6 +1404,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   after Jarvis has read a page also an e-mail address, a phone number or a private address.
 - A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
   When a stopped command was not seen to end, Jarvis says that something of it may still be running.
+- A command in the background that you stop while it starts ends at once, and is never said to run. When it was not seen
+  to end, Jarvis says that something of it may still be running.
+- A server that `run_command` keeps in the background runs until it is stopped, its time is over or Jarvis ends, from
+  whichever window you asked for it.
+- When Jarvis is killed, the command it runs ends with it, and a `run_command` begins only once that is sure. What a
+  `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
