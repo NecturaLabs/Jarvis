@@ -69,7 +69,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `host-rs/tools/src/lib.rs` | The private socket to Python and its messages |
 | `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server, which may also be its clock and stand in for the programs it starts. Never installed. |
 | `tools-web/src/lib.rs` | `Web::call`, one tool call and its answer |
-| `tools-web/src/guard.rs` | Which addresses may be reached |
+| `tools-web/src/guard.rs` | Which addresses may be reached; which are public is in `cli-rs/outgoing` |
 | `tools-web/src/address.rs` | Reading, checking and joining web addresses |
 | `tools-web/src/client.rs`, `wire.rs` | HTTP/1.1 and HTTP/2, TLS, names and sockets |
 | `tools-web/src/proxy.rs` | The only way out of a download's sandbox: public addresses, a credential and one count of bytes |

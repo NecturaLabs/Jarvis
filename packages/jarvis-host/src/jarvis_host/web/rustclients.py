@@ -15,7 +15,7 @@ import weakref
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis import contract, wording
-from jarvis.operations import OperationError, Result
+from jarvis.operations import OperationError, OperationRefusedError, Result
 from jarvis.web.guard import public_client
 from jarvis.web.page import (
     MAX_BYTES,
@@ -37,6 +37,7 @@ from jarvis_host.web.arctic import (
     RedditUnavailableError,
 )
 from jarvis_host.web.ops import Clients
+from jarvis_host.web.outgoing import after_outside
 from jarvis_host.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
 
 if TYPE_CHECKING:
@@ -60,6 +61,16 @@ _SERVICE_S = (
     2 * (_LIMITS["name_s"] + 2 * _LIMITS["connect_s"] + 2 * _LIMITS["answer_s"]) + _MARGIN_S
 )
 _SESSIONS = itertools.count(1)
+
+
+def _raise_refused(said: dict[str, Any]) -> None:
+    """Pass on that the program did not send a query or a place: Python would not either.
+
+    Raises:
+        OperationRefusedError: it may not leave this PC.
+    """
+    if said.get("refused"):
+        raise OperationRefusedError(said["text"])
 
 
 class RustTools:
@@ -121,7 +132,8 @@ class RustTools:
         `now` is on this PC's clock.
 
         Raises:
-            OperationError: the tool failed; the words are Jarvis's own.
+            OperationError: the tool failed or the place may not leave this PC; the words are
+                Jarvis's own.
         """
         weather, ahead = config.weather, now.utcoffset()
         setting = {
@@ -131,6 +143,7 @@ class RustTools:
             "home": {"place": weather.place, "point": weather.coordinates or None},
             "temperature_unit": weather.temperature_unit,
             "wind_unit": weather.wind_unit,
+            "outside": after_outside(),  # what a place may carry then is checked there too
         }
         try:
             said = self.ask_service(name, args, within=_SERVICE_S, setting=setting)
@@ -139,6 +152,7 @@ class RustTools:
             raise OperationError(msg) from exc
         if not said:
             return None
+        _raise_refused(said)
         if not said["ok"]:
             raise OperationError(said["text"])
         return Result(said["text"], spoken=said["spoken"] or "", note=said["note"] or "")
@@ -160,6 +174,7 @@ class RustSearch(Searxng):
             raise SearchUnavailableError(_SAID["search"]["down"]) from exc
         if not said:
             return None
+        _raise_refused(said)
         found: dict[str, Any] = said["found"] if said["ok"] else said
         if (engines := found["engines"]) is not None:
             self._note_engines(engines["answered"], engines["silent"])

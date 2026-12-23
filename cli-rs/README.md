@@ -89,7 +89,7 @@ resumes or reads them. The next chat or call opened in the terminal or an editor
 
 What the people in the call say goes to your signed-in server to find the wake word and to write requests down. Tell them.
 
-## Which pages Jarvis opens
+## What Jarvis opens and searches for
 
 An address that you wrote or piped in, that a search found or a page showed in the chat, or that belongs to one of your
 hosted sites, opens as it is. One from a file, a preview or a command does too, until text of the web comes into the chat.
@@ -98,6 +98,10 @@ callers say counts like your own words do in yours.
 One that Jarvis put together itself is refused when it holds a key, a token, a password or a card number, unless it leads to
 this computer. The crate `outgoing` holds the rule, and `host-rs/tools-web` reads addresses with it, too. The chat keeps
 digests of the addresses, never the addresses, so a resumed or compacted chat still knows them.
+
+A search, or a place whose weather is looked up, is not sent when it holds a key, a token, a password or a card number.
+Once the chat holds text from a page, a file or a command, it is not sent with an e-mail address, a phone number or the address of
+a private network either, and in the chat of a call never. Jarvis is told which kind of text it was and searches without it.
 
 ## Answer a clarifying question
 

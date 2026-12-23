@@ -201,6 +201,129 @@ fn an_address_that_was_given_opens_as_it_is() {
     }
 }
 
+/// What the model is told instead of a search or a place that was looked up.
+fn not_sent(kind: &str, why: &str) -> String {
+    let said = WEB.at("outgoing").at("said");
+    said.at(kind).words().replace("{why}", said.at(why).words())
+}
+
+/// The search and the place are asked of others than the user's own computer and server.
+#[test]
+fn a_look_up_with_a_secret_in_it_never_leaves() {
+    let coded: String = KEY.bytes().map(|byte| format!("%{byte:02x}")).collect();
+    let spaced = KEY.replace('_', "_\u{200b}");
+    for channel in CHANNELS {
+        for (tool, args, kind) in [
+            (
+                "web_search",
+                json!({"query":format!("who has {KEY}")}),
+                "search",
+            ),
+            ("web_search", json!({"query":KEY,"read":1}), "search"),
+            ("web_search", json!({"query":coded}), "search"),
+            ("web_search", json!({"query":spaced}), "search"),
+            ("web_search", json!({"query":CARD}), "search"),
+            ("reddit_search", json!({"query":KEY}), "search"),
+            (
+                "reddit_search",
+                json!({"query":&CARD[..10],"subreddit":&CARD[10..].replace(' ', "")}),
+                "search",
+            ),
+        ] {
+            let mut chat = Chat::new(channel, vec![calls(tool, &args), done()]);
+            assert_eq!(chat.ask("Look it up"), ["blocked"], "{channel} {args}");
+            let state = chat.rt.host.p.state.clone();
+            let log = fs::read_to_string(state.join("audit.jsonl")).unwrap();
+            let (_, sent) = chat.end();
+            assert!(
+                sent.iter().all(|body| body["query"].is_null()),
+                "{channel} {args}"
+            );
+            let told = told(&sent);
+            assert!(
+                told.contains(&not_sent(kind, "secret")),
+                "{channel}: {told}"
+            );
+            for part in [KEY, CARD, coded.as_str()] {
+                assert!(!log.contains(part) && !told.contains(part), "{channel}");
+            }
+        }
+    }
+}
+
+/// How a look-up ends in the host, in a request that read `outside`.
+fn looked_up(chat: &mut Chat, name: &str, args: &Value, outside: &[String]) -> Value {
+    let call = Call {
+        name,
+        args,
+        outside,
+        reviewed: false,
+        automatic: false,
+        early: false,
+    };
+    // Without a wait for the network: a call that may leave ends as cancelled.
+    let stop = AtomicBool::new(true);
+    let host = &mut chat.rt.host;
+    host.execute(call, &stop, &mut |_| "once".into()).unwrap()
+}
+
+#[test]
+fn a_secret_place_and_after_outside_text_a_private_one_are_not_looked_up() {
+    let mail = "someone@mail.example";
+    let looks = [
+        ("weather", json!({"place":mail}), "place"),
+        ("web_search", json!({"query":mail}), "search"),
+        ("reddit_search", json!({"query":mail}), "search"),
+    ];
+    let page = ["A page.".to_owned()];
+    let mut chat = Chat::new("interactive", vec![]);
+    let place = json!({"place":KEY});
+    let said = looked_up(&mut chat, "weather", &place, &[]);
+    assert_eq!(said["text"], not_sent("place", "secret"));
+    assert_eq!(
+        (&said["ok"], &said["started"], &said["reason"]),
+        (&json!(false), &json!(false), &json!("blocked"))
+    );
+    for (name, args, kind) in &looks {
+        let refused = not_sent(kind, "email");
+        // The user's own words, with nothing else in the chat.
+        chat.start(None);
+        let said = looked_up(&mut chat, name, args, &[]);
+        assert_eq!(said["reason"], "cancelled", "{name}: {said}");
+        let said = looked_up(&mut chat, name, args, &page);
+        assert_eq!(said["text"], refused, "{name}: in this request");
+        chat.rt.host.learn("web_read", &mut json!({"ok":true}));
+        let said = looked_up(&mut chat, name, args, &[]);
+        assert_eq!(said["text"], refused, "{name}: earlier in the chat");
+    }
+    let mut chat = Chat::new("callers", vec![]);
+    for (name, args, kind) in &looks {
+        let said = looked_up(&mut chat, name, args, &[]);
+        assert_eq!(said["text"], not_sent(kind, "email"), "{name}: callers");
+    }
+}
+
+/// A turn that read a file or a command's output is marked, though it read no page.
+#[test]
+fn a_turn_that_read_text_from_outside_counts_for_the_next() {
+    let search = json!({"query":"someone@mail.example"});
+    let mut chat = Chat::new("interactive", vec![]);
+    assert_eq!(
+        looked_up(&mut chat, "web_search", &search, &[])["reason"],
+        "cancelled"
+    );
+    let conv = &mut chat.rt.host.session.conv;
+    conv.append("Look at it", "Seen.", vec![], "web", "", 0.0);
+    let said = looked_up(&mut chat, "web_search", &search, &[]);
+    assert_eq!(said["text"], not_sent("search", "email"));
+    // And after a summary took its place.
+    let data = &mut chat.rt.host.session.conv.data;
+    data["turns"] = json!([]);
+    data["summary_outside"] = json!(true);
+    let said = looked_up(&mut chat, "web_search", &search, &[]);
+    assert_eq!(said["text"], not_sent("search", "email"));
+}
+
 /// What the server says of a search, with the words that were searched for at its start.
 fn searched(tool: &str, query: &str, rest: &str) -> Value {
     let named = match tool {
@@ -229,9 +352,17 @@ fn the_words_of_a_search_give_no_address() {
     for (channel, tool, rest) in all.into_iter().chain(others) {
         for (written, address) in &own {
             let query = format!("https://site.example/look?q={written}");
-            let search = calls(tool, &json!({"query":query}));
-            let mut chat = Chat::new(channel, vec![search, searched(tool, &query, rest), done()]);
-            assert_eq!(chat.ask("Look it up"), ["ok"], "{channel} {tool}");
+            let args = json!({"query":query});
+            let mut chat = Chat::new(channel, vec![calls(tool, &args), done()]);
+            assert_eq!(chat.ask("Look it up"), ["blocked"], "{channel} {tool}");
+            assert!(!chat.opens(address), "{channel} {tool} {address}");
+            chat.end();
+            // Were it sent, its answer would give what was found, and not what was searched for.
+            let mut chat = Chat::new(channel, vec![searched(tool, &query, rest)]);
+            let host = &mut chat.rt.host;
+            let mut answer = host.gateway.execute(tool, &args, &GO);
+            assert_eq!(answer["ok"], true, "{channel} {tool}: {answer}");
+            host.learn(tool, &mut answer);
             assert!(!chat.opens(address), "{channel} {tool} {address}");
             assert!(chat.opens(&hit), "{channel} {tool}: what it found opens");
             chat.end();
