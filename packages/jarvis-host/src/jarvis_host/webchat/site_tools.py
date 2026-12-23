@@ -16,6 +16,7 @@ from jarvis.policy import Origin
 from jarvis_host.webchat.proof import UNFINISHED
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import (
+    VISIBILITY,
     SiteError,
     validate_ttl_hours,
 )
@@ -89,7 +90,7 @@ class SiteTools:
         if (
             request.cancelled()
             or scope not in {"CHANGE", "FILES", "SHELL"}
-            or not (intent == action or (intent in {"public", "private"} and action == "build"))
+            or not (intent == action or (action == "build" and intent in VISIBILITY))
         ):
             raise OperationRefusedError(_NOT_ASKED)
         return self._stage(args, row, intent or "")
