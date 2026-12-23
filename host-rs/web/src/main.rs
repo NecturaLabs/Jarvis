@@ -1,11 +1,11 @@
 //! `jarvis-web`: the front door of Jarvis Web.
 //!
 //! The Python server starts this program with a private socket as its standard input, and over it
-//! gives it the address to serve and what to know (`link`). A request this program does not answer
-//! itself goes back to the Python server on a socket of its own.
+//! gives it the address to serve and what to know (`link`). This program answers every request. What
+//! only the Python server knows or does it asks for (`link::Question`).
 //!
 //! `jarvis-web serve` is the other way round (`start`): this program reads what the site needs, and
-//! starts the Python server for what is left.
+//! starts the Python server for those questions.
 
 mod api;
 mod door;
@@ -26,14 +26,22 @@ mod speech;
 mod start;
 mod store;
 mod streams;
+mod sweep;
 mod tls;
 mod told;
 mod words;
 mod workspace;
 
-use std::{io::Write as _, os::fd::OwnedFd, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    io::Write as _,
+    os::fd::OwnedFd,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context as _;
+use jarvis_program::log::{Event, Level};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
@@ -80,16 +88,19 @@ async fn serve() -> anyhow::Result<()> {
         signal(SignalKind::hangup())?,
     ];
     let (link, hello, sockets) = Link::open(std::io::stdin()).await?;
-    hold(hello, sockets, Arc::new(link), None).await
+    let never = std::future::pending();
+    hold(hello, sockets, Arc::new(link), None, never).await
 }
 
-/// Holds the address until the Python server at the other end of `link` is gone. Once it serves, it
-/// says `listening`, or tells the Python server that waits to hear it.
+/// Holds the address until the Python server at the other end of `link` is gone, or `stop` asks for the
+/// end: then the running requests are set aside first. Once it serves, it says `listening`, or tells the
+/// Python server that waits to hear it.
 pub async fn hold(
     hello: Hello,
     mut sockets: Vec<OwnedFd>,
     link: Arc<Link>,
     listening: Option<&str>,
+    stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!sockets.is_empty(), "no address to serve");
     let listener = std::net::TcpListener::from(sockets.remove(0));
@@ -104,11 +115,8 @@ pub async fn hold(
         _ => None,
     };
     let requests = door.requests_of_accounts();
-    let mut cut = None;
-    if let Some(life) = &requests {
-        // Before anyone may send: what waits longest goes on first.
-        cut = Some((Arc::clone(life), life.reserve().await));
-    }
+    // Before anyone may send: what waits longest goes on first.
+    let cut = requests.reserve().await;
     match listening {
         Some(listening) => {
             let mut out = std::io::stdout();
@@ -122,15 +130,25 @@ pub async fn hold(
         None => tokio::spawn(plain::accept(listener, connections, Arc::clone(&door))),
     };
     let udp = quic.map(|endpoint| tokio::spawn(tls::accept_quic(endpoint, Arc::clone(&door))));
-    if let Some((life, cut)) = cut {
-        tokio::spawn(life.resume(cut));
+    tokio::spawn(Arc::clone(&requests).resume(cut));
+    let ends = async {
+        stop.await;
+        let began = Instant::now();
+        // What the requests need of the Python server still comes meanwhile.
+        let cut = requests.drain().await;
+        Event::new(Level::Info, "program.stopped", "The web server stopped")
+            .count("cut_runs", cut as u64)
+            .took(began.elapsed())
+            .write();
+        link.close();
+        std::future::pending().await // `listen` hears of it
+    };
+    tokio::select! {
+        () = ends => {}
+        () = link.listen(|asked| {
+            tokio::spawn(Arc::clone(&requests).tell(asked));
+        }) => {}
     }
-    link.listen(|asked| {
-        if let Some(life) = &requests {
-            tokio::spawn(Arc::clone(life).tell(asked));
-        }
-    })
-    .await;
     tcp.abort();
     if let Some(udp) = udp {
         udp.abort();

@@ -26,7 +26,7 @@ Holds Jarvis Web's address in front of the Python server
 | `plain.rs` | HTTP/1.1, and passing a connection on byte for byte |
 | `tls.rs` | TLS, HTTP/2 and HTTP/3 |
 | `quic.rs` | `quinn` as the `h3` crate wants it |
-| `streams.rs` | One HTTP/2 or HTTP/3 request passed on as HTTP/1.1 |
+| `streams.rs` | One HTTP/2 or HTTP/3 request, read as the same request over HTTP/1.1 |
 | `head.rs` | Request and reply heads |
 | `api/mod.rs` | Who may ask what about accounts, and the shape of an answer |
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
@@ -48,13 +48,14 @@ Holds Jarvis Web's address in front of the Python server
 | `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over a talk with `speech/` |
 | `speech/mod.rs`, `places.rs`, `sound.rs`, `kept.rs` | What an account has the speech models do, one thing of a kind at once; its recordings and spoken replies; WAV and Opus |
 | `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
-| `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
+| `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. `jarvis-reader` does the look-up over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/calls.rs`, `messages.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
 | `web/src/start.rs` | `jarvis-web serve`: this program first, with the Python server behind it for what only that one does |
+| `web/src/sweep.rs` | What `jarvis-web serve` tidies up every six hours: recordings that nobody sent, old logs, and chats that were quiet for a week, which it compresses |
 | `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page, which Python tells the program when Python is first |
 | `serving/src/certificate.rs` | The certificate the server makes for itself, kept while it is good for the site's name |
 | `accounts/src/lib.rs`, `site.rs` | How those files are opened, made and changed, and what the owner switches with a file: maintenance and the web filters |
@@ -296,6 +297,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
 | `services/src/environment.rs` | Whether everything in the Python environment came with Jarvis, and its removal |
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
+| `services/src/programs.rs` | Whether a Rust program can be used: it is there, whole, and of the version and sources that are wanted |
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
 | `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |

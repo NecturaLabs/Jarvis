@@ -117,7 +117,6 @@ GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 ALLOW, REVOKE = "/api/access/allow", "/api/access/revoke"
 ACCOUNT, DEVICES, PREFS = "/api/accounts/", "/api/devices/", "/api/preferences"
 TOKEN = "/device/token"
-HANDED_ON = "handed on: "  # marks a step the Python server answers behind the program too
 CLOSED = "closed: "  # marks a step asked during maintenance, which turns it away
 RENEWAL = {"grant_type": "refresh_token", "refresh_token": "$refresh_token"}
 
@@ -128,8 +127,8 @@ STEPS: list[tuple[str, Step]] = [
     ("me, the owner on the page", get("/api/me", "owner", extra=f"Origin: {PAGE}\r\n")),
     ("me before the terms", get("/api/me", "second")),
     ("me, revoked", get("/api/me", "gone")),
-    (HANDED_ON + "me with a chat", get("/api/me?init=1", "tester")),
-    (HANDED_ON + "me, damaged settings", get("/api/me", "discord")),
+    ("me with a chat", get("/api/me?init=1", "tester")),
+    ("me, damaged settings", get("/api/me", "discord")),
     ("me, two sessions", get("/api/me", "tester", cookies="__Host-jarvis-chat={owner}")),
     ("me, two cookie headers", get("/api/me", "tester", extra="Cookie: a=b\r\n")),
     (
@@ -146,12 +145,10 @@ STEPS: list[tuple[str, Step]] = [
     ("usage with the status", get("/api/usage?status=1", "tester")),
     ("usage with another query", get("/api/usage?status=2#x", "owner")),
     # Cross-site requests, cookies and bodies.
-    (HANDED_ON + "consent from elsewhere", post("/api/consent", {}, "second", origin="https://e")),
-    (HANDED_ON + "consent from nowhere", post("/api/consent", {}, "second", origin="")),
-    (HANDED_ON + "consent as a list", post("/api/consent", [], "second")),
-    (HANDED_ON + "consent, no json", post("/api/consent", "{'a'}", "second")),
-    (HANDED_ON + "consent, not a number", post("/api/consent", '{"version": NaN}', "second")),
-    (HANDED_ON + "consent, half a letter", post("/api/consent", r'{"a": "\ud800"}', "second")),
+    ("consent from elsewhere", post("/api/consent", {}, "second", origin="https://e")),
+    ("consent from nowhere", post("/api/consent", {}, "second", origin="")),
+    ("consent as a list", post("/api/consent", [], "second")),
+    ("consent, no json", post("/api/consent", "{'a'}", "second")),
     ("consent to old terms", post("/api/consent", {"version": "old"}, "second")),
     ("consent, a stranger", post("/api/consent", {"version": TERMS_VERSION})),
     ("settings before the terms", post(PREFS, {"preferences": {}}, "second")),
@@ -246,9 +243,9 @@ STEPS: list[tuple[str, Step]] = [
         )
     ),
     # Computers.
-    (HANDED_ON + "a computer with an odd name", post("/device/start", {"name": "é\u202e"})),
+    ("a computer with an odd name", post("/device/start", {"name": "é\u202e"})),
     ("a computer asks", post("/device/start", {"name": " My  PC", "system": 1}, origin="")),
-    (HANDED_ON + "a computer asks for nothing", post("/device/start", "[]", origin="")),
+    ("a computer asks for nothing", post("/device/start", "[]", origin="")),
     ("not yet", post(TOKEN, {"grant_type": GRANT, "device_code": "$device_code"})),
     ("too soon", post(TOKEN, {"grant_type": GRANT, "device_code": "$device_code"})),
     ("no such code", post(TOKEN, {"grant_type": GRANT, "device_code": 1})),
@@ -347,7 +344,6 @@ def test_every_step_of_an_account_is_the_same_on_both(
     for name, step in STEPS:
         replies: list[str] = []
         heard: list[list[tuple[str, ...]]] = []
-        before = len(sides[1].handed_on)
         for side in sides:
             _pin(side)
             maintenance.switch(side.site.root, closed=closed or name.startswith(CLOSED))
@@ -364,12 +360,9 @@ def test_every_step_of_an_account_is_the_same_on_both(
         assert replies[0].startswith("HTTP/1.1 "), name
         secrets = re.compile(r"code_verifier=[\w-]{64}")
         assert secrets.sub("", repr(heard[1])) == secrets.sub("", repr(heard[0])), name
-        was_handed_on = len(sides[1].handed_on) > before
-        # Whom a closed site turns away may be told so before the reason to hand it on is met.
+        assert not sides[1].handed_on, name
         is_turned_away = maintenance.WORDS in replies[0]
         assert is_turned_away == name.startswith(CLOSED) or closed, name
-        if not (is_turned_away and name.startswith(HANDED_ON)):
-            assert was_handed_on == name.startswith(HANDED_ON), name
     python, rust = (kept_files(side.site.root) for side in sides)
     assert rust == python
 
@@ -466,7 +459,7 @@ def test_a_cookie_is_given_again_daily_where_it_then_lasts_longer(
         assert not side.handed_on
 
 
-def test_accounts_kept_by_an_earlier_version_are_first_for_the_python_server(
+def test_accounts_kept_by_an_earlier_version_are_brought_up_to_date(
     sides: tuple[Side, Side],
 ) -> None:
     for side in sides:
@@ -480,7 +473,7 @@ def test_accounts_kept_by_an_earlier_version_are_first_for_the_python_server(
         copy.replace(side.store.file)
         remember(side, "session", side.send(_google("tester")(side)).decode())
         assert b'"name": "tester' in side.send(get("/api/me", "session")(side))
-    assert len(sides[1].handed_on) == 1
+    assert not sides[1].handed_on
 
 
 def test_one_sign_in_too_many_ends_the_one_unused_longest(sides: tuple[Side, Side]) -> None:
@@ -524,6 +517,24 @@ def test_a_visit_is_noted_once_a_minute(sides: tuple[Side, Side]) -> None:
             ((account, browser, name),) = seen(side)
             assert name == "Chrome"
             assert (account > before, browser > before) == (is_noted, is_noted)
+
+
+def test_the_page_from_elsewhere_reads_files_and_may_ask_first(sides: tuple[Side, Side]) -> None:
+    host, first = "Host: chat.example.test\r\n", "Access-Control-Request-Method: POST\r\n"
+    asked = [("GET", "/chat.css", PAGE, ""), ("GET", "/chat.css", f"{PAGE}.", "")]
+    asked += [
+        ("OPTIONS", path, origin, first)
+        for path in ("/api/me", "/chat.css", "/nothing")
+        for origin in (PAGE, f"{PAGE}.", "null", "https://chat.example.test")
+    ]
+    for method, path, origin, more in asked:
+        request = f"{method} {path} HTTP/1.1\r\n{host}Origin: {origin}\r\n{more}\r\n"
+        python, ours = (re.sub(rb"\r\nDate: [^\r]+", b"", side.send(request)) for side in sides)
+        assert ours == python, request
+        assert (f"Allow-Origin: {PAGE}\r\n".encode() in ours) == (origin == PAGE), request
+    # The space after a value is none of it (RFC 9110, section 5.5).
+    spaced = sides[1].send(f"GET /chat.css HTTP/1.1\r\n{host}Origin: {PAGE} \r\n\r\n")
+    assert f"Allow-Origin: {PAGE}\r\n".encode() in spaced
 
 
 def test_a_body_that_comes_late_or_not_at_all_is_refused_alike(sides: tuple[Side, Side]) -> None:
@@ -648,20 +659,60 @@ def test_both_servers_log_the_same_of_each_step(
     }
 
 
-def test_a_store_that_is_missing_or_damaged_is_left_to_the_python_server(
+def test_a_store_that_is_missing_is_made_again_and_a_damaged_one_ends_the_answer(
     sides: tuple[Side, Side],
 ) -> None:
+    made: list[list[tuple[int, ...]]] = []
+    for side in sides:
+        usage = side.site.usage_store().file
+        for file in usage.parent.glob(f"{usage.name}*"):
+            file.unlink()
+        for _ in range(2):
+            assert b'"used": 0' in side.send(get("/api/usage", "tester")(side))
+        assert usage.stat().st_mode & 0o777 == 0o600
+        with closing(sqlite3.connect(usage)) as db:
+            made.append(sorted(db.execute("SELECT name, sql FROM sqlite_master")))
+        damaged = b"not a database, but long enough to look like one" * 90
+        side.site.terms().file.write_bytes(damaged)
+        assert side.send(get("/api/usage", "tester")(side)) == b""
+        assert side.site.terms().file.read_bytes() == damaged
+    assert made[1] == made[0]
+    assert not sides[1].handed_on
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"version": NaN, "voice": "\ud800"}',
+        '{"voice": "\\ud800"}',
+        "\ufeff{}",
+    ],
+    ids=["no number", "half a letter", "a mark first"],
+)
+def test_json_that_only_python_reads_is_refused_and_changes_nothing(
+    sides: tuple[Side, Side], body: str
+) -> None:
     rust = sides[1]
-    usage = rust.site.usage_store().file
-    for file in usage.parent.glob(f"{usage.name}*"):
-        file.unlink()
-    assert b'"used": 0' in rust.send(get("/api/usage", "tester")(rust))
-    assert len(rust.handed_on) == 1
-    assert b'"used": 0' in rust.send(get("/api/usage", "tester")(rust))
-    assert len(rust.handed_on) == 1  # the Python server made it again
-    rust.site.terms().file.write_bytes(b"not a database, but long enough to look like one" * 90)
-    rust.send(get("/api/usage", "tester")(rust))
-    assert len(rust.handed_on) == 2
+    body = body.encode("utf-8", "replace").decode()
+    rust.send(get("/api/me", "tester")(rust))  # which notes the browser of the session
+    before = kept_files(rust.site.root)
+    for path in ("/api/consent", "/api/profile", "/api/memories/forget", "/api/notes/forget"):
+        said = rust.send(post(path, body, "tester")(rust)).decode()
+        assert said.startswith("HTTP/1.1 400 "), path
+        assert '{"error": "Invalid request."}' in said, path
+    said = rust.send(post("/api/files/create", body, "tester")(rust)).decode()
+    assert said.startswith("HTTP/1.1 400 ")
+    assert '{"error": "Invalid workspace upload."}' in said
+    assert kept_files(rust.site.root) == before
+    assert not rust.handed_on
+
+
+def test_a_body_whose_kind_is_said_twice_is_refused(sides: tuple[Side, Side]) -> None:
+    """Python goes by the first, and what stands before it may go by the other."""
+    rust = sides[1]
+    twice = post("/api/profile", {}, "tester", extra="Content-Type: text/plain\r\n")
+    assert rust.send(twice(rust)).startswith(b"HTTP/1.1 400 ")
+    assert not rust.handed_on
 
 
 def test_a_code_allowed_but_not_used_yet_counts_as_a_computer(sides: tuple[Side, Side]) -> None:
@@ -678,7 +729,7 @@ def test_a_code_allowed_but_not_used_yet_counts_as_a_computer(sides: tuple[Side,
         assert not store.computers(profile)
 
 
-def test_a_damaged_file_of_accounts_leaves_them_to_the_python_server(tmp_path: Path) -> None:
+def test_a_damaged_file_costs_only_what_needs_it(tmp_path: Path) -> None:
     with serving(tmp_path, rust=True) as side:
         usage = side.site.usage_store().file
         for file in usage.parent.glob(f"{usage.name}*"):
@@ -690,8 +741,8 @@ def test_a_damaged_file_of_accounts_leaves_them_to_the_python_server(tmp_path: P
             os.kill(before, signal.SIGKILL)
             assert b"200 OK" in side.send(get("/api/status")(side))
             assert side.front.pid != before
-            handed_on = len(side.handed_on)
             assert b'"consented": true' in side.send(get("/api/me", "tester")(side))
-            assert len(side.handed_on) == handed_on + 1
+            assert side.send(get("/api/usage", "tester")(side)) == b""
+        assert not side.handed_on
     running = front.serve_http(program(), 0, side.site)
     running.server_close()

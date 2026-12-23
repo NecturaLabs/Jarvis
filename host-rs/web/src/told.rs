@@ -1,7 +1,7 @@
 //! What the log hears of a request: how it ended here, never what it was for.
 //!
-//! The Python server logs each request it is handed, under the same ID. A line of this program is
-//! worth more than a measurement only when the request went wrong before, after or beside that.
+//! Each has one line, as the Python server would write it when it serves alone. For a request that it
+//! was handed, its own line is that one, and this program's only says what went wrong beside it.
 
 use std::{
     hash::{BuildHasher as _, RandomState},
@@ -14,7 +14,10 @@ use std::{
 use http::StatusCode;
 use jarvis_program::log::{Event, Level, Outcome, Sometimes};
 
-use crate::door::Wanted;
+use crate::{
+    api::Halt,
+    door::{Answered, Wanted},
+};
 
 /// A request that only read and took this long is worth a line.
 const SLOW: Duration = Duration::from_millis(2000);
@@ -76,7 +79,7 @@ impl Told {
     /// Logs a request that this program answered instead of the Python server, as that logs its own
     /// (`weblog.Exchange`): one that only read, quickly and well, is a measurement.
     pub fn answered(&self, wanted: &Wanted, status: StatusCode) {
-        let is_read = wanted.body().is_none();
+        let is_read = matches!(wanted.method, "GET" | "HEAD" | "OPTIONS");
         let (level, outcome) = if status.is_server_error() {
             (Level::Warning, Outcome::Failed)
         } else if status.is_client_error() {
@@ -106,6 +109,17 @@ impl Told {
             .write();
     }
 
+    /// What becomes of a request that has no answer here.
+    pub fn halted(&mut self, wanted: &Wanted, halt: Halt) -> Answered {
+        match halt {
+            Halt::HandOn => Answered::HandOn,
+            Halt::Broken(error) => {
+                self.unfinished(wanted, &error);
+                Answered::Failed
+            }
+        }
+    }
+
     pub fn sign_in(&self, wanted: &Wanted, sign_in: &SignIn) {
         self.of_account(Event::new(
             Level::Info,
@@ -121,11 +135,6 @@ impl Told {
 
     fn line(&self, wanted: &Wanted, level: Level) -> Event {
         let (id, came_as) = self.named(wanted);
-        let method = if wanted.body().is_none() {
-            "GET"
-        } else {
-            "POST"
-        };
         let line = self
             .of_account(Event::new(
                 level,
@@ -133,7 +142,7 @@ impl Told {
                 "A web request ended",
             ))
             .request(id)
-            .code("method", method)
+            .code("method", wanted.method)
             .code("route", route(&wanted.path))
             .took(self.began.elapsed());
         match came_as {

@@ -83,15 +83,14 @@ class Two:
     webs: tuple[Web, Web]
     reader: dict[str, Any]  # what the program was told to start its reader with
 
-    def same(self, path: str, body: object, who: str = "tester", *, handed_on: bool = False) -> str:
+    def same(self, path: str, body: object, who: str = "tester") -> str:
         """Ask both, and return the one reply once all of it is the same, and all that left."""
-        before = len(self.pairs[1].side.handed_on)
         replies = [self.one(at, path, body, who) for at in (0, 1)]
         assert replies[1] == replies[0], body
         python, rust = self.webs
         assert rust.left == python.left
         assert rust.judged == python.judged
-        assert (len(self.pairs[1].side.handed_on) > before) == handed_on
+        assert not self.pairs[1].side.handed_on
         return replies[1]
 
     def one(self, at: int, path: str, body: object, who: str = "tester") -> str:
@@ -186,8 +185,8 @@ def test_what_is_no_look_up_is_refused_and_asks_nobody(two: Two) -> None:
         said = two.same(path, body)
         assert said.startswith("HTTP/1.1 400 "), body
         assert SAID["invalid"] in said
-    assert " 400 " in two.same(SEARCH, {"query": "x" * 17_000}, handed_on=True)
-    assert " 401 " in two.same(SEARCH, {"query": "x"}, "nobody", handed_on=True)
+    assert " 400 " in two.same(SEARCH, {"query": "x" * 17_000})
+    assert " 401 " in two.same(SEARCH, {"query": "x"}, "nobody")
     assert not two.webs[1].left
     assert not two.webs[1].judged
 
@@ -325,7 +324,7 @@ def test_an_account_that_may_not_ask_hears_the_same(two: Two) -> None:
     for pair in two.pairs:
         usage, profile = pair.side.site.usage_store(), pair.side.kept["tester profile"]
         usage.pause(profile, paused=True, actor="test")
-    assert " 403 " in two.same(SEARCH, {"query": "x"}, handed_on=True)
+    assert " 403 " in two.same(SEARCH, {"query": "x"})
     assert not two.webs[1].left
 
 

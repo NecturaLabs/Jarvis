@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Halt, Said,
+    Answer, Api, Asked, Halt, Said,
     files::{
         Access, CREATING, REVISION_MISSING, SAVING_ARTIFACT, UNAVAILABLE, changed, contract,
         is_true, no, shown,
@@ -128,7 +128,6 @@ impl Api {
         for category in CATEGORIES {
             let mut listed = match workspace::list(&root, &format!("artifacts/{category}")) {
                 Ok(listed) => listed,
-                Err(Wrong::Unsure) => return Err(Halt::HandOn),
                 Err(_) => continue,
             };
             let Value::Array(entries) = listed["entries"].take() else {
@@ -176,7 +175,7 @@ impl Api {
             Err(refused) => return Ok(shown(asked, refused)),
         };
         let shares = self.artifacts.of_paths(&user.profile, &[path]);
-        let shares = shares.after_change()?; // what was read is counted
+        let shares = shares?; // what was read is counted
         let read = shares
             .first()
             .map(|share| self.with_share(read, share))
@@ -223,7 +222,7 @@ impl Api {
         let done = match done {
             Ok(file) => {
                 let share = self.artifacts.renew(&user.profile, &path, title);
-                Ok(self.with_share(file, &share.after_change()?))
+                Ok(self.with_share(file, &share?))
             }
             Err(refused) => Err(refused),
         };
@@ -255,7 +254,7 @@ impl Api {
                     digest: "",
                 };
                 let share = self.artifacts.share(&user.profile, path, &private);
-                Ok(self.with_share(file, &share.after_change()?))
+                Ok(self.with_share(file, &share?))
             }
             Err(refused) => Err(refused),
         };
@@ -269,7 +268,7 @@ impl Api {
         };
         let done = self.delete_path(asked, &user.profile, Some(false))?;
         if done.is_ok() {
-            self.artifacts.remove(&user.profile, path).after_change()?;
+            self.artifacts.remove(&user.profile, path)?;
         }
         Ok(changed(asked, done))
     }

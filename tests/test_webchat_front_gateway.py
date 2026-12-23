@@ -20,7 +20,6 @@ import rust_reports
 from front_files import (
     FILES,
     FOLDERS,
-    HANDED_ON,
     NAVIGATE,
     OLD,
     READ,
@@ -157,7 +156,6 @@ LOOKS: list[tuple[str, Step]] = [
     ("sizes are not asked for here", ask(WORKSPACE + "files?path=Sub&totals=1")),
     ("sizes, twice", ask(WORKSPACE + "files?totals=1&totals=1")),
     ("list for a page", ask(WORKSPACE + "files?path=nothing", extra=NAVIGATE)),
-    (HANDED_ON + "a name that is no text", ask(WORKSPACE + "files?path=odd")),
     *((f"read {name!r}", ask(f"{WORKSPACE}file?path={quoted(name)}")) for name in READ),
     *((f"take {name!r}", ask(f"{WORKSPACE}download?path={quoted(name)}")) for name in READ),
     ("take a folder", ask(WORKSPACE + "download?format=zip&path=Sub")),
@@ -167,12 +165,12 @@ LOOKS: list[tuple[str, Step]] = [
     ("read another's", ask(WORKSPACE + "file?path=notes.txt", who="owner")),
     ("use", ask(USAGE)),
     ("the owner's use", ask(USAGE, who="owner")),
-    (HANDED_ON + "use with a query", ask(USAGE + "?a=1")),
-    (HANDED_ON + "use with an empty query", ask(USAGE + "?")),
-    (HANDED_ON + "use with a fragment", ask(USAGE + "#a")),
-    (HANDED_ON + "send to what is read", ask(USAGE, {})),
-    (HANDED_ON + "read what is sent to", ask(WORKSPACE + "create")),
-    (HANDED_ON + "no such address", ask("/gateway/v1/nothing")),
+    ("use with a query", ask(USAGE + "?a=1")),
+    ("use with an empty query", ask(USAGE + "?")),
+    ("use with a fragment", ask(USAGE + "#a")),
+    ("send to what is read", ask(USAGE, {})),
+    ("read what is sent to", ask(WORKSPACE + "create")),
+    ("no such address", ask("/gateway/v1/nothing")),
     ("its sites", ask("/gateway/v1/sites")),
 ]
 CHANGES: list[tuple[str, Step]] = [
@@ -261,9 +259,9 @@ CHANGES: list[tuple[str, Step]] = [
             )
         )
     ),
-    (HANDED_ON + "a body that is no object", ask(WORKSPACE + "create", "[]")),
-    (HANDED_ON + "a body that is no JSON", ask(WORKSPACE + "create", "{")),
-    (HANDED_ON + "a body for another query", ask(WORKSPACE + "create?a=1", {})),
+    ("a body that is no object", ask(WORKSPACE + "create", "[]")),
+    ("a body that is no JSON", ask(WORKSPACE + "create", "{")),
+    ("a body for another query", ask(WORKSPACE + "create?a=1", {})),
     ("change from another site", _change("rename", {}, extra="Origin: https://other.test\r\n")),
 ]
 PLACES = (USAGE, WORKSPACE + "files", WORKSPACE + "download?path=notes.txt")
@@ -271,9 +269,15 @@ PLACES = (USAGE, WORKSPACE + "files", WORKSPACE + "download?path=notes.txt")
 
 def test_a_computer_sees_the_same_files_and_use(sides: tuple[Side, Side]) -> None:
     for name, step in LOOKS:
-        alike_on_both(sides, name, step, handed_on=name.startswith(HANDED_ON))
+        alike_on_both(sides, name, step)
     python, rust = (_kept(side) for side in sides)
     assert rust == python
+
+
+def test_a_computer_is_told_of_a_name_that_is_no_text(sides: tuple[Side, Side]) -> None:
+    python, rust = (words(side, ask(WORKSPACE + "files?path=odd")) for side in sides)
+    assert "\\udcff.txt" in python
+    assert rust == python.replace("\\udcff", "\\ufffd")
 
 
 def test_a_computer_makes_the_same_changes(sides: tuple[Side, Side]) -> None:
@@ -281,7 +285,7 @@ def test_a_computer_makes_the_same_changes(sides: tuple[Side, Side]) -> None:
         for name in ("delete.txt", "delete-if-current.txt"):
             (files_of(side) / name).write_bytes(FILES["gone.txt"])
     for name, step in CHANGES:
-        alike_on_both(sides, name, step, handed_on=name.startswith(HANDED_ON))
+        alike_on_both(sides, name, step)
         assert below(files_of(sides[1])) == below(files_of(sides[0])), name
     python, rust = (_kept(side) for side in sides)
     assert rust == python
@@ -363,7 +367,7 @@ def test_a_computer_makes_the_same_reports(sides: tuple[Side, Side]) -> None:
         note.parent.mkdir(parents=True, exist_ok=True)
         note.write_text("<script>1</script>")
     for name, step in REPORTS:
-        answer = alike_on_both(sides, name, step, handed_on=False)
+        answer = alike_on_both(sides, name, step)
         assert not (name.startswith("no page") and "200 OK" in answer), name
         if "old client" in name:
             assert "Tell the user to run jarvis update" in answer, name
@@ -410,7 +414,7 @@ def test_a_large_report_is_taken_and_one_that_is_too_long_told_so(
             400,
         ),
     ):
-        said = alike_on_both(sides, name, step, handed_on=False)
+        said = alike_on_both(sides, name, step)
         assert f" {status} " in said.splitlines()[0], name
         assert (f"longer than {most} bytes. Shorten it" in said) == name.startswith("too long"), (
             name
@@ -438,16 +442,16 @@ def test_no_page_is_built_for_a_change_that_is_refused_in_any_case(
     ]
     form = "do not have the form of the tool"
     for change, body, status in refused:
-        said = alike_on_both(sides, str(body), _change(change, body), handed_on=False)
+        said = alike_on_both(sides, str(body), _change(change, body))
         assert f" {status} " in said.splitlines()[0], body
         assert form not in said
     for change, body in (("create", wrong), ("update", now)):
-        assert form in alike_on_both(sides, change, _change(change, body), handed_on=False)
+        assert form in alike_on_both(sides, change, _change(change, body))
     for side in sides:
         usage, profile = side.site.usage_store(), side.kept["tester profile"]
         usage.record_transfer(profile, "upload", usage.limits.upload_bytes_per_hour)
     for change, body in (("create", wrong), ("update", now)):
-        said = alike_on_both(sides, f"{change}, no more", _change(change, body), handed_on=False)
+        said = alike_on_both(sides, f"{change}, no more", _change(change, body))
         assert " 429 " in said.splitlines()[0]
 
 
@@ -469,16 +473,14 @@ def test_a_page_is_one_however_its_path_is_written(sides: tuple[Side, Side]) -> 
             ("update", {"path": TIDES + end, "revision": "NOW"}),
         ):
             step = _change(change, {**page, **body})
-            said = alike_on_both(sides, f"{change} {body}", step, handed_on=False)
+            said = alike_on_both(sides, f"{change} {body}", step)
             assert " 400 " in said.splitlines()[0], body
             assert "too old for reports and plans" in said, body
         named = _change("rename", {"path": NOTE + end, "name": "b.html", "revision": "NOW"})
-        assert "can only be a report or plan" in alike_on_both(sides, end, named, handed_on=False)
+        assert "can only be a report or plan" in alike_on_both(sides, end, named)
     # No file can be saved at these: they are told what any other is.
     for path in ("artifacts/" + "d/" * 40 + "x.html", f"artifacts/{'x' * 5000}.html"):
-        said = alike_on_both(
-            sides, path[:20], _change("create", {**page, "path": path}), handed_on=False
-        )
+        said = alike_on_both(sides, path[:20], _change("create", {**page, "path": path}))
         assert contract.TEXTS["files"]["create_invalid"] in said
     for side in sides:
         assert not {path.name for path in files_of(side).rglob("*")} & {
@@ -553,7 +555,7 @@ def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side,
     for side in sides:
         made = _change("create", {"path": TIDES, "report": {**_report(70_000), "status": "Größe"}})
         assert " 200 " in words(side, made)
-    alike_on_both(sides, "read it", read, handed_on=False)
+    alike_on_both(sides, "read it", read)
     assert _downloaded(sides[0]) == _downloaded(sides[1])
     before = _downloaded(sides[0])
     file = json.loads(sides[0].send(read(sides[0])).partition(b"\r\n\r\n")[2])
@@ -566,7 +568,7 @@ def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side,
         most = usage.limits.download_bytes_per_hour
         usage.record_transfer(profile, "download", most - _downloaded(side) - size + 1)
     full = [_downloaded(side) for side in sides]
-    said = alike_on_both(sides, "one byte too many", read, handed_on=False)
+    said = alike_on_both(sides, "one byte too many", read)
     assert " 429 " in said.splitlines()[0]
     assert "word word" not in said
     assert [_downloaded(side) for side in sides] == full  # nothing was sent, so nothing counts
@@ -578,7 +580,7 @@ def test_a_report_is_read_from_the_text_of_its_page_alone(sides: tuple[Side, Sid
     for side in sides:
         assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
     page = (files_of(sides[0]) / TIDES).read_text()
-    assert '"report"' in alike_on_both(sides, "as it was", read, handed_on=False)
+    assert '"report"' in alike_on_both(sides, "as it was", read)
     ours = rust_reports.shown(page)
 
     def forged(mark: str) -> bytes:
@@ -588,11 +590,11 @@ def test_a_report_is_read_from_the_text_of_its_page_alone(sides: tuple[Side, Sid
     for name, content in (("binary", forged("\0")), ("no text", bad)):
         for side in sides:
             (files_of(side) / TIDES).write_bytes(content)
-        said = alike_on_both(sides, name, read, handed_on=False)
+        said = alike_on_both(sides, name, read)
         assert " 200 " in said.splitlines()[0], name
         assert '"report"' not in said, name
     change = _change("update", {"path": TIDES, "report": CHECKED, "revision": "NOW"})
-    said = alike_on_both(sides, "change it", change, handed_on=False)
+    said = alike_on_both(sides, "change it", change)
     assert " 404 " in said.splitlines()[0]
     assert {(files_of(side) / TIDES).read_bytes() for side in sides} == {bad}
 
@@ -608,7 +610,7 @@ def test_a_file_behind_a_link_is_none_whatever_is_there(sides: tuple[Side, Side]
     answers = set()
     for name in ("there", "nowhere"):
         body = {"path": f"artifacts/research/{name}.html", "report": CHECKED, "revision": OLD}
-        said = alike_on_both(sides, name, _change("update", body), handed_on=False)
+        said = alike_on_both(sides, name, _change("update", body))
         assert " 404 " in said.splitlines()[0], name
         answers.add(said)
     assert len(answers) == 1
@@ -625,7 +627,7 @@ def test_a_part_never_replaces_the_whole_file(sides: tuple[Side, Side], size: in
         return post("/api/files/save", {**body, "revision": now}, "tester")(side)
 
     for name, step in (("computer", _change("update", body)), ("page", save)):
-        said = alike_on_both(sides, name, step, handed_on=False)
+        said = alike_on_both(sides, name, step)
         assert " 409 " in said.splitlines()[0], name
         assert "incomplete_read" in said, name
     for side in sides:
@@ -635,7 +637,7 @@ def test_a_part_never_replaces_the_whole_file(sides: tuple[Side, Side], size: in
 @pytest.mark.parametrize("encoding", [{}, [], ["utf-8"], None, 1, "latin-1"])
 def test_an_encoding_that_is_none_is_told_so(sides: tuple[Side, Side], encoding: object) -> None:
     body = {"path": "a.txt", "content": "x", "encoding": encoding}
-    said = alike_on_both(sides, str(encoding), _change("create", body), handed_on=False)
+    said = alike_on_both(sides, str(encoding), _change("create", body))
     assert " 400 " in said.splitlines()[0]
     assert contract.TEXTS["files"]["content"] in said
 
@@ -647,7 +649,7 @@ def test_the_encoding_beside_a_report_is_not_that_of_its_page(sides: tuple[Side,
         ("create", {**more, "report": REPORT}),
         ("update", {**more, "report": CHECKED, "revision": "NOW"}),
     ):
-        said = alike_on_both(sides, change, _change(change, body), handed_on=False)
+        said = alike_on_both(sides, change, _change(change, body))
         assert " 200 " in said.splitlines()[0], change
     for side in sides:
         assert "Checked" in (files_of(side) / TIDES).read_text()
@@ -667,7 +669,7 @@ def test_a_report_nobody_can_read_leaves_the_builder_to_others(
         body = json.dumps({"path": OLD_PAGE, "report": {**REPORT, "status": "BAD"}})
         step = ask(WORKSPACE + "create", body.replace('"BAD"', bad))
         for _ in range(CRASHES + 1):
-            said = alike_on_both(sides, bad[:9], step, handed_on=True)
+            said = alike_on_both(sides, bad[:9], step)
             assert " 400 " in said.splitlines()[0]
             assert "The report was not saved." in said
         for side in sides:
@@ -679,25 +681,23 @@ def test_a_report_nobody_can_read_leaves_the_builder_to_others(
 def test_who_is_let_in_is_the_same(sides: tuple[Side, Side]) -> None:
     def everywhere(name: str, status: int, **more: Unpack[More]) -> None:
         for path in PLACES:
-            said = alike_on_both(sides, f"{name}: {path}", ask(path, **more), handed_on=False)
+            said = alike_on_both(sides, f"{name}: {path}", ask(path, **more))
             assert f" {status} " in said.splitlines()[0], (name, path)
-        # What it would send is not read, so the Python server says why.
         step = _change("create", {"path": f"by {name}", "content": "x"}, **more)
-        said = alike_on_both(sides, name, step, handed_on=status != 200)
+        said = alike_on_both(sides, name, step)
         assert f" {status} " in said.splitlines()[0], name
 
     for bearer in ("Bearer wrong", "bearer x", "Basic eDp5", "Bearer", "Bearer  wrong"):
         everywhere(f"sent {bearer!r}", 401, bearer=bearer)
-    # The program leaves a header that ends in a space to the Python server.
-    nothing = alike_on_both(sides, "nothing", ask(USAGE, bearer="Bearer "), handed_on=True)
+    nothing = alike_on_both(sides, "nothing", ask(USAGE, bearer="Bearer "))
     assert " 401 " in nothing.splitlines()[0]
     twice = f"Authorization: Bearer {'x' * 43}\r\n"
     everywhere("sent two", 401, extra=twice)
-    alike_on_both(sides, "a cookie", get(USAGE, "tester"), handed_on=False)
+    alike_on_both(sides, "a cookie", get(USAGE, "tester"))
     everywhere("before the terms", 403, who="second")
     for path in PLACES:  # a refusal does not take the place of a page, but for the model's use
         step = ask(path, bearer="Bearer wrong", extra=NAVIGATE)
-        said = alike_on_both(sides, f"a page: {path}", step, handed_on=False)
+        said = alike_on_both(sides, f"a page: {path}", step)
         assert (" 401 " if path == USAGE else " 204 ") in said.splitlines()[0]
     for side in sides:
         side.site.usage_store().pause(side.kept["tester profile"], paused=True, actor="a test")
@@ -713,9 +713,9 @@ def test_who_is_let_in_is_the_same(sides: tuple[Side, Side]) -> None:
 def test_a_revoked_account_is_told_once_and_its_computer_signed_out(
     sides: tuple[Side, Side],
 ) -> None:
-    first = alike_on_both(sides, "the first", ask(USAGE, who="gone"), handed_on=False)
+    first = alike_on_both(sides, "the first", ask(USAGE, who="gone"))
     assert "This account no longer has access." in first
-    then = alike_on_both(sides, "then", ask(USAGE, who="gone"), handed_on=False)
+    then = alike_on_both(sides, "then", ask(USAGE, who="gone"))
     assert "Sign in again with jarvis login." in then
     for side in sides:
         assert not side.site.computers().computers(side.kept["gone profile"])
@@ -737,7 +737,7 @@ def test_an_old_token_and_an_idle_computer_are_no_sign_in(sides: tuple[Side, Sid
         ("not renewed", "UPDATE computer SET refresh_expires = 5", 401),
     ):
         everyone(statement)
-        said = alike_on_both(sides, name, ask(USAGE), handed_on=False)
+        said = alike_on_both(sides, name, ask(USAGE))
         assert f" {status} " in said.splitlines()[0], name
     python, rust = (_kept(side) for side in sides)
     assert rust == python
@@ -758,7 +758,7 @@ def test_the_hours_limit_is_one_for_the_page_and_the_computers(sides: tuple[Side
         ("a file", ask(WORKSPACE + "download?path=notes.txt"), 429),
         ("a preview", ask(WORKSPACE + "file?path=notes.txt"), 429),
     ):
-        said = alike_on_both(sides, name, step, handed_on=False)
+        said = alike_on_both(sides, name, step)
         assert f" {status} " in said.splitlines()[0], name
 
 
@@ -766,7 +766,7 @@ def test_a_file_larger_than_any_is_refused_before_it_counts(sides: tuple[Side, S
     content = "x" * (MAX_UPLOAD_BYTES + 1)
     for path in ("create", "update"):
         step = _change(path, {"path": "notes.txt", "content": content})
-        said = alike_on_both(sides, path, step, handed_on=False)
+        said = alike_on_both(sides, path, step)
         assert " 413 " in said.splitlines()[0]
     over = f"Content-Length: {gateway_workspace.MAX_BODY + 1}\r\n"
     step = _change("create", {})
@@ -774,7 +774,7 @@ def test_a_file_larger_than_any_is_refused_before_it_counts(sides: tuple[Side, S
     def longer(side: Side) -> str:
         return re.sub(r"Content-Length: \d+\r\n", over, step(side))
 
-    assert " 400 " in alike_on_both(sides, "a longer body", longer, handed_on=True)
+    assert " 400 " in alike_on_both(sides, "a longer body", longer)
     for side in sides:
         (_seeded,) = side.site.usage_store().transfers(side.kept["tester profile"])
 
@@ -974,7 +974,7 @@ def test_nothing_changes_while_a_request_of_the_account_runs(sides: tuple[Side, 
         rust.site.chat.workspace_change(rust.kept["tester profile"]),
     ):
         for path, body in bodies.items():
-            said = alike_on_both(sides, path, _change(path, body), handed_on=False)
+            said = alike_on_both(sides, path, _change(path, body))
             assert " 409 " in said.splitlines()[0]
     for side in sides:  # and the page's large download is one of the computers' too
         assert workspace_api.LARGE.take(side.kept["tester profile"])
@@ -1026,7 +1026,7 @@ def test_a_refusal_is_logged_by_its_code_and_the_account_alone(
 def test_use_of_the_model_is_told_with_its_windows(sides: tuple[Side, Side]) -> None:
     for side in sides:
         side.site.usage_store().record(side.kept["second profile"], Spent(5, 5, 0))
-    said = alike_on_both(sides, "use", ask(USAGE), handed_on=False)
+    said = alike_on_both(sides, "use", ask(USAGE))
     head, _, body = said.partition("\r\n\r\n")
     assert '"warn_at": ' in body
     assert "Content-Security-Policy" not in head

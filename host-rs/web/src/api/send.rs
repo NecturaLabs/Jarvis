@@ -15,7 +15,7 @@ use tokio::{
 };
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Content, Pieces, Said, is_id,
+    Answer, Api, Asked, Content, Pieces, Said, is_id,
     places::{Kind, Place},
 };
 use crate::{
@@ -371,12 +371,12 @@ impl Api {
         };
         let (session, focus) = (asked.session(), asked.words("focus").unwrap_or_default());
         let done = self.life.compact(profile, &session, chat, focus);
-        let done = Handle::current().block_on(done).after_change()?;
+        let done = Handle::current().block_on(done)?;
         let no = |status, why| Said::error(status, COMPACTION.at(why).words());
         Ok(match done {
             Ok((status, body)) => {
                 let status = StatusCode::from_u16(status).map_err(anyhow::Error::from);
-                Said::json(status.after_change()?, &body)
+                Said::json(status?, &body)
             }
             Err(Refused::Draining) => no(StatusCode::SERVICE_UNAVAILABLE, "restarting"),
             Err(Refused::Stopped) => no(StatusCode::CONFLICT, "cancelled"),

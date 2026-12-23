@@ -6,8 +6,8 @@ use jarvis_program::log::Outcome;
 use serde_json::{Value, json};
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, SIGN_IN_FIRST, Said,
-    gateway::Standing, shared::MARK,
+    Answer, Api, Asked, Halt, NOWHERE, SESSION_COOKIE, SIGN_IN_FIRST, Said, gateway::Standing,
+    shared::MARK,
 };
 use crate::{
     link::Provider,
@@ -15,7 +15,7 @@ use crate::{
     store::{
         access::{COOKIE_SECONDS, FLOW_SECONDS, Identity},
         base64url,
-        devices::{self, ACCESS_SECONDS, CODE_SECONDS, Grant, POLL_SECONDS},
+        devices::{ACCESS_SECONDS, CODE_SECONDS, Grant, POLL_SECONDS},
         hashed, random, sha256, token,
     },
     told::SignIn,
@@ -24,7 +24,6 @@ use crate::{
 
 const LONGEST_CODE: usize = 2048;
 pub(super) const MOST_FIELDS: usize = 8;
-pub(super) const GONE: &str = "Page not found.";
 
 pub(super) fn redirect(to: String, cookies: Vec<(&'static str, String)>) -> Said {
     let mut extra = vec![("Location", to)];
@@ -76,7 +75,7 @@ impl Api {
 
     pub(super) fn start(&self, asked: &Asked<'_>, provider: Option<&Provider>) -> Answer {
         let Some(provider) = provider else {
-            return Ok(Said::error(StatusCode::NOT_FOUND, GONE));
+            return Ok(Said::error(StatusCode::NOT_FOUND, NOWHERE));
         };
         let (to, cookie) = self.begin(asked, provider, "")?;
         Ok(redirect(to, vec![cookie]))
@@ -98,7 +97,7 @@ impl Api {
     /// The way back from a provider.
     pub(super) fn finish(&self, asked: &Asked<'_>, provider: Option<&Provider>) -> Answer {
         let Some(provider) = provider else {
-            return Ok(Said::error(StatusCode::NOT_FOUND, GONE));
+            return Ok(Said::error(StatusCode::NOT_FOUND, NOWHERE));
         };
         let expired = asked.set_cookie(&provider.cookie, "", 0);
         let ended = |mut said: Said, outcome, linking| {
@@ -166,7 +165,7 @@ impl Api {
             return self.view(asked, &user, artifact, expired);
         }
         if !marker.is_empty() {
-            let linked = self.access.link(&session, &user).after_change()?;
+            let linked = self.access.link(&session, &user)?;
             let (result, outcome) = if linked {
                 ("connected", Outcome::Ok)
             } else {
@@ -175,13 +174,13 @@ impl Api {
             let said = redirect(page(&format!("/?link={result}")), vec![expired]);
             return Ok(ended(said, outcome, true));
         }
-        let Some(token) = self.access.grant(&user).after_change()? else {
+        let Some(token) = self.access.grant(&user)? else {
             let said = redirect(page("/?access=denied"), vec![expired]);
             return Ok(ended(said, Outcome::Refused, false));
         };
         let before = asked.session();
         if !before.is_empty() {
-            self.access.close(&before).after_change()?;
+            self.access.close(&before)?;
         }
         let session = asked.set_cookie(SESSION_COOKIE, &token, COOKIE_SECONDS);
         let said = redirect(page("/"), vec![expired, session]);
@@ -189,6 +188,10 @@ impl Api {
     }
 
     pub(super) fn sign_out(&self, asked: &Asked<'_>) -> Answer {
+        if self.access.is_local {
+            let nothing = |_| super::unreadable(&asked.wanted.path); // nobody signed in
+            return Ok(self.member(asked)?.map_or_else(|refused| refused, nothing));
+        }
         let session = asked.session();
         if let Some(user) = self.identity(asked)? {
             self.end_session(&user.profile, &session)?;
@@ -214,9 +217,6 @@ impl Api {
     pub(super) fn device_start(&self, asked: &Asked<'_>) -> Answer {
         let words = |name| asked.words(name).unwrap_or_default();
         let of = ["name", "system", "version"].map(words);
-        if !of.iter().all(|words| devices::plain(words)) {
-            return Err(Halt::HandOn);
-        }
         let Ok((device, code)) = self.devices.start(of)? else {
             let words = TEXTS.at("device_busy").words();
             return Ok(refused(StatusCode::TOO_MANY_REQUESTS, "slow_down", words));

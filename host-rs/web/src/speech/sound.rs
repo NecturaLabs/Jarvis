@@ -166,6 +166,25 @@ pub fn unpacked(opus: File, wav: &File, rate: &str) -> bool {
     done.is_ok_and(|done| done.success())
 }
 
+/// Makes an Ogg Opus file of a WAV one, as `unpacked` does the other way.
+pub fn packed(wav: File, opus: &File) -> bool {
+    let Ok(opus) = opus.try_clone() else {
+        return false;
+    };
+    let done = Command::new("timeout")
+        .arg(ENCODING.as_secs().to_string())
+        .arg("ffmpeg")
+        .args(BASE)
+        .args(["-y", "-f", "wav", "-i", "/proc/self/fd/0"])
+        .args(TO_OPUS)
+        .arg("/proc/self/fd/1")
+        .stdin(wav)
+        .stdout(opus)
+        .stderr(Stdio::null())
+        .status();
+    done.is_ok_and(|done| done.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

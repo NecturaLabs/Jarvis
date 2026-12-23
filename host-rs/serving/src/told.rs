@@ -66,6 +66,17 @@ fn path(path: &Path) -> String {
     path.display().to_string()
 }
 
+/// The checkout whose environment `place` names.
+pub fn checkout(place: &Place) -> PathBuf {
+    let mut above = Path::new(&place.python).ancestors();
+    above.nth(3).unwrap_or(Path::new("/")).to_owned()
+}
+
+/// What the program `name` has to speak.
+pub fn protocol(name: &str) -> u64 {
+    DOCTOR["programs"][name].as_u64().unwrap_or_default()
+}
+
 /// The settings, the place and the options a site is served with.
 pub struct Known<'a> {
     pub options: &'a Options,
@@ -101,11 +112,7 @@ impl Known<'_> {
 
     /// The folder of the host's package, and in it that of the web server.
     fn package(&self) -> PathBuf {
-        let environment = Path::new(&self.place.python)
-            .parent()
-            .and_then(Path::parent);
-        let checkout = environment.and_then(Path::parent).unwrap_or(Path::new("/"));
-        checkout.join("packages/jarvis-host")
+        checkout(self.place).join("packages/jarvis-host")
     }
 
     /// The least severe lines to log.
@@ -272,6 +279,7 @@ impl Known<'_> {
         });
         let (discord, google) = (&SIGN_IN["discord"], &SIGN_IN["google"]);
         Ok(json!({
+            "local": !options.has_accounts(),
             "profiles": file("profiles"),
             "access": file("access.sqlite3"),
             "consent": file("consent.sqlite3"),
@@ -368,7 +376,7 @@ impl Known<'_> {
             "largest_body": limit("picture", "bytes"),
             "tls": tls,
             "log_level": self.log_level(),
-            "accounts": if options.has_accounts() { self.accounts()? } else { Value::Null },
+            "accounts": self.accounts()?,
         }))
     }
 }

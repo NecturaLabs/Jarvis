@@ -23,6 +23,7 @@ mod place;
 pub mod plugins;
 mod profile;
 pub mod profiles;
+pub mod programs;
 mod python;
 mod ran;
 pub mod record;
