@@ -100,6 +100,17 @@ impl State<'_> {
         self.found().ok().flatten()
     }
 
+    /// What a change starts from, for whoever holds the lock. One that cannot be used is looked at again, as
+    /// a reading may fail for a moment, and then set aside at once: nothing that a change did not see is
+    /// written over.
+    pub fn begin(&self) -> io::Result<Option<Map<String, Value>>> {
+        if let Ok(found) = self.found().or_else(|_| self.found()) {
+            return Ok(found);
+        }
+        self.set_aside()?;
+        Ok(None)
+    }
+
     /// Replaces the file whole, so that a reader sees the old one or the new one. `state` says its version.
     pub fn write(&self, state: &impl Serialize) -> io::Result<()> {
         let mut text = Vec::new();
@@ -190,7 +201,7 @@ impl State<'_> {
         }
         let aside = self.aside();
         fs::rename(self.path, &aside)?;
-        if fs::symlink_metadata(&aside)?.is_file() {
+        if fs::symlink_metadata(&aside).is_ok_and(|found| found.is_file()) {
             let _ = fs::set_permissions(&aside, Permissions::from_mode(PRIVATE));
         }
         self.prune();
@@ -359,6 +370,29 @@ mod tests {
         }
         fs::create_dir(&path).unwrap();
         assert!(state.remove().is_err());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_change_starts_with_an_unusable_file_out_of_the_way() {
+        let folder = Private::new(&std::env::temp_dir(), "jarvis-system-").unwrap();
+        let path = folder.path().join("state.json");
+        let state = State {
+            path: &path,
+            version: 1,
+        };
+        assert!(state.begin().unwrap().is_none()); // there is none
+        keep(&path, r#"{"a": 1}"#);
+        assert_eq!(state.begin().unwrap().unwrap()["a"], json!(1));
+        assert!(path.exists());
+        for (text, kept) in [("{", 1), (r#"{"version": 2}"#, 2)] {
+            keep(&path, text);
+            assert!(state.begin().unwrap().is_none(), "{text}");
+            assert!(!path.exists(), "{text}");
+            assert_eq!(names(folder.path()).len(), kept, "{text}");
+        }
+        fs::create_dir(&path).unwrap();
+        assert!(state.begin().is_err());
         assert!(path.exists());
     }
 

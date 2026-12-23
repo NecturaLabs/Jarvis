@@ -1,8 +1,13 @@
 //! What a request makes of the engine's lines and the model's answers, and what the chat keeps of it.
 
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use jarvis_program::log::{Event as Log, Level};
+use jarvis_secrets::{is_plain_name, typed::untyped};
 use jarvis_system::until::Until;
 use serde_json::{Map, Value, json};
 
@@ -10,13 +15,17 @@ use super::{
     super::{
         calls::{Calls, Told},
         chat,
+        filter::is_nothing,
         lines::{self, Line},
         model::completion,
         tools::Tools,
     },
     CHECKPOINT, Ends, Replied, TurnAsked, TurnEvent, Why,
+    checks::Checks,
     events::{self, Events},
+    heard::{self, Outside, known_as},
     kept::Kept,
+    made::{self, Made},
 };
 use crate::{
     store::{hex, inside::Inside, usage::Spent},
@@ -31,6 +40,26 @@ pub const UNCHECKED: &str = jarvis_contracts::TEXTS
     .words();
 /// Where a picture of the user is from.
 const PICTURE: &str = "picture";
+/// The engine's own tools that do nothing a page or the log shows.
+const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
+/// What runs beside the workspace. Everything else the engine has is left out.
+const HERE: [&str; 8] = [
+    "calculate",
+    "list_files",
+    "read_file",
+    "run_command",
+    "search_files",
+    "write_file",
+    "no_action",
+    "todo_write",
+];
+/// What the audit log keeps of an argument only as a digest, and how much it keeps of any other.
+const HASHED: [&str; 3] = ["command", "content", "find"];
+const LONGEST_ARGUMENT: usize = 1000;
+/// All that is told of a command that worked and printed nothing.
+const SILENT: &str = "exit 0";
+/// What Jarvis says itself of a call.
+const STATUS: &str = "tool_status";
 const MEMORY: &str = "state/jarvis/memory.sqlite";
 const PERSONA: &str = "state/jarvis/persona.json";
 
@@ -47,14 +76,10 @@ fn without_reply(code: &str, error: &str) -> Result<String, Ends> {
     }
 }
 
-/// What the checkpoint of a request keeps from one to the next.
+/// What the checkpoint of a request keeps from one to the next, beside its calls and what it read.
 struct Known {
     /// Whether it read what is the user's alone.
     is_private: bool,
-    /// Sources whose text is no longer all there.
-    lost: Value,
-    /// The outside text that it read.
-    heard: Value,
     /// The words added to it that the engine took.
     steers: Value,
     /// What was done, for the notes under the reply.
@@ -63,44 +88,24 @@ struct Known {
 
 impl Known {
     /// What a request goes on with, or what a new one starts with.
-    fn of(checkpoint: Option<&Object>, steers: &[String], began: i64) -> Self {
-        let kept = |name: &str| checkpoint.and_then(|it| it.get(name)).cloned();
-        let provenance = kept("provenance").unwrap_or_default();
-        let lost = provenance["lost"].as_array().map_or(0, Vec::len);
-        let mut work = json!({
-            "lookups": [0, false],
-            "asked": {},
-            "receipts": {"edits": {}, "commands": {}, "flags": {}},
-            "read": {},
-            "open": {},
-        });
-        if let (Some(work), Some(Value::Object(kept))) = (work.as_object_mut(), kept("work")) {
-            work.extend(kept);
-        }
-        work["began"] = began.into();
-        let is_list = Value::is_array;
+    fn of(checkpoint: &Object, steers: &[String], began: i64) -> Self {
+        let kept = |name: &str| checkpoint.get(name).and_then(Value::as_object);
+        let mut work = object(json!({"lookups": [0, false], "asked": {}}));
+        work.extend(kept("work").cloned().unwrap_or_default());
+        work.insert("began".to_owned(), began.into());
         Self {
-            is_private: provenance["private"] == true,
-            lost: if lost > 0 {
-                provenance["lost"].clone()
-            } else {
-                Value::Null
-            },
-            heard: kept("heard").filter(is_list).unwrap_or_else(|| json!([])),
+            is_private: kept("provenance")
+                .is_some_and(|it| it.get("private") == Some(&true.into())),
             steers: steers.into(),
-            work: match work {
-                Value::Object(work) => work,
-                _ => Object::new(),
-            },
+            work,
         }
     }
+}
 
-    fn provenance(&self, outside: &BTreeSet<String>) -> Value {
-        let mut provenance = json!({"outside": outside, "private": self.is_private});
-        if !self.lost.is_null() {
-            provenance["lost"] = self.lost.clone();
-        }
-        provenance
+fn object(value: Value) -> Object {
+    match value {
+        Value::Object(fields) => fields,
+        _ => Object::new(),
     }
 }
 
@@ -109,13 +114,21 @@ pub struct Reads {
     pub request: String,
     pub events: Events,
     pub kept: Kept,
+    pub checks: Checks,
     /// What the engine is to be told next.
     pub says: Vec<Value>,
     chat: Object,
     /// Whether the engine said how the request ended.
     is_over: bool,
-    /// Where the text came from that the request read. The chat before it counts, too.
+    /// Whether all of its work is done.
+    is_done: bool,
+    /// What the request read. The chat before it counts, too.
+    outside: Arc<Outside>,
+    /// From where a checkpoint says that it read, or a tool of the engine told.
     seen: BTreeSet<String>,
+    /// The tools beside the engine, by name.
+    beside: HashSet<String>,
+    made: made::Calls,
     /// What a restart needs to know beside the engine's own state.
     known: Known,
     /// How many answers the model gave to the request.
@@ -136,24 +149,38 @@ impl Reads {
         began: i64,
         events: Events,
         kept: Kept,
+        checks: Checks,
+        outside: Arc<Outside>,
     ) -> Self {
-        let resume = asked.resume.as_ref();
-        let seen = resume.and_then(|it| it.get("provenance")?.get("outside")?.as_array());
-        let seen = seen.into_iter().flatten().filter_map(Value::as_str);
-        let seen = seen.chain((!asked.pictures.is_empty()).then_some(PICTURE));
+        let checkpoint = asked.resume.clone().unwrap_or_default();
+        let kept_of = |name: &str| checkpoint.get(name).unwrap_or(&Value::Null);
+        let provenance = kept_of("provenance");
+        let seen = provenance["outside"].as_array().into_iter().flatten();
+        let seen = seen.filter_map(|it| Some(it.as_str()?.to_owned()));
+        if !asked.pictures.is_empty() {
+            outside.marked(PICTURE);
+        }
+        outside.restore(kept_of("heard"), &provenance["lost"]);
+        let mut made = made::Calls::default();
+        made.restore(kept_of("work"));
         Self {
             request: asked.request.clone(),
             events,
             kept,
+            checks,
             says: Vec::new(),
             chat: Object::new(),
             is_over: false,
-            seen: seen.map(str::to_owned).collect(),
-            known: Known::of(resume, steers, began),
+            is_done: false,
+            seen: seen.collect(),
+            beside: HashSet::new(),
+            made,
+            known: Known::of(&checkpoint, steers, began),
+            outside,
             answers: 0,
             written: (0.0, 0.0),
             context: None,
-            checkpoint: asked.resume.clone().unwrap_or_default(),
+            checkpoint,
             memory: None,
         }
     }
@@ -170,16 +197,22 @@ impl Reads {
     /// Notes what the chat before it brought, and that this engine answers it.
     pub async fn begin(&mut self, chat: &Object) -> Result<(), Ends> {
         self.chat = chat.clone();
-        self.seen
-            .extend(chat::marks(chat).into_iter().map(str::to_owned));
+        for mark in chat::marks(chat) {
+            self.outside.marked(mark);
+        }
         if self.checkpoint.is_empty() {
             self.checkpoint = self.fresh(Value::Null);
         }
         self.save().await
     }
 
-    /// Which tools the engine has. Until those of this server run here, none is needed.
-    pub fn offers(&mut self, _tools: &Value) {}
+    /// Which tools the engine has, by its `start` line.
+    pub fn offers(&mut self, tools: &Value) {
+        let tools = tools.as_array().into_iter().flatten();
+        let beside = tools.filter(|tool| tool["runs"] == "there");
+        let names = beside.filter_map(|tool| Some(tool["name"].as_str()?.to_owned()));
+        self.beside = names.collect();
+    }
 
     /// What stands beside the user's words: which pictures there are, and what the memory holds.
     pub async fn beside(&mut self, asked: &TurnAsked, tools: &Tools) -> Vec<String> {
@@ -240,9 +273,9 @@ impl Reads {
                 let no = super::super::tools::failed(UNCHECKED, false, "blocked");
                 self.say("tool_result", json!({"id": call.id, "result": no}));
             }
-            Line::Check { id, .. } => {
-                let no = json!({"id": id, "ok": false, "text": UNCHECKED, "reason": "incomplete"});
-                self.say("checked", no);
+            Line::Check { id, name, args } => {
+                let asked = self.checks.begin(id, name, args);
+                asked.map_err(|_| self.not_the_engine())?;
             }
             Line::ReadResults { id } => self.say("pages", json!({"id": id, "pages": []})),
             Line::Approve { id, hash, .. } => {
@@ -263,7 +296,7 @@ impl Reads {
                 }
             }
             Line::Alive {} => {}
-            Line::Finish(finish) => return self.finish(*finish).map(Some),
+            Line::Finish(finish) => return self.finish(*finish).await.map(Some),
         }
         Ok(None)
     }
@@ -272,6 +305,13 @@ impl Reads {
         let words = "The engine of a web request gave up";
         Log::new(Level::Error, "web.request.gave_up", words).write();
         Ends::Failed(Why::Workspace)
+    }
+
+    /// Tells the engine whether an edit or a command may begin.
+    pub fn checked(&mut self, question: &str, answer: Value) {
+        let mut fields = object(answer);
+        fields.insert("id".to_owned(), question.into());
+        self.say("checked", fields.into());
     }
 
     fn say(&mut self, kind: &str, fields: Value) {
@@ -330,6 +370,7 @@ impl Reads {
         if let Some(thought) = answer["reasoning_content"].as_str() {
             self.events.thought(thought, took).await?;
         }
+        self.made.answered(answer);
         Ok(())
     }
 
@@ -342,7 +383,10 @@ impl Reads {
 
     async fn event(&mut self, event: &Object) -> Result<(), Ends> {
         let is = |name: &str, value: &str| event.get(name).is_some_and(|it| it == value);
+        let key = event.get("id").and_then(Value::as_str).unwrap_or_default();
         match event.get("type").and_then(Value::as_str) {
+            Some("call") => self.starts(key).await?,
+            Some("result") => self.ends(key, event).await?,
             Some("context") => {
                 let is_estimate = self.answers == 0;
                 self.context = Some((event.clone(), is_estimate));
@@ -353,6 +397,58 @@ impl Reads {
             Some("compacted") => self.events.compacted(event).await?,
             _ => {}
         }
+        Ok(())
+    }
+
+    /// A call begins. One that the model did not make is none.
+    async fn starts(&mut self, key: &str) -> Result<(), Ends> {
+        let Some(Made { name, mut args }) = self.made.starts(key) else {
+            return Ok(());
+        };
+        if OWN.contains(&&*name) {
+            return Ok(());
+        }
+        let op = known_as(&name);
+        untyped(&name, &mut args);
+        if !self.beside.contains(&name) {
+            // Those beside record their own calls, once checked.
+            let is_made_up = !HERE.contains(&&*name);
+            self.kept
+                .called(op, audited(&args, is_made_up), is_made_up)
+                .await;
+        }
+        self.made.runs(key, op);
+        Ok(self.events.called(key, op, &args).await?)
+    }
+
+    /// A call has ended, or never began. It counts once, however often that is told. What it printed is outside text if it is of a file or a program.
+    async fn ends(&mut self, key: &str, event: &Object) -> Result<(), Ends> {
+        let Some(made) = self.made.ends(key) else {
+            return Ok(());
+        };
+        let Made { name, args } = &made;
+        if OWN.contains(&&**name) {
+            return Ok(());
+        }
+        self.starts(key).await?;
+        let words = |name: &str| event.get(name).and_then(Value::as_str).unwrap_or_default();
+        let (text, ok) = (words("text"), words("outcome") == "ok");
+        // The text may be cut, so nothing longer than this is known to hold no outside text.
+        let is_silent = name == "run_command" && ok && text == SILENT;
+        let origin = heard::origin(name);
+        if let Some(origin) = origin.filter(|_| !is_silent) {
+            self.known.is_private = true;
+            self.seen.insert(origin.to_owned());
+            self.outside.saw(if ok {
+                heard::printed(name, args, origin, text)
+            } else {
+                heard::plain(origin, text)
+            });
+        }
+        self.made.ended(key, &made, event);
+        self.events.returned(key, known_as(name), event).await?;
+        let origin = origin.unwrap_or(STATUS);
+        self.kept.result(key, name, text, ok, origin).await;
         Ok(())
     }
 
@@ -369,19 +465,56 @@ impl Reads {
     /// Has the caller keep from where a restart goes on.
     async fn save(&mut self) -> Result<(), Ends> {
         let known = &self.known;
+        let mut provenance = json!({"outside": self.origins(), "private": known.is_private});
+        let lost = self.outside.lost();
+        if !lost.is_empty() {
+            provenance["lost"] = json!(lost);
+        }
+        let mut work = known.work.clone();
+        work.extend(self.made.kept());
         for (name, value) in [
             ("steers", known.steers.clone()),
-            ("provenance", known.provenance(&self.seen)),
-            ("work", known.work.clone().into()),
-            ("heard", known.heard.clone()),
+            ("provenance", provenance),
+            ("work", work.into()),
+            ("heard", self.outside.rows()),
         ] {
             self.checkpoint.insert(name.to_owned(), value);
         }
         Ok(self.events.keep(self.checkpoint.clone()).await?)
     }
 
-    fn finish(&mut self, finish: lines::Finish) -> Result<Replied, Ends> {
+    /// All places from which the text came that the request read.
+    fn origins(&self) -> BTreeSet<String> {
+        &self.seen | &self.outside.origins()
+    }
+
+    /// Whether the engine saw nothing of the work asked for fail, stay open or end unknown.
+    async fn is_complete(&self, proof: &Object) -> bool {
+        let is_set = |name: &str| proof.get(name).is_some_and(|it| !is_nothing(it));
+        if is_set("uncertain") || is_set("open_tasks") {
+            return false;
+        }
+        let failed = proof.get("failed").and_then(Value::as_array);
+        for action in failed.into_iter().flatten().filter_map(Value::as_object) {
+            if !self.checks.allowed().is_beyond_a_site(action).await {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Ends what still runs for the request, once its engine has ended.
+    pub async fn close(&mut self) {
+        self.checks.end(self.is_done).await;
+        for (key, op) in self.made.lost() {
+            self.kept.lost(&op, &key).await;
+        }
+    }
+
+    async fn finish(&mut self, finish: lines::Finish) -> Result<Replied, Ends> {
         self.is_over = true;
+        let changed = finish.proof.get("changed"); // Before a restart, too.
+        self.made.receipts.wrote |= changed.is_some_and(|it| !is_nothing(it));
         let memory = self.remembered(&finish.turn);
         let is_stopped = finish.outcome == "stopped" || finish.code == "revoked";
         if is_stopped || ["invalid_start", "ended"].contains(&&*finish.code) {
@@ -393,7 +526,8 @@ impl Reads {
         } else {
             self.memory = memory;
         }
-        let text = if finish.outcome == "completed" {
+        let is_completed = finish.outcome == "completed";
+        let text = if is_completed {
             finish.reply
         } else {
             without_reply(&finish.code, &finish.error)?
@@ -403,19 +537,31 @@ impl Reads {
         let context = self.context.as_ref();
         let context = context.map(|(event, is_estimate)| (event, *is_estimate, turns));
         let (made, ms) = self.written;
+        let mut stats = events::stats(made, ms / 1000.0, context);
+        self.is_done = is_completed && self.is_complete(&finish.proof).await;
+        let shown = &self.events.shown;
+        let text = self.made.receipts.told(shown, &text, &[], false);
+        let text = text.map_err(|error| super::workspace(&error))?;
+        let outcomes = self.made.outcomes();
+        if !outcomes.is_empty() {
+            stats.insert("outcomes".to_owned(), outcomes.into());
+        }
+        if let Some(intent) = events::intent(&self.checks.allowed().intent().await) {
+            stats.insert("intent".to_owned(), intent.into());
+        }
         Ok(Replied {
             text,
             memory: None,
             summary: chat::kept_summary(&finish.chat, &self.chat)
                 .and_then(|summary| chat::clean_summary(&summary.into())),
-            stats: events::stats(made, ms / 1000.0, context),
+            stats,
         })
     }
 
     /// What the chat keeps of the turn, never without where its text came from.
     fn remembered(&self, told: &Value) -> Option<Object> {
         let memory = chat::kept_turn(told);
-        let marks = chat::outside(memory.as_ref(), &self.seen, self.known.is_private);
+        let marks = chat::outside(memory.as_ref(), &self.origins(), self.known.is_private);
         let is_outside = marks.get("outside").is_some_and(|it| it != "");
         let Some(mut memory) = memory else {
             return is_outside.then_some(marks);
@@ -428,6 +574,29 @@ impl Reads {
         // What cannot be kept must not take its marks along.
         Some(if chat::fits(&memory) { memory } else { marks })
     }
+}
+
+/// The arguments of a call as the audit log keeps them. Of a call to a tool nobody has all of them are
+/// digests, and only plain names are kept: the model may have hidden something in them.
+fn audited(args: &Object, is_made_up: bool) -> Object {
+    let args = args
+        .iter()
+        .filter(|(name, _)| !is_made_up || is_plain_name(name));
+    let args = args.map(|(name, value)| {
+        let kept = if is_made_up || HASHED.contains(&&**name) {
+            jarvis_gate::digested(value)
+        } else if let Value::String(words) = value {
+            words
+                .chars()
+                .take(LONGEST_ARGUMENT)
+                .collect::<String>()
+                .into()
+        } else {
+            value.clone()
+        };
+        (name.clone(), kept)
+    });
+    args.collect()
 }
 
 /// Puts the pictures of a request into the workspace, and says where they are.

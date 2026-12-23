@@ -14,6 +14,7 @@ from jarvis.redact import (
     TYPED,
     credential_input,
     is_secret_field,
+    named_plainly,
     redact,
     redact_value,
     typed,
@@ -57,6 +58,12 @@ def test_fields_that_hold_a_secret_are_told_apart_as_the_shared_cases_say() -> N
     fields = CASES["fields"]
     assert [name for name in fields["yes"] if not is_secret_field(name)] == []
     assert [name for name in fields["no"] if is_secret_field(name)] == []
+
+
+def test_names_that_are_no_plain_ones_are_told_apart_as_the_shared_cases_say() -> None:
+    names = CASES["plain_names"]
+    assert [name for name in names["yes"] if not named_plainly(name)] == []
+    assert [name for name in names["no"] if named_plainly(name)] == []
 
 
 def test_commands_that_read_a_password_are_told_apart_as_the_shared_cases_say() -> None:

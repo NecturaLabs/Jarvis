@@ -57,18 +57,6 @@ fn in_order<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<(String, Field)>, 
         .collect()
 }
 
-/// Whether an argument's name is one, as `named_plainly` in `jarvis/redact.py` judges it: letters,
-/// `_` and `-`, with at most one number of up to three digits.
-fn named_plainly(name: &str) -> bool {
-    let is_letter = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '-';
-    let rest = name.trim_start_matches(is_letter);
-    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-    let digits = rest.len() - after.len();
-    name.len() <= 60
-        && rest.len() < name.len()
-        && (rest.is_empty() || ((1..=3).contains(&digits) && after.chars().all(is_letter)))
-}
-
 /// The operation called `name`.
 pub fn operation(name: &str) -> Option<&'static Operation> {
     FACTS.operations.get(name)
@@ -95,7 +83,7 @@ impl Operation {
                     offered.join(", ")
                 };
                 // It may be logged, and the model can put anything in its place.
-                let name = if named_plainly(name) {
+                let name = if jarvis_secrets::is_plain_name(name) {
                     format!(" {}", quoted(name))
                 } else {
                     String::new()
@@ -202,7 +190,6 @@ mod tests {
                 format!("unknown argument{told} (its arguments: 'percent')")
             );
         }
-        assert!(named_plainly(&"a".repeat(60)) && !named_plainly(&"a".repeat(61)));
     }
 
     #[test]

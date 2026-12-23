@@ -691,6 +691,10 @@
       "shown": "a  [redacted] b"
     }
   ],
+  "plain_names": {
+    "yes": ["path", "web_search", "mp3-to_wav", "x86_b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "no": ["", "a1b2", "x86_64", "key12345", "tides?k=4711", "a.b", "a b", "é", "path\n", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+  },
   "fields": {
     "yes": [
       "password",

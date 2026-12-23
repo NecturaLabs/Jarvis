@@ -12,11 +12,7 @@ the conversation it remembers, a call is serious (ADR 0033): it is refused for a
 played over. Nothing asks first (ADR 0041).
 """
 
-import contextlib
-import errno
-import fcntl
 import logging
-import os
 import time
 from typing import TYPE_CHECKING, Any, Final
 
@@ -33,7 +29,7 @@ from jarvis.statefile import StateFile
 from jarvis.wording import owner_only
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Sequence
     from pathlib import Path
 
 NAME = "remember"
@@ -47,6 +43,8 @@ LOCK_WAIT_S: float = _FACTS["wait_s"]
 log = logging.getLogger(__name__)
 SERIOUS = "outside text came into this request or the conversation it remembers"
 BOUND = "drops"  # the argument `prepare` adds: the text of each note the call takes away
+
+type _Entries = list[tuple[str, bool]]  # each note, and whether PC audio left it
 
 
 def one_line(text: str) -> str:
@@ -62,6 +60,14 @@ def _serious(_args: dict[str, Any]) -> str:
 
 def _listed(notes: list[str]) -> str:
     return "; ".join(f"{number}. {note}" for number, note in enumerate(notes, 1)) or _SAID["none"]
+
+
+def _drops(notes: list[str], note: str, remove: int) -> list[str]:
+    """Return which of `notes` a change takes away: the one removed, any pushed out at the limit."""
+    left = [*notes]
+    gone = [left.pop(remove - 1)] if 1 <= remove <= len(left) else []
+    over = len(left) + bool(note) - MAX_NOTES
+    return [*gone, *left[: max(over, 0)]]
 
 
 HEARD_MARK = "(left by people heard in PC audio, not the owner)"
@@ -102,9 +108,13 @@ class NotesStore:
         self._person = person
         self._file = StateFile(path, FILE_VERSION, "the saved notes")
 
-    def _entries(self) -> list[tuple[str, bool]]:
+    def _entries(self) -> _Entries:
         """Return each note kept now with whether PC audio left it; none when unreadable."""
-        kept = objs((self._file.look() or {}).get("notes"))
+        return self._read(self._file.look())
+
+    @staticmethod
+    def _read(state: dict[str, Any] | None) -> _Entries:
+        kept = objs((state or {}).get("notes"))
         entries = (
             (one_line(text), entry.get("heard") is True)
             for entry in kept
@@ -152,10 +162,12 @@ class NotesStore:
         if not note and not remove:
             return Result(_SAID["nothing"], ok=False)
         try:
-            with self._locked():  # the voice and the chat may change them at once
-                if BOUND in args and args[BOUND] != self._drops(note, remove):
+            with self._file.locked(LOCK_WAIT_S):  # the voice and the chat may change them at once
+                entries = self._read(self._file.begin())
+                drops = _drops([text for text, _ in entries], note, remove)
+                if args.get(BOUND, drops) != drops:
                     return Result(_SAID["changed"], ok=False)
-                gone = self._change(note, remove, heard=heard)
+                gone = self._change(entries, note, remove, heard=heard)
         except OSError as exc:
             raise OperationError(_SAID["not_saved"]) from exc
         if isinstance(gone, Result):
@@ -165,13 +177,6 @@ class NotesStore:
         # The numbers in the instructions are from before this call: give the ones that hold now.
         return Result(_SAID["done"].format(done="; ".join(done), listed=_listed(self.notes())))
 
-    def _drops(self, note: str, remove: int) -> list[str]:
-        """Return the notes a change takes away: the one removed, any pushed out at the limit."""
-        notes = self.notes()
-        gone = [notes.pop(remove - 1)] if 1 <= remove <= len(notes) else []
-        over = len(notes) + bool(note) - MAX_NOTES
-        return [*gone, *notes[: max(over, 0)]]
-
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind a call to the notes it takes away, by their text.
 
@@ -179,13 +184,13 @@ class NotesStore:
         change the notes in between. Bound, the call refuses to run once other notes would go.
         """
         note = one_line(str(args.get("note", "")))
-        return {**args, BOUND: self._drops(note, int(args.get("remove", 0)))}
+        return {**args, BOUND: _drops(self.notes(), note, int(args.get("remove", 0)))}
 
     def _summary(self, args: dict[str, Any]) -> str:
         """Word a change, naming each note it takes away."""
         note = one_line(str(args.get("note", "")))
         remove = int(args.get("remove", 0))
-        drops = args[BOUND] if BOUND in args else self._drops(note, remove)
+        drops = args[BOUND] if BOUND in args else _drops(self.notes(), note, remove)
         # A note with nothing a voice can say (an emoji alone) is still named, by what it is.
         gone = " and ".join(
             f'the note "{text}"' if any(ch.isalnum() for ch in text) else "a note without words"
@@ -195,12 +200,11 @@ class NotesStore:
             return f'remember "{note}"' + (f" in place of {gone}" if gone else "")
         return f"forget {gone}" if gone else f"forget note {remove or ''}"
 
-    def _change(self, note: str, remove: int, *, heard: bool) -> str | Result:
+    def _change(self, entries: _Entries, note: str, remove: int, *, heard: bool) -> str | Result:
         """Remove note `remove` and add `note`; return the removed one, or why nothing changed.
 
         `heard` says a request heard in PC audio adds `note`; the other notes keep their mark.
         """
-        entries = self._entries()
         notes, flags = [text for text, _ in entries], [heard for _, heard in entries]
         if remove and not 1 <= remove <= len(notes):
             return Result(_SAID["no_note" if notes else "no_notes"].format(number=remove), ok=False)
@@ -220,8 +224,10 @@ class NotesStore:
         words (changed or renumbered since the listing), each in the order given. An `OSError`
         means the notes were busy or could not be saved.
         """
-        with self._locked():  # the voice, the chat and the page may change them at once
-            entries = self._entries()
+        with self._file.locked(
+            LOCK_WAIT_S
+        ):  # the voice, the chat and the page may change them at once
+            entries = self._read(self._file.begin())
             gone: list[int] = []
             changed: list[int] = []
             for number, text in listed:
@@ -232,25 +238,6 @@ class NotesStore:
                 kept = [entry for i, entry in enumerate(entries, 1) if i not in drop]
                 self.save([text for text, _ in kept], [heard for _, heard in kept])
         return gone, changed
-
-    @contextlib.contextmanager
-    def _locked(self) -> Generator[None]:
-        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock = self._path.with_name(f"{self._path.name}.lock")
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            deadline = time.monotonic() + LOCK_WAIT_S
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise OSError(errno.EWOULDBLOCK, "the notes are busy") from None
-                    time.sleep(0.02)
-            yield
-        finally:
-            os.close(fd)
 
     def operation(self) -> Operation:
         """Return `remember`."""
