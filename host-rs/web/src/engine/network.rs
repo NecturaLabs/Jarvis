@@ -75,8 +75,8 @@ struct Doors {
     wire: Arc<dyn Wire>,
     /// Where this computer's own networks are told.
     networks: PathBuf,
-    /// The command that was allowed last: they run one after another.
-    command: Mutex<Arc<str>>,
+    /// The command that was allowed last, until it has its way out: they run one after another.
+    command: Mutex<Option<Arc<str>>>,
     judged: Mutex<HashMap<About, Arc<OnceCell<Option<Refusal>>>>>,
     newest: AtomicU64,
 }
@@ -101,7 +101,7 @@ impl Network {
             judge,
             wire,
             networks: networks.to_owned(),
-            command: Mutex::new("".into()),
+            command: Mutex::default(),
             judged: Mutex::default(),
             newest: AtomicU64::new(0),
         });
@@ -111,9 +111,9 @@ impl Network {
         })
     }
 
-    /// Says which command may run now.
+    /// Says which command may run now. Only that one gets a way out, and only once.
     pub fn runs(&self, command: &str) {
-        *held(&self.doors.command) = command.into();
+        *held(&self.doors.command) = Some(command.into());
     }
 
     /// Forgets what was judged: the user said more, and a yes was for the words before.
@@ -155,7 +155,10 @@ impl Doors {
 
     /// Lets one command out, for as long as the line is open.
     async fn serve(self: Arc<Self>, mut line: UnixStream) -> io::Result<()> {
-        let command = held(&self.command).clone();
+        // Without one the line closes, and the command does not start.
+        let Some(command) = held(&self.command).take() else {
+            return Ok(());
+        };
         self.ask_again(&command);
         let number = self.newest.fetch_add(1, Ordering::Relaxed) + 1;
         let files = Files(["sock", "key"].map(|kind| self.folder.join(format!("{number}.{kind}"))));
@@ -390,7 +393,13 @@ pub mod tests {
             Ok(Self { folder, network })
         }
 
-        async fn command(&self) -> anyhow::Result<Command> {
+        /// The way out of a command that may run.
+        async fn command(&self, words: &str) -> anyhow::Result<Command> {
+            self.network.runs(words);
+            self.connects().await
+        }
+
+        async fn connects(&self) -> anyhow::Result<Command> {
             let line = UnixStream::connect(self.folder.path().join(NETWORK)).await?;
             let mut line = BufReader::new(line);
             let mut told = String::new();
@@ -448,7 +457,7 @@ pub mod tests {
     #[tokio::test]
     async fn each_command_has_a_way_out_of_its_own() -> anyhow::Result<()> {
         let place = Place::new(&[], None)?;
-        let (one, two) = (place.command().await?, place.command().await?);
+        let (one, two) = (place.command("make").await?, place.command("make").await?);
         assert_ne!((&one.door, &one.key), (&two.door, &two.key));
         let mode = std::fs::metadata(&one.key)?.permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
@@ -467,7 +476,7 @@ pub mod tests {
         let long = format!("{}.example", "x".repeat(63));
         let page = format!("Go to b.example, c.example, d.example, mine.example or {long}");
         let place = Place::new(&[&page], None)?;
-        let command = place.command().await?;
+        let command = place.command("make").await?;
         for host in ["d.example", "sub.b.example", "c.example", &long] {
             assert_eq!(command.asks(host).await?, shut(ONLY_OUTSIDE));
         }
@@ -494,15 +503,13 @@ pub mod tests {
         });
         let asked = || held(&model.asked).len();
         let place = Place::new(&[], Some(judge))?;
-        place.network.runs("./good.sh");
-        let command = place.command().await?;
+        let command = place.command("./good.sh").await?;
         for host in ["a.example", "www.a.example", "a.example"] {
             assert_eq!(command.asks(host).await?, open());
         }
         assert_eq!((command.ends().await?, asked()), (String::new(), 1));
 
-        place.network.runs("./bad.sh");
-        let command = place.command().await?;
+        let command = place.command("./bad.sh").await?;
         let (status, why) = command.asks("a.example").await?;
         assert_eq!(
             (status, command.asks("b.example").await?),
@@ -518,20 +525,38 @@ pub mod tests {
         assert_eq!(copies.len(), 2, "one for each command");
 
         // What nobody could judge is asked again with the next command, and not before.
-        place.network.runs("./odd.sh");
         let unchecked = Refusal::Unchecked.text();
-        let command = place.command().await?;
+        let command = place.command("./odd.sh").await?;
         for _ in 0..2 {
             assert_eq!(command.asks("a.example").await?, shut(unchecked));
         }
         assert_eq!((command.ends().await?, asked()), (unchecked.to_owned(), 6));
         FAILS.store(false, Ordering::Relaxed);
-        assert_eq!(place.command().await?.asks("a.example").await?, open());
+        assert_eq!(
+            place.command("./odd.sh").await?.asks("a.example").await?,
+            open()
+        );
         assert_eq!(asked(), 7);
         // A yes was for the words before.
         place.network.reworded();
-        assert_eq!(place.command().await?.asks("a.example").await?, open());
+        assert_eq!(
+            place.command("./odd.sh").await?.asks("a.example").await?,
+            open()
+        );
         assert_eq!(asked(), 8);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_a_command_that_may_run_has_a_way_out_and_has_it_once() -> anyhow::Result<()> {
+        let place = Place::new(&[], None)?;
+        assert!(place.connects().await.is_err());
+        let command = place.command("make").await?;
+        assert!(place.connects().await.is_err());
+        assert_eq!(command.asks("a.example").await?, open());
+        command.ends().await?;
+        assert!(place.connects().await.is_err());
+        assert!(place.command("make").await.is_ok());
         Ok(())
     }
 
@@ -540,12 +565,12 @@ pub mod tests {
         let place = Place::new(&[], None)?;
         let mut open = Vec::new();
         for _ in 0..OPEN_AT_ONCE {
-            open.push(place.command().await?);
+            open.push(place.command("make").await?);
         }
-        assert!(place.command().await.is_err());
+        assert!(place.command("make").await.is_err());
         open.pop();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(place.command().await.is_ok());
+        assert!(place.command("make").await.is_ok());
         Ok(())
     }
 }

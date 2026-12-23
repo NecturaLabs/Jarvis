@@ -625,3 +625,195 @@ async fn a_call_that_began_and_never_ended_is_kept_as_uncertain() {
     );
     assert_eq!(last["outcome"], "uncertain");
 }
+
+#[tokio::test]
+async fn an_engine_that_does_not_read_is_ended() {
+    // It asks for more than its input holds, and goes on saying that it is there.
+    for engine in [
+        r#"while :; do say '"type": "read_results", "id": "r"'; done"#,
+        r#"exec < /dev/null; while :; do say '"type": "read_results", "id": "r"'; sleep 0.05; done"#,
+    ] {
+        let place = Place::new(engine).await;
+        let (end, _) = place.ends(place.asked(), None).await;
+        assert_eq!(end, failed(Why::Model));
+    }
+}
+
+#[tokio::test]
+async fn a_reply_counts_though_the_engine_reads_no_more() {
+    let place = Place::new(&format!(
+        r#"exec < /dev/null; say '"type": "read_results", "id": "r"'; sleep 0.3; {DONE}"#
+    ))
+    .await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+}
+
+#[tokio::test]
+async fn two_open_questions_with_one_name_end_the_request() {
+    let ask = asks(1, "");
+    let place = Place::new(&format!("{ask}{ask}take")).await;
+    let line = Line {
+        is_busy: true, // Both stay open.
+        ..Line::default()
+    };
+    let (end, _) = place.ends_in(line, place.asked(), None).await;
+    assert_eq!(end, failed(Why::Workspace));
+}
+
+#[tokio::test]
+async fn a_command_that_waits_for_its_yes_at_a_stop_takes_no_place() {
+    let place = Place::new(&asks(1, "while :; do take; done")).await;
+    let line = Line {
+        is_busy: true,
+        ..Line::default()
+    };
+    let (end, _) = place.ends_in(line, place.asked(), Some("model_wait")).await;
+    assert_eq!(end, How::Stopped { memory: None });
+    // A no may still reach the engine while it has its last words.
+    let heard = place.heard();
+    let mut answers = heard.iter().filter(|line| line["type"] == "checked");
+    assert!(answers.all(|line| line["ok"] == false && line["reason"] == "cancelled"));
+    let counted = place.folder.path().join("p1/state/jarvis/actions.json");
+    assert!(!counted.exists());
+}
+
+#[tokio::test]
+async fn a_call_ends_once_however_often_that_is_told() {
+    let call = r#"{"index": 0, "id": "c1", "type": "function", "function": {"name": "run_command", "arguments": "{\"command\": \"make\"}"}}"#;
+    let ends = r#"say '"type": "event", "event": {"type": "result", "id": "c1", "outcome": "ok", "text": "made"}'"#;
+    let engine = format!(
+        r#"say '"type": "model_call", "id": "m1", "body": {{"stream": true, "messages": []}}'
+        take
+        {ends}
+        {ends}
+        {DONE}"#
+    );
+    let place = Place::says(&engine, &format!(r#"{{"tool_calls": [{call}]}}"#)).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(reply.stats["outcomes"], json!({"ok": 1}));
+    let kept = "p1/state/jarvis/transcripts/20261222-101500-aaaaaa.jsonl";
+    let kept = fs::read_to_string(place.folder.path().join(kept)).unwrap();
+    assert_eq!(kept.matches("tool_use_id").count(), 1);
+}
+
+/// Tools with a search and one that changes something. Each gives back at once what it was asked.
+const SEARCHES: &str = r#"
+tool() { printf '{"schema": {"type": "function", "function": {"name": "%s"}}, "effect": %s, "origin": "web"}' "$1" "$2"; }
+while read -r line; do
+    printf '%s\n' "$line" >> "$TOLD"
+    case "$line" in
+        *'"describe"'*)
+            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" ;;
+        *'"call"'*)
+            id=$(printf '%s' "$line" | grep -o '"id":"[^"]*"')
+            printf '{"result": {%s, "ok": true, "text": "High at noon.", "origin": "web"}}\n' "$id" ;;
+    esac
+done"#;
+
+fn calls(id: &str, name: &str, following: usize) -> String {
+    let call = json!({
+        "id": id, "call": "c1", "name": name, "args": {"query": "tides"}, "approved": [],
+        "outside": [], "reviewed": false, "automatic": false, "following": following,
+    });
+    let call = call.to_string();
+    format!(
+        "say '\"type\": \"tool_call\", {}'\n",
+        &call[1..call.len() - 1]
+    )
+}
+
+impl Place {
+    /// The names of the calls that the tools were given.
+    fn given(&self) -> Vec<String> {
+        let told = fs::read_to_string(self.folder.path().join("p1/told")).unwrap_or_default();
+        let told = told
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let ids = told.filter_map(|line| line["call"]["id"].as_str().map(str::to_owned));
+        ids.collect()
+    }
+
+    /// What the engine was told of its calls: their names, and why one did not run.
+    fn results(&self) -> Vec<(String, String)> {
+        let heard = self.heard();
+        let results = heard.iter().filter(|line| line["type"] == "tool_result");
+        let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let told = results.map(|line| (word(&line["id"]), word(&line["result"]["reason"])));
+        told.collect()
+    }
+}
+
+fn never_free() -> Line {
+    Line {
+        is_busy: true,
+        ..Line::default()
+    }
+}
+
+#[tokio::test]
+async fn a_tool_begins_once_it_was_judged_and_never_after_a_stop() {
+    let engine = format!("{}while :; do take; done", calls("q1", "web_search", 0));
+    let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
+    let ends = place.ends_in(never_free(), place.asked(), Some("model_wait"));
+    let (end, _) = ends.await;
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
+    assert_eq!(place.given(), [""; 0]);
+    assert_eq!(place.results(), []);
+}
+
+#[tokio::test]
+async fn a_call_that_is_withdrawn_while_it_is_judged_holds_up_no_other() {
+    let engine = [
+        calls("q1", "web_search", 1),
+        calls("q2", "memory_save", 0),
+        r#"say '"type": "cancel", "id": "q1"'"#.to_owned(),
+        format!("\ntake; take\n{DONE}"),
+    ];
+    let place = Place::with(&engine.concat(), SEARCHES, r#"{"content": ""}"#).await;
+    let (end, _) = place.ends_in(never_free(), place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    assert_eq!(place.given(), ["q2"]);
+    let mut results = place.results();
+    results.sort();
+    let told = [("q1", "cancelled"), ("q2", "")].map(|(id, why)| (id.to_owned(), why.to_owned()));
+    assert_eq!(results, told);
+}
+
+#[tokio::test]
+async fn calls_that_no_engine_makes_end_the_request() {
+    let twice = [calls("q1", "web_search", 0), calls("q1", "web_search", 0)].concat();
+    let waiting = [calls("q1", "web_search", 1), calls("q1", "web_search", 0)].concat();
+    let many: String = (0..9)
+        .map(|n| calls(&format!("q{n}"), "web_search", 0))
+        .collect();
+    for engine in [twice, waiting, many] {
+        let engine = format!("{engine}while :; do take; done");
+        let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
+        let (end, _) = place.ends_in(never_free(), place.asked(), None).await;
+        assert_eq!(end, failed(Why::Workspace));
+        assert_eq!(place.given(), [""; 0]);
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_changes_something_runs_as_often_as_it_has_places() {
+    let engine = [
+        calls("q1", "memory_save", 0),
+        "take\n".to_owned(),
+        calls("q2", "memory_save", 0),
+        format!("take\n{DONE}"),
+    ];
+    let place = Place::with(&engine.concat(), SEARCHES, r#"{"content": ""}"#).await;
+    let settings = place.folder.path().join("p1/config/jarvis/config.toml");
+    fs::write(settings, "[boundaries]\nmax_actions = 1\n").unwrap();
+    let (end, _) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    assert_eq!(place.given(), ["q1"]);
+    let told = [("q1", ""), ("q2", "action_limit")];
+    let told = told.map(|(id, why)| (id.to_owned(), why.to_owned()));
+    assert_eq!(place.results(), told);
+}

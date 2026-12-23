@@ -26,6 +26,8 @@ pub struct Calls {
     made: HashMap<String, Made>,
     /// Those of the last answer that did not begin yet, in their order.
     unstarted: Vec<String>,
+    /// How many of each name have not ended. A result beyond them is of no call.
+    unended: HashMap<String, usize>,
     /// Those that began and whose end nobody told, each with its name on the page.
     running: Vec<(String, String)>,
     /// The files the engine read whole, each with the revision it had.
@@ -59,13 +61,25 @@ impl Calls {
                 name: name.to_owned(),
                 args: arguments(&call["function"]),
             };
-            self.made.insert(key.to_owned(), made);
-            self.unstarted.push(key.to_owned());
+            self.waits(key, made);
         }
+    }
+
+    fn waits(&mut self, key: &str, made: Made) {
+        self.made.insert(key.to_owned(), made);
+        self.unstarted.push(key.to_owned());
+        *self.unended.entry(key.to_owned()).or_default() += 1;
     }
 
     pub fn get(&self, key: &str) -> Option<&Made> {
         self.made.get(key)
+    }
+
+    /// The call `key`, if it is to end now.
+    pub fn ends(&mut self, key: &str) -> Option<Made> {
+        let unended = self.unended.get_mut(key).filter(|count| **count > 0)?;
+        *unended -= 1;
+        self.made.get(key).cloned()
     }
 
     /// The call `key`, if it is to begin now.
@@ -153,8 +167,7 @@ impl Calls {
                     name: name.clone(),
                     args: arguments(&json!({"arguments": args})),
                 };
-                self.made.insert(key.clone(), made);
-                self.unstarted.push(key.clone());
+                self.waits(key, made);
             }
         }
     }
@@ -187,7 +200,11 @@ mod tests {
         assert_eq!(calls.starts("c"), None);
         calls.answered(&answer(&[("d", "calculate", "")]));
         assert_eq!(calls.starts("b"), None);
-        assert!(calls.get("b").unwrap().args.is_empty());
+        assert!(calls.ends("b").unwrap().args.is_empty());
+        assert_eq!(calls.ends("b"), None);
+        // Another call of the same name.
+        calls.answered(&answer(&[("b", "calculate", "")]));
+        assert_eq!(calls.ends("b").unwrap().name, "calculate");
     }
 
     #[test]

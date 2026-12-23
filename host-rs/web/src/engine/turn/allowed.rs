@@ -237,28 +237,31 @@ impl Allowed {
         Some(work(check).await)
     }
 
-    /// What the words ask for. The model is asked unless it was about the same words.
-    async fn label(&self, check: &mut Check) -> String {
+    /// What the words ask for. The model is asked unless it was about the same words. None: the request
+    /// was stopped or is over, and nothing may begin any more.
+    async fn label(&self, check: &mut Check) -> Option<String> {
         let mut step = self.now(|now| check.begin(now));
         loop {
             if let Step::Done(label) = step {
-                return label;
+                return (!self.is_stopped()).then_some(label);
             }
             let asks = self.given.calls.holding(self.asks(check));
             let mut stop = self.given.stop.clone();
             let next = tokio::select! {
                 biased;
                 _ = stop.wait_for(|is_set| *is_set) => None,
-                next = asks => next,
+                next = asks => next.flatten(),
             };
-            step = next.unwrap_or_else(|| {
-                self.now(|now| check.answered(&Reply::Cancelled, now, |path| self.is_file(path)))
-            });
+            let Some(next) = next else {
+                self.now(|now| check.answered(&Reply::Cancelled, now, |path| self.is_file(path)));
+                return None;
+            };
+            step = next;
         }
     }
 
-    /// Asks the model until the check wants no more of it.
-    async fn asks(&self, check: &mut Check) -> Step {
+    /// Asks the model until the check wants no more of it. None: nothing is asked any more.
+    async fn asks(&self, check: &mut Check) -> Option<Step> {
         let is_file = |path: &str| self.is_file(path);
         let mut step = self.now(|now| check.turn(now, is_file));
         while let Step::Ask {
@@ -272,34 +275,35 @@ impl Allowed {
             let question = Question::of_ours(messages, tool, tokens.into(), patience);
             let reply = match self.given.calls.asked(&question).await {
                 Ok(said) => Reply::Said(said),
-                Err(Failed::Stopped) => Reply::Cancelled,
+                Err(Failed::Stopped) => return None,
                 Err(_) => Reply::Failed,
             };
             step = self.now(|now| check.answered(&reply, now, is_file));
         }
-        step
+        Some(step)
     }
 
     /// The answer to the engine about an edit or a command.
     pub async fn answer(&self, name: &str, args: &Object) -> Value {
         let answer = self.with(async |check| {
-            let scope = self.label(check).await;
-            check.work.answer(&scope, name, args)
+            let scope = self.label(check).await?;
+            Some(check.work.answer(&scope, name, args))
         });
         let stopped = || json!({"ok": false, "text": STOPPED, "reason": "cancelled"});
-        answer.await.unwrap_or_else(stopped)
+        answer.await.flatten().unwrap_or_else(stopped)
     }
 
     /// What the words ask for, and what the check read in them, for the tools beside the engine.
     pub async fn scope(&self) -> (String, Object) {
         let scope = self.with(async |check| {
-            let label = self.label(check).await;
+            let label = self.label(check).await?;
             let task = check.work.task.0.iter();
             let task = task.map(|(key, value)| (key.clone(), value.clone().into()));
-            (label, task.collect())
+            Some((label, task.collect()))
         });
         scope
             .await
+            .flatten()
             .unwrap_or_else(|| (READ.to_owned(), Object::new()))
     }
 
@@ -314,11 +318,12 @@ impl Allowed {
         let words = |name: &str| action.get(name).and_then(Value::as_str).unwrap_or_default();
         let target = words("target");
         let target = target.strip_prefix(WORKSPACE).unwrap_or(target);
-        let mut folders = Vec::new();
+        // Of a path that leads out of the user's folder the first part says so.
+        let mut folders = Vec::from_iter(target.starts_with('/').then_some(""));
         for part in target.split('/') {
             match part {
                 "" | "." => {}
-                ".." => drop(folders.pop()),
+                ".." if folders.last().is_some_and(|last| *last != "..") => drop(folders.pop()),
                 part => folders.push(part),
             }
         }
@@ -485,6 +490,10 @@ mod tests {
             "it waits for no answer"
         );
         assert_eq!(answer["ok"], false);
+        // Reading alone would still let a command run.
+        let command = json!({"command": "make"});
+        let command = allowed.answer("run_command", command.as_object().unwrap());
+        assert_eq!(command.await["reason"], "cancelled");
         allowed.ended(false).await;
         let late = allowed.answer("write_file", &args).await;
         assert_eq!(
@@ -492,6 +501,41 @@ mod tests {
             (&json!(false), &json!("cancelled"))
         );
         assert_eq!(allowed.scope().await, ("READ".to_owned(), Object::new()));
+    }
+
+    #[tokio::test]
+    async fn a_command_gets_no_yes_once_the_model_is_asked_nothing_more() {
+        let place = Place::new();
+        let (allowed, _stand) = place.allowed("r", "Write the page.", Vec::new()).await;
+        allowed.given.calls.close().await;
+        let args = json!({"command": "make"});
+        let answer = allowed.answer("run_command", args.as_object().unwrap());
+        assert_eq!(answer.await["reason"], "cancelled");
+    }
+
+    #[tokio::test]
+    async fn only_the_users_own_folder_of_artifacts_is_beyond_a_site() {
+        let place = Place::new();
+        let (allowed, _stand) = place.allowed("r", WORDS, Vec::new()).await;
+        let is_beyond = async |target: &str, name: &str| {
+            let action = json!({"target": target, "name": name});
+            let action = action.as_object().unwrap();
+            allowed.is_beyond_a_site(action).await
+        };
+        assert!(!is_beyond("artifacts/a.md", "write_file").await);
+        let mut check = allowed.begun().await;
+        check.work.task.set("site_only", "yes");
+        allowed.state.lock().await.check = Some(check);
+        for (target, name, is_one) in [
+            ("artifacts/a.md", "write_file", true),
+            ("/workspace/./x/../artifacts/a.md", "write_file", true),
+            ("", "artifact_create", true),
+            ("site/artifacts/a.md", "write_file", false),
+            ("/artifacts/a.md", "write_file", false),
+            ("../artifacts/a.md", "write_file", false),
+        ] {
+            assert_eq!(is_beyond(target, name).await, is_one, "{target} {name}");
+        }
     }
 
     #[tokio::test]

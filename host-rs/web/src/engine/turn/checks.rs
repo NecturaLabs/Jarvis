@@ -17,9 +17,9 @@ type Object = Map<String, Value>;
 const MOST: usize = 4;
 const RUN: &str = "run_command";
 
-/// More questions are open than an engine ever asks at once.
+/// More questions are open than an engine ever asks at once, or one has this name.
 #[derive(Debug, PartialEq)]
-pub struct TooMany;
+pub struct Refused;
 
 /// Who decides, for one request.
 pub struct Decides {
@@ -74,6 +74,18 @@ impl Decides {
     }
 }
 
+async fn next(
+    open: &mut JoinSet<Value>,
+    asked: &mut HashMap<Id, String>,
+) -> Option<(String, Value)> {
+    let (task, answer) = match open.join_next_with_id().await? {
+        Ok(done) => done,
+        // The engine waits for a word, whatever became of the check.
+        Err(error) => (error.id(), no(UNCHECKED, "incomplete")),
+    };
+    Some((asked.remove(&task).unwrap_or_default(), answer))
+}
+
 impl Checks {
     pub fn new(decides: Decides, kept: Kept) -> Self {
         Self {
@@ -89,9 +101,9 @@ impl Checks {
     }
 
     /// Puts a question. The model may be asked for the answer, which `next` gives.
-    pub fn begin(&mut self, question: String, name: String, args: Object) -> Result<(), TooMany> {
-        if self.asked.len() >= MOST {
-            return Err(TooMany);
+    pub fn begin(&mut self, question: String, name: String, args: Object) -> Result<(), Refused> {
+        if self.asked.len() >= MOST || self.asked.values().any(|open| *open == question) {
+            return Err(Refused);
         }
         let (decides, kept) = (self.decides.clone(), self.kept.clone());
         let task = async move { decides.answer(&kept, &name, &args).await };
@@ -102,12 +114,7 @@ impl Checks {
 
     /// The next answer with its question. None: no question is open.
     pub async fn next(&mut self) -> Option<(String, Value)> {
-        let (task, answer) = match self.open.join_next_with_id().await? {
-            Ok(done) => done,
-            // The engine waits for a word, whatever became of the check.
-            Err(error) => (error.id(), no(UNCHECKED, "incomplete")),
-        };
-        Some((self.asked.remove(&task).unwrap_or_default(), answer))
+        next(&mut self.open, &mut self.asked).await
     }
 
     /// Decides nothing any more, and keeps for the chat's next request whether the work is done.
@@ -115,5 +122,19 @@ impl Checks {
         self.open.shutdown().await;
         self.asked.clear();
         self.decides.allowed.ended(is_complete).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_check_that_breaks_is_a_no_to_its_own_question() {
+        let mut open = JoinSet::new();
+        let broken = open.spawn(async { panic!("a check broke") });
+        let asked = HashMap::from([(broken.id(), "k1".to_owned())]);
+        let answer = next(&mut open, &mut { asked }).await;
+        assert_eq!(answer, Some(("k1".to_owned(), no(UNCHECKED, "incomplete"))));
     }
 }

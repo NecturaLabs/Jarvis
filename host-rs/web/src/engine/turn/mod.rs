@@ -643,6 +643,7 @@ impl<'a> Run<'a> {
             reads,
             limit: self.limit,
             began,
+            leaves: None,
         };
         let said = self.talk(&mut talk, &prepared, window).await;
         calls.close().await;
@@ -780,14 +781,17 @@ struct Talk {
     reads: Reads,
     limit: Duration,
     began: Instant,
+    /// Until when it is heard, once it did not take a line.
+    leaves: Option<Instant>,
 }
 
 impl Talk {
-    /// Sends a line. An engine that does not take it is ended, which the next look at its lines shows.
+    /// Sends a line. An engine that does not take it is ended, once it could say what it had begun to.
     async fn write(&mut self, line: &Value) {
         let line = format!("{line}\n");
         if self.engine.input.write(line.as_bytes()).await.is_err() {
-            self.engine.output.until(Instant::now());
+            self.leaves
+                .get_or_insert_with(|| Instant::now() + LAST_WORDS);
         }
     }
 
@@ -811,8 +815,9 @@ impl Talk {
         let mut looks = tokio::time::interval(LOOKS);
         let mut stop = self.stop.clone();
         loop {
-            let late = self.late();
-            self.engine.output.until(late);
+            let limit = self.late();
+            let ends = self.leaves.map_or(limit, |leaves| leaves.min(limit));
+            self.engine.output.until(ends);
             tokio::select! {
                 biased;
                 _ = stop.wait_for(|is_set| *is_set) => return Err(Ends::Stopped),
