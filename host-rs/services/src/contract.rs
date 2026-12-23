@@ -35,6 +35,7 @@ pub static UPDATES: LazyLock<Updates> = LazyLock::new(|| {
 pub struct Updates {
     pub programs: Programs,
     pub strata: StrataUpdates,
+    pub own: Own,
     said: HashMap<String, String>,
 }
 
@@ -59,6 +60,15 @@ pub struct Programs {
     pub build_s: u64,
     /// What Git writes out of a commit, to build from.
     pub folders: Vec<String>,
+}
+
+/// How Jarvis updates itself.
+#[derive(Deserialize)]
+pub struct Own {
+    /// The variables that lead Git to another checkout or change what it sees of one.
+    pub git_context: Vec<String>,
+    /// What every program of an update gets.
+    pub environment: HashMap<String, String>,
 }
 
 /// How Strata's own update commands are used.

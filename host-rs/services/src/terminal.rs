@@ -21,7 +21,7 @@ use signal_hook::{
     low_level::emulate_default_handler,
 };
 
-use crate::{contract::said, keys::MOST_GIVEN};
+use crate::{contract::said, keys::MOST_GIVEN, signals::heard};
 
 /// The longest line that is read: a key, and what shows that it is too long.
 const LONGEST: usize = 4098;
@@ -67,7 +67,7 @@ struct Signals {
 impl Signals {
     fn caught() -> io::Result<Self> {
         let signals = Self::default();
-        for signal in [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP] {
+        for signal in heard(&[SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP]) {
             flag::register_conditional_default(signal, Arc::clone(&signals.over))?;
             flag::register_usize(
                 signal,

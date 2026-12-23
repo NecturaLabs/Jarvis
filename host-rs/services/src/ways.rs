@@ -29,4 +29,16 @@ pub trait Ways {
     ///
     /// It cannot be started or takes too long, in the words people see.
     fn run(&mut self, call: &Call<'_>) -> Result<Ended, String>;
+
+    /// Runs a program that prints for the user, and returns its exit code.
+    ///
+    /// # Errors
+    ///
+    /// As [`Ways::run`].
+    fn shown(&mut self, call: &Call<'_>) -> Result<i32, String> {
+        self.run(call).map(|ended| ended.code)
+    }
+
+    /// From now on no Ctrl+C ends a program: things are put back.
+    fn undisturbed(&mut self) {}
 }

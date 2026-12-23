@@ -25,6 +25,8 @@ use rustix::{
 use signal_hook::{consts::SIGINT, flag};
 
 const ROLE: &str = "JARVIS_TEST_ROLE";
+/// A signal that what asks is started to ignore.
+const IGNORED: &str = "JARVIS_TEST_IGNORED";
 
 /// This program again, for one of the two parts.
 fn again(role: &str) -> Command {
@@ -66,7 +68,18 @@ fn shell() {
     ioctl_tiocsctty(io::stdin()).unwrap();
     // Ctrl+C is for both.
     flag::register(SIGINT, Arc::new(AtomicBool::new(false))).unwrap();
-    let asker = Pid::from_child(&again("asker").spawn().unwrap());
+    let ignored = env::var(IGNORED).unwrap_or_default();
+    let mut asker = again("asker");
+    let asker = match &*ignored {
+        "" => asker.spawn().unwrap(),
+        ignored => {
+            let mut shell = Command::new("/bin/sh");
+            shell.args(["-c", &format!("trap '' {ignored}; exec \"$@\""), "sh"]);
+            shell.arg(asker.get_program()).args(asker.get_args());
+            shell.env(ROLE, "asker").spawn().unwrap()
+        }
+    };
+    let asker = Pid::from_child(&asker);
     wait_until_hidden();
     eprintln!("asks {asker}");
     let mut status = left_by(asker);
@@ -112,7 +125,7 @@ fn plays_its_part() {
 
 /// The keys of the terminal, and the news from its shell, which ends when the keys are dropped.
 #[expect(clippy::zombie_processes, reason = "the test ends soon after")]
-fn asked() -> (File, impl FnMut() -> String) {
+fn asked(ignored: &str) -> (File, impl FnMut() -> String + use<>) {
     let keys: OwnedFd =
         openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
     grantpt(&keys).unwrap();
@@ -120,6 +133,7 @@ fn asked() -> (File, impl FnMut() -> String) {
     let name = ptsname(&keys, Vec::new()).unwrap().into_string().unwrap();
     let terminal = File::options().read(true).write(true).open(name).unwrap();
     let mut shell = again("shell")
+        .env(IGNORED, ignored)
         .stdin(terminal)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -137,15 +151,24 @@ fn number(said: &str) -> Pid {
 #[test]
 fn a_signal_ends_the_question_and_the_terminal_shows_typing_again() {
     for signal in [Signal::TERM, Signal::HUP, Signal::QUIT] {
-        let (_keys, mut news) = asked();
+        let (_keys, mut news) = asked("");
         kill_process(number(&news()), signal).unwrap();
         assert_eq!(news(), format!("ended None Some({}) true", signal.as_raw()));
     }
 }
 
 #[test]
+fn a_signal_that_is_ignored_stays_so() {
+    let (mut keys, mut news) = asked("HUP");
+    kill_process(number(&news()), Signal::HUP).unwrap();
+    keys.write_all(b"secret\n").unwrap();
+    assert_eq!(news(), "key secret");
+    assert_eq!(news(), "ended Some(0) None true");
+}
+
+#[test]
 fn a_question_that_is_stopped_shows_typing_until_it_goes_on() {
-    let (mut keys, mut news) = asked();
+    let (mut keys, mut news) = asked("");
     number(&news());
     keys.write_all(b"\x1a").unwrap();
     assert_eq!(news(), "stopped true");
@@ -157,7 +180,7 @@ fn a_question_that_is_stopped_shows_typing_until_it_goes_on() {
 
 #[test]
 fn an_interrupt_ends_the_question_and_the_next_one_the_program() {
-    let (mut keys, mut news) = asked();
+    let (mut keys, mut news) = asked("");
     number(&news());
     keys.write_all(b"\x03").unwrap();
     assert_eq!(news(), "interrupted true");

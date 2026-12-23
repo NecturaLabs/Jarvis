@@ -11,9 +11,9 @@ import tomllib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.audit import AuditLog, last_event
 from jarvis.files import write_atomic, write_atomic_bytes
 from jarvis_host import (
@@ -32,17 +32,19 @@ if TYPE_CHECKING:
 
     type BeforeApply = Callable[[config.Config, AuditLog], None]
 
+_OWN: Final[dict[str, Any]] = contract.UPDATES["own"]
+GIT_S: Final[int] = _OWN["git_s"]
+SYNC_S: Final[int] = _OWN["sync_s"]
+SYSTEMCTL_S: Final[int] = _OWN["systemctl_s"]
+HEALTH_S: Final[int] = _OWN["health_s"]
+# To download the Rust programs, and to build them if that fails.
+PROGRAMS_S: Final[int] = _OWN["programs_s"]
 TIMER = "jarvis-update.timer"
 JOB = "jarvis-update.service"
 TIMER_ENV = "JARVIS_UPDATE_TIMER"
 UV_ENV = "JARVIS_UPDATE_UV"
 BUSY = 75
-GIT_S = 120
-SYNC_S = 900
-SYSTEMCTL_S = 120
-HEALTH_S = 60
 WAIT_S = 30
-PROGRAMS_S = 3600  # to download the Rust programs, and to build them if that fails
 HURRY_S = 40  # of the `HEALTH_S` that an older Jarvis gives this one
 
 _TIMER_TEXT = """\
@@ -55,7 +57,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 """
-_WORKER = "from jarvis_host.cli import finish_update; raise SystemExit(finish_update())"
+_WORKER: Final[str] = _OWN["updated"]
 
 
 class UpdateError(Exception):
@@ -75,21 +77,13 @@ class NotRunningError(UpdateError):
 
 
 # These variables can redirect Git to another checkout or rewrite its view of ancestry.
-_GIT_CONTEXT = {
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
-    "GIT_GRAFT_FILE",
-    "GIT_SHALLOW_FILE",
-    "GIT_REPLACE_REF_BASE",
-    "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-}
+_GIT_CONTEXT = frozenset(_OWN["git_context"])
+
+
+def _said(name: str, **about: object) -> str:
+    """Return the sentence `name` of the contract about these things."""
+    words: str = contract.UPDATES["said"][name]
+    return words.format(**about)
 
 
 class Finished(Protocol):
@@ -141,12 +135,7 @@ _LAUNCH: ContextVar[Launch] = ContextVar("jarvis_update_launch")
 
 def _run(args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False) -> Finished:
     env = {key: value for key, value in os.environ.items() if key not in _GIT_CONTEXT}
-    env.update(
-        GIT_TERMINAL_PROMPT="0",
-        GIT_NO_REPLACE_OBJECTS="1",
-        GH_TELEMETRY="false",
-        UV_PROJECT_ENVIRONMENT=str(cwd / ".venv"),
-    )
+    env.update(_OWN["environment"], UV_PROJECT_ENVIRONMENT=str(cwd / ".venv"))
     try:
         launch = _LAUNCH.get()
     except LookupError:
@@ -162,7 +151,7 @@ def _git(root: Path, *args: str) -> Finished:
 def _read_git(root: Path, *args: str) -> str:
     done = _git(root, *args)
     if done.returncode:
-        msg = f"Git could not read the checkout ({args[0]})"
+        msg = _said("git_unread", what=args[0])
         raise UpdateError(msg)
     return done.stdout.strip()
 
@@ -184,14 +173,14 @@ def _version_line(root: Path, before: str, target: str) -> str | None:
     old, new = _version_at(root, before), _version_at(root, target)
     if old is None or new is None:
         return None
-    return f"version {old} → {new}" if old != new else f"version {old} (unchanged)"
+    return _said("newer_version" if old != new else "same_version", old=old, new=new)
 
 
 def _root() -> Path:
     venv = Path(sys.prefix)
     root = venv.parent
     if venv.name != ".venv" or not (root / ".git").exists():
-        msg = "run update from the Jarvis checkout's .venv/bin/jarvisctl"
+        msg = _said("no_checkout")
         raise UpdateError(msg)
     return root.resolve()
 
@@ -214,11 +203,11 @@ class Checkout:
         root = _root()
         ref = f"refs/heads/{branch}"
         if _git(root, "check-ref-format", ref).returncode:
-            msg = "set update.branch to a valid Git branch name"
+            msg = _said("no_branch_name")
             raise UpdateError(msg)
         current = _git(root, "symbolic-ref", "--quiet", "HEAD")
         if current.returncode or current.stdout.strip() != ref:
-            msg = f"checkout is not on the configured branch {branch}; switch it yourself"
+            msg = _said("other_branch", branch=branch)
             raise UpdateError(msg)
         remote = _git(root, "config", "--get", f"branch.{branch}.remote").stdout.strip()
         upstream = _git(root, "config", "--get", f"branch.{branch}.merge").stdout.strip()
@@ -227,7 +216,7 @@ class Checkout:
             or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", remote)
             or _git(root, "remote", "get-url", remote).returncode
         ):
-            msg = f"set {branch} to track the same branch on a named Git remote"
+            msg = _said("no_upstream", branch=branch)
             raise UpdateError(msg)
         return cls(root, branch, remote)
 
@@ -243,7 +232,7 @@ class Checkout:
             UpdateError: The checkout has local edits.
         """
         if _read_git(self.root, "status", "--porcelain", "--untracked-files=all"):
-            msg = "checkout is dirty; commit or move your changes before updating"
+            msg = _said("edited")
             raise UpdateError(msg)
         return _read_git(self.root, "rev-parse", "--verify", "HEAD")
 
@@ -265,7 +254,7 @@ class Checkout:
             f"+refs/heads/{self.branch}:{self.remote_ref}",
         )
         if fetched.returncode:
-            msg = f"could not fetch {self.remote}/{self.branch}; check its URL and connection"
+            msg = _said("not_fetched", remote=self.remote, branch=self.branch)
             raise UpdateError(msg)
         return _read_git(self.root, "rev-parse", "--verify", f"{self.remote_ref}^{{commit}}")
 
@@ -276,7 +265,7 @@ class Checkout:
             UpdateError: The checkout has commits absent from the remote branch.
         """
         if _git(self.root, "merge-base", "--is-ancestor", before, target).returncode:
-            msg = "the checkout is ahead of or diverged from the remote; fast-forwards only"
+            msg = _said("not_forward")
             raise UpdateError(msg)
 
 
@@ -289,7 +278,7 @@ def _locked() -> Generator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            msg = "another update is in progress"
+            msg = _said("another_update")
             raise BusyError(msg) from exc
         yield
     finally:
@@ -306,7 +295,9 @@ def _checked(root: Path, argv: tuple[str, ...], phase: str, timeout: float) -> N
 
 
 def _systemctl(root: Path, *args: str) -> None:
-    _checked(root, ("systemctl", "--user", *args), f"systemd could not {args[0]}", SYSTEMCTL_S)
+    _checked(
+        root, ("systemctl", "--user", *args), _said("systemd_failed", what=args[0]), SYSTEMCTL_S
+    )
 
 
 def _unit_state(root: Path, unit: str) -> str:
@@ -317,7 +308,7 @@ def _unit_state(root: Path, unit: str) -> str:
     )
     state = result.stdout.strip()
     if result.returncode or state not in {"active", "inactive", "failed"}:
-        msg = f"could not establish whether {unit} is running (try again once services settle)"
+        msg = _said("unit_unclear", unit=unit)
         raise UpdateError(msg)
     return state
 
@@ -328,13 +319,13 @@ def _uv() -> str:
         candidate = Path.home() / ".local" / "bin" / "uv"
         if os.access(candidate, os.X_OK):
             return str(candidate)
-        msg = "uv is missing; install it with sudo pacman -S uv"
+        msg = _said("no_uv")
         raise UpdateError(msg)
     return str(Path(found).absolute())
 
 
 def _sync(root: Path, uv: str) -> None:
-    _checked(root, (uv, "sync", "--locked"), "uv sync --locked failed", SYNC_S)
+    _checked(root, (uv, "sync", "--locked"), _said("sync_failed"), SYNC_S)
 
 
 def _worker(root: Path, phase: str, *options: str) -> None:
@@ -342,7 +333,7 @@ def _worker(root: Path, phase: str, *options: str) -> None:
     _checked(
         root,
         (str(python), "-c", _WORKER, phase, *options),
-        f"updated Jarvis failed its {phase} check",
+        _said("check_failed", phase=phase),
         HEALTH_S,
     )
 
@@ -361,12 +352,13 @@ class SavedFile:
 
     path: Path
     contents: bytes | None
+    rights: int = 0
 
     @classmethod
     def read(cls, path: Path) -> SavedFile:
         """Read the old file, or note that it was absent."""
         try:
-            return cls(path, path.read_bytes())
+            return cls(path, path.read_bytes(), path.stat().st_mode & 0o777)
         except FileNotFoundError:
             return cls(path, None)
 
@@ -375,12 +367,12 @@ class SavedFile:
         return self.contents != self.read(self.path).contents
 
     def restore(self) -> None:
-        """Put the original contents back if the file changed."""
+        """Put the original contents back if the file changed, for no more eyes than before."""
         if self.changed():
             if self.contents is None:
                 self.path.unlink(missing_ok=True)
             else:
-                write_atomic_bytes(self.path, self.contents)
+                write_atomic_bytes(self.path, self.contents, self.rights)
 
 
 _ERROR = (UpdateError, programbuilds.BuildError, config.ConfigError, OSError)
@@ -402,11 +394,7 @@ def no_room_for_the_model() -> bool:
     except config.ConfigError, OSError:
         return False
     if why:
-        print(
-            f"jarvisctl update: the model server was not restarted, so it keeps running what it "
-            f"loaded. {why} Run jarvisctl restart when there is room.",
-            file=sys.stderr,
-        )
+        print(f"jarvis: {_said('server_keeps', why=why)}", file=sys.stderr)
     return bool(why)
 
 
@@ -453,7 +441,7 @@ class Apply:
         _checked(
             self.root,
             ("git", "merge", "--ff-only", "--no-overwrite-ignore", self.target),
-            "Git could not fast-forward the checkout",
+            _said("not_forwarded"),
             GIT_S,
         )
         if self.programs is not None:
@@ -531,11 +519,11 @@ class Apply:
             self._restore_services()
             return
         if Checkout.installed(self.checkout.branch) != self.checkout:
-            msg = "the configured remote changed during the update"
+            msg = _said("remote_changed")
             raise UpdateError(msg)
         head = self.checkout.clean_head()
         if head not in {self.before, self.target}:
-            msg = "HEAD changed during the update; restore the previous commit manually"
+            msg = _said("head_changed")
             raise UpdateError(msg)
         if self.started_voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
@@ -544,7 +532,7 @@ class Apply:
             _checked(
                 self.root,
                 ("git", "reset", "--keep", self.before),
-                "Git could not restore the previous commit",
+                _said("not_reset"),
                 GIT_S,
             )
             failed = self._restore_builds()
@@ -617,21 +605,22 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
 ) -> int:
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
-            msg = "Jarvis is handling a request; try the update again when it is idle"
+            msg = _said("answering")
             raise BusyError(msg)
         if Checkout.installed(checkout.branch) != checkout or checkout.clean_head() != before:
-            msg = "the checkout changed while fetching; run the update check again"
+            msg = _said("checkout_changed")
             raise UpdateError(msg)
         action = Apply(checkout, before, target, remote=remote, programs=programs)
         try:
             action.apply()
         except (*_ERROR, KeyboardInterrupt) as exc:
-            print(f"jarvis: update failed ({str(exc) or 'interrupted'})", file=sys.stderr)
+            why = str(exc) or _said("interrupted")
+            print(f"jarvis: {_said('update_failed', why=why)}", file=sys.stderr)
             try:
                 action.restore()
             except _ERROR as restore:
                 print(
-                    f"jarvis: rollback failed ({restore}); previous commit was {before}",
+                    f"jarvis: {_said('not_restored', why=restore, before=before)}",
                     file=sys.stderr,
                 )
                 audit.record(
@@ -642,10 +631,10 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
                     error=str(restore)[:200],
                 )
             else:
-                print(f"jarvis: restored {before[:12]}", file=sys.stderr)
+                print(f"jarvis: {_said('restored', commit=before[:12])}", file=sys.stderr)
                 audit.record("update", result="rolled back", before=before, target=target)
             return 1
-    print(f"jarvis: updated {before[:12]} to {target[:12]}")
+    print(f"jarvis: {_said('updated', before=before[:12], target=target[:12])}")
     audit.record("update", result="applied", before=before, target=target)
     return 0
 
@@ -663,15 +652,14 @@ def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> int:
             (python, "-c", _WORKER, *phase), cwd=root, timeout=PROGRAMS_S + HEALTH_S, show=True
         )
     except (*_ERROR, KeyboardInterrupt) as exc:
-        _no_programs(str(exc) or "interrupted", audit)
+        _no_programs(str(exc) or _said("interrupted"), audit)
         return 1
     return int(bool(done.returncode))  # it has said why
 
 
 def _no_programs(why: str, audit: AuditLog) -> None:
     print(
-        f"jarvis: the Rust programs are not the ones this version needs: {why}.\n"
-        "jarvis: jarvisctl update --apply tries again",
+        f"jarvis: {_said('programs_missing', why=why)}\njarvis: {_said('tried_again')}",
         file=sys.stderr,
     )
     audit.record("host-programs", result="missing", error=why[:200])
@@ -719,7 +707,7 @@ def finish_host_programs(
             return True
         why = _bring_programs(root, ways)
     except (*_ERROR, KeyboardInterrupt) as exc:
-        why = str(exc) or "interrupted"
+        why = str(exc) or _said("interrupted")
     finally:
         _LAUNCH.reset(token)
     if why:
@@ -834,7 +822,7 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
     checkout = _root()  # the updated Jarvis's ready check runs from there
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
-            msg = "Jarvis is handling a request; try the update again when it is idle"
+            msg = _said("answering")
             raise BusyError(msg)
         voice = _unit_state(root, services.JARVIS_UNIT) == "active"
         strata = _unit_state(root, services.STRATA_UNIT) == "active"
@@ -1014,11 +1002,12 @@ def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> int:
     checkout.fast_forward(before, target)
     if before == target:
         if not args.quiet:
-            print(f"jarvis: up to date at {before[:12]}")
+            print(f"jarvis: {_said('up_to_date', commit=before[:12])}")
         audit.record("update", result="up to date", before=before)
         return 0
     if not args.quiet:
-        print(f"jarvis: {checkout.remote}/{checkout.branch} {before[:12]} → {target[:12]}")
+        names = {"remote": checkout.remote, "branch": checkout.branch}
+        print(f"jarvis: {_said('offered', **names, before=before[:12], target=target[:12])}")
         if version := _version_line(checkout.root, before, target):
             print(f"jarvis: {version}")
         print(_read_git(checkout.root, "log", "--oneline", f"{before}..{target}"))
@@ -1041,7 +1030,7 @@ def _ready_programs(root: Path, target: str, audit: AuditLog, *, quiet: bool) ->
         return programbuilds.obtain(root, target, _ways(audit, quiet=quiet))
     except programbuilds.BuildError as exc:
         audit.record("host-programs", result="missing", target=target, error=str(exc)[:200])
-        msg = f"Jarvis was not updated: {exc}"
+        msg = _said("not_updated", why=exc)
         raise UpdateError(msg) from exc
 
 

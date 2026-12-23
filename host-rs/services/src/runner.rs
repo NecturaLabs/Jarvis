@@ -1,0 +1,340 @@
+//! Runs the programs of an update.
+
+use std::{
+    ffi::OsStr,
+    io::{self, Read},
+    os::unix::process::{CommandExt as _, ExitStatusExt as _},
+    path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::process::{Pid, Signal, kill_process};
+use signal_hook::{
+    consts::{SIGHUP, SIGINT, SIGTERM},
+    flag,
+};
+
+use crate::{
+    contract::{UPDATES, of_updates},
+    place::Place,
+    python::trouble,
+    signals::heard,
+    ways::{Call, Ended, Ways},
+};
+
+/// How long a program that is told to end may take, to put away what it was at.
+const TO_END: Duration = Duration::from_secs(5);
+/// How long the output of a program that ended is waited for. One it left running may keep it open.
+const TO_READ: Duration = Duration::from_secs(1);
+
+/// Runs each program as the user, without the variables that lead Git to another checkout.
+///
+/// While there is one, Ctrl+C, a closed terminal and a stop of the service end the program that
+/// runs and not `jarvisctl`, which can then put things back.
+pub struct Runner<'a> {
+    place: &'a Place,
+    stopped: Arc<AtomicBool>,
+    undisturbed: bool,
+}
+
+impl<'a> Runner<'a> {
+    /// # Errors
+    ///
+    /// The signals cannot be taken.
+    pub fn new(place: &'a Place) -> io::Result<Self> {
+        let stopped = Arc::default();
+        for signal in heard(&[SIGINT, SIGTERM, SIGHUP]) {
+            flag::register(signal, Arc::clone(&stopped))?;
+        }
+        Ok(Self {
+            place,
+            stopped,
+            undisturbed: false,
+        })
+    }
+
+    fn command(&self, call: &Call<'_>) -> Command {
+        let mut command = Command::new(&call.args[0]);
+        command.args(&call.args[1..]).current_dir(call.within);
+        command.stdin(Stdio::null());
+        for name in &UPDATES.own.git_context {
+            command.env_remove(name);
+        }
+        command.envs(&UPDATES.own.environment);
+        command.env("PATH", &self.place.search);
+        command.env("UV_PROJECT_ENVIRONMENT", call.within.join(".venv"));
+        command.envs(call.with.iter().copied());
+        if self.undisturbed {
+            // Ctrl+C reaches every program of the terminal's group.
+            command.process_group(0);
+        }
+        command
+    }
+
+    /// Waits for a program to end. An error says why it was stopped.
+    fn ended(&self, mut child: Child, call: &Call<'_>) -> Result<ExitStatus, String> {
+        let until = Instant::now() + call.most;
+        let mut pause = Duration::from_millis(1);
+        loop {
+            let ended = child.try_wait().map_err(|why| named(&why, call))?;
+            let interrupted = self.stopped.load(Ordering::Relaxed) && !self.undisturbed;
+            if let Some(status) = ended.filter(|_| !interrupted) {
+                return Ok(status);
+            }
+            let why = if interrupted {
+                Some(of_updates("interrupted", &[]))
+            } else if Instant::now() >= until {
+                let seconds = call.most.as_secs().to_string();
+                let about = [("name", &*short(call)), ("seconds", &seconds)];
+                Some(of_updates("too_slow", &about))
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                stop(&mut child);
+                return Err(why);
+            }
+            thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(50));
+        }
+    }
+}
+
+/// The name of a program, without its folder.
+fn short(call: &Call<'_>) -> String {
+    let name = Path::new(&call.args[0]).file_name();
+    name.map_or_else(|| call.args[0].clone(), text)
+}
+
+fn text(name: &OsStr) -> String {
+    name.to_string_lossy().into_owned()
+}
+
+fn named(why: &io::Error, call: &Call<'_>) -> String {
+    trouble(why, &call.args[0])
+}
+
+/// Ends a program. Git, told to end, takes its locks away. Killed, it leaves them, and nothing in
+/// the checkout can be put back.
+fn stop(child: &mut Child) {
+    if let Some(program) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+        let _ = kill_process(program, Signal::TERM);
+    }
+    let until = Instant::now() + TO_END;
+    while Instant::now() < until {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Reads what a program prints, beside it.
+struct Printed {
+    held: Arc<Mutex<Vec<u8>>>,
+    whole: mpsc::Receiver<()>,
+}
+
+impl Printed {
+    fn of(mut from: impl Read + Send + 'static) -> Self {
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let (done, whole) = mpsc::channel();
+        let to = Arc::clone(&held);
+        thread::spawn(move || {
+            let mut some = [0; 8192];
+            while let Ok(read @ 1..) = from.read(&mut some) {
+                let mut held = to.lock().unwrap_or_else(PoisonError::into_inner);
+                held.extend_from_slice(&some[..read]);
+            }
+            let _ = done.send(());
+        });
+        Self { held, whole }
+    }
+
+    /// All of it, once the program has ended.
+    fn read(self) -> String {
+        let _ = self.whole.recv_timeout(TO_READ);
+        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&held).into_owned()
+    }
+}
+
+/// The exit code. As in Python, a program that a signal ended has the signal's number below zero.
+fn code(status: ExitStatus) -> i32 {
+    let signal = || -status.signal().unwrap_or(1);
+    status.code().unwrap_or_else(signal)
+}
+
+impl Ways for Runner<'_> {
+    fn run(&mut self, call: &Call<'_>) -> Result<Ended, String> {
+        let mut command = self.command(call);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|why| named(&why, call))?;
+        let out = child.stdout.take().map(Printed::of);
+        let err = child.stderr.take().map(Printed::of);
+        let status = self.ended(child, call)?;
+        Ok(Ended {
+            code: code(status),
+            out: out.map(Printed::read).unwrap_or_default(),
+            err: err.map(Printed::read).unwrap_or_default(),
+        })
+    }
+
+    fn shown(&mut self, call: &Call<'_>) -> Result<i32, String> {
+        let child = self.command(call).spawn();
+        let child = child.map_err(|why| named(&why, call))?;
+        self.ended(child, call).map(code)
+    }
+
+    fn undisturbed(&mut self) {
+        self.undisturbed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jarvis_settings::folders::Folders;
+
+    use super::*;
+
+    fn place(home: &Path) -> Place {
+        let folders = Folders {
+            home: home.into(),
+            config: home.join("config"),
+            state: home.join("state"),
+            data: home.join("data"),
+        };
+        Place::new(&folders, false, Path::new("/j/bin/python")).unwrap()
+    }
+
+    fn shell(within: &Path, does: &str, most: Duration, runner: &mut Runner<'_>) -> Ended {
+        let args = ["/bin/sh", "-c", does].map(str::to_owned);
+        let with = [("MINE", "1")];
+        let call = Call {
+            args: &args,
+            within,
+            most,
+            with: &with,
+        };
+        runner.run(&call).unwrap_or_else(|why| Ended {
+            code: i32::MIN,
+            out: String::new(),
+            err: why,
+        })
+    }
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    fn runner(place: &Place) -> Runner<'_> {
+        Runner {
+            place,
+            stopped: Arc::default(),
+            undisturbed: false,
+        }
+    }
+
+    #[test]
+    fn a_program_gets_the_variables_of_an_update_and_all_it_prints_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let mut runner = runner(&place);
+        let does = "echo $MINE $GIT_TERMINAL_PROMPT $GIT_NO_REPLACE_OBJECTS $UV_PROJECT_ENVIRONMENT; \
+                    seq 50000; echo wrong >&2; exit 3";
+        let done = shell(home.path(), does, LONG, &mut runner);
+        let first = format!("1 0 1 {}/.venv", home.path().display());
+        assert_eq!((done.code, &*done.err), (3, "wrong\n"));
+        assert_eq!(done.out.lines().next(), Some(&*first));
+        assert_eq!(done.out.lines().last(), Some("50000"));
+        // A program that a signal ended did not succeed.
+        assert_eq!(shell(home.path(), "kill -9 $$", LONG, &mut runner).code, -9);
+    }
+
+    #[test]
+    fn nothing_leads_git_to_another_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let runner = runner(&place);
+        let args = ["git".to_owned()];
+        let call = Call {
+            args: &args,
+            within: home.path(),
+            most: LONG,
+            with: &[],
+        };
+        let command = runner.command(&call);
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_COUNT",
+        ] {
+            let gone = command.get_envs().any(|one| one == (name.as_ref(), None));
+            assert!(gone, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_takes_too_long_is_told_to_end_first() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let mut runner = runner(&place);
+        let does = "trap 'echo away >put; exit 0' TERM; while :; do sleep 0.05; done";
+        let done = shell(home.path(), does, Duration::from_secs(1), &mut runner);
+        assert_eq!(done.err, "sh ran past 1 s and was stopped");
+        assert!(home.path().join("put").exists());
+    }
+
+    #[test]
+    fn what_a_program_leaves_running_is_not_waited_for() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let began = Instant::now();
+        let done = shell(
+            home.path(),
+            "sleep 30 & echo said",
+            LONG,
+            &mut runner(&place),
+        );
+        assert_eq!((done.code, &*done.out), (0, "said\n"));
+        assert!(began.elapsed() < LONG);
+    }
+
+    #[test]
+    fn a_stop_ends_the_program_that_runs_but_not_one_that_puts_things_back() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let mut runner = runner(&place);
+        runner.stopped.store(true, Ordering::Relaxed);
+        let done = shell(home.path(), "sleep 30", LONG, &mut runner);
+        assert_eq!(done.err, "interrupted");
+        runner.undisturbed();
+        let done = shell(home.path(), "sleep 0.2; echo back", LONG, &mut runner);
+        assert_eq!((done.code, &*done.out), (0, "back\n"));
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let args = ["/nowhere/git".to_owned()];
+        let call = Call {
+            args: &args,
+            within: home.path(),
+            most: LONG,
+            with: &[],
+        };
+        let Err(why) = runner(&place).run(&call) else {
+            panic!("it ran");
+        };
+        assert_eq!(why, "[Errno 2] No such file or directory: '/nowhere/git'");
+    }
+}
