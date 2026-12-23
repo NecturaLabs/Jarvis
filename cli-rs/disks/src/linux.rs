@@ -11,11 +11,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
-    io::Read as _,
     os::unix::ffi::OsStringExt as _,
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc,
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -23,10 +20,14 @@ use std::{
 use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use serde_json::Value;
 
-use crate::{Critical, Drive, Flaws, Health, Spare, Unknown, plain};
+use crate::{
+    Critical, Drive, Flaws, Health, Missing, Spare, Unknown,
+    ata::{self, Maker},
+    health::celsius,
+    plain,
+    run::run,
+};
 
-/// More than what UDisks tells of hundreds of drives.
-const LARGEST: u64 = 16 << 20;
 /// How many drives are asked for at once.
 const ASKED_TOGETHER: usize = 8;
 
@@ -276,117 +277,62 @@ impl Nvme {
             celsius: celsius(self.smart_temperature.data.into()),
             hours: Some(self.smart_power_on_hours.data).filter(|hours| *hours > 0),
             written: figure("total_data_written"),
-            lacks_figures: figures.is_none(),
+            missing: figures.is_none().then_some(Missing::Late),
         }
     }
 }
 
 impl Ata {
     fn health(&self, kept: &Kept, figures: Option<&[Attribute]>) -> Health {
-        let known = Known::of(&kept.model.data);
-        let figures = figures.map(|all| Figures { all, known });
+        let maker = Maker::of(&kept.model.data);
+        let figures = figures.map(|all| attributes(all, maker, kept.size.data));
         Health {
             fails: self.smart_failing.data,
             critical: Vec::new(),
-            life_used: figures.as_ref().and_then(Figures::life_used),
+            life_used: figures.as_deref().and_then(|all| maker.life_used(all)),
             spare: None, // no attribute for it means the same on every drive
             flaws: u64::try_from(self.smart_num_bad_sectors.data)
                 .ok()
                 .map(Flaws::BadSectors),
             celsius: celsius(self.smart_temperature.data),
             hours: Some(self.smart_power_on_seconds.data / 3600).filter(|hours| *hours > 0),
-            written: figures.as_ref().and_then(|one| one.written(kept.size.data)),
-            lacks_figures: figures.is_none(),
+            written: figures.as_deref().and_then(|all| maker.written(all)),
+            missing: figures.is_none().then_some(Missing::Late),
         }
     }
 }
 
-/// Drives whose attributes for wear are known, from the drive database of smartmontools. Each maker gives the
-/// same number another meaning.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Known {
-    Samsung,
-    /// Crucial's own from the M500 on. The ones before count the other way round.
-    Crucial,
-    Other,
-}
-
-impl Known {
-    fn of(model: &str) -> Self {
-        let model = model.to_ascii_lowercase();
-        let after = |start: &str| model.strip_prefix(start);
-        let crucial = after("crucial_ct").or_else(|| after("ct"));
-        let is_crucial =
-            |rest: &str| rest.starts_with(|c: char| c.is_ascii_digit()) && rest.contains("ssd");
-        if ["samsung ssd ", "samsung mz", "mz7"]
-            .iter()
-            .any(|start| model.starts_with(start))
-        {
-            Self::Samsung
-        } else if crucial.is_some_and(is_crucial) {
-            Self::Crucial
-        } else {
-            Self::Other
-        }
-    }
-}
-
-struct Figures<'a> {
-    all: &'a [Attribute],
-    known: Known,
-}
-
-impl Figures<'_> {
-    const WEAR: u8 = 177; // of Samsung
-
-    fn find(&self, id: u8) -> Option<&Attribute> {
-        self.all.iter().find(|attribute| attribute.0 == id)
-    }
-
-    /// From the values that begin at 100 and say how much of its life is left.
-    fn life_used(&self) -> Option<u32> {
-        let left = match self.known {
-            Known::Samsung => self.find(Self::WEAR),
-            Known::Crucial => self.find(202),
-            // UDisks gives this name only to Intel's drives that have it.
-            Known::Other => self
-                .all
-                .iter()
-                .find(|one| one.1 == "media-wearout-indicator"),
+/// The attributes with what they count, as the drive has it.
+fn attributes(all: &[Attribute], maker: Maker, size: u64) -> Vec<ata::Attribute> {
+    const MEGABYTES: i64 = 7;
+    const KNOWN: std::ops::RangeInclusive<i64> = 1..=3; // a number, milliseconds or sectors
+    // How often each block was written on average.
+    let times = all.iter().find(|one| one.0 == ata::SAMSUNG_WEAR);
+    let times = times.and_then(|one| u128::try_from(one.6).ok());
+    // UDisks counts in 64 bits. Where a drive counts sectors that begins again at 0 from 281 TB on, so what is
+    // told is only right when less was written.
+    let again =
+        maker == Maker::Samsung && times.is_none_or(|times| times * u128::from(size) >= 1 << 48);
+    let read = all.iter().filter_map(|one| {
+        let count = u64::try_from(one.6).ok();
+        let count = match one.7 {
+            MEGABYTES => count.filter(|_| !again).and_then(pieces),
+            unit => count.filter(|_| KNOWN.contains(&unit)),
         };
-        let left = u32::try_from(left?.3).ok()?;
-        100_u32.checked_sub(left)
-    }
-
-    /// Only Samsung's: others count in units of their own.
-    fn written(&self, size: u64) -> Option<u64> {
-        const SECTOR: u128 = 512;
-        const MEGABYTES: i64 = 7;
-        const PLAIN: i64 = 1;
-        let (written, wear) = (self.find(241)?, self.find(Self::WEAR)?);
-        if self.known != Known::Samsung {
-            return None;
-        }
-        let count = u128::try_from(written.6).ok()?;
-        let sectors = match written.7 {
-            // UDisks takes a sector for 32 MiB and gives the megabytes of that.
-            MEGABYTES => (count * 1_000_000).div_ceil(SECTOR << 16),
-            PLAIN => count,
-            _ => return None,
-        };
-        // It counts them in 64 bits of such bytes, so from 281 TB on it begins again at 0. How often each block
-        // was written, on average, says whether that may have been.
-        const AGAIN: u128 = 1 << 48;
-        let times = u128::try_from(wear.6).ok().filter(|_| wear.7 == PLAIN)?;
-        if times * u128::from(size) >= AGAIN {
-            return None;
-        }
-        u64::try_from(sectors * SECTOR).ok()
-    }
+        Some(ata::Attribute {
+            id: one.0,
+            value: u32::try_from(one.3).ok()?,
+            count,
+        })
+    });
+    read.collect()
 }
 
-fn celsius(kelvin: f64) -> Option<f64> {
-    (kelvin > 0.0).then_some(kelvin - 273.15)
+/// The drive's own count of written data. UDisks takes each for 32 MiB, whatever the maker counts, and gives
+/// the megabytes of that.
+fn pieces(megabytes: u64) -> Option<u64> {
+    const PIECE: u128 = 32 << 20;
+    u64::try_from((u128::from(megabytes) * 1_000_000).div_ceil(PIECE)).ok()
 }
 
 /// `/dev/sda1` as Linux lists it: `sda1`.
@@ -398,47 +344,4 @@ fn device(path: &[u8]) -> Option<OsString> {
 fn path(bytes: &[u8]) -> PathBuf {
     let bytes = bytes.strip_suffix(&[0]).unwrap_or(bytes);
     OsString::from_vec(bytes.to_vec()).into()
-}
-
-/// What a program writes, once it went well. It is ended when it is late.
-fn run(program: &Path, args: &[&str], until: Instant) -> Result<Vec<u8>, Unknown> {
-    const PAUSE: Duration = Duration::from_millis(2);
-    let left = || until.saturating_duration_since(Instant::now());
-    if left().is_zero() {
-        return Err(Unknown::Late);
-    }
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Unknown::NoAnswer)?;
-    let (send, done) = mpsc::channel();
-    if let Some(output) = child.stdout.take() {
-        let read = move || {
-            let mut said = Vec::new();
-            let read = output.take(LARGEST).read_to_end(&mut said);
-            let _ = send.send(read.map(|_| said));
-        };
-        // Without one there is nobody to send, which is no answer.
-        drop(thread::Builder::new().spawn(read));
-    }
-    let said = done.recv_timeout(left());
-    let status = loop {
-        match child.try_wait() {
-            Ok(None) if said.is_ok() && !left().is_zero() => thread::sleep(PAUSE),
-            Ok(status) => break status,
-            Err(_) => break None,
-        }
-    };
-    if status.is_none() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    match (said, status) {
-        (Ok(Ok(said)), Some(status)) if status.success() => Ok(said),
-        (Err(mpsc::RecvTimeoutError::Timeout), _) | (Ok(Ok(_)), None) => Err(Unknown::Late),
-        _ => Err(Unknown::NoAnswer),
-    }
 }

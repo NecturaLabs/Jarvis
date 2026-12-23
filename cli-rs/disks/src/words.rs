@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Display};
 
-use crate::{Critical, Drive, Flaws, Health, Unknown, Warning};
+use crate::{Critical, Drive, Flaws, Health, Missing, Unknown, Warning};
 
 pub const NO_DRIVES: &str = "no drive was found that could tell of its health";
 const SILENT: &str = "tells nothing about its health";
@@ -14,8 +14,24 @@ impl Display for Unknown {
         to.write_str("the health of the drives is not known: ")?;
         to.write_str(match self {
             Self::NoSource => "Jarvis cannot read it on this system",
+            Self::NoAnswer if cfg!(windows) => "Windows says nothing of any drive",
+            Self::NoAnswer if cfg!(target_os = "macos") => "macOS says nothing of any drive",
             Self::NoAnswer => "UDisks, which watches them, is missing or not running",
+            Self::Late if cfg!(windows) => "Windows did not answer in time",
+            Self::Late if cfg!(target_os = "macos") => "macOS did not answer in time",
             Self::Late => "UDisks, which watches them, did not answer in time",
+        })
+    }
+}
+
+impl Display for Missing {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str(match self {
+            Self::Late => "not all of its figures came",
+            Self::Rights => "Windows does not tell the rest without administrator rights",
+            Self::Untold => "macOS does not tell the rest",
+            Self::AllForRights => "Windows does not tell its health without administrator rights",
+            Self::AllLate => "did not tell its health in time",
         })
     }
 }
@@ -62,19 +78,24 @@ impl Display for Critical {
 
 /// One line of a report: what the drive is called there, its model and size, and all that it says.
 pub fn line(drive: &Drive, label: &str, degrees: impl Fn(f64) -> String) -> String {
-    let size = size(drive.bytes);
-    let what = match drive.model.as_str() {
-        "" => size,
-        model => format!("{model}, {size}"),
+    let size = (drive.bytes > 0).then(|| size(drive.bytes));
+    let model = Some(drive.model.clone()).filter(|model| !model.is_empty());
+    let what: Vec<String> = model.into_iter().chain(size).collect();
+    let what = match what.as_slice() {
+        [] => String::new(),
+        what => format!(" ({})", what.join(", ")),
     };
     let said = match &drive.health {
         Some(health) => told(health, degrees).join(", "),
         None => SILENT.to_owned(),
     };
-    format!("{label} ({what}): {said}.")
+    format!("{label}{what}: {said}.")
 }
 
 fn told(health: &Health, degrees: impl Fn(f64) -> String) -> Vec<String> {
+    if let Some(missing) = health.missing.filter(|_| health.is_silent()) {
+        return vec![missing.to_string()];
+    }
     let warnings = health.warnings();
     let mut said: Vec<String> = warnings.iter().map(ToString::to_string).collect();
     if said.is_empty() {
@@ -85,6 +106,8 @@ fn told(health: &Health, degrees: impl Fn(f64) -> String) -> Vec<String> {
             said.push(format!("{used}% of its life used"));
         }
         Some(_) => {}
+        // Why it is not told is said below.
+        None if matches!(health.missing, Some(Missing::Rights | Missing::Untold)) => {}
         None => said.push("how much of its life is used is not known".to_owned()),
     }
     if let Some(spare) = health.spare
@@ -107,9 +130,7 @@ fn told(health: &Health, degrees: impl Fn(f64) -> String) -> Vec<String> {
             .written
             .map(|bytes| format!("{} written", size(bytes))),
     );
-    if health.lacks_figures {
-        said.push("not all of its figures came".to_owned());
-    }
+    said.extend(health.missing.map(|missing| missing.to_string()));
     said
 }
 
@@ -123,6 +144,7 @@ pub fn summary(drives: &[Drive], name: impl Fn(&Drive) -> String) -> Vec<String>
     for drive in drives {
         match &drive.health {
             None => silent += 1,
+            Some(health) if health.is_silent() => silent += 1,
             Some(health) if health.warnings().is_empty() => well += 1,
             Some(_) => ill += 1,
         }
@@ -220,7 +242,7 @@ mod tests {
         health.spare = Some(Spare { left: 9, least: 10 });
         health.flaws = Some(Flaws::MediaErrors(1));
         health.critical = vec![Critical::Unreliable];
-        health.lacks_figures = true;
+        health.missing = Some(Missing::Late);
         assert_eq!(
             line(&drive(Some(health)), "Home disk", degrees),
             "Home disk (Orbit SSD, 1.0 TB): warns that it has become unreliable, has only 9 percent of its spare \

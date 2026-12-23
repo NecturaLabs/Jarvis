@@ -18,8 +18,23 @@ pub struct Health {
     pub hours: Option<u64>,
     /// Bytes, over its whole life.
     pub written: Option<u64>,
-    /// Some of its figures did not come.
-    pub lacks_figures: bool,
+    /// Why figures are not here that the drive has.
+    pub missing: Option<Missing>,
+}
+
+/// Why something is not told of a drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// Its figures did not come in time, or not at all.
+    Late,
+    /// The system gives its figures to an administrator only.
+    Rights,
+    /// The system says whether the drive fails, and no more.
+    Untold,
+    /// The system says nothing at all of it but to an administrator.
+    AllForRights,
+    /// Nothing of it came in time.
+    AllLate,
 }
 
 /// The blocks a drive keeps to replace worn ones, in percent.
@@ -69,6 +84,11 @@ impl Flaws {
 }
 
 impl Health {
+    /// Whether nothing is known of it, which is not the same as well.
+    pub fn is_silent(&self) -> bool {
+        matches!(self.missing, Some(Missing::AllForRights | Missing::AllLate))
+    }
+
     /// The worst first.
     pub fn warnings(&self) -> Vec<Warning> {
         let spare = self.spare.filter(|spare| spare.left <= spare.least);
@@ -84,6 +104,12 @@ impl Health {
             .chain(worn.map(Warning::Worn))
             .collect()
     }
+}
+
+/// 0 is a drive that does not say it.
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+pub fn celsius(kelvin: f64) -> Option<f64> {
+    (kelvin > 0.0).then_some(kelvin - 273.15)
 }
 
 #[cfg(test)]

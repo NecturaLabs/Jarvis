@@ -93,6 +93,16 @@ The weather comes from [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Your co
 ask about. Jarvis gives the weather now and today, and more days or hours when you ask. Set `weather = "deny"`
 under `[boundaries.classes]` to turn it off.
 
+### The health of your drives
+
+Ask how healthy your drives are, and `disk_health` tells what each one says of itself: how much of its life is used,
+spare blocks, errors, temperature, hours and written data, with a warning where a figure calls for one. It works on
+Linux, Windows and macOS, in every mode, and asks for no administrator rights. What the system tells only an
+administrator, or not at all, is said to be unknown. Linux needs UDisks, which most desktops run.
+
+The drives' names and figures go to your Jarvis server with the chat, and no serial number does. Jarvis Web does not have this
+tool, and people in a call cannot use it. Turn it off with `disk_health = "deny"` under `[boundaries.classes]`.
+
 ### Compaction
 
 When the context window fills, Jarvis replaces older work with notes. "Conversation compacted" marks the
