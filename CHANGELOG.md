@@ -1296,6 +1296,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
+  Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1.") and some IPv6 addresses. A question
+  about `::` in C++ is no longer refused.
+- A request that Jarvis hears in PC audio can no longer have it search for your name, birthday or other private details.
+- The weather and the time in a place are not looked up when the "place" is a password, a key or a card number, or
+  after Jarvis has read a page also an e-mail address, a phone number or a private address.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.

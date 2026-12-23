@@ -15,6 +15,9 @@ data came into the conversation; its amendment (2026-12-08) puts this check in i
   long-term memory word for word, unless the owner's own words of the request hold that run (they
   asked for it). The memories checked are the few that share the most words with the query.
 
+The place of `time_now` and `weather` goes to a public weather service. It is checked too
+(`check_place`), but not for the owner's details and memories: the town they live in stands in both.
+
 Values are compared in the plain form of `jarvis.grounding`: case, accents and punctuation do not
 hide one. Never a list of phrasings: the query's content is checked, not how it was asked.
 """
@@ -26,6 +29,8 @@ from typing import TYPE_CHECKING
 
 from jarvis.grounding import MIN_VALUE, RUN_WORDS, plain
 from jarvis.longterm.store import looks_secret
+from jarvis.operations import OperationRefusedError, current_request
+from jarvis.web.guard import is_public
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -35,8 +40,8 @@ MIN_QUOTE = 20  # characters of a kept memory a query may not repeat, in plain f
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Digits with at most two spaces, dots, dashes or brackets between two of them, nine or more.
 _DIGITS = re.compile(r"(?<![\w.])\+?\(?\d(?:[ .()-]{0,2}\d){8,15}(?![\w])")
-_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-_IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.*\d)")
+_IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,8}[0-9A-Fa-f]{0,4}(?![\w:])")
 _LOCAL_NAME = re.compile(
     r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\.(?:local|lan|internal|home\.arpa))(?![\w-])",
     re.IGNORECASE,
@@ -54,17 +59,24 @@ def _shown(text: str) -> str:
 
 
 def _local_address(text: str) -> bool:
-    """Whether `text` names this PC or a private network: a local IP address or host name."""
+    """Whether `text` names this PC or a private network.
+
+    By a local host name, or an IP address that is not a public one (`jarvis.web.guard.is_public`).
+    """
     if _LOCAL_NAME.search(text):
         return True
-    for found in (*_IPV4.findall(text), *_IPV6.findall(text)):
-        try:
-            address = ipaddress.ip_address(found)
-        except ValueError:
-            continue
-        if address.is_private or address.is_loopback or address.is_link_local:
-            return True
-    return False
+    found = (*_IPV4.findall(text), *_IPV6.findall(text))
+    return any(_is_address(address) and not is_public(address) for address in found)
+
+
+def _is_address(text: str) -> bool:
+    if text == "::":  # of C++, and of no address
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _phone(text: str) -> bool:
@@ -138,3 +150,28 @@ def refusal(
         (any(quotes(query, text, said) for text in kept), "it quotes a kept memory"),
     )
     return next((why for found, why in checks if found), "")
+
+
+def after_outside() -> bool:
+    """Whether outside text may steer what is sent now.
+
+    It may when it is in the request or the conversation it remembers, when the request itself was
+    heard in PC audio, and outside any request.
+    """
+    request = current_request()
+    return request is None or request.foreign or bool(request.outside)
+
+
+def check_place(place: str) -> None:
+    """Refuse a place that the weather service may not be sent.
+
+    Raises:
+        OperationRefusedError: `place` holds a secret, or after outside text an e-mail address, a
+            phone number or a private address.
+    """
+    if why := refusal(place, mine=(), outside=after_outside()):
+        msg = (
+            f"the place was not looked up, because {why} and it would go to a public weather "
+            "service. Use the name of a place alone"
+        )
+        raise OperationRefusedError(msg)

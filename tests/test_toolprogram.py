@@ -16,7 +16,7 @@ from scripted_program import VERSION, scripts
 
 from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
-from jarvis.operations import OperationError
+from jarvis.operations import OperationError, OperationRefusedError, request_scope
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
@@ -29,7 +29,7 @@ from jarvis_host.web.arctic import (
     RedditUnavailableError,
 )
 from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients
+from jarvis_host.web.ops import Clients, WebOps
 from jarvis_host.web.rustclients import (
     RustArchive,
     RustPages,
@@ -589,6 +589,22 @@ def test_cookies_go_with_the_conversation(program: Make) -> None:
 
     assert not client.cookies
     assert script.told[-1] == {"type": "forget", "session": script.told[1]["session"]}
+
+
+@pytest.mark.parametrize("name", ["time_now", "weather"])
+def test_the_program_is_not_told_a_place_that_may_not_leave(program: Make, name: str) -> None:
+    script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
+    nothing: Any = None
+    tools = RustTools(script.link)
+    ops = WebOps(Config(), Clients(nothing, nothing, nothing, nothing, tools=tools))
+    run = next(op.run for op in ops.operations() if op.name == name)
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="e-mail address"):
+        run({"place": "someone@mail.example"})
+    assert script.told == []
+
+    with request_scope(foreign=True):
+        assert run({"place": "Little Harrow"}).text == "Sunny."
 
 
 def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:

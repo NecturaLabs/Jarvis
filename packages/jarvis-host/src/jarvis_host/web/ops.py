@@ -68,7 +68,7 @@ from jarvis_host.web.found import (
     Numbered,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import refusal
+from jarvis_host.web.outgoing import after_outside, check_place, refusal
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
 from jarvis_host.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
@@ -516,6 +516,7 @@ class WebOps:
 
     def _answered(self, name: str, args: dict[str, Any]) -> Result | None:
         """Return what the Rust program answers `time_now` or `weather`, or None to answer here."""
+        check_place(str(args.get("place", "")))
         tools, here = self._tools, self._here()
         return None if tools is None else tools.answer(name, args, self._config, here)
 
@@ -718,11 +719,10 @@ class WebOps:
         """
         request = current_request()
         owner = self._owner()
-        outside = request is None or bool(request.outside)
         why = refusal(
             query,
             mine=(owner.name, owner.birthday, owner.about),
-            outside=outside,
+            outside=(outside := after_outside()),
             kept=self._memories(query) if outside else (),
             said=request.words if request is not None else "",
         )
