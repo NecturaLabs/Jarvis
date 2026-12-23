@@ -3,6 +3,7 @@ use crate::{Profile, Reply, storage};
 use anyhow::{Result, ensure};
 use clap::Args;
 use jarvis_contracts::{Json, TEXTS};
+use jarvis_secrets::Held;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -630,35 +631,13 @@ fn same(text: &str) -> String {
 }
 
 fn secret(text: &str) -> Option<&'static str> {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_=-]{32,}").unwrap());
-    static CARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d(?:[ -]?\d){12,18}").unwrap());
+    let credential = const { TEXTS.at("memory").at("credential").words() };
     if storage::redacted(text) != text || jarvis_local::credential_input(text) {
-        return Some(const { TEXTS.at("memory").at("credential").words() });
+        return Some(credential);
     }
-    if CODE.find_iter(text).any(|m| {
-        m.as_str().bytes().any(|c| c.is_ascii_digit())
-            && m.as_str().bytes().any(|c| c.is_ascii_alphabetic())
-    }) {
-        return Some("it holds a long key or code");
-    }
-    for run in CARD.find_iter(text) {
-        let mut sum = 0;
-        for (index, c) in run
-            .as_str()
-            .chars()
-            .rev()
-            .filter(|c| !matches!(c, ' ' | '-'))
-            .enumerate()
-        {
-            let Some(digit) = c.to_digit(10) else {
-                return Some("it holds a card number");
-            };
-            let value = digit * (1 + index % 2) as u32;
-            sum += if value > 9 { value - 9 } else { value };
-        }
-        if sum % 10 == 0 {
-            return Some("it holds a card number");
-        }
-    }
-    None
+    Some(match jarvis_secrets::held(text)? {
+        Held::Credential => credential,
+        Held::LongKey => "it holds a long key or code",
+        Held::Card => "it holds a card number",
+    })
 }

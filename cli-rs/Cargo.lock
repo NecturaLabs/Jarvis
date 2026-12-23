@@ -1302,6 +1302,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-outgoing"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-secrets",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "unicase",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
 name = "jarvis-rs"
 version = "0.1.2"
 dependencies = [
@@ -1315,6 +1330,8 @@ dependencies = [
  "jarvis-gateway",
  "jarvis-local",
  "jarvis-media",
+ "jarvis-outgoing",
+ "jarvis-secrets",
  "jarvis-terminal",
  "jarvis-voice",
  "jiff",

@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Final
 from urllib.parse import unquote, urlsplit
 
 from jarvis import contract
-from jarvis.grounding import MAX_KEPT, MIN_VALUE, RUN_WORDS, plain
+from jarvis.grounding import plain
 from jarvis.longterm.store import looks_secret, luhn
 from jarvis.operations import OperationRefusedError, current_request
 from jarvis.redact import redact
@@ -51,23 +51,36 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
     from jarvis_host.web.found import Found
 
-MIN_PHONE_DIGITS = 9
-MIN_COLONS = 2  # of an IPv6 address
-MIN_QUOTE = 20  # characters of a kept memory a query may not repeat, in plain form
+_FACTS: Final = contract.WEB["outgoing"]
+_SAID: Final[dict[str, str]] = contract.WEB["said"]["outgoing"]
+MIN_PHONE_DIGITS: Final[int] = _FACTS["phone_digits"]["least"]
+MAX_PHONE_DIGITS: Final[int] = _FACTS["phone_digits"]["most"]
+THOUSANDS: Final = 3  # digits of a group in a large number
+MIN_COLONS: Final = 2  # of an IPv6 address
+MIN_VALUE: Final[int] = _FACTS["detail"]["characters"]  # in plain form; a shorter one is anywhere
+RUN_WORDS: Final[int] = _FACTS["detail"]["words"]  # this many of its words in a row are it too
+_LOCAL_NAMES: Final[list[str]] = _FACTS["local_names"]
+# Characters of a kept memory a query may not repeat, in plain form.
+MIN_QUOTE: Final[int] = _FACTS["quote_characters"]
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-# Digits with at most two spaces, dots, dashes or brackets between two of them, nine or more.
-_DIGITS = re.compile(r"(?<![\w.])\+?\(?\d(?:[ .()-]{0,2}\d){8,15}(?![\w])")
+# Digits with at most two spaces, dots, dashes or brackets between two of them.
+_DIGITS = re.compile(
+    r"(?<![\w.])\+?\(?\d(?:[ .()-]{0,2}\d)"
+    rf"{{{MIN_PHONE_DIGITS - 1},{MAX_PHONE_DIGITS - 1}}}(?![\w])"
+)
 _IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
 _IPV6_RUN = re.compile(r"[\w:.]+")
 _IPV6_ENDS = re.compile(r"[:._]|$")
 _IPV6_LONGEST = 45  # characters, with an IPv4 address at its end
 # Where addresses are given out. One in them is read whole; elsewhere its first group may be a word.
-_IPV6_USED = tuple(map(ipaddress.IPv6Network, ("2000::/3", "64:ff9b::/96", "::ffff:0:0/96")))
+_IPV6_USED = tuple(map(ipaddress.IPv6Network, ("2000::/3", "64:ff9b::/96")))
+# A phone number up to where it goes on: with a plus, a bracket or a trunk 0.
+_DIALLED = re.compile(r"(?<![\w.])(?:\+|\(\d|0\d)[\d ().-]*\Z")
 _LOCAL_NAME = re.compile(
-    r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\.(?:local|lan|internal|home\.arpa))(?![\w-])",
+    r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\."
+    rf"(?:{'|'.join(map(re.escape, _LOCAL_NAMES))}))(?![\w-])",
     re.IGNORECASE,
 )
-_KEY_LIKE = "it holds what looks like a key, a token, a password or a card number"
 
 
 def _spans(spans: Iterable[str]) -> frozenset[str]:
@@ -80,7 +93,7 @@ def _spans(spans: Iterable[str]) -> frozenset[str]:
 
 
 # What shows nothing though its category does not say so: a blank letter, a variation selector.
-_UNSEEN: Final = _spans(contract.WEB["outgoing"]["unseen"])
+_UNSEEN: Final = _spans(_FACTS["unseen"])
 _LINES: Final = "\t\n\r"
 
 
@@ -161,19 +174,52 @@ def _ipv6(text: str) -> ipaddress.IPv6Address | None:
     return None if int(address) >> 32 == 0 and int(address) != 1 else address
 
 
+def _without_ipv4(text: str) -> str:
+    """Return `text` without its IPv4 addresses, whose digits look like a phone number's.
+
+    Four numbers with a leading 0, or behind the start of a phone number ("(030) 12.34.56.78"), are
+    no address.
+    """
+    left, at = "", 0
+    for found in _IPV4.finditer(text):
+        left += text[at : found.start()]
+        at = found.end()
+        left += found[0] if _DIALLED.search(left) or not _is_ipv4(found[0]) else "\n"
+    return left + text[at:]
+
+
+def _is_ipv4(text: str) -> bool:
+    try:
+        ipaddress.IPv4Address(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _phone(text: str) -> bool:
     """Whether `text` holds a phone number: nine to sixteen digits written as one.
 
     As a phone number is written: with a leading plus, a dash, dot or bracket, in one run, or in
     groups split by spaces that start with a trunk 0 ("020 7946 0958"). Numbers split by spaces
-    alone and not starting with 0 are years, sizes and counts ("2024 2025 2026").
+    alone and not starting with 0 are years, sizes and counts ("2024 2025 2026"). One of those may
+    stand before a phone number ("port 80 4155550134").
     """
-    for found in _DIGITS.findall(text):
-        if len(re.sub(r"\D", "", found)) < MIN_PHONE_DIGITS:
-            continue
-        if found.startswith(("+", "(", "0")) or any(c in found for c in ".-()") or " " not in found:
-            return True
-    return False
+    return any(map(_dialled, _DIGITS.findall(_without_ipv4(text))))
+
+
+def _dialled(number: str) -> bool:
+    if number.startswith("+") or any(c in number for c in ".-()"):
+        return True
+    groups = number.split()
+    if any(len(group) >= MIN_PHONE_DIGITS for group in groups):
+        return True
+    rests = (groups[start:] for start, group in enumerate(groups) if group.startswith("0"))
+    # Groups of three behind another number are its thousands: "10 000 000 000".
+    return any(
+        len("".join(rest)) >= MIN_PHONE_DIGITS
+        and (rest == groups or any(len(group) != THOUSANDS for group in rest))
+        for rest in rests
+    )
 
 
 def _carries(query: str, value: str) -> bool:
@@ -220,7 +266,7 @@ def refusal(
     """
     forms = _shown(query)
     if any(map(looks_secret, forms)):
-        return _KEY_LIKE
+        return _SAID["secret"]
     return _private(forms, forms, mine=mine, kept=kept, said=said) if outside else ""
 
 
@@ -235,14 +281,13 @@ def _private(
     """Return what private detail `texts` hold, or ""; phone numbers are looked for in `numbers`."""
     mine, kept = [value for value in mine if value], list(kept)
     checks: tuple[tuple[Callable[[str], object], Sequence[str], str], ...] = (
-        (_EMAIL.search, texts, "it holds an e-mail address"),
-        # Before phone numbers: an IP address's digits look like one.
-        (_local_address, texts, "it holds an address on this PC or a private network"),
-        (_phone, numbers, "it holds a phone number"),
-        (lambda t: any(_carries(t, v) for v in mine), texts, "it holds the owner's own details"),
-        (lambda t: any(quotes(t, k, said) for k in kept), texts, "it quotes a kept memory"),
+        (_EMAIL.search, texts, "email"),
+        (_local_address, texts, "address"),
+        (_phone, numbers, "phone"),
+        (lambda t: any(_carries(t, v) for v in mine), texts, "detail"),
+        (lambda t: any(quotes(t, k, said) for k in kept), texts, "quote"),
     )
-    return next((why for found, where, why in checks if any(map(found, where))), "")
+    return next((_SAID[why] for found, where, why in checks if any(map(found, where))), "")
 
 
 def after_outside() -> bool:
@@ -263,17 +308,15 @@ def check_place(place: str) -> None:
             phone number or a private address.
     """
     if why := refusal(place, mine=(), outside=after_outside()):
-        msg = (
-            f"the place was not looked up, because {why} and it would go to a public weather "
-            "service. Use the name of a place alone"
-        )
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(_SAID["place"].format(why=why))
 
 
 # --- addresses ------------------------------------------------------------------------------
 
-MAX_ADDRESS = 2000  # characters of the longest address that is remembered as given
-_GIVEN = 500  # addresses remembered as given, the newest
+# Characters of the longest address that is remembered as given, and how many are, the newest.
+MAX_ADDRESS: Final[int] = _FACTS["given"]["characters"]
+_GIVEN: Final[int] = _FACTS["given"]["kept"]
+_READ: Final[int] = _FACTS["given"]["text"]  # characters of a text whose addresses are
 _STRIPPED = 4  # characters of punctuation behind an address that may not be its own
 _BEHIND = ".,;:!?)]}*_|~\\"
 # An address in a text: with its scheme, or a host and what is asked of it.
@@ -286,9 +329,9 @@ _WORD = re.compile(r"[0-9A-Za-z]+")
 _CHANGE = re.compile(r"(?<=[A-Za-z])[0-9]|(?<=[0-9])[A-Za-z]")
 _UUID = re.compile(r"(?i)(?<![0-9a-z])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-z])")
 # Letters and digits in one run: a key, as in `looks_secret`.
-_LONG_CODE: Final[int] = contract.WEB["outgoing"]["long_code"]
+_LONG_CODE: Final[int] = _FACTS["long_code"]
 # ... and in words that go from one to the other more than once, together.
-_MIXED_CODE: Final[int] = contract.WEB["outgoing"]["mixed_code"]
+_MIXED_CODE: Final[int] = _FACTS["mixed_code"]
 _LOGIN = re.compile(r"[^:\n]*:[^\n]*@")  # a name and a password before the site
 # A run of 32 as `looks_secret` takes it, slashes and hyphens too, which changes at every fourth
 # character or more between letters and digits or from small letters to capitals: no words do.
@@ -305,15 +348,7 @@ _PATH_WORD = re.compile(r"[\w-]+")
 _VERSION = re.compile(r"@\d+(?:\.\d+){1,2}(?![\w.-])")
 _DATED = re.compile(r"(?:19|20)\d\d-(?:0[1-9]|1[0-2])(?![0-9])")
 # The argument of each tool that may hold an address, for the audit log.
-ADDRESS_ARGS: Final = {
-    "browser_act": "text",
-    "browser_open": "url",
-    "media_download": "url",
-    "open_url": "url",
-    "see_pictures": "url",
-    "watch_video": "source",
-    "web_read": "url",
-}
+ADDRESS_ARGS: Final[dict[str, str]] = _FACTS["address_args"]
 
 
 def _written(text: str) -> Iterator[list[str]]:
@@ -357,7 +392,7 @@ class Given:
 
     def read(self, *texts: str) -> None:
         """Remember the addresses written in texts."""
-        written = (way for text in texts for ways in _written(text[:MAX_KEPT]) for way in ways)
+        written = (way for text in texts for ways in _written(text[:_READ]) for way in ways)
         self.add(*(way for way in written if len(way) <= MAX_ADDRESS))
 
     def __contains__(self, address: str) -> bool:
@@ -498,7 +533,7 @@ def address_refusal(
     """
     carried = _carried(address)
     if any(map(_secret, carried)):
-        return _KEY_LIKE
+        return _SAID["secret"]
     if not outside:
         return ""
     texts = [_VERSION.sub(" ", f"{one.whole}\n{one.values}") for one in carried]
@@ -549,11 +584,7 @@ class Addresses:
             OperationRefusedError: it holds a secret, or private details after outside text.
         """
         if why := self.why(address):
-            msg = (
-                f"the address was not opened, because {why} and it did not come, exactly so, from "
-                "the owner, a search or a page read here"
-            )
-            raise OperationRefusedError(msg)
+            raise OperationRefusedError(_SAID["opened"].format(why=why))
 
     def _refused(self, ways: Sequence[str]) -> str:
         """Return why an address in a text may not go out, unless one way to mean it was given."""
@@ -568,11 +599,7 @@ class Addresses:
         """
         for ways in _written(text):
             if why := self._refused(ways):
-                msg = (
-                    f"nothing was typed, because of an address in it: {why} and it did not come, "
-                    "exactly so, from the owner, a search or a page read here"
-                )
-                raise OperationRefusedError(msg)
+                raise OperationRefusedError(_SAID["typed"].format(why=why))
 
     def hides(self, text: str, *, whole: bool) -> bool:
         """Whether the audit log keeps `text` as a digest: it is or has an address with a secret.

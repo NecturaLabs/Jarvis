@@ -38,8 +38,22 @@
     "place_choices": 10
   },
   "outgoing": {
+    "phone_digits": {"least": 9, "most": 16},
+    "local_names": ["local", "lan", "internal", "home.arpa"],
+    "detail": {"characters": 4, "words": 4},
+    "quote_characters": 20,
     "long_code": 32,
     "mixed_code": 24,
+    "given": {"kept": 500, "characters": 2000, "text": 200000},
+    "address_args": {
+      "browser_act": "text",
+      "browser_open": "url",
+      "media_download": "url",
+      "open_url": "url",
+      "see_pictures": "url",
+      "watch_video": "source",
+      "web_read": "url"
+    },
     "unseen": [
       "034F",
       "115F-1160",
@@ -255,6 +269,17 @@
       "error": "search gave an error",
       "unreadable": "search's answer could not be read",
       "engines": "the search engines did not answer ({refused})"
+    },
+    "outgoing": {
+      "secret": "it holds what looks like a key, a token, a password or a card number",
+      "email": "it holds an e-mail address",
+      "address": "it holds an address on this PC or a private network",
+      "phone": "it holds a phone number",
+      "detail": "it holds the owner's own details",
+      "quote": "it quotes a kept memory",
+      "place": "the place was not looked up, because {why} and it would go to a public weather service. Use the name of a place alone",
+      "opened": "the address was not opened, because {why} and it did not come, exactly so, from the owner, a search or a page read here",
+      "typed": "nothing was typed, because of an address in it: {why} and it did not come, exactly so, from the owner, a search or a page read here"
     },
     "weather": {
       "down": "the weather service didn't answer",

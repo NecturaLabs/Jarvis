@@ -32,6 +32,8 @@ pub const MASKS: &str = include_str!("../../../contracts/masks.json");
 pub const ERRORS: Json = Json::new(include_str!("../../../contracts/errors.json"));
 /// What a line in the logs may hold.
 pub const LOGS: Json = Json::new(include_str!("../../../contracts/logs.json"));
+/// What is looked up on the web, and what may not leave with it.
+pub const WEB: Json = Json::new(include_str!("../../../contracts/web.json"));
 /// The slash commands, and what each does in a few words.
 pub const COMMANDS: Json = Json::new(include_str!("../../../contracts/commands.json"));
 /// The tools the client offers the model: name, description, arguments and what each one does.
