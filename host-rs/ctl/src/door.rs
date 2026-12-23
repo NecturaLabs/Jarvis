@@ -24,7 +24,7 @@ use jarvis_settings::folders::Folders;
 use serde_json::{Value, json};
 
 use crate::{
-    control, help, journal,
+    archive, control, forget, help, journal,
     line::{Asked, LINE},
     logs, overview, shown,
     status::{self, Settings},
@@ -91,14 +91,24 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             return says.then(|| {
                 let Settings { values, notes } = status::settings()?;
                 let answer = overview::answer(&values, &state()?, &environment.join(PYTHON))?;
-                Some(after(notes, answer))
+                Some(noted(notes, answer, false))
             })?;
         }
         None => {
             let asked = Asked::read(&words)?;
             let knows = matches!(
                 asked.command,
-                "logs" | "status" | "speed" | "pc-audio" | "wake" | "pause" | "resume" | "hush"
+                "logs"
+                    | "status"
+                    | "speed"
+                    | "pc-audio"
+                    | "wake"
+                    | "pause"
+                    | "resume"
+                    | "hush"
+                    | "archive"
+                    | "forget"
+                    | "unload"
             ) && current(environment);
             return knows.then(|| command(&asked, wanted, &environment.join(PYTHON)))?;
         }
@@ -138,7 +148,7 @@ fn state() -> Option<PathBuf> {
     (!sandbox).then_some(state)
 }
 
-/// What a command that only reads answers.
+/// What a command answers.
 fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
     let agent = asked.agent || (wanted && says_yes(&env::var("JARVIS_AGENT_FORMAT").ok()?)?);
     let state = state()?;
@@ -146,7 +156,8 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
         // For an agent, these two have no end and so no answer.
         "logs" if asked.is_bare() && !agent => {
             let Settings { values, notes } = status::settings()?;
-            Some(after(notes, Answer::Goes(journal::follow(&values)?)))
+            let answer = Answer::Goes(journal::follow(&values)?);
+            Some(noted(notes, answer, agent))
         }
         "logs" if asked.has("--follow") && !agent => {
             Some(Answer::Goes(logs::follow(state.join("logs"), asked)?))
@@ -172,24 +183,23 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
         "pause" | "resume" | "hush" if asked.is_bare() => {
             Some(control::answer(asked.command, agent))
         }
+        "unload" if asked.is_bare() => {
+            let settings = status::settings()?;
+            let answer = control::unload(agent, &settings, python)?;
+            Some(noted(settings.notes, answer, agent))
+        }
         "speed" | "pc-audio" | "wake" if asked.is_bare() => {
             let settings = status::settings()?;
             let answer = Answer::Said(shown::answer(asked.command, agent, &settings, &state)?, 0);
-            Some(if agent {
-                answer
-            } else {
-                after(settings.notes, answer)
-            })
+            Some(noted(settings.notes, answer, agent))
         }
+        "archive" => archive::answer(asked, agent, &state).map(|said| Answer::Said(said, 0)),
+        "forget" if asked.has("--everything") && !agent => forget::answer(&state, python),
         "status" => {
             let settings = status::settings()?;
             let (said, code) = status::answer(asked, agent, &settings, python)?;
             let answer = Answer::Said(said, code);
-            Some(if agent {
-                answer
-            } else {
-                after(settings.notes, answer)
-            })
+            Some(noted(settings.notes, answer, agent))
         }
         _ => None,
     }
@@ -197,8 +207,8 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
 
 /// The answer, with something about the settings said as an error before it. An agent finds that in
 /// the answer itself.
-fn after(notes: Vec<String>, answer: Answer) -> Answer {
-    if notes.is_empty() {
+fn noted(notes: Vec<String>, answer: Answer, agent: bool) -> Answer {
+    if agent || notes.is_empty() {
         return answer;
     }
     Answer::Goes(Box::new(move || {

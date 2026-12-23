@@ -800,6 +800,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -945,6 +946,7 @@ dependencies = [
  "rustix",
  "serde",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1024,6 +1026,7 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "jarvis-program",
+ "jarvis-system",
  "jarvis-tools-web",
  "jiff",
  "regex",
@@ -1050,6 +1053,7 @@ dependencies = [
  "hyper-util",
  "idna",
  "jarvis-contracts",
+ "jarvis-system",
  "jiff",
  "rcgen",
  "rustls",

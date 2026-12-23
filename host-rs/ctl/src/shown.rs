@@ -44,7 +44,7 @@ pub fn answer(
     };
     let lines = lines.join("\n");
     Some(match for_agent {
-        true => agent::lines_and_errors(name, &lines, notes, 0),
+        true => agent::lines(name, &lines, notes, 0),
         false => lines + "\n",
     })
 }

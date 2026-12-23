@@ -19,6 +19,8 @@ pub struct Line {
     pub shown: Shown,
     /// What `pause`, `resume` and `hush` say.
     pub control: HashMap<String, String>,
+    pub archive: Archive,
+    pub unload: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
@@ -40,6 +42,15 @@ pub struct Shown {
     /// Where the models of the wake words lie in the data folder, and how their files end.
     pub wake_folder: String,
     pub wake_suffix: String,
+    pub said: HashMap<String, String>,
+}
+
+/// What `archive` writes and says.
+#[derive(Deserialize)]
+pub struct Archive {
+    /// The events of the voice service that end a spoken conversation.
+    pub voice_ends: Vec<String>,
+    pub readme: Vec<String>,
     pub said: HashMap<String, String>,
 }
 
@@ -162,8 +173,8 @@ pub struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    /// `None` for a line that needs more than this: short or wrong options, words without one,
-    /// values that look like options. Python reads those, and says what is wrong.
+    /// `None` for a line that needs more than this: short or wrong options, more words than it
+    /// takes, values that look like options. Python reads those, and says what is wrong.
     pub fn read(words: &[&'a str]) -> Option<Self> {
         let is_agent = |word: &str| LINE.agent.options.iter().any(|option| option == word);
         let mut words = words.iter().copied().peekable();
@@ -177,6 +188,15 @@ impl<'a> Asked<'a> {
         while let Some(word) = words.next() {
             if is_agent(word) {
                 agent = true;
+                continue;
+            }
+            if !word.starts_with('-') {
+                let mut placed = command.arguments.iter();
+                let next = placed.find(|one| {
+                    let is_free = !given.iter().any(|(name, _)| *name == one.name);
+                    one.options.is_empty() && one.takes == Some(Takes::One) && is_free
+                })?;
+                given.push((&*next.name, Some(word)));
                 continue;
             }
             let (option, value) = match word.split_once('=') {
