@@ -4,6 +4,24 @@ use std::fmt::Write as _;
 
 pub use jarvis_outgoing::text::{is_printable, is_space};
 
+/// What Python's `\w` takes: a letter, a digit or another number, or `_`.
+pub fn in_word(c: char) -> bool {
+    use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
+    if c.is_ascii() {
+        return c.is_ascii_alphanumeric() || c == '_';
+    }
+    matches!(
+        c.general_category_group(),
+        GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number
+    )
+}
+
+/// The first `characters` of a text, without a copy.
+pub fn start(text: &str, characters: usize) -> &str {
+    let end = text.char_indices().nth(characters);
+    end.map_or(text, |(end, _)| &text[..end])
+}
+
 /// `text.strip()`.
 pub fn strip(text: &str) -> &str {
     text.trim_matches(is_space)

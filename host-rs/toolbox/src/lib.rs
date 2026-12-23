@@ -67,6 +67,7 @@
 
 mod answer;
 mod documents;
+pub mod lookups;
 mod memory;
 #[cfg(test)]
 mod tests;
@@ -152,9 +153,15 @@ pub fn helped() -> Option<ExitCode> {
 }
 
 /// Who a call is made for. It is asked back while the call runs: whether a redirect may be followed, what
-/// is said in a piece of sound, how names sound, whether a new login may be saved.
-pub trait Caller: Gate + jarvis_tools_media::Caller + jarvis_tools_spotify::Caller {}
-impl<T: Gate + jarvis_tools_media::Caller + jarvis_tools_spotify::Caller> Caller for T {}
+/// is said in a piece of sound, how names sound, whether a new login may be saved, what a look-up needs.
+pub trait Caller:
+    Gate + jarvis_tools_media::Caller + jarvis_tools_spotify::Caller + lookups::Caller
+{
+}
+impl<T: Gate + jarvis_tools_media::Caller + jarvis_tools_spotify::Caller + lookups::Caller> Caller
+    for T
+{
+}
 
 /// One call of a tool.
 pub struct Call {
@@ -251,6 +258,7 @@ impl Wake for Unpark {
 struct Session {
     web: jarvis_tools_web::Session,
     spotify: jarvis_tools_spotify::Session,
+    links: lookups::Now,
 }
 
 /// The tools, and what outlives one call of them.
@@ -350,7 +358,7 @@ impl Toolbox {
         let its = stop.clone();
         let work = self.tasks.spawn(async move {
             let request = call.request.clone();
-            let work = entry.held.answer(call, &session, its, &*caller);
+            let work = entry.held.answer(call, &session, its, caller);
             request::within(&request, work).await
         });
         let canceller = Canceller {

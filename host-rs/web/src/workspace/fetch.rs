@@ -19,6 +19,7 @@ use jarvis_tools_pc::{
     failed::{Failed, Kind},
 };
 use jarvis_tools_web::{
+    address::one_site,
     client::Client,
     page::{Gate, download},
     wire::Later,
@@ -28,10 +29,7 @@ use tokio::task::spawn_blocking;
 use unicode_normalization::is_nfc;
 
 use super::{Done, LARGEST_FILE, Wrong, change};
-use crate::{
-    engine::{filter::one_site, shut::WORKSPACE},
-    store::inside::Inside,
-};
+use crate::{engine::shut::WORKSPACE, store::inside::Inside};
 
 const SAID: Json = TEXTS.at("download");
 const CHANGE: Json = TEXTS.at("file_change");

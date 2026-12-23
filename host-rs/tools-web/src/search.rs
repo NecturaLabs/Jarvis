@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use http::StatusCode;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
     address::{fetchable, host, openable},
     client::{Client, Manner, Reach},
     facts::{FACTS, say, seconds},
+    found::Image,
     service::{self, words},
     text::{cut, one_line},
 };
@@ -21,6 +23,28 @@ pub struct Failed {
     pub outside: bool,
     /// Which engines answered and which did not, when the service said.
     pub engines: Option<Value>,
+}
+
+/// A result: someone else's title and snippet, and the page's address.
+#[derive(Clone, Debug, Serialize)]
+pub struct Hit {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+/// What a search found, with the service's own answers.
+#[derive(Debug, Serialize)]
+pub struct Pages {
+    pub hits: Vec<Hit>,
+    pub answers: Vec<String>,
+    pub engines: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Pictures {
+    pub pictures: Vec<Image>,
+    pub engines: Value,
 }
 
 fn clean(value: Option<&Value>, characters: usize) -> String {
@@ -127,7 +151,7 @@ pub async fn pages(
     query: &str,
     site: &str,
     limit: usize,
-) -> Result<Value, Failed> {
+) -> Result<Pages, Failed> {
     let query = if site.is_empty() {
         query.to_owned()
     } else {
@@ -135,28 +159,30 @@ pub async fn pages(
     };
     let answer = answer(client, service, vec![("q", query)]).await?;
     let limits = &FACTS.limits;
-    let mut seen: Vec<String> = Vec::new();
-    let mut hits: Vec<Value> = Vec::new();
+    let mut hits: Vec<Hit> = Vec::new();
     for result in results(&answer) {
         let address = words(result.get("url"));
-        if !openable(&address) || seen.contains(&address) {
+        if !openable(&address) || hits.iter().any(|hit| hit.url == address) {
             continue;
         }
         let mut title = clean(result.get("title"), limits.search_title);
         if title.is_empty() {
             title = host(&address);
         }
-        hits.push(json!({
-            "title": title,
-            "url": address,
-            "snippet": clean(result.get("content"), limits.search_snippet),
-        }));
-        seen.push(address);
+        hits.push(Hit {
+            title,
+            url: address,
+            snippet: clean(result.get("content"), limits.search_snippet),
+        });
         if hits.len() >= limit {
             break;
         }
     }
-    Ok(json!({"hits": hits, "answers": direct(&answer), "engines": engines(&answer)}))
+    Ok(Pages {
+        hits,
+        answers: direct(&answer),
+        engines: engines(&answer),
+    })
 }
 
 /// SearXNG's own answers and infoboxes, one line each.
@@ -197,14 +223,13 @@ pub async fn pictures(
     service: &str,
     query: &str,
     limit: usize,
-) -> Result<Value, Failed> {
+) -> Result<Pictures, Failed> {
     let asked = vec![("q", query.to_owned()), ("categories", "images".into())];
     let answer = answer(client, service, asked).await?;
-    let mut seen: Vec<String> = Vec::new();
-    let mut found: Vec<Value> = Vec::new();
+    let mut found: Vec<Image> = Vec::new();
     for result in results(&answer) {
         let picture = words(result.get("img_src"));
-        if !fetchable(&picture) || seen.contains(&picture) {
+        if !fetchable(&picture) || found.iter().any(|one| one.image_url == picture) {
             continue;
         }
         let page = Some(words(result.get("url"))).filter(|page| openable(page));
@@ -215,24 +240,26 @@ pub async fn pictures(
         let (width, height) = size(&words(result.get("resolution")));
         let small = Some(words(result.get("thumbnail_src")))
             .filter(|small| *small != picture && fetchable(small));
-        found.push(json!({
-            "title": title,
-            "image_url": picture,
-            "page_url": page.unwrap_or_default(),
-            "width": width,
-            "height": height,
-            "thumbnail_url": small.unwrap_or_default(),
-        }));
-        seen.push(picture);
+        found.push(Image {
+            title,
+            image_url: picture,
+            page_url: page.unwrap_or_default(),
+            width,
+            height,
+            thumbnail_url: small.unwrap_or_default(),
+        });
         if found.len() >= limit {
             break;
         }
     }
-    Ok(json!({"pictures": found, "engines": engines(&answer)}))
+    Ok(Pictures {
+        pictures: found,
+        engines: engines(&answer),
+    })
 }
 
 /// "1920x1080", with any space around, or zeros.
-fn size(text: &str) -> (u32, u32) {
+fn size(text: &str) -> (u64, u64) {
     let side = |text: &str| {
         let text = text.trim_matches(crate::text::is_space);
         let digits = (1..=6).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());

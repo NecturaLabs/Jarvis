@@ -326,7 +326,7 @@ def check_place(place: str) -> None:
 
 # Characters of the longest address that is remembered as given.
 MAX_ADDRESS: Final[int] = _RULES["given"]["characters"]
-_GIVEN: Final[int] = _RULES["given"]["kept"]  # addresses remembered as given, the newest
+MAX_GIVEN: Final[int] = _RULES["given"]["kept"]  # addresses remembered as given, the newest
 _READ: Final[int] = _RULES["given"]["text"]  # characters of a text whose addresses are given
 _STRIPPED = 4  # characters of punctuation behind an address that may not be its own
 _BEHIND = ".,;:!?)]}*_|~\\"
@@ -425,6 +425,8 @@ class Given:
         self._seen: dict[str, None] = {}
         self._words = ""  # the user's own
         self.web = False  # whether text of the web is in the conversation
+        # What was added since the Rust program was told, where it keeps them too (`rustanswers`).
+        self.new: dict[str, None] | None = None
         self._lock = threading.Lock()
 
     def add(self, *addresses: str) -> None:
@@ -434,7 +436,10 @@ class Given:
             for digest in digests:
                 self._seen.pop(digest, None)
                 self._seen[digest] = None
-            while len(self._seen) > _GIVEN:
+                if self.new is not None:
+                    self.new.pop(digest, None)
+                    self.new[digest] = None
+            while len(self._seen) > MAX_GIVEN:
                 del self._seen[next(iter(self._seen))]
 
     def read(self, *texts: str) -> None:
@@ -459,6 +464,10 @@ class Given:
     def heard(self, words: str) -> None:
         """Remember the user's own words, and the addresses in them."""
         self.read(words)
+        self.keep(words)
+
+    def keep(self, words: str) -> None:
+        """Remember the user's own words alone, where the Rust program reads the addresses."""
         with self._lock:
             if words and words not in self._words:
                 self._words = f"{self._words}\n{words}"[-MAX_KEPT:]
@@ -490,12 +499,31 @@ class Given:
         with self._lock:
             self._seen.update(dict.fromkeys(digests))
 
+    def replace(self, digests: Iterable[str], *, web: bool) -> None:
+        """Take what the Rust program keeps in the place of these, and what it was not told yet."""
+        with self._lock:
+            self._seen = dict.fromkeys((*digests, *(self.new or ())))
+            self.web = self.web or web
+
+    def news(self) -> list[str]:
+        """Return the digests the Rust program was not told of yet, as it is told of them now."""
+        with self._lock:
+            news, self.new = self.new or {}, {}
+        return list(news)
+
+    def unsaid(self, digests: Iterable[str]) -> None:
+        """Have the Rust program told these again, before what came since."""
+        with self._lock:
+            self.new = dict.fromkeys((*digests, *(self.new or ())))
+
     def clear(self) -> None:
         """Forget them all."""
         with self._lock:
             self._seen.clear()
             self._words = ""
             self.web = False
+            if self.new is not None:
+                self.new.clear()
 
     @staticmethod
     def _digest(address: str) -> str:
@@ -717,6 +745,12 @@ def address_refusal(address: str) -> str:
     return _KEY_LIKE if any(map(_secret, carried)) else ""
 
 
+def own_words() -> str:
+    """Return the user's own words of the request at hand: a scheduled one has the model's."""
+    request = current_request()
+    return request.words if request is not None and not request.scheduled else ""
+
+
 class Addresses:
     """Checks the addresses the model names in one conversation, whose look-ups `found` keeps."""
 
@@ -733,14 +767,14 @@ class Addresses:
         """Remember the addresses in a file or in what a command printed."""
         self._found.given.from_work(text)
 
-    def _listen(self) -> None:
-        request = current_request()
-        if request is not None and not request.scheduled:  # those words the model wrote
-            self.heard(request.words)
+    def listen(self) -> None:
+        """Remember the user's own words of the request at hand."""
+        if words := own_words():
+            self.heard(words)
 
     def says(self, text: str) -> bool:
         """Whether the user wrote exactly `text` in this conversation."""
-        self._listen()
+        self.listen()
         return self._found.given.says(text)
 
     def shown(self, address: str, *texts: str, preview: bool = False) -> None:
@@ -755,7 +789,7 @@ class Addresses:
 
     def why(self, address: str) -> str:
         """Return why `address` may not be opened, or "" when it may."""
-        self._listen()
+        self.listen()
         return "" if self._found.was_given(address) else address_refusal(address)
 
     def check(self, address: str) -> str:

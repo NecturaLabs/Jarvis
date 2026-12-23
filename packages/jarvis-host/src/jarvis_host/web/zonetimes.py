@@ -9,11 +9,13 @@ or read as the one North American pages mean.
 
 import re
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from typing import Final
 from zoneinfo import ZoneInfo
 
 from jarvis_host.web.forecast import NOON, spoken_time, utc_offset
+from jarvis_host.web.found import LIMITS, SAID
 
-MAX_TIMES = 6
+MAX_TIMES: Final[int] = LIMITS["zone_times"]
 _HOURS = {
     "UTC": 0, "GMT": 0, "PST": -8, "PDT": -7, "MST": -7, "MDT": -6, "CST": -6, "CDT": -5,
     "EST": -5, "EDT": -4, "CET": 1, "CEST": 2, "EET": 2, "EEST": 3, "JST": 9, "KST": 9,
@@ -90,8 +92,10 @@ def zone_times_note(text: str, now: datetime, *, twelve_hour: bool) -> str:
         return ""
     clock = spoken_time(now, twelve_hour=twelve_hour)
     lines = "\n".join(f"- {line}" for line in told.values())
-    return (
-        f"The times above on the owner's clock ({utc_offset(now)}), if they mean today. It is now "
-        f"{clock} on {now:%A}, {now.day} {now:%B} ({now.astimezone(UTC):%H:%M} UTC).\n{lines}\n"
-        "Answer by these, not by your own sum: what ends at a time not reached yet still goes on."
+    return SAID["times"].format(
+        offset=utc_offset(now),
+        clock=clock,
+        day=f"{now:%A}, {now.day} {now:%B}",
+        utc=f"{now.astimezone(UTC):%H:%M}",
+        lines=lines,
     )

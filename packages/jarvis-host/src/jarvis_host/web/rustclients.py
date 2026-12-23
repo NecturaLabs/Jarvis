@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import base64
 import itertools
+import threading
 import time
 import weakref
 from typing import TYPE_CHECKING, Any, override
 
-from jarvis import contract, wording
+from jarvis import contract, logfiles, wording
 from jarvis.operations import OperationError, OperationRefusedError, Result
 from jarvis.web.guard import public_client
 from jarvis.web.page import (
@@ -86,6 +87,41 @@ class RustTools:
         self._stopped = stopped
         self._session = str(next(_SESSIONS))
         weakref.finalize(self, program.forget, self._session).atexit = False
+
+    @property
+    def program(self) -> ToolProgram:
+        """The program itself."""
+        return self._program
+
+    @property
+    def stopped(self) -> Callable[[], bool] | None:
+        """What says that nobody wants a call any more."""
+        return self._stopped
+
+    def answered(  # ruff: ignore[too-many-parameters] - one call's fields
+        self,
+        name: str,
+        args: dict[str, Any],
+        setting: dict[str, Any],
+        back: Callable[[dict[str, Any]], dict[str, Any] | None],
+        stopped: Callable[[], bool] | None,
+        *,
+        within: float,
+    ) -> dict[str, Any] | None:
+        """Return what `ToolProgram.call` does. `back` answers on threads of its own."""
+        return self._program.call(
+            name,
+            args,
+            session=self._session,
+            within=within,
+            setting=setting,
+            back=back,
+            beside=lambda work: threading.Thread(
+                target=logfiles.carrying(work), name="jarvis-look-up", daemon=True
+            ).start(),
+            stopped=stopped,
+            only_reads=stopped is not None,
+        )
 
     def forget(self) -> None:
         """Begin a new conversation."""
@@ -188,7 +224,7 @@ class RustSearch(Searxng):
         _raise_refused(said)
         found: dict[str, Any] = said["found"] if said["ok"] else said
         if (engines := found["engines"]) is not None:
-            self._note_engines(engines["answered"], engines["silent"])
+            self.note_engines(engines["answered"], engines["silent"])
         if not said["ok"]:
             raise SearchUnavailableError(said["text"], outside=said["origin"] == "web")
         return found

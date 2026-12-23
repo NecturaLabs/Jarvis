@@ -192,7 +192,7 @@ pub fn is_post(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
-fn is_subreddit(name: &str) -> bool {
+pub fn is_subreddit(name: &str) -> bool {
     (2..=21).contains(&name.len())
         && name
             .bytes()
