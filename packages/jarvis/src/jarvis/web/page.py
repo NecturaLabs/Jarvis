@@ -926,12 +926,14 @@ def _public_file(
             if cancelled():
                 raise PageError("Download stopped.")
             client.cookies.clear()
-            with client.stream("GET", check_url(url)) as response:
+            # The body has a limit of its own. This one ends an answer whose head never does.
+            within = {WITHIN: 2 * guard.ANSWER_LIMIT_S}
+            with client.stream("GET", check_url(url), extensions=within) as response:
                 if response.is_redirect and "location" in response.headers:
                     url = check_url(urljoin(url, response.headers["location"]))
                     if refuse(url):
                         raise PageError(REFUSED_EARLIER)
                     continue
                 response.raise_for_status()
-                return guard.read_capped(response, limit)
+                return guard.read_capped(response, limit, whole=True)
     raise PageError("Too many redirects.")

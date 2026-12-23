@@ -219,8 +219,7 @@ class Edits:
     def _check_name(self, path: Path) -> None:
         request = current_request()
         if request and workspace_source(str(path), str(self.root), request):
-            msg = "Outside text or a namesake supplied this target. Report the remaining edit."
-            raise OperationRefusedError(msg, category="target")
+            raise OperationRefusedError(_SAID["named_outside"], category="target")
 
     def _writable(self, raw: str) -> Path:
         path = self.boundary.writable(raw)

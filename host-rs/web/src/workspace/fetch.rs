@@ -8,7 +8,7 @@ use std::{
     collections::BTreeSet,
     path::Path,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -99,10 +99,29 @@ impl NotSaved {
     }
 }
 
-/// What a request may fetch, and where it may write.
+/// What the turn did for this very call before it. Nothing is fetched unless each is so.
+#[derive(Clone, Copy, Debug)]
+pub struct Before {
+    /// The gate let the user's words have it (`gate/src/web/allow.rs`).
+    pub is_allowed: bool,
+    /// The request has look-ups left, and the call took its place among the actions (`Beside::barred`).
+    pub is_counted: bool,
+}
+
+/// What a request may fetch, and where it may write. What the caller must have asked or done before
+/// is in here too, so that nobody can forget it.
 pub struct Fetch<'a> {
+    pub before: Before,
+    /// The connections of the request's account alone (`Client::keeping`).
     pub client: &'a Client,
+    /// Asked about each site on the way that nobody judged yet.
     pub leaves: &'a dyn Leaves,
+    /// Whether the web filter judged this call's address, or an allowed search listed it
+    /// (`filter::leaving`). If not, `leaves` is asked about it first.
+    pub is_judged: bool,
+    /// Whether outside text or a namesake named this file, by its path in the workspace
+    /// (`workspace_source` in Python). The turn knows what the request has read.
+    pub is_named_outside: &'a (dyn Fn(&str) -> bool + Send + Sync),
     /// Whether the user asked for it now: it was not scheduled, and no text from outside asked.
     pub is_asked: bool,
     /// The user's own words in this request.
@@ -111,6 +130,9 @@ pub struct Fetch<'a> {
     pub listed: &'a (dyn Fn(u64) -> Option<String> + Send + Sync),
     /// The workspace of the request's account, where it is mounted here.
     pub root: &'a Path,
+    /// What the request holds that workspace by. A write that is under way when the request ends keeps
+    /// it until it is over.
+    pub held: Arc<dyn Send + Sync>,
     /// The profile's rules for its files, with every folder named as the sandbox has it.
     pub boundary: &'a Boundary,
 }
@@ -119,16 +141,29 @@ impl Fetch<'_> {
     /// Does one call, whose arguments are as the tool describes them. The answer is for the model.
     pub async fn run(&self, args: &Map<String, Value>) -> Result<String, NotSaved> {
         let asked = args.get("path").and_then(Value::as_str).unwrap_or_default();
+        if !(self.before.is_allowed && self.before.is_counted) {
+            let said = SAID.at("not_ready").words();
+            return Err(NotSaved::new(How::Refused, said, "blocked"));
+        }
         let path = self.target(asked).await?;
+        if (self.is_named_outside)(&path) {
+            let said = CHANGE.at("named_outside").words();
+            return Err(NotSaved::new(How::Refused, said, "target"));
+        }
         let address = self.address(args)?;
         // Before anything leaves for a file that could not be kept.
         let path = change::saved(&path).map_err(|wrong| NotSaved::of_file(&wrong))?;
         let data = self.data(&address).await?;
         let size = data.len().to_string();
-        // Dropped with this future: what did not begin to be saved is then not saved.
+        // Dropped with this future: what has not got its name by then does not get it.
         let stop = Stop::default();
         let (stopped, root) = (stop.0.clone(), self.root.to_owned());
-        match spawn_blocking(move || save(&root, &path, &data, &stopped)).await {
+        let held = self.held.clone();
+        let saving = spawn_blocking(move || {
+            let _held = held;
+            save(&root, &path, &data, &stopped)
+        });
+        match saving.await {
             Ok(Ok(())) => {
                 let said = SAID.at("saved").words();
                 Ok(said.replace("{size}", &size).replace("{path}", asked))
@@ -184,9 +219,18 @@ impl Fetch<'_> {
     async fn data(&self, address: &str) -> Result<Vec<u8>, NotSaved> {
         let way = Way {
             leaves: self.leaves,
-            seen: Mutex::new((BTreeSet::from([one_site(address)]), String::new())),
+            seen: Mutex::default(),
         };
-        let data = download(self.client, address, LARGEST_FILE, &way).await;
+        if self.is_judged {
+            way.sees(address);
+        }
+        let data = if way.may_open(address).await {
+            download(self.client, address, LARGEST_FILE, &way)
+                .await
+                .ok()
+        } else {
+            None
+        };
         let (_, why) = way
             .seen
             .into_inner()
@@ -194,7 +238,7 @@ impl Fetch<'_> {
         if !why.is_empty() {
             return Err(NotSaved::new(How::Refused, why, "blocked"));
         }
-        data.map_err(|_| NotSaved::new(How::Failed, SAID.at("failed").words(), ""))
+        data.ok_or_else(|| NotSaved::new(How::Failed, SAID.at("failed").words(), ""))
     }
 }
 
@@ -205,20 +249,30 @@ struct Way<'a> {
     seen: Mutex<(BTreeSet<String>, String)>,
 }
 
+impl Way<'_> {
+    fn seen(&self) -> MutexGuard<'_, (BTreeSet<String>, String)> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the site of an address for allowed.
+    fn sees(&self, address: &str) {
+        self.seen().0.insert(one_site(address));
+    }
+}
+
 impl Gate for Way<'_> {
     fn may_open<'a>(&'a self, address: &'a str) -> Later<'a, bool> {
         Box::pin(async move {
             let site = one_site(address);
-            let seen = || self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-            if !site.is_empty() && seen().0.contains(&site) {
+            if !site.is_empty() && self.seen().0.contains(&site) {
                 return true;
             }
             let why = self.leaves.why_not(address).await;
             if why.is_empty() {
-                seen().0.insert(site);
+                self.sees(address);
                 return true;
             }
-            seen().1 = why;
+            self.seen().1 = why;
             false
         })
     }
@@ -234,10 +288,11 @@ impl Drop for Stop {
 }
 
 fn save(root: &Path, path: &str, data: &[u8], stopped: &AtomicBool) -> Done<()> {
-    if stopped.load(Ordering::Acquire) {
+    let is_stopped = || stopped.load(Ordering::Acquire);
+    if is_stopped() {
         return Err(Wrong::Io); // which nobody hears
     }
-    change::create(&Inside::root(root)?, path, data, false).map(drop)
+    change::create_unless(&Inside::root(root)?, path, data, is_stopped).map(drop)
 }
 
 /// Whether a part of the path is a link now. Saving follows none in any case.
@@ -302,7 +357,7 @@ mod tests {
     use serde_json::json;
     use tokio::{
         io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex},
-        time::{Duration, sleep, timeout},
+        time::{Duration, Instant, sleep, timeout},
     };
 
     use super::*;
@@ -426,8 +481,14 @@ mod tests {
     }
 
     async fn say(stream: &mut DuplexStream, answer: &Value) -> io::Result<()> {
+        let pause = answer["every"][1].as_f64().unwrap_or_default();
+        let size = usize::try_from(answer["every"][0].as_u64().unwrap_or(1 << 16)).unwrap_or(1);
         if let Some(raw) = answer["raw"].as_str() {
-            return stream.write_all(raw.as_bytes()).await;
+            for some in raw.as_bytes().chunks(size) {
+                sleep(Duration::from_secs_f64(pause)).await;
+                stream.write_all(some).await?;
+            }
+            return Ok(());
         }
         let part = match answer["base64"].as_str() {
             Some(part) => BASE64_STANDARD.decode(part).map_err(io::Error::other)?,
@@ -443,8 +504,6 @@ mod tests {
             head += &format!("{name}: {}\r\n", text(value));
         }
         stream.write_all((head + "\r\n").as_bytes()).await?;
-        let pause = answer["every"][1].as_f64().unwrap_or_default();
-        let size = usize::try_from(answer["every"][0].as_u64().unwrap_or(1 << 16)).unwrap_or(1);
         for _ in 0..repeat {
             for some in part.chunks(size) {
                 sleep(Duration::from_secs_f64(pause)).await;
@@ -515,6 +574,11 @@ mod tests {
         closed: Closed,
         boundary: Boundary,
         listed: Value,
+        before: Before,
+        is_judged: bool,
+        /// The file that outside text named.
+        outside: &'static str,
+        held: Arc<()>,
     }
 
     impl Place {
@@ -545,6 +609,13 @@ mod tests {
                     ..Boundary::default()
                 },
                 listed: case["listed"].clone(),
+                before: Before {
+                    is_allowed: true,
+                    is_counted: true,
+                },
+                is_judged: true,
+                outside: "",
+                held: Arc::default(),
                 folder,
             })
         }
@@ -555,6 +626,10 @@ mod tests {
                 Some(text(found).to_owned())
             };
             let fetch = Fetch {
+                before: self.before,
+                is_judged: self.is_judged,
+                is_named_outside: &|path| path == self.outside,
+                held: self.held.clone(),
                 client: &self.client,
                 leaves: &self.closed,
                 is_asked: case["asked"] != false,
@@ -604,11 +679,18 @@ mod tests {
         let mut otherwise = Vec::new();
         for case in &list(&all["cases"]) {
             let place = Place::new(&all["hosts"], case)?;
+            let began = Instant::now();
             let mut found = told(place.run(case).await);
+            if let Some(most) = case["took"].as_u64() {
+                found["took"] = (began.elapsed().as_secs() > most).into();
+            }
             let mut expected = case["expect"].clone();
             found["files"] = place.held()?;
             if expected.get("files").is_none() {
                 expected["files"] = case.get("files").cloned().unwrap_or_else(|| json!({}));
+            }
+            if case["took"].is_u64() {
+                expected["took"] = false.into();
             }
             let mut left = expected["left"].as_u64().unwrap_or_default();
             if case["late"] == true {
@@ -673,6 +755,89 @@ mod tests {
             Ok(())
         );
         assert_eq!(place.held()?, json!({"bird.bin": "bird"}));
+        Ok(())
+    }
+
+    const BIRD: &str = r#"[{"status": 200, "headers": {}, "text": "bird"}]"#;
+
+    #[tokio::test]
+    async fn nothing_is_fetched_that_the_turn_did_not_clear() -> anyhow::Result<()> {
+        let case = asks(&serde_json::from_str(BIRD)?);
+        for (is_allowed, is_counted) in [(false, true), (true, false)] {
+            let mut place = Place::new(&hosts(), &case)?;
+            place.before = Before {
+                is_allowed,
+                is_counted,
+            };
+            assert_eq!(told(place.run(&case).await)["how"], "refused");
+            assert!(lock(&place.net.seen).sent.is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_file_that_outside_text_named_is_not_made() -> anyhow::Result<()> {
+        let case = asks(&serde_json::from_str(BIRD)?);
+        let mut place = Place::new(&hosts(), &case)?;
+        place.outside = "new/bird.bin";
+        let told = told(place.run(&case).await);
+        assert_eq!(told["text"], CHANGE.at("named_outside").words());
+        assert_eq!(told["reason"], "target");
+        assert!(lock(&place.net.seen).sent.is_empty());
+        assert_eq!(place.held()?, json!({}));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_address_that_nobody_judged_is_judged_first() -> anyhow::Result<()> {
+        let mut case = asks(&serde_json::from_str(BIRD)?);
+        for why in ["", "Not that one."] {
+            case["closed"] = json!({HERON: why});
+            let mut place = Place::new(&hosts(), &case)?;
+            place.is_judged = false;
+            let told = told(place.run(&case).await);
+            assert_eq!(*lock(&place.closed.met), [HERON]);
+            assert_eq!(lock(&place.net.seen).sent.is_empty(), !why.is_empty());
+            if why.is_empty() {
+                assert_eq!(told["how"], "done");
+            } else {
+                assert_eq!(
+                    told,
+                    json!({"how": "refused", "text": why, "reason": "blocked"})
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_request_that_ends_while_its_file_is_written_keeps_the_workspace_till_then()
+    -> anyhow::Result<()> {
+        let case = asks(&serde_json::from_str(BIRD)?);
+        let place = Arc::new(Place::new(&hosts(), &case)?);
+        let folder = place.folder.path().join("workspace/new");
+        fs::create_dir(&folder)?;
+        let other = fs::File::open(&folder)?;
+        other.lock()?;
+        let running = tokio::spawn({
+            let place = place.clone();
+            async move { place.run(&case).await }
+        });
+        let until = |is_so: &dyn Fn() -> bool| {
+            let is_so = is_so();
+            async move {
+                sleep(Duration::from_millis(5)).await;
+                is_so
+            }
+        };
+        let is_written = || fs::read_dir(&folder).is_ok_and(|names| names.count() > 0);
+        while !until(&is_written).await {}
+        running.abort();
+        assert!(running.await.is_err());
+        assert_eq!(Arc::strong_count(&place.held), 2);
+        drop(other);
+        while !until(&|| Arc::strong_count(&place.held) == 1).await {}
+        assert_eq!(place.held()?, json!({"new": null}));
         Ok(())
     }
 

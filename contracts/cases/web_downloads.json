@@ -363,10 +363,58 @@
         }
       ],
       "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "another compression without its end",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "deflate"
+          },
+          "base64": "eJxLyixKSYI="
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "an empty file said to be compressed",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "gzip"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
         "how": "done",
-        "text": "Saved 4 bytes in Files at bird.bin.",
+        "text": "Saved 0 bytes in Files at bird.bin.",
         "files": {
-          "bird.bin": "bird"
+          "bird.bin": ""
         },
         "sent": [
           "a.example /bird.bin"
@@ -511,6 +559,31 @@
           "a.example /bird.bin"
         ]
       }
+    },
+    {
+      "about": "a head that never ends",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "raw": "HTTP/1.1 200 X\r\nX-A: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "every": [
+            1,
+            4
+          ]
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      },
+      "took": 30
     },
     {
       "about": "status 204",

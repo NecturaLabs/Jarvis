@@ -426,7 +426,9 @@ def downloaded(case: dict[str, Any], folder: Path, clock: _Clock) -> dict[str, A
 def test_a_download_is_saved_whole_or_not_at_all(
     case: dict[str, Any], tmp_path: Path, clock: _Clock
 ) -> None:
+    began = clock.now
     found = downloaded(case, tmp_path, clock)
+    assert clock.now - began <= case.get("took", 100)
     assert {name: value for name, value in found.items() if value or name == "files"} == {
         "files": case.get("files", {}),
         **case["expect"],

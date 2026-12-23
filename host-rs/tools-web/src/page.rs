@@ -4,7 +4,7 @@ use std::sync::{Mutex, PoisonError};
 
 use cookie_store::{CookieStore, RawCookie};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use url::Url;
 
 use crate::{
@@ -133,7 +133,8 @@ async fn steps(
 
 /// Fetches a file of any type: the whole of it, or an error when it has more than `limit` bytes.
 ///
-/// No cookie goes along, also none that a site on the way there set.
+/// No cookie goes along, also none that a site on the way there set. Each step has its time for the whole
+/// answer, and the body its own within that.
 pub async fn download(
     client: &Client,
     address: &str,
@@ -143,7 +144,10 @@ pub async fn download(
     let mut address = address.to_owned();
     for _ in 0..=FACTS.limits.redirects {
         let target = Target::read(&address).map_err(Failed::because)?;
-        let mut answer = request(client, &Cookies::default(), &target, "*/*").await?;
+        let until = Instant::now() + 2 * seconds(FACTS.limits.answer_s);
+        let cookies = Cookies::default();
+        let answer = timeout_at(until, request(client, &cookies, &target, "*/*")).await;
+        let mut answer = answer.map_err(|_| Failed::because("slow"))??;
         if answer.status.is_redirection() && answer.headers.contains_key(header::LOCATION) {
             address = onward(&answer, &address, gate).await?;
             continue;
@@ -151,8 +155,8 @@ pub async fn download(
         if !answer.status.is_success() {
             return Err(Failed::status(answer.status, address));
         }
-        let body = body::read(&mut answer, limit + 1);
-        let body = timeout(seconds(FACTS.limits.answer_s), body).await;
+        let until = until.min(Instant::now() + seconds(FACTS.limits.answer_s));
+        let body = timeout_at(until, body::whole(&mut answer, limit + 1)).await;
         let body = body.map_err(|_| Failed::because("slow"))?;
         return body
             .map_err(|fault| unread(&fault))

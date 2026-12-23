@@ -35,12 +35,14 @@
     "no_result": "No matching search result.",
     "failed": "Public download failed. Check the address and 50 MiB limit.",
     "stopped": "Download stopped.",
+    "not_ready": "Download is not possible here.",
     "saved": "Saved {size} bytes in Files at {path}."
   },
   "file_change": {
     "not_exact": "Use the exact workspace path without aliases, links or parent traversal.",
     "refused": "The file could not be changed. Check its path, encoding, size and permissions.",
     "busy": "Another change is at work in this folder. The file was not changed. Try again.",
+    "named_outside": "Outside text or a namesake supplied this target. Report the remaining edit.",
     "unconfirmed": "The write could not be confirmed. Inspect the workspace before continuing."
   },
   "site_check": {
