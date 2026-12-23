@@ -1,10 +1,16 @@
 """`remember`: what the owner asks Jarvis to keep for good, outside any one conversation."""
 
+import contextlib
 import fcntl
+import json
+import operator
 import os
+import re
 import stat
 import threading
-from typing import TYPE_CHECKING
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from scripted_model import ScriptedModel, call, say
@@ -15,16 +21,17 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationRefusedError,
     Registry,
     Result,
+    handling,
     request_scope,
     validate_args,
 )
 from jarvis.policy import Origin
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, SERIOUS, NotesStore, notes_note
 
-if TYPE_CHECKING:
-    from pathlib import Path
+CASES = json.loads(Path("contracts/cases/notes.json").read_text(encoding="utf-8"))
 
 
 def _run(store: NotesStore, args: dict[str, object], *, words: str = "remember") -> Result:
@@ -442,3 +449,31 @@ def test_through_the_agent_a_removal_after_outside_text_is_bound_to_the_notes_te
     removal = next(e for e in audit.events if e["event"] == "tool_call" and e["op"] == "remember")
     assert removal["args"] == {"remove": 2, "drops": ["B."]}
     assert removal["serious"] == SERIOUS
+
+
+@pytest.mark.parametrize("case", CASES, ids=operator.itemgetter("about"))
+def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
+    """The Rust program is held to the same ones (`host-rs/tools-memory`)."""
+    path = tmp_path / "notes.json"
+    if case["before"] is not None:
+        path.write_text(case["before"], encoding="utf-8")
+        path.chmod(0o600)
+    op = NotesStore(path).operation()
+    known = {"owner_asked": True, "foreign": False, "scheduled": False} | case.get("request", {})
+    request: Any = SimpleNamespace(outside=set(), told=set(), cancelled=lambda: False, **known)
+    said: object = "refused"
+    assert op.prepare is not None
+    with handling(request):
+        held = op.prepare(dict(case["args"]))
+        with contextlib.suppress(OperationRefusedError):
+            done = op.run(held)
+            said = {"text": done.text, "ok": done.ok}
+    after = path.read_text(encoding="utf-8") if path.exists() else None
+    if after is not None and after != case["before"]:
+        after = re.sub(r'"at": \d+', '"at": 0', after)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert (held, said, after) == (
+        {**case["args"], "drops": case["drops"]},
+        case["said"],
+        case["after"],
+    )

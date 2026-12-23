@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 jarvis-memory = { path = "../../cli-rs/memory" }
+jarvis-program = { path = "../program" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
 jarvis-tools-web = { path = "../tools-web" }

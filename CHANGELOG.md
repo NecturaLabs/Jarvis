@@ -53,6 +53,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
+- `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
+  `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
 - `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
   `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public

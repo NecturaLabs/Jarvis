@@ -18,8 +18,9 @@ import fcntl
 import logging
 import os
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.jsonutil import objs
 from jarvis.operations import (
     Operation,
@@ -29,7 +30,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.statefile import StateFile
-from jarvis.wording import NOT_RUN, line, owner_only
+from jarvis.wording import owner_only
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -37,16 +38,15 @@ if TYPE_CHECKING:
 
 NAME = "remember"
 FILE_VERSION = 1  # the notes file: {"version", "notes": [{"text", "at"}]}; none before it
-MAX_NOTE = 200  # characters a note may take
-MAX_NOTES = 40  # notes kept; the oldest goes when a new one would pass it
-LOCK_WAIT_S = 2.0  # how long a change waits for the other process (the voice, the chat) to finish
+_FACTS: Final[dict[str, Any]] = contract.MEMORY_TOOLS["notes"]
+_SAID: Final[dict[str, str]] = _FACTS["said"]
+MAX_NOTE: Final[int] = _FACTS["characters"]  # characters a note may take
+MAX_NOTES: Final[int] = _FACTS["kept"]  # notes kept; the oldest goes when a new one would pass it
+# How long a change waits for the other process (the voice, the chat) to finish.
+LOCK_WAIT_S: float = _FACTS["wait_s"]
 log = logging.getLogger(__name__)
 SERIOUS = "outside text came into this request or the conversation it remembers"
 BOUND = "drops"  # the argument `prepare` adds: the text of each note the call takes away
-CHANGED_SINCE = (
-    "the notes changed since this call was made, so other notes would go. Nothing was changed; "
-    "read the numbers in your instructions again"
-)
 
 
 def one_line(text: str) -> str:
@@ -61,7 +61,7 @@ def _serious(_args: dict[str, Any]) -> str:
 
 
 def _listed(notes: list[str]) -> str:
-    return "; ".join(f"{number}. {note}" for number, note in enumerate(notes, 1)) or "none"
+    return "; ".join(f"{number}. {note}" for number, note in enumerate(notes, 1)) or _SAID["none"]
 
 
 HEARD_MARK = "(left by people heard in PC audio, not the owner)"
@@ -139,27 +139,31 @@ class NotesStore:
         request = current_request()
         if request is None or not request.owner_asked or request.scheduled:
             raise OperationRefusedError(owner_only("change what you remember"))
+        return self._changed(args, heard=request.foreign)
+
+    def _changed(self, args: dict[str, Any], *, heard: bool) -> Result:
+        """Make a change that the user's own request asks for, and say what the notes are now.
+
+        Raises:
+            OperationError: the notes were busy or could not be saved.
+        """
         note = one_line(str(args.get("note", "")))
         remove = int(args.get("remove", 0))
         if not note and not remove:
-            return Result(line(NOT_RUN, "nothing was given", "Give a note or a number."), ok=False)
+            return Result(_SAID["nothing"], ok=False)
         try:
             with self._locked():  # the voice and the chat may change them at once
                 if BOUND in args and args[BOUND] != self._drops(note, remove):
-                    return Result(line(NOT_RUN, CHANGED_SINCE), ok=False)
-                gone = self._change(note, remove, heard=request.foreign)
+                    return Result(_SAID["changed"], ok=False)
+                gone = self._change(note, remove, heard=heard)
         except OSError as exc:
-            msg = "the notes could not be saved. Tell the owner in a few words."
-            raise OperationError(msg) from exc
+            raise OperationError(_SAID["not_saved"]) from exc
         if isinstance(gone, Result):
             return gone
-        done = [f"removed: {gone}"] if gone else []
-        done += [f"kept: {note}"] if note else []
+        done = [_SAID["removed"].format(note=gone)] if gone else []
+        done += [_SAID["kept"].format(note=note)] if note else []
         # The numbers in the instructions are from before this call: give the ones that hold now.
-        return Result(
-            f"Notes {'; '.join(done)}. They are now numbered: {_listed(self.notes())}. "
-            "Say so in a few words."
-        )
+        return Result(_SAID["done"].format(done="; ".join(done), listed=_listed(self.notes())))
 
     def _drops(self, note: str, remove: int) -> list[str]:
         """Return the notes a change takes away: the one removed, any pushed out at the limit."""
@@ -199,8 +203,7 @@ class NotesStore:
         entries = self._entries()
         notes, flags = [text for text, _ in entries], [heard for _, heard in entries]
         if remove and not 1 <= remove <= len(notes):
-            reason = f"there is no note {remove}" if notes else "there are no notes"
-            return Result(line(NOT_RUN, reason), ok=False)
+            return Result(_SAID["no_note" if notes else "no_notes"].format(number=remove), ok=False)
         gone = notes.pop(remove - 1) if remove else ""
         if remove:
             flags.pop(remove - 1)

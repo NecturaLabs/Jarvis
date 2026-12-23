@@ -299,7 +299,7 @@ those of the conversations.
 | `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
 | `acp-sessions/<session>.json` (a kept session's model and effort) | `acp.py` | 1 | set aside |
 | `schedule.json` | `schedule.py`, `host-rs/schedule/` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
-| `notes.json` | `notes.py` | 1 | set aside |
+| `notes.json` | `notes.py`, `host-rs/tools-memory/src/notes.rs` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
 | `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |

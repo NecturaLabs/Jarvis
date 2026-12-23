@@ -37,9 +37,19 @@ impl Facts {
         })
     }
 
+    /// Whether it is the user's own request, made now.
+    pub fn is_own(self) -> bool {
+        self.owner_asked && !self.scheduled
+    }
+
+    /// Whether somebody heard in PC audio asked, with the user's leave.
+    pub fn is_heard(self) -> bool {
+        self.heard
+    }
+
     /// Refuses all but the user's own request. `what` is `change` or `read`.
     pub fn own(self, what: &str) -> Result<(), Failed> {
-        if self.owner_asked && !self.scheduled {
+        if self.is_own() {
             return Ok(());
         }
         let because = match (self.heard, self.scheduled) {

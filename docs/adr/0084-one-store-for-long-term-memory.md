@@ -1,6 +1,6 @@
 # ADR: One Rust store holds long-term memory, and Python asks it
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-23: the notes follow the same setting
 **Date:** 2026-12-22
 **Amends:** [ADR 0040](0040-long-term-memory.md)
 
@@ -96,6 +96,16 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **Bad:** until the Python store goes, there are still two, and the cases have to hold them together.
 - **Not measured:** the calls on a slow disk. That `uv sync` needs Cargo
   for option 2 is how such builds work; it was not tried here.
+
+## Amendment (2026-12-23): the notes follow the same setting
+
+`remember` changes the notes, a small JSON file and not the memories' database. With `[tools] memory = "rust"`
+`jarvis-tools` makes these changes too, so that one setting covers what Jarvis keeps for the user.
+
+- The file, its lock (`notes.json.lock`, `flock`) and its format stay as they are, and Python may change it at the same time.
+  It is written through `host-rs/system/src/state.rs`, as the reminders are.
+- No copy is made before the first change: the format is the same, and either side can go back to the other.
+- Python still makes the list for the prompt and forgets notes for the Memories page.
 
 ## Related
 
