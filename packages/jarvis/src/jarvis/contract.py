@@ -40,6 +40,18 @@ def kept() -> dict[str, Any]:
 
 
 @functools.cache
+def doctor() -> dict[str, Any]:
+    """What `jarvisctl doctor` looks for and says, the same in Python and in Rust."""
+    return _read("doctor")
+
+
+@functools.cache
+def models() -> dict[str, Any]:
+    """The model files Jarvis loads, with the digests of their releases."""
+    return _read("models")
+
+
+@functools.cache
 def filters() -> dict[str, dict[str, Any]]:
     """What nobody but the owner may use web access for, by name (ADR 0079)."""
     found = (_read(f"filters/{file.stem}") for file in sorted((_LINKS / "filters").iterdir()))

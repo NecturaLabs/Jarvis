@@ -16,8 +16,9 @@ import wave
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Self, cast
+from typing import TYPE_CHECKING, Final, Self, cast
 
+from jarvis import contract
 from jarvis.jsonutil import obj, objs
 from jarvis_host.audio.base import RATE
 from jarvis_host.audio.cardroom import NO_CARD
@@ -74,7 +75,7 @@ def is_phantom(text: str) -> bool:
 
 # Engines that read their model file from a section of Voxtype's config named after them, not
 # from `--model`.
-FILE_ENGINES = frozenset({"parakeet", "cohere", "gguf"})
+FILE_ENGINES: Final = frozenset[str](contract.doctor()["file_engines"])
 _GGUF_SCALARS = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 _GGUF_STRING, _GGUF_ARRAY = 8, 9
 # llama.cpp writes general.architecture first; the files seen have it at byte 56. Only this much
@@ -329,7 +330,9 @@ def voxtype_command(
 _NOT_DICTATING = frozenset({"idle", "stopped"})
 
 
-LOCK_QUERY = ("omarchy-shell", "lock", "isLocked")  # the Omarchy shell owns the lock screen
+LOCK_QUERY: Final = tuple[str, ...](
+    contract.doctor()["lock_query"]
+)  # the Omarchy shell owns the lock screen
 
 
 def lock_state(

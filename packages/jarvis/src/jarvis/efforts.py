@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 # Jarvis's thinking efforts, least first: `config.EFFORTS` without none.
 LEVELS: tuple[str, ...] = tuple(contract.CHOICES["effort"])[1:]
 # The words a template may use for thinking efforts, least to most; others are not known.
-KNOWN = ("minimal", "low", "medium", "high", "xhigh", "max")
+KNOWN: tuple[str, ...] = tuple(contract.doctor()["efforts"])
 # `reasoning_effort in (...)` or `not in [...]`: the template checks the effort against its words.
 _CHECKED = re.compile(r"reasoning_effort\s+(?:not\s+)?in\s+[(\[]([^)\]]*)[)\]]")
 _WORD = re.compile(r"""['"]([A-Za-z_]+)['"]""")

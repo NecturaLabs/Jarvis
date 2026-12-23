@@ -297,6 +297,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl doctor` looks at every part at the same time, and reads a model file whole only when it is new or changed
+  since the last look; before, it read all of them each time. A service, a program or a drive that hangs costs a
+  limited time, and is named. The doctor also works when the Python part of Jarvis does not run, which it then says.
+- `jarvisctl doctor` says when `jarvisctl` never starts its Rust program, why, and how to mend it: when a group may write
+  to the program, for example, or when `host-rs/target` is a link out of the checkout.
+- `jarvisctl doctor --essential`, which `install.sh` runs, reports a speech server on another computer that does not
+  answer as a note, so an installation goes on without it.
+- `jarvisctl doctor` says why the file with the model server's key is refused, puts quotes around the paths in the
+  commands it proposes, and shows control characters in names and answers as `�`.
+- When the speech process does not answer, `jarvisctl doctor` gives the command that restarts it.
 - `redact_docx`, `redact_xlsx` and `redact_pdf` find a value beside or below its label, in tables, merged cells and over
   two lines, in the usual ways of writing phone numbers, dates and record numbers. Once a label has told what a record
   number or date of birth is, it is taken out everywhere in the document. The tools look through the whole file and

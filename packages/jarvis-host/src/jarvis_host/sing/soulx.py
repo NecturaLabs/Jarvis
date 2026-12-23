@@ -22,11 +22,11 @@ import wave
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis_host import models
 from jarvis_host.audio import AudioError, AudioProgramStoppedError, run_audio_program
 from jarvis_host.sing import arpabet
@@ -43,9 +43,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-FOLDER = "sing"  # under data_dir
-BINARY = "audiocpp_cli"  # in FOLDER/audiocpp, beside the libraries it loads
-MODEL = "soulx-singer-q8_0.gguf"
+_FILES: Final[dict[str, Any]] = contract.models()["singer"]
+_SAID: Final[dict[str, str]] = contract.doctor()["said"]
+FOLDER: Final[str] = _FILES["folder"]  # under data_dir
+BINARY: Final[str] = _FILES["runner"]  # beside the libraries it loads
+MODEL: Final[str] = _FILES["model"]
 RATE = 24000
 EDGE_S = 0.2  # silence before and after the song in both clips, a rest of SoulX's own
 TIMEOUT_S = 20.0  # a song of at most 30 s takes about 3 s on the reference GPU
@@ -73,7 +75,7 @@ class Files:
 def files(data_dir: Path) -> Files:
     """Return where SoulX-Singer's files go under `data_dir`."""
     folder = data_dir / FOLDER
-    return Files(folder / "audiocpp" / BINARY, folder / MODEL)
+    return Files(folder / _FILES["runner_folder"] / BINARY, folder / MODEL)
 
 
 _hashed: dict[
@@ -117,16 +119,16 @@ def _file_problem(folder: Path, pinned: models.RunnerFile) -> str | None:
         whole = stat.S_ISREG(st.st_mode) and st.st_size == pinned.size
         sha = _sha256(path)[1] if whole else ""
     except FileNotFoundError:
-        return f"{pinned.name} is missing"
+        return _SAID["runner_missing"].format(name=pinned.name)
     except OSError as exc:
-        return f"{pinned.name} cannot be read: {exc.strerror or exc}"
+        return _SAID["runner_unread"].format(name=pinned.name, why=exc.strerror or exc)
     if not stat.S_ISREG(st.st_mode):
-        return f"{pinned.name} is not a regular file"
+        return _SAID["runner_kind"].format(name=pinned.name)
     if st.st_size != pinned.size:
-        return f"{pinned.name} is {st.st_size} bytes, not {pinned.size}"
+        return _SAID["runner_size"].format(name=pinned.name, size=st.st_size, wanted=pinned.size)
     if pinned.name == BINARY and not st.st_mode & stat.S_IXUSR:
-        return f"{pinned.name} is not executable"
-    return None if sha == pinned.sha256 else f"{pinned.name} is not the pinned build"
+        return _SAID["runner_mode"].format(name=pinned.name)
+    return None if sha == pinned.sha256 else _SAID["runner_other"].format(name=pinned.name)
 
 
 def runner_problem(folder: Path) -> str | None:
@@ -136,7 +138,7 @@ def runner_problem(folder: Path) -> str | None:
     and sha256, and the runner must be executable. A file is hashed again only once it changed.
     """
     if folder.is_symlink() or not folder.is_dir():
-        return f"{folder} is not a folder"
+        return _SAID["runner_folder"].format(folder=folder)
     return next(
         (p for pinned in models.SOULX_RUNNER if (p := _file_problem(folder, pinned)) is not None),
         None,
