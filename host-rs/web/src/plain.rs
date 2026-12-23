@@ -144,7 +144,7 @@ where
             Ok(Gathered::Whole) => {
                 let body = whole.slice(head..head + length);
                 let answer = door.answer(&wanted, body, &mut told);
-                if api::gateway::ends_with_its_computer(&wanted.path) {
+                if api::ends_with_its_client(&wanted.path) {
                     tokio::select! {
                         answered = answer => answered,
                         () = left(&mut client) => return Ok(()),
@@ -159,7 +159,7 @@ where
         match answered {
             Answered::Reply(reply) => {
                 drop(whole); // its place is free while the answer is sent
-                let watches = api::gateway::ends_with_its_computer(&wanted.path);
+                let watches = api::ends_with_its_client(&wanted.path);
                 if write_reply(&mut client, reply, watches).await? {
                     told.ok();
                 } else {
