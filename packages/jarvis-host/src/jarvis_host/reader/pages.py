@@ -33,7 +33,7 @@ from jarvis_host.webchat import seccomp
 from jarvis_host.webchat.shell import BWRAP
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from jarvis.web.page import Body
 
@@ -62,7 +62,7 @@ def command(filter_fd: int) -> list[str]:
         contract.FOLDER,
     }
     if not (base := Path(sys.base_prefix)).resolve().is_relative_to("/usr"):
-        shown |= {base, base.resolve()}  # the environment names it by a link
+        shown |= {base, base.resolve(), *_names_of(base.resolve())}
     binds = (part for path in sorted(shown) for part in ("--ro-bind", str(path), str(path)))
     links = (one for one in map(Path, ("/bin", "/lib", "/lib64")) if one.is_symlink())
     return [
@@ -90,6 +90,15 @@ def command(filter_fd: int) -> list[str]:
         "-m",
         "jarvis_host.reader.apart",
     ]
+
+
+def _names_of(base: Path) -> Iterator[Path]:
+    """Yield the names of the folder `base` on the way of links from this environment to it."""
+    program = Path(sys.executable)
+    while program.is_symlink():
+        program = program.parent / program.readlink()
+        if (folder := program.parents[1]).resolve() == base:  # another one can be the home folder
+            yield folder
 
 
 class Pages:

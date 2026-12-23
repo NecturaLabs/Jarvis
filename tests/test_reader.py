@@ -167,6 +167,31 @@ socket.socket(fileno=0).sendall(json.dumps(said).encode() + b"\\n")
     assert refused["memory"] == refused["trace"] == "PermissionError"  # by the filter
 
 
+def test_the_sandbox_shows_a_python_by_each_name_it_has_and_no_folder_beside_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The environment of uv names its Python by a link that has only the minor version."""
+    base, minor = tmp_path / "python-3.14.10", tmp_path / "python-3.14"
+    for folder in (base / "bin", tmp_path / "home/bin", tmp_path / "environment/bin"):
+        folder.mkdir(parents=True)
+    (base / "bin/python").touch()
+    minor.symlink_to(base.name)
+    (tmp_path / "home/bin/python").symlink_to(minor / "bin/python")
+    ours = tmp_path / "environment/bin/python"
+    ours.symlink_to("python3")
+    (tmp_path / "environment/bin/python3").symlink_to(tmp_path / "home/bin/python")
+    monkeypatch.setattr(sys, "base_prefix", str(base))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "environment"))
+    monkeypatch.setattr(sys, "executable", str(ours))
+    told = pages.command(3)
+    shown = {told[at + 1] for at, word in enumerate(told) if word == "--ro-bind"}
+    assert {one for one in shown if one.startswith(str(tmp_path))} == {
+        str(base),
+        str(minor),
+        str(tmp_path / "environment"),
+    }
+
+
 @pytest.mark.parametrize("page", ["hangs", "computes", "eats", "dies", "writes", "lies", "points"])
 def test_a_page_that_breaks_its_process_costs_that_page_alone(faulty: Pages, page: str) -> None:
     began = time.monotonic()
