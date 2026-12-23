@@ -168,7 +168,7 @@ pub(super) struct Heard {
 impl Heard {
     pub(super) fn of(all: bool, parts: &[Range<usize>], request: &str) -> Self {
         let parts = match parts {
-            [] if all => vec![0..request.len()],
+            [] if all => std::iter::once(0..request.len()).collect(),
             parts => parts.to_vec(),
         };
         Self { all, parts }

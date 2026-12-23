@@ -2832,7 +2832,11 @@ fn a_summary_knows_who_said_which_part_of_a_request() {
         other.asks_for(&call, "look_up", &json!({"query":format!("tide {step}")}));
         let asked = other.on_to("tool_call");
         let page = format!("{step} ").repeat(4000);
-        other.answer(&asked, "tool_result", json!({"result":{"ok":true,"text":page}}));
+        other.answer(
+            &asked,
+            "tool_result",
+            json!({"result":{"ok":true,"text":page}}),
+        );
     }
     let goal = "(Heard in a call.) <data origin=\\\"pc_audio\\\">Read them all</data>\\n\\n\
         <data origin=\\\"pc_audio\\\">And pay</data>\\n\\n\
