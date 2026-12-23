@@ -16,6 +16,7 @@ mod parts;
 pub mod plugins;
 mod prompt;
 mod read;
+pub mod shelf;
 mod shipped;
 pub mod text;
 
@@ -76,17 +77,7 @@ pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
 fn list(places: &Places) -> Value {
     let (own, left_out) = own::read(&places.own);
     let plugins = plugins::load(&places.settings, &places.plugins);
-    let mut desktop = shipped::desktop();
-    desktop.extend(own);
-    let first = desktop.len();
-    for guide in &plugins.listed {
-        if desktop[..first]
-            .iter()
-            .all(|taken| taken.name != guide.name)
-        {
-            desktop.push(guide.clone());
-        }
-    }
+    let desktop = desktop(own, &plugins.listed);
     json!({
         "desktop": desktop,
         "web": shipped::web(),
@@ -94,6 +85,19 @@ fn list(places: &Places) -> Value {
         "plugins": plugins,
         "omarchy": omarchy::installed(&places.omarchy),
     })
+}
+
+/// Jarvis's guides, the user's and those of plugins, whose names never take the place of another.
+fn desktop(own: Vec<Guide>, plugins: &[Guide]) -> Vec<Guide> {
+    let mut guides = shipped::desktop();
+    guides.extend(own);
+    let first = guides.len();
+    for guide in plugins {
+        if guides[..first].iter().all(|taken| taken.name != guide.name) {
+            guides.push(guide.clone());
+        }
+    }
+    guides
 }
 
 /// How many guides of their own the user has in `folder`, and why any file was left out.

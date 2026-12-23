@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 import pytest
 from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
 
-from jarvis import config, config_migrate, contract, paths
+from jarvis import config, config_migrate, contract, offers, paths
 from jarvis_host import app, osskills
 from jarvis_host.cli import start
 from jarvis_host.cli.settings import all_tool_settings
@@ -595,8 +595,8 @@ def test_the_tools_that_can_be_switched_by_name_are_there_whatever_is_set(
     monkeypatch.setattr(osskills, "catalog", lambda *_args, **_how: ())
     bare = config.Config.model_validate(off(whole.model_dump()))
     assert listed == [tool.name for tool in all_tool_settings(bare)]
-    assert not set(listed) & app.ALWAYS_OFFERED
-    everywhere = set(listed) | app.INSTALLED_ONLY | app.SETTING_ONLY | app.CODING_ONLY
+    assert not set(listed) & offers.ALWAYS
+    everywhere = set(listed) | app.SOMETIMES
     assert {tool.name for tool in all_tool_settings(whole)} <= everywhere | {"search_transcripts"}
 
 

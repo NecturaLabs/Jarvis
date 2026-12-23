@@ -495,6 +495,28 @@ fn a_start_is_refused_unless_every_tool_has_a_place() {
     }
 }
 
+/// Only the terminal client reads it, on the user's own computer. This process works for a server, too.
+#[test]
+fn the_health_of_the_drives_is_never_read_by_this_process() {
+    let mut other = Other::ready();
+    other.start(
+        "r1",
+        "Go",
+        json!({"tools":[{"name":"disk_health","runs":"here"}]}),
+    );
+    assert_eq!(other.next("finish")["code"], "invalid_start");
+
+    other.start("r2", "Go", json!({"tools":tools(&["read_file"], "here")}));
+    let call = other.calls("disk_health", json!({}));
+    assert!(!call["body"]["tools"].to_string().contains("disk_health"));
+    let call = other.reply("I can't.");
+    assert!(
+        last(&call).contains("there is no tool with that name"),
+        "{}",
+        last(&call)
+    );
+}
+
 /// Ask to run a command and return the question.
 fn wants_command(other: &mut Other, request: &str, command: &str) -> Value {
     other.start(

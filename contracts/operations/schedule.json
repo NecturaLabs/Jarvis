@@ -3,6 +3,7 @@
   "operations": {
     "schedule_add": {
       "description": "Set a reminder (remind: said then) or a request (do: done then). When: in_seconds or in_minutes, or at HH:MM with day; repeat, every_minutes for every.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -41,12 +42,14 @@
     },
     "schedule_list": {
       "description": "List reminders and scheduled requests by number, and how each last ran.",
+      "offered": {"not_to": ["web"]},
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
       "side_effect": false,
       "contained": true
     },
     "schedule_cancel": {
       "description": "Cancel a reminder or request: its number, or all.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 6}},

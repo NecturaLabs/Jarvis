@@ -599,6 +599,8 @@ jobs:
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
+          uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py >turns.txt 2>&1 &
+          turns=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
             tests/test_webchat_turn_program.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
@@ -607,6 +609,7 @@ jobs:
           PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
             tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
           wait "$coding" || { cat coding.txt; exit 1; }
-          tail -n 1 coding.txt
+          wait "$turns" || { cat turns.txt; exit 1; }
+          tail -qn 1 coding.txt turns.txt
           uv run --no-sync python tools/engine_tests.py
           EOF

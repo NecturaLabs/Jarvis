@@ -991,8 +991,10 @@ dependencies = [
 name = "jarvis-disks"
 version = "0.1.0"
 dependencies = [
+ "roxmltree",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1127,6 +1129,19 @@ dependencies = [
  "sha2",
  "unicase",
  "unicode-normalization",
+]
+
+[[package]]
+name = "jarvis-operations"
+version = "0.1.0"
+dependencies = [
+ "jarvis-program",
+ "jarvis-secrets",
+ "jarvis-settings",
+ "jarvis-tools-guides",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1417,8 +1432,8 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "jarvis-contracts",
+ "jarvis-operations",
  "jarvis-program",
- "jarvis-secrets",
  "jarvis-system",
  "jarvis-tools-web",
  "jiff",
@@ -1489,6 +1504,7 @@ dependencies = [
  "jarvis-gate",
  "jarvis-local",
  "jarvis-memory",
+ "jarvis-operations",
  "jarvis-outgoing",
  "jarvis-program",
  "jarvis-reports",
