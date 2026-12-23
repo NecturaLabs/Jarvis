@@ -16,6 +16,8 @@ use crate::{
 /// Look-ups that a remembered request tells of, and how long an argument told there may be.
 const MOST_LOOKED: usize = 6;
 const LONGEST_ASKED: usize = 160;
+/// Where the text of a picture comes from.
+pub(crate) const PICTURE: &str = "picture";
 /// The arguments of a call that are the agent's own.
 const AGENTS_OWN: [&str; 2] = ["progress", "depth"];
 
@@ -277,4 +279,10 @@ pub fn found_above(wanted: &str, kept: &HashSet<String>) -> bool {
     let wanted = words_of(wanted);
     let is_kept = |word: &String| kept.contains(word) || kept.iter().any(|one| is_same(word, one));
     !wanted.is_empty() && wanted.iter().all(is_kept)
+}
+
+/// Notes in a request that text from there came into it.
+pub(crate) fn saw(request: &mut Request, origin: &str) {
+    request.outside.insert(origin.into());
+    request.first_outside.get_or_insert_with(|| origin.into());
 }

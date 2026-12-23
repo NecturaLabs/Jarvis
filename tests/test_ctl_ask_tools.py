@@ -136,6 +136,19 @@ def has_a_desktop(side: Side, desks: list[Desk]) -> None:
         program.chmod(0o700)
 
 
+def has_a_model_that_sees(side: Side, desks: list[Desk]) -> None:
+    """Give a side a desktop with a small screen, and a model that reads pictures."""
+    has_a_desktop(side, desks)
+    Image.new("RGB", (60, 40), (9, 120, 40)).save(side.root / "screen.png")
+    reader, run = side.root / "reader.gguf", side.root / "run.json"
+    reader.touch()
+    args = ["--native", str(reader), "--max-context", "40000"]
+    data = {"exe": "component:strata-engine", "args": args, "vision": {"mmproj": str(reader)}}
+    run.write_text(json.dumps(data), encoding="utf-8")
+    with (side.root / "config/jarvis-host/config.toml").open("a", encoding="utf-8") as settings:
+        settings.write(f'[strata]\nrun_config = "{run}"\n')
+
+
 def drawn(found: dict[str, object]) -> object:
     """Return what a request left, without what is in a picture and when it was made."""
     text = json.dumps(found, ensure_ascii=False)
@@ -307,3 +320,28 @@ def test_a_request_that_uses_the_desktop_leaves_what_python_leaves(
         assert taken in read
         assert "attached" not in read
         assert (rust.side.root / "copied.png").read_bytes().startswith(b"\x89PNG")
+
+
+def test_what_a_screenshot_shows_closes_no_window(environment: Path, tmp_path: Path) -> None:
+    """Anyone may have made it, so a request that read it closes nothing, and the log says so."""
+    desks: list[Desk] = []
+    answers: list[Answer] = [
+        calls(("pc_screenshot", {"of": "screen"})),
+        calls(("pc_window_close", {"program": "cup"})),
+        says("It is closed."),
+        says("It is not closed."),  # it was told that this failed
+    ]
+    asks = Asks(
+        ("-p", "Look at my screen."),
+        answers,
+        settings=FILES,
+        before=lambda side: has_a_model_that_sees(side, desks),
+    )
+    python, rust = asks.both(tmp_path, environment)
+    for desk in desks:
+        desk.server.close()
+
+    assert not unlike(drawn(known(rust)), drawn(known(python)))
+    assert [desk.told for desk in desks] == [[], []]
+    assert "picture_seen" in json.dumps(rust.side.audit())
+    assert "read outside text (a picture)" in json.dumps(rust.asked[-1]["messages"])

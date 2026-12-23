@@ -59,8 +59,9 @@ impl Keeps for Front {
         self.note(format!("answer {step}"));
     }
 
-    fn result(&self, call: &str, tool: &str, _: &str, is_ok: bool, origin: &str) {
-        self.note(format!("{tool} {call} {is_ok} {origin}"));
+    fn result(&self, call: &str, tool: &str, text: &str, is_ok: bool, origin: &str) {
+        let shown = text.split_once("\n(In this order: ").map_or("", |it| it.1);
+        self.note(format!("{tool} {call} {is_ok} {origin}{shown}"));
     }
 }
 
@@ -100,6 +101,9 @@ impl After {
 
 const MUSIC: &str =
     "[agent]\ntools = \"all\"\n[spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\n";
+
+/// Those of a model that sees pictures.
+const SEES: &str = "[agent]\ntools = \"all\"\n[strata]\nmode = \"remote\"\nurl = \"https://a.example\"\nremote_pictures = true\n";
 
 struct Ask {
     settings: &'static str,
@@ -353,6 +357,40 @@ fn too_many_actions_are_refused_without_running() {
     let after = ask.run(vec![twice, replies("Only one.")], paused);
     assert_eq!(after.line("action_limit")["op"], "spotify_shuffle");
     assert_eq!(after.turn.done.len(), 1);
+}
+
+/// Anyone may have made what it shows.
+#[test]
+fn a_picture_that_the_model_sees_is_read_from_outside() {
+    let taken = |settings| {
+        let answers = vec![
+            calls(&[("pc_screenshot", json!({"of": "screen"}))]),
+            replies("A pot."),
+        ];
+        let ask = Ask {
+            settings,
+            ..Ask::default()
+        };
+        ask.run(answers, |_| {
+            let picture = "data:image/png;base64,iVBORw0KGgo=".into();
+            Ok(Done {
+                looks: vec![("pot.png".into(), picture)],
+                ..Done::of("Took it.")
+            })
+        })
+    };
+    let after = taken(SEES);
+    let request = &after.turn.request;
+    assert_eq!(after.turn.outside, "picture");
+    assert_eq!(request.first_outside.as_deref(), Some("picture"));
+    assert!(request.outside.contains("picture"));
+    assert_eq!(after.line("picture_seen")["pictures"], json!(["pot.png"]));
+    let kept = after.said.iter().find(|line| line.starts_with("pc_scr"));
+    assert!(kept.unwrap().contains("\"pot.png\""), "{kept:?}");
+    // One that sees none has read nothing.
+    let after = taken(MUSIC);
+    assert!(after.turn.request.outside.is_empty());
+    assert!(!after.events().contains(&"picture_seen"));
 }
 
 #[test]
