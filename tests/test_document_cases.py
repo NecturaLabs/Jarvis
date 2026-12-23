@@ -20,6 +20,7 @@ from pypdf.generic import (
     DecodedStreamObject,
     DictionaryObject,
     NameObject,
+    PdfObject,
     RectangleObject,
     StreamObject,
     TextStringObject,
@@ -101,6 +102,12 @@ NOTE: Final = dictionary(
 )
 
 
+def _kept(stream: StreamObject, writer: PdfWriter) -> PdfObject | None:
+    """Store a stream in the file as an object of its own, and return the reference to it."""
+    stream.indirect_reference = None  # so that `clone` gives it one
+    return stream.clone(writer).indirect_reference
+
+
 @pytest.mark.parametrize(
     ("more", "on_page", "top", "refused"),
     [
@@ -126,13 +133,13 @@ def test_a_phrase_is_taken_out_of_what_a_pdf_says_beside_its_pages(
     page[NameObject("/Resources")] = dictionary(Font=dictionary(Helv=forms.font()))
     content = DecodedStreamObject()
     content.set_data(f"{SECRET} {more}".encode())
-    page[NameObject("/Contents")] = writer._add_object(content)
+    page[NameObject("/Contents")] = _kept(content, writer)
     for place, given in ((page, on_page), (writer.root_object, top)):
         for key, value in given.items():
             one = value()
             holds = one[0] if isinstance(one, ArrayObject) else one
             if isinstance(holds, StreamObject):  # which never lies in another object
-                kept = writer._add_object(holds)
+                kept = _kept(holds, writer)
                 one = ArrayObject([kept]) if isinstance(one, ArrayObject) else kept
             place[NameObject("/" + key)] = one
     source = BytesIO()

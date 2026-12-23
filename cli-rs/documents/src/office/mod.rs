@@ -378,3 +378,29 @@ fn mask(pieces: Vec<Piece<'_>>, sought: &mut Sought, label: Option<Field>) -> Re
     rewrite(pieces, &spans, if whole { "" } else { MARKER });
     Ok(!spans.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_still_holds_a_value_is_not_given_out() {
+        for ext in ["docx", "xlsx"] {
+            let form: Create = serde_json::from_value(serde_json::json!({
+                "title": "Visit",
+                "output": format!("a.{ext}"),
+                "fields": [{"name": "Mail", "value": "mira@example.org"}],
+            }))
+            .unwrap();
+            let made = create(ext, &form).unwrap();
+            let asked = Counts::from([(Field::Email, 0)]);
+            let mut sought = Sought::new(asked);
+            let mut parts = load(&made, ext).unwrap();
+            process(&mut parts, ext, &mut sought, true).unwrap();
+            assert!(verify(parts, ext, Some(&sought)).is_ok());
+            // The same count, and the file as it was before.
+            let missed = load(&made, ext).unwrap();
+            assert!(verify(missed, ext, Some(&sought)).is_err());
+        }
+    }
+}

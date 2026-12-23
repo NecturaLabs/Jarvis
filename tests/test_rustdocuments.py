@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import shutil
+import time
 from typing import TYPE_CHECKING, Any, Final, override
 
 import pytest
@@ -19,6 +20,7 @@ from jarvis.operations import OperationRefusedError, UncertainOutcomeError, requ
 from jarvis_host import rustdocuments, toolprogram
 from jarvis_host.pc.files import Boundary
 from jarvis_host.toolprogram import ToolProgram
+from jarvis_host.webchat import edits as edits_module
 from jarvis_host.webchat.edits import DOCUMENTS, Edits
 
 if TYPE_CHECKING:
@@ -118,6 +120,17 @@ def test_the_program_is_not_asked_for_a_path_python_would_not_write(
     assert not program.calls
 
 
+def test_the_program_is_not_asked_for_a_target_that_outside_text_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = _Program({"done": "x"})
+    made = _tools(tmp_path, monkeypatch, program)
+    monkeypatch.setattr(edits_module, "workspace_source", lambda *_of: "a page")
+    with pytest.raises(OperationRefusedError, match="Outside text"):
+        _run(made, "create_document", FORM)
+    assert not program.calls
+
+
 def test_the_program_hears_when_the_request_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -129,6 +142,9 @@ def test_the_program_hears_when_the_request_ends(
         # The question belongs to the call: after it, nothing is wanted any more.
         assert program.calls[0][2]["stopped"]()
     assert program.calls[0][2]["setting"]["workspace"] == str(tmp_path)
+    # Nothing is made any more long before Jarvis stops waiting and says how it went.
+    left = program.calls[0][2]["setting"]["until"] - time.clock_gettime(time.CLOCK_BOOTTIME)
+    assert 0 < left <= program.calls[0][2]["within"] / 2
 
 
 @pytest.fixture
