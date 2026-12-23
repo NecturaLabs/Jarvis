@@ -318,6 +318,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The audit log keeps the words of a note (`remember`) only as their length and SHA-256, as it does for long-term
+  memories. The request that asked for the note is still in it as you said it.
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
