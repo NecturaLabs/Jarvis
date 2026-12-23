@@ -7,12 +7,13 @@ SHA-256 and GitHub's attestation are right: made by that workflow, from the `dev
 makes a build the one the checkout runs, with one rename, and keeps the one before.
 
     host-rs/target/programs/<digest>/       a build
+    host-rs/target/programs/<digest>/SHA256SUMS     of its programs, as `sha256sum` writes them
     host-rs/target/programs/current         -> <digest>
     host-rs/target/release/<program>        -> ../programs/current/<program>, or what Cargo built
 
 An installed Jarvis updates itself with the code it has. So the addresses, the names and the
-workflow below, and the form of `contracts/programs.json`, stay as they are for as long as such
-installs exist.
+workflow in `contracts/updates.json`, and the form of `contracts/programs.json`, stay as they are
+for as long as such installs exist.
 """
 
 from __future__ import annotations
@@ -27,26 +28,36 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
+from jarvis import contract
+from jarvis.files import write_atomic
 from jarvis_host import hostprogram
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-REPOSITORY: Final = "NecturaLabs/Jarvis"
-WORKFLOW: Final = f"{REPOSITORY}/.github/workflows/publish-host-programs.yml"
-BRANCH: Final = "refs/heads/dev"
-MACHINE: Final = "x86_64"  # the only one that builds are published for
-ARCHIVE: Final = f"jarvis-host-programs-{MACHINE}-linux.tar.zst"
+_FACTS: Final[dict[str, Any]] = contract.UPDATES["programs"]
+REPOSITORY: Final[str] = _FACTS["repository"]
+WORKFLOW: Final[str] = _FACTS["workflow"]
+BRANCH: Final[str] = _FACTS["branch"]
+MACHINE: Final[str] = _FACTS["machine"]  # the only one that builds are published for
+ARCHIVE: Final[str] = _FACTS["archive"]
 SUM: Final = f"{ARCHIVE}.sha256"
+SUMS: Final[str] = _FACTS["sums"]  # beside the programs of a build
 ATTESTATION: Final = f"{ARCHIVE}.sigstore.json"
-MOST_BYTES: Final = 200 * 2**20  # of the archive, and of each program in it
-SMALL_BYTES: Final = 2**20  # of the two files beside it
-EXPORT_S: Final = 60.0
-PUBLISHED_S: Final = 900.0  # to download a published build and check it
-BUILD_S: Final = 1800.0
+MOST_BYTES: Final[int] = _FACTS["most_bytes"]  # of the archive, and of each program in it
+SMALL_BYTES: Final[int] = _FACTS["small_bytes"]  # of the two files beside it
+EXPORT_S: Final[float] = _FACTS["export_s"]
+PUBLISHED_S: Final[float] = _FACTS["published_s"]  # to download a published build and check it
+BUILD_S: Final[float] = _FACTS["build_s"]
 _NOT_FOUND: Final = "404"
+
+
+def _said(name: str, **about: object) -> str:
+    """Return the sentence `name` of the contract about these things."""
+    words: str = contract.UPDATES["said"][name]
+    return words.format(**about)
 
 
 class BuildError(Exception):
@@ -103,8 +114,56 @@ class Build:
     digest: str
 
     def is_in(self, folder: Path) -> bool:
-        """Say whether every program is in `folder`, runs, and is of these sources."""
-        return all(hostprogram.built_from(folder / name) == self.digest for name in self.names)
+        """Say whether every program is in `folder`, whole, runs, and is of these sources."""
+        return _is_whole(folder, self.names) and all(
+            hostprogram.built_from(folder / name) == self.digest for name in self.names
+        )
+
+
+def _sum(program: Path) -> str:
+    with program.open("rb") as opened:
+        return f"{hashlib.file_digest(opened, 'sha256').hexdigest()}  {program.name}\n"
+
+
+def sums(folder: Path, names: tuple[str, ...]) -> str:
+    """Return what `sha256sum` writes about the programs in `folder`."""
+    return "".join(_sum(folder / name) for name in names)
+
+
+def _is_whole(folder: Path, names: tuple[str, ...]) -> bool:
+    """Say whether each program in `folder` still is what the sums beside it say.
+
+    A build from before the sums has none, nor has what Cargo built in the checkout: both count as
+    whole.
+    """
+    try:
+        for name in names:
+            program = (folder / name).resolve(strict=True)  # a link, for a build that is in use
+            beside = program.with_name(SUMS)
+            # A whole line: it is as long as a line with this name can be.
+            if beside.exists() and _sum(program) not in beside.read_text("utf-8"):
+                return False
+    except OSError, ValueError:
+        return False
+    return True
+
+
+def damaged(root: Path) -> bool:
+    """Say whether a program that `root` runs is no longer what was put there, or is not there."""
+    listed = (root / hostprogram.LIST).is_file()  # not in a checkout from before the list
+    return listed and not _is_whole(_release(root), hostprogram.programs(root).names)
+
+
+def note_sums(root: Path) -> None:
+    """Write the sums of the build in use when it has none: a Jarvis from before them put it there.
+
+    `BuildError` says why they cannot be written.
+    """
+    digest = in_use(root)
+    folder = _builds(root) / digest
+    if digest and folder.is_dir() and not (folder / SUMS).exists():
+        with _as_build_errors():
+            write_atomic(folder / SUMS, sums(folder, hostprogram.programs(root).names), 0o644)
 
 
 def tag(digest: str) -> str:
@@ -133,10 +192,10 @@ def obtain(root: Path, revision: str, ways: Ways) -> str | None:
         kept = _builds(root) / build.digest
         if not build.is_in(_release(root)) and not build.is_in(kept):
             ready = _got(work, build, ways)
-            if kept.exists():  # a part of one, or one that no longer runs
-                shutil.rmtree(kept)
             kept.parent.mkdir(exist_ok=True)
-            _put(ready, kept)
+            if kept.exists():  # a part of one, a damaged one, or one that no longer runs
+                kept.rename(work / "before")  # it may be in use, so not for long without one
+            _put(ready, kept, build.names)
     return build.digest
 
 
@@ -146,7 +205,7 @@ def _got(work: Path, build: Build, ways: Ways) -> Path:
     Raises:
         BuildError: neither can be had.
     """
-    ways.say("getting the Rust programs")
+    ways.say(_said("getting"))
     try:
         return _published(work, build, ways)
     except BuildError as exc:
@@ -156,9 +215,9 @@ def _got(work: Path, build: Build, ways: Ways) -> Path:
             raise
         compiler = cargo()
         if compiler is None:
-            msg = f"{exc}, and there is no Cargo to build them with"
+            msg = _said("no_cargo", why=exc)
             raise BuildError(msg) from exc
-        ways.say(f"{exc}. Building them with Cargo instead, which can take some minutes")
+        ways.say(_said("compiling", why=exc))
         return _compiled(work, build, compiler, ways.run)
 
 
@@ -197,7 +256,7 @@ def use(root: Path, digest: str, before: str) -> None:
         if build.is_in(release):
             return
         if not build.is_in(builds / digest):
-            msg = f"the build {digest[:12]} of the Rust programs is not there"
+            msg = _said("not_there", digest=digest[:12])
             raise BuildError(msg)
         # The rename of `current` switches every program at once. The links to it are made once.
         _link(builds / "current", Path(digest))
@@ -205,7 +264,7 @@ def use(root: Path, digest: str, before: str) -> None:
         for name in build.names:
             _link(release / name, Path("..", builds.name, "current", name))
         if not build.is_in(release):
-            msg = f"the programs in {release} are not the ones put there"
+            msg = _said("not_put", folder=release)
             raise BuildError(msg)
         for other in builds.iterdir():
             if other.is_dir() and not other.is_symlink() and other.name not in {digest, before}:
@@ -224,10 +283,10 @@ def unpack(archive: Path, folder: Path, build: Build) -> None:
             for name in build.names:
                 _unpack_one(files, name, folder / name)
     except (tarfile.TarError, KeyError, EOFError) as exc:
-        msg = "the build could not be unpacked"
+        msg = _said("not_unpacked")
         raise BuildError(msg) from exc
     if not build.is_in(folder):
-        msg = "the build is not one of these sources, or does not run on this PC"
+        msg = _said("not_of_sources")
         raise BuildError(msg)
 
 
@@ -235,7 +294,7 @@ def _unpack_one(files: tarfile.TarFile, name: str, path: Path) -> None:
     member = files.getmember(name)
     content = files.extractfile(member) if member.isreg() else None
     if content is None or member.size > MOST_BYTES:
-        msg = f"the build has no usable {name}"
+        msg = _said("no_program", program=name)
         raise BuildError(msg)
     with content, path.open("xb") as program:
         shutil.copyfileobj(content, program)
@@ -253,7 +312,7 @@ def check(folder: Path, run: Run, timeout: float) -> None:
     with (folder / ARCHIVE).open("rb") as archive:
         found = hashlib.file_digest(archive, "sha256").hexdigest()
     if said[:1] != [found]:
-        msg = "the published build did not arrive whole (its SHA-256 is another)"
+        msg = _said("not_whole")
         raise BuildError(msg)
     # Without a login, since the attestation is a file here. `gh` gets Sigstore's keys itself.
     done = run(
@@ -278,8 +337,7 @@ def check(folder: Path, run: Run, timeout: float) -> None:
         timeout=timeout,
     )
     if done.returncode:
-        why = _last_line(done.stderr)
-        msg = f"the published build was refused: its attestation did not pass ({why})"
+        msg = _said("refused", why=_last_line(done.stderr))
         raise RefusedError(msg)
 
 
@@ -290,7 +348,7 @@ def _published(work: Path, build: Build, ways: Ways) -> Path:
         BuildError: there is none for this PC, or it cannot be had or trusted.
     """
     if platform.machine() != MACHINE:
-        msg = f"no build of the Rust programs is published for {platform.machine()} computers"
+        msg = _said("other_machine", machine=platform.machine())
         raise BuildError(msg)
     _gh()  # before anything is downloaded that could not be checked
     until = time.monotonic() + ways.published_s
@@ -310,10 +368,7 @@ def _published(work: Path, build: Build, ways: Ways) -> Path:
 def _gh() -> str:
     found = shutil.which("gh")
     if found is None:
-        msg = (
-            "the published build of the Rust programs cannot be checked without GitHub's gh "
-            "(sudo pacman -S github-cli)"
-        )
+        msg = _said("no_gh")
         raise BuildError(msg)
     return found
 
@@ -326,7 +381,7 @@ def _left(until: float) -> float:
     """
     left = until - time.monotonic()
     if left < 1:
-        msg = "getting the published build of the Rust programs took too long"
+        msg = _said("too_long")
         raise BuildError(msg)
     return left
 
@@ -334,7 +389,7 @@ def _left(until: float) -> float:
 def _download(name: str, path: Path, most: int, run: Run, timeout: float) -> None:
     curl = shutil.which("curl")
     if curl is None:
-        msg = "the Rust programs cannot be downloaded without curl"
+        msg = _said("no_curl")
         raise BuildError(msg)
     done = run(
         (
@@ -370,14 +425,10 @@ def _download(name: str, path: Path, most: int, run: Run, timeout: float) -> Non
         timeout=timeout,
     )
     if done.returncode and done.stdout.strip() == _NOT_FOUND:
-        msg = (
-            "no build of the Rust programs of this version is published "
-            "(one comes some minutes after a change)"
-        )
+        msg = _said("not_published")
         raise BuildError(msg)
     if done.returncode or not path.is_file():
-        why = _last_line(done.stderr)
-        msg = f"the Rust programs could not be downloaded ({why})"
+        msg = _said("not_downloaded", why=_last_line(done.stderr))
         raise BuildError(msg)
 
 
@@ -406,10 +457,10 @@ def _compiled(work: Path, build: Build, compiler: str, run: Run) -> Path:
         timeout=BUILD_S,
     )
     if done.returncode:
-        msg = f"cargo build failed ({_last_line(done.stderr)})"
+        msg = _said("compile_failed", why=_last_line(done.stderr))
         raise BuildError(msg)
     if not build.is_in(target / "release"):
-        msg = f"cargo did not build {', '.join(build.names)} from these sources"
+        msg = _said("compiled_other", names=", ".join(build.names))
         raise BuildError(msg)
     _keep(target / "release", work / "ready", build.names)
     return work / "ready"
@@ -422,11 +473,11 @@ def _sources(root: Path, revision: str, work: Path, run: Run) -> Path:
         BuildError: Git could not.
     """
     packed = work / "sources.tar"
-    folders = ("host-rs", "cli-rs", "contracts")
+    folders: list[str] = _FACTS["folders"]
     pack = ("git", "archive", "--format=tar", f"--output={packed}", revision, "--", *folders)
     done = run(pack, cwd=root, timeout=EXPORT_S)
     if done.returncode:
-        msg = f"Git could not read the sources of the Rust programs ({_last_line(done.stderr)})"
+        msg = _said("no_sources", why=_last_line(done.stderr))
         raise BuildError(msg)
     sources = work / "sources"
     with tarfile.open(packed) as files:
@@ -454,7 +505,7 @@ def _as_build_errors() -> Generator[None]:
     try:
         yield
     except (OSError, tarfile.TarError) as exc:
-        msg = f"the Rust programs could not be put in place ({exc})"
+        msg = _said("not_placed", why=exc)
         raise BuildError(msg) from exc
 
 
@@ -473,14 +524,15 @@ def _keep(folder: Path, kept: Path, names: tuple[str, ...]) -> None:
     part.mkdir(parents=True)
     for name in names:
         shutil.copy(folder / name, part / name)
-    _put(part, kept)
+    _put(part, kept, names)
 
 
-def _put(ready: Path, kept: Path) -> None:
-    """Rename a whole build to `kept`, with every byte of it on the drive first.
+def _put(ready: Path, kept: Path, names: tuple[str, ...]) -> None:
+    """Rename a whole build to `kept`, with its sums, and with every byte of it on the drive first.
 
     Without that, a power cut soon after an update can leave programs that are empty.
     """
+    (ready / SUMS).write_text(sums(ready, names), encoding="utf-8")
     for path in (*ready.iterdir(), ready):
         _written(path)
     ready.rename(kept)
@@ -508,4 +560,4 @@ def _link(path: Path, to: Path) -> None:
 
 def _last_line(said: str) -> str:
     lines = said.strip().splitlines()
-    return lines[-1].strip()[:200] if lines else "it did not say why"
+    return lines[-1].strip()[:200] if lines else _said("silent")

@@ -374,7 +374,7 @@ def test_units_are_written_atomically_and_leave_no_temp_file(tmp_path: Path) -> 
 def test_rewriting_a_unit_replaces_it_whole(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
     first = services.write_units(cfg, tmp_path / "strata.env")[0]
-    first.write_text("stale\n", encoding="utf-8")
+    first.write_text(first.read_text(encoding="utf-8") + "stale\n", encoding="utf-8")
 
     services.write_units(cfg, tmp_path / "strata.env")
 

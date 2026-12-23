@@ -18,22 +18,50 @@ use crate::{
     Refused,
     contract::said,
     loading::{Bar, interrupted},
-    memory, mode,
+    memory,
+    mode::{self, NotHeld},
     place::Place,
     profile::write_strata_profile,
     strata::{Role, Strata, set},
-    systemd::Systemd,
+    systemd::{Systemd, voice_job},
     units::{self, JARVIS, SPEECH, STRATA},
 };
 
-/// Where a command says what it did. Each line is said for `jarvis`.
+/// Where a command says what it did.
 pub trait Talk {
-    /// Prints a line of the answer.
-    fn say(&mut self, line: &str);
-    /// Prints a line about something that went wrong.
+    /// Prints a line of the answer as it is.
+    fn line(&mut self, line: &str);
+    /// Prints a line about something that went wrong, for `jarvis`.
     fn warn(&mut self, line: &str);
-    /// Prints a line of the answer that is about something else than `jarvis`.
-    fn say_of(&mut self, who: &str, line: &str);
+
+    /// Prints what a program said that failed, as it is, where warnings go.
+    fn trouble(&mut self, text: &str) {
+        self.warn(text);
+    }
+
+    /// Prints a line of the answer, for `jarvis`.
+    fn say(&mut self, line: &str) {
+        self.say_of("jarvis", line);
+    }
+
+    /// Prints a line of the answer that is about something else.
+    fn say_of(&mut self, who: &str, line: &str) {
+        self.line(&format!("{who}: {line}"));
+    }
+
+    /// Prints that something is done or, with the reason, that it could not be. A terminal may show
+    /// the first word in colour.
+    fn check(&mut self, what: &str, failed: Option<&str>) {
+        match failed {
+            None => self.line(&format!("ok   {what}")),
+            Some(why) => self.line(&format!("FAIL {what}  -> {why}")),
+        }
+    }
+
+    /// Prints something the user should know.
+    fn note(&mut self, line: &str) {
+        self.line(&format!("note {line}"));
+    }
 }
 
 /// Writes one event to the audit log: its name and what it holds.
@@ -88,6 +116,35 @@ impl Action {
             Self::Restart => "restart",
         }
     }
+}
+
+/// Restarts the voice service if it runs, for a setting that changed. Returns `false`, and says so,
+/// when it runs on the old settings.
+///
+/// A model server that is off stays off. With `wait` off it returns once systemd took the restart, as
+/// the voice service itself needs, which would be ended while it waits.
+pub fn restart_running_voice(place: &Place, talk: &mut dyn Talk, wait: bool) -> bool {
+    let systemd = Systemd { place };
+    if systemd.state(JARVIS) != "active" {
+        return true;
+    }
+    // Each restart counts for the limit of starts, and a few settings changed in a row reach it.
+    systemd.run(&["reset-failed", JARVIS], talk);
+    let mut args = Vec::from_iter((!wait).then_some("--no-block"));
+    args.extend(voice_job(place, "restart", systemd.runs(STRATA)));
+    let done = systemd.run(&args, talk) == 0;
+    if !done {
+        talk.warn(&said("voice_on_old_settings", &[]));
+    }
+    done
+}
+
+/// Whether a file of the model server was written after it started.
+pub(crate) fn changed_since(place: &Place, started: SystemTime) -> bool {
+    let unit = format!("{}/{STRATA}", place.unit_folder());
+    let written = |path: String| fs::metadata(path).and_then(|found| found.modified()).ok();
+    let files = [place.profile_file(), unit];
+    files.into_iter().filter_map(written).any(|at| at > started)
 }
 
 impl<'a> Lifecycle<'a> {
@@ -190,7 +247,8 @@ impl<'a> Lifecycle<'a> {
     /// The server's files are written from the settings first. One that needs no restart keeps its
     /// model. No switch of modes is made meanwhile, and no request begins until the server is back.
     /// The user asked for this restart, so it is made even while a request is answered, and says
-    /// that it cut one off. It is also made when the locks cannot be opened.
+    /// that it cut one off. It is also made when the locks cannot be opened, but not while
+    /// another program holds the mode's lock.
     pub fn restart(&mut self) -> i32 {
         if self.place.sandbox {
             return self.restart_voice();
@@ -234,7 +292,14 @@ impl<'a> Lifecycle<'a> {
     /// Returns the exit code, whether it was restarted and whether that cut off a request, or
     /// `None` when the voice service is not to be restarted either.
     fn restart_server(&mut self, strata: &Strata) -> Option<(i32, bool, bool)> {
-        let held = mode::lock(self.place);
+        let held = match mode::lock(self.place) {
+            Err(NotHeld::Busy(why)) => {
+                self.talk.warn(&why.0);
+                return None;
+            }
+            Err(NotHeld::File(error)) => Err(error),
+            Ok(lock) => Ok(lock),
+        };
         let locks = held.and_then(|lock| Ok((mode::nobody_answering(self.place)?, lock)));
         let free = match &locks {
             Ok((nobody, _)) => nobody.is_some(),
@@ -247,7 +312,7 @@ impl<'a> Lifecycle<'a> {
         };
         self.refresh();
         let started = self.systemd.started(STRATA);
-        let changed = started.is_some_and(|started| self.changed_since(started));
+        let changed = started.is_some_and(|started| changed_since(self.place, started));
         if (started.is_none() || changed) && self.no_room(strata, "restart") {
             self.talk.warn("nothing was restarted");
             return None;
@@ -286,15 +351,8 @@ impl<'a> Lifecycle<'a> {
     fn write_server(&self, strata: &Strata) -> Result<(), Refused> {
         write_strata_profile(strata, self.place)?;
         let text = units::strata_unit(strata, self.place)?;
-        units::write(self.place, &[(STRATA, text)]).map(drop)
-    }
-
-    /// Whether a file of the model server was written after it started.
-    fn changed_since(&self, started: SystemTime) -> bool {
-        let unit = format!("{}/{STRATA}", self.place.unit_folder());
-        let written = |path: String| fs::metadata(path).and_then(|found| found.modified()).ok();
-        let files = [self.place.profile_file(), unit];
-        files.into_iter().filter_map(written).any(|at| at > started)
+        units::write(self.place, &[(STRATA, text)])?;
+        Ok(())
     }
 
     /// Restarts the voice service, and the speech process it uses if that runs.
@@ -320,9 +378,8 @@ impl<'a> Lifecycle<'a> {
             match self.prepare_split(action, strata) {
                 Ok(0) => {}
                 Ok(_) => return 1,
-                Err(_) => {
-                    let about = [("unit", unit.to_owned())];
-                    self.talk.warn(&said("unit_not_prepared", &about));
+                Err(why) => {
+                    self.talk.warn(&why.0);
                     return 1;
                 }
             }
@@ -346,24 +403,36 @@ impl<'a> Lifecycle<'a> {
 
     /// Brings the one unit up to date. Returns the exit code of systemd's reload.
     fn prepare_split(&mut self, action: Action, strata: &Strata) -> Result<i32, Refused> {
-        if strata.mode == Role::Remote {
-            let voice = format!("{}/{JARVIS}", self.place.unit_folder());
-            if Path::new(&voice).is_file() {
-                let text = fs::read_to_string(&voice);
-                let text = text.map_err(|error| Refused(error.to_string()))?;
-                if text.contains(STRATA) {
-                    let text = units::jarvis_unit(self.place, true, 0)?;
-                    units::write(self.place, &[(JARVIS, text)])?;
-                }
-            }
-        } else if action == Action::Restart {
-            let lock = mode::lock(self.place);
-            let _lock = lock.map_err(|error| Refused(error.to_string()))?;
-            self.write_server(strata)?;
-        } else {
+        let remote = strata.mode == Role::Remote;
+        if !remote && action != Action::Restart {
             return Ok(0);
         }
+        let lock = (!remote).then(|| mode::lock(self.place)).transpose();
+        let written = match lock {
+            Err(NotHeld::Busy(why)) => return Err(why),
+            Err(NotHeld::File(error)) => Err(Refused(error.to_string())),
+            Ok(_held) if remote => self.write_client(),
+            Ok(_held) => self.write_server(strata),
+        };
+        written.map_err(|_| {
+            let unit = if remote { JARVIS } else { STRATA };
+            Refused(said("unit_not_prepared", &[("unit", unit.into())]))
+        })?;
         Ok(self.systemd.run(&["daemon-reload"], self.talk))
+    }
+
+    /// Writes the voice service's unit anew if it still needs a model server here.
+    fn write_client(&self) -> Result<(), Refused> {
+        let voice = format!("{}/{JARVIS}", self.place.unit_folder());
+        if Path::new(&voice).is_file() {
+            let text = fs::read_to_string(&voice);
+            let text = text.map_err(|error| Refused(error.to_string()))?;
+            if text.contains(STRATA) {
+                let text = units::jarvis_unit(self.place, true, 0)?;
+                units::write(self.place, &[(JARVIS, text)])?;
+            }
+        }
+        Ok(())
     }
 
     /// `[strata]` in the mode Jarvis is in, as the settings are now.
