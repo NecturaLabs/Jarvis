@@ -30,14 +30,14 @@ use jarvis_tools_web::wire::{Later, Opened, Secure, System, Wire};
 use rustls::RootCertStore;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::{net::TcpStream, runtime::Handle};
+use tokio::{net::TcpStream, runtime::Handle, time::timeout};
 
 use super::{
     AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, Said, files,
     sign_in::{MOST_FIELDS, is_code, only, redirect},
 };
 use crate::{
-    link::{Link, Question},
+    link::Question,
     store::{
         access::{FLOW_SECONDS, Identity},
         base64url, hashed, random, sha256, token,
@@ -52,7 +52,12 @@ const TICKET: &str = "cli-spotify-ticket:";
 const FLOW: &str = "cli-spotify-flow:";
 /// The largest call of an operation.
 pub const LARGEST_BODY: usize = 32_768;
-/// Until when a call may send a command. The client waits longer for its answer.
+/// What one account may have under way at once, of its calls and sign-ins and apart from them of its
+/// disconnects. More would let it take every request's place.
+const MOST_AT_ONCE: usize = 3;
+/// How long a call may take, and until when it may send a command. A client that waits longer hears
+/// that it may have run; a renewal of the login that began goes on to its end.
+const LONGEST_CALL: Duration = Duration::from_secs(180);
 const LONGEST_COMMAND: Duration = Duration::from_secs(90);
 /// Names the Python server is asked to say at once, and characters of each: it reads no more.
 const NAMES_AT_ONCE: usize = 50;
@@ -73,6 +78,39 @@ pub struct Music {
     setting: Map<String, Value>,
     /// Until when Spotify takes no request of an account, and whether its quota is why.
     held: Mutex<HashMap<String, (Instant, bool)>>,
+    /// How much each account has under way.
+    under_way: Mutex<HashMap<(String, Kind), usize>>,
+    /// How often each account was disconnected. A sign-in from before the last time saves nothing.
+    ended: Mutex<HashMap<String, u64>>,
+}
+
+/// What takes a place of an account. A disconnect must not wait for a call to end.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Call,
+    Disconnect,
+}
+
+/// One of an account's places, free again when this is dropped.
+struct Place<'a> {
+    music: &'a Music,
+    of: (String, Kind),
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let mut under_way = lock(&self.music.under_way);
+        if let Some(count) = under_way.get_mut(&self.of) {
+            *count -= 1;
+            if *count == 0 {
+                under_way.remove(&self.of);
+            }
+        }
+    }
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct StandIn(SocketAddr);
@@ -95,9 +133,11 @@ impl Wire for StandIn {
 
 /// An account while an operation is done for it.
 struct Account<'a> {
+    api: &'a Api,
     music: &'a Music,
-    link: &'a Link,
     profile: &'a str,
+    /// How often it had been disconnected when this began.
+    ended: u64,
 }
 
 impl Caller for Account<'_> {
@@ -107,7 +147,7 @@ impl Caller for Account<'_> {
             for some in names.chunks(NAMES_AT_ONCE) {
                 let cut = |name: &String| name.chars().take(LONGEST_NAME).collect();
                 let names: Vec<String> = some.iter().map(cut).collect();
-                let said = self.link.ask(Question::Sounds { names: &names }).await;
+                let said = self.api.link.ask(Question::Sounds { names: &names }).await;
                 let said = said.and_then(|said| serde_json::from_slice(&said).ok());
                 let mut said: Vec<Option<String>> = said.unwrap_or_default();
                 said.resize(some.len(), None);
@@ -120,6 +160,12 @@ impl Caller for Account<'_> {
     fn keep(&self, memory: &Memory) -> Later<'_, ()> {
         self.music.hold(self.profile, memory);
         Box::pin(async {})
+    }
+
+    fn may_save(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            self.music.ended(self.profile) == self.ended && self.api.may_link(self.profile)
+        })
     }
 }
 
@@ -138,6 +184,8 @@ impl Music {
             client_id: told.client_id,
             setting: told.setting,
             held: Mutex::default(),
+            under_way: Mutex::default(),
+            ended: Mutex::default(),
         })
     }
 
@@ -146,8 +194,19 @@ impl Music {
         self.spotify.finish().await;
     }
 
-    fn known(&self) -> MutexGuard<'_, HashMap<String, (Instant, bool)>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    /// A place for one more of an account's `kind`, if it has one left.
+    fn place(&self, profile: &str, kind: Kind) -> Option<Place<'_>> {
+        let of = (profile.to_owned(), kind);
+        let mut under_way = lock(&self.under_way);
+        let count = under_way.entry(of.clone()).or_default();
+        (*count < MOST_AT_ONCE).then(|| {
+            *count += 1;
+            Place { music: self, of }
+        })
+    }
+
+    fn ended(&self, profile: &str) -> u64 {
+        lock(&self.ended).get(profile).copied().unwrap_or_default()
     }
 
     /// Lets no request of an account out for as long as Spotify asked, or longer if that holds.
@@ -157,7 +216,7 @@ impl Music {
         };
         let now = Instant::now();
         let until = now + Duration::try_from_secs_f64(seconds).unwrap_or_default();
-        let mut held = self.known();
+        let mut held = lock(&self.held);
         held.retain(|_, (until, _)| *until > now);
         let known = held.entry(profile.to_owned()).or_insert((until, quota));
         if known.0 < until {
@@ -166,17 +225,18 @@ impl Music {
     }
 
     fn held(&self, profile: &str) -> Option<(f64, bool)> {
-        let (until, quota) = *self.known().get(profile)?;
+        let (until, quota) = *lock(&self.held).get(profile)?;
         let left = until.saturating_duration_since(Instant::now());
         (!left.is_zero()).then_some((left.as_secs_f64(), quota))
     }
 
-    /// Does one step of an operation with the login in `file`. `session` is of one request.
+    /// Does one step of an operation with the login in `file`, and sends no command after `until`.
+    /// `session` is of one request.
     async fn step(
         &self,
         account: &Account<'_>,
         session: &Session,
-        file: &Path,
+        (file, until): (&Path, Until),
         (name, step, args): (&str, Step, &Item),
     ) -> anyhow::Result<Value> {
         let mut given = self.setting.clone();
@@ -184,7 +244,7 @@ impl Music {
         given.insert("file".into(), json!(file));
         let blocked = self.held(account.profile);
         given.insert("before".into(), json!({"blocked": blocked, "queued": []}));
-        given.insert("until".into(), json!(Until::after(LONGEST_COMMAND)));
+        given.insert("until".into(), json!(until));
         let given = given.into();
         let said = self
             .spotify
@@ -232,6 +292,25 @@ fn page(status: StatusCode, name: &str, cookie: (&'static str, String)) -> Said 
         kind: "text/html; charset=utf-8".to_owned(),
         body: html.into(),
         ..Said::empty(status, vec![cookie])
+    }
+}
+
+/// What the computer is told that did not get as far as Spotify, or no answer from it.
+fn unanswered(text: &str) -> Value {
+    json!({"ok": false, "text": text, "origin": "tool_status"})
+}
+
+/// What the computer is told of `work`, also when it takes too long.
+async fn in_time(
+    work: impl Future<Output = anyhow::Result<Value>>,
+    reads: bool,
+) -> anyhow::Result<Value> {
+    match timeout(LONGEST_CALL, work).await {
+        Ok(said) => Ok(answer(&said?)),
+        Err(_) => {
+            let name = if reads { "slow" } else { "uncertain" };
+            Ok(unanswered(&say("request", name, &[])))
+        }
     }
 }
 
@@ -293,22 +372,29 @@ impl Api {
     }
 
     pub(super) fn spotify_disconnect(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let said = if self.music()?.is_none() {
-            error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured")
-        } else if self.forget_spotify(profile) {
-            Said::json(
+        let said = match self.music()? {
+            None => error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured"),
+            Some(music) if self.forget_spotify(music, profile) => Said::json(
                 StatusCode::OK,
                 &json!({"disconnected": true, "linked": false}),
-            )
-        } else {
-            error(StatusCode::INTERNAL_SERVER_ERROR, "not_disconnected")
+            ),
+            Some(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "not_disconnected"),
         };
         Ok(files::shown(asked, said))
     }
 
-    fn forget_spotify(&self, profile: &str) -> bool {
-        self.spotify_file(profile)
-            .is_ok_and(|file| Handle::current().block_on(tokens::forget(&file)).is_ok())
+    /// Deletes the login of an account, once whoever renews or saves it has ended. A sign-in that is
+    /// under way saves nothing any more.
+    fn forget_spotify(&self, music: &Music, profile: &str) -> bool {
+        *lock(&music.ended).entry(profile.to_owned()).or_default() += 1;
+        let Some(_place) = music.place(profile, Kind::Disconnect) else {
+            return false;
+        };
+        let Ok(file) = self.spotify_file(profile) else {
+            return false;
+        };
+        let forgets = async { timeout(LONGEST_CALL, tokens::forget(&file)).await };
+        matches!(Handle::current().block_on(forgets), Ok(Ok(())))
     }
 
     /// Does an operation for a computer.
@@ -317,7 +403,11 @@ impl Api {
             let said = error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured");
             return Ok(files::shown(asked, said));
         };
-        if is_true(asked.body.get("callers")) {
+        if asked
+            .body
+            .get("callers")
+            .is_some_and(|callers| callers != false)
+        {
             return Err(Halt::HandOn); // the Python server knows what people in a call may do
         }
         let refused = |words: &str| {
@@ -340,27 +430,33 @@ impl Api {
             Ok(args) => args,
             Err(words) => return refused(&words),
         };
-        let account = Account {
-            music,
-            link: &self.link,
-            profile,
+        let Some(_place) = music.place(profile, Kind::Call) else {
+            let said = Said::json(StatusCode::OK, &unanswered(&words("busy")));
+            return Ok(files::shown(asked, said));
         };
-        let session = Session::default();
+        let account = Account {
+            api: self,
+            music,
+            profile,
+            ended: music.ended(profile),
+        };
+        let (session, until) = (Session::default(), Until::after(LONGEST_COMMAND));
+        let login = (file.as_path(), until);
         let work = async {
             if operation.prepares {
                 let step = (name, Step::Prepare, &args);
-                let mut said = music.step(&account, &session, &file, step).await?;
+                let mut said = music.step(&account, &session, login, step).await?;
                 match said["args"].take() {
                     Value::Object(found) => args = found,
                     _ => return Ok(said),
                 }
             }
             let step = (name, Step::Run, &args);
-            music.step(&account, &session, &file, step).await
+            music.step(&account, &session, login, step).await
         };
-        let said = Handle::current().block_on(request::within(asked.request, work));
+        let work = request::within(asked.request, in_time(work, operation.reads));
         // It may have done something, so nobody else may take it up.
-        let said = answer(&said.after_change()?);
+        let said = Handle::current().block_on(work).after_change()?;
         Ok(files::shown(asked, Said::json(StatusCode::OK, &said)))
     }
 
@@ -403,9 +499,25 @@ impl Api {
         let Some(profile) = profile.filter(|profile| !profile.is_empty()) else {
             return Ok(error(StatusCode::BAD_REQUEST, "expired"));
         };
+        if self.is_someone_else(asked, &profile)? {
+            return Ok(error(StatusCode::CONFLICT, "someone_else"));
+        }
         self.consent_page(asked, music, FLOW, |state, verifier| {
             format!("{profile}:{}:{verifier}", hashed(state))
         })
+    }
+
+    /// Whether the browser of a computer's sign-in is signed in to another account: its user would
+    /// give their own Spotify to that computer's.
+    fn is_someone_else(&self, asked: &Asked<'_>, profile: &str) -> anyhow::Result<bool> {
+        let user = self.identity(asked)?;
+        Ok(user.is_some_and(|user| user.profile != profile))
+    }
+
+    /// Whether an account may get a login: it may use Jarvis, and is not paused.
+    fn may_link(&self, profile: &str) -> bool {
+        let is_paused = || self.usage.paused(profile);
+        self.may_enter(profile).is_ok_and(|may| may) && is_paused().is_ok_and(|paused| !paused)
     }
 
     /// Who is signed in and accepted the terms, or the answer for anyone else.
@@ -464,11 +576,11 @@ impl Api {
             let mut parts = kept.splitn(3, ':');
             let (profile, _, verifier) = (parts.next(), parts.next(), parts.next());
             let done = match profile.zip(verifier) {
-                // It may have been revoked since the flow began.
-                Some((profile, verifier)) if self.may_enter(profile)? => {
-                    self.save(asked, music, profile, code, verifier)
+                Some((profile, _)) if self.is_someone_else(asked, profile)? => {
+                    return Ok(page(StatusCode::CONFLICT, "someone_else", expired));
                 }
-                _ => false,
+                Some((profile, verifier)) => self.save(asked, music, profile, code, verifier),
+                None => false,
             };
             return Ok(if done {
                 page(StatusCode::OK, "connected", expired)
@@ -505,6 +617,14 @@ impl Api {
         code: &str,
         verifier: &str,
     ) -> bool {
+        let ended = music.ended(profile);
+        let Some(_place) = music.place(profile, Kind::Call) else {
+            return false;
+        };
+        // It may have been revoked or paused since the flow began.
+        if !self.may_link(profile) {
+            return false;
+        }
         let Ok(file) = self.spotify_file(profile) else {
             return false;
         };
@@ -512,28 +632,50 @@ impl Api {
         let args = json!({"callback": callback, "code": code, "verifier": verifier});
         let args = args.as_object().cloned().unwrap_or_default();
         let account = Account {
+            api: self,
             music,
-            link: &self.link,
             profile,
+            ended,
         };
         let session = Session::default();
-        let step = (SIGN_IN, Step::Run, &args);
-        let work = music.step(&account, &session, &file, step);
+        let login = (file.as_path(), Until::after(LONGEST_COMMAND));
+        let work = music.step(&account, &session, login, (SIGN_IN, Step::Run, &args));
+        let work = timeout(LONGEST_CALL, work);
         let said = Handle::current().block_on(request::within(asked.request, work));
-        said.is_ok_and(|said| said.get("failed").is_none())
+        matches!(said, Ok(Ok(said)) if said.get("failed").is_none())
     }
 
     /// Ends the login of whoever uses the page, and what they have running with it.
     pub(super) fn spotify_leave(&self, _: &Asked<'_>, user: &Identity) -> Answer {
-        if self.music()?.is_none() {
+        let Some(music) = self.music()? else {
             return Err(Halt::HandOn);
-        }
+        };
         let profile = &user.profile;
         self.ask(Question::StopProfile { profile }).after_change()?;
-        Ok(if self.forget_spotify(profile) {
+        Ok(if self.forget_spotify(music, profile) {
             Said::json(StatusCode::OK, &json!({}))
         } else {
             error(StatusCode::INTERNAL_SERVER_ERROR, "not_disconnected")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::future::pending;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_ends_also_when_spotify_never_does() {
+        for (reads, words) in [(true, "in time"), (false, "may not have run")] {
+            let begun = tokio::time::Instant::now();
+            let said = in_time(pending(), reads).await.unwrap();
+            assert_eq!(begun.elapsed(), LONGEST_CALL);
+            assert_eq!(said["ok"], false);
+            assert!(said["text"].as_str().unwrap().contains(words), "{said}");
+        }
     }
 }

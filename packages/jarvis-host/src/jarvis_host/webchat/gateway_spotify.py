@@ -27,7 +27,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.spotify.auth import authorize_callback, make_pkce
 from jarvis_host.spotify.errors import SpotifyError, say
-from jarvis_host.spotify.rustspotify import save_callback, spotify_ops
+from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.webchat import gateway_workspace, workspace_api
 from jarvis_host.webchat.auth import FLOW_AGE, MAX_OAUTH_CODE, TOKEN, AuthError
 from jarvis_host.webchat.profile import NOT_DISCONNECTED, SpotifyLink, spotify_path
@@ -84,6 +84,7 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
     browser_state: str,
     state: str,
     code: str,
+    may_link: Callable[[str], bool],
 ) -> bool:
     """Complete a CLI-initiated Spotify OAuth callback without a Jarvis Web session cookie.
 
@@ -92,7 +93,7 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
 
     Raises:
         AuthError: The callback does not match the browser or the stored flow, or the account may
-            no longer use Jarvis.
+            not have a login (`SpotifyLink.save`).
     """
     if (
         not code
@@ -115,17 +116,7 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
         or not hmac.compare_digest(digest, hashlib.sha256(state.encode()).hexdigest())
     ):
         raise AuthError
-    if not (link.store.approved(profile) or link.store.is_owner(profile)):
-        raise AuthError  # revoked since it began
-    root = site_root / "profiles" / profile
-    save_callback(
-        link.tools,
-        link.client_id,
-        spotify_path(root),
-        callback=callback,
-        code=code,
-        verifier=verifier,
-    )
+    link.save(site_root / "profiles" / profile, callback, code, verifier, may_link)
     return True
 
 

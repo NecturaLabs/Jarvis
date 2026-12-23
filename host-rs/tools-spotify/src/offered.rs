@@ -22,6 +22,9 @@ pub struct Operation {
     /// Whether it finds what a request names before it runs.
     #[serde(default)]
     pub prepares: bool,
+    /// Whether it changes nothing.
+    #[serde(default)]
+    pub reads: bool,
 }
 
 #[derive(Deserialize)]

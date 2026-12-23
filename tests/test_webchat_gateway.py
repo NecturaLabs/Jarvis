@@ -459,12 +459,12 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
     assert music.start_cli_oauth(link, ticket, callback) is None
     saved: list[Path] = []
 
-    def save(_tools: ToolsConfig, _client: str, path: Path, **_: str) -> None:
+    def save(_tools: ToolsConfig, _client: str, path: Path, **_: object) -> None:
         saved.append(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture", encoding="utf-8")
 
-    monkeypatch.setattr(music, "save_callback", save)
+    monkeypatch.setattr("jarvis_host.webchat.profile.save_callback", save)
 
     def finish(browser: str) -> bool:
         return music.finish_cli_oauth(
@@ -474,6 +474,7 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
             browser_state=browser,
             state=state,
             code="example",
+            may_link=lambda name: name == served.profile,
         )
 
     assert not finish("wrong")

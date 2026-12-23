@@ -8,6 +8,7 @@ import json
 import threading
 import time
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, cast
 from urllib.parse import parse_qs, urlsplit
 
@@ -321,22 +322,23 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
         profile, "save_callback", lambda _tools, _client, path, **_: paths.append(path)
     )
     callback = "https://jarvis.example/spotify/callback"
+    finish = partial(link.finish, may_link=lambda _profile: True)
     _, stolen = link.begin(first, callback, "session-one")
     with pytest.raises(AuthError):
-        link.finish(second, callback, "session-two", browser=stolen, state=stolen, code="code")
+        finish(second, callback, "session-two", browser=stolen, state=stolen, code="code")
     assert paths == []
     _, wrong_profile = link.begin(first, callback, "session-one")
     with pytest.raises(AuthError):
-        link.finish(
+        finish(
             second, callback, "session-one", browser=wrong_profile, state=wrong_profile, code="code"
         )
     assert paths == []
     location, state = link.begin(first, callback, "session-one")
     assert parse_qs(urlsplit(location).query)["redirect_uri"] == [callback]
-    link.finish(first, callback, "session-one", browser=state, state=state, code="code")
+    finish(first, callback, "session-one", browser=state, state=state, code="code")
     assert paths == [profile.spotify_path(first)]
     with pytest.raises(AuthError):
-        link.finish(first, callback, "session-one", browser=state, state=state, code="code")
+        finish(first, callback, "session-one", browser=state, state=state, code="code")
 
 
 def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() -> None:

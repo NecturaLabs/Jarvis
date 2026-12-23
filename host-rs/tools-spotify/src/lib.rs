@@ -67,6 +67,8 @@ pub trait Caller: Send + Sync {
     /// Takes what holds later requests back. When it is done the caller has it, even if this program
     /// ends at once.
     fn keep(&self, memory: &Memory) -> Later<'_, ()>;
+    /// Whether a new login may still be saved: asked once it is there, which can take a while.
+    fn may_save(&self) -> Later<'_, bool>;
 }
 
 /// What holds requests back, in seconds from now.
@@ -303,9 +305,8 @@ impl Call<'_> {
 
     /// Saves the login that a finished consent page grants, over any older one.
     async fn sign_in(&self, args: &Item) -> Done<Answer> {
-        let [code, callback, verifier] =
-            ["code", "callback", "verifier"].map(|key| text(args, key));
-        self.api.sign_in(code, callback, verifier).await?;
+        let form = ["code", "callback", "verifier"].map(|key| text(args, key));
+        self.api.sign_in(form, self.caller.may_save()).await?;
         Ok(Answer::new(""))
     }
 

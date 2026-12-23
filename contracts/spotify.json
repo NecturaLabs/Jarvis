@@ -73,8 +73,8 @@
     "spotify_queue": {"arguments": {"query": {"type": "string", "minLength": 1, "maxLength": 120}, "artist": {"type": "string", "maxLength": 120}, "count": {"type": "integer", "minimum": 1, "maximum": 20}, "random_order": {"type": "boolean"}}, "required": ["query"]},
     "spotify_like": {"arguments": {}, "prepares": true},
     "spotify_library": {"arguments": {"change": {"type": "string", "enum": ["unlike"]}}, "required": ["change"], "prepares": true},
-    "spotify_playlists": {"arguments": {}},
-    "spotify_now_playing": {"arguments": {"more": {"type": "boolean"}}}
+    "spotify_playlists": {"arguments": {}, "reads": true},
+    "spotify_now_playing": {"arguments": {"more": {"type": "boolean"}}, "reads": true}
   },
   "said": {
     "account": {
@@ -85,6 +85,8 @@
       "expired": "This Spotify connect link has expired. Run `jarvis spotify login` again.",
       "connected": "Spotify connected. You can close this tab and return to Jarvis CLI.",
       "failed": "Spotify connection failed. Run <code>jarvis spotify login</code> again.",
+      "busy": "This account's earlier Spotify requests are still running. This one was not done.",
+      "someone_else": "This browser is signed in to Jarvis with another account. Sign out of it there first, then connect Spotify again.",
       "not_disconnected": "Could not disconnect Spotify. Try again."
     },
     "step": {

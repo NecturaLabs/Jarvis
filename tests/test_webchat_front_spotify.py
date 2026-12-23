@@ -5,11 +5,13 @@ Both ask the same small Spotify on loopback, and what it heard of them is compar
 
 import json
 import re
+import shutil
 import socket
 import threading
 from dataclasses import dataclass, field
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, Literal, override
 from urllib.parse import parse_qs, urlsplit
 
 import front_sides
@@ -51,7 +53,7 @@ class Music:
     spotify: FakeSpotify = field(default_factory=FakeSpotify)
     heard: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
     grants: list[httpx.Response] = field(default_factory=list[httpx.Response])
-    renews: Callable[[], None] = lambda: None
+    renews: Callable[[], object] = lambda: None
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         sent = [request.headers.get(name, "") for name in HEADERS]
@@ -134,11 +136,7 @@ class Pair:
         plain = [re.sub(r"ticket=[\w-]{43}", "TICKET", alike(reply)) for reply in replies]
         assert plain[1] == plain[0], name
         for side, reply in zip(self.sides, replies, strict=True):
-            remember(side, name, reply)
-            if found := re.search(r"ticket=([\w-]{43})", reply):
-                side.kept["ticket"] = found[1]
-            if found := re.search(r"jarvis-spotify=([\w-]{43})", reply):
-                side.kept["flow"] = found[1]
+            _keep(side, name, reply)
         assert self.music[1].heard == self.music[0].heard, name
         kept = [
             {
@@ -150,6 +148,16 @@ class Pair:
         ]
         assert _apart(kept[1], self.sides[1]) == _apart(kept[0], self.sides[0]), name
         return replies[1]
+
+
+def _keep(side: Side, name: str, reply: str) -> str:
+    """Keep what a browser would keep of a reply, and return it."""
+    remember(side, name, reply)
+    if found := re.search(r"ticket=([\w-]{43})", reply):
+        side.kept["ticket"] = found[1]
+    if found := re.search(r"jarvis-spotify=([\w-]{43})", reply):
+        side.kept["flow"] = found[1]
+    return reply
 
 
 def _apart(kept: dict[str, str], side: Side) -> dict[str, str]:
@@ -189,9 +197,9 @@ def servers(tmp_path: Path, spotify: _Service) -> Generator[Pair]:
         yield Pair(sides, (spotify.of["python"], spotify.of["rust"]))
 
 
-def act(op: object, args: object = None, **more: object) -> Step:
+def act(op: object, args: object = None, *, who: str = "tester", **more: object) -> Step:
     body = {"op": op} | ({} if args is None else {"args": args}) | more
-    return ask(ACTION, body)
+    return ask(ACTION, body, who)
 
 
 def words(reply: str) -> dict[str, Any]:
@@ -364,6 +372,184 @@ def test_a_computer_links_an_account_through_a_browser(servers: Pair) -> None:
     assert " 400 " in servers.same("revoked meanwhile", get(back, cookies=cookie))
     assert not any(file_of(side).exists() for side in servers.sides)
     assert handed_on == []
+
+
+type How = Literal["page", "computer"]
+HOW: list[How] = ["page", "computer"]
+COOKIE = "__Host-jarvis-spotify={flow}"
+BACK = "/spotify/callback?code=a+code&state={flow}"
+
+
+def _begin(servers: Pair, how: How) -> Step:
+    """Begin a sign-in at Spotify on both servers, and return the way back from there."""
+    if how == "page":
+        servers.same("start", get("/spotify/start", "tester"))
+        return get(BACK, "tester", cookies=COOKIE)
+    servers.same("connect", ask(CONNECT, {}))
+    servers.same("open", get("/spotify/cli?ticket={ticket}"))
+    return get(BACK, cookies=COOKIE)
+
+
+def _meanwhile(servers: Pair, change: Callable[[Side], object]) -> None:
+    """Have `change` happen while Spotify works out its next answer about a login."""
+    for side, music in zip(servers.sides, servers.music, strict=True):
+        music.renews = partial(change, side)
+
+
+def _refused(reply: str) -> bool:
+    return "spotify=failed" in reply or " 400 " in reply
+
+
+def _profile(side: Side) -> Path:
+    return side.site.root / "profiles" / side.kept["tester profile"]
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_a_login_that_is_disconnected_during_its_exchange_is_gone(servers: Pair, how: How) -> None:
+    servers.link()
+    leaves, waited = list[threading.Thread](), list[bool]()
+    said = list[str]()
+
+    def disconnect(side: Side) -> None:
+        step = ask(DISCONNECT, {})
+        leave = threading.Thread(target=lambda: said.append(alike(side.send(step(side)).decode())))
+        leave.start()
+        leave.join(0.4)
+        waited.append(leave.is_alive())
+        leaves.append(leave)
+
+    back = _begin(servers, how)
+    _meanwhile(servers, disconnect)
+    replies = [alike(side.send(back(side)).decode()) for side in servers.sides]
+    for leave in leaves:
+        leave.join(5)
+
+    assert replies[1] == replies[0]
+    assert _refused(replies[1])
+    assert waited == [True, True]
+    assert said[1] == said[0]
+    assert '"disconnected": true' in said[1]
+    assert not any(file_of(side).exists() for side in servers.sides)
+    assert servers.sides[1].handed_on == []
+
+
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize("deleted", [False, True])
+def test_an_account_revoked_during_the_exchange_gets_no_login(
+    servers: Pair, how: How, deleted: bool
+) -> None:
+    def revoke(side: Side) -> None:
+        side.store.revoke_entry("google", TESTER)
+        if deleted:
+            shutil.rmtree(_profile(side))
+
+    servers.link()
+    back = _begin(servers, how)
+    _meanwhile(servers, revoke)
+
+    assert _refused(servers.same("back", back))
+
+    for side in servers.sides:
+        assert _profile(side).exists() == (not deleted)
+        assert deleted or json.loads(file_of(side).read_text()) == LOGIN
+    assert servers.sides[1].handed_on == []
+
+
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_a_paused_account_gets_no_login(servers: Pair, how: How, when: str) -> None:
+    def pause(side: Side) -> None:
+        who = side.kept["tester profile"]
+        side.site.usage_store().pause(who, paused=True, actor="owner")
+
+    servers.link()
+    back = _begin(servers, how)
+    if when == "before":
+        for side in servers.sides:
+            pause(side)
+    else:
+        _meanwhile(servers, pause)
+
+    assert _refused(servers.same("back", back))
+
+    assert [len(music.heard) for music in servers.music] == [when == "during"] * 2
+    assert all(json.loads(file_of(side).read_text()) == LOGIN for side in servers.sides)
+    assert servers.sides[1].handed_on == []
+
+
+def test_an_account_has_three_requests_under_way_and_can_still_disconnect(servers: Pair) -> None:
+    servers.link(expires_at=0)
+    rust = servers.sides[1]
+    write_private_json(file_of(rust, "owner"), LOGIN)
+    go_on = threading.Event()
+    servers.music[1].renews = lambda: go_on.wait(10)
+    replies, left = list[str](), list[str]()
+
+    def pause(into: list[str], step: Step) -> threading.Thread:
+        one = threading.Thread(target=lambda: into.append(rust.send(step(rust)).decode()))
+        one.start()
+        return one
+
+    asked = [pause(replies, act("spotify_pause")) for _ in range(5)]
+    assert wait_until(lambda: len(replies) >= 2, 5)
+    leaves = pause(left, ask(DISCONNECT, {}))
+    others = rust.send(act("spotify_pause", who="owner")(rust)).decode()
+    leaves.join(0.3)
+    assert leaves.is_alive()
+    assert len(replies) == 2, "the other three wait for Spotify"
+    go_on.set()
+    for one in (*asked, leaves):
+        one.join(8)
+
+    busy = "This account's earlier Spotify requests are still running. This one was not done."
+    assert [words(reply) for reply in replies[:2]] == [
+        {"ok": False, "text": busy, "origin": "tool_status"}
+    ] * 2
+    assert words(others)["ok"] is True
+    assert len(replies) == 5
+    assert all(words(reply)["text"] != busy for reply in replies[2:])
+    assert words(left[0]) == {"disconnected": True, "linked": False}
+    assert not file_of(rust).exists()
+    servers.link()
+    assert words(rust.send(act("spotify_pause")(rust)).decode())["ok"] is True
+
+
+@pytest.mark.parametrize("callers", [True, 1, 0, None, "", [], "no"])
+def test_what_is_not_plainly_the_accounts_own_request_is_for_the_short_list(
+    servers: Pair, callers: object
+) -> None:
+    servers.link()
+    reply = servers.same("callers", act("spotify_set_volume", {"percent": 5}, callers=callers))
+    assert words(reply)["ok"] is False
+    assert len(servers.sides[1].handed_on) == 1
+    assert servers.music[1].heard == []
+
+
+def test_a_sign_in_of_a_computer_is_not_finished_as_another_account(servers: Pair) -> None:
+    rust = servers.sides[1]
+
+    def send(step: Step) -> str:
+        return _keep(rust, "", rust.send(step(rust)).decode())
+
+    send(ask(CONNECT, {}))
+    opened = send(get("/spotify/cli?ticket={ticket}", "owner"))
+    assert opened.startswith("HTTP/1.1 409 ")
+    assert "signed in to Jarvis with another account" in opened
+    send(ask(CONNECT, {}))
+    assert " 303 " in send(get("/spotify/cli?ticket={ticket}"))
+
+    back = send(get(BACK, "owner", cookies=COOKIE))
+
+    assert back.startswith("HTTP/1.1 409 ")
+    assert "signed in to Jarvis with another account" in back
+    assert servers.music[1].heard == []
+    assert not file_of(rust).exists()
+    assert not file_of(rust, "owner").exists()
+    assert "You can close this tab" not in send(get(BACK, cookies=COOKIE)), "it works once"
+    assert not file_of(rust).exists()
+    send(ask(CONNECT, {}))
+    send(get("/spotify/cli?ticket={ticket}", "tester"))
+    assert "You can close this tab" in send(get(BACK, "tester", cookies=COOKIE))
 
 
 def test_the_page_links_the_account_of_whoever_is_signed_in(

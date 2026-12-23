@@ -88,6 +88,10 @@ mod tests {
         fn keep(&self, _: &Memory) -> Later<'_, ()> {
             Box::pin(async {})
         }
+
+        fn may_save(&self) -> Later<'_, bool> {
+            Box::pin(async { true })
+        }
     }
 
     fn names(of: impl IntoIterator<Item = &'static str>) -> Vec<String> {

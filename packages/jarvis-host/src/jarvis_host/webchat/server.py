@@ -615,6 +615,7 @@ class Handler(HttpHandler):
                 browser_state=self._cookie(SPOTIFY_COOKIE),
                 state=state,
                 code=code,
+                may_link=partial(link.may_link, self._site.usage_store()),
             )
         except AuthError, SpotifyAuthError, OSError, ValueError:
             body = _spotify_page("failed")
@@ -677,6 +678,7 @@ class Handler(HttpHandler):
                 browser=self._cookie(SPOTIFY_COOKIE),
                 state=state,
                 code=code,
+                may_link=partial(link.may_link, self._site.usage_store()),
             )
         except AuthError, SpotifyAuthError, OSError, ValueError:
             self._redirect(self._back("/?spotify=failed"), expired)

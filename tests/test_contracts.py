@@ -216,11 +216,13 @@ def test_the_contract_has_every_spotify_operation_as_python_offers_it(tmp_path: 
             },
             "required": operation.parameters.get("required", []),
             "prepares": operation.prepare is not None,
+            "reads": not operation.side_effect,
         }
 
     there = contract.SPOTIFY["operations"]
 
-    assert {name: {"required": [], "prepares": False} | one for name, one in there.items()} == here
+    unsaid = {"required": [], "prepares": False, "reads": False}
+    assert {name: unsaid | one for name, one in there.items()} == here
     for name, one in there.items():  # an unknown argument is told in their order
         assert list(one["arguments"]) == list(here[name]["arguments"])
 

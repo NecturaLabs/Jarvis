@@ -1343,8 +1343,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   connection and the account's place without end: each answer has a limit, and the work stops when the client leaves.
 - An account can have one spoken reply on its way to the terminal client at a time. It is sent in pieces, within two
   minutes, so replies that nobody reads no longer fill the server's memory.
-- An account whose access was taken back while its Spotify sign-in was still open in a browser, begun from the terminal
-  client, no longer saves that login.
+- A Spotify sign-in from Jarvis Web or the terminal client is saved only while its account may use Jarvis, is not
+  paused and did not disconnect Spotify meanwhile.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
   before.
 - A call that `jarvis-tools` cannot read ends by itself: Python does it, and the other calls the program has go on.

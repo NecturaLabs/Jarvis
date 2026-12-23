@@ -131,6 +131,12 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - What a computer may ask is in `contracts/spotify.json` (`operations`), which a test holds to Python's operations.
   - Python is asked how names sound, because the phonemizer is there, and to stop what an account runs when it
     disconnects Spotify.
+  - An account has at most three calls and sign-ins under way at once, and the client hears of a further one that it was
+    not done. Disconnecting has places of its own. A call ends after 180 seconds and sends no command after 90. A renewal
+    of the login that began goes on to its end.
+  - A call that is not plainly the account's own (`callers` is there and not `false`) is for the Python server, which
+    has the short list for the people in a call (ADR 0078).
+  - A sign-in that a computer began is refused in a browser that is signed in to another account.
 - The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
   makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
   is private again. What is shared is the exact content that was approved, by its SHA-256. The names and
