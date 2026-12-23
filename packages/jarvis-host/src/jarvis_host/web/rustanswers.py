@@ -306,7 +306,11 @@ class RustWebOps(WebOps):
         began = time.monotonic()
         try:
             said = self._links.ask(
-                name, args, self._setting(), lambda asked: self._back(asked, seen), self._stopped
+                name,
+                args,
+                self._setting(),
+                lambda asked: self.answer_program(asked, seen),
+                self._stopped,
             )
         except TimeoutError as exc:
             raise OperationError(_DOWN.get(name, _SAID["search"]["down"])) from exc
@@ -353,7 +357,9 @@ class RustWebOps(WebOps):
 
     # --- what the program asks ----------------------------------------------------------------
 
-    def _back(self, said: dict[str, Any], seen: dict[int, Picture] | None) -> dict[str, Any]:
+    def answer_program(
+        self, said: dict[str, Any], seen: dict[int, Picture] | None
+    ) -> dict[str, Any]:
         """Return what the program asked for."""
         answers: dict[str, Callable[[], dict[str, Any]]] = {
             "links": lambda: {"record": self._links.record()},

@@ -366,7 +366,7 @@ class Web:
                 )
             else:
                 made.append(f"<p>{_some(rng, 3, rng.choice([20, 60, 400]))}</p>")
-        return "".join(made)
+        return "".join(made).replace("<tag>", "&lt;tag&gt; &lt;&lt;&gt;&gt;")
 
     # --- what else a call asks --------------------------------------------------------------------
 

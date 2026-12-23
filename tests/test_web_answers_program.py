@@ -11,6 +11,7 @@ import functools
 import os
 import random
 import re
+import signal
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,14 +23,20 @@ import httpx
 import pytest
 from rust_relay import RELAYED, Handled, Relay, World
 from waiting import wait_until
-from web_answers_world import WORDS, Web, calls, luck, run
+from web_answers_world import WHY, WORDS, Web, calls, luck, run
 
 from jarvis import contract
 from jarvis.config import ClockConfig, Config, OwnerConfig, ResearchConfig
-from jarvis.operations import OperationError, OperationStoppedError, Result, request_scope
+from jarvis.operations import (
+    OperationError,
+    OperationStoppedError,
+    Result,
+    inert,
+    request_scope,
+)
 from jarvis.pictures import PictureCache
 from jarvis.web.page import Page, PageReader
-from jarvis_host.reader.lookups import _reason  # ruff: ignore[import-private-name] - what a computer is told
+from jarvis_host.reader.lookups import reason
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.web import rustanswers
 from jarvis_host.web.arctic import ArcticShift
@@ -138,7 +145,7 @@ def _told(name: str, call: Callable[[], object], cache: Path) -> dict[str, objec
             "origin": exc.origin,
             "note": exc.note,
             "category": exc.category,
-            "gateway": _reason(exc) if name in contract.WEB["lookups"] else "",
+            "gateway": reason(exc) if name in contract.WEB["lookups"] else "",
         }
     else:
         assert isinstance(said, Result)
@@ -329,13 +336,15 @@ def test_a_result_number_opens_nothing_an_address_could_not(net: Net) -> None:
     assert ops.left == 0
 
 
-def test_a_page_read_ahead_for_a_forgotten_conversation_is_not_kept(net: Net) -> None:
+@pytest.mark.parametrize("status", [200, 403])
+def test_a_page_read_ahead_for_a_forgotten_conversation_is_not_kept(net: Net, status: int) -> None:
     asked, release = threading.Event(), threading.Event()
 
     def held() -> httpx.Response:
         asked.set()
         assert release.wait(5)
-        return _page("Old words of the page. " * 20)
+        old = _page("Old words of the page. " * 20)
+        return old if status == 200 else httpx.Response(status, stream=httpx.ByteStream(b"no"))
 
     _small_web(net, page=held)
     found = Found()
@@ -349,6 +358,7 @@ def test_a_page_read_ahead_for_a_forgotten_conversation_is_not_kept(net: Net) ->
         thread.join(5)
     assert found.record()["listed"] == {"last": 1, "items": []}
     assert not found.record()["given"]
+    assert not found.record()["blocked"]
 
     _small_web(net, page=lambda: _page("New words of the page. " * 20))
     assert "New words" in _run(ops, "web_read", url=PAGE).text
@@ -362,11 +372,8 @@ def test_a_crash_loses_no_link_and_the_next_call_is_answered(net: Net) -> None:
     _run(ops, "web_search", query="kettle")
     before = found.record()
 
-    running = net.program._running
-    assert running is not None
-    running.process.kill()
-    running.process.wait()
-    assert wait_until(lambda: running.ended)
+    os.kill(net.program.pid, signal.SIGKILL)
+    assert wait_until(lambda: not net.program.pid)
 
     assert "citric acid" in _run(ops, "web_read", result=2).text
     assert found.record()["listed"] == before["listed"]
@@ -377,8 +384,8 @@ def test_a_program_that_ends_with_the_call_leaves_it_to_python(net: Net) -> None
     ops = rust_ops(net, _config())
 
     def kill() -> httpx.Response:
-        if (running := net.program._running) is not None and not net.web.sent[1:]:
-            running.process.kill()
+        if not net.web.sent[1:]:  # when the program asks, and not Python after it
+            os.kill(net.program.pid, signal.SIGKILL)
         return _page("Descale with citric acid. " * 20)
 
     _small_web(net, page=kill)
@@ -520,3 +527,70 @@ def test_a_filter_that_fails_lets_nothing_through(net: Net) -> None:
     with pytest.raises(RuntimeError):  # Python asks again, and is told no more
         _run(ops, "web_read", url=PAGE)
     assert not any("away.example" in address for address in net.web.sent)
+
+
+@pytest.mark.parametrize("about", ["page", "see", "show"])
+def test_what_python_fetches_for_the_program_is_held_to_the_filter(
+    net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, about: str
+) -> None:
+    # A site whose encryption the program does not know: it says the address, and brings no bytes.
+    away = httpx.Response(302, headers={"location": "https://away.example/x.png"})
+    _small_web(net, page=lambda: away)
+    monkeypatch.setattr(rustanswers, "public_client", lambda: net.client)
+    found = Found()
+    found.leaves = lambda addresses: [WHY for _ in addresses]
+    ops = rust_ops(net, _config(), found=found, shown=PictureCache(tmp_path))
+    asked = {"about": about, "url": "https://kettles.example/k.png", "data": None}
+
+    said = ops.answer_program(
+        {**asked, "name": "k", "title": "k", "number": 1, "at_full_size": True}, {}
+    )
+
+    assert WHY in str(said)
+    assert net.web.sent == ["https://kettles.example/k.png"]
+
+
+def test_a_verification_screen_the_browser_met_holds_for_the_program_too(net: Net) -> None:
+    _small_web(net)
+    found = Found()
+    ops = rust_ops(net, _config(), found=found)
+    ops.check_sources = True
+    _run(ops, "web_search", query="kettle")  # the program has the conversation from here on
+    with found.lock:
+        found.challenge(PAGE)
+
+    with pytest.raises(OperationError, match="browser challenge"):
+        _run(ops, "web_read", result=1)
+    assert net.web.sent == []
+    assert ops.left == 0
+
+
+def test_what_a_page_read_ahead_adds_after_the_answer_is_kept(net: Net) -> None:
+    release = threading.Event()
+
+    def held() -> httpx.Response:
+        assert release.wait(5)
+        return httpx.Response(403, stream=httpx.ByteStream(b"no"))
+
+    _small_web(net, page=held)
+    found = Found()
+    ops = rust_ops(net, _config(read_ahead=1), found=found)
+    _run(ops, "web_search", query="kettle")
+    assert not found.record()["blocked"]
+
+    release.set()
+    for thread in [one for one in threading.enumerate() if one.name == SEARCHES]:
+        thread.join(5)
+    assert found.record()["blocked"] == ["kettles.example"]
+
+
+@pytest.mark.parametrize("make", [python_ops, rust_ops])
+def test_marks_that_are_spelled_out_later_count_in_what_a_search_reads(
+    net: Net, make: Callable[..., WebOps]
+) -> None:
+    _small_web(net, page=lambda: _page("&lt;&gt;" * 3000))
+    said = _run(make(net, _config(page_chars=900)), "web_search", query="kettle", read=1).text
+
+    _, read = said.split("(kettles.example):\n", 1)
+    assert 0 < len(inert(read)) <= 900
+    assert set(read) == {"<", ">"}

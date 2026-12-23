@@ -123,18 +123,18 @@ See [Web tools](reference/web-tools.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `web/zones.py`, `web/zonetimes.py` | Clocks, and web times on yours. | Send anything off the PC. |
-| `web/regions.py` | States and provinces, their main city and zone. | Send anything off the PC. |
-| `web/ops.py`, `web/online.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
+| `web/regions.py` | States, provinces, main city and zone. | Send anything off the PC. |
+| `web/ops.py`, `web/rustanswers.py`, `web/online.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
 | `web/guard.py` | `public_client`: public addresses, ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
 | `reader/`: `apart.py`, `browsing.py`, `lookups.py`, `pages.py`, `sites.py` | Pages, apart (0087). | |
-| `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
+| `web/proxy.py` | `EgressProxy`: the browser's way out, public hosts only. | Reach this PC or the home network. |
 | `web/browser.py` | `Browser`: one agent-browser session. | Run page scripts or download. |
-| `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
+| `web/browserops.py` | `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
 | `web/preview.py`, `web/inspection.py` | `FolderServer`: a folder on loopback. | Serve outside the folder. |
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what goes out; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo: numbers and fixed fields. | Return free text. |
-| `web/reddit.py`, `web/arctic.py` | Thread URLs, archived posts and top comments. | Request invalid post IDs. |
+| `web/reddit.py`, `web/arctic.py` | Threads, archived posts, top comments. | Request invalid post IDs. |
 | `media/`: `download.py`, `watch.py`, `rustmedia.py` | Videos: yt-dlp proxied, FFmpeg offline | Reach what it may not |
 
 ### Services and CLI
