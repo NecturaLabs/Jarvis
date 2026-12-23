@@ -8,6 +8,8 @@ use std::{
     path::PathBuf,
 };
 
+mod kept;
+
 /// The tables as the Python store and the terminal client made them before this crate.
 const OLD: &str = include_str!("../../tests/memory_schema.sql");
 
