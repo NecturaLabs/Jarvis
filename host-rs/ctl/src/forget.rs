@@ -15,7 +15,7 @@ use std::{
 };
 
 use jarvis_services::{Place, systemd::Systemd, trouble};
-use jarvis_settings::{folders::Folders, words::strip};
+use jarvis_settings::words::strip;
 use rustix::{
     fs::{
         AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, fcntl_getfl, flock, fstat,
@@ -29,6 +29,7 @@ use crate::{
     door::Answer,
     journal::{self, is_coloured},
     line::filled,
+    profile,
 };
 
 /// `contracts/kept.json`.
@@ -46,6 +47,10 @@ struct Kept {
 struct Kind {
     what: String,
     places: Vec<PathBuf>,
+    /// The profile in whose folder both profiles have it.
+    of: Option<String>,
+    /// The only profile that deletes it.
+    r#in: Option<String>,
 }
 
 /// Every request holds this lock with others while it is answered.
@@ -63,12 +68,11 @@ fn said(name: &str, about: &[(&str, &str)]) -> String {
     filled(&KEPT.said[name], about)
 }
 
-/// Asks and then deletes, or says why not now. `None` for Python. `state` is the folder of the
-/// profile that is live.
-pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
+/// Asks and then deletes, or says why not now. `None` for Python.
+pub fn answer(place: &Place) -> Option<Answer> {
+    let state = Path::new(&place.state);
     let voice = lock(&state.join("voice-service.lock")).ok()?;
-    let place = Place::new(&Folders::of_user()?, false, python)?;
-    let systemd = Systemd { place: &place };
+    let systemd = Systemd { place };
     // Python knows what to do when systemd does not answer.
     let runs = |unit| match &*systemd.state(unit) {
         "unknown" => None,
@@ -81,11 +85,11 @@ pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
     } else if lock(&state.join(ANSWERING)).ok()?.is_none() {
         "answering"
     } else {
-        let state = state.to_owned();
+        let place = place.clone();
         return Some(Answer::Goes(Box::new(move || {
             // No voice service starts until this is over.
             let _voice = voice;
-            asked(&state).unwrap_or(ExitCode::FAILURE)
+            asked(&place).unwrap_or(ExitCode::FAILURE)
         })));
     };
     Some(Answer::Goes(Box::new(move || {
@@ -106,9 +110,9 @@ fn lock(path: &Path) -> Result<Option<File>, Errno> {
 }
 
 /// Deletes nothing unless all it says before was written and the phrase was typed.
-fn asked(state: &Path) -> io::Result<ExitCode> {
+fn asked(place: &Place) -> io::Result<ExitCode> {
     let mut out = io::stdout();
-    let found = present(state);
+    let found = present(place);
     let is_shown = is_shown();
     if is_shown && found.is_empty() {
         writeln!(out, "{}", said("nothing", &[]))?;
@@ -127,9 +131,9 @@ fn asked(state: &Path) -> io::Result<ExitCode> {
     }
     // A request that began at the question would write its words again, and one that begins now
     // waits until all is deleted.
-    let answering = state.join(ANSWERING);
+    let answering = Path::new(&place.state).join(ANSWERING);
     let why = match lock(&answering) {
-        Ok(Some(free)) => return Ok(forget(state, &free)),
+        Ok(Some(free)) => return Ok(forget(place, &free)),
         Ok(None) => said("answering", &[]),
         Err(error) => said("cannot_check", &[("why", &told(error, &answering))]),
     };
@@ -138,9 +142,9 @@ fn asked(state: &Path) -> io::Result<ExitCode> {
 }
 
 /// Says what goes and what stays, and asks for the phrase.
-fn ask(out: &mut impl io::Write, found: &[(&str, Vec<PathBuf>)]) -> io::Result<()> {
+fn ask(out: &mut impl io::Write, found: &[(&str, PathBuf, Vec<PathBuf>)]) -> io::Result<()> {
     writeln!(out, "{}", said("deletes", &[]))?;
-    for (what, _) in found {
+    for (what, ..) in found {
         writeln!(out, "{}", said("one", &[("what", what)]))?;
     }
     writeln!(out, "{}", said("leaves", &[]))?;
@@ -159,13 +163,13 @@ fn is_shown() -> bool {
 }
 
 /// Deletes all there is and says so, while no request can begin.
-fn forget(state: &Path, _free: &File) -> ExitCode {
+fn forget(place: &Place, _free: &File) -> ExitCode {
     let mut out = io::stdout();
     let mut failed = Vec::new();
     // Deleting goes on when no one listens any more.
     let mut tell = |line: String| _ = writeln!(out, "{line}");
-    for (what, places) in present(state) {
-        match places.iter().try_for_each(|place| delete(state, place)) {
+    for (what, state, places) in present(place) {
+        match places.iter().try_for_each(|place| delete(&state, place)) {
             Ok(()) => tell(format!(
                 "{} {}",
                 mark("ok", "32"),
@@ -196,18 +200,27 @@ pub fn marked(word: &str, colour: &str, coloured: bool) -> String {
     }
 }
 
-/// What there is of each kind: the places in the state folder, with the copies set aside.
-fn present(state: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
-    let kinds = KEPT.goes.iter().map(|kind| {
+/// What there is of each kind that the profile deletes: the state folder that holds it, and its
+/// places there with the copies set aside.
+fn present(place: &Place) -> Vec<(&'static str, PathBuf, Vec<PathBuf>)> {
+    let profile = profile::name(place);
+    let goes = KEPT.goes.iter();
+    let goes = goes.filter(|kind| kind.r#in.as_deref().is_none_or(|only| only == profile));
+    let kinds = goes.map(|kind| {
+        let state = PathBuf::from(match kind.of {
+            Some(_) => profile::live_state(place),
+            None => place.state.clone(),
+        });
         let places = kind.places.iter().flat_map(|place| {
             let mut all = vec![place.clone()];
-            all.extend(set_aside(state, place));
+            all.extend(set_aside(&state, place));
             all
         });
         let there = places.filter(|place| fs::symlink_metadata(state.join(place)).is_ok());
-        (&*kind.what, there.collect::<Vec<_>>())
+        let there = there.collect::<Vec<_>>();
+        (&*kind.what, state, there)
     });
-    kinds.filter(|(_, places)| !places.is_empty()).collect()
+    kinds.filter(|(.., places)| !places.is_empty()).collect()
 }
 
 /// The copies of a file that were set aside.
