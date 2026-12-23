@@ -42,7 +42,7 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
 - A message is one line of JSON, at most 128 KiB. With `"bytes": N` in it, N raw bytes follow (at most 1 MiB): 16-bit
   little-endian mono samples, or 32-bit floats for `timed`.
 - The client opens with `{"hello": "jarvis-speech", "version": 1, "as": "voice"|"web"|"tool", "data_dir", "audio"}`, where
-  `audio` is its `[audio]` table. The answer is the same `hello` and `version`, or
+  `audio` is its `[audio]` table; a setting of it that is not known here is left out. The answer is the same `hello` and `version`, or
   `{"error": "version", "version": 1}`. Each side checks the other's user ID.
 - Then one request at a time: `{"id", "do", …}`, `id` a whole number. Every message about it carries its `id`. It ends
   with `{"id", "done": true, …}` or `{"id", "error": kind, "message"}`, and `{"id", "alive": true}` comes every 5 s while
@@ -76,7 +76,8 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
   silent for as long as the client stays.
 
 **Whose turn it is:** the voice service's speech is made at once, beside the one piece another request may be at, and
-no other piece begins until it is done. Everyone else, web users and tools, takes turns, a piece each. The limits per
+no other piece begins until it is done. Everyone else, web users and tools, takes turns, a piece each. A turn ends when
+its piece is made, not when it was read. The limits per
 person stay in the web server. Sixteen voices with their settings stay loaded for the voice service and sixteen for the
 others, so web users' voices never displace the one Jarvis speaks with.
 

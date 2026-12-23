@@ -178,11 +178,13 @@ class SpeechEngine:
         return self.cfg.audio.speech_speed if speed is None else speed
 
     @contextlib.contextmanager
-    def _speaking(self, stopped: Callable[[], bool]) -> Generator[Callable[[], None]]:
-        """Give what is called before each piece of speech, by whose speech it is."""
+    def _speaking(
+        self, stopped: Callable[[], bool]
+    ) -> Generator[tuple[Callable[[], None], Callable[[], None]]]:
+        """Give what is called before each piece of speech and after it, by whose speech it is."""
         if self.lane != "voice":
             with self._turns.one(stopped) as turn:
-                yield turn
+                yield turn.next_piece, turn.end
             return
 
         def between() -> None:
@@ -190,7 +192,7 @@ class SpeechEngine:
                 raise StoppedError
 
         with self._turns.first():
-            yield between
+            yield between, lambda: None
 
     def stream(  # ruff: ignore[too-many-parameters] - what to say and how
         self,
@@ -219,8 +221,9 @@ class SpeechEngine:
             pockettts=audio.pockettts,
         )
         loaded, rate = self._bank.get(self.cfg, target, self._speed(speed), language, self.lane)
-        with self._speaking(stopped) as between:
+        with self._speaking(stopped) as (between, made):
             for piece in loaded.pieces(words, between):
+                made()  # whoever takes it slowly keeps nobody else waiting
                 yield piece.tobytes(), rate()
 
     def speak(
@@ -287,7 +290,7 @@ class SpeechEngine:
     ) -> list[Timed]:
         """Return `text` in a Kokoro voice with how long each of its sounds lasts."""
         kokoro = self._kokoro(voice)
-        with self._speaking(stopped) as between:
+        with self._speaking(stopped) as (between, _made):
             return kokoro.timed(text, speed=speed, between=between)
 
     def symbols(self, voice: str, text: str) -> tuple[str, ...]:
