@@ -193,3 +193,30 @@ fn kind_of(folder: &OwnedFd, name: &OsStr) -> FileType {
         FileType::from_raw_mode(found.st_mode)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn the_first_names_are_kept_and_no_plain_file_is_one() {
+        let place = tempfile::tempdir().unwrap();
+        for name in ["d", "b", "e", "a", "c"] {
+            fs::create_dir(place.path().join(name)).unwrap();
+        }
+        fs::write(place.path().join("README"), "").unwrap();
+        let folder = open_folder(CWD, place.path()).unwrap();
+        let first = |most| {
+            let (names, has_more) = first_names(&folder, most);
+            let names: Vec<String> = names.iter().map(Name::shown).collect();
+            (names.concat(), has_more)
+        };
+        assert_eq!(first(2), ("ab".to_owned(), true));
+        assert_eq!(first(4), ("abcd".to_owned(), true));
+        assert_eq!(first(5), ("abcde".to_owned(), false));
+    }
+}
