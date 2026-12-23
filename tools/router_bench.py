@@ -77,14 +77,14 @@ from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
-from jarvis_host import app, enginelink, osskills, services
+from jarvis_host import app, enginelink, osskills, services, toolprogram
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.rustprocesses import process_ops
 from jarvis_host.pc.rustwatch import screen_watch
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.windows import WindowOps
-from jarvis_host.schedule import JobStore, ScheduleOps
+from jarvis_host.schedule import SESSION, ScheduleOps
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
@@ -1539,7 +1539,8 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     pinned = {
         op.name: op
         for op in ScheduleOps(
-            JobStore(paths.schedule_file(), clock=bench_now),
+            toolprogram.shared(toolprogram.chosen(cfg.tools), SESSION),
+            paths.schedule_file(),
             twelve_hour=cfg.clock.twelve_hour,
             clock=bench_now,
         ).operations()

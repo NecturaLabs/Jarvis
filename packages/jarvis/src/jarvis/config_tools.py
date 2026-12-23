@@ -15,10 +15,9 @@ class ToolsConfig(BaseModel):
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
     windows and installed programs, `memory` what Jarvis keeps about the user (memories, notes, how
     it talks, their details) and the search of earlier sessions, `commands` shell commands,
-    `processes` running programs, `schedule` reminders and scheduled requests and `switching` the
-    changes of mode and profile the model makes. What has no switch is always the program's: sums,
-    the documents of Jarvis Web, the artifacts, the guides the model reads and what Jarvis says of
-    itself.
+    `processes` running programs and `switching` the changes of mode and profile the model makes.
+    What has no switch is always the program's: sums, the documents of Jarvis Web, the artifacts,
+    reminders and scheduled requests, the guides the model reads and what Jarvis says of itself.
     With `gate` on `compare` Python decides whether a call may run and the program is asked too; on
     `rust` the program decides, and a call it gives no answer about is refused.
     Empty `program`: the one built in the checkout's `host-rs/`.
@@ -35,7 +34,6 @@ class ToolsConfig(BaseModel):
     memory: Literal["python", "rust"] = "rust"
     commands: Literal["python", "rust"] = "rust"
     processes: Literal["python", "rust"] = "rust"
-    schedule: Literal["python", "rust"] = "rust"
     gate: Literal["python", "compare", "rust"] = "rust"
     switching: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
@@ -53,7 +51,6 @@ class ToolsConfig(BaseModel):
             memory="python",
             commands="python",
             processes="python",
-            schedule="python",
             gate="python",
             switching="python",
         )

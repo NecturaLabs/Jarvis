@@ -135,7 +135,7 @@ RETIRED: dict[str, tuple[str, ...]] = {
     # Requests queue instead of the one; the speech process is always used.
     "audio": ("pc_audio_cooldown_s", "speech_process"),
     # `jarvis-tools` does it, whatever they say.
-    "tools": ("calculate", "documents", "about", "guides", "artifacts"),
+    "tools": ("calculate", "documents", "about", "guides", "artifacts", "schedule"),
     "webchat": ("engine", "engine_accounts"),  # the Rust engine answers everyone
 }
 

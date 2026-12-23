@@ -4,6 +4,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from schedule_jobs import JobStore, ScheduleOps, schedule_program
 from test_agent import Counter, ScriptedModel
 
 from jarvis.agent import Agent, Hooks
@@ -11,10 +12,11 @@ from jarvis.audit import AuditLog
 from jarvis.operations import Registry, request_scope
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
-from jarvis_host.schedule import JobStore, ScheduleOps
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+__all__ = ["schedule_program"]  # it works beside every test here
 
 
 def _call(name: str, args: dict[str, Any] | None = None, call_id: str = "c1") -> dict[str, Any]:

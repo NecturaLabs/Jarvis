@@ -1,6 +1,6 @@
-"""One of many that use one file of reminders at once, through Python or through the Rust program.
+"""One of many that use one file of reminders at once, each through a program of its own.
 
-`python schedule_crowd.py <side> <folder> <seed> <seconds> <program> [kill]` sets, cancels, lists
+`python schedule_crowd.py <folder> <seed> <seconds> <program> [kill]` sets, cancels, lists
 and takes jobs, and begins those that anyone was given, for a clock that runs fast. It writes what
 it did, a JSON line each, to `<folder>/did-<seed>`. `test_schedule_program.py` starts them and
 compares what they say. With `kill` it also kills its own program now and then, at any moment.
@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import random
+import re
 import signal
 import sys
 import threading
@@ -20,7 +21,6 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.operations import OperationError, UncertainOutcomeError
 from jarvis_host import toolprogram
-from jarvis_host.rustschedule import RustJobStore, RustScheduleOps
 from jarvis_host.schedule import JobStore, ScheduleOps, job_of
 from jarvis_host.toolprogram import ToolProgram
 
@@ -31,29 +31,24 @@ FAST: Final = 300.0  # seconds of the jobs' clock in a real one
 BEGAN: Final = 1_800_000_000.0
 REPEATS: Final = 0.3  # of the jobs that are set
 LONGER_S: Final = 60.0
+LISTED: Final = re.compile(r"^(\d+)\. .*, .*\.$", re.MULTILINE)  # a job that is still to come
 CANCELS: Final = 0.5  # of the times that it could
 
 
 class Crowd:
     """One member of the crowd."""
 
-    def __init__(self, side: str, folder: Path, seed: int, program: Path) -> None:
-        """Use the file in `folder` through `side`."""
+    def __init__(self, folder: Path, seed: int, program: Path) -> None:
+        """Use the file in `folder` through `program`."""
         super().__init__()
         self._folder = folder
         self._chance = random.Random(seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - so that a run can be repeated
         self._did = (folder / f"did-{seed}").open("a", encoding="utf-8")
         self._began = float((folder / "began").read_text(encoding="utf-8"))
         path = folder / "state" / "schedule.json"
-        self._ops: ScheduleOps
-        self._store: JobStore
-        self.link = ToolProgram(program) if side == "rust" else None
-        if self.link is None:
-            self._store = JobStore(path, self._clock, self._clock)
-            self._ops = ScheduleOps(self._store, clock=self._clock)
-        else:
-            self._store = RustJobStore(self.link, path, self._clock, self._clock)
-            self._ops = RustScheduleOps(self.link, path, clock=self._clock, steady=self._clock)
+        self.link = ToolProgram(program)
+        self._store = JobStore(self.link, path, self._clock, self._clock)
+        self._ops = ScheduleOps(self.link, path, clock=self._clock, steady=self._clock)
         self.added = self.begun = 0
         self._read = 0  # how much of what was given to anyone it has seen
 
@@ -98,9 +93,9 @@ class Crowd:
         self.added += 1
 
     def _take(self) -> None:
-        known, now = self._store.memory(), self._clock()
+        known = self._store.memory()
         try:
-            given = self._store.look(now, now)
+            given = self._store.look()
         except UncertainOutcomeError:
             self._store.remember({**known, "unheard": True})  # as `take_due` does
             raise
@@ -128,20 +123,20 @@ class Crowd:
                 self.begun += begun is True
 
     def _cancel(self) -> None:
-        jobs = self._store.jobs()
+        jobs = LISTED.findall(self._ops.list_jobs({}).text)
         if jobs and self._chance.random() < CANCELS:
             job = self._chance.choice(jobs)
-            self._tell(cancels=job.id)  # first, as the answer may be lost
-            self._tell(cancelled=job.id, ok=self._ops.cancel({"id": str(job.id)}).ok)
+            self._tell(cancels=int(job))  # first, as the answer may be lost
+            self._tell(cancelled=int(job), ok=self._ops.cancel({"id": job}).ok)
 
     def _list(self) -> None:
         self._tell(listed=len(self._ops.list_jobs({}).text.splitlines()))
 
 
-def _main(side: str, folder: str, seed: str, seconds: str, program: str, *more: str) -> None:
-    crowd = Crowd(side, Path(folder), int(seed), Path(program))
+def _main(folder: str, seed: str, seconds: str, program: str, *more: str) -> None:
+    crowd = Crowd(Path(folder), int(seed), Path(program))
     until = time.monotonic() + float(seconds)
-    if "kill" in more and crowd.link is not None:
+    if "kill" in more:
         link = crowd.link
         vars(toolprogram).update(CRASHES=10**9)  # it is started again however often it is killed
 
@@ -161,8 +156,7 @@ def _main(side: str, folder: str, seed: str, seconds: str, program: str, *more: 
         crowd.step()
     time.sleep(0.5)  # nobody is killed any more
     crowd.ask_again()
-    if crowd.link is not None:
-        crowd.link.close()
+    crowd.link.close()
 
 
 if __name__ == "__main__":

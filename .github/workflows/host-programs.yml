@@ -503,9 +503,7 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -p rust_schedule_plugin -m "not local" \
-            tests/test_schedule.py tests/test_schedule_random.py
-          uv run --no-sync pytest -q tests/test_schedule_program.py
+          uv run --no-sync pytest -q -m "not local" tests/test_schedule*.py
 
       - name: The shell commands' tests, with the program at work
         env:

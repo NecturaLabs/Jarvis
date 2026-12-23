@@ -178,7 +178,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `artifacts.py`, `rustartifacts.py` | `artifact_*` tools, by `jarvis-tools`: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
 | `posixutil.py` | POSIX file flags, permissions and locks on every OS. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
-| `schedule.py`, `rustschedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |
+| `schedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py` | How Jarvis is set up. | Take a path from the model; change config. |
 | `calc.py`, `rustcalc.py` | `calculate`: whose numbers a sum has; `jarvis-tools` works it out. | Run the text; work a sum out. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |

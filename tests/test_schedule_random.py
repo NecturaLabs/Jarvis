@@ -9,17 +9,21 @@ import contextlib
 import random
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from schedule_jobs import JobStore, schedule_program
 
 from jarvis.operations import OperationError
 from jarvis.statefile import StateFile
-from jarvis_host.schedule import Due, Job, JobStore, earliest, same_job
+from jarvis_host.schedule import Due, Job, same_job
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+
+__all__ = ["schedule_program"]  # it works beside every test here
 
 START = 1_795_168_800.0  # 2026-11-20 10:00 UTC
 MINUTE, HOUR, DAY = 60.0, 3600.0, 86400.0
@@ -29,6 +33,19 @@ WRONG_BY = (
     *(5 * HOUR, 23 * HOUR, DAY, 400 * DAY),
 )
 STORIES = 60  # for each parameter below
+
+
+def _next(job: Job, after: float) -> float:
+    """Return the first time of a repeating job after `after`, when it is one of its times."""
+    if job.repeat == "every":
+        return after + job.every * MINUTE
+    hour, minute = map(int, job.at.split(":"))
+    day = datetime.fromtimestamp(after).astimezone()
+    for ahead in range(1, 8):
+        then = day + timedelta(days=ahead)
+        if then.weekday() in job.days:
+            break
+    return datetime(then.year, then.month, then.day, hour, minute).astimezone().timestamp()
 
 
 @dataclass(frozen=True)
@@ -161,7 +178,7 @@ class Story:
         while at < self.now - HOUR:
             if at not in times and self.is_lost(job, at):
                 lost.append(at)
-            at = earliest(job, at)
+            at = _next(job, at)
         return lost
 
     def is_lost(self, job: Job, at: float) -> bool:

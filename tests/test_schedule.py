@@ -9,14 +9,22 @@ import stat
 import subprocess
 import sys
 import time
-from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 from zoneinfo import ZoneInfo
 
 import pytest
+from schedule_jobs import (
+    MAX_JOBS,
+    MAX_RESULTS,
+    RESULT_KEEP_S,
+    JobStore,
+    ScheduleOps,
+    planned,
+    schedule_program,
+    spoken_when,
+)
 
-from jarvis.clock import boot_clock
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
 from jarvis.policy import Origin
 from jarvis.statefile import StateFile
@@ -24,22 +32,13 @@ from jarvis_host import schedule
 from jarvis_host.schedule import (
     LATE_REMINDER_S,
     LATE_S,
-    MAX_JOBS,
-    MAX_RESULTS,
     PAUSE_DUE_S,
     POLL_S,
-    RESULT_KEEP_S,
     BusyError,
     Due,
     Job,
-    JobStore,
-    ScheduleOps,
-    earliest,
-    following,
-    plan,
     reminder_words,
     scheduled_request,
-    spoken_when,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +46,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.schedule import Outcome
+
+__all__ = ["schedule_program"]  # it works beside every test here
 
 LONDON = ZoneInfo("Europe/London")
 pytestmark = pytest.mark.usefixtures("london")
@@ -75,7 +76,7 @@ def _local(epoch: float) -> datetime:
 
 
 def _plan(now: float = FRIDAY_10, **args: object) -> Job:
-    return plan({"text": "stretch", **args}, now, 1)
+    return planned({"text": "stretch", **args}, now)
 
 
 # --- when a job falls due ------------------------------------------------------------------------
@@ -106,7 +107,7 @@ def test_a_reminder_at_a_time_of_day_is_due_at_its_next_one(
     at: str, day: str, expected: tuple[int, ...]
 ) -> None:
     args: dict[str, Any] = {"at": at, "day": day} if day else {"at": at}
-    job = plan({"text": "stretch", **args}, FRIDAY_10, 1)
+    job = _plan(**args)
 
     assert _local(job.next).timetuple()[:5] == expected
 
@@ -129,29 +130,8 @@ def test_a_reminder_at_a_time_of_day_is_due_at_its_next_one(
     ],
 )
 def test_a_time_that_cannot_be_a_time_to_come_is_refused(args: dict[str, Any]) -> None:
-    with pytest.raises(ArgumentError):
+    with pytest.raises(OperationError):
         _plan(**args)
-
-
-def test_a_daily_job_comes_back_at_the_same_time_each_day() -> None:
-    job = _plan(at="07:30", repeat="daily")
-
-    assert _local(job.next).timetuple()[:5] == (2026, 11, 21, 7, 30)
-    again = following(job, job.next)
-    assert again is not None
-    assert _local(again).timetuple()[:5] == (2026, 11, 22, 7, 30)
-
-
-def test_a_daily_job_keeps_its_local_time_over_a_summer_time_change() -> None:
-    friday = _at(2026, 3, 27, 12, 0)  # summer time starts at 1:00 on Sunday 29 March
-    job = _plan(friday, at="07:30", repeat="daily")
-
-    again = following(job, job.next)
-
-    assert again is not None
-    assert _local(job.next).timetuple()[:5] == (2026, 3, 28, 7, 30)
-    assert _local(again).timetuple()[:5] == (2026, 3, 29, 7, 30)
-    assert again - job.next == 23 * 3600  # the night the clocks went forward was an hour short
 
 
 def test_a_weekday_job_set_on_friday_evening_comes_on_monday() -> None:
@@ -168,15 +148,6 @@ def test_a_weekend_and_a_weekly_job_come_on_their_days() -> None:
     assert _local(weekend.next).strftime("%A") == "Saturday"
     assert _local(weekly.next).strftime("%A %d") == "Wednesday 25"
     assert _local(this_day.next).strftime("%A %d") == "Friday 20"
-
-
-def test_an_every_job_skips_the_times_it_missed() -> None:
-    job = _plan(repeat="every", every_minutes=30)
-    assert job.next == FRIDAY_10 + 1800
-
-    later = following(job, job.next + 2 * 3600 + 60)  # two hours late
-
-    assert later == job.next + 5 * 1800
 
 
 @pytest.mark.parametrize(
@@ -205,7 +176,7 @@ def test_an_every_job_skips_the_times_it_missed() -> None:
     ],
 )
 def test_when_a_job_is_due_is_said_plainly(args: dict[str, Any], said: str) -> None:
-    assert spoken_when(_plan(**args), FRIDAY_10, twelve_hour=True) == said
+    assert spoken_when({"text": "stretch", **args}, FRIDAY_10) == said
 
 
 def test_a_late_one_off_reminder_is_still_said_but_nothing_else_is() -> None:
@@ -311,8 +282,8 @@ def test_nothing_is_due_before_its_time_and_the_file_is_not_read_each_time(
     store, clock = _store(tmp_path)
     store.add({"text": "tea", "in_minutes": 5})
     reads: list[int] = []
-    read = store._read  # counted, to show the file is left alone
-    monkeypatch.setattr(store, "_read", lambda: reads.append(1) or read())
+    look = store.look  # counted, to show the file is left alone
+    monkeypatch.setattr(store, "look", lambda: reads.append(1) or look())
 
     for _ in range(50):
         clock.now += POLL_S
@@ -600,11 +571,7 @@ def test_the_arguments_are_checked_before_anything_is_kept(tmp_path: Path) -> No
 
 
 def test_a_repeat_asked_more_often_than_the_floor_runs_at_the_floor() -> None:
-    op = next(
-        op
-        for op in ScheduleOps(JobStore.__new__(JobStore)).operations()
-        if op.name == "schedule_add"
-    )
+    op = next(op for op in ScheduleOps(None).operations() if op.name == "schedule_add")
 
     args = validate_args(op, {"text": "stretch", "every_minutes": 1})
 
@@ -612,14 +579,14 @@ def test_a_repeat_asked_more_often_than_the_floor_runs_at_the_floor() -> None:
 
 
 def test_only_listing_changes_nothing() -> None:
-    ops = ScheduleOps(JobStore.__new__(JobStore))
+    ops = ScheduleOps(None)
     effects = {op.name: op.side_effect for op in ops.operations()}
 
     assert effects == {"schedule_add": True, "schedule_list": False, "schedule_cancel": True}
 
 
 def test_a_day_that_is_not_one_is_refused() -> None:
-    with pytest.raises(ArgumentError, match="day"):
+    with pytest.raises(OperationError, match="day"):
         _plan(at="09:00", day="someday")
     assert _local(_plan(at="09:00", day=" Monday ").next).strftime("%A") == "Monday"
 
@@ -702,15 +669,11 @@ def test_a_job_added_beside_outside_text_keeps_where_that_text_came_from(tmp_pat
     assert not job.foreign
 
 
-@pytest.mark.parametrize(("foreign", "seen"), [(False, "web"), (True, "")])
-def test_adding_a_request_beside_outside_words_promises_no_check(
-    tmp_path: Path, foreign: bool, seen: str
-) -> None:
+def test_adding_a_request_beside_outside_words_promises_no_check(tmp_path: Path) -> None:
     ops, _ = _ops(tmp_path)
 
-    with request_scope(foreign=foreign) as request:
-        if seen:
-            request.saw(seen)
+    with request_scope(foreign=False) as request:
+        request.saw("web")
         done = _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
         reminder = _run(ops, "schedule_add", text="stretch", in_minutes=5)
 
@@ -723,7 +686,9 @@ def test_a_job_added_from_pc_audio_is_marked_so(tmp_path: Path) -> None:
     ops, store = _ops(tmp_path)
 
     with request_scope(foreign=True):
-        _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
+        with pytest.raises(OperationError):  # the gate refuses it before, too
+            _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
+        _run(ops, "schedule_add", text="stretch", in_minutes=5)
 
     (job,) = store.jobs()
     assert job.foreign
@@ -762,8 +727,9 @@ def test_a_jobs_file_written_before_jobs_kept_their_origin_still_loads(tmp_path:
     path.write_text(json.dumps(old), encoding="utf-8")
     path.chmod(0o600)  # as the store wrote it
 
-    (job,) = JobStore(path).jobs()
+    (due,) = JobStore(path, lambda: 2_000_000_000.0).take_due()
 
+    job = due.job
     assert (job.text, job.foreign, job.outside) == ("pause the music", False, ())
 
 
@@ -794,9 +760,9 @@ def test_odd_origin_fields_read_back_safely(
     path.write_text(json.dumps({"version": 1, "next_id": 2, "jobs": [job]}), encoding="utf-8")
     path.chmod(0o600)
 
-    (loaded,) = JobStore(path).jobs()
+    (due,) = JobStore(path, lambda: 2_000_000_000.0).take_due()
 
-    assert (loaded.foreign, loaded.outside) == read
+    assert (due.job.foreign, due.job.outside) == read
 
 
 # --- plain wording (prompt overhaul) ------------------------------------------------------------
@@ -824,7 +790,7 @@ def test_a_request_added_beside_outside_text_promises_no_check(tmp_path: Path) -
 
 
 def test_the_schedule_parameters_say_what_they_take() -> None:
-    ops = ScheduleOps(JobStore.__new__(JobStore))
+    ops = ScheduleOps(None)
     properties = next(op for op in ops.operations() if op.name == "schedule_add").parameters[
         "properties"
     ]
@@ -1509,8 +1475,8 @@ _NOT_A_JOB = {"id": 9, "action": "explode", "repeat": "none"}
     ],
 )
 @pytest.mark.parametrize("by", ["a look", "a write"])
-def test_a_damaged_entry_is_kept_in_a_copy_and_logged_once(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, where: str, entry: object, by: str
+def test_a_damaged_entry_is_kept_in_a_copy_once(
+    tmp_path: Path, where: str, entry: object, by: str
 ) -> None:
     store, clock = _store(tmp_path)
     store.add({"text": "tea", "in_minutes": 5})
@@ -1533,9 +1499,6 @@ def test_a_damaged_entry_is_kept_in_a_copy_and_logged_once(
     (copy,) = path.parent.glob("schedule.json.bad-*")
     assert copy.read_text(encoding="utf-8") == damaged
     assert stat.S_IMODE(copy.stat().st_mode) == 0o600
-    assert [r.getMessage() for r in caplog.records if copy.name in r.getMessage()] == [
-        f"1 entry of the saved reminders was damaged and left out; the file was kept as {copy.name}"
-    ]
     assert store.jobs()[0].text == "tea"
 
 
@@ -1633,36 +1596,18 @@ def test_a_damaged_jobs_file_is_told_of_as_a_reminder(
     assert after.take_due() == _next_service(tmp_path, clock).take_due() == []
 
 
-def test_a_damaged_jobs_file_is_told_of_once_the_disk_has_room(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store, clock = _store(tmp_path)
-    store.add({"text": "tea", "in_minutes": 5})
-    (tmp_path / "state" / "schedule.json").write_text("not json", encoding="utf-8")
-    with monkeypatch.context() as full:
-        full.setattr(StateFile, "write", _disk_full)
-        for _ in range(3):
-            clock.now += POLL_S
-            with pytest.raises(OSError, match="full"):
-                store.take_due()
-    clock.now += POLL_S
-
-    (due,) = store.take_due()
-
-    assert due.job.text.startswith(_DAMAGED)
-
-
-def test_a_jobs_file_that_cannot_be_set_aside_is_not_written_over(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_jobs_file_that_cannot_be_set_aside_is_not_written_over(tmp_path: Path) -> None:
     store, _ = _store(tmp_path)
     store.add({"text": "tea", "in_minutes": 5})
     path = tmp_path / "state" / "schedule.json"
     path.write_text('{"version": 1, "jobs": {"1": "tea"}}', encoding="utf-8")
-    monkeypatch.setattr(StateFile, "set_aside", lambda _self: None)
+    path.parent.chmod(0o500)
 
-    with pytest.raises(OperationError, match="could not be read"):
-        store.add({"text": "milk", "in_minutes": 5})
+    try:
+        with pytest.raises(OperationError, match="could not be read"):
+            store.add({"text": "milk", "in_minutes": 5})
+    finally:
+        path.parent.chmod(0o700)
 
     assert "tea" in path.read_text(encoding="utf-8")
 
@@ -1820,10 +1765,6 @@ def test_a_time_that_could_not_be_taken_as_the_clock_came_right_comes_at_the_nex
     clock.now += POLL_S
 
     assert _look(store) == ["20 13:00"]
-
-
-def test_the_store_goes_by_a_clock_that_nobody_sets_and_that_goes_on_in_sleep() -> None:
-    assert boot_clock in (JobStore.__init__.__defaults__ or ())
 
 
 @pytest.mark.parametrize("why", ["disk full", "not private"])
@@ -2001,17 +1942,6 @@ def test_a_first_time_that_is_far_off_stays(tmp_path: Path) -> None:
     assert store.jobs() == before
 
 
-def test_the_first_time_after_now_is_the_next_of_a_job_whose_clock_was_right() -> None:
-    for args in ({"at": "01:30", "repeat": "daily"}, {"repeat": "every", "every_minutes": 7}):
-        job = _plan(now=_at(2026, 10, 24, 3, 0), **args)
-        for _ in range(300):
-            later = following(job, job.next)
-            assert later is not None
-            for now in (job.next, (job.next + later) / 2, later - 0.001):
-                assert earliest(job, now) == later
-            job = replace(job, next=later)
-
-
 def _renumbered(tmp_path: Path) -> tuple[JobStore, _Clock, Job]:
     """Return a store whose file was removed while a job was held, and that job.
 
@@ -2100,7 +2030,7 @@ def test_a_job_that_a_busy_file_keeps_from_beginning_is_still_to_be_done(
             store.begin(job)
         assert store.memory() == known
         with pytest.raises(BusyError):
-            store.look(clock.now, clock.now)
+            store.look()
         assert time.monotonic() - began < 4  # the voice hears nothing meanwhile
 
     assert store.begin(job) is (None if restarted else True)

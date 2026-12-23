@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 import numpy as np
 import pytest
+from schedule_jobs import JobStore, schedule_program
 from scripted_model import ScriptedModel, call, say
 from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
@@ -43,7 +44,6 @@ from jarvis_host.schedule import (
     BusyError,
     Due,
     Job,
-    JobStore,
     Outcome,
 )
 from jarvis_host.session import Session
@@ -64,6 +64,8 @@ if TYPE_CHECKING:
 
     from jarvis.agent import Hooks
     from jarvis.model import ChatModel
+
+__all__ = ["schedule_program"]  # it works beside every test here
 
 SILENCE = np.zeros(FRAME, dtype=np.int16)
 SPEECH = np.ones(FRAME, dtype=np.int16)

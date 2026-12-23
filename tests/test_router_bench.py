@@ -1768,6 +1768,7 @@ def test_the_last_request_is_judged_on_what_it_asked_for(tmp_path: Path) -> None
     assert [c.tool for c in result.calls] == ["search_transcripts", "pc_windows"]
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_reminders_and_the_date_line_keep_the_moment_the_time_stub_names(tmp_path: Path) -> None:
     # The reminders run as shipped: on the wall clock, "at 5 pm today" failed as already past in
     # a run started in the evening and passed in one started in the afternoon. The bench pins

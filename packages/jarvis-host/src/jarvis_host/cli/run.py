@@ -48,7 +48,7 @@ from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.persona import PersonaStore
 from jarvis_host.recording import OutputRecorder
-from jarvis_host.rustschedule import job_store
+from jarvis_host.schedule import job_store
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.sing.handover import SongQueue, sweep

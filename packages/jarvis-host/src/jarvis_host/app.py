@@ -108,9 +108,9 @@ from jarvis_host.rustguides import Prompt, guides_for
 from jarvis_host.rustmemory import memory_ops
 from jarvis_host.rustnotes import notes_store
 from jarvis_host.rustpersona import owner_details, persona_store
-from jarvis_host.rustschedule import schedule_ops
 from jarvis_host.rustsessions import transcript_search
 from jarvis_host.rustswitching import switcher_for
+from jarvis_host.schedule import schedule_ops
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops

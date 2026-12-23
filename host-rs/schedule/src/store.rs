@@ -1,4 +1,4 @@
-//! The file of jobs, which Python reads and changes too (`jarvis_host/schedule.py`).
+//! The file of jobs, which the voice service and the tools both have changed (`jarvis_host/schedule.py`).
 //!
 //! Every look at it holds its lock, and what is decided is written before the lock is let go. So a job
 //! that came due is given out once, whoever asks and in whichever language.

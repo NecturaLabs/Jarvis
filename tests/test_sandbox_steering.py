@@ -11,6 +11,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from schedule_jobs import JobStore, schedule_program
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock
 
@@ -33,11 +34,12 @@ from jarvis_host import profileops
 from jarvis_host.app import build, no_action_operation, strata_key_file
 from jarvis_host.notes import NotesStore
 from jarvis_host.persona import PersonaStore
-from jarvis_host.schedule import JobStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+__all__ = ["schedule_program"]  # it works beside every test here
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
@@ -262,7 +264,7 @@ def _live_with_injected_sandbox_session() -> Path:
     store.save("The owner's dentist is Dr. Okafor.")
     store.save("The owner likes jazz.")
     jobs = JobStore(paths.schedule_file())
-    jobs.add({"text": "water the plants", "in_minutes": 600, "action": "say"})
+    jobs.add({"text": "water the plants", "in_minutes": 600, "action": "remind"})
     folder = paths.sandbox_state_dir() / "transcripts"
     kept = Transcript(folder, "chat")
     session = "20261201-100000-bbbbbb"

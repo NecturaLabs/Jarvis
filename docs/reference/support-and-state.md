@@ -288,7 +288,7 @@ those of the conversations.
 |---|---|---|---|
 | `conversation.json`, `chat-conversation.json` | `memory.py` | 1 | set aside |
 | `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
-| `schedule.json` | `schedule.py`, `host-rs/schedule/` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
+| `schedule.json` | `host-rs/schedule/` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
 | `notes.json` | `notes.py`, `host-rs/tools-memory/src/notes.rs` | 1 | set aside by the next change, under the lock |
 | `persona.json` | `persona.py`, `host-rs/tools-memory/src/persona.rs` | 1 | set aside by the next change, under the lock |
 | `mode.json` | `modes.py` | 1 | set aside |

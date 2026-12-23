@@ -797,6 +797,7 @@ def test_both_channels_offer_reminders(tmp_path: Path, channel: Channel) -> None
         assert registry.get(name) is not None
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_reminder_set_with_no_voice_service_running_says_it_will_not_be_said(
     tmp_path: Path,
 ) -> None:

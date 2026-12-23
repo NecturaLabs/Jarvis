@@ -989,7 +989,7 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
 def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -> None:
     script = program(_SILENT)
     config = Config(tools=PYTHON.model_copy(update={"web": "rust", "program": str(script.path)}))
-    always = "artifacts, documents, sums, guides and facts about Jarvis"
+    always = "artifacts, documents, sums, reminders, guides and facts about Jarvis"
 
     assert doctor.tools_program_check(config) == (
         [(True, f"the Rust program for web tools, {always}", "")],

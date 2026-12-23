@@ -1,4 +1,4 @@
-//! Reminders and requests for later (`jarvis_host/rustschedule.py`). The toolbox reads and changes their
+//! Reminders and requests for later (`jarvis_host/schedule.py`). The toolbox reads and changes their
 //! file. What it learned of the file is kept here, and it is told again with each call.
 
 use std::{

@@ -1,5 +1,5 @@
 {
-  "about": "What a reminder's times come to, as both `schedule.py` and `host-rs/schedule` must say. `said` is on a twelve-hour clock, or on that and a 24-hour one. A `wrong` one names its words in `contracts/schedule.json`.",
+  "about": "What a reminder's times come to, as `host-rs/schedule` must say, and `schedule.py` of one that is due. `said` is on a twelve-hour clock, or on that and a 24-hour one. A `wrong` one names its words in `contracts/schedule.json`.",
   "planned": [
     {"zone": "Europe/London", "now": "2026-11-20T10:00:00+00:00", "args": {"text": "tea", "in_seconds": 1}, "next": "2026-11-20T10:00:01+00:00", "said": "in 1 second"},
     {"zone": "Europe/London", "now": "2026-11-20T10:00:00+00:00", "args": {"text": "tea", "in_seconds": 119}, "next": "2026-11-20T10:01:59+00:00", "said": "in 119 seconds"},
