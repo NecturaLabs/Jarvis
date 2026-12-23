@@ -18,7 +18,7 @@ use crate::{
     facts::{FILES, refused},
     failed::Failed,
     names::{Pattern, folded, one_form, text},
-    path::real,
+    path::{plain, real},
 };
 
 /// Where a sandbox finds the results that were too long for the model, below the scratch folder.
@@ -118,7 +118,12 @@ impl Boundary {
 
     /// What a path the model gave leads to. One without a folder is in the workspace: to read, only
     /// if something of that name is there, else it is under home.
-    fn resolve(&self, asked: &str, write: bool) -> Result<PathBuf, Failed> {
+    fn resolve(
+        &self,
+        asked: &str,
+        write: bool,
+        real: fn(&Path) -> PathBuf,
+    ) -> Result<PathBuf, Failed> {
         let asked = asked.trim_matches(is_space);
         if asked.is_empty() || asked.contains('\0') {
             return Err(Failed::new(refused("no_path", "")));
@@ -237,7 +242,7 @@ impl Boundary {
     pub fn readable(&self, asked: &str, folder: bool) -> Result<PathBuf, Failed> {
         let result = if folder { None } else { self.result(asked) };
         let known = result.is_some();
-        let path = result.map_or_else(|| self.resolve(asked, false), Ok)?;
+        let path = result.map_or_else(|| self.resolve(asked, false, real), Ok)?;
         let shown = self.show(&path);
         if !known && !inside(&path, &self.read_roots) {
             return Err(Failed::refused(refused("read_outside", &shown)));
@@ -254,7 +259,16 @@ impl Boundary {
 
     /// The path to write.
     pub fn writable(&self, asked: &str) -> Result<PathBuf, Failed> {
-        let path = self.resolve(asked, true)?;
+        self.judged(self.resolve(asked, true, real)?)
+    }
+
+    /// The same by the names in the path alone, for a sandbox's folders, which are elsewhere here:
+    /// no link of this computer is followed, or told of. Whoever opens the path refuses links.
+    pub fn writable_by_name(&self, asked: &str) -> Result<PathBuf, Failed> {
+        self.judged(self.resolve(asked, true, plain)?)
+    }
+
+    fn judged(&self, path: PathBuf) -> Result<PathBuf, Failed> {
         let shown = self.show(&path);
         let no = |why| Err(Failed::refused(refused(why, &shown)));
         if self.workspace.as_ref() == Some(&path) {
