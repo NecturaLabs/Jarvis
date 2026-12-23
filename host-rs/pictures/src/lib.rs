@@ -27,6 +27,8 @@ use regex_lite::Regex;
 
 pub const PICTURE: Json = LIMITS.at("picture");
 const MOST_PIXELS: usize = PICTURE.at("pixels").whole();
+/// The same for a file on the user's own PC.
+pub const PC_PIXELS: usize = PICTURE.at("pc_pixels").whole();
 const LONGEST_SIDE: u32 = PICTURE.at("side").whole() as u32;
 const LARGEST_PNG: usize = PICTURE.at("png_bytes").whole();
 const QUALITY: u8 = PICTURE.at("jpeg_quality").whole() as u8;
@@ -34,9 +36,9 @@ const QUALITY: u8 = PICTURE.at("jpeg_quality").whole() as u8;
 const COMPRESSION: CompressionType = CompressionType::Level(6);
 /// What the decoder of a PNG may take beside the pixels: a row of 16 bits of four colours each is the most
 /// there is. It unpacks a colour profile into it, too.
-const MEMORY: u64 = MOST_PIXELS as u64 * 8 + (16 << 20);
-/// What a frame may take that is not as large as its screen.
-const FRAME: u64 = MOST_PIXELS as u64 * 4;
+const fn memory(most_pixels: usize) -> u64 {
+    most_pixels as u64 * 8 + (16 << 20)
+}
 
 /// A picture that was checked.
 #[derive(Debug)]
@@ -58,38 +60,51 @@ pub enum Wrong {
 
 impl Wrong {
     pub fn words(self) -> String {
+        self.words_of("image", MOST_PIXELS)
+    }
+
+    /// The same of a picture that is called `name`, of which so many pixels are read.
+    pub fn words_of(self, name: &str, most_pixels: usize) -> String {
         let said = TEXTS.at("picture");
         let said = match self {
             Self::Unknown => said.at("unknown"),
             Self::TooLarge => said.at("too_large"),
             Self::Broken => said.at("broken"),
         };
-        let millions = (MOST_PIXELS / 1_000_000).to_string();
-        let said = said.words().replace("{name}", "image");
-        said.replace("{millions}", &millions)
+        let millions = (most_pixels / 1_000_000).to_string();
+        let said = said.words().replace("{millions}", &millions);
+        said.replace("{name}", name)
     }
 }
 
 /// Reads a picture of any of the formats. A decoder that panics found a broken one.
 pub fn prepare(bytes: &[u8]) -> Result<Picture, Wrong> {
-    catch_unwind(|| read(bytes)).unwrap_or(Err(Wrong::Broken))
+    prepare_up_to(bytes, MOST_PIXELS)
 }
 
-fn read(bytes: &[u8]) -> Result<Picture, Wrong> {
+/// The same with a limit of the caller's.
+pub fn prepare_up_to(bytes: &[u8], most_pixels: usize) -> Result<Picture, Wrong> {
+    catch_unwind(|| read(bytes, most_pixels)).unwrap_or(Err(Wrong::Broken))
+}
+
+fn read(bytes: &[u8], most: usize) -> Result<Picture, Wrong> {
     let file = Cursor::new(bytes);
     match image::guess_format(bytes) {
         // It reads all before the pixels at once, so it is told its limits first.
-        Ok(ImageFormat::Png) => drawn(PngDecoder::with_limits(file, up_to(MEMORY)), false),
-        Ok(ImageFormat::Bmp) => drawn(BmpDecoder::new(file), false),
-        Ok(ImageFormat::Gif) => drawn(GifDecoder::new(file), true),
+        Ok(ImageFormat::Png) => {
+            let decoder = PngDecoder::with_limits(file, up_to(memory(most)));
+            drawn(decoder, false, most)
+        }
+        Ok(ImageFormat::Bmp) => drawn(BmpDecoder::new(file), false, most),
+        Ok(ImageFormat::Gif) => drawn(GifDecoder::new(file), true, most),
         Ok(ImageFormat::WebP) if is_as_long_as_it_says(bytes) => {
-            if has_too_many_pixels(bytes) {
+            if has_too_many_pixels(bytes, most) {
                 return Err(Wrong::TooLarge);
             }
-            drawn(WebPDecoder::new(file), false)
+            drawn(WebPDecoder::new(file), false, most)
         }
         // Its decoder makes up what is missing at the end.
-        Ok(ImageFormat::Jpeg) => drawn(JpegDecoder::new(file), false).and_then(|picture| {
+        Ok(ImageFormat::Jpeg) => drawn(JpegDecoder::new(file), false, most).and_then(|picture| {
             let is_whole = ends(bytes).ok_or(Wrong::Broken);
             is_whole.map(|()| picture)
         }),
@@ -104,14 +119,19 @@ fn up_to(bytes: u64) -> Limits {
 }
 
 /// With `may_be_opaque` its alpha channel says nothing: a GIF is decoded with one in any case.
-fn drawn(decoder: ImageResult<impl ImageDecoder>, may_be_opaque: bool) -> Result<Picture, Wrong> {
+fn drawn(
+    decoder: ImageResult<impl ImageDecoder>,
+    may_be_opaque: bool,
+    most: usize,
+) -> Result<Picture, Wrong> {
     let mut decoder = decoder.map_err(|_| Wrong::Unknown)?;
     let (width, height) = decoder.dimensions();
-    if width as usize * height as usize > MOST_PIXELS {
+    if width as usize * height as usize > most {
         return Err(Wrong::TooLarge);
     }
+    // A frame may be larger than its screen.
     decoder
-        .set_limits(up_to(FRAME))
+        .set_limits(up_to(most as u64 * 4))
         .map_err(|_| Wrong::Broken)?;
     let turned = orientation(&mut decoder);
     let drawn = DynamicImage::from_decoder(decoder).map_err(|_| Wrong::Broken)?;
@@ -273,14 +293,14 @@ fn is_as_long_as_it_says(bytes: &[u8]) -> bool {
 
 /// Whether a picture in a WebP has more pixels than may be. The decoder compares it with the canvas, whose
 /// pixels are counted, only once it is decoded.
-fn has_too_many_pixels(bytes: &[u8]) -> bool {
+fn has_too_many_pixels(bytes: &[u8], most: usize) -> bool {
     let pixels = |head: &[u8]| {
         let side = |at: usize| usize::from(u16::from_le_bytes([head[at], head[at + 1]]) & 0x3FFF);
         side(14) * side(16)
     };
     let is_picture = |head: &&[u8]| head.starts_with(b"VP8 ") && head[11..14] == [0x9D, 0x01, 0x2A];
     let mut pictures = bytes.windows(18).filter(is_picture);
-    pictures.any(|head| pixels(head) > MOST_PIXELS)
+    pictures.any(|head| pixels(head) > most)
 }
 
 /// Finds the end of a JPEG by its marks.
@@ -379,6 +399,13 @@ mod tests {
         assert_eq!(prepare(&bytes).unwrap_err(), Wrong::TooLarge);
         let words = "image is too large to read (over 24 million pixels)";
         assert_eq!(Wrong::TooLarge.words(), words);
+        // The user's own PC reads larger ones, up to a limit as well.
+        assert_eq!(
+            prepare_up_to(&bytes, 25_000_000).unwrap_err(),
+            Wrong::Broken
+        );
+        let words = "a.png is too large to read (over 40 million pixels)";
+        assert_eq!(Wrong::TooLarge.words_of("a.png", PC_PIXELS), words);
         for odd in [&b""[..], b"GIF89a", b"<svg/>", b"\x89PNG\r\n\x1a\n"] {
             assert_eq!(prepare(odd).unwrap_err(), Wrong::Unknown, "{odd:?}");
         }

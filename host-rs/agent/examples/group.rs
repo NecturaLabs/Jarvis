@@ -3,8 +3,10 @@
 //! `group <front: ask|acp> <mode: normal|coding>` reads a line of JSON for each call:
 //! `{"tool", "args", "request": {…}, "message", "beside", "has_acted", "heard", "is_contained"}`, all but
 //! the first two left out where they are the usual ones. `request` is that of `contracts/cases/gate.json`.
-//! The answer is a line, too: what the gate must know, the bound arguments, and the result or why there is
-//! none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
+//! With `goes_on` it is a call of the same request as the one before. The model reads all of a result, or
+//! what `reads` says: so many characters of its text.
+//! The answer is a line, too: what the gate must know, the bound arguments, the summary, and the result
+//! or why there is none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
 
 use std::{
     io::{self, BufRead as _},
@@ -19,6 +21,7 @@ use jarvis_agent::{
     setup::Setup,
     tool::{Asked, Desk, Done, Failed, Given, Group, Moment, Once},
 };
+use jarvis_engine::inert;
 use jarvis_gate::Request;
 use jarvis_operations::Front;
 use jarvis_services::{Mode, Place};
@@ -60,7 +63,13 @@ fn told(done: Result<Done, Failed>) -> Value {
 }
 
 /// One call from its line.
-fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) -> Value {
+fn call(
+    asked: &Value,
+    setup: &Setup,
+    groups: &[Box<dyn Group>],
+    desk: &Desk,
+    once: &mut Arc<Once>,
+) -> Value {
     let name = asked["tool"].as_str().unwrap_or_default();
     let tool = setup.tools.iter().find(|tool| tool.name == name);
     let group = groups.iter().find(|group| group.has(name));
@@ -83,6 +92,11 @@ fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) ->
         Ok(request) => request,
         Err(error) => return json!({"wrong": error.to_string()}),
     };
+    if asked["goes_on"] != true {
+        *once = Arc::default();
+    }
+    let reads = asked["reads"].as_u64().map(usize::try_from);
+    let reads = reads.and_then(Result::ok).unwrap_or(usize::MAX);
     let moment = Moment {
         request: Arc::new(request),
         is_contained: asked["is_contained"] == true,
@@ -92,7 +106,7 @@ fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) ->
         has_acted: asked["has_acted"] == true,
         until: Instant::now() + Duration::from_secs(90),
         given: Arc::new(Given::default()),
-        once: Arc::new(Once::default()),
+        once: once.clone(),
     };
     let asked = |args| Asked {
         tool,
@@ -107,8 +121,15 @@ fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) ->
         Ok(bound) => group.run(&asked(bound)),
         Err(failed) => Err(failed.clone()),
     };
+    if let (Ok(bound), Ok(done)) = (&bound, &done) {
+        let text: String = inert(&done.text).chars().take(reads).collect();
+        let origin = &done.origin;
+        let read = format!("<data origin=\"{origin}\">{text}</data>\n{}", done.note);
+        group.delivered(&asked(bound), &read);
+    }
     json!({
         "facts": facts.unwrap_or_else(|failed| failed.why.into()),
+        "summary": group.summary(&asked(bound.as_ref().unwrap_or(&args))),
         "bound": bound.ok(),
         "done": told(done),
     })
@@ -143,11 +164,10 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         stop: Stop::default(),
     };
     let groups = groups::all(&desk.values, &desk.place, "a");
+    let mut once = Arc::default();
     for line in io::stdin().lock().lines() {
-        println!(
-            "{}",
-            call(&serde_json::from_str(&line?)?, &setup, &groups, &desk)
-        );
+        let asked = serde_json::from_str(&line?)?;
+        println!("{}", call(&asked, &setup, &groups, &desk, &mut once));
     }
     Ok(ExitCode::SUCCESS)
 }

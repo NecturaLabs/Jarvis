@@ -1594,8 +1594,10 @@ dependencies = [
 name = "jarvis-tools-pc"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "fancy-regex",
  "getrandom 0.4.4",
+ "jarvis-pictures",
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-web",

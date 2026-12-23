@@ -55,27 +55,10 @@ LOG = logging.getLogger(__name__)
 SESSION: Final = "desktop"  # the program keeps nothing between two calls
 # How long a program that hangs is waited for. What leaves something behind has less than that to
 # begin it, so that the program says by itself that it is too late.
-WITHIN_S: Final = {
-    "pc_windows": 10.0,
-    "installed_programs": 10.0,
-    "pc_screenshot": 60.0,
-    "check_app": 10.0,
-    "open_app": 45.0,
-    "open_url": 20.0,
-    "check_window": 10.0,
-    "pc_window": 45.0,
-    "check_close": 10.0,
-    "pc_window_close": 20.0,
-    "check_volume": 10.0,
-    "pc_volume": 30.0,
-    "check_media": 60.0,
-    "pc_media": 60.0,
-    "check_power": 10.0,
-    "pc_power": 60.0,
-}
+WITHIN_S: Final[dict[str, float]] = contract.DESKTOP["calls"]["within_s"]
 PICTURE_S: Final = 30.0
-BEGIN_S: Final = 10.0
-LOST: Final = "the tool program ended or hung after it was told to do it"
+BEGIN_S: Final[float] = contract.DESKTOP["calls"]["begin_s"]
+LOST: Final[str] = contract.DESKTOP["calls"]["lost"]
 # What the programs that take and copy a picture need to find the screen.
 SCREEN: Final = ("PATH", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "TMPDIR")
 

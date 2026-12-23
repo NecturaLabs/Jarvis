@@ -19,7 +19,7 @@ use jarvis_agent::{
 use jarvis_operations::Front;
 use jarvis_services::{Mode, Place};
 use jarvis_settings::folders::Folders;
-use jarvis_system::scope::Stop;
+use jarvis_system::scope::{Runner, Stop, Systemd};
 use jarvis_toolbox::Toolbox;
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde_json::{Value, json};
@@ -90,7 +90,13 @@ impl Home {
     }
 
     pub fn desk(&self, wire: Arc<Nowhere>) -> Desk {
+        self.desk_with(wire, Arc::new(Systemd))
+    }
+
+    /// The same with what runs commands in the place of systemd.
+    pub fn desk_with(&self, wire: Arc<Nowhere>, runner: Arc<dyn Runner>) -> Desk {
         let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+        let here = jarvis_toolbox::Place { runner, ..here };
         let setup = self.setup(Mode::Normal, false).unwrap();
         Desk {
             toolbox: Arc::new(Toolbox::new(here, wire).unwrap()),
