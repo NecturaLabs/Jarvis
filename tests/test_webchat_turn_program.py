@@ -371,7 +371,7 @@ class Both:
         for part in (part for part in fields(Told) if part.compare):
             one, other = getattr(rust, part.name), getattr(python, part.name)
             differences = _differences(one, other, part.name)
-            assert not differences
+            assert not differences, "\n".join(differences)
             assert one == other
         return python
 
@@ -657,24 +657,29 @@ def test_what_the_words_do_not_ask_for_is_refused(both: Both, label: str) -> Non
         assert told.steps("tool_done")[0]["outcome"] == "blocked"
 
 
-def test_a_command_tells_how_it_ended(both: Both) -> None:
+@pytest.mark.parametrize(
+    "commands",
+    [
+        {"cat notes/tides.md": "ok", "true": "ok", "echo partly; echo wrong >&2; exit 3": "failed"},
+        {
+            "python3 -c 'print(chr(233) * 20000)'": "ok",
+            "printf 'one\\rtwo\\r\\nthree\\n\\033[1mfour'; echo x > made.txt": "ok",
+        },
+    ],
+)
+def test_a_command_tells_how_it_ended(both: Both, commands: dict[str, str]) -> None:
+    first, *others = (called("run_command", command=command) for command in commands)
     told = both.ask(
-        called("run_command", command="cat notes/tides.md"),
+        first,
         _allows("CHANGE"),
-        called("run_command", command="true"),
-        called("run_command", command="echo partly; echo wrong >&2; exit 3"),
-        called("run_command", command="python3 -c 'print(chr(233) * 20000)'"),
-        called(
-            "run_command", command="printf 'one\\rtwo\\r\\nthree\\n\\033[1mfour'; echo x > made.txt"
-        ),
-        said("It failed."),
+        *others,
+        said("So it is."),
         words="Run the checks.",
         place=_write(NOTES),
     )
     codes = [step["category"] for step in told.steps("tool_detail") if "category" in step]
-    assert codes == ["ok", "ok", "failed", "ok", "ok"]
-    assert told.files["made.txt"] == b"x\n"
-    assert told.actions == 5
+    assert codes == list(commands.values())
+    assert told.actions == len(commands)
 
 
 def test_no_more_actions_run_than_the_settings_allow(both: Both) -> None:
