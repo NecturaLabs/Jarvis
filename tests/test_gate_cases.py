@@ -255,14 +255,20 @@ def _proof(case: Json, root: Path, records: Path | None = None) -> Proof:
     )
 
 
-def allowed(case: Json, root: Path) -> Json:
-    """Return the server's answer to an edit or command, once the user's words were checked."""
+def checked_words(case: Json, root: Path) -> Proof:
+    """Return what is known of a request whose words were checked."""
     held = _proof(case, root)
     left = case.get("left", {})
     held.prior_project = left.get("project", "")
     held.prior_project_file = left.get("file", False)
     held.task.update(case["task"])
     held.bind_target()  # as the check does, once it is through
+    return held
+
+
+def allowed(case: Json, root: Path) -> Json:
+    """Return the server's answer to an edit or command, once the user's words were checked."""
+    held = checked_words(case, root)
     held.record.reviews.update(dict.fromkeys(case.get("reviews", ()), ""))
     held.change_check = lambda _request: case["scope"]
     request = Request(foreign=False, typed=case.get("words", ""))
