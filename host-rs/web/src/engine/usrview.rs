@@ -20,7 +20,7 @@ use std::{
 use jarvis_contracts::Json;
 
 const SHOWN: Json = Json::new(include_str!("../../../../contracts/sandbox/view.json"));
-const PROGRAMS: [&str; 148] = SHOWN.at("programs").list();
+const PROGRAMS: [&str; 149] = SHOWN.at("programs").list();
 const LIBRARIES: [&str; 29] = SHOWN.at("libraries").list();
 /// Packages somebody added to the folders above.
 const EMPTIED: [&str; 2] = SHOWN.at("emptied").list();
