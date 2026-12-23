@@ -718,10 +718,9 @@ def test_a_background_command_stopped_while_it_starts_ends_and_is_not_said_to_ru
     scopes = FakeScopes(listening=set())
     shell, started = _background_shell(home, scopes)
     op = shell.operations()[0]
-    looks = iter([False, False])
     args = {"command": "x", "folder": str(home / "Projects" / "game"), "background": True}
 
-    with request_scope(foreign=False, words="serve it", cancelled=lambda: next(looks, True)):
+    with request_scope(foreign=False, words="serve it", cancelled=lambda: bool(started)):
         assert op.prepare is not None
         with pytest.raises(OperationStoppedError):
             op.run(op.prepare(args))
@@ -760,11 +759,10 @@ def test_a_stop_while_the_ports_are_asked_for_still_ends_the_command(
 
 
 def test_a_stopped_background_command_that_was_not_seen_to_end_is_said_so(home: Path) -> None:
-    shell, _ = _background_shell(home, FakeScopes(listening=set(), gone=False))
-    looks = iter([False, False])
+    shell, started = _background_shell(home, FakeScopes(listening=set(), gone=False))
 
     with pytest.raises(UncertainOutcomeError, match="may still be running"):
-        _start_background(shell, home, lambda: next(looks, True))
+        _start_background(shell, home, lambda: bool(started))
 
 
 @pytest.mark.parametrize("gone", [True, False])
