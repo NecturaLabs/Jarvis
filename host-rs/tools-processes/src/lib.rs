@@ -4,7 +4,7 @@
 //! A process is chosen by its number and never by a name or a pattern. Python keeps which numbers a
 //! request was shown, and asks whose request it is.
 
-mod bounded;
+pub mod bounded;
 mod disks;
 mod facts;
 mod find;
@@ -12,7 +12,7 @@ mod names;
 mod programs;
 mod protected;
 mod report;
-mod sensors;
+pub mod sensors;
 mod stats;
 mod stop;
 mod table;

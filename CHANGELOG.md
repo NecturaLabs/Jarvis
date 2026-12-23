@@ -23,7 +23,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web and the terminal client refuse their users two uses of the web: sexual content involving minors, and planning
   violence or terrorism. The served model judges each search, address, download and site that a command contacts with
   the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
-  allowed, and so does what is unclear; what is refused is looked at a second time first. Your own requests are not judged. `jarvisctl webchat filter` lists both and
+  allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt people counts also when it is told without a violent word. Your own requests are not judged. `jarvisctl webchat filter` lists both and
   switches the one about violence off or on; the one about minors is always on.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
@@ -82,9 +82,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
-  holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
+  listens to the page and to the client, reads replies aloud and gives the samples of voices, while the speech models
+  stay in Python. A recording is not kept when its page has left before its words came, and an account may have three
+  replies or samples spoken at once. It decides what the client may
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
-  model server off, a look-up that must be checked first is refused at once. It signs accounts in at Spotify
+  model server off, a look-up that must be checked first is refused at once. It answers for an account's
+  profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
   restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
@@ -299,6 +302,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl doctor` looks at every part at the same time, and reads a model file whole only when it is new or changed
+  since the last look; before, it read all of them each time. A service, a program or a drive that hangs costs a
+  limited time, and is named. The doctor also works when the Python part of Jarvis does not run, which it then says.
+- `jarvisctl doctor` says when `jarvisctl` never starts its Rust program, why, and how to mend it: when a group may write
+  to the program, for example, or when `host-rs/target` is a link out of the checkout.
+- `jarvisctl doctor --essential`, which `install.sh` runs, reports a speech server on another computer that does not
+  answer as a note, so an installation goes on without it.
+- `jarvisctl doctor` says why the file with the model server's key is refused, puts quotes around the paths in the
+  commands it proposes, and shows control characters in names and answers as `�`.
+- When the speech process does not answer, `jarvisctl doctor` gives the command that restarts it.
 - `redact_docx`, `redact_xlsx` and `redact_pdf` find a value beside or below its label, in tables, merged cells and over
   two lines, in the usual ways of writing phone numbers, dates and record numbers. Once a label has told what a record
   number or date of birth is, it is taken out everywhere in the document. The tools look through the whole file and
@@ -1435,6 +1448,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.
+- A watch on a program that cannot be checked any more names the program instead of the screen.
 - A watch on a program ends when three looks in a row fail, not after any three. The same goes for a watch for a freeze
   while its window is out of sight.
 - When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.

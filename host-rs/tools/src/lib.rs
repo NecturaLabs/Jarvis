@@ -52,7 +52,7 @@ use tokio::{
     task::{AbortHandle, JoinError},
 };
 
-/// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
+/// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
 pub const PROTOCOL: u32 = 4;
 /// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
 /// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.
@@ -661,10 +661,9 @@ impl Program {
                 };
                 let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
                 let filters = Filters::without(&asked.off);
-                let question = if asked.again {
-                    filters.second(&requests, &asked.user)
-                } else {
-                    filters.question(&requests, &asked.user)
+                let question = match &asked.again {
+                    Some(refused) => filters.second(&requests, &asked.user, refused),
+                    None => filters.question(&requests, &asked.user),
                 };
                 // More than can be judged at once: nothing may leave, and the caller says so.
                 return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
@@ -738,9 +737,8 @@ struct Judged {
     requests: Vec<Leaving>,
     user: String,
     off: Vec<String>,
-    /// The first look refused them.
-    #[serde(default)]
-    again: bool,
+    /// The filter that refused them at the first look.
+    again: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1344,7 +1342,7 @@ mod tests {
         let name = &question["tool"]["function"]["name"];
         assert_eq!(question["messages"][1]["role"], "user");
         let mut again = asked.clone();
-        again["again"] = json!(true);
+        again["again"] = json!("violence");
         let again = result_of("filter_question", again).await;
         assert!(again["max_tokens"].as_u64() > question["max_tokens"].as_u64());
         assert_eq!(again["messages"][1], question["messages"][1]);

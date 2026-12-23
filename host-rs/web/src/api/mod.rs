@@ -5,14 +5,18 @@
 
 mod artifacts;
 mod chats;
+mod diagnostics;
 mod document;
 mod files;
 pub mod gateway;
+mod image;
 mod known;
+mod memories;
 mod oauth;
 mod own;
 mod owner;
 mod places;
+mod profile;
 pub mod room;
 mod send;
 mod shared;
@@ -21,12 +25,13 @@ pub mod sites;
 pub mod spotify;
 #[cfg(test)]
 mod tests;
+mod voice;
 mod waiting;
 
 use std::{
     cell::OnceCell,
     path::PathBuf,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -61,9 +66,13 @@ use crate::{
     workspace::{LARGEST_PREVIEW, download::Walks},
 };
 pub use chats::is_id;
+pub use diagnostics::Told as Checked;
 use known::Known;
 use oauth::{Exchange, Google};
+pub use profile::Told as Settled;
 use room::{Patience, Place, Rooms};
+use voice::is_recording;
+pub use voice::is_socket;
 
 /// What every request may send.
 pub const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
@@ -184,6 +193,28 @@ impl<T> AfterChange<T> for anyhow::Result<T> {
 
 type Answer = Result<Said, Halt>;
 
+/// Why the body of a request is not read.
+#[derive(Debug)]
+pub enum Turned {
+    /// The Python server says why.
+    HandOn,
+    /// There is no room for it. Whose it is, for the log, here and below.
+    NoRoom(String),
+    Said(Box<Said>, String),
+}
+
+impl From<anyhow::Error> for Turned {
+    fn from(_: anyhow::Error) -> Self {
+        Self::HandOn
+    }
+}
+
+impl From<Halt> for Turned {
+    fn from(_: Halt) -> Self {
+        Self::HandOn
+    }
+}
+
 /// A request with its whole body read.
 struct Asked<'a> {
     wanted: &'a Wanted,
@@ -292,6 +323,19 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/device/token") => Anyone(Api::device_token),
         (true, "/device/logout") => Anyone(Api::device_sign_out),
         (false, "/api/me") => Anyone(Api::me),
+        (false, "/api/wake") => Member(Api::wake),
+        (false, "/api/vad/model") => Member(Api::vad),
+        (false, path) if is_socket(path) => Anyone(Api::no_socket),
+        // `Api::answer` has them answered elsewhere.
+        (false, "/api/voice-preview") | (true, "/api/speak" | "/api/transcribe") => {
+            Member(|_, _, _| Err(Halt::HandOn))
+        }
+        (false, "/api/diagnostics") => Member(Api::diagnostics),
+        (false, "/api/profile") => Member(Api::profile),
+        (true, "/api/profile") => Member(Api::change_profile),
+        (false, "/api/memories") => Member(Api::memories),
+        (true, "/api/memories/forget") => Member(Api::forget_memories),
+        (true, "/api/notes/forget") => Member(Api::forget_notes),
         (true, "/api/consent") => Anyone(Api::consent),
         (true, "/api/preferences") => Member(Api::preferences),
         (false, "/api/usage") => Member(Api::usage),
@@ -383,13 +427,28 @@ pub fn is_for_computers(path: &str) -> bool {
     path.starts_with("/device/") || gateway::is_of_it(path)
 }
 
+/// Whether its work ends when its client leaves.
+pub fn ends_with_its_client(path: &str) -> bool {
+    gateway::ends_with_its_computer(path) || voice::is_work(path)
+}
+
 /// How long to wait for a body of `length` bytes.
 pub fn patience(path: &str, length: usize) -> Patience {
-    if gateway::is_of_it(path) {
+    if gateway::is_of_it(path) || is_file(path) {
         gateway::patience(path, length)
     } else {
         Patience::new(Duration::from_secs(10), Duration::from_secs(5))
     }
+}
+
+/// Whether `path` takes a file as it is, and not JSON.
+pub fn is_file(path: &str) -> bool {
+    is_picture(path) || is_recording(path)
+}
+
+/// Whether `path` takes a picture as it is, and not JSON.
+pub fn is_picture(path: &str) -> bool {
+    path == image::PATH
 }
 
 /// Whether a page's own form sends `path`: with a query, and with nothing in its body.
@@ -399,9 +458,13 @@ pub fn is_form(path: &str) -> bool {
 
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
 pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
+    if is_post && is_picture(path) {
+        return Some(image::LARGEST);
+    }
     route(is_post, path).map(|_| match path {
         "/api/files/save" | "/api/artifacts/create" | "/api/artifacts/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
+        _ if is_recording(path) => voice::LARGEST,
         _ if gateway::is_of_it(path) => gateway::largest_body(path),
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
         _ => LARGEST_BODY,
@@ -413,8 +476,14 @@ pub fn unreadable(path: &str) -> Said {
     if gateway::is_call(path) {
         return gateway::no_call();
     }
+    if is_picture(path) {
+        return image::too_slow();
+    }
     if gateway::research::is_look_up(path) {
         return gateway::research::invalid();
+    }
+    if is_recording(path) {
+        return voice::too_slow();
     }
     let words = match path {
         "/api/files/create" => "Invalid workspace upload.",
@@ -430,6 +499,8 @@ pub struct Api {
     devices: Devices,
     usage: Arc<Usage>,
     settings: Choices,
+    settled: Settled,
+    diagnostics: diagnostics::Diagnostics,
     chats: Arc<Files>,
     artifacts: Artifacts,
     hosting: sites::Hosting,
@@ -452,7 +523,12 @@ pub struct Api {
     music_in_python: bool,
     under_way: Semaphore,
     places: places::Places,
+    /// The model with which clients find speech, once it was read.
+    finder: Mutex<Option<gateway::voice::Finder>>,
     room: Rooms,
+    uploads: Arc<image::Uploads>,
+    /// Pictures that are decoded now: each takes much memory.
+    decoding: Arc<Semaphore>,
     chats_open: Arc<gateway::chat::Open>,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
@@ -500,6 +576,8 @@ impl Api {
             devices: Devices(db(accounts.devices, 5)),
             usage,
             settings: accounts.settings,
+            settled: accounts.profile,
+            diagnostics: diagnostics::Diagnostics::new(accounts.diagnostics, roots.clone())?,
             chats,
             artifacts: Artifacts(db(accounts.artifacts, 10)),
             hosting: sites::Hosting::new(accounts.sites),
@@ -532,8 +610,11 @@ impl Api {
                 .transpose()?,
             under_way: Semaphore::new(most),
             places: places::Places::default(),
+            finder: Mutex::default(),
             chats_open: Arc::default(),
             room: Rooms::default(),
+            uploads: Arc::default(),
+            decoding: Arc::new(Semaphore::new(image::DECODED_AT_ONCE)),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
             pages: Arc::new(Semaphore::new(most)),
@@ -549,13 +630,20 @@ impl Api {
     }
 
     /// Room for a body this large, or any of a computer: only for someone who may use the site now.
-    /// Otherwise the Python server says what is wrong. Without room this is the account, and the
-    /// body is read by neither.
-    pub async fn takes(
-        self: &Arc<Self>,
-        wanted: &Wanted,
-        length: usize,
-    ) -> Result<Place, Option<String>> {
+    /// Otherwise the Python server says what is wrong. What `Turned` says for itself is the answer, and
+    /// the body is read by neither.
+    pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> Result<Place, Turned> {
+        if is_file(&wanted.path) {
+            let (api, wanted) = (Arc::clone(self), wanted.clone());
+            let taken = spawn_blocking(move || {
+                if is_recording(&wanted.path) {
+                    api.takes_recording(&wanted, length)
+                } else {
+                    api.takes_picture(&wanted, length)
+                }
+            });
+            return taken.await.unwrap_or(Err(Turned::HandOn));
+        }
         let is_from_computer = gateway::is_of_it(&wanted.path);
         let is_small = length <= LARGEST_BODY;
         if length == 0 || is_small && !is_from_computer {
@@ -568,7 +656,7 @@ impl Api {
                 api.may_use(&call.bearer).ok()??
             } else {
                 let session = cookie(call.cookies.as_deref()?, SESSION_COOKIE, wanted.secure);
-                let user = api.with_provider(api.access.session(&hashed(session)).ok()?)?;
+                let user = api.browser(&hashed(session)).ok()??;
                 if api.refusal(&user).ok()?.is_some() {
                     return None;
                 }
@@ -587,9 +675,9 @@ impl Api {
             Some((place, account))
         });
         match admitted.await.ok().flatten() {
-            None => Err(None),
+            None => Err(Turned::HandOn),
             Some((Some(place), _)) => Ok(place),
-            Some((None, account)) => Err(Some(account)),
+            Some((None, account)) => Err(Turned::NoRoom(account)),
         }
     }
 
@@ -611,6 +699,12 @@ impl Api {
         }
         if gateway::research::is_look_up(&wanted.path) {
             return self.look_up(wanted, &body, request).await;
+        }
+        if voice::is_work(&wanted.path) {
+            return self.voice_of_page(wanted, body, request).await;
+        }
+        if is_picture(&wanted.path) {
+            return self.picture(wanted, body, request).await;
         }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
@@ -666,16 +760,22 @@ impl Api {
                 Ok(computer) => answer(self, &asked, &computer.profile),
                 Err(refused) => Ok(refused),
             },
-            Route::Member(answer) => {
-                let Some(user) = self.identity(&asked)? else {
-                    return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));
-                };
-                match self.refusal(&user)? {
-                    Some(refused) => Ok(refused),
-                    None => answer(self, &asked, &user),
-                }
-            }
+            Route::Member(answer) => match self.member(&asked)? {
+                Ok(user) => answer(self, &asked, &user),
+                Err(refused) => Ok(refused),
+            },
         }
+    }
+
+    /// Who is signed in and accepted the terms, or the answer to anyone else.
+    fn member(&self, asked: &Asked<'_>) -> anyhow::Result<Result<Identity, Said>> {
+        let Some(user) = self.identity(asked)? else {
+            return Ok(Err(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST)));
+        };
+        Ok(match self.refusal(&user)? {
+            Some(refused) => Err(refused),
+            None => Ok(user),
+        })
     }
 
     /// Who is signed in, with a provider the site still has.
@@ -695,6 +795,14 @@ impl Api {
     fn is_still(&self, asked: &Asked<'_>, user: &Identity) -> anyhow::Result<bool> {
         let now = self.identity(asked)?;
         Ok(now.is_some_and(|now| now.profile == user.profile))
+    }
+
+    /// Who is signed in with what is kept of a browser's cookie.
+    fn browser(&self, session: &str) -> anyhow::Result<Option<Identity>> {
+        if session.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.with_provider(self.access.session(session)?))
     }
 
     fn with_provider(&self, user: Option<Identity>) -> Option<Identity> {
@@ -764,6 +872,11 @@ impl Api {
 
     fn settings(&self, user: &Identity) -> anyhow::Result<Map<String, Value>> {
         settings::read(&self.chats.profiles.join(&user.profile), &self.settings)
+    }
+
+    /// The folder of an account.
+    fn folder_of(&self, user: &Identity) -> PathBuf {
+        self.chats.profiles.join(&user.profile)
     }
 
     /// Signs one browser out. The session closes first, so that nothing it sends meanwhile

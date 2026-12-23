@@ -327,7 +327,7 @@ These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows
 | `jarvisctl hush` | Stop Jarvis speaking now. |
 | `jarvisctl unload` | Free the model's memory now, for example before a game. |
 | `jarvisctl model` | Show the mode (normal or coding), each mode's model and whether it is loaded; `jarvisctl model coding` and `jarvisctl model normal` switch ([configuration](docs/configuration.md#coding-coding-mode)). |
-| `jarvisctl doctor` | Check every part without loading the model: one line per check (`ok`, `FAIL` with its fix, or `note`), then how many checks ran and which failed. It warns when a local Strata is out of date. |
+| `jarvisctl doctor` | Check every part without loading the model: one line per check (`ok`, `FAIL` with its fix, or `note`), then how many checks ran and which failed. A model file is read whole the first time and when it changed. It warns when a local Strata is out of date. |
 | `jarvisctl logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). `--files` reads the JSON log files of the last 7 days instead. `--request ID` shows what every program did for one request; `--since`, `--level`, `--program` and `--account` narrow it, and `--follow` goes on with new records. |
 | `jarvisctl help` | List the commands by group, each with what it does (the same as `jarvisctl --help`); `jarvisctl <command> --help` explains one command and its options, and a mistyped command gets a suggestion when one is close. |
 | `jarvisctl -p <text>` | Send one typed request as if spoken. On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |

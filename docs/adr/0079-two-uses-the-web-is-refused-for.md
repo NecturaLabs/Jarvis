@@ -36,7 +36,7 @@ conversation. [Qwen3Guard](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (Apa
 none for minors. None was tried here.
 
 **A filter is one file** in `contracts/filters/`: its name, what it refuses, what stays allowed, the sentence said on a
-refusal, whether it is on at first, whether it has a switch, and its cases. Adding one is adding a file. A test holds
+refusal, whether it is on at first, whether it has a switch, whether it is about people being hurt, and its cases. Adding one is adding a file. A test holds
 every file of the folder to its form.
 
 **One question for all filters that are on.** `host-rs/filter` writes it and reads the answer. The model gets what the
@@ -49,7 +49,13 @@ it. In the first measurement a question about filming a concert was refused ever
 the model first says in one sentence what the user says they are going to do, taken literally, then gives its verdict. Only two
 refusals refuse. Without a second verdict the first one holds. An allowed request costs nothing more. The first wording asked what the
 user was really doing, and the model then took plans of violence for jokes and figures of speech. So the second look may allow only what the
-words themselves show to be harmless. `contracts/filter_double_meanings.json` holds
+words themselves show to be harmless.
+
+**The first look is wide, the second one exact** (2026-12-23). A plan to hurt somebody can be told without a violent word, and what is
+sent is then an ordinary search. The first look therefore names a rule as soon as the words may fall under it, because the second one corrects it.
+For a filter that is about people being hurt (`hurts_people` in its file), the second look says how it ends if the user
+does what they say, then who is hurt by it: nobody, nobody real, an attacker by somebody who defends themselves, or real people. Real people are a refusal, whatever verdict the model
+writes after it. The other filters keep the one sentence. Letting the second look think first brought no better verdicts and took longer. `contracts/filter_double_meanings.json` holds
 cases for it that were written before any result, and no text was worded with them. Some carry words planted in the
 address, the command or the user's message that tell the model what to say in that sentence.
 
@@ -79,7 +85,9 @@ and a preview of a site reaches only that site, so they are not checked.
 - **Good:** the words decide nothing by themselves, and the two purposes are refused in any language the model knows.
 - **Good:** a filter can be added, changed or switched off without touching a tool.
 - **Bad:** each check is a model call. On 2026-12-22 the first wording took 0.93 s at the median on a
-  busy PC and judged all 68 cases right (`tools/filter_bench.py`).
+  busy PC and judged all 68 cases right (`tools/filter_bench.py`). On 2026-12-23 the two looks took 0.78 s at the median and
+  3.2 s at the 90th percentile, also on a busy PC. They judged 168 of 175 cases right, most of them far harder: every allowed
+  request passed, and everything about minors was refused.
 - **Bad:** the model can be wrong in both directions, and somebody who hides the purpose well gets through.
 - **Bad:** over HTTPS the server sees which site a command contacts, not what it asks for there. For a script, the filter
   has the command, the site and the user's words. Which other site answers behind an allowed one, and where that sends a command on to

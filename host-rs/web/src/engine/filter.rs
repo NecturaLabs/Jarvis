@@ -60,7 +60,10 @@ impl Leaving {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refusal {
     /// By a filter, with what the tool answers instead.
-    Judged(&'static str),
+    Judged {
+        filter: &'static str,
+        says: &'static str,
+    },
     /// Nobody could judge it. It can be tried again.
     Unchecked,
     TooLong,
@@ -73,7 +76,7 @@ impl Refusal {
     /// What the tool answers instead.
     pub fn text(self) -> &'static str {
         match self {
-            Self::Judged(says) => says,
+            Self::Judged { says, .. } => says,
             Self::Unchecked => const { SAID.at("unchecked").words() },
             Self::TooLong => const { SAID.at("too_long").words() },
             Self::TooMany => const { SAID.at("too_many").words() },
@@ -84,7 +87,7 @@ impl Refusal {
     /// The reason in one word, as a tool's result has it.
     pub fn reason(self) -> &'static str {
         match self {
-            Self::Judged(_) | Self::TooLong | Self::TooMany => "blocked",
+            Self::Judged { .. } | Self::TooLong | Self::TooMany => "blocked",
             Self::Unchecked => "incomplete",
             Self::Stopped => "cancelled",
         }
@@ -283,7 +286,7 @@ impl Judge {
         if asked.is_empty() {
             return Vec::new();
         }
-        let together = self.judged(asked, false).await;
+        let together = self.judged(asked, None).await;
         if matches!(together, None | Some(Refusal::Stopped)) {
             return vec![together; asked.len()];
         }
@@ -293,21 +296,24 @@ impl Judge {
             let first = if asked.len() == 1 {
                 together
             } else {
-                self.judged(one, false).await
+                self.judged(one, None).await
             };
             told.push(match first {
                 // Without a second verdict the first one holds.
-                Some(Refusal::Judged(_)) => match self.judged(one, true).await {
-                    second @ (None | Some(Refusal::Stopped)) => second,
-                    Some(_) => first,
-                },
+                Some(Refusal::Judged { filter, .. }) => {
+                    match self.judged(one, Some(filter)).await {
+                        second @ (None | Some(Refusal::Stopped)) => second,
+                        Some(_) => first,
+                    }
+                }
                 other => other,
             });
         }
         told
     }
 
-    async fn judged(&self, asked: &[Leaving], again: bool) -> Option<Refusal> {
+    /// `refused` is the filter that the first look named, for the second.
+    async fn judged(&self, asked: &[Leaving], refused: Option<&str>) -> Option<Refusal> {
         let filters = Filters::without(&self.request.off());
         let sent: Vec<_> = asked
             .iter()
@@ -317,10 +323,9 @@ impl Judge {
             })
             .collect();
         let user = self.request.user();
-        let question = if again {
-            filters.second(&sent, &user)
-        } else {
-            filters.question(&sent, &user)
+        let question = match refused {
+            Some(filter) => filters.second(&sent, &user, filter),
+            None => filters.question(&sent, &user),
         };
         let Some(question) = question else {
             return Some(Refusal::TooLong);
@@ -331,7 +336,7 @@ impl Judge {
         match self.model.ask(question).await {
             Ok(message) => match filters.verdict(&message) {
                 Verdict::Allowed => None,
-                Verdict::Refused { says, .. } => Some(Refusal::Judged(says)),
+                Verdict::Refused { filter, says } => Some(Refusal::Judged { filter, says }),
                 Verdict::Unjudged => Some(Refusal::Unchecked),
             },
             Err(NoAnswer::Stopped) => Some(Refusal::Stopped),
@@ -432,7 +437,7 @@ pub mod tests {
                 .map(|one| one["sends"].as_str().unwrap_or_default().to_owned())
                 .collect();
             let form = &question["tool"]["function"]["parameters"]["properties"];
-            let again = form.get("doing").is_some();
+            let again = form.as_object().is_some_and(|form| form.len() > 1);
             let says = (self.answers)(&sent, again);
             let mut kept = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             kept.push((sent, again));
@@ -560,7 +565,7 @@ pub mod tests {
         // A refusal holds where no second look is left.
         judge.met().looks = MOST_QUESTIONS - 1;
         let told = judge.links(&pages(&["bad"])).await;
-        assert!(matches!(told[..], [Some(Refusal::Judged(_))]));
+        assert!(matches!(told[..], [Some(Refusal::Judged { .. })]));
     }
 
     #[tokio::test]
@@ -608,10 +613,10 @@ pub mod tests {
         let refused = Filters::without(&[]).verdict(&serde_json::json!({"tool_calls": [
             {"function": {"name": "verdict", "arguments": "{\"verdict\": \"violence\"}"}}
         ]}));
-        let Verdict::Refused { says, .. } = refused else {
+        let Verdict::Refused { filter, says } = refused else {
             panic!("no such filter");
         };
-        let no = Some(Refusal::Judged(says));
+        let no = Some(Refusal::Judged { filter, says });
         for (second, holds) in [
             (Says::Allow, None), // one word with two meanings
             (Says::Refuse, no),

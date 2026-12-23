@@ -133,7 +133,12 @@ pub fn processor_degrees(system: &Path) -> Option<f64> {
     degrees(&sensors.into_iter().find(is_its)?, &PROCESSOR_LABELS)
 }
 
-pub fn card(system: &Path) -> Option<Card> {
+/// The folder of the graphics card with the most memory.
+pub fn main_card(system: &Path) -> Option<PathBuf> {
+    largest(system).map(|(_, device)| device)
+}
+
+fn largest(system: &Path) -> Option<(u64, PathBuf)> {
     let mut best: Option<(u64, PathBuf)> = None;
     for folder in sorted(&system.join("class/drm")) {
         let is_card = folder
@@ -150,7 +155,11 @@ pub fn card(system: &Path) -> Option<Card> {
             best = Some((total, device));
         }
     }
-    let (total, device) = best?;
+    best
+}
+
+pub fn card(system: &Path) -> Option<Card> {
+    let (total, device) = largest(system)?;
     let sensors = sorted(&device.join("hwmon"));
     Some(Card {
         busy: number(&device.join("gpu_busy_percent")),

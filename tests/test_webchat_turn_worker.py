@@ -318,8 +318,12 @@ def test_a_program_that_hangs_before_it_asked_for_anything_is_left(program: _Pro
         assert not thread.is_alive()
 
 
-@pytest.mark.usefixtures("quick")
-def test_quiet_work_goes_on_while_each_side_shows_that_it_is_there(program: _Program) -> None:
+def test_quiet_work_goes_on_while_each_side_shows_that_it_is_there(
+    program: _Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Room for a busy PC, on which a sign may be late.
+    monkeypatch.setattr(turn_worker, "PING_S", 0.05)
+    monkeypatch.setattr(turn_worker, "SILENT_S", 1.5)
     lets_go = threading.Event()
 
     def does(_turn: SimpleNamespace) -> str:
@@ -329,11 +333,11 @@ def test_quiet_work_goes_on_while_each_side_shows_that_it_is_there(program: _Pro
     program.engine(does)
     work = program.begin(_message())
     signs = 0
-    for _ in range(15):
+    for _ in range(60):
         signs += work.until("here") is not None
         work.tell({"say": "here"})
     lets_go.set()
-    assert signs == 15  # three times the silence that ends it
+    assert signs == 60  # twice the silence that ends it
     assert not work.until("over")["failed"]
 
 

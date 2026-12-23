@@ -549,7 +549,7 @@ impl Setup<'_> {
 
     fn make_workspace(&mut self, plan: &Plan<'_>) {
         let folder = workspace::folder(&plan.values, &self.place.folders.home);
-        match workspace::trouble(Path::new(&folder)) {
+        match workspace::trouble(Path::new(&folder), true) {
             Some(why) => {
                 let about = [("folder", folder), ("why", why)];
                 self.talk.warn(&said("workspace_unusable", &about));
@@ -772,7 +772,7 @@ fn client_command(strata: &Strata, place: &Place, target: Option<&str>) -> Resul
 }
 
 /// A word for a shell, which finds nothing in it to act on.
-fn quoted(word: &str) -> String {
+pub fn quoted(word: &str) -> String {
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&byte);
     match !word.is_empty() && word.bytes().all(plain) {
         true => word.to_owned(),

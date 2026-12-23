@@ -338,6 +338,70 @@ An event to a single page takes 0.06 ms longer than before: the work is in Pytho
 faster or the same. Before this step, when only the following was in Rust, an event took 0.18 ms to one page and 0.63 ms
 to 20, and the 200 events cost 15 ms of Python and 50 ms of Rust with 20 pages.
 
+## Amendment (2026-12-23): what an account sees of itself, and its pictures
+
+The program answers for an account's profile, its memories and instructions, the pictures people attach, and
+Diagnostics. The answers are the Python server's, and both servers use the same files.
+
+- **Settings.** The page changes three settings in the `config.toml` of the account, with the reader and writer that
+  `jarvisctl` uses (`host-rs/settings`). Comments and all other settings stay. Both servers save under the same lock.
+- **Memories** come from the store in `cli-rs/memory`, whatever `[tools] memory` says: that setting chooses who does it
+  for the model. An instruction or a memory goes only while it is as the page listed it. The audit log has the numbers.
+- **Folders.** A worker can write in an account's folder, so the program opens each step without following a link and works
+  in the open folder.
+- **Pictures** are decoded in the program by the `image` crate, whose decoders hold no C code. Only PNG,
+  JPEG, WebP, GIF and BMP are read, by what the bytes are and not by their name. The pixels are counted before any is decoded, at most
+  two pictures are decoded at once, and what is kept is a new file with nothing in it but the pixels. The sender's
+  session is looked at again once the picture is there. Pixels may differ by a rounding from what Pillow made; size, format and turn do not. Which
+  damaged files can still be shown may differ. A decoder has a limit of memory, and one that fails in any way refuses the picture.
+- **Diagnostics** shows what it showed. The program asks the search service itself whether it is up, at most every 15 seconds.
+- **Asked of the Python server:** whether speech works now and whether the model takes pictures. Its first message has the
+  voices of the owner's own and the usual personality, until the program reads those settings itself.
+- **A graphics driver that hangs** costs Diagnostics one second and the card's figures, not the whole answer.
+
+**What a request takes,** as the median of 30 rounds on a busy PC, each server in turn (8 rounds for the small picture, 5 for
+the photo):
+
+| | Python | Rust |
+|---|---|---|
+| Show the profile | 2.4 ms | 0.7 ms |
+| Change it | 3.3 ms | 0.6 ms |
+| List 50 of 300 memories | 2.3 ms | 0.9 ms |
+| Search them | 2.1 ms | 1.0 ms |
+| Diagnostics | 0.9 ms | 0.6 ms |
+| A picture of 800 × 600 | 12 ms | 3 ms |
+| A photo of 12 megapixels | 888 ms | 626 ms |
+
+Four pictures of 23.6 megapixels at once took the program to 559 MB, and it was back at 20 MB when they were kept.
+
+## Amendment (2026-12-23): the page's voice
+
+The program answers `/api/listen`, `/api/wake-listen`, `/api/wake`, `/api/vad/model`, `/api/transcribe`, `/api/speak` and
+`/api/voice-preview` with the code that already does it for the terminal client. The page has its cookie, its terms and
+its origin where a computer has a token.
+
+- **The speech models stay where they are,** in the Python server or in the speech service (ADR 0069), and speech to text
+  on the user's own speech server. The program asks for them on a socket for each piece of work. Closing it ends the work.
+- **The files stay Python's:** a recording that waits for its request, and a reply that was read aloud, are kept in the
+  same folders with the same rights and for as long. A recording whose page has left before its words came is not kept.
+- **A reply is read aloud while it is written,** as before. Each event goes on as soon as it is spoken, and no more than
+  the page takes. The sign-in is looked at again every second, also while the next event is waited for.
+- **An account has at most three** replies and samples at once. One more is told that the server is busy.
+- **A page that is slow or silent** has a time for each step: for a recording to arrive, for the models to answer, and for
+  each event to be taken.
+
+**What a request takes,** as the median of 40, in two rounds on a busy PC with stand-ins for the models. "Before" is
+the program that passes the request on to Python. The program was built without optimisation:
+
+| | Before | Now |
+|---|---|---|
+| A reply to its first sound | 5.6 and 7.6 ms | 5.2 and 4.8 ms |
+| A recording of 2 seconds | 0.8 and 1.1 ms | 1.2 and 1.1 ms |
+| Until the page may speak | 1.1 and 0.8 ms | 0.8 and 0.6 ms |
+| Until the wake word is listened for | 1.2 and 0.8 ms | 0.7 and 0.6 ms |
+| The wake words | 0.6 and 1.1 ms | 0.4 and 0.3 ms |
+| The model that finds speech | 1.0 and 1.4 ms | 0.7 and 0.6 ms |
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

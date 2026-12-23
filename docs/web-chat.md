@@ -38,12 +38,14 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
-renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
+renames and deletes them. It shows and changes an account's personality and voices, lists and forgets its
+memories, checks the pictures people attach, and answers Diagnostics. It lists, reads, changes and downloads the files of a workspace, for the page and
 for the terminal client, whose model calls it passes to the model server and whose web look-ups it checks before Python
 makes them. It keeps saved artifacts, who may
-see them, and the pages others see of them. It takes messages in, keeps their line for the model, what waits in each
+see them, and the pages others see of them. It listens to the page and to the terminal client and reads replies aloud;
+the speech models that it asks are in the Python server or in the speech service. It takes messages in, keeps their line for the model, what waits in each
 chat and the events of a request, and passes those to every page that follows it. The Python server still does the
-work of a request: history, the engine, speech, titles and compacting. Every other request goes to the Python server,
+work of a request: history, the engine, titles and compacting. Every other request goes to the Python server,
 and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 

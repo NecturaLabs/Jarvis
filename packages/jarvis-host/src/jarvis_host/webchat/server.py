@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from http import HTTPStatus
 from itertools import chain
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__, contract, logfiles
@@ -29,6 +29,7 @@ from jarvis_host.webchat import (
     gateway_workspace,
     listen,
     maintenance,
+    page_voice,
     run_control,
     runs,
     site_api,
@@ -92,8 +93,6 @@ from jarvis_host.webchat.speech import (
     MAX_DICTATIONS,
     MAX_WAKE_SESSIONS,
     VAD_SETTINGS,
-    SpeechBusyError,
-    SpeechError,
     audio_format,
 )
 from jarvis_host.webchat.steering import chat_effort_reply
@@ -108,7 +107,7 @@ from jarvis_host.webchat.writes import write_in_pieces
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from jarvis_host.webchat.auth import AuthStore, OAuthProvider
@@ -118,6 +117,7 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
 SIGN_IN_FIRST = "Sign in to Jarvis first."
+_PICTURE: Final[dict[str, str]] = contract.TEXTS["picture"]
 MAX_CONNECTIONS = 32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS  # at once
 MAX_BODY: int = contract.LIMITS["json_body"]["bytes"]
 MAX_DEVICE_BODY: int = contract.LIMITS["json_body"]["device_bytes"]
@@ -326,7 +326,7 @@ class Handler(HttpHandler):
     def do_GET(self) -> None:  # ruff: ignore[non-lowercase-function-name] - BaseHTTPRequestHandler dispatch
         """Fetch static files, the profile or a chat."""
         if not self._origin():
-            self._error(HTTPStatus.MISDIRECTED_REQUEST, "Use the configured site address.")
+            self._error(HTTPStatus.MISDIRECTED_REQUEST, contract.TEXTS["voice"]["elsewhere"])
             return
         url = urlsplit(self.path)
         if asset := ASSETS.get(url.path):
@@ -526,7 +526,7 @@ class Handler(HttpHandler):
                     pockettts=audio.pockettts if audio else None,
                 )
             except ConfigError, OSError:
-                self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
+                self._error(HTTPStatus.CONFLICT, contract.TEXTS["profile"]["unread"])
                 return
             link = self._site.spotify
             self._json(
@@ -563,7 +563,7 @@ class Handler(HttpHandler):
         speech = self._site.chat.speech
         loaded = speech.vad_model_bytes() if speech is not None else None
         if loaded is None:
-            self._error(HTTPStatus.NOT_FOUND, "Silero VAD model is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["no_detector"])
             return
         raw, digest = loaded
         self._headers(
@@ -781,7 +781,7 @@ class Handler(HttpHandler):
         if origin and self._post_cli():
             return
         if not origin or (self.headers.get_all("Origin") != [origin] and not self._from_page()):
-            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            self._error(HTTPStatus.FORBIDDEN, contract.TEXTS["voice"]["elsewhere"])
             return
         if self._post_special():
             return
@@ -1144,7 +1144,7 @@ class Handler(HttpHandler):
                     pockettts=audio.pockettts if audio else None,
                 )
             except ValueError, ConfigError, OSError:
-                self._error(HTTPStatus.BAD_REQUEST, "Use a valid personality and voice.")
+                self._error(HTTPStatus.BAD_REQUEST, contract.TEXTS["profile"]["invalid"])
             else:
                 self._note_activity(user, "Updated settings")
                 self._json({})
@@ -1304,27 +1304,20 @@ class Handler(HttpHandler):
         if user is None:
             return
         if speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["none"])
             return
         try:
             data = self._audio()
-            words, clip = speech.hear(self._history(self._profile(user)).file.parent, data)
-        except TimeoutError:
-            self._error(HTTPStatus.REQUEST_TIMEOUT, "The recording took too long to arrive.")
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and five minutes.")
-        except OSError as exc:  # the disk, or the connection: the error names no path
-            LOG.warning("A web recording could not be received or kept: %s", exc)
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't keep that recording.")
-        except SpeechBusyError:
-            self._error(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                "Wait for your previous recording to finish transcribing.",
+            answer = page_voice.transcribed(
+                speech, self._history(self._profile(user)).file.parent, data
             )
-        except SpeechError:
-            self._error(*speech.not_heard())
-        else:
-            self._json({"text": words, "clip": clip})
+        except TimeoutError:
+            answer = workspace_api.Answer.error(HTTPStatus.REQUEST_TIMEOUT, page_voice.SAID["slow"])
+        except ValueError:
+            answer = workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, page_voice.SAID["length"])
+        except OSError as exc:
+            answer = page_voice.not_kept(exc)
+        self._json(answer.body, answer.status)
 
     def _listen(self, *, request: bool) -> None:
         """Turn a person's speech into words while they say it, over a WebSocket.
@@ -1333,9 +1326,9 @@ class Handler(HttpHandler):
         """
         speech = self._site.chat.speech
         if not self._from_page() and self.headers.get_all("Origin") != [self._origin()]:
-            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            self._error(HTTPStatus.FORBIDDEN, page_voice.SAID["elsewhere"])
         elif (user := self._admitted()) and speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["none"])
         elif user and speech is not None:
             profile = self._profile(user)
             root = self._history(profile).file.parent
@@ -1357,9 +1350,9 @@ class Handler(HttpHandler):
         """Server-side VAD-gated wake-listen and STT over one WebSocket (Jarvis Web)."""
         speech = self._site.chat.speech
         if not self._from_page() and self.headers.get_all("Origin") != [self._origin()]:
-            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            self._error(HTTPStatus.FORBIDDEN, page_voice.SAID["elsewhere"])
         elif (user := self._admitted()) and speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["none"])
         elif user and speech is not None:
             profile = self._profile(user)
             root = self._history(profile).file.parent
@@ -1396,35 +1389,26 @@ class Handler(HttpHandler):
         if user is None:
             return
         if not self._site.chat.vision_enabled():
-            self._error(HTTPStatus.NOT_FOUND, "Image uploads are unavailable here.")
+            self._error(HTTPStatus.NOT_FOUND, _PICTURE["unavailable"])
             return
         try:
             answer = self._receive_pending_image(self._profile(user))
         except TimeoutError:
-            self._error(
-                HTTPStatus.REQUEST_TIMEOUT,
-                "The image took too long to arrive. Try a smaller one.",
-            )
+            self._error(HTTPStatus.REQUEST_TIMEOUT, _PICTURE["slow"])
         except ValueError:
             self.close_connection = True
-            self._error(HTTPStatus.BAD_REQUEST, "Upload a PNG, JPEG, WebP, GIF or BMP up to 10 MB.")
+            self._error(HTTPStatus.BAD_REQUEST, _PICTURE["kinds"])
         except ImageBusyError:
             self.close_connection = True
-            self._error(HTTPStatus.TOO_MANY_REQUESTS, "Wait for your current upload to finish.")
+            self._error(HTTPStatus.TOO_MANY_REQUESTS, _PICTURE["busy"])
         except ImageRateError:
             self.close_connection = True
-            self._error(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                "That's a lot of images at once. Try again in a few minutes.",
-            )
+            self._error(HTTPStatus.TOO_MANY_REQUESTS, _PICTURE["often"])
         except ImageUploadError as exc:
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
         except OSError as exc:  # the disk, or the connection: the error names no path
             LOG.warning("A web image could not be received or kept: %s", exc)
-            self._error(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                "Jarvis couldn't keep that image. Try again.",
-            )
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, _PICTURE["not_kept"])
         else:
             self._workspace(answer)
 
@@ -1432,19 +1416,21 @@ class Handler(HttpHandler):
         """Send a short WAV preview for a voice in the catalogue."""
         speech = self._site.chat.speech
         if speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is unavailable.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["no_samples"])
             return
         try:
             (voice_id,) = parse_qs(query, max_num_fields=4).get("voice", [])
         except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose a voice to preview.")
+            self._error(HTTPStatus.BAD_REQUEST, page_voice.SAID["choose"])
             return
-        try:
-            wav = speech.preview_voice(voice_id)
-        except SpeechError:
-            self._error(HTTPStatus.NOT_FOUND, "This voice could not be previewed.")
-            return
-        self._send(HTTPStatus.OK, "audio/wav", wav)
+        self._sound(page_voice.sample(speech, voice_id))
+
+    def _sound(self, answer: workspace_api.Answer) -> None:
+        """Send a recording, or why there is none."""
+        if answer.body is None:
+            self._send(answer.status, answer.mime, answer.data)
+        else:
+            self._json(answer.body, answer.status)
 
     def _speak(self, profile: str, body: dict[str, object]) -> None:
         """Send one saved reply of a chat, spoken in the profile's voice."""
@@ -1452,48 +1438,26 @@ class Handler(HttpHandler):
         history = self._history(profile)
         found = run_control.speak_reply(history, body)
         if speech is None or found is None:
-            self._error(HTTPStatus.NOT_FOUND, "This reply could not be found.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["no_reply"])
             return
-        key, reply = found
-        if body.get("stream") is True:
-            if (wanted := audio_format(body.get("audio", "wav"))) is None:
-                self._error(HTTPStatus.BAD_REQUEST, "Invalid audio format.")
-                return
-            root, session, opus = history.file.parent, history.session(key), wanted == "opus"
-            self._speak_pieces(speech.reply_audio(root, session, reply, opus=opus))
+        (key, reply), root = found, history.file.parent
+        if body.get("stream") is not True:
+            self._sound(page_voice.whole_reply(speech, root, history.session(key), reply))
             return
-        try:
-            audio = speech.say(history.file.parent, history.session(key), reply)
-        except SpeechBusyError:
-            self._error(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                "Wait for your previous reply audio to finish loading.",
-            )
+        if (wanted := audio_format(body.get("audio", "wav"))) is None:
+            self._error(HTTPStatus.BAD_REQUEST, page_voice.SAID["format"])
             return
-        except SpeechError:
-            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't speak this reply.")
-            return
-        self._send(HTTPStatus.OK, "audio/wav", audio)
-
-    def _speak_pieces(self, events: Iterator[dict[str, object]]) -> None:
-        """Stream a saved reply's speech as it is ready (`Speech.reply_audio`), then `done`."""
+        opus = wanted == "opus"
+        events = page_voice.read_aloud(speech, root, history.session(key), reply, opus=opus)
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-        try:
-            for piece in events:
-                self._event("audio", **piece)
-            self._event("done")
-        except SpeechBusyError:
-            self._event("error", error="Wait for your previous reply audio to finish loading.")
-        except SpeechError:
-            self._event("error", error="Jarvis couldn't speak this reply.")
-        except OSError:  # the page went away: what was spoken is kept for the next play
-            return
-        finally:
-            if self._chunked:
-                self._chunked = False
-                with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
-                    self.wfile.write(b"0\r\n\r\n")
-                    self.wfile.flush()
+        with contextlib.closing(events):
+            try:
+                for event in events:
+                    self._line(event)
+            except OSError:  # the page went away: what was spoken is kept for the next play
+                return
+            finally:
+                self._end_stream()
 
     def _event(self, kind: str, /, **values: object) -> None:
         self._line(runs.event_line({"type": kind, **values}))

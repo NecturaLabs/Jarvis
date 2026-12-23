@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import quote, urlsplit
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis_host.webchat.auth import (
     SESSION_COOKIE,
     Identity,
@@ -266,7 +266,7 @@ class HttpHandler(BaseHTTPRequestHandler):
         """Let the separately hosted page send its JSON and recordings, and nothing else."""
         method = self.headers.get("Access-Control-Request-Method", "")
         if not self._origin() or not self._from_page() or method not in {"GET", "POST"}:
-            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            self._error(HTTPStatus.FORBIDDEN, contract.TEXTS["voice"]["elsewhere"])
             return
         self.send_response_only(HTTPStatus.NO_CONTENT)
         self.send_header("Access-Control-Allow-Origin", self._site.page)

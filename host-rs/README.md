@@ -34,13 +34,18 @@ Holds Jarvis Web's address in front of the Python server
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
 | `api/artifacts.rs` | The saved artifacts in a workspace: their owner lists, reads, makes, edits, deletes and shares them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `api/profile.rs` | An account's personality and voices, in its own `config.toml` |
+| `api/memories.rs` | An account's memories and instructions: listed, searched and forgotten |
+| `api/image.rs`, `pictures.rs` | A picture for a message: who may send one now, and what is kept of it |
+| `api/diagnostics.rs`, `hardware.rs` | Which services work now, and what this PC is |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/known.rs` | JSON of which only known fields are read |
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
 | `socket.rs` | WebSocket frames: messages in, texts out |
 | `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
 | `api/sites.rs`, `store/sites.rs` | Hosted sites: what their owner sees and changes, and the pages everyone else gets |
-| `api/gateway/voice.rs` | The terminal client's voice: dictation, listening for the wake word, and speech. The models are asked over `link::Talk` |
+| `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over `link::Talk` |
+| `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
 | `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
@@ -54,7 +59,7 @@ Holds Jarvis Web's address in front of the Python server
 | `words.rs`, `query.rs` | Text and queries read exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
-Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number
+Raise `PROTOCOL` and the number in `contracts/doctor.json`, which Python reads, when a message changes. The Python server refuses a program with another number
 and serves alone.
 
 ## `tools`: `jarvis-tools`
@@ -144,7 +149,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once, and begins once (ADR 0011) |
 | `schedule/src/memory.rs` | What the voice service knows of the jobs besides the file. Python keeps it and sends it with each call, so either side can go on from the other, and a program that is started again beside the voice service takes no job for one that was left |
 | `schedule/src/times.rs`, `job.rs`, `words.rs` | When a job is due, whether it came too late, and how that is said |
-| `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
+| `filter/src/lib.rs`, `question.md`, `first.md`, `clear.md`, `again.md`, `hurt.md` | The question to the model whether a request may go to the web, what each look adds to it, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)) |
 | `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
@@ -159,7 +164,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `system/src/workspace.rs` | Whether Jarvis's folder among the user's files is safe to write in |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
-raise `PROTOCOL` in both when a message changes. A line that the program cannot read is answered under its call's number
+raise `PROTOCOL` and the number in `contracts/doctor.json`, which Python reads, when a message changes. A line that the program cannot read is answered under its call's number
 and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
@@ -173,14 +178,14 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. The script
 [`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
-that name, starts it, and starts Python where it cannot run. `update`, `doctor` and `restart` always go to Python there, so
+that name, starts it, and starts Python where it cannot run. `update` and `restart` always go to Python there, so
 that a broken program never keeps an install from being mended.
 It starts the program only when that says its version within two seconds, and only in the `.venv` of a checkout: the
 checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory` and `unload`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload` and `doctor`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
@@ -197,6 +202,11 @@ checkout, the program and every folder between them belong to the user, and no o
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
 | `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
 | `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |
+| `ctl/src/doctor/mod.rs` | `doctor`: every part on a thread of its own with a limit, and the order they are told in. It answers also when it was built from other sources, if Python cannot |
+| `ctl/src/doctor/sound.rs`, `models.rs`, `server.rs`, `programs.rs`, `around.rs` | The checks and notes, with their words from `contracts/doctor.json` |
+| `ctl/src/doctor/digests.rs` | The digests of the model files, kept in `model-digests.json`: a file is read whole again when its size, inode or times changed |
+| `ctl/src/doctor/children.rs` | Ends what the doctor started, and what that had started, when the doctor ends |
+| `ctl/src/doctor/python.rs`, `ran.rs` | What only Python can tell (`doctorfacts.py`), and a program run with a limit |
 | `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
 | `ctl/src/shown.rs` | The settings commands when they only show: the setting, and the voices and languages there are |
 | `ctl/src/change.rs` | The settings commands with a value. All of it is checked first, and Python gets what is not certain; once something is saved, nothing is left to Python. Only a voice service that runs is restarted, and the model never |

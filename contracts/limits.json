@@ -30,7 +30,17 @@
   },
   "picture": {
     "per_message": 4,
-    "bytes": 10485760
+    "bytes": 10485760,
+    "pixels": 24000000,
+    "side": 2560,
+    "png_bytes": 3145728,
+    "jpeg_quality": 85,
+    "decoded_at_once": 2,
+    "waiting": 16,
+    "waiting_bytes": 67108864,
+    "waiting_seconds": 86400,
+    "uploads": 20,
+    "uploads_seconds": 600
   },
   "reply_picture": {
     "bytes": 524288
@@ -140,6 +150,7 @@
     "request_characters": 4000,
     "request_bytes": 16384,
     "speaking_s": 120,
+    "streamed_s": 180,
     "sending_s": 120,
     "speed_min": 0.5,
     "speed_max": 3.0
@@ -174,7 +185,10 @@
     "characters": 300,
     "topics": 6,
     "topic_characters": 40,
-    "kept": 100000
+    "kept": 100000,
+    "listed": 50,
+    "forgotten_at_once": 100,
+    "query_characters": 200
   },
   "look_up": {
     "bytes": 16384,

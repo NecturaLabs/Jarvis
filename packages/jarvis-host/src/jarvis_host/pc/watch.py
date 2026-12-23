@@ -1067,6 +1067,11 @@ class ScreenWatch:
             return None
         if not self._finish(watch, "failed"):
             return None
+        if watch.kind == "process":
+            return Line(
+                f"I can't check on {watch.said_name()} any more, so I've stopped.",
+                f"I can't check on {watch.of()} any more, so I've stopped.",
+            )
         return Line.plain(
             f"I can't check the screen for {watch.looking_for()} any more, so I've stopped."
         )

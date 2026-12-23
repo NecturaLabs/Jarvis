@@ -1496,6 +1496,22 @@ def test_doctor_says_the_files_are_private_when_they_are(
     assert "ok   config folder, state folder and model log are private" in out
 
 
+def test_doctor_says_all_the_rest_when_others_can_read_the_key(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Such a key is refused, which ended the doctor before it said a word."""
+    _doctor_config(home / "models")
+    paths.state_dir().mkdir(parents=True, exist_ok=True)
+    paths.strata_key_file().write_text("a-key\n", encoding="utf-8")
+    paths.strata_key_file().chmod(0o644)
+
+    assert cli.main(["doctor"]) == 1
+
+    lines = _doctor_lines(capsys)
+    assert any(line.startswith("FAIL Strata API key") for line in lines)
+    assert any(line.startswith("FAIL Strata server") for line in lines)
+
+
 def test_doctor_still_fails_a_missing_file_and_points_at_the_models_doc(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

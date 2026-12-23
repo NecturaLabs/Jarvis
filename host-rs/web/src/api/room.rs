@@ -9,7 +9,7 @@ use std::{
 use bytes::Bytes;
 use tokio::{sync::Notify, time::Instant};
 
-use super::gateway;
+use super::{gateway, image::Upload};
 
 /// The largest body there is, and a few smaller ones beside it.
 const FILES_OF_ONE: usize = gateway::LARGEST_BODY + 4 * 1024 * 1024;
@@ -62,7 +62,11 @@ struct Held {
 /// Room for one body until this is dropped. A small body needs none.
 #[derive(Default)]
 #[must_use]
-pub struct Place(Option<Taken>);
+pub struct Place {
+    taken: Option<Taken>,
+    /// That the account sends a picture.
+    upload: Option<Upload>,
+}
 
 struct Taken {
     room: Arc<Room>,
@@ -82,12 +86,16 @@ impl Room {
             return None;
         }
         own.bodies += 1;
-        Some(Place(Some(Taken {
+        let taken = Some(Taken {
             room: Arc::clone(self),
             account,
             bytes: 0,
             in_all: self.in_all + if is_owner { self.of_one } else { 0 },
-        })))
+        });
+        Some(Place {
+            taken,
+            upload: None,
+        })
     }
 
     /// As `enter`, once the account has few enough.
@@ -121,10 +129,18 @@ impl Drop for Taken {
 }
 
 impl Place {
+    /// The place of a picture, which is the only one of its account.
+    pub fn with(self, upload: Upload) -> Self {
+        Self {
+            upload: Some(upload),
+            ..self
+        }
+    }
+
     /// Takes room for `bytes` more. False when there is not enough: then what it had is free at once,
     /// so that no other body is refused while this one is answered.
     pub fn grow(&mut self, bytes: usize) -> bool {
-        let Some(taken) = &mut self.0 else {
+        let Some(taken) = &mut self.taken else {
             return true;
         };
         let mut held = taken.room.held();
@@ -144,15 +160,15 @@ impl Place {
 
     /// Whose body it is, or "" for a small one.
     pub fn account(&self) -> String {
-        let taken = self.0.as_ref();
+        let taken = self.taken.as_ref();
         taken.map_or_else(String::new, |taken| taken.account.clone())
     }
 
     /// The body that came, which keeps its place until the last part of it is dropped: an answer
     /// goes on when its client leaves.
     pub fn hold(self, body: Bytes) -> Bytes {
-        match self.0 {
-            Some(taken) => Bytes::from_owner(Kept(body, taken)),
+        match self.taken {
+            Some(taken) => Bytes::from_owner(Kept(body, taken, self.upload)),
             None => body,
         }
     }
@@ -161,6 +177,7 @@ impl Place {
 struct Kept(
     Bytes,
     #[expect(dead_code, reason = "dropped with the bytes")] Taken,
+    #[expect(dead_code, reason = "dropped with the bytes")] Option<Upload>,
 );
 
 impl AsRef<[u8]> for Kept {

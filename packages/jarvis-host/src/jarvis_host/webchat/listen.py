@@ -25,7 +25,7 @@ from wsproto.utilities import ProtocolError, generate_accept_token
 
 from jarvis import contract
 from jarvis_host.audioerror import HearingError
-from jarvis_host.webchat.speech import MAX_HEARD_S, SpeechBusyError, SpeechError
+from jarvis_host.webchat.speech import MAX_HEARD_S, SpeechBusyError, SpeechError, reason
 from jarvis_host.webchat.weblog import speech_timed
 
 if TYPE_CHECKING:
@@ -219,7 +219,7 @@ def serve(
     `headers` are the page's handshake.
     """
     if not (token := accept_token(headers)):
-        return HTTPStatus.BAD_REQUEST, "Speech is sent here over a WebSocket."
+        return HTTPStatus.BAD_REQUEST, contract.TEXTS["voice"]["socket"]
     try:
         with (
             listener.speech.dictation(listener.root, request=listener.request) as dictation,
@@ -281,7 +281,7 @@ def could_not_hear(link: Link, listener: Listener | WakeListener, why: Exception
 
 def not_heard(speech: Speech, why: Exception) -> str:
     """Return what is said when nothing came of a recording."""
-    log.warning("a dictation could not be finished: %s", why)
+    log.warning("a dictation could not be finished: %s", reason(why))
     if isinstance(why, HearingError):
         return speech.not_heard()[1]
     return "Jarvis couldn't make out that recording."
