@@ -13,6 +13,7 @@ from test_control import Loop, Mic, Model
 from test_sing_psola import Voice
 from test_sing_score import rows
 
+from jarvis import operationdata
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config
@@ -34,7 +35,7 @@ from jarvis_host.sing import engines, handover, soulx
 from jarvis_host.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis_host.sing.engines import kokoro_voice, singer_for
 from jarvis_host.sing.handover import SongQueue
-from jarvis_host.sing.ops import DESCRIPTION, MAX_TIMES, PLAYS_FROM_CHAT, SingOps, cut_args
+from jarvis_host.sing.ops import MAX_TIMES, PLAYS_FROM_CHAT, SingOps, cut_args
 from jarvis_host.sing.psola import PsolaSinger
 from jarvis_host.sing.score import MAX_NOTES
 
@@ -942,4 +943,8 @@ def test_a_line_of_a_real_song_sung_alone_tells_the_model_to_sing_whole_verses()
 
 def test_the_description_says_to_sing_only_when_asked() -> None:
     """Regression (owner, 2026-12-02): a caller's "na na na na" was sung back, though unasked."""
-    assert DESCRIPTION.startswith("Sing only when asked to; humming at you is no request.")
+    assert (
+        operationdata.definition("sing")
+        .fields["description"]
+        .startswith("Sing only when asked to; humming at you is no request.")
+    )
