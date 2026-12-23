@@ -246,8 +246,8 @@ def test_the_setting_chooses_who_does_it(program: Make, monkeypatch: pytest.Monk
     monkeypatch.setattr(toolprogram, "shared", lambda _path: link)
     chosen = (rustdesktop.volume_ops, rustdesktop.media_ops, rustdesktop.power_ops)
 
-    python = [type(choose(ToolsConfig())) for choose in chosen]
-    rust = [type(choose(ToolsConfig(desktop="rust"))) for choose in chosen]
+    python = [type(choose(ToolsConfig(desktop="python"))) for choose in chosen]
+    rust = [type(choose(ToolsConfig())) for choose in chosen]
 
     assert python == [VolumeOps, MediaOps, PowerOps]
     assert rust == [RustVolume, RustMedia, RustPower]

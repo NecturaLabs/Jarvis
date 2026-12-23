@@ -13,9 +13,10 @@ import math
 import queue
 import threading
 import time
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, Final, override
 
 from jarvis import logfiles
+from jarvis.jsonutil import answered
 from jarvis.longterm.ops import (
     EMPTY,
     FORGET_NAME,
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from jarvis_host.toolprogram import ToolProgram
 
 LOG = logging.getLogger(__name__)
+_TOLD: Final = ("text", "outside", "ok", "note")  # of an answer for the model
 
 
 def asker(request: Request | None) -> dict[str, bool]:
@@ -78,13 +80,14 @@ def ask(  # ruff: ignore[too-many-parameters] - what one call says
     *,
     person: str,
     stopped: str,
+    fields: tuple[str, ...] = ("text", "ok"),
     **more: str,
 ) -> dict[str, Any] | None:
     """Return what the program did with a private `file` of `person` for the running request.
 
-    None when Python must do it, and empty when nobody knows: it was sent and got no answer. What
-    the program refused, or could not do, is raised as Python raises it. `stopped` is what is said
-    of a request that ended first, and `more` goes with the call.
+    None when Python must do it, and empty when nobody knows: it was sent and got no answer, or one
+    without its `fields`. What the program refused, or could not do, is raised as Python raises it.
+    `stopped` is what is said of a request that ended first, and `more` goes with the call.
     """
     request = current_request()
     asked = {
@@ -104,23 +107,26 @@ def ask(  # ruff: ignore[too-many-parameters] - what one call says
         )
     except TimeoutError:
         return {}
-    if not said:
-        return said
-    raise_failed(said, stopped)
-    return said["done"]
+    return None if said is None else done_with(said, stopped, fields)
 
 
-def raise_failed(said: dict[str, Any], stopped: str) -> None:
-    """Raise what the program refused or could not do, as Python raises it.
+def done_with(said: dict[str, Any], stopped: str, fields: tuple[str, ...]) -> dict[str, Any]:
+    """Return what was done, with these `fields`; nothing when the answer does not say.
 
-    Raises:
-        OperationStoppedError: the request ended first, which `stopped` says.
+    What the program refused, or could not do, is raised as Python raises it; that the request
+    ended first, which `stopped` says, too.
     """
-    if (failed := said.get("failed")) is None:
-        return
-    if failed["kind"] == "stopped":
-        raise OperationStoppedError(stopped)
-    raise (OperationRefusedError if failed["kind"] == "refused" else OperationError)(failed["text"])
+
+    def whole(done: dict[str, Any]) -> dict[str, Any]:
+        return {**done, **{name: done[name] for name in fields}}
+
+    def refusal(failed: dict[str, Any]) -> OperationError | OperationStoppedError:
+        if failed["kind"] == "stopped":
+            return OperationStoppedError(stopped)
+        kind = OperationRefusedError if failed["kind"] == "refused" else OperationError
+        return kind(failed["text"])
+
+    return answered(said, whole, refusal) or {}
 
 
 class RustMemoryOps(MemoryOps):
@@ -175,10 +181,10 @@ class RustMemoryOps(MemoryOps):
         said = self._call(
             name, {"step": step, "args": args, "request": known(request)}, stopped=stopped
         )
-        if said is None or not said:
-            return said
-        raise_failed(said, "the request ended first, so long-term memory was not changed")
-        return said["done"]
+        if said is None:
+            return None
+        ended = "the request ended first, so long-term memory was not changed"
+        return done_with(said, ended, () if step == "prepare" else _TOLD)
 
     @override
     def _prepare_save(self, args: dict[str, Any]) -> dict[str, Any]:

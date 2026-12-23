@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 LIMITS = Limits(tool_text_chars=3000, context_tokens=4321)
-RUST = ToolsConfig(about="rust")
+RUST, PYTHON = ToolsConfig(), ToolsConfig(about="python")  # the program is the default
 
 
 class Said:
@@ -61,14 +61,14 @@ def _ops(
     )
 
 
-def test_python_answers_unless_the_setting_says_rust(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_python_answers_when_the_setting_says_python(monkeypatch: pytest.MonkeyPatch) -> None:
     def never(_path: Path) -> None:
         pytest.fail("no program is asked")
 
     monkeypatch.setattr(toolprogram, "shared", never)
     config = Config()
 
-    ops = about_ops(ToolsConfig(), lambda: config, "chat", LIMITS, files_boundary(config))
+    ops = about_ops(PYTHON, lambda: config, "chat", LIMITS, files_boundary(config))
 
     assert not isinstance(ops, RustAboutOps)
     assert __version__ in ops.about({}).text

@@ -60,7 +60,7 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **Whose memories.** A call says whether they are the owner's or an account's. For an account the program refuses the
   owner's file, by whatever path, link or second name it comes. For that it is told at its start where the owner's state is.
 - **When nobody waits any more** the program stops: a recall ends and notes no use, and a change is made whole or not at all.
-- **`[tools] memory`** chooses, `"python"` first. While both exist, Python answers by itself when the program cannot be asked.
+- **`[tools] memory`** chooses, `"rust"` since 2026-12-23. While both exist, Python answers by itself when the program cannot be asked.
   A change that was sent and got no answer is not repeated: Jarvis says that it does not know whether it was kept.
 - **Once the Python store is deleted,** a missing program means that a request goes on without memories, and that a tool says
   the memory cannot be used.

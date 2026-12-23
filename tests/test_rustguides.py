@@ -172,10 +172,11 @@ def test_text_of_another_origin_than_the_guide_has_is_not_taken(
 
 def test_the_setting_chooses_the_side(tmp_path: Path) -> None:
     build = str(tmp_path / "jarvis-tools")
-    rust = Config(tools=ToolsConfig(guides="rust", program=build))
+    rust = Config(tools=ToolsConfig(program=build))
 
-    assert ToolsConfig().guides == ToolsConfig.without_program().guides == "python"
-    assert type(guides_for(Config(), app.offered_lines)) is Guides
+    assert ToolsConfig.without_program().guides == "python"
+    python = Config(tools=ToolsConfig(guides="python"))
+    assert type(guides_for(python, app.offered_lines)) is Guides
     assert type(guides_for(rust, app.offered_lines)) is RustGuides
 
 

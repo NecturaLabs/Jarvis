@@ -1,12 +1,14 @@
 """Typed access to JSON from outside (Spotify, the model server), and text JSON can carry."""
 
 import json
+import logging
 import re
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
+LOG = logging.getLogger(__name__)
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
@@ -31,6 +33,28 @@ def strings(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return [text for text in cast("list[object]", value) if isinstance(text, str)]
+
+
+def answered[T](
+    said: dict[str, Any],
+    done: Callable[[dict[str, Any]], T],
+    failed: Callable[[dict[str, Any]], Exception],
+) -> T | None:
+    """Return what `done` makes of what a program did, or None when its answer does not say.
+
+    That is one with nothing in it, or one in a form that this version does not know: whether the
+    program did it is not known then, and nobody may say that it did not. What it could not do is
+    raised as `failed` makes it.
+    """
+    try:
+        if (no := said.get("failed")) is None:
+            return done(said["done"])
+        refusal = failed(no)
+    except LookupError, TypeError, ValueError:
+        if said:  # its words may be anybody's
+            LOG.warning("a program gave an answer in another form")
+        return None
+    raise refusal
 
 
 def unbroken(text: str) -> str:
