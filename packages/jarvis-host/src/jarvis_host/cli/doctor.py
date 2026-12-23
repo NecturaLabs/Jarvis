@@ -1,6 +1,7 @@
 """`jarvisctl doctor`'s checks, and what `jarvisctl update` starts and ends with."""
 
 import contextlib
+import errno
 import os
 import selectors
 import shlex
@@ -711,7 +712,7 @@ def _update_notes(cfg: config.Config) -> list[str]:
     """Say what is newer online, of Jarvis and Strata and of the enabled plugins."""
     return [
         *update.doctor_notes(cfg, launch_for_update),
-        *pluginsync.doctor_notes(cfg, launch_for_update),
+        *pluginsync.doctor_notes(cfg, launch_for_plugins),
     ]
 
 
@@ -923,14 +924,22 @@ def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own
     env: Mapping[str, str],
     show: bool,
     abort_when: Callable[[], bool] | None = None,
+    started_by: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     """Start one program `jarvisctl update` needs (git, uv, systemctl, the updated Jarvis).
 
+    `started_by` is the program with its arguments that starts it, if another one does.
+
     Raises:
+        FileNotFoundError: it is not there.
         update.UpdateError: it ran past `timeout` or `abort_when` said yes, and it was stopped.
     """
+    if started_by and shutil.which(args[0], path=env.get("PATH")) is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), args[0])
+    name = Path(args[0]).name
+    args = (*started_by, *args)
     if abort_when is not None:
-        return _launch_watched(args, cwd=cwd, timeout=timeout, env=env, abort_when=abort_when)
+        return _launch_watched(name, args, cwd=cwd, timeout=timeout, env=env, abort_when=abort_when)
     try:
         return subprocess.run(
             args,
@@ -943,15 +952,40 @@ def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        msg = f"{Path(args[0]).name} ran past {timeout:g} s and was stopped"
+        msg = f"{name} ran past {timeout:g} s and was stopped"
         raise update.UpdateError(msg) from exc
+
+
+def launch_for_plugins(  # ruff: ignore[too-many-parameters] - the launcher's own keyword options
+    args: tuple[str, ...],
+    *,
+    cwd: Path,
+    timeout: float,
+    env: Mapping[str, str],
+    show: bool,
+    abort_when: Callable[[], bool] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Start Git for a repository of strangers, as `launch_for_update` does.
+
+    It ends when Jarvis ends, however that does, and has a limit of memory.
+    """
+    return launch_for_update(
+        args,
+        cwd=cwd,
+        timeout=timeout,
+        env=env,
+        show=show,
+        abort_when=abort_when,
+        started_by=pluginsync.STARTED_BY,
+    )
 
 
 MOST_OUTPUT: Final = 16 * 2**20  # bytes that a watched program may say
 TO_ASK_S: Final = 0.5  # how often it is asked whether that program is to be stopped
 
 
-def _launch_watched(
+def _launch_watched(  # ruff: ignore[too-many-parameters] - the launcher's own options
+    name: str,
     args: tuple[str, ...],
     *,
     cwd: Path,
@@ -968,7 +1002,6 @@ def _launch_watched(
         update.EndlessError: it said more than `MOST_OUTPUT` bytes, and it was stopped.
     """
     deadline = time.monotonic() + timeout
-    name = Path(args[0]).name
     too_slow = f"{name} ran past {timeout:g} s and was stopped"
     said = out, err = bytearray(), bytearray()
     with (

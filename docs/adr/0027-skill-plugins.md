@@ -160,7 +160,7 @@ instructions at the next update without a delay or a look.
   before Git writes any. Neither keeps the other repositories from their update.
 - **What Git gets.** It has no home folder, so it finds no saved login (`~/.netrc`), and it looks for no repository
   above the plugins' folder. So a repository that asks for a login cannot be used. What a review fetches counts for
-  the 50 MB, too.
+  the 50 MB, too. Git may take 2 GB of memory, and it ends with Jarvis, however that ends.
 - **Rust.** `jarvisctl plugins` and the doctor's notes are Rust (`host-rs/services/src/plugins/`), with the rules
   above and the folders, lock and record of the Python version, which still updates plugins in
   `jarvisctl update --apply`. What both say and allow is in `contracts/plugins.json`.

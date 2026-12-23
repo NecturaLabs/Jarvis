@@ -7,7 +7,7 @@ default branch's newest commit that has waited `plugins.cooldown_days` since Jar
 anything from the repository: hooks are off, only https is allowed, links are not written (so
 none can point outside the folder), submodules are not fetched, and Git reads none of the owner's
 own configuration. Jarvis starts Git only through the launcher the CLI gives it
-(`cli.launch_for_update`), as `jarvisctl update` does.
+(`cli.launch_for_plugins`), with a limit of memory.
 Each change is audited with the commit before and after and the files that changed.
 """
 
@@ -49,6 +49,13 @@ MAX_DEPTH: Final = _LIMITS["most_history"]
 # Commits added to a clone's history at a time, after the first FETCH_DEPTH.
 DEEPEN_STEP: Final = _LIMITS["more_history"]
 MAX_FOLDERS: Final = _LIMITS["nested_folders"]  # one in another, in a repository
+# What starts Git: it ends with Jarvis, and gets so much memory and no more.
+MOST_MEMORY: Final = _LIMITS["git_bytes"]
+STARTED_BY: Final[tuple[str, ...]] = tuple(
+    word.format(bytes=MOST_MEMORY) for word in _GIT["started_by"]
+)
+# What Git and the system say when there is no more.
+_NO_MEMORY: Final = ("out of memory", "cannot allocate memory")
 MAX_FILES: Final = _LIMITS["files"]  # with the folders, in one commit
 MAX_AUDITED_FILES = pluginchange.MAX_AUDITED_FILES
 # Of skill text changes `jarvisctl plugins review` shows for one repository.
@@ -182,6 +189,8 @@ class Git:
         code, out = self.run(
             cwd, *args, timeout=timeout, abort_when=abort_when, attributes=attributes
         )
+        if code and any(words in out.lower() for words in _NO_MEMORY):
+            raise PluginError(_said("git_memory", command=args[0], limit=MOST_MEMORY // 2**20))
         if code:
             why = plugins.tidy(shown(out), _REASON)
             raise PluginError(_said("git_failed", command=args[0], why=why))

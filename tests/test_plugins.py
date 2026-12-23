@@ -35,6 +35,8 @@ from jarvis_host.update import EndlessError, UpdateError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
+    from jarvis_host.update import Finished
+
 URL = "https://github.com/acme/market.git"
 ELSEWHERE = "https://github.com/acme/elsewhere.git"
 FRONT = "---\nname: {name}\ndescription: >\n  {description}\n  and more words.\n---\n"
@@ -1177,7 +1179,7 @@ def test_update_all_audits_prints_and_respects_auto_update(
 
 @pytest.fixture
 def cli_git(git: FakeGit, monkeypatch: pytest.MonkeyPatch, data: Path) -> FakeGit:
-    monkeypatch.setattr(cli_entry, "launch_for_update", git)
+    monkeypatch.setattr(cli_entry, "launch_for_plugins", git)
     config.save(Config(data_dir=data))
     return git
 
@@ -1780,24 +1782,26 @@ def test_the_cli_launcher_stops_a_program_the_watcher_calls_too_big(tmp_path: Pa
 
 
 def test_the_cli_launcher_stops_a_watched_program_that_says_too_much(tmp_path: Path) -> None:
-    how = {"cwd": tmp_path, "env": {"PATH": os.environ["PATH"]}, "show": False}
+    def launch(*args: str, timeout: float = 60) -> Finished:
+        return cli.launch_for_update(
+            args,
+            cwd=tmp_path,
+            timeout=timeout,
+            env={"PATH": os.environ["PATH"]},
+            show=False,
+            abort_when=lambda: False,
+        )
+
     says = (sys.executable, "-IS", "-c")
 
     with pytest.raises(EndlessError) as stopped:
-        cli.launch_for_update(
-            (*says, "while True: print('y')"), timeout=60, abort_when=lambda: False, **how
-        )
+        launch(*says, "while True: print('y')")
 
     assert stopped.value.said.startswith("y\ny\n")
     assert len(stopped.value.said) < 17 * 2**20
     with pytest.raises(UpdateError, match="ran past 1 s"):
-        cli.launch_for_update(("sleep", "30"), timeout=1, abort_when=lambda: False, **how)
-    done = cli.launch_for_update(
-        (*says, r"import sys; sys.stdout.buffer.write(b'a\r\nb\rc\n\xff')"),
-        timeout=60,
-        abort_when=lambda: False,
-        **how,
-    )
+        launch("sleep", "30", timeout=1)
+    done = launch(*says, r"import sys; sys.stdout.buffer.write(b'a\r\nb\rc\n\xff')")
     assert done.stdout == "a\nb\rc\n\ufffd"  # a review shows a `\r` that ends no line
 
 

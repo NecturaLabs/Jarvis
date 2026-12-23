@@ -69,6 +69,8 @@ struct Knows {
 /// What Git is told and given.
 #[derive(Deserialize)]
 struct GitGets {
+    /// What starts it: it ends with this program, and gets so much memory and no more.
+    started_by: Vec<String>,
     settings: Vec<String>,
     /// The user's variables it may have.
     inherited: Vec<String>,
@@ -92,6 +94,7 @@ struct GitGets {
 struct Limits {
     clone_s: u64,
     git_s: u64,
+    git_bytes: u64,
     /// So many commits come with a clone, so many more at a time, and never more than the last.
     first_history: u32,
     more_history: u32,

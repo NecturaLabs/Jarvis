@@ -1,5 +1,14 @@
 {
   "git": {
+    "started_by": [
+      "/usr/bin/setpriv",
+      "--pdeathsig",
+      "KILL",
+      "--",
+      "/usr/bin/prlimit",
+      "--as={bytes}",
+      "--"
+    ],
     "settings": [
       "core.hooksPath=/dev/null",
       "protocol.allow=never",
@@ -62,6 +71,7 @@
   "limits": {
     "clone_s": 180,
     "git_s": 60,
+    "git_bytes": 2147483648,
     "first_history": 100,
     "more_history": 300,
     "most_history": 1000,
@@ -105,6 +115,7 @@
   "said": {
     "no_git": "git is not installed (sudo pacman -S git)",
     "git_failed": "git {command} failed: {why}",
+    "git_memory": "git {command} needed more than {limit} MB of memory and was ended",
     "git_endless": "git {command} said more than Jarvis reads",
     "link": "{folder} is a link, which is not followed",
     "no_folder": "{folder} is not a folder Jarvis can use ({why})",

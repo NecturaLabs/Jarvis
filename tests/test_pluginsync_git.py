@@ -135,7 +135,7 @@ def test_a_file_whose_name_is_no_text_does_not_stop_the_updates(tmp_path: Path) 
     )
     audit = AuditLog(paths.audit_file())
 
-    launch = real_git_of(remote, cli.launch_for_update)  # as `jarvisctl` runs Git
+    launch = real_git_of(remote, cli.launch_for_plugins)  # as `jarvisctl` runs Git
     pluginsync.sync(cfg.plugins, data, launch, audit, update=False)
     (remote / os.fsdecode(b"odd\xff.txt")).write_text("x", encoding="utf-8")
     after = commit(remote, {"README.md": b"x"})

@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,7 +26,6 @@ from jarvis_host import cli, plugins, pluginsync
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
 __all__ = ["environment", "pytestmark"]
 
@@ -261,7 +261,7 @@ def test_a_run_that_was_killed_leaves_the_old_text_and_the_next_one_finishes(
     remotes.publish(MARKET, market("new"))
     remotes.publish(FAR, far("new"))
     reached = host.parent / "reached"
-    remotes.first(f'case " $* " in *" {at} "*) echo x >{reached}; read x <{fifo(host)};; esac')
+    remotes.first(f'case " $* " in *" {at} "*) echo $$ >{reached}; read x <{fifo(host)};; esac')
 
     with subprocess.Popen(
         [NAMED, "command", environment, "plugins", "update"],
@@ -270,10 +270,16 @@ def test_a_run_that_was_killed_leaves_the_old_text_and_the_next_one_finishes(
         stdin=subprocess.DEVNULL,
     ) as killed:
         until = time.monotonic() + 20
-        while not reached.exists() and time.monotonic() < until:
+        while not (reached.exists() and reached.read_text()) and time.monotonic() < until:
             time.sleep(0.01)
         killed.send_signal(signal.SIGKILL)
-    (host.parent / "waits").write_text("go on\n", encoding="utf-8")  # its Git ends, too
+    its_git = Path("/proc", reached.read_text(encoding="utf-8").strip())
+    while its_git.exists() and time.monotonic() < until:
+        time.sleep(0.01)
+    outlived = its_git.exists()
+    if outlived:
+        os.kill(int(its_git.name), signal.SIGKILL)
+    assert not outlived  # it ends with the program
 
     assert words_read(host) == whole("old", "old")
     remotes.first("")
@@ -347,7 +353,10 @@ def test_a_change_that_is_longer_than_what_is_read_cannot_be_accepted(
 def test_a_small_repository_with_files_without_end_is_refused(
     environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """One folder in ten others, and those in ten again: Git would list them all in memory."""
+    """One folder in ten others, and those in ten again: Git would list them all in memory.
+
+    What makes them looks at one folder at a time, and any other Git here gets 400 MB at most.
+    """
     where = installed.folder / MARKET.removeprefix("https://")
 
     def git(*words: str, given: str) -> str:
@@ -369,10 +378,30 @@ def test_a_small_repository_with_files_without_end_is_refused(
         kind = "040000 tree"
     commit = git("commit-tree", "-p", "HEAD", held, given="x")
     git("update-ref", "refs/heads/main", commit, given="")
+    installed.first("ulimit -v 400000")
 
     code, _, err = by_both(environment, capsys, "update")
 
     assert (code, "more than 100000 files" in err) == (1, True)
+
+
+def test_a_git_without_memory_left_is_said_and_harms_nothing(
+    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """In the place of a checkout it reads a file that is larger than what the test leaves it."""
+    installed.publish(MARKET, market("new"))
+    with (host.parent / "large").open("wb") as large:
+        large.truncate(1 << 30)  # it takes no room on the disk
+    given = host.parent / "given"
+    reads = f"{installed.git} -c core.bigFileThreshold=4g hash-object {host.parent}/large"
+    does = f"ulimit -v >>{given}; ulimit -v 300000; exec {reads}"
+    installed.first(f'case " $* " in *" checkout "*) {does};; esac')
+
+    code, _, err = by_both(environment, capsys, "update")
+
+    assert (code, "git checkout needed more than 2048 MB of memory" in err) == (1, True)
+    assert given.read_text(encoding="utf-8").split() == [str(2 << 20)] * 2  # in KB
+    assert words_read(host) == whole("old", "old")
 
 
 def test_no_settings_of_a_repository_around_the_data_folder_are_used(
@@ -567,7 +596,7 @@ def test_the_doctor_says_of_the_plugins_what_python_says(
 
     notes = doctor(environment)
 
-    python = pluginsync.doctor_notes(config.load(), cli.launch_for_update)
+    python = pluginsync.doctor_notes(config.load(), cli.launch_for_plugins)
     assert notes == [note.removeprefix("note ") for note in python]
     said = "\n".join(notes)
     for part in ("is held until", "of 2026-11-25", "4 read from", "does not open with"):

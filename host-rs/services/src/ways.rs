@@ -18,6 +18,8 @@ pub struct Call<'a> {
     pub too_much: Option<&'a dyn Fn() -> bool>,
     /// Whether it may end once it has said more than is kept.
     pub only_start: bool,
+    /// The program and its arguments that start this one, with a limit or two for it.
+    pub started_by: &'a [String],
 }
 
 impl<'a> Call<'a> {
@@ -31,6 +33,7 @@ impl<'a> Call<'a> {
             alone: false,
             too_much: None,
             only_start: false,
+            started_by: &[],
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Runs the programs of an update.
 
 use std::{
+    env,
     ffi::OsStr,
     io::{self, Read},
     os::unix::process::{CommandExt as _, ExitStatusExt as _},
@@ -84,8 +85,9 @@ impl<'a> Runner<'a> {
     }
 
     fn command(&self, call: &Call<'_>) -> Command {
-        let mut command = Command::new(&call.args[0]);
-        command.args(&call.args[1..]).current_dir(call.within);
+        let mut args = call.started_by.iter().chain(call.args);
+        let mut command = Command::new(args.next().map_or("", String::as_str));
+        command.args(args).current_dir(call.within);
         command.stdin(Stdio::null());
         if call.alone {
             command.env_clear();
@@ -103,6 +105,11 @@ impl<'a> Runner<'a> {
             command.process_group(0);
         }
         command
+    }
+
+    /// Whether there is a program to start. What starts it would say so in words of its own.
+    fn has(&self, program: &str) -> bool {
+        env::split_paths(&self.place.search).any(|folder| folder.join(program).is_file())
     }
 
     /// Waits for a program to end. An error says why it was stopped.
@@ -227,6 +234,9 @@ impl Ways for Runner<'_> {
         self.go_on()?;
         let mut command = self.command(call);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        if !call.started_by.is_empty() && !self.has(&call.args[0]) {
+            return Err(named(&io::ErrorKind::NotFound.into(), call));
+        }
         let mut child = command.spawn().map_err(|why| named(&why, call))?;
         let start = call.only_start;
         let out = child.stdout.take().map(|out| Printed::of(out, start));

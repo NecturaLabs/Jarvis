@@ -7,10 +7,14 @@ use rustix::io::Errno;
 
 use super::{KNOWS, Trouble, because, short, shown};
 use crate::{
+    contract::filled,
     python::trouble,
     runner::MOST,
     ways::{Call, Ways},
 };
+
+/// What Git and the system say when there is no more memory.
+const NO_MEMORY: [&str; 2] = ["out of memory", "cannot allocate memory"];
 
 pub struct Git<'a> {
     pub ways: &'a mut dyn Ways,
@@ -68,7 +72,13 @@ impl Git<'_> {
             true => KNOWS.limits.clone_s,
             false => KNOWS.limits.git_s,
         };
+        let bytes = KNOWS.limits.git_bytes.to_string();
+        let started_by = gets.started_by.iter();
+        let started_by: Vec<_> = started_by
+            .map(|word| filled(word, &[("bytes", &bytes)]))
+            .collect();
         let call = Call {
+            started_by: &started_by,
             with: &with,
             alone: true,
             too_much: how.too_big,
@@ -116,6 +126,12 @@ impl Git<'_> {
         let said = self.run(within, args, how)?;
         if said.code == 0 || !said.is_whole {
             return Ok(said);
+        }
+        let text = said.text.to_lowercase();
+        if NO_MEMORY.iter().any(|words| text.contains(words)) {
+            let limit = (KNOWS.limits.git_bytes >> 20).to_string();
+            let about = [("command", args[0]), ("limit", &limit)];
+            return Err(because("git_memory", &about));
         }
         let about = [("command", args[0]), ("why", &*short(&shown(&said.text)))];
         Err(because("git_failed", &about))

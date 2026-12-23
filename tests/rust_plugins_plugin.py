@@ -252,7 +252,7 @@ class Program:
     def main(self, words: Sequence[str]) -> int:
         """Be `jarvisctl plugins`."""
         code, out, err = self.run(
-            [COMMAND, "command", self.checkout, *words], entry.launch_for_update
+            [COMMAND, "command", self.checkout, *words], entry.launch_for_plugins
         )
         assert code != LEFT, out
         sys.stdout.write(out)
