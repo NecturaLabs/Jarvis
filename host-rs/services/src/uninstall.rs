@@ -25,8 +25,11 @@ use crate::{
     python::trouble,
     record::{self, Record},
     setup::{TIMER, UPDATE},
+    steps::Trouble,
     systemd::Systemd,
+    unfinished,
     units::{self, JARVIS, SPEECH, STRATA},
+    update::{BUSY, alone},
     workspace,
 };
 
@@ -118,6 +121,14 @@ impl Uninstall<'_> {
         if !asked.yes
             && let Some(code) = self.refused()
         {
+            return (code, Some(answer));
+        }
+        // One that runs would make again what goes, and start it. The first one ever makes the lock.
+        let lock = Path::new(&self.place.state).join("update.lock");
+        let held = is_there(&lock).then(|| alone(self.place));
+        if let Some(Err(why)) = held {
+            self.talk.warn(&why.to_string());
+            let code = if let Trouble::Busy(_) = why { BUSY } else { 1 };
             return (code, Some(answer));
         }
         let failed = self.remove(&plan, &mut answer);
@@ -216,6 +227,10 @@ impl Uninstall<'_> {
             plan.venv = Some(venv.clone());
             plan.remove
                 .push((venv, "Jarvis's Python environment".into()));
+        }
+        let note = PathBuf::from(unfinished::file(place));
+        if is_there(&note) {
+            plan.remove.push((note, said("gone_note", &[])));
         }
         let own_record = PathBuf::from(record::file(place));
         if is_there(&own_record) {
@@ -374,6 +389,14 @@ impl Uninstall<'_> {
         let mut failed = Vec::new();
         let mut stopped = Vec::new();
         for unit in &plan.units {
+            // Without a record the plan went by whose it is, and the user may have taken long to agree.
+            let path = format!("{}/{unit}", place.unit_folder());
+            if !plan.recorded && is_there(Path::new(&path)) && !units::is_ours(&path, unit) {
+                let what = (*unit).to_owned();
+                let why = said("gone_unit_of_user", &[("path", path)]);
+                failed.push(Failure { what, why });
+                continue;
+            }
             let there = is_there(Path::new(&format!("{}/{unit}", place.unit_folder())));
             let args: &[&str] = match there {
                 true => &["disable", "--now", unit],

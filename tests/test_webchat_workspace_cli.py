@@ -31,6 +31,7 @@ from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.turn_front import FrontTurn
 from jarvis_host.webchat.usage import UsageStore
 from jarvis_host.webchat.workspaces import (
     MAX_UPLOAD_BYTES,
@@ -345,6 +346,10 @@ def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
         return "Workspace checked."
 
     monkeypatch.setattr(EngineSandbox, "reply", reply)
+    # With the program in front it is the one that asks for a request.
+    monkeypatch.setattr(
+        FrontTurn, "reply", lambda turn, *args, **how: reply(turn.sandbox, *args, **how)
+    )
     monkeypatch.setattr(
         StrataModel, "probe", lambda _model: ModelStatus(reachable=True, latency_ms=0)
     )

@@ -22,7 +22,7 @@ from jarvis import (
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.audit import AuditLog
-from jarvis.contract import PROMPT, TEXTS
+from jarvis.contract import PROMPT, REPLIES, TEXTS
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -160,9 +160,8 @@ def _stay_quiet(_args: dict[str, Any]) -> Result:
     """
     request = current_request()
     if request is not None and not request.acted and request.outside - REMEMBERED_ORIGINS:
-        msg = "Only the owner asks for quiet, and this request read outside text: answer as usual."
-        raise OperationError(msg)
-    return Result("Quiet: nothing is said.", quiet=True)
+        raise OperationError(REPLIES["calls"]["quiet_outside"])
+    return Result(REPLIES["calls"]["quiet"], quiet=True)
 
 
 def quiet_operation() -> Operation:

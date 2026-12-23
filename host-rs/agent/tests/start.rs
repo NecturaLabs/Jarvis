@@ -1,66 +1,13 @@
 //! What a request begins with, from the settings in a home that was made up for it.
 
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+mod home;
 
-use jarvis_agent::{
-    room,
-    setup::{Setup, key},
-    start::{Asked, Before},
-};
-use jarvis_operations::Front;
-use jarvis_services::{Mode, Place, Strata};
-use jarvis_settings::folders::Folders;
+use std::{fs, os::unix::fs::PermissionsExt as _};
+
+use home::Home;
+use jarvis_agent::{room, setup::key};
+use jarvis_services::{Mode, Strata};
 use serde_json::{Value, json};
-use tempfile::TempDir;
-
-struct Home {
-    place: Place,
-    folder: TempDir,
-}
-
-impl Home {
-    fn new(settings: &str) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let folders = Folders {
-            home: folder.path().into(),
-            config: folder.path().join("config"),
-            state: folder.path().join("state"),
-            data: folder.path().join("data"),
-        };
-        let place = Place::new(&folders, false, Path::new("/usr/bin/python3")).unwrap();
-        fs::create_dir_all(&place.config).unwrap();
-        fs::create_dir_all(&place.state).unwrap();
-        fs::write(Path::new(&place.config).join("config.toml"), settings).unwrap();
-        Self { place, folder }
-    }
-
-    fn setup(&self, mode: Mode, stays: bool) -> Result<Setup, String> {
-        let settings = self.place.settings().unwrap().values;
-        Setup::of(Front::Ask, mode, stays, &settings, &self.place, "1.2.3")
-    }
-
-    fn start(&self, language: &str) -> Value {
-        let setup = self.setup(Mode::Normal, false).unwrap();
-        let before = Before {
-            groups: vec!["music".into()],
-            budget: 500,
-            cost: 700,
-            ratio: 1.5,
-            ..Before::default()
-        };
-        let asked = Asked {
-            request: "a",
-            session: None,
-            parts: vec![json!({"text": "When is high tide?", "origin": "user"})],
-            pictures: Vec::new(),
-            instructions: setup.instructions(&self.place, "2026-01-02".parse().unwrap(), "/a<b"),
-            language,
-            is_heard: false,
-            seconds: 0.2,
-        };
-        setup.start(&before, asked)
-    }
-}
 
 fn tool<'a>(start: &'a Value, name: &str) -> &'a Value {
     let mut tools = start["tools"].as_array().unwrap().iter();

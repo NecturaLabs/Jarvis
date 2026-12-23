@@ -30,22 +30,15 @@ use crate::{
 
 /// The version of `mode.json` this reads.
 const VERSION: u64 = 1;
-/// How often a lock is tried that is waited for without an end.
-const AGAIN: Duration = Duration::from_millis(50);
 /// Larger, and it is not Jarvis's file.
 const LARGEST: u64 = 32 << 20;
+/// How often a lock is tried that is waited for.
+const AGAIN: Duration = Duration::from_millis(50);
 
 /// The names of the modes, as they are saved and asked for.
 pub const MODES: [Mode; 2] = [Mode::Normal, Mode::Coding];
 
 impl Mode {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::Coding => "coding",
-        }
-    }
-
     pub fn named(name: &str) -> Option<Self> {
         MODES.into_iter().find(|mode| mode.name() == name)
     }
@@ -245,6 +238,24 @@ impl From<NotHeld> for Trouble {
 /// The lock's file cannot be opened.
 pub fn nobody_answering(place: &Place) -> io::Result<Option<Held>> {
     only_one(place, "mode-answering.lock")
+}
+
+/// Marks that a request is answered, so that no switch of modes cuts it off. One that begins during a
+/// switch waits for that. `None` once `enough` says that nobody waits for the answer any more.
+///
+/// # Errors
+///
+/// The lock's file cannot be opened.
+pub fn answering(place: &Place, enough: &dyn Fn() -> bool) -> io::Result<Option<Held>> {
+    let file = opened(place, "mode-answering.lock")?;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockShared) {
+            Ok(()) => return Ok(Some(Held { _file: file })),
+            Err(rustix::io::Errno::WOULDBLOCK) if enough() => return Ok(None),
+            Err(rustix::io::Errno::WOULDBLOCK) => thread::sleep(AGAIN),
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 /// Takes a lock, or `None` when another program holds it.

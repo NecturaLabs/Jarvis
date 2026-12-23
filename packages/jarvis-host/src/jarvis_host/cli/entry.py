@@ -253,7 +253,7 @@ def answer_agent(args: argparse.Namespace) -> int:
     """Run the command and write its answer as one line of JSON (`jarvis.cliout`)."""
     name = args.command or "status"
     if getattr(args, "print_prompt", None) is not None and args.command is None:
-        said = "-p is interactive: run it without --agent"
+        said = str(contract.jarvisctl()["print"]["agent"])
         cliout.emit({"command": "print", "ok": False, "exit": 2, "errors": [said]})
         return 2
     if name in INTERACTIVE and not (name == "logs" and reads_log_files(args) and not args.follow):

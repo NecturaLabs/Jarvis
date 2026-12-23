@@ -172,11 +172,17 @@ impl Call {
     fn close(mut self, code: u8) -> ExitCode {
         if self.agent {
             let said = match self.command {
-                "model" | "pc-audio" | "wake" | "start" | "stop" | "restart" => {
+                "model" | "pc-audio" | "wake" | "start" | "stop" | "restart" | "setup"
+                | "update" => {
                     agent::lines(self.command, &self.lines.join("\n"), &self.errors, code)
                 }
                 name => {
-                    let fields = if code == 0 { self.fields } else { Map::new() };
+                    // What an uninstall did counts most when some of it failed.
+                    let fields = if code == 0 || name == "uninstall" {
+                        self.fields
+                    } else {
+                        Map::new()
+                    };
                     agent::told(name, fields, &self.errors, code)
                 }
             };

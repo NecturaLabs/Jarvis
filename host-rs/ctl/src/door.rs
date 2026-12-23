@@ -20,20 +20,21 @@ use jarvis_program::{
     build::{HOST, digest},
     pyjson,
 };
+use jarvis_services::unfinished;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    agent, archive,
+    agent, archive, ask,
     change::{self, Call},
     control, doctor, forget, help, journal, lifecycle,
     line::{Asked, LINE, is_agent},
-    logs, memory, migrate, overview, profile, shown, spotify,
+    logs, memory, migrate, overview, profile, setup, shown, spotify,
     status::{self, Settings},
-    switch, tools, webchat,
+    switch, tools, update, webchat,
 };
 
 /// Python in its environment.
-const PYTHON: &str = "bin/python";
+pub const PYTHON: &str = "bin/python";
 /// The exit code of a command that is refused.
 const REFUSED: u8 = 2;
 
@@ -99,6 +100,10 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
         && words
             .windows(2)
             .any(|two| is_agent(two[0]) && two[1] == own[2]);
+    if let Some(words) = ask::given(&own) {
+        let does = ask::is_wanted() && current(environment);
+        return does.then(|| ask::answer(words, agent, environment))?;
+    }
     let page = page(environment, &own).filter(|_| !is_the_actions);
     if let Some(page) = page {
         let name = own.iter().find(|word| LINE.command(word).is_some());
@@ -142,10 +147,15 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "stop"
             | "restart"
             | "migrate-paths"
+            | "uninstall"
+            | "update"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
-    let is_right =
-        || current(environment) || (asked.command == "doctor" && !doctor::has_python(python));
+    let is_right = || {
+        current(environment)
+            || (asked.command == "doctor" && !doctor::has_python(python))
+            || (matches!(asked.command, "doctor" | "update") && was_cut_short(python))
+    };
     (knows && is_right()).then(|| command(&asked, agent, python))?
 }
 
@@ -240,6 +250,16 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             let answer = lifecycle::answer(call, asked, &settings.values)?;
             Some(noted(settings.notes, answer, agent))
         }
+        "setup" | "uninstall" | "update" => {
+            let settings = status::settings(place)?;
+            let call = Call::new(asked, agent, &settings.notes, place)?;
+            let answer = match asked.command {
+                "setup" => setup::answer(call, asked)?,
+                "update" => update::answer(call, asked),
+                _ => setup::uninstall(call, asked),
+            };
+            Some(noted(settings.notes, answer, agent))
+        }
         "migrate-paths" => {
             let call = Call::new(asked, agent, &[], place)?;
             migrate::answer(call, asked)
@@ -329,8 +349,19 @@ fn current(environment: &Path) -> bool {
     matches!(now, Some(Ok(now)) if now == env!("JARVIS_SOURCES"))
 }
 
+/// Whether an update was cut short. The checkout may be of the new version then and all else of the
+/// one before, Python's packages too. This program does the rest of that update, as it had begun.
+fn was_cut_short(python: &Path) -> bool {
+    profile::place(python).is_some_and(|place| unfinished::is_left(&place))
+}
+
 /// The line of `--version`, with the version that Python has installed.
 fn version(environment: &Path) -> Option<String> {
+    installed(environment).map(|version| format!("jarvisctl {version}\n"))
+}
+
+/// The version of Jarvis in an environment. `None` when there is not just one.
+pub fn installed(environment: &Path) -> Option<String> {
     let mut found = None;
     for python in fs::read_dir(environment.join("lib")).ok()? {
         let packages = python.ok()?.path().join("site-packages");
@@ -340,7 +371,7 @@ fn version(environment: &Path) -> Option<String> {
                 .to_str()
                 .and_then(|name| name.strip_prefix("jarvis-")?.strip_suffix(".dist-info"));
             if let Some(version) = version
-                && found.replace(format!("jarvisctl {version}\n")).is_some()
+                && found.replace(version.to_owned()).is_some()
             {
                 return None;
             }

@@ -7,8 +7,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import contract, wording
+from jarvis import wording
 from jarvis.agent.constants import (
+    CALLS,
     NO_ACTION,
     SWITCH_MODEL,
 )
@@ -167,12 +168,7 @@ class AgentGate(AgentWords):
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
         if group is None or (op.offered is not None and not op.offered()):
             return Result(_NO_SUCH_TOOL, ok=False)
-        return Result(
-            f"Not run: {op.name} is in the {group} group, which you were not offered yet. Call "
-            f'use_tools with groups ["{group}"] (with any other group the request needs), then '
-            "call it again in your next reply.",
-            ok=False,
-        )
+        return Result(CALLS["not_loaded"].format(tool=op.name, group=group), ok=False)
 
     def _offers_switch(self) -> bool:
         return self._registry.get(SWITCH_MODEL) is not None
@@ -187,22 +183,14 @@ class AgentGate(AgentWords):
             turn.request is not None and turn.request.scheduled
         ):
             # A scheduled request runs with nobody there to be told or to wait for the model.
-            return Result(f"Refused: {contract.SERVICES['said']['switch_not_owner']}", ok=False)
+            return Result(CALLS["switch_only_owner"], ok=False)
         if self._switched or to == self._mode:
-            return Result(f"You are in {self._mode} mode now; go on with the request.")
+            return Result(CALLS["switched"].format(mode=self._mode))
         if turn.tried:
-            return Result(
-                "An action of this request was already tried, so it finishes in this mode. "
-                "Finish it, and say the owner can ask for the switch in their next request.",
-                ok=False,
-            )
+            return Result(CALLS["switch_too_late"], ok=False)
         blind = self._shared_pictures and to in {"normal", "coding"}
         if blind and not self._modes.setup(to).pictures:
-            return Result(
-                f"Refused: the model of {to} mode cannot see the picture this request came "
-                "with. Go on in this mode.",
-                ok=False,
-            )
+            return Result(CALLS["switch_blind"].format(mode=to), ok=False)
         return None
 
     def _guarded(self, call: dict[str, Any], hooks: Hooks, turn: TurnState) -> Result:
@@ -213,7 +201,7 @@ class AgentGate(AgentWords):
         if hooks.cancelled():  # stopped after admission, before the action started
             return self._finished(
                 item,
-                Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled"),
+                Result(CALLS["stopped"], ok=False, category="cancelled"),
                 hooks,
             )
         if item.op.slow:
@@ -277,7 +265,7 @@ class AgentGate(AgentWords):
         request that used them up would end with no answer, though the policy still decides it.
         """
         if hooks.cancelled():
-            return Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
+            return Result(CALLS["stopped"], ok=False, category="cancelled")
         name = str(obj(call.get("function")).get("name"))
         if name == NO_ACTION:
             return self._decided(call, hooks, turn)
@@ -287,7 +275,7 @@ class AgentGate(AgentWords):
             return Result(TEXTS["request"]["no_more_calls"], ok=False)
         if self._clock() - turn.started > turn.limit_s:
             return Result(
-                "Not run: this request ran out of time. Report unfinished work.",
+                CALLS["no_time"],
                 ok=False,
                 category="timeout",
             )
@@ -367,7 +355,7 @@ class AgentGate(AgentWords):
                 hooks.call_shown(CallShown(name, untyped(name, cast("dict[str, Any]", asked)), ""))
             self._audit.record("tool_rejected", op=name, reason=str(exc))
             return Result(
-                wording.line(wording.NOT_RUN, str(exc), "Fix the arguments and call it again."),
+                wording.line(wording.NOT_RUN, str(exc), CALLS["fix_arguments"]),
                 category="invalid",
                 ok=False,
             )

@@ -1,0 +1,153 @@
+//! Does calls of tools as a request of the PC does them, to compare them with Python's.
+//!
+//! `group <front: ask|acp> <mode: normal|coding>` reads a line of JSON for each call:
+//! `{"tool", "args", "request": {…}, "message", "beside", "has_acted", "heard", "is_contained"}`, all but
+//! the first two left out where they are the usual ones. `request` is that of `contracts/cases/gate.json`.
+//! The answer is a line, too: what the gate must know, the bound arguments, and the result or why there is
+//! none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
+
+use std::{
+    io::{self, BufRead as _},
+    path::Path,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use jarvis_agent::{
+    groups,
+    setup::Setup,
+    tool::{Asked, Desk, Done, Failed, Given, Group, Moment, Once},
+};
+use jarvis_gate::Request;
+use jarvis_operations::Front;
+use jarvis_services::{Mode, Place};
+use jarvis_settings::folders::Folders;
+use jarvis_system::scope::Stop;
+use jarvis_toolbox::Toolbox;
+use jarvis_tools_web::wire::{System, authorities};
+use serde_json::{Value, json};
+
+fn told(done: Result<Done, Failed>) -> Value {
+    match done {
+        Err(failed) => json!({
+            "how": format!("{:?}", failed.how),
+            "why": failed.why,
+            "origin": failed.origin,
+            "note": failed.note,
+        }),
+        Ok(done) => json!({
+            "text": done.text,
+            "origin": done.origin,
+            "ok": done.is_ok,
+            "spoken": done.spoken,
+            "written": done.written,
+            "note": done.note,
+            "picture": done.picture,
+            "looks": done.looks,
+            "acted": done.has_acted,
+            "uncertain": done.is_uncertain,
+            "quiet": done.is_quiet,
+            "truncated": done.is_truncated,
+            "effort": done.effort,
+            "mode": done.mode,
+            "prose": done.prose,
+            "entries": done.entries.iter().map(|entry| {
+                [&entry.path, &entry.source, &entry.namespace, &entry.spelling]
+            }).collect::<Vec<_>>(),
+        }),
+    }
+}
+
+/// One call from its line.
+fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) -> Value {
+    let name = asked["tool"].as_str().unwrap_or_default();
+    let tool = setup.tools.iter().find(|tool| tool.name == name);
+    let group = groups.iter().find(|group| group.has(name));
+    let (Some(tool), Some(group)) = (tool, group) else {
+        return json!({"unknown": name});
+    };
+    let args = match tool.check(&asked["args"]) {
+        Ok(args) => args,
+        Err(why) => return json!({"wrong": why}),
+    };
+    let mut request = json!({
+        "foreign": false, "delegated": false, "scheduled": false, "overlap": false, "noted": "",
+        "private": false, "words": [], "outside": [], "first_outside": null, "heard": [], "lost": [],
+        "keeps": 1_000_000, "printed": [], "before": {}, "inspected": [],
+    });
+    for (name, value) in asked["request"].as_object().into_iter().flatten() {
+        request[name] = value.clone();
+    }
+    let request: Request = match serde_json::from_value(request) {
+        Ok(request) => request,
+        Err(error) => return json!({"wrong": error.to_string()}),
+    };
+    let moment = Moment {
+        request: Arc::new(request),
+        is_contained: asked["is_contained"] == true,
+        heard: asked["heard"].as_str().unwrap_or_default().into(),
+        message: asked["message"].as_u64().unwrap_or(1),
+        beside: 1,
+        has_acted: asked["has_acted"] == true,
+        until: Instant::now() + Duration::from_secs(90),
+        given: Arc::new(Given::default()),
+        once: Arc::new(Once::default()),
+    };
+    let asked = |args| Asked {
+        tool,
+        args,
+        moment: &moment,
+        desk,
+    };
+    let facts = group.facts(&asked(&args));
+    let facts = facts.map(|facts| json!([facts.serious, facts.is_unsteered, facts.withheld]));
+    let bound = group.prepare(&asked(&args));
+    let done = match &bound {
+        Ok(bound) => group.run(&asked(bound)),
+        Err(failed) => Err(failed.clone()),
+    };
+    json!({
+        "facts": facts.unwrap_or_else(|failed| failed.why.into()),
+        "bound": bound.ok(),
+        "done": told(done),
+    })
+}
+
+fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    // The toolbox starts this program for the sandbox of a download and for searches.
+    if let Some(code) = jarvis_toolbox::helped() {
+        return Ok(code);
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let is = |at: usize, word: &str| args.get(at).is_some_and(|arg| arg == word);
+    let front = if is(0, "acp") { Front::Acp } else { Front::Ask };
+    let mode = if is(1, "coding") {
+        Mode::Coding
+    } else {
+        Mode::Normal
+    };
+    let folders = Folders::of_user().ok_or("no home")?;
+    let place = Place::new(&folders, false, Path::new("/usr/bin/python3")).ok_or("no place")?;
+    let settings = place.settings()?.values;
+    let setup = Setup::of(front, mode, false, &settings, &place, "1")?;
+    let here = jarvis_toolbox::Place::here("/proc/self/exe", None);
+    let roots = authorities(Path::new("/etc/ssl/certs/ca-certificates.crt"))?;
+    let wire = System::new(roots)?;
+    let desk = Desk {
+        toolbox: Arc::new(Toolbox::new(here, Arc::new(wire))?),
+        place,
+        values: setup.values.clone(),
+        limits: setup.limits.clone(),
+        request: "a".into(),
+        stop: Stop::default(),
+    };
+    let groups = groups::all(&desk.values, &desk.place, "a");
+    for line in io::stdin().lock().lines() {
+        println!(
+            "{}",
+            call(&serde_json::from_str(&line?)?, &setup, &groups, &desk)
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}

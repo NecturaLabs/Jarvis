@@ -83,6 +83,11 @@
     "commands": ["setup", "start", "update", "model", "unload"],
     "said": "jarvisctl: `{command}` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first."
   },
+  "print": {
+    "no_words": "provide a prompt with -p TEXT or pipe input on stdin.",
+    "waking": "(waking up)",
+    "agent": "-p is interactive: run it without --agent"
+  },
   "interactive": {
     "commands": ["acp", "forget", "logs", "run", "speech", "speech-test", "spotify-login", "webchat"],
     "said": "{command} is interactive: run it in a terminal, without --agent"

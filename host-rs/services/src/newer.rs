@@ -12,6 +12,7 @@ use crate::{
     steps::{State, Steps, Trouble},
     strata::{Mode, Strata},
     strataupdate::{Installed, NotUpdated, SERVER_OFF, Updated, Versions, WAITING},
+    unfinished::Unfinished,
     units::{JARVIS, STRATA},
 };
 
@@ -188,6 +189,9 @@ fn install(steps: &mut Steps<'_>, strata: &Strata, ran: &mut Ran) -> Result<Upda
         return Err(Left::ServerOff);
     }
     room(steps, strata, "strata update")?;
+    // One that is cut short from here on leaves both off.
+    let note = Unfinished::new(&ran.names(), None).write(place);
+    note.map_err(Trouble::from)?;
     ran.owe_all();
     let done = (|| -> Result<Updated, Left> {
         if ran.voice() {
@@ -205,6 +209,9 @@ fn install(steps: &mut Steps<'_>, strata: &Strata, ran: &mut Ran) -> Result<Upda
     })();
     steps.undisturbed(|steps| ran.started_again(steps, &home));
     let all_answer = ran.look(steps, &home, &checkout)?;
+    if all_answer {
+        steps.no_note();
+    }
     let done = done?;
     match all_answer {
         true => Ok(done),

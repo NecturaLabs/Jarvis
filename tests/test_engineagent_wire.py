@@ -23,6 +23,8 @@ from jarvis.agent.constants import (
     LOST_AFTER,
     NO_ACTION,
     NO_ENGINE,
+    NOT_CLEAN,
+    NOTHING_TO_ADD,
     TOO_LONG,
     TOO_LONG_ALONE,
 )
@@ -387,6 +389,20 @@ def test_a_request_without_an_answer_says_why(code: str, reply: str, tmp_path: P
     run = _plays(tmp_path, [_ends(outcome="failed", code=code)])
 
     assert run.agent.handle("a hard one", Hooks()) == reply
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_action_that_worked_is_done_without_a_word_of_the_model(
+    tmp_path: Path, *, fails: bool
+) -> None:
+    ops = [
+        _op("send", side_effect=True),
+        _op("lock", lambda _args: Result("It is held.", ok=False), side_effect=True),
+    ]
+    ran = [*_calls("send"), *(_calls("lock", key="t2") if fails else [])]
+    run = _plays(tmp_path, [*ran, _ends(outcome="failed", code="no_words")], ops=ops)
+    said = NOT_CLEAN if fails else NOTHING_TO_ADD
+    assert run.agent.handle("send it", Hooks()) == said
 
 
 def test_no_words_are_said_to_be_none(tmp_path: Path) -> None:

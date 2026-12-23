@@ -25,6 +25,15 @@ pub enum Mode {
     Coding,
 }
 
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Coding => "coding",
+        }
+    }
+}
+
 /// `[strata]` as `jarvis-settings` read and checked it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Strata {
