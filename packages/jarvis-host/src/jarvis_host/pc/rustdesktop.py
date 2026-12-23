@@ -403,14 +403,13 @@ class RustWindows(WindowOps):
         found = self._known(found)
         if found.leaves:
             self.asked_for(request, found.window.address, found.window.app)
-        window = found.window.model_dump(exclude={"stable"})
-        return {**naming(args), "action": action, **moves, **window}
+        return {**naming(args), "action": action, **moves, **found.window.model_dump()}
 
     @override
     def act(self, args: dict[str, Any]) -> Result:
         bound = args if "address" in args else self.bind(args)
         request = self.owner_request()
-        asked = {"named": self._whose(bound), "action": bound["action"], "bound": bound["address"]}
+        asked = {"named": self._whose(bound), "action": bound["action"], "bound": _bound(bound)}
         if bound["action"] == "move":
             asked["workspace"] = self.moved_to(bound)
         done = self._do("pc_window", asked, request)
@@ -429,8 +428,7 @@ class RustWindows(WindowOps):
     def close(self, args: dict[str, Any]) -> Result:
         bound = args if "address" in args else self.bind_close(args)
         request = self.may_close()
-        window = {name: str(bound.get(name, "")) for name in _Bound.model_fields}
-        asked = {"named": self._whose(bound), "bound": window}
+        asked = {"named": self._whose(bound), "bound": _bound(bound)}
         done = self._do("pc_window_close", asked, request)
         return super().close(bound) if done is None else done
 
@@ -442,6 +440,11 @@ class RustWindows(WindowOps):
             return None
         done = self._known(done)
         return Result(done.text, Origin.PROCESS, ok=done.ok, acted=done.acted, note=done.note)
+
+
+def _bound(args: dict[str, Any]) -> dict[str, str]:
+    """Return the window that a call was looked at for, as the program gave it."""
+    return {name: str(args.get(name, "")) for name in _Bound.model_fields}
 
 
 class RustScreenshots(ScreenshotOps):

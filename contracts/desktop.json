@@ -119,6 +119,9 @@
       "stays": "Failed: the {app} window is still fullscreen where it was.",
       "stays_unseen": "Uncertain: the {app} window was told to leave fullscreen, but does not show it yet.",
       "stays_small": "Uncertain: the {app} window was taken out of fullscreen, but is not {place} yet.",
+      "stopped_small": "Failed: the {app} window was taken out of fullscreen, but stays where it was. {why}",
+      "stopped_small_there": "Failed: the {app} window was moved {place}, but is not fullscreen again. {why}",
+      "closed_moving": "Failed: the {app} window closed before its move {place} was done. No other window was changed.",
       "stays_small_there": "Uncertain: the {app} window was moved {place}, but is not fullscreen again yet."
     },
     "close": {
@@ -155,6 +158,7 @@
       "cut_short": "Uncertain: {name} was started, but the wait for its window was cut short; it may still be starting.",
       "not_shown": "Uncertain: {name} was started, but no window of it showed within {seconds} seconds; it may still be starting.",
       "lost": "Uncertain: {name} was started, but where its window is now is not known.",
+      "several": "Uncertain: {name} was started, and its windows are {places}. They belong to more than one process, so one may be the owner's own, and none was moved.",
       "stayed": "Failed: {name} was opened, but a window of it stayed {places}, not {place}.",
       "opened": "Opened {name} {place}.",
       "steam_only": "This is the Steam client, and no game is running from it. If the owner asked for a game, here or just before, open it by its name now.",

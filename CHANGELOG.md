@@ -1301,6 +1301,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   PC's power for a request that was stopped just before.
 - Jarvis no longer says that the volume was not changed when the sound server was only slow to answer, but that it does
   not know.
+- Moving a fullscreen window stops when a game becomes fullscreen meanwhile where the window is or goes. Such a game
+  could crash. It also stops when the window closes on the way, where the next window could be moved instead.
+- Jarvis moves no window to the background while the background is shown over a fullscreen game, and makes none there
+  fullscreen or floating.
+- When you open a second window of a program that Jarvis is just opening, yours is no longer moved along.
+- A change of a window that you named by its program is not made to another window that got its place in Hyprland's list
+  meanwhile.
 - A fullscreen window that is told to leave fullscreen and does not show it yet is no longer said to have stayed as it
   was: Jarvis says that it is uncertain.
 - Jarvis no longer says that a page was opened when it could not tell which workspace is on screen and opened nothing.
