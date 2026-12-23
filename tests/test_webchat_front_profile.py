@@ -930,7 +930,8 @@ def test_both_servers_log_the_same_and_note_the_same_activity(
             assert "rivate" not in caplog.text
             lines.append(alike_lines(side, caplog))
             people = side.store.list_access()
-            activity.append([(one["label"], one["last_activity"]) for one in people])
+            # Listed by who was seen last, to the second, which a run may cross.
+            activity.append({str(one["label"]): one["last_activity"] for one in people})
     assert lines[1] == lines[0]
     assert activity[1] == activity[0]
     assert "Updated memory" in str(activity[1])
