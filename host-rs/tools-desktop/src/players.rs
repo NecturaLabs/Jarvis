@@ -235,7 +235,7 @@ fn in_part(action: Action, before: &[String], why: &str, left: &[String]) -> Sai
 }
 
 /// How the players are said together, each name once.
-fn names(players: &[String]) -> String {
+pub fn names(players: &[String]) -> String {
     let mut names: Vec<_> = players.iter().map(|name| plain(name)).collect();
     let mut had = std::collections::BTreeSet::new();
     names.retain(|name| had.insert(name.clone()));

@@ -1,4 +1,4 @@
-//! The windows and the screen of a PC that is made up: what stands in for Hyprland and for
+//! The windows, the screen and the sound of a PC that is made up: what stands in for Hyprland and for
 //! the programs is known by the environment, so each test is a process of its own. Nothing here reaches
 //! the desktop, the sound or the clipboard of whoever runs it.
 
@@ -490,4 +490,119 @@ fn a_picture_of_the_screen_is_saved_copied_and_looked_at() {
             assert_eq!(fs::read_dir(shots(&home)).unwrap().count(), saved);
         },
     );
+}
+
+#[test]
+fn the_volume_ends_where_the_audit_log_says() {
+    apart("the_volume_ends_where_the_audit_log_says", |folder| {
+        fs::write(folder.join("volume"), "Volume: 0.40").unwrap();
+        let reads = "[ $1 != get-volume ] || cat \"$XDG_RUNTIME_DIR/volume\"";
+        program(folder, "wpctl", reads);
+        let home = Tools::new("");
+        let mut turn = Turn::new(&home, Request::default());
+        let bound = turn.binds("pc_volume", &json!({"delta": 10})).unwrap();
+        assert_eq!(
+            json!(bound),
+            json!({"delta": 10, "current": 40, "target": 50})
+        );
+        assert_eq!(
+            turn.summary("pc_volume", &json!(bound)),
+            "change the PC's volume from 40 to 50 percent"
+        );
+        // Meanwhile somebody turned it up.
+        fs::write(folder.join("volume"), "Volume: 0.70").unwrap();
+        let done = turn.with("pc_volume", &bound, |group, asked| group.run(asked));
+        let done = done.unwrap();
+        assert!(done.has_acted && done.is_ok && done.spoken == done.text);
+        assert!(said(folder).contains("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.50\n"));
+        for (args, summary, command) in [
+            (
+                json!({}),
+                "read the PC's volume",
+                "get-volume @DEFAULT_AUDIO_SINK@",
+            ),
+            (
+                json!({"percent": 7}),
+                "set the PC's volume to 7 percent",
+                "0.07",
+            ),
+            (
+                json!({"mute": true}),
+                "mute the PC's sound",
+                "set-mute @DEFAULT_AUDIO_SINK@ 1",
+            ),
+            (
+                json!({"mute": false}),
+                "unmute the PC's sound",
+                "set-mute @DEFAULT_AUDIO_SINK@ 0",
+            ),
+        ] {
+            let done = turn.does("pc_volume", &args).unwrap();
+            assert_eq!(done.has_acted, args != json!({}));
+            assert!(said(folder).contains(command), "{command}");
+            assert_eq!(turn.summary("pc_volume", &args), summary);
+        }
+        let calls = said(folder);
+        let both = json!({"percent": 5, "mute": false});
+        assert!(why(turn.binds("pc_volume", &both), How::Failed).contains("give one of"));
+        assert_eq!(said(folder), calls);
+    });
+}
+
+#[test]
+fn a_player_is_told_that_was_playing_and_its_name_is_not_jarvis_s_word() {
+    apart(
+        "a_player_is_told_that_was_playing_and_its_name_is_not_jarvis_s_word",
+        |folder| {
+            let plays = "[ $1 != -l ] || echo vlc.instance7; [ \"$3\" != status ] || echo Playing";
+            program(folder, "playerctl", plays);
+            let home = Tools::new("");
+            let mut turn = Turn::new(&home, Request::default());
+            let pause = json!({"action": "pause"});
+            let bound = turn.binds("pc_media", &pause).unwrap();
+            assert_eq!(bound["players"], json!(["vlc.instance7"]));
+            assert_eq!(turn.summary("pc_media", &json!(bound)), "pause vlc");
+            assert_eq!(turn.summary("pc_media", &pause), "pause no player");
+            let status = json!({"action": "status"});
+            assert_eq!(turn.summary("pc_media", &status), "say what plays");
+            let done = turn.with("pc_media", &bound, |group, asked| group.run(asked));
+            let done = done.unwrap();
+            assert_eq!(
+                (&*done.text, &*done.origin),
+                ("Asked vlc to pause.", "process")
+            );
+            assert!(done.has_acted && done.spoken == done.text);
+            let done = turn.does("pc_media", &status).unwrap();
+            assert_eq!((&*done.text, done.has_acted), ("vlc is playing.", false));
+            // One that would not is no failure to speak of in Jarvis's own words.
+            program(
+                folder,
+                "playerctl",
+                &format!("{plays}; [ \"$3\" != pause ]"),
+            );
+            let failed = turn.does("pc_media", &pause).unwrap_err();
+            assert_eq!((failed.how, &*failed.origin), (How::Failed, "process"));
+        },
+    );
+}
+
+#[test]
+fn what_the_pc_plays_is_heard_by_the_voice_service_alone() {
+    let home = Tools::new("[audio]\nlisten_to_pc = true\n");
+    let call = |request| Turn::new(&home, request).does("pc_audio_listen", &json!({"seconds": 5}));
+    assert!(why(call(Request::default()), How::Failed).contains("while the voice service runs"));
+    why(call(heard()), How::Failed);
+    let due = Request {
+        scheduled: true,
+        ..Request::default()
+    };
+    let others = Request {
+        delegated: false,
+        ..heard()
+    };
+    for request in [due, others] {
+        assert!(why(call(request), How::Refused).contains("listen to PC audio"));
+    }
+    let off = Tools::new("");
+    assert!(!off.tools.iter().any(|tool| tool.name == "pc_audio_listen"));
 }
