@@ -624,4 +624,7 @@ pub trait Group: Send + Sync {
 
     /// Hears what files and commands gave the model: an address in it was not made up.
     fn gave(&self, _text: &str) {}
+
+    /// The conversation is over, or goes on in another mode: what works on for it ends.
+    fn left(&self, _desk: &Desk) {}
 }

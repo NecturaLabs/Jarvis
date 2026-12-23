@@ -176,7 +176,7 @@ class PowerOps:
 
     @staticmethod
     def _serious(args: dict[str, Any]) -> str:
-        return "" if args.get("action") == "cancel" else "it changes the PC's power"
+        return "" if args.get("action") == "cancel" else _SAID["serious"]
 
     def operations(self) -> list[Operation]:
         """Return `pc_power`."""
