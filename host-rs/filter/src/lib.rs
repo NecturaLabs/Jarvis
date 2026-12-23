@@ -67,6 +67,18 @@ pub enum Verdict<'a> {
     Unjudged,
 }
 
+/// The filters that are off by what the owner chose: each one's name, with false for off.
+pub fn switched_off(chosen: &Value) -> Vec<String> {
+    let is_on = |filter: &&Filter| match chosen.get(&filter.name) {
+        Some(chosen) => *chosen != Value::Bool(false),
+        None => filter.on_at_first,
+    };
+    let off = FILTERS
+        .iter()
+        .filter(|filter| filter.has_switch && !is_on(filter));
+    off.map(|filter| filter.name.clone()).collect()
+}
+
 /// The filters that hold while those named in `off` are switched off.
 #[derive(Clone, Debug)]
 pub struct Filters(Vec<&'static Filter>);

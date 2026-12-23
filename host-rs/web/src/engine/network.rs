@@ -310,7 +310,7 @@ async fn say(line: &mut UnixStream, what: &Value) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::{
         collections::HashSet,
         net::{IpAddr, SocketAddr},
@@ -329,7 +329,7 @@ mod tests {
     };
 
     /// Sites that answer whatever they are sent.
-    struct Net;
+    pub struct Net;
 
     impl Wire for Net {
         fn resolve<'a>(&'a self, _host: &'a str, _port: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {

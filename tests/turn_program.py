@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,11 +20,12 @@ import certifi
 import PIL
 import pytest
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.config import Config
 from jarvis.jsonutil import unbroken_json
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.hostprogram import log_level
+from jarvis_host.paths import host_state_dir
 from jarvis_host.webchat import engine, steps, verification
 from jarvis_host.webchat.engine_shut import Shut
 from jarvis_host.webchat.sandbox import Sandbox, find_agent_browser
@@ -44,6 +46,8 @@ if TYPE_CHECKING:
 HOST = Path(__file__).parents[1] / "host-rs"
 PROGRAM = Path(os.environ.get("JARVIS_TURN_PROGRAM", HOST / "target/debug/examples/turn"))
 ENDS_S = 20
+STOPS_S = 2
+LOOK_TOKENS = 64  # for a verdict; a second look has more
 # What they are before a test puts its own in their place.
 PREPARED, CHAT = engine.prepared, vars(StrataModel)["chat"]
 
@@ -175,6 +179,7 @@ class _Ask:
                 "videos": setup.videos is not None and setup.videos.offered(),
             },
             "log_level": log_level(),
+            "state": str(host_state_dir()),
             "folders": [str(home), *(str(home / name) for name in (".config", ".state", ".data"))],
         }
 
@@ -233,18 +238,30 @@ class _Relay(ThreadingHTTPServer):
     def answer(self, asked: dict[str, Any]) -> tuple[int, str, str]:
         choice = asked.get("tool_choice")
         wanted = choice["function"]["name"] if isinstance(choice, dict) else choice == "required"
+        messages = asked["messages"]
+        is_filter = wanted == "verdict"
+        if is_filter:  # A test's model knows the question of its own filters.
+            about = json.loads(messages[1]["content"]) | {
+                "again": asked["max_tokens"] > LOOK_TOKENS
+            }
+            wanted, messages = "judge", [{"role": "user", "content": json.dumps(about)}]
         try:
             answer = dict(
                 self.model.chat(
-                    asked["messages"],
+                    messages,
                     asked.get("tools", []),
                     require_tool=wanted,
                     max_tokens=asked["max_tokens"],
                     cancelled=lambda: False,
                 )
             )
-        except ModelError as error:
+        except ModelCancelledError:
+            time.sleep(STOPS_S)  # The request is stopped before it hears more.
+            return 400, "application/json", "{}"
+        except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] - whatever a test raises
             return 400, "application/json", json.dumps({"error": {"message": str(error)}})
+        if is_filter:
+            answer = _verdict(str(answer["content"]))
         reason = answer.pop("finish_reason", "stop")
         beside = {name: answer.pop(name) for name in ("usage", "timings") if name in answer}
         if not asked.get("stream"):
@@ -254,6 +271,14 @@ class _Relay(ThreadingHTTPServer):
             call["index"] = index
         chunk = {"choices": [{"index": 0, "delta": answer, "finish_reason": reason}], **beside}
         return 200, "text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n"
+
+
+def _verdict(said: str) -> dict[str, Any]:
+    """The word of a test's model as the filters in Rust hear it."""
+    verdict = next(iter(contract.filters())) if said == "refuse" else said
+    call = {"name": "verdict", "arguments": json.dumps({"verdict": verdict})}
+    calls = [{"id": "v", "type": "function", "function": call}]
+    return {"role": "assistant", "content": None, "tool_calls": calls}
 
 
 class _Handler(BaseHTTPRequestHandler):

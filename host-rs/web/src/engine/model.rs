@@ -374,6 +374,11 @@ impl Drop for Heard<'_> {
 }
 
 impl Client {
+    /// The longest it may take over an answer, in seconds.
+    pub fn patience_s(&self) -> f64 {
+        self.served.patience_s
+    }
+
     pub fn new(
         model: Arc<Model>,
         served: Served,

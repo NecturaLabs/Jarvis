@@ -1,22 +1,20 @@
 //! Where a request is recorded, as the Python agent records it in the profile: its transcript and the
 //! audit log. A record that cannot be written ends no request.
 
-use std::{
-    fs, io,
-    os::fd::{AsRawFd as _, OwnedFd},
-    sync::Arc,
-    time::Duration,
-};
+use std::{io, sync::Arc, time::Duration};
 
 use jarvis_contracts::Json;
 use jarvis_local::auditlog::{AuditLog, Rules};
 use jarvis_program::log::{Event, Level};
+use jarvis_secrets::is_plain_name;
 use serde_json::{Map, Value, json};
 use tokio::task::spawn_blocking;
 
 use super::{
-    super::transcript::{self, Transcript},
+    super::transcript::{self, Shown, Transcript},
     TurnAsked,
+    actions::Actions,
+    reads::UNCHECKED,
 };
 use crate::store::inside::Inside;
 
@@ -24,8 +22,11 @@ type Object = Map<String, Value>;
 
 /// Whose words a request is.
 const OWN: &str = "owner_speech";
+/// How much of a call's name is kept.
+const LONGEST_KEY: usize = 80;
 /// What marks an event as the word of the engine.
 const ENGINE: &str = "engine";
+const NO_NAME: &str = jarvis_contracts::AUDIT.at("no_name").words();
 /// The most of a text that is kept of the engine's own events.
 const LONGEST: usize = Json::new(include_str!("../../../../../contracts/gate.json"))
     .at("compared")
@@ -72,7 +73,7 @@ pub struct Kept(Arc<Records>);
 
 struct Records {
     /// The folder with the audit log, held open: what stands in its place later gets no record.
-    state: OwnedFd,
+    state: Inside,
     rules: Rules,
     /// None: the session has no name to keep one by.
     transcript: Option<Transcript>,
@@ -104,8 +105,14 @@ impl Records {
         if !self.request.is_empty() {
             event.insert("request_id".to_owned(), self.request.as_str().into());
         }
-        let state = fs::read_link(format!("/proc/self/fd/{}", self.state.as_raw_fd()));
-        let written = state.and_then(|state| {
+        if let Some(op) = event.get_mut("op")
+            && !op
+                .as_str()
+                .is_none_or(|op| op.is_empty() || is_plain_name(op))
+        {
+            *op = NO_NAME.into(); // The model made it up, and may have hidden an address in it.
+        }
+        let written = self.state.place().and_then(|state| {
             let log = AuditLog {
                 state: &state,
                 rules: self.rules,
@@ -136,8 +143,9 @@ impl Records {
 }
 
 impl Kept {
-    /// An error when a folder of the records cannot be made or is a link.
-    pub async fn of(asked: &TurnAsked, privacy: &Value) -> io::Result<Self> {
+    /// With the open folder for what is left to do. An error when a folder of the records cannot be made
+    /// or is a link.
+    pub async fn of(asked: &TurnAsked, privacy: &Value) -> io::Result<(Self, Arc<Inside>)> {
         let rules = Rules {
             keep_days: privacy["keep_days"]
                 .as_u64()
@@ -149,14 +157,15 @@ impl Kept {
         let request = asked.logged.clone();
         let made = spawn_blocking(move || {
             let state = Inside::root(&profile)?.folder("state")?.folder("jarvis")?;
-            state.folder("checks")?;
+            let checks = state.folder("checks")?.into();
             transcript::folder(&profile)?.folder("pictures")?;
-            Ok(Self(Arc::new(Records {
-                state: state.into_handle(),
+            let kept = Self(Arc::new(Records {
+                state,
                 rules,
                 transcript: Transcript::of(&profile, &session).ok(),
                 request,
-            })))
+            }));
+            Ok((kept, checks))
         });
         made.await?
     }
@@ -211,6 +220,57 @@ impl Kept {
         self.on(move |records| {
             records.note(object(event));
             records.write(|transcript| transcript.reply(&reply, took));
+        })
+        .await;
+    }
+
+    /// Keeps that a call began. `is_made_up`: no tool has that name, so the log says whose word it is.
+    pub async fn called(&self, op: &str, args: Object, is_made_up: bool) {
+        let mut event = object(json!({"event": "tool_call", "op": op, "args": args}));
+        if is_made_up {
+            event.insert("by".to_owned(), ENGINE.into());
+        }
+        self.on(move |records| records.note(event)).await;
+    }
+
+    /// Keeps of a call that began that nobody knows what it did.
+    pub async fn lost(&self, op: &str, key: &str) {
+        let action: String = key.chars().take(LONGEST_KEY).collect();
+        let event = json!({
+            "event": "tool_outcome",
+            "op": op,
+            "action": action,
+            "outcome": "uncertain",
+        });
+        self.on(move |records| records.note(object(event))).await;
+    }
+
+    /// Takes a place for an action, or says why there is none.
+    pub async fn takes(&self, actions: &Arc<Actions>, op: &str) -> Option<String> {
+        let (records, actions) = (self.0.clone(), actions.clone());
+        let mut event = object(json!({"event": "action_limit", "op": op}));
+        let taken = spawn_blocking(move || {
+            if actions.take(&records.state) {
+                return None;
+            }
+            event.extend(actions.limits());
+            records.note(event);
+            Some(actions.refusal())
+        });
+        taken.await.unwrap_or_else(|_| Some(UNCHECKED.to_owned()))
+    }
+
+    /// Keeps what a tool gave back, and from where that came.
+    pub async fn result(&self, key: &str, name: &str, text: &str, ok: bool, origin: &'static str) {
+        let [key, name, text] = [key, name, text].map(str::to_owned);
+        self.on(move |records| {
+            let result = Shown {
+                name: &name,
+                text: &text,
+                ok,
+                origin,
+            };
+            records.write(|transcript| transcript.result(&key, &result));
         })
         .await;
     }

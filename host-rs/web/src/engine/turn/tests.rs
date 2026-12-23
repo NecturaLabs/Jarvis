@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 use super::{
     super::{
         model::tests::{Does, Stand, served},
-        sandbox, shut,
+        network, sandbox, shut,
     },
     *,
 };
@@ -29,6 +29,7 @@ const DONE: &str = r#"say '"type": "finish", "outcome": "completed", "reply": "A
 struct Scripts {
     engine: String,
     is_usable: bool,
+    may_run: bool,
 }
 
 fn shell(script: &str) -> Vec<OsString> {
@@ -43,14 +44,14 @@ impl Programs for Scripts {
     fn engine(&self, asked: &TurnAsked, deny: Vec<String>) -> Later<'_, anyhow::Result<Prepared>> {
         let heard = asked.profile.join("heard");
         let script = format!("HEARD='{}'{BEGINS}{}", heard.display(), self.engine);
-        let workspace = asked.workspace.clone();
+        let (workspace, may_run) = (asked.workspace.clone(), self.may_run);
         Box::pin(async move {
             Ok(Prepared {
                 command: shell(&script),
                 tmp: fs::File::open("/dev/null")?.into(),
                 shared: Private::new(&std::env::temp_dir(), "jarvis-web-")?,
                 shut: shut::Shut::new(&deny, &workspace)?.told(),
-                may_run: true,
+                may_run,
             })
         })
     }
@@ -118,12 +119,18 @@ fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
 
 impl Place {
     async fn new(engine: &str) -> Self {
+        Self::says(engine, r#"{"content": "At noon."}"#).await
+    }
+
+    /// The model says only `delta`.
+    async fn says(engine: &str, delta: &str) -> Self {
+        let delta: Value = serde_json::from_str(delta).unwrap();
         let folder = Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
         for name in ["p1/config/jarvis", "p1/state/jarvis", "files"] {
             fs::create_dir_all(folder.path().join(name)).unwrap();
         }
         let answer = json!({
-            "choices": [{"delta": {"content": "At noon."}, "finish_reason": "stop"}],
+            "choices": [{"delta": delta, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 9, "completion_tokens": 3},
         });
         let answer = format!("data: {answer}\n\ndata: [DONE]\n\n");
@@ -134,6 +141,7 @@ impl Place {
             programs: Arc::new(Scripts {
                 engine: engine.to_owned(),
                 is_usable: true,
+                may_run: true,
             }),
             model: Arc::new(stand.client(served(&json!({})), false)),
             described: Described::default(),
@@ -150,6 +158,9 @@ impl Place {
             },
             setup: Object::new(),
             log_level: "INFO".to_owned(),
+            wire: Arc::new(network::tests::Net),
+            networks: "/nonexistent".into(),
+            state: folder.path().to_owned(),
         };
         Self {
             folder,
@@ -268,9 +279,9 @@ async fn a_request_ends_with_the_engines_reply() {
 }
 
 #[tokio::test]
-async fn nothing_that_acts_gets_a_yes() {
+async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
     let place = Place::new(&format!(
-        r#"say '"type": "check", "id": "k1", "name": "run_command", "args": {{"command": "ls"}}'
+        r#"say '"type": "check", "id": "k1", "name": "delete_all", "args": {{"command": "ls"}}'
         take
         say '"type": "tool_call", "id": "q1", "call": "c1", "following": 0, "name": "x", "args": {{}}'
         take
@@ -445,6 +456,7 @@ async fn nothing_starts_for_what_cannot_be_answered() {
     place.server.programs = Arc::new(Scripts {
         engine: DONE.to_owned(),
         is_usable: false,
+        may_run: true,
     });
     assert_eq!(place.ends(place.asked(), None).await.0, failed(Why::Model));
     assert!(!place.folder.path().join("p1/heard").exists());
@@ -519,4 +531,84 @@ async fn a_call_that_never_gives_the_model_back_is_noticed() {
     calls::Turns::turn(&waits).await;
     assert!(timeout(HOLDS / 2, waits.is_held_too_long()).await.is_err());
     assert!(timeout(long, waits.is_held_too_long()).await.is_ok());
+}
+
+/// It asks whether a command may run, and `more` once it knows.
+fn asks(count: usize, more: &str) -> String {
+    let ask = |n| {
+        format!(
+            r#"say '"type": "check", "id": "k{n}", "name": "run_command", "args": {{"command": "make"}}'
+            "#
+        )
+    };
+    (0..count).map(ask).collect::<String>() + more
+}
+
+#[tokio::test]
+async fn a_command_runs_only_where_what_is_shut_is_kept_from_it() {
+    let mut place = Place::new(&asks(1, &format!("take\n{DONE}"))).await;
+    for may_run in [true, false] {
+        let scripts = Scripts {
+            engine: asks(1, &format!("take\n{DONE}")),
+            is_usable: true,
+            may_run,
+        };
+        place.server.programs = Arc::new(scripts);
+        fs::write(place.folder.path().join("p1/heard"), "").unwrap();
+        place.ends(place.asked(), None).await;
+        let heard = place.heard();
+        let is_shut = heard[2]["reason"] == "blocked";
+        assert_eq!(is_shut, !may_run, "{}", heard[2]);
+    }
+}
+
+#[tokio::test]
+async fn more_questions_than_an_engine_asks_end_the_request() {
+    let place = Place::new(&asks(5, "take")).await;
+    let line = Line {
+        is_busy: true, // The model is never free, so all of them stay open.
+        ..Line::default()
+    };
+    let (end, _) = place.ends_in(line, place.asked(), None).await;
+    let TurnEnd::Failed { why, .. } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(why, Why::Workspace);
+}
+
+#[tokio::test]
+async fn a_call_that_began_and_never_ended_is_kept_as_uncertain() {
+    let call = r#"{"index": 0, "id": "c1", "type": "function", "function": {"name": "run_command", "arguments": "{\"command\": \"make\"}"}}"#;
+    let engine = r#"say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'
+        take
+        say '"type": "event", "event": {"type": "call", "id": "c1"}'
+        say '"type": "event", "event": {"type": "call", "id": "c2"}'"#;
+    let place = Place::says(engine, &format!(r#"{{"tool_calls": [{call}]}}"#)).await;
+    let (end, told) = place.ends(place.asked(), None).await;
+    assert!(
+        matches!(
+            end,
+            TurnEnd::Failed {
+                why: Why::Model,
+                ..
+            }
+        ),
+        "{end:?}"
+    );
+    assert_eq!(
+        kinds(&told).iter().filter(|kind| **kind == "step").count(),
+        1
+    );
+    let audit =
+        fs::read_to_string(place.folder.path().join("p1/state/jarvis/audit.jsonl")).unwrap();
+    let rows: Vec<Value> = audit
+        .lines()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    let last = rows.last().unwrap();
+    assert_eq!(
+        (&last["event"], &last["action"]),
+        (&json!("tool_outcome"), &json!("c1"))
+    );
+    assert_eq!(last["outcome"], "uncertain");
 }
