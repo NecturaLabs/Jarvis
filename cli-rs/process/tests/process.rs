@@ -333,6 +333,32 @@ fn the_other_side_learns_which_file_was_read_whole() {
 }
 
 #[test]
+fn every_page_of_a_file_somebody_changed_can_be_read_again() {
+    let mut other = Other::ready();
+    let file = other.project().join("notes.txt");
+    let pages = [
+        json!({"path":"notes.txt","lines":1}),
+        json!({"path":"notes.txt","offset":4}),
+    ];
+    let start = json!({"tools":tools(&["read_file"], "here")});
+    other.start("r1", "What does notes.txt say?", start);
+    let mut call = other.next("model_call");
+    for (now, holds) in [
+        ("one\ntwo\n", ["one", "two"]),
+        ("six\nten\n", ["six", "ten"]),
+    ] {
+        std::fs::write(&file, now).unwrap();
+        for (page, holds) in pages.iter().zip(holds) {
+            other.asks_for(&call, "read_file", page);
+            call = other.next("model_call");
+            assert!(last(&call).contains(holds), "{holds}: {}", last(&call));
+        }
+    }
+    other.says(&call, "Six and ten.");
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
 fn a_tool_there_is_asked_for_and_its_result_is_data() {
     let mut other = Other::ready();
     other.start(
@@ -1705,7 +1731,10 @@ fn a_call_too_long_to_send_is_refused_and_its_text_from_outside_not_forgotten() 
 
 #[test]
 fn a_call_too_long_to_send_is_not_waited_for_by_those_beside_it() {
-    let glance = definition("glance", false, json!({"concurrent":true}));
+    let mut glance = definition("glance", false, json!({"concurrent":true}));
+    let query =
+        &mut glance["definition"]["schema"]["function"]["parameters"]["properties"]["query"];
+    *query = json!({"type":"string"}); // of any length
     let mut other = Other::ready();
     other.start("r1", "Tide and wind?", speaking(&json!([glance])));
     let call = other.on_to("model_call");

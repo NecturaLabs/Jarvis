@@ -529,6 +529,8 @@ class Calls:
         """
         beside = self.host.beside(str(call.get("name", "")))
         heard, marks = objs(call.get("heard")), obj(call.get("marks"))
+        if not beside:  # an action ends whatever group came before it
+            self.begin()
         if not beside or heard or marks != self._marks:  # a look-up under way may be reading them
             self.settle()
         for text in heard:

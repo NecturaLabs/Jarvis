@@ -115,6 +115,8 @@ for line in sys.stdin:
                 left.append(json.loads(sys.stdin.readline())["left"])
         if call["args"].get("wait"):
             continue
+        if call["args"].get("counts"):
+            call["args"]["following"] = call["following"]
         told = [call["name"], call["args"], call["heard"], call["marks"]]
         text = json.dumps(told[: 4 if call["marks"]["outside"] else 3])
         result = {"id": call["id"], "ok": "fail" not in call["args"], "text": text}
@@ -739,6 +741,39 @@ def test_of_calls_that_begin_together_only_the_withdrawn_one_does_not_run(line: 
 
     model = ListModel([], refuses=refuses)  # withdrawn while both are judged
     line.ask(first, _asks("two", where="two"), withdraw, ended, ended, DONE, model=model)
+    ran = _ran(line)
+    assert (ran["one"]["ok"], ran["one"]["started"], ran["two"]["ok"]) == (False, False, True)
+
+
+def test_the_tools_are_told_how_many_calls_begin_together(line: Line) -> None:
+    """They begin none of them before they have decided all."""
+    ended = {"wait": "tool_result"}
+    three = [_asks(key, where=key, counts=True) for key in ("one", "two", "three")]
+    calls = [{**call, "following": left} for call, left in zip(three, (2, 1, 0), strict=True)]
+    line.ask(*calls, ended, ended, ended, _asks("last", where="last", counts=True), ended, DONE)
+    counts = {key: json.loads(told["text"])[1]["following"] for key, told in _ran(line).items()}
+    assert counts == {"one": 2, "two": 1, "three": 0, "last": 0}
+
+
+def test_calls_begin_once_the_only_judged_one_beside_them_is_withdrawn(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, over = engine_turn.leaving, threading.Event()
+
+    def leaving(name: str, args: dict[str, Any], *more: Any) -> object:  # ruff: ignore[any-type] - passed on
+        return None if args.get("where") == "two" else real(name, args, *more)
+
+    def refuses(_sent: list[str]) -> str:
+        over.wait(1)
+        return "allow"
+
+    monkeypatch.setattr(engine_turn, "leaving", leaving)
+    withdraw = [{"holds": 0.2}, {"type": "cancel", "id": "one"}]
+    ended = {"wait": "tool_result"}
+    first = {**_asks("one", where="one"), "following": 1}
+    model = ListModel([], refuses=refuses)
+    line.ask(first, _asks("two", where="two"), *withdraw, ended, ended, DONE, model=model)
+    over.set()
     ran = _ran(line)
     assert (ran["one"]["ok"], ran["one"]["started"], ran["two"]["ok"]) == (False, False, True)
 

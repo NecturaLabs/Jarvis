@@ -1342,7 +1342,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   same version: `jarvisctl update` builds both.
 - In Jarvis Web, Jarvis can change and delete an artifact from an earlier request once it has read all of it. The
   Rust engine never told its tools which files it had read, so they always asked for another read.
-- The Rust engine reads a file again after somebody else changed it. It took the second read for a repeated one.
+- The Rust engine reads a file again after somebody else changed it, and after a restart in the middle of a request.
+  It took the second read for a repeated one, so Jarvis could not change the file.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
   before.
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
