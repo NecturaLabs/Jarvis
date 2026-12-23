@@ -25,6 +25,44 @@ pub fn indented(value: &Value) -> String {
     out
 }
 
+/// The one form of a value that a digest is made of: names in order, no spaces, ASCII alone. As with
+/// `sort_keys=True` and `separators=(",", ":")`.
+pub fn canonical(value: &Value) -> String {
+    let mut out = String::new();
+    write_canonical(&mut out, value);
+    out
+}
+
+fn write_canonical(out: &mut String, value: &Value) {
+    match value {
+        Value::Array(items) => {
+            out.push('[');
+            for (at, item) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                write_canonical(out, item);
+            }
+            out.push(']');
+        }
+        Value::Object(items) => {
+            let mut items: Vec<_> = items.iter().collect();
+            items.sort_unstable_by_key(|(name, _)| *name);
+            out.push('{');
+            for (at, (name, item)) in items.into_iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                write_words(out, name, true);
+                out.push(':');
+                write_canonical(out, item);
+            }
+            out.push('}');
+        }
+        _ => write(out, value, None, true),
+    }
+}
+
 /// What stands before an entry, or before the end of a list or an object: a new line with `depth`
 /// spaces, else what `inline` says.
 fn gap(out: &mut String, depth: Option<usize>, inline: &str) {
@@ -160,6 +198,16 @@ mod tests {
         let letters = "\"\u{e9}\u{1f600}\u{7f}\\u0000\\u001f\"";
         let read: Value = serde_json::from_str(letters).unwrap();
         assert_eq!(dumps_letters(&read), letters);
+    }
+
+    #[test]
+    fn a_digest_is_made_of_one_form() {
+        let read: Value =
+            serde_json::from_str(r#"{"b": [1, {"d": 1.0, "c": "é"}], "a": {}}"#).unwrap();
+        assert_eq!(
+            canonical(&read),
+            r#"{"a":{},"b":[1,{"c":"\u00e9","d":1.0}]}"#
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ static SCHEME: LazyLock<Regex> =
 /// The same wherever it stands, as Python counts other signs as part of a word.
 #[cfg(feature = "host")]
 static ANY_SCHEME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:https?|ftp)://(?:www\.)?|www\.").expect("a pattern"));
+    LazyLock::new(|| Regex::new(r"(?i)(?:https?|ftp)://(?:www\.)?|www\.").expect("a pattern"));
 
 /// Whether a character ends a word as a space does. Python counts four separator controls too.
 pub fn is_space(side: Side, c: char) -> bool {
@@ -34,7 +34,7 @@ pub fn split(side: Side, text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Whether a character is part of a word.
-fn is_letter(side: Side, c: char) -> bool {
+pub fn is_letter(side: Side, c: char) -> bool {
     match side {
         Side::Client => c.is_alphanumeric(),
         #[cfg(feature = "host")]
@@ -85,6 +85,12 @@ fn scheme(side: Side, folded: &str, at: usize) -> Option<Range<usize>> {
             }
         }
     }
+}
+
+/// Whether a value holds an address.
+#[cfg(feature = "host")]
+pub fn has_address(value: &str) -> bool {
+    scheme(Side::Host, value, 0).is_some()
 }
 
 /// The text in the form values are compared in, with a space on both ends.

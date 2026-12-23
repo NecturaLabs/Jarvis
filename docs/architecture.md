@@ -89,7 +89,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 |---|---|---|
 | `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `digest.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
-| `callgate.py`, `failures.py` | `CallGate`: what a call may do | Ask, or run a refused call. |
+| `callgate.py`, `gatewire.py`, `failures.py` | `CallGate`: what a call may do, in Rust too (`host-rs/gate`) | Ask, or run a refused call. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
 | `numbersource.py` | `Sources`: numbers given to the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap; count a call's own arguments. |

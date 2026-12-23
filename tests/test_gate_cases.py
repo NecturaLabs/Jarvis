@@ -103,7 +103,7 @@ def _happens(request: Request, one: Json) -> None:
             pytest.fail(f"no such thing happens in a request: {sorted(one)}")
 
 
-def _operation(name: str, tool: Json) -> Operation:
+def operation(name: str, tool: Json) -> Operation:
     """Return an operation of which the gate reads what the case says of the tool."""
     owner_only: Json | None = tool.get("owner_only")
 
@@ -163,7 +163,7 @@ def decided(case: Json) -> Json:
     if settings.get("full"):
         assert all(rate.take() for _ in range(limit))
     gate = CallGate(audit, classes, rate, settings.get("web_root", ""))
-    op = _operation(name, {**tool, **case.get("but", {})})
+    op = operation(name, {**tool, **case.get("but", {})})
     paths.select_profile(settings.get("profile", paths.LIVE))
     try:
         with handling(request):

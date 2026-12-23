@@ -15,6 +15,11 @@
 /packages/jarvis/src/jarvis/operations.py      @Nectura
 /packages/jarvis/src/jarvis/agent/             @Nectura
 /packages/jarvis/src/jarvis/callgate.py        @Nectura
+/packages/jarvis/src/jarvis/gatewire.py        @Nectura
+/packages/jarvis/src/jarvis/grounding.py       @Nectura
+/host-rs/gate/                                 @Nectura
+/cli-rs/grounding/                             @Nectura
+/contracts/gate.json                           @Nectura
 /packages/jarvis/src/jarvis/failures.py        @Nectura
 /packages/jarvis/src/jarvis/client/            @Nectura
 /packages/jarvis/src/jarvis/shortcuts.py       @Nectura

@@ -13,8 +13,10 @@ use std::{collections::HashSet, sync::LazyLock};
 use serde::Deserialize;
 
 pub use amounts::amounts;
+#[cfg(feature = "host")]
+pub use caseless::default_case_fold_str as casefold;
 pub use effect::{owns_effect, repeats};
-pub use plain::{is_space, plain, split};
+pub use plain::{is_letter, is_space, plain, split};
 
 /// Whose reading of a text it is. Python's gate and the terminal client differ in four things, and
 /// each keeps its own: which control characters end a word, which signs are letters, how a letter
@@ -123,18 +125,22 @@ impl Unsaid {
     }
 }
 
-/// Whether the user's words name a value: all of it, the last part of a path, or half of a longer
-/// text. For when there was outside text that can no longer be compared.
-pub fn named(side: Side, value: &str, owner: &str) -> bool {
-    let whole = plain(side, value);
-    if whole.split_whitespace().count() >= COMPARED.words && owned(side, value, owner, false) {
+/// Whether the user's words name a value, for when outside text can no longer be compared: a path whole
+/// or by its last part, an address whole, and any other text by half its words. One too short to
+/// compare is nobody's to refuse.
+#[cfg(feature = "host")]
+pub fn named(value: &str, owner: &str, is_path: bool) -> bool {
+    let side = Side::Host;
+    if !is_path && !plain::has_address(value) && owned(side, value, owner, false) {
         return true;
     }
+    let mut parts = vec![plain(side, value)];
+    if is_path {
+        parts.extend(leaf(side, value).map(|leaf| plain(side, leaf)));
+    }
+    parts.retain(|part| is_told(part));
     let said = plain(side, owner);
-    let last = leaf(side, value).map(|leaf| plain(side, leaf));
-    let mut parts = [Some(whole), last].into_iter().flatten();
-    let mut parts = parts.by_ref().filter(|part| is_told(part)).peekable();
-    parts.peek().is_none() || parts.any(|part| said.contains(&part))
+    parts.is_empty() || parts.iter().any(|part| said.contains(part))
 }
 
 /// Whether two words are one with another ending: "shut" and "shuts". It reads every language
@@ -246,19 +252,25 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "host")]
     #[test]
-    fn a_value_is_named_whole_by_its_last_part_or_by_half() {
-        for side in sides() {
-            for (value, words, is) in [
-                ("src/fast.py", "write fast.py", true),
-                ("src/fast.py", "look in src", false),
-                ("/", "", true),
-                ("ab", "", true),
-                ("my plans for the garden.md", "my plans for summer", true),
-                ("my plans for the garden.md", "for summer", false),
-            ] {
-                assert_eq!(named(side, value, words), is, "{side:?} {value}");
-            }
+    fn a_value_is_named_by_its_kind() {
+        for (value, words, path, is) in [
+            ("src/fast.py", "write fast.py", true, true),
+            ("src/fast.py", "look in src", true, false),
+            ("/", "", true, true),
+            ("ab", "", true, true),
+            ("my plans.md", "my plans", true, false),
+            ("my plans.md", "my plans", false, true),
+            ("https://green.example/doors", "green doors", false, false),
+            (
+                "https://green.example/doors",
+                "green.example/doors",
+                false,
+                true,
+            ),
+        ] {
+            assert_eq!(named(value, words, path), is, "{value}");
         }
     }
 

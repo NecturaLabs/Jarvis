@@ -854,11 +854,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-gate"
+version = "0.1.0"
+dependencies = [
+ "jarvis-grounding",
+ "jarvis-program",
+ "jarvis-settings",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "jarvis-grounding"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "regex",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
 name = "jarvis-local"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "jarvis-contracts",
+ "jarvis-grounding",
  "jarvis-secrets",
  "jiff",
  "num-bigint",
@@ -1107,6 +1133,7 @@ dependencies = [
  "hyper-util",
  "idna",
  "jarvis-contracts",
+ "jarvis-program",
  "jarvis-system",
  "jiff",
  "rcgen",

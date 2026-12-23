@@ -160,7 +160,7 @@ class FileReference(NamedTuple):
     spelling: str = ""
 
 
-def _place(path: str, root: str) -> str:
+def place_of(path: str, root: str) -> str:
     """Return where a write to `path` lands, "" when that cannot be told.
 
     As the file tools find it (`Boundary`): a path without a folder is in Jarvis's own, `root`, and
@@ -203,7 +203,7 @@ class Heard(NamedTuple):
         if not self.listing:
             return self.text
         root = self.entries[0].namespace if self.entries else ""
-        place = _place(path, root)
+        place = place_of(path, root)
         itself = bool(self.entries) and all(
             (place and place == ref.path) or (ref.source == "read_file" and path == ref.spelling)
             for ref in self.entries
