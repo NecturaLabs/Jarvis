@@ -30,10 +30,15 @@ pub struct Notes<'a> {
     stop: &'a Stop,
 }
 
-/// The text as one line of printable words, so that a note adds no lines to the list.
-fn one_line(text: &str) -> String {
+/// The text as one line of printable words, so that it adds no lines to a list.
+pub(crate) fn printed(text: &str) -> String {
     let shown = |letter| if is_printable(letter) { letter } else { ' ' };
-    let line = spaced(&text.chars().map(shown).collect::<String>());
+    spaced(&text.chars().map(shown).collect::<String>())
+}
+
+/// That line of a note, no longer than one may be.
+fn one_line(text: &str) -> String {
+    let line = printed(text);
     line.chars().take(facts::notes().characters).collect()
 }
 
@@ -58,6 +63,12 @@ fn state(path: &Path) -> State<'_> {
 pub fn listed(path: &Path) -> Vec<String> {
     let kept = kept(&state(path)).into_iter();
     kept.map(|note| note.text).collect()
+}
+
+/// The same, each with whether somebody heard in PC audio left it.
+pub fn marked(path: &Path) -> Vec<(String, bool)> {
+    let kept = kept(&state(path)).into_iter();
+    kept.map(|note| (note.text, note.heard)).collect()
 }
 
 /// Forgets each of `these` that still has its number and its words. Gives the numbers that are gone,

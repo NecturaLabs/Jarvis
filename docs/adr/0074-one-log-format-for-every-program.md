@@ -71,8 +71,27 @@ and errors are kept, up to as much again, so nobody can push out the records of 
   be understood. If the Python process dies, what its programs say afterwards is lost. Once no
   Python process starts them, a Rust program must write the files.
 
+## Amendment (2026-12-23): a Rust program can write the files
+
+A program that no Python process started has nobody to read its standard error. `host-rs/logs` writes the files for it.
+
+- It is a crate beside `cli-rs/log`. That one goes into the terminal client and the sandboxed engine, which write no
+  files, and it has no dependencies.
+- The files are Python's: the same folders, names, rights, limits and clean-up. A line gets the checks that Python makes of
+  one from a program it started, and is the same bytes. The numbers and sentences of both are in
+  `contracts/logs.json` and `contracts/texts.json`.
+- **Each process keeps to files of its own**, made with `O_EXCL`. So no lock is needed between programs or
+  languages. Only the clean-up touches the files of others, and never today's.
+- **A line is written where it is logged**, as in Python. A queue with a thread of its own would lose what waits when the
+  program is killed. The cost is that a disk which hangs holds up the thread that logs, as it does in Python.
+- What the disk does not take is counted, and the next line says how many (`dropped`). When someone deletes the open
+  file, the next line begins another.
+
+No program uses it yet.
+
 ## Related
 
 - [ADR 0068](0068-one-contract-folder.md): where the format lives
 - [ADR 0071](0071-the-engine-is-a-process.md): why a sandboxed program is not believed
-- `jarvis/logline.py`, `jarvis/logfiles.py`, `jarvis/logread.py`, `jarvis_host/childlog.py`, `cli-rs/log/src/lib.rs`
+- `jarvis/logline.py`, `jarvis/logfiles.py`, `jarvis/logread.py`, `jarvis_host/childlog.py`, `cli-rs/log/src/lib.rs`,
+  `host-rs/logs/`

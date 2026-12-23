@@ -120,6 +120,8 @@ DESKTOP: Final[dict[str, Any]] = _read("desktop")
 PROCESSES: Final[dict[str, Any]] = _read("processes")
 # What decides whether a tool call may run, the same in Python and in Rust.
 GATE: Final[dict[str, Any]] = _read("gate")
+# What the system prompt says around its templates, the same in Python and in Rust.
+PROMPT: Final[dict[str, Any]] = _read("prompt")
 # What is known and said of the guides the model reads, the same in Python and in Rust.
 SKILLS: Final[dict[str, Any]] = _read("skills")
 # How the plugins are fetched and what is said of it, the same in Python and in Rust.

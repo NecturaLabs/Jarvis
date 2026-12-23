@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from jarvis import contract
 from jarvis.agent.constants import CALL_IDLE_S, CONTEXT_MARGIN, STILL_WAITING_S
 from jarvis.agent.hooks import ContextUse
 from jarvis.agent.limits import Limits, Modes, Setup
@@ -317,11 +318,7 @@ class AgentBase:
         """
         # The path is the coding app's (ACP's cwd), not the owner's words: data, made inert.
         self._folder = (
-            f'\n\nThis conversation was opened in the project folder <data origin="client">'
-            f"{inert(folder)}</data>: requests about the project, its code or its files mean "
-            "that folder unless they name another."
-            if folder
-            else ""
+            contract.PROMPT["notes"]["folder"].format(folder=inert(folder)) if folder else ""
         )
         self._fixed = tokens(self._instructions()) + self._schemas
         self._set_budgets()

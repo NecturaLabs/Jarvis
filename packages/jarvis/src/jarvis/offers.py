@@ -94,6 +94,7 @@ class Offer:
         return [tool for _, tool in sorted(placed, key=operator.itemgetter(0))]
 
 
+_CLASSES: Final = operationdata.INDEX["classes"]
 _TOOLS: Final = frozenset(name.partition("@")[0] for name in RULES)
 
 
@@ -114,3 +115,7 @@ def needing(flags: Iterable[str]) -> frozenset[str]:
     wanted = frozenset(flags)
     names = (name for name, rule in RULES.items() if rule.when & wanted)
     return frozenset(name.partition("@")[0] for name in names)
+
+
+# What `boundaries.classes` may name although no channel here offers it.
+CLASSES: Final = needing(_CLASSES["flags"]) | frozenset(_CLASSES["names"])

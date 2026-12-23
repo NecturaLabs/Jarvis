@@ -50,9 +50,7 @@ def owner_note(owner: OwnerConfig, *, person: str = "owner") -> str:
     listed = "; ".join(f"{field}: {value}" for field, value in given if value)
     if not listed:
         return ""
-    return (
-        f"\n\nThe {person}'s details, as they set them (set_owner_details changes them): {listed}."
-    )
+    return contract.PROMPT["notes"]["details"].format(person=person, listed=listed)
 
 
 def _serious(_args: dict[str, Any]) -> str:

@@ -10,6 +10,7 @@ from jarvis.agent.constants import (
     NO_ACTION,
     SWITCH_MODEL,
 )
+from jarvis.contract import PROMPT
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import NOTED, Conversation, plain_words, view_of
 from jarvis.policy import Origin, Verdict, decide
@@ -28,10 +29,7 @@ if TYPE_CHECKING:
 SESSION: Final = "voice"  # what the engine calls a conversation that no transcript names
 MODE: Final = "yolo"  # nothing asks before an action (ADR 0041): `CallGate` decides each one
 _ENGINES_OWN = frozenset({NO_ACTION, "todo_write", USE_TOOLS})
-_ALONE: Final = (
-    "Not run: switch_model must be the only call of a reply, as the request is answered again in "
-    "the other mode. Call it alone, or go on without it."
-)
+_ALONE: Final[str] = PROMPT["calls"]["alone"]
 
 
 @dataclass(slots=True)
