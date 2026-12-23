@@ -31,7 +31,7 @@ pub use feed::Service;
 pub use reply::Reply;
 pub use server::{Connection, Limits, Setup};
 pub use stdio::claim;
-pub use steps::Progress;
+pub use steps::{Pace, Progress};
 pub use t3::{T3, providers};
 
 const EDITOR: Json = LIMITS.at("editor");

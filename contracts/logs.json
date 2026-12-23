@@ -88,6 +88,11 @@
     "logs.full": "Today's files passed the size limit, so only warnings are written, or nothing",
     "logs.model_log_moved": "The model server's log was full and moved to the log folder",
     "logs.model_log_kept": "It could not be moved: what kind of error stopped it",
+    "agent.audit.unwritten": "An event of the audit log could not be written: which, without its words",
+    "agent.kept.expired": "Files older than the days they are kept were deleted: how many",
+    "agent.kept.stayed": "Something that old could not be deleted: what kind of error stopped it",
+    "agent.memory.unread": "Long-term memory gave a request nothing in time",
+    "agent.transcript.unwritten": "A line of a transcript could not be written: what kind of error stopped it",
     "agent.noted": "The agent noted a step in the audit log: which, without what was said",
     "tool.call.started": "A tool call was allowed and begins",
     "tool.call.refused": "A tool call was refused: why",
@@ -114,6 +119,7 @@
     "gate.start.failed": "The gate in Rust cannot be used, so no tool call is made: why",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
     "tools.line.unread": "A line to the tool program was not sent, or it could not read one: why",
+    "engine.lost": "The engine ended without an answer, or did not stop",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",
@@ -149,5 +155,27 @@
     "acp.announcement.unsure": "T3 Code did not say in time whether it took an announcement, which counts as sent",
     "gateway.call.ended": "A computer's model call ended: its wait, its tokens and how it ended",
     "sandbox.ended": "The sandbox of a message ended: its exit code"
-  }
+  },
+  "reasons": [
+    "class deny",
+    "class safe",
+    "after outside text",
+    "an address or markup",
+    "arguments are not JSON",
+    "claims a deed",
+    "environment changed",
+    "heard without the owner's grant",
+    "no sound on this channel",
+    "not available in the sandbox",
+    "not available to PC audio in the sandbox",
+    "not grounded in the owner's words",
+    "picture",
+    "private text, heard in PC audio",
+    "serious, PC audio just played",
+    "serious, heard in PC audio",
+    "serious, scheduled",
+    "style",
+    "too long",
+    "volume, heard in PC audio"
+  ]
 }

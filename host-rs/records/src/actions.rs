@@ -77,6 +77,24 @@ impl Actions {
         shared.is_some()
     }
 
+    /// Whether there is no room for one more. It counts nothing.
+    pub fn is_full(&self, state: &Inside) -> bool {
+        let mut own = self.own.lock().unwrap_or_else(PoisonError::into_inner);
+        *own = self.recent(&own, now());
+        if !self.has_room(&own) {
+            return true;
+        }
+        let taken = state.file(NAME, OFlags::RDONLY).and_then(|mut file| {
+            if !hold(&file, WAIT) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            read(&mut file)
+        });
+        // Without the file the own ones are all that counts, as with `take`.
+        let taken = taken.ok().flatten().unwrap_or_default();
+        !self.has_room(&self.recent(&taken, now()))
+    }
+
     /// Takes a place in the file, and says when. None: it has no room.
     fn shared(&self, state: &Inside) -> io::Result<Option<f64>> {
         let private = Mode::RUSR | Mode::WUSR;

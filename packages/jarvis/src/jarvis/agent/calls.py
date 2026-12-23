@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 from jarvis import contract, wording
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
+    CALLS,
     CANT_SEE,
     LOOKED_ENOUGH,
     MAX_LOOK_UPS_KEPT,
@@ -154,7 +155,7 @@ def _caught(
     A look-up still waiting for a worker when the request is stopped does not start.
     """
     if cancelled():
-        return _Caught(Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled"))
+        return _Caught(Result(CALLS["stopped"], ok=False, category="cancelled"))
     began = time.monotonic()
     try:
         outcome: Result | Exception = run(args)
@@ -176,20 +177,17 @@ def think_harder(
     if result is REPEATED:
         if now is None:
             return Result("Thinking was not raised; go on with the request.", ok=False), None
-        return Result(f"Already thinking at {now.effort} effort; go on with the request."), None
+        return Result(CALLS["thinks_so"].format(effort=now.effort)), None
     if not result.effort:
         return result, None
     wanted = next((t for t in raised if t.effort == result.effort), None)
     if wanted is None:
         offered = ", ".join(level.effort for level in raised) or "none"
-        msg = f"Not run: effort must be one of {offered}. Call it again with one of them."
+        msg = CALLS["no_effort"].format(efforts=offered)
         return Result(msg, ok=False), None
     if now is not None and THINKING.index(now.effort) >= THINKING.index(wanted.effort):
-        return Result(f"Already thinking at {now.effort} effort; go on with the request."), None
-    told = Result(
-        f"From now on in this request you think at {wanted.effort} effort. Work the request "
-        "out again, then call the tools it needs or answer."
-    )
+        return Result(CALLS["thinks_so"].format(effort=now.effort)), None
+    told = Result(CALLS["thinks_harder"].format(effort=wanted.effort))
     return told, wanted
 
 
@@ -546,7 +544,7 @@ class AgentCalls(AgentGate):
         ready = {n: item for n, item in enumerate(admitted) if isinstance(item, ApprovedCall)}
         caught: dict[int, _Caught] = {}
         if ready and hooks.cancelled():  # stopped before the group started
-            stopped = Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
+            stopped = Result(CALLS["stopped"], ok=False, category="cancelled")
             return [
                 item if isinstance(item, Result) else self._finished(item, stopped, hooks)
                 for item in admitted
@@ -692,16 +690,10 @@ class AgentCalls(AgentGate):
         if not (result.ok and result.mode):
             return [result]
         if hooks.cancelled():
-            return [Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")]
+            return [Result(CALLS["stopped"], ok=False, category="cancelled")]
         refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
         if refused:
-            return [
-                Result(
-                    f"The switch was not made: {refused} Go on with the request in "
-                    f"{self._mode} mode, and tell the owner the switch was not made and why.",
-                    ok=False,
-                )
-            ]
+            return [Result(CALLS["not_switched"].format(why=refused, mode=self._mode), ok=False)]
         self._switched = True
         turn.switch = result.mode
         return [result]

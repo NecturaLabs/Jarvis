@@ -8,8 +8,8 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.logline import CODE, FIELD, event, ms_since
-from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -17,29 +17,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # The reasons of a refusal that are constants of the code. Others may repeat what was asked.
-_REASONS: Final = frozenset(
-    {
-        *(f"class {cls.value}" for cls in OpClass),
-        "after outside text",
-        "an address or markup",
-        "arguments are not JSON",
-        "claims a deed",
-        "environment changed",
-        "heard without the owner's grant",
-        "no sound on this channel",
-        "not available in the sandbox",
-        "not available to PC audio in the sandbox",
-        "not grounded in the owner's words",
-        "picture",
-        "private text, heard in PC audio",
-        "serious, PC audio just played",
-        "serious, heard in PC audio",
-        "serious, scheduled",
-        "style",
-        "too long",
-        "volume, heard in PC audio",
-    }
-)
+_REASONS: Final = frozenset(contract.LOGS["reasons"])
 _NAMES: Final = {"tool_call": "tool.call.started", "tool_rejected": "tool.call.refused"}
 _NAMED: Final = ("op", "verdict")  # the fields of an audit event that are names of the code
 # Steps that a line of their own already tells, with more: `model.call.ended`, `tool.call.ended`.
