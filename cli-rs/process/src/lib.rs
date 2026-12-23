@@ -40,6 +40,7 @@ struct Refused {
 }
 
 impl Refused {
+    #[cfg(target_os = "linux")]
     fn new(why: &'static str) -> impl Fn(std::io::Error) -> Self {
         move |error| Self {
             why,

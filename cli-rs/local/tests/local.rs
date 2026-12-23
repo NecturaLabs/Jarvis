@@ -2387,7 +2387,9 @@ fn many_large_files_never_fill_the_record() {
 fn what_the_settings_shut_is_in_no_tool() {
     let f = Fixture::new();
     let mut l = hosted(&f);
-    let tax = format!("{}/t[a]x", f.root.display());
+    // As the project is spelled, which on Windows is not with the short names of `temp_dir`.
+    let root = jarvis_local::project_path(&f.root).unwrap();
+    let tax = format!("{}/t[a]x", root.display());
     let names = ["*.key".to_owned(), "Diary*".to_owned()];
     l.shut = jarvis_local::Shut::new(&names, &[tax]).unwrap();
     for path in [

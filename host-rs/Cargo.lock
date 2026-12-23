@@ -991,8 +991,10 @@ dependencies = [
 name = "jarvis-disks"
 version = "0.1.0"
 dependencies = [
+ "roxmltree",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

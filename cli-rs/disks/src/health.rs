@@ -24,13 +24,24 @@ pub struct Health {
     pub hours: Option<u64>,
     /// Bytes, over its whole life.
     pub written: Option<u64>,
-    /// Some of its figures did not come.
-    pub lacks_figures: bool,
+    /// Why it has figures that are not here.
+    pub missing: Option<Missing>,
     /// How long ago it said all this. A drive that sleeps is not asked, and one that breaks may not answer.
     pub age: Duration,
 }
 
-/// Why a drive has no health to tell of. Neither is a healthy one.
+/// Why some of a drive's figures are not told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// They did not come in time, or not at all.
+    Late,
+    /// The system gives them to an administrator only.
+    Rights,
+    /// The system does not give them for such a drive.
+    Untold,
+}
+
+/// Why a drive has no health to tell of. None of these is a healthy one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Silent {
     /// It has no figures, or nothing here can read them, as with many behind USB, a RAID card or in a virtual
@@ -38,6 +49,10 @@ pub enum Silent {
     Always,
     /// It was not asked yet, as when it has slept since the computer started.
     SoFar,
+    /// The system tells it to an administrator only.
+    Rights,
+    /// It was asked and gave no answer, or none in time.
+    Late,
 }
 
 /// The blocks a drive keeps to replace worn ones, in percent.
@@ -46,6 +61,13 @@ pub struct Spare {
     pub left: u32,
     /// At this the drive warns.
     pub least: u32,
+}
+
+impl Spare {
+    /// A virtual drive leaves both at 0, which says nothing.
+    pub fn told(left: u32, least: u32) -> Option<Self> {
+        (left > 0 || least > 0).then_some(Self { left, least })
+    }
 }
 
 /// Data it could not keep or read, counted as its kind of drive does.
@@ -110,6 +132,12 @@ impl Health {
             .chain(worn.map(Warning::Worn))
             .collect()
     }
+}
+
+/// 0 is a drive that does not say it.
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+pub fn celsius(kelvin: f64) -> Option<f64> {
+    (kelvin > 0.0).then_some(kelvin - 273.15)
 }
 
 #[cfg(test)]

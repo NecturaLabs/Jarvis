@@ -58,6 +58,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   only when it warns: it says it is failing, has a figure at its maker's limit, has errors, runs out of spare blocks or has
   used 90% of its life. Figures older than an hour come with their age. UDisks
   gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
+- The terminal client can tell how healthy your drives are, on Linux, Windows and macOS and without administrator
+  rights: how much of their life is used, spare blocks, errors and temperature. What a drive or the system does not tell
+  is said to be unknown. Jarvis Web and people in a call do not get this tool, `disk_health`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
 - The program `jarvis-tools` can say what Jarvis is and how it is set up, and read its own settings files for the model.
@@ -308,6 +311,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
+  is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
+  its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
+  of a second longer. It needs `bwrap` (the `bubblewrap` package)
+  ([ADR 0087](docs/adr/0087-a-small-process-reads-pages.md)).
 - What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
   secret in quotes is left out to its last word, and so is all under a heading such as `[credentials]`, a value on the
   line after its key, and what is called `pass`, `cookie` or `password2`. A folder in the place of such a file is said

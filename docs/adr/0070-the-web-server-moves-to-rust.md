@@ -145,10 +145,11 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     checks with `cli-rs/outgoing` what a search may carry. After the judgment it checks the sign-in once more.
   - The look-up itself stays in Python. The requests already come from `jarvis-tools`, but how results are numbered and
     worded is one rule with the requests of the page (`web/ops.py`), and Rust would need a second copy. The program asks
-    for one look-up over a socket in the format of the speech process, so that a process of its own can answer later.
-  - Python asks back, over the same socket, before a page sends it on to another site. Without an answer it goes nowhere.
+    for one look-up over a socket in the format of the speech process. A small process of its own answers
+    ([ADR 0087](0087-a-small-process-reads-pages.md)).
+  - That process asks back, over the same socket, before a page sends it on to another site. Without an answer it goes nowhere.
   - A computer that leaves ends its look-up, also while it waits for the model or is judged.
-  - Eight look-ups run at once, and both servers count the same eight (`contracts/limits.json`, `look_up`). What each may
+  - Eight look-ups run at once (`contracts/limits.json`, `look_up`). What each may
     be given is in `contracts/web.json` (`lookups`), for the client, the program and Python.
   - The log names the address of the gateway, never what was looked up.
 - The program also has everything about an account's Spotify but the tools of a chat: the client's
