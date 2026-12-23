@@ -13,9 +13,9 @@ import math
 import os
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis_host import plugins
 
 if TYPE_CHECKING:
@@ -24,9 +24,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FILE = ".seen.json"
-MAX_BYTES = 262_144
-MAX_PER_URL = 20  # heads kept for one repository; the oldest seen go first
-MAX_URLS = 64
+_LIMITS: Final[dict[str, int]] = contract.PLUGINS["limits"]
+MAX_BYTES: Final = _LIMITS["record_bytes"]
+MAX_PER_URL: Final = _LIMITS["heads"]  # heads kept for one repository; the oldest seen go first
+MAX_URLS: Final = _LIMITS["repositories"]
 MAX_ADDRESS = config.MAX_PLUGIN_URL_CHARS  # a plugin repository's address, as config allows
 PAIR = 2  # a commit and when it was first seen
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

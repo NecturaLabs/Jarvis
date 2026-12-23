@@ -848,6 +848,7 @@ class FakeGit:
                 shutil.rmtree(child)
             else:
                 child.unlink()
+        assert self.calls[-1][1]["GIT_ATTR_SOURCE"] == pluginsync._EMPTY_TREE[len(commit)]
         write(cwd, self.snapshots[url, commit])
         write(cwd, {".git/commit": commit})
 
@@ -878,7 +879,7 @@ class FakeGit:
         if url in self.fail or url not in self.repos:
             return self.done(args, "fatal: unable to access", 128)
         where = Path(destination)
-        write(where, self.repos[url])
+        assert "--no-checkout" in args  # files come with the commit that was chosen
         depth = args[args.index("--depth") + 1]
         write(
             where,
@@ -957,7 +958,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
     ]
     (clone, env) = git.calls[0]
     words = clone[1 + len(pluginsync.SAFE) :]
-    assert words[:7] == (
+    assert words[:8] == (
         "clone",
         "--depth",
         "1",
@@ -965,6 +966,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
         "--no-recurse-submodules",
         "--single-branch",
         "--no-tags",
+        "--no-checkout",
     )
     assert "--" in words
     assert words[-2] == URL
@@ -1493,9 +1495,11 @@ def test_an_update_checks_the_new_copy_before_it_replaces_the_old(git: FakeGit, 
 
 
 def two_markets(git: FakeGit) -> None:
-    git.publish("https://github.com/acme/one.git", market_files(), "1" * 40)
-    git.repos["https://github.com/acme/one.git"][".claude-plugin/marketplace.json"] = market_json(
-        entry("other"), name="first-market"
+    first = market_json(entry("other"), name="first-market")
+    git.publish(
+        "https://github.com/acme/one.git",
+        {**market_files(), ".claude-plugin/marketplace.json": first},
+        "1" * 40,
     )
     git.publish(
         "https://github.com/acme/two.git",
@@ -1541,6 +1545,46 @@ def test_install_says_every_marketplace_it_had_to_download_to_find_a_name(
         "https://github.com/acme/two.git",
     ]
     assert "Downloaded marketplaces: acme/one, acme/two." in capsys.readouterr().out
+
+
+def test_install_puts_back_a_marketplace_lost_in_a_swap_and_does_not_download_it_again(
+    cli_git: FakeGit, data: Path
+) -> None:
+    config.save(Config(data_dir=data, plugins=settings(enabled=[])))
+    run_sync(cli_git, data, update=False, enabled=["tidy@market"])
+    folder(data).rename(folder(data).parent / f".{folder(data).name}.old")
+    cli_git.publish(URL, market_files(), "b" * 40)
+    cli_git.calls.clear()
+
+    assert cli.main(["plugins", "install", "tidy@market"]) == 0
+
+    assert not any("clone" in call for call, _ in cli_git.calls)
+    assert installed_commit(data) == "a" * 40
+
+
+def test_a_repository_with_folders_nested_without_end_is_refused_and_stops_nothing(
+    git: FakeGit, data: Path
+) -> None:
+    deep = "/".join(["d"] * 150) + "/file"
+    git.publish(URL, market_files((deep, "x")), "a" * 40)
+
+    (change,) = run_sync(git, data, update=False)
+
+    assert (change.action, "nests folders" in change.error) == ("failed", True)
+    assert list((data / "plugins" / "marketplaces").iterdir()) == []
+
+
+def test_what_git_repeats_of_a_server_cannot_steer_a_terminal(
+    git: FakeGit, data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(self: FakeGit, args: tuple[str, ...], *_: object) -> object:
+        return self.done(args, "fatal: remote error: \x9b2J" + chr(0x202E) + "no", 128)
+
+    monkeypatch.setattr(FakeGit, "fake_clone", refused)
+
+    (change,) = run_sync(git, data, update=False)
+
+    assert change.error == "git clone failed: fatal: remote error: ?2J?no"
 
 
 def test_install_from_a_marketplace_already_downloaded_fetches_nothing(
@@ -1628,14 +1672,13 @@ def test_what_is_downloaded_is_stripped_of_other_write_bits_on_open_descriptors(
     outside = tmp_path / "outside.txt"
     outside.write_text("x", encoding="utf-8")
     outside.chmod(0o666)
-    real = git.__class__.fake_clone
+    real = git.__class__.check_out
 
-    def with_link(self: FakeGit, args: tuple[str, ...], url: str, destination: str) -> object:
-        done = real(self, args, url, destination)
-        (Path(destination) / "skills" / "style" / "link").symlink_to(outside)
-        return done
+    def with_link(self: FakeGit, cwd: Path, url: str, commit: str) -> None:
+        real(self, cwd, url, commit)
+        (cwd / "skills" / "style" / "link").symlink_to(outside)
 
-    monkeypatch.setattr(git.__class__, "fake_clone", with_link)
+    monkeypatch.setattr(git.__class__, "check_out", with_link)
 
     (change,) = run_sync(git, data, update=False)
 

@@ -931,6 +931,7 @@ def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own
             check=False,
             capture_output=not show,
             text=True,
+            errors="replace",  # a file's name need not be text
             env=dict(env),
             timeout=timeout,
         )
@@ -960,6 +961,7 @@ def _launch_watched(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        errors="replace",
     ) as proc:
         while True:
             try:

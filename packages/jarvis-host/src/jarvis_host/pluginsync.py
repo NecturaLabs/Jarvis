@@ -21,9 +21,9 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.audit import AuditLog, last_event
 from jarvis_host import pluginchange, pluginheads, plugins
 from jarvis_host.pluginchange import Change, _when
@@ -35,63 +35,41 @@ if TYPE_CHECKING:
 
     from jarvis_host.update import Launch
 
-CLONE_S = 180
-GIT_S = 60
-FETCH_DEPTH = 100  # enough history to see that a new commit builds on the one held
-MAX_CLONE_BYTES = 50 * 2**20  # a repository bigger than this (`.git` included) is not used
-MAX_DEPTH = 1000  # the most commits of history fetched to show a commit is on the branch
-DEEPEN_STEP = 300  # commits added to a clone's history at a time, after the first FETCH_DEPTH
+_SAID: Final[dict[str, str]] = contract.PLUGINS["said"]
+_LIMITS: Final[dict[str, int]] = contract.PLUGINS["limits"]
+_GIT: Final[dict[str, Any]] = contract.PLUGINS["git"]
+CLONE_S: Final = _LIMITS["clone_s"]
+GIT_S: Final = _LIMITS["git_s"]
+# Enough history to see that a new commit builds on the one held.
+FETCH_DEPTH: Final = _LIMITS["first_history"]
+# A repository bigger than this (`.git` included) is not used.
+MAX_CLONE_BYTES: int = _LIMITS["clone_bytes"]
+# The most commits of history fetched to show a commit is on the branch.
+MAX_DEPTH: Final = _LIMITS["most_history"]
+# Commits added to a clone's history at a time, after the first FETCH_DEPTH.
+DEEPEN_STEP: Final = _LIMITS["more_history"]
+MAX_FOLDERS: Final = _LIMITS["nested_folders"]  # one in another, in a repository
 MAX_AUDITED_FILES = pluginchange.MAX_AUDITED_FILES
-MAX_REVIEW_CHARS = (
-    30_000  # of skill text changes `jarvisctl plugins review` shows for one repository
-)
+# Of skill text changes `jarvisctl plugins review` shows for one repository.
+MAX_REVIEW_CHARS: Final = _LIMITS["review"]
+_REASON: Final = _LIMITS["reason"]
 _OTHERS_WRITE = 0o022
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
 # Everything Git is told on every call: no hooks, https only, no links written, no submodules.
-SAFE = (
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "protocol.allow=never",
-    "-c",
-    "protocol.https.allow=always",
-    "-c",
-    "core.symlinks=false",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "submodule.recurse=false",
-    "-c",
-    "core.attributesFile=/dev/null",
+SAFE: Final[tuple[str, ...]] = tuple(
+    word for setting in _GIT["settings"] for word in ("-c", setting)
 )
 # What Git may inherit: where it is, its home, the network settings. Nothing else of the
 # owner's environment (their Git configuration, credentials and `GIT_*` settings stay out).
-INHERITED = (
-    "PATH",
-    "HOME",
-    "TMPDIR",
-    "LANG",
-    "HTTPS_PROXY",
-    "https_proxy",
-    "HTTP_PROXY",
-    "http_proxy",
-    "ALL_PROXY",
-    "all_proxy",
-    "NO_PROXY",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-)
-_BLANKS = frozenset({0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0})
-_BLANK_RANGES = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF))  # variation selectors
-_PREFIX = re.compile(r"[0-9a-f]{32,64}")
-# The tree with no files, which a repository with nothing installed is compared with.
-_EMPTY_TREE = {
-    40: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-    64: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
-}
-_NOT_FOUND = "git is not installed (sudo pacman -S git)"
+INHERITED: Final[tuple[str, ...]] = tuple(_GIT["inherited"])
+# Letters that print as nothing: fillers, a blank braille cell, variation selectors.
+_BLANKS: Final = tuple((int(low, 16), int(high, 16)) for low, high in contract.PLUGINS["blank"])
+_PREFIX = re.compile(rf"[0-9a-f]{{{_LIMITS['accept']},64}}")
+# The tree with no files by the length of its id. A repository with nothing installed is compared
+# with it, and a checkout takes its attributes from it.
+_EMPTY_TREE: Final = {int(length): tree for length, tree in _GIT["empty_tree"].items()}
+_NOT_FOUND: Final = _SAID["no_git"]
 _REF = re.compile(rf"{plugins.NAME.pattern}@{plugins.NAME.pattern}")
 
 
@@ -117,20 +95,18 @@ class Follow:
     audit: AuditLog
 
 
-def _env(*, local: bool = False) -> dict[str, str]:
+def _env(*, local: bool = False, attributes: str = "") -> dict[str, str]:
     env = {name: os.environ[name] for name in INHERITED if name in os.environ}
     if local:
-        env["GIT_NO_LAZY_FETCH"] = "1"  # a partial clone must not fetch what it is asked about
-    env.update(
-        GIT_TERMINAL_PROMPT="0",
-        GIT_CONFIG_GLOBAL="/dev/null",
-        GIT_CONFIG_NOSYSTEM="1",
-        GIT_ALLOW_PROTOCOL="https",
-        GIT_NO_REPLACE_OBJECTS="1",
-        GIT_ATTR_NOSYSTEM="1",
-        LC_ALL="C",
-    )
+        env.update(_GIT["local"])  # a partial clone must not fetch what it is asked about
+    if attributes:
+        env[_GIT["attributes_of"]] = attributes
+    env.update(_GIT["environment"])
     return env
+
+
+def _said(name: str, /, **about: object) -> str:
+    return _SAID[name].format(**about)
 
 
 class Git:
@@ -148,10 +124,12 @@ class Git:
         timeout: float = GIT_S,
         abort_when: Callable[[], bool] | None = None,
         local: bool = False,
+        attributes: str = "",
     ) -> tuple[int, str]:
         """Return Git's exit status and its output (errors included).
 
         With `local` Git answers from what the clone holds and never fetches a missing object.
+        With `attributes` it takes those from this tree, and not from the files of the repository.
 
         Raises:
             PluginError: Git is missing, ran past `timeout` or was stopped by `abort_when`.
@@ -162,14 +140,14 @@ class Git:
                 ("git", *SAFE, *args),
                 cwd=cwd,
                 timeout=timeout,
-                env=_env(local=local),
+                env=_env(local=local, attributes=attributes),
                 show=False,
                 **watch,
             )
         except FileNotFoundError as error:
             raise PluginError(_NOT_FOUND) from error
         except (OSError, UpdateError) as error:
-            raise PluginError(plugins.tidy(str(error), 200)) from error
+            raise PluginError(plugins.tidy(str(error), _REASON)) from error
         return done.returncode, (done.stdout or "").strip() or (done.stderr or "").strip()
 
     def read(
@@ -178,15 +156,19 @@ class Git:
         *args: str,
         timeout: float = GIT_S,
         abort_when: Callable[[], bool] | None = None,
+        attributes: str = "",
     ) -> str:
         """Return what Git printed.
 
         Raises:
             PluginError: Git failed.
         """
-        code, out = self.run(cwd, *args, timeout=timeout, abort_when=abort_when)
+        code, out = self.run(
+            cwd, *args, timeout=timeout, abort_when=abort_when, attributes=attributes
+        )
         if code:
-            raise PluginError(f"git {args[0]} failed: {plugins.tidy(out, 200)}")
+            why = plugins.tidy(shown(out), _REASON)
+            raise PluginError(_said("git_failed", command=args[0], why=why))
         return out
 
     def head(self, folder: Path) -> tuple[str, str]:
@@ -205,8 +187,14 @@ def _tree_bytes(folder: Path) -> int:
     return total
 
 
-def _strip(folder: int) -> None:
-    """Take group and other write permission off the open folder and all that is in it."""
+def _strip(folder: int, below: int = 0) -> None:
+    """Take group and other write permission off the open folder and all that is in it.
+
+    Raises:
+        PluginError: the folder lies more than `MAX_FOLDERS` deep.
+    """
+    if below > MAX_FOLDERS:
+        raise PluginError(_said("too_deep", limit=MAX_FOLDERS))
     with os.scandir(folder) as scan:
         entries = list(scan)
     for entry in entries:
@@ -215,7 +203,7 @@ def _strip(folder: int) -> None:
         if entry.is_dir(follow_symlinks=False):
             child = os.open(entry.name, _DIR_FLAGS, dir_fd=folder)
             try:
-                _strip(child)
+                _strip(child, below + 1)
             finally:
                 os.close(child)
         else:
@@ -249,14 +237,12 @@ def _prepare(parent: Path) -> None:
     parent.parent.parent.mkdir(parents=True, exist_ok=True)
     for folder in (parent.parent, parent):
         if folder.is_symlink():
-            msg = f"{folder} is a link, which is not followed"
-            raise PluginError(msg)
+            raise PluginError(_said("link", folder=folder))
         folder.mkdir(mode=0o700, exist_ok=True)
         try:
             fd = os.open(folder, _DIR_FLAGS)
         except OSError as error:
-            msg = f"{folder} is not a folder Jarvis can use ({error.strerror})"
-            raise PluginError(msg) from error
+            raise PluginError(_said("no_folder", folder=folder, why=error.strerror)) from error
         try:
             os.fchmod(fd, os.fstat(fd).st_mode & ~_OTHERS_WRITE)
         finally:
@@ -298,29 +284,21 @@ class _Clone:
         git = self.git
         while git.run(self.partial, "cat-file", "-e", commit, local=True)[0]:  # not held yet
             if git.read(self.partial, "rev-parse", "--is-shallow-repository") != "true":
-                msg = f"{commit[:12]} is not in the repository's history (it was pushed away)"
-                raise OffBranchError(msg)
+                raise OffBranchError(_said("pushed_away", commit=commit[:12]))
             if self.depth >= MAX_DEPTH:
-                msg = (
-                    f"{commit[:12]} is further back than {MAX_DEPTH} commits, so it cannot be "
-                    "shown to be on the branch"
-                )
-                raise PluginError(msg)
+                raise PluginError(_said("too_far", commit=commit[:12], limit=MAX_DEPTH))
             git.read(
                 self.partial,
-                *("fetch", "--deepen", str(DEEPEN_STEP), "--no-tags", "--no-recurse-submodules"),
-                "--quiet",
+                *("fetch", "--deepen", str(DEEPEN_STEP), *_GIT["deepen"]),
                 timeout=CLONE_S,
                 abort_when=self.abort_when,
             )
             self.depth += DEEPEN_STEP
         code = git.run(self.partial, "merge-base", "--is-ancestor", commit, self.tip, local=True)[0]
         if code == 1:
-            msg = f"{commit[:12]} is not on the branch"
-            raise OffBranchError(msg)
+            raise OffBranchError(_said("off_branch", commit=commit[:12]))
         if code:
-            msg = f"git merge-base failed for {commit[:12]} (exit {code})"
-            raise PluginError(msg)
+            raise PluginError(_said("merge_base", commit=commit[:12], code=code))
 
 
 def ensure_on_branch(
@@ -386,6 +364,9 @@ def _fill(
     newest is, so what is used is a commit that was judged ready and never one that arrived since.
     One found off the branch is passed over and reported. With none chosen the copy is not judged.
 
+    No file is written before the commit is chosen, and then each as it is in the repository: its
+    own attributes could have Git write another text than a review shows.
+
     Raises:
         PluginError: Git failed, a commit could not be told to be on the branch, or the copy is too
             big or did not pass `check`.
@@ -394,17 +375,18 @@ def _fill(
     def too_big() -> bool:
         return _tree_bytes(partial) > MAX_CLONE_BYTES
 
-    msg = f"the repository is bigger than {MAX_CLONE_BYTES // 2**20} MB and is not used"
+    msg = _said("too_big", limit=MAX_CLONE_BYTES // 2**20)
     try:
         _git_clone(git, url, partial, FETCH_DEPTH if commits else 1, too_big)
         tip = git.head(partial)[0]
         chosen, dropped = _pick(git, partial, commits, tip, too_big) if commits else (tip, [])
-        if chosen and chosen != tip:
+        if chosen:
             git.read(
                 partial,
                 *("checkout", "--quiet", "--detach", chosen, "--"),
                 timeout=CLONE_S,
                 abort_when=too_big,
+                attributes=_EMPTY_TREE[len(chosen)],
             )
     except PluginError:
         if too_big():
@@ -427,11 +409,7 @@ def _git_clone(git: Git, url: str, partial: Path, depth: int, too_big: Callable[
         "clone",
         "--depth",
         str(depth),
-        "--filter=blob:limit=1m",
-        "--no-recurse-submodules",
-        "--single-branch",
-        "--no-tags",
-        "--quiet",
+        *_GIT["clone"],
         "--",
         url,
         str(partial),
@@ -502,10 +480,7 @@ def _builds_on(git: Git, partial: Path, folder: Path, before: str, after: str) -
             git, partial, before, after, lambda: _tree_bytes(partial) > MAX_CLONE_BYTES
         )
     except OffBranchError:
-        msg = (
-            f"upstream no longer builds on {before[:12]} (rewritten, or over {MAX_DEPTH} "
-            f"commits ahead); delete {folder} and update again"
-        )
+        msg = _said("rewritten", commit=before[:12], limit=MAX_DEPTH, folder=folder)
         raise PluginError(msg) from None
 
 
@@ -567,8 +542,7 @@ def _remote_head(git: Git, folder: Path, url: str) -> str:
     """
     named = git.read(folder.parent, "ls-remote", "--", url, "HEAD").split()[:1]
     if not named or not pluginheads.is_commit(named[0]):
-        msg = "the remote did not name its newest commit"
-        raise PluginError(msg)
+        raise PluginError(_SAID["no_head"])
     return named[0]
 
 
@@ -711,8 +685,7 @@ def _is_marketplace(folder: Path) -> None:
     try:
         plugins.read_marketplace_at(folder.parent, folder.name)
     except FileNotFoundError as error:
-        msg = "it is not a marketplace (no .claude-plugin/marketplace.json)"
-        raise PluginError(msg) from error
+        raise PluginError(_SAID["no_marketplace"]) from error
     except plugins.MarketplaceError as error:
         raise PluginError(str(error)) from error
 
@@ -726,8 +699,7 @@ def _locked() -> Generator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            msg = "another plugin update is in progress"
-            raise PluginError(msg) from error
+            raise PluginError(_SAID["busy"]) from error
         yield
     finally:
         os.close(fd)
@@ -758,7 +730,7 @@ def _bring(  # ruff: ignore[too-many-parameters] - one repository: where, from w
             return _first(git, name, folder, url, follow)
         return Change(name, "downloaded", after=_clone(git, url, folder, check))
     except (PluginError, OSError) as error:
-        return Change(name, "failed", error=plugins.tidy(str(error), 200))
+        return Change(name, "failed", error=plugins.tidy(str(error), _REASON))
 
 
 class Wanted(NamedTuple):
@@ -860,8 +832,7 @@ def _save_heads(root: Path, heads: pluginheads.Heads) -> None:
     try:
         pluginheads.save(root, heads)
     except OSError as error:
-        msg = f"could not record the commits seen ({error.strerror})"
-        raise PluginError(msg) from error
+        raise PluginError(_said("not_recorded", why=error.strerror)) from error
 
 
 def update_all(cfg: config.Config, launch: Launch, audit: AuditLog) -> None:
@@ -871,14 +842,15 @@ def update_all(cfg: config.Config, launch: Launch, audit: AuditLog) -> None:
     try:
         changes = sync(cfg.plugins, cfg.data_dir, launch, audit, update=True)
     except (PluginError, OSError) as error:
-        print(f"jarvis: plugins not updated ({error})", file=sys.stderr)
-        audit.record("plugin", name="all", result="failed", error=plugins.tidy(str(error), 200))
+        print(f"jarvis: {_said('not_updated', why=error)}", file=sys.stderr)
+        why = plugins.tidy(str(error), _REASON)
+        audit.record("plugin", name="all", result="failed", error=why)
         return
     for change in changes:
         if change.action == "failed":
-            print(f"jarvis: plugin {change.line()}", file=sys.stderr)
+            print(f"jarvis: {_said('of_update', line=change.line())}", file=sys.stderr)
         elif change.action not in {"current", "held"}:  # a held one is audited and in `doctor`
-            print(f"jarvis: plugin {change.line()}")
+            print(f"jarvis: {_said('of_update', line=change.line())}")
 
 
 # -- the command and doctor ---------------------------------------------------------------------
@@ -928,37 +900,32 @@ def inventory(cfg: config.Config, launch: Launch) -> list[dict[str, Any]]:
 def _list(cfg: config.Config, launch: Launch) -> int:
     rows = inventory(cfg, launch)
     if not rows:
-        print("No plugin marketplaces are set. See docs/configuration.md, [plugins].")
+        print(_SAID["no_marketplaces"])
     for row in rows:
         if not row["downloaded"]:
-            print(f"{row['source']}: not downloaded yet (installing one of its plugins does)")
+            print(_said("listed_missing", source=row["source"]))
             if row.get("error"):
-                print(f"  {row['error']}")
+                print(_said("listed_error", why=row["error"]))
             continue
-        when = f" at {row['commit'][:12]} ({row['date'][:10]})" if row.get("commit") else ""
-        print(f"{row['name']} ({row['source']}){when}")
+        at = ""
+        if row.get("commit"):
+            at = _said("listed_at", commit=row["commit"][:12], day=row["date"][:10])
+        print(_said("listed", name=row["name"], source=row["source"], at=at))
         for plugin in row["plugins"]:
-            state = (
-                f"enabled, {len(plugin['skills'])} skills" if plugin["enabled"] else "not enabled"
-            )
-            print(f"  {plugin['name']}: {state}")
+            state = "enabled" if plugin["enabled"] else "not_enabled"
+            state = _said(state, count=len(plugin["skills"]))
+            print(_said("listed_plugin", name=plugin["name"], state=state))
             if plugin["ignored"]:
-                print(f"    never used or run: {', '.join(plugin['ignored'])}")
+                print(_said("listed_ignored", parts=", ".join(plugin["ignored"])))
         for why in row["refused"]:
-            print(f"  left out: {why}")
-    print(
-        "Jarvis uses only a plugin's skills: its hooks, commands, agents, MCP servers and "
-        "scripts are never run."
-    )
+            print(_said("listed_refused", why=why))
+    print(_SAID["only_skills"])
     return 0
 
 
 def _update(cfg: config.Config, launch: Launch) -> int:
     if not cfg.plugins.enabled:
-        print(
-            "No plugin is enabled, so nothing is downloaded. "
-            "`jarvisctl plugins install` enables one."
-        )
+        print(_SAID["nothing_to_update"])
         return 0
     audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
     try:
@@ -969,7 +936,7 @@ def _update(cfg: config.Config, launch: Launch) -> int:
     for change in changes:
         print(change.line(), file=sys.stderr if change.action == "failed" else sys.stdout)
     if any(change.action in {"downloaded", "updated"} for change in changes):
-        print("The new plugin text is used after `jarvisctl restart`.")
+        print(_SAID["after_restart"])
     return int(any(change.action == "failed" for change in changes))
 
 
@@ -977,8 +944,7 @@ def _hidden(char: str) -> bool:
     """Return whether `char` is a control, format or blank-looking character a person cannot see."""
     return char not in "\n\t" and (
         unicodedata.category(char) in {"Cc", "Cf"}
-        or ord(char) in _BLANKS
-        or any(low <= ord(char) <= high for low, high in _BLANK_RANGES)
+        or any(low <= ord(char) <= high for low, high in _BLANKS)
     )
 
 
@@ -1000,7 +966,7 @@ def text_diff(git: Git, folder: Path, before: str, after: str, *paths: str) -> s
     """
     return git.read(
         folder,
-        *("diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"),
+        *("diff", *_GIT["text_diff"]),
         *(before, after, "--", *paths),
     )
 
@@ -1044,14 +1010,9 @@ def _compare(git: Git, folder: Path, url: str, before: str, head: str) -> _Waiti
 def _verdict(row: dict[str, Any], accept: str) -> str:
     """Return why the commit in a held `row` may not be accepted as `accept`, or an empty string."""
     if row["diff_cut"]:
-        return (
-            "the changes are too long to read here and cannot be accepted; the wait still applies"
-        )
+        return _SAID["accept_cut"]
     if not row["waiting"].startswith(accept):
-        return (
-            f"the waiting commit is {row['waiting'][:12]}, not {accept[:12]}; "
-            "read what it changes and accept that one"
-        )
+        return _said("accept_other", waiting=row["waiting"][:12], accept=accept[:12])
     return ""
 
 
@@ -1076,7 +1037,7 @@ def _review_one(  # ruff: ignore[too-many-parameters] - one repository: what it 
         follow.heads.see(url, head, now)
         waiting = _compare(git, folder, url, before, head)
     except (PluginError, OSError) as error:
-        return row | {"state": "failed", "error": plugins.tidy(str(error), 200)}
+        return row | {"state": "failed", "error": plugins.tidy(str(error), _REASON)}
     first = follow.heads.first_seen(url, head) or now
     diff, market_diff = shown(waiting.diff), shown(waiting.market_diff)
     row |= {
@@ -1125,14 +1086,9 @@ def review(  # ruff: ignore[too-many-parameters] - the settings, how to run Git,
             not be written.
     """
     if accept and only is None:
-        msg = "--accept needs the name of one repository"
-        raise UsageError(msg)
+        raise UsageError(_SAID["accept_which"])
     if accept and not _PREFIX.fullmatch(accept):
-        msg = (
-            "--accept takes the first 32 or more characters of the commit that review shows "
-            "(the full id is shown)"
-        )
-        raise UsageError(msg)
+        raise UsageError(_said("accept_what", limit=_LIMITS["accept"]))
     git = Git(launch)
     root = plugins.plugins_root(cfg.data_dir)
     rows: list[dict[str, Any]] = []
@@ -1158,8 +1114,7 @@ def review(  # ruff: ignore[too-many-parameters] - the settings, how to run Git,
                         after=row["waiting"],
                     )
         if only is not None and only not in known:
-            msg = f"no repository named {only} (jarvisctl plugins lists them: {', '.join(known)})"
-            raise PluginError(msg)
+            raise PluginError(_said("no_repository", name=only, names=", ".join(known)))
         _save_heads(root, follow.heads)
     return rows
 
@@ -1167,51 +1122,59 @@ def review(  # ruff: ignore[too-many-parameters] - the settings, how to run Git,
 def _print_changes(label: str, text: str) -> None:
     print(label)
     for line in text.splitlines():
-        print(f"    {line}")
+        print(_said("review_line", line=line))
 
 
 def _show(row: dict[str, Any]) -> None:
     """Print one review row for a person."""
-    installed = row["installed"][:12] or "nothing downloaded"
+    installed = row["installed"][:12] or _SAID["review_nothing"]
     match row["state"]:
         case "current":
-            print(f"{row['name']}: nothing waits, it is at {installed}")
+            print(_said("review_current", name=row["name"], installed=installed))
         case "failed":
-            print(f"{row['name']}: could not be reviewed ({row['error']})", file=sys.stderr)
+            print(_said("review_failed", name=row["name"], why=row["error"]), file=sys.stderr)
         case _:
             print(
-                f"{row['name']}: {installed} → {row['waiting'][:12]}, "
-                f"first seen {row['first_seen']}, used from {row['eligible']}"
+                _said(
+                    "review_held",
+                    name=row["name"],
+                    installed=installed,
+                    waiting=row["waiting"][:12],
+                    first_seen=row["first_seen"],
+                    eligible=row["eligible"],
+                )
             )
             others = [file for file in row["files"] if file not in row["skill_files"]]
+            named = ", ".join(others[: _LIMITS["other_files"]])
             print(
-                f"  {len(row['files'])} files changed, {len(row['skill_files'])} of them skills"
-                + (f"; others (never read or run): {', '.join(others[:20])}" if others else "")
+                _said(
+                    "review_files",
+                    files=len(row["files"]),
+                    skills=len(row["skill_files"]),
+                    others=_said("review_others", others=named) if others else "",
+                )
             )
             if row["new_sources"]:
-                print(f"  its marketplace now names: {', '.join(row['new_sources'])}")
-                print("  (a repository it names waits like an update before it is downloaded)")
+                print(_said("review_sources", sources=", ".join(row["new_sources"])))
+                print(_SAID["review_sources_wait"])
             if row["market_diff"]:
-                _print_changes("  marketplace file changes:", row["market_diff"])
+                _print_changes(_SAID["review_market"], row["market_diff"])
             _print_changes(
-                "  skill text changes:" if row["diff"] else "  no skill text changed", row["diff"]
+                _SAID["review_skills" if row["diff"] else "review_no_skills"], row["diff"]
             )
             if row["diff_cut"]:
-                print(f"    … cut after {MAX_REVIEW_CHARS} characters")
+                print(_said("review_cut", limit=MAX_REVIEW_CHARS))
             if row["accepted"]:
-                print("  accepted: the next `jarvisctl plugins update` takes it")
+                print(_SAID["review_accepted"])
             elif row.get("refused"):
-                print(f"  not accepted: {row['refused']}", file=sys.stderr)
+                print(_said("review_refused", why=row["refused"]), file=sys.stderr)
             elif not row["diff_cut"]:
-                print(
-                    f"  `jarvisctl plugins review {row['name']} --accept {row['waiting']}` "
-                    "takes it at the next update"
-                )
+                print(_said("review_how", name=row["name"], waiting=row["waiting"]))
 
 
 def _review(args: Namespace, cfg: config.Config, launch: Launch) -> int:
     if not cfg.plugins.enabled:
-        print("No plugin is enabled, so there is nothing to review.")
+        print(_SAID["nothing_to_review"])
         args.plugin_reviews = []
         return 0
     try:
@@ -1230,7 +1193,7 @@ def _review(args: Namespace, cfg: config.Config, launch: Launch) -> int:
         return 1
     args.plugin_reviews = rows
     if not rows:
-        print("No plugin repository is downloaded yet; `jarvisctl plugins update` downloads them.")
+        print(_SAID["nothing_downloaded"])
     for row in rows:
         _show(row)
     return int(any(row["state"] == "failed" or row.get("refused") for row in rows))
@@ -1246,7 +1209,7 @@ def _save(**changes: object) -> None:
 
 
 def _fetched(fetched: list[str]) -> str:
-    return f" (Downloaded marketplaces: {', '.join(fetched)}.)" if fetched else ""
+    return _said("fetched", marketplaces=", ".join(fetched)) if fetched else ""
 
 
 def _hinted(spec: str, called: str) -> bool:
@@ -1296,12 +1259,13 @@ def _find(
         if market.name == called:
             entry = market.entry(name)
             if entry is None:
-                held = ", ".join(entry.name for entry in market.entries) or "none"
-                msg = f"marketplace {called} lists no plugin {name} (it lists: {held})"
-                raise PluginError(msg + _fetched(fetched))
+                held = ", ".join(entry.name for entry in market.entries) or _SAID["none"]
+                about = {"marketplace": called, "name": name, "fetched": _fetched(fetched)}
+                raise PluginError(_said("no_plugin", listed=held, **about))
             return spec, market, entry, fetched
-    msg = f"no marketplace named {called} is set under [plugins] in config.toml"
-    raise PluginError(msg + "".join(f"; {failure}" for failure in failures) + _fetched(fetched))
+    why = "".join(f"; {failure}" for failure in failures)
+    about = {"marketplace": called, "failures": why, "fetched": _fetched(fetched)}
+    raise PluginError(_said("no_marketplace_named", **about))
 
 
 def _fetch_for(
@@ -1319,6 +1283,7 @@ def _fetch_for(
     waiting: Change | None = None
     root = plugins.plugins_root(cfg.data_dir)
     with _locked():
+        plugins.recover_folders(root)
         spec, market, entry, fetched = _find(cfg, ref, git, audit)
         if entry.source.url:
             folder = root.joinpath(*plugins.plugin_parts(spec, entry.source))
@@ -1355,7 +1320,7 @@ def _install(ref: str, cfg: config.Config, launch: Launch) -> int:
         print(f"jarvis: {error}", file=sys.stderr)
         return 1
     if fetched:
-        print(f"Downloaded marketplaces: {', '.join(fetched)}.")
+        print(_said("installed_fetched", marketplaces=", ".join(fetched)))
     enabled = list(cfg.plugins.enabled)
     if ref not in enabled:
         enabled.append(ref)
@@ -1366,28 +1331,22 @@ def _install(ref: str, cfg: config.Config, launch: Launch) -> int:
         for s in plugins.load(now.plugins, now.data_dir).skills
         if s.name.startswith(f"{entry.name}:")
     ]
-    print(f"{ref} is enabled: {len(held)} skills ({', '.join(held) or 'none'}).")
+    names = ", ".join(held) or _SAID["none"]
+    print(_said("installed", plugin=ref, count=len(held), skills=names))
     if waiting is not None:
-        print(
-            f"{waiting.line()}. `jarvisctl plugins review {ref} --accept COMMIT` takes it at once, "
-            "or the next update does when the wait is over."
-        )
+        print(_said("installed_waits", line=waiting.line(), plugin=ref))
     ignored = plugins.ignored_parts(
         plugins.plugins_root(cfg.data_dir), plugins.plugin_parts(spec, entry.source)
     )
     if ignored:
-        print(f"Never used or run: {', '.join(ignored)}.")
-    print(
-        "Its text reaches the model only when it reads a skill; to put one in every request add "
-        f"it under [plugins.always_on] in config.toml. {market.name} is kept up to date by "
-        "`jarvisctl update --apply` and `jarvisctl plugins update`."
-    )
+        print(_said("installed_ignored", parts=", ".join(ignored)))
+    print(_said("installed_how", marketplace=market.name))
     return 0
 
 
 def _uninstall(ref: str, cfg: config.Config) -> int:
     if ref not in cfg.plugins.enabled:
-        print(f"jarvis: {ref} is not enabled", file=sys.stderr)
+        print(f"jarvis: {_said('uninstall_what', plugin=ref)}", file=sys.stderr)
         return 2
     name = ref.partition("@")[0]
     root = plugins.plugins_root(cfg.data_dir)
@@ -1426,14 +1385,14 @@ def _uninstall(ref: str, cfg: config.Config) -> int:
     AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
         "plugin", name=ref, result="uninstalled"
     )
-    print(f"{ref} is disabled; its skills are gone after `jarvisctl restart`.")
+    print(_said("uninstalled", plugin=ref))
     return 0
 
 
 def _change_plugin(args: Namespace, cfg: config.Config, launch: Launch) -> int:
     """Run `jarvisctl plugins install` or `uninstall`."""
     if not args.target or not _REF.fullmatch(args.target):
-        print(f"jarvis: {args.action} takes PLUGIN@MARKETPLACE", file=sys.stderr)
+        print(f"jarvis: {_said('which_plugin', action=args.action)}", file=sys.stderr)
         return 2
     if args.action == "install":
         return _install(args.target, cfg, launch)
@@ -1444,7 +1403,7 @@ def command(args: Namespace, launch: Launch) -> int:
     """Run `jarvisctl plugins`: list, install, uninstall, update or review."""
     cfg = config.load()
     if args.accept is not None and args.action != "review":
-        print("jarvis: --accept belongs to `jarvisctl plugins review`", file=sys.stderr)
+        print(f"jarvis: {_SAID['accept_where']}", file=sys.stderr)
         return 2
     match args.action:
         case "review":
@@ -1465,30 +1424,19 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
     notes: list[str] = []
     for row in _inventory(cfg, git):
         if row["downloaded"] and row.get("commit"):
-            notes.append(
-                f"note plugin marketplace {row['name']}: {row['commit'][:12]} of {row['date'][:10]}"
-            )
+            at = {"commit": row["commit"][:12], "day": row["date"][:10]}
+            notes.append(_said("note_commit", name=row["name"], **at))
         last = last_event(paths.audit_file(), "plugin", name=row["source"])
         if last and last.get("result") == "failed":
-            notes.append(
-                f"note plugin {row['source']} could not be updated at {last.get('ts')}: "
-                f"{last.get('error', 'unknown')}"
-            )
+            about = {"at": last.get("ts"), "why": last.get("error", "unknown")}
+            notes.append(_said("note_failed", name=row["source"], **about))
     root = plugins.plugins_root(cfg.data_dir)
     for wanted in _wanted(cfg.plugins, root):
         name = wanted.name
         last = last_event(paths.audit_file(), "plugin", name=name)
         if last and last.get("result") == "held":
-            notes.append(
-                f"note plugin {name}: commit {str(last.get('after'))[:12]} is held until "
-                f"{last.get('until')}; `jarvisctl plugins review` shows what changed"
-            )
-    notes.append(
-        "note plugin updates: "
-        + (
-            "with jarvisctl update --apply"
-            if cfg.plugins.auto_update
-            else "only jarvisctl plugins update"
-        )
-    )
+            about = {"commit": str(last.get("after"))[:12], "until": last.get("until")}
+            notes.append(_said("note_held", name=name, **about))
+    how = _SAID["note_auto" if cfg.plugins.auto_update else "note_by_hand"]
+    notes.append(_said("note_updates", how=how))
     return [*notes, *plugins.doctor_notes(cfg.plugins, cfg.data_dir)]

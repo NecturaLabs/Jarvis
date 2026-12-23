@@ -1443,6 +1443,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl
+  plugins review` shows. A repository with file names that are no text, or with folders nested without end, no longer
+  ends an update of the others. `jarvisctl plugins install` puts back a marketplace that an update lost half-way.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.
 - A watch on a program that cannot be checked any more names the program instead of the screen.
 - A watch on a program ends when three looks in a row fail, not after any three. The same goes for a watch for a freeze
