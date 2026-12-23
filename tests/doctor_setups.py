@@ -237,7 +237,7 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
         "agent": {"engine": any_of.choice(("rust", "python"))},
         "tools": {
             name: any_of.choice(("rust", "python"))
-            for name in ("web", "spotify", "media", "documents", "calculate", "guides")
+            for name in ("web", "spotify", "media", "guides")
         },
     }
     for section, key in (

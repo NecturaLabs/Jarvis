@@ -192,7 +192,7 @@
     "answer": "120"
   },
   {
-    "expression": "2 × 3 ÷ 4 − 1",
+    "expression": "2 \u00d7 3 \u00f7 4 \u2212 1",
     "answer": "0.5"
   },
   {
@@ -253,199 +253,297 @@
   },
   {
     "expression": "__import__('os').system('true')",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "open('/etc/passwd')",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "x + 1",
-    "answer": null
+    "answer": null,
+    "why": "'x' is not arithmetic",
+    "unreadable": false
   },
   {
     "expression": "(1).__class__",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "[1, 2]",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "'a' * 3",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "lambda: 1",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "1 if 1 else 2",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "1 < 2",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "sqrt",
-    "answer": null
+    "answer": null,
+    "why": "'sqrt' is not arithmetic",
+    "unreadable": false
   },
   {
     "expression": "sqrt(x=4)",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "sqrt(*[4])",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "foo(1)",
-    "answer": null
+    "answer": null,
+    "why": "there is no function 'foo' here",
+    "unreadable": false
   },
   {
     "expression": "acos(0.5)",
-    "answer": null
+    "answer": null,
+    "why": "there is no function 'acos' here",
+    "unreadable": false
   },
   {
     "expression": "2 @ 3",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "1 +",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "eval('1')",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "1; 2",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "",
-    "answer": null
+    "answer": null,
+    "why": "there is nothing to work out",
+    "unreadable": true
   },
   {
     "expression": "   ",
-    "answer": null
+    "answer": null,
+    "why": "there is nothing to work out",
+    "unreadable": true
   },
   {
     "expression": "1 / 0",
-    "answer": null
+    "answer": null,
+    "why": "you can't divide by zero",
+    "unreadable": false
   },
   {
     "expression": "5 mod 0",
-    "answer": null
+    "answer": null,
+    "why": "you can't divide by zero",
+    "unreadable": false
   },
   {
     "expression": "sqrt(-1)",
-    "answer": null
+    "answer": null,
+    "why": "the square root of a negative number is not a real number",
+    "unreadable": false
   },
   {
     "expression": "log(0)",
-    "answer": null
+    "answer": null,
+    "why": "that logarithm is not a real number",
+    "unreadable": false
   },
   {
     "expression": "(-8) ** 0.5",
-    "answer": null
+    "answer": null,
+    "why": "a negative number to a fractional power is not a real number",
+    "unreadable": false
   },
   {
     "expression": "2.5!",
-    "answer": null
+    "answer": null,
+    "why": "a factorial needs a whole number",
+    "unreadable": false
   },
   {
     "expression": "(-1)!",
-    "answer": null
+    "answer": null,
+    "why": "a factorial needs a whole number of 0 or more",
+    "unreadable": false
   },
   {
     "expression": "log(-1)",
-    "answer": null
+    "answer": null,
+    "why": "that logarithm is not a real number",
+    "unreadable": false
   },
   {
     "expression": "log(-2.5, 3)",
-    "answer": null
+    "answer": null,
+    "why": "that logarithm is not a real number",
+    "unreadable": false
   },
   {
     "expression": "0 ** -1",
-    "answer": null
+    "answer": null,
+    "why": "you can't divide by zero",
+    "unreadable": false
   },
   {
     "expression": "(-8) ** (1/3)",
-    "answer": null
+    "answer": null,
+    "why": "a negative number to a fractional power is not a real number",
+    "unreadable": false
   },
   {
     "expression": "factorial(2.5)",
-    "answer": null
+    "answer": null,
+    "why": "a factorial needs a whole number",
+    "unreadable": false
   },
   {
     "expression": "round(1.25, 0.5)",
-    "answer": null
+    "answer": null,
+    "why": "rounding needs a whole number",
+    "unreadable": false
   },
   {
     "expression": "round(2.5, 11)",
-    "answer": null
+    "answer": null,
+    "why": "rounding takes 0 to 10 places",
+    "unreadable": false
   },
   {
     "expression": "min()",
-    "answer": null
+    "answer": null,
+    "why": "min takes 1 to 20 numbers",
+    "unreadable": false
   },
   {
     "expression": "sqrt(1, 2)",
-    "answer": null
+    "answer": null,
+    "why": "sqrt takes 1 to 1 numbers",
+    "unreadable": false
   },
   {
     "expression": "!3",
-    "answer": null
+    "answer": null,
+    "why": "a factorial needs a number before the !",
+    "unreadable": false
   },
   {
     "expression": "9 ** 9 ** 9",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "10 ** 100000",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "2 ** 2 ** 2 ** 2 ** 2",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "100000!",
-    "answer": null
+    "answer": null,
+    "why": "the factorial of more than 1000 is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "factorial(10 ** 9)",
-    "answer": null
+    "answer": null,
+    "why": "the factorial of more than 1000 is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "exp(1000)",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "2.0 ** 10000.5",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "10 ** -10001",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
-    "answer": null
+    "answer": null,
+    "why": "the expression has too many brackets inside brackets",
+    "unreadable": true
   },
   {
     "expression": "1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1",
-    "answer": null
+    "answer": null,
+    "why": "the expression is too long (more than 300 characters)",
+    "unreadable": true
   },
   {
     "expression": "1,234 + 1",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "1,000",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "3 * 10 ** 5000",
@@ -457,11 +555,15 @@
   },
   {
     "expression": "1e400",
-    "answer": null
+    "answer": null,
+    "why": "the number is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "sqrt(2 * 10 ** 700)",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "1234567.25 * 2",
@@ -485,15 +587,21 @@
   },
   {
     "expression": "min(1,000, 2,500)",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "000 + 1",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "max(00, 5)",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "sqrt(9)!",
@@ -513,11 +621,15 @@
   },
   {
     "expression": "1,000 + 5",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "2 +",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "123456789012345678.5 - 123456789012345678",
@@ -549,15 +661,21 @@
   },
   {
     "expression": "1e999999999",
-    "answer": null
+    "answer": null,
+    "why": "the number is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "1e-999999999",
-    "answer": null
+    "answer": null,
+    "why": "the number is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "5e-20000",
-    "answer": null
+    "answer": null,
+    "why": "the number is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "sin(pi)",
@@ -601,15 +719,21 @@
   },
   {
     "expression": "tan(radians(90))",
-    "answer": null
+    "answer": null,
+    "why": "undefined",
+    "unreadable": false
   },
   {
     "expression": "tan(pi / 2)",
-    "answer": null
+    "answer": null,
+    "why": "undefined",
+    "unreadable": false
   },
   {
     "expression": "tan(radians(270))",
-    "answer": null
+    "answer": null,
+    "why": "undefined",
+    "unreadable": false
   },
   {
     "expression": "17 mod sqrt(4)",
@@ -645,23 +769,33 @@
   },
   {
     "expression": "7%-3",
-    "answer": null
+    "answer": null,
+    "why": "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3",
+    "unreadable": false
   },
   {
     "expression": "20%-5",
-    "answer": null
+    "answer": null,
+    "why": "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3",
+    "unreadable": false
   },
   {
     "expression": "7%-(1 + 1)",
-    "answer": null
+    "answer": null,
+    "why": "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3",
+    "unreadable": false
   },
   {
     "expression": "7%-pi",
-    "answer": null
+    "answer": null,
+    "why": "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3",
+    "unreadable": false
   },
   {
     "expression": "10 mod 4%-3",
-    "answer": null
+    "answer": null,
+    "why": "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3",
+    "unreadable": false
   },
   {
     "expression": "0.25 * 8",
@@ -709,11 +843,15 @@
   },
   {
     "expression": "5!!",
-    "answer": null
+    "answer": null,
+    "why": "a double factorial is not worked out here; write (5!)! for a factorial of one",
+    "unreadable": false
   },
   {
     "expression": "log(5, 1 + 1/10**400)",
-    "answer": null
+    "answer": null,
+    "why": "that logarithm's base is too close to 1 to work out",
+    "unreadable": false
   },
   {
     "expression": "7 mod 3",
@@ -721,7 +859,9 @@
   },
   {
     "expression": "1 / sin(pi)",
-    "answer": null
+    "answer": null,
+    "why": "you can't divide by zero",
+    "unreadable": false
   },
   {
     "expression": "0xFF + 1",
@@ -793,27 +933,39 @@
   },
   {
     "expression": "asin(1)",
-    "answer": null
+    "answer": null,
+    "why": "there is no function 'asin' here",
+    "unreadable": false
   },
   {
     "expression": "1 000 + 1",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "3(4)",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "2pi",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
-    "expression": "½",
-    "answer": null
+    "expression": "\u00bd",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "5 +% 3",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "365",
@@ -1012,20 +1164,26 @@
     "answer": "1"
   },
   {
-    "expression": "ｐｉ * 2",
+    "expression": "\uff50\uff49 * 2",
     "answer": "6.283185307"
   },
   {
     "expression": "00.5",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "max(1,000.5)",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "5 mode",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "log(pi, 1 + 1/10**80)",
@@ -1033,11 +1191,15 @@
   },
   {
     "expression": "pi / 1e-400",
-    "answer": null
+    "answer": null,
+    "why": "a number in it is too small to divide by",
+    "unreadable": false
   },
   {
     "expression": "0 ** -0.5",
-    "answer": null
+    "answer": null,
+    "why": "the answer is not a real number",
+    "unreadable": false
   },
   {
     "expression": "-2 ** 2",
@@ -1057,7 +1219,9 @@
   },
   {
     "expression": "(((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))",
-    "answer": null
+    "answer": null,
+    "why": "the expression has too many brackets inside brackets",
+    "unreadable": true
   },
   {
     "expression": "(((((((((((((((((((((((((((((5%)))))))))))))))))))))))))))))",
@@ -1065,7 +1229,9 @@
   },
   {
     "expression": "((((((((((((((((((((((((((((((5%))))))))))))))))))))))))))))))",
-    "answer": null
+    "answer": null,
+    "why": "the expression has too many brackets inside brackets",
+    "unreadable": true
   },
   {
     "expression": "(((((((((((((((((((((((((((((3!)))))))))))))))))))))))))))))",
@@ -1073,7 +1239,9 @@
   },
   {
     "expression": "((((((((((((((((((((((((((((((3!))))))))))))))))))))))))))))))",
-    "answer": null
+    "answer": null,
+    "why": "the expression has too many brackets inside brackets",
+    "unreadable": true
   },
   {
     "expression": "1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1",
@@ -1089,7 +1257,9 @@
   },
   {
     "expression": "----------------------------------------------------------------------------------------------------1",
-    "answer": null
+    "answer": null,
+    "why": "the expression is too long",
+    "unreadable": true
   },
   {
     "expression": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
@@ -1097,11 +1267,15 @@
   },
   {
     "expression": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
-    "answer": null
+    "answer": null,
+    "why": "the expression is too long (more than 300 characters)",
+    "unreadable": true
   },
   {
     "expression": "1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1",
-    "answer": null
+    "answer": null,
+    "why": "the expression is too long",
+    "unreadable": true
   },
   {
     "expression": "max(2**9999/3**9999, 2**9999/(3**9999+1))",
@@ -1169,11 +1343,15 @@
   },
   {
     "expression": "3 mod",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "cos365%",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "7mod-3",
@@ -1213,47 +1391,67 @@
   },
   {
     "expression": "5! !",
-    "answer": null
+    "answer": null,
+    "why": "a double factorial is not worked out here; write (5!)! for a factorial of one",
+    "unreadable": false
   },
   {
     "expression": "pi!",
-    "answer": null
+    "answer": null,
+    "why": "a factorial needs a whole number",
+    "unreadable": false
   },
   {
-    "expression": "7 +\t3",
+    "expression": "7\u00a0+\t3",
     "answer": "10"
   },
   {
     "expression": "1 000 * 2",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "1,234 * 2",
-    "answer": null
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
   },
   {
     "expression": "5(3)",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "5j",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "True",
-    "answer": null
+    "answer": null,
+    "why": "'True' is not arithmetic",
+    "unreadable": false
   },
   {
     "expression": "mod 3",
-    "answer": null
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
   },
   {
     "expression": "(2**9999)**9 * (2**9999)**9",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "1000! ** 9999",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
   },
   {
     "expression": "log(2.7, (10**10000 + 10**9996 + 1)/10**10000)",
@@ -1261,6 +1459,172 @@
   },
   {
     "expression": "degrees(10**308)",
-    "answer": null
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
+  },
+  {
+    "expression": "degrees(10 ** 308)",
+    "answer": null,
+    "why": "the answer is too big to work out",
+    "unreadable": false
+  },
+  {
+    "expression": "sqrt(1,234.5)",
+    "answer": null,
+    "why": "sqrt takes 1 to 1 numbers",
+    "unreadable": false
+  },
+  {
+    "expression": "(1,234 + 1) * 2",
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
+  },
+  {
+    "expression": "5j + 1",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "True + 1",
+    "answer": null,
+    "why": "'True' is not arithmetic",
+    "unreadable": false
+  },
+  {
+    "expression": "pi // 1e-400",
+    "answer": null,
+    "why": "a number in it is too small to divide by",
+    "unreadable": false
+  },
+  {
+    "expression": "e mod 51.5e-400",
+    "answer": null,
+    "why": "a number in it is too small to divide by",
+    "unreadable": false
+  },
+  {
+    "expression": "7 % 3",
+    "answer": "1"
+  },
+  {
+    "expression": "log(5, 1)",
+    "answer": null,
+    "why": "that logarithm is not a real number",
+    "unreadable": false
+  },
+  {
+    "expression": "1e99999",
+    "answer": null,
+    "why": "the number is too big to work out",
+    "unreadable": false
+  },
+  {
+    "expression": "1001!",
+    "answer": null,
+    "why": "the factorial of more than 1000 is too big to work out",
+    "unreadable": false
+  },
+  {
+    "expression": "round(1, 11)",
+    "answer": null,
+    "why": "rounding takes 0 to 10 places",
+    "unreadable": false
+  },
+  {
+    "expression": "round(1, 0.5)",
+    "answer": null,
+    "why": "rounding needs a whole number",
+    "unreadable": false
+  },
+  {
+    "expression": "05",
+    "answer": null,
+    "why": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
+    "unreadable": true
+  },
+  {
+    "expression": "'5'",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "~5",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "5 // // 2",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "()",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "$5 + 1",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "5 km",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "round(2, places=1)",
+    "answer": null,
+    "why": "it is not an expression that can be read",
+    "unreadable": true
+  },
+  {
+    "expression": "1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1",
+    "answer": null,
+    "why": "the expression is too long",
+    "unreadable": true
+  },
+  {
+    "expression": "12345+1",
+    "answer": "12346"
+  },
+  {
+    "expression": "12345 * 6789",
+    "answer": "83810205"
+  },
+  {
+    "expression": "12345 + 999",
+    "answer": "13344"
+  },
+  {
+    "expression": "45678 / 0",
+    "answer": null,
+    "why": "you can't divide by zero",
+    "unreadable": false
+  },
+  {
+    "expression": "45678 * 2",
+    "answer": "91356"
+  },
+  {
+    "expression": "45678 * 3",
+    "answer": "137034"
+  },
+  {
+    "expression": "8760 * 60",
+    "answer": "525600"
+  },
+  {
+    "expression": "98765 * 2",
+    "answer": "197530"
   }
 ]

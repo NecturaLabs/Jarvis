@@ -6,7 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from jarvis import calc, grounding, numbersource
+from jarvis import grounding, numbersource
 
 type Json = dict[str, Any]
 CASES = Path("contracts/cases")
@@ -15,18 +15,6 @@ CASES = Path("contracts/cases")
 def _cases(name: str, group: str = "") -> list[Json]:
     held = json.loads((CASES / f"{name}.json").read_text(encoding="utf-8"))
     return held[group] if group else held
-
-
-def _answer(expression: str) -> str | None:
-    try:
-        return calc.evaluate(expression)
-    except calc.CalcError:
-        return None
-
-
-def test_a_sum_has_the_shared_answer() -> None:
-    cases = _cases("sums")
-    assert [case for case in cases if _answer(case["expression"]) != case["answer"]] == []
 
 
 def test_a_text_gives_the_shared_numbers() -> None:

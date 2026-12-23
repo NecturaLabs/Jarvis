@@ -1,16 +1,16 @@
-"""`calculate` through the Rust program `jarvis-tools`, when `[tools] calculate` says so.
+"""`calculate` through the Rust program `jarvis-tools`.
 
 The program works the sum out, with the calculator of the terminal client (`cli-rs/local`). Python
-keeps what the operation is, whether anyone gave the model the numbers, how an answer is written,
-and the sum itself for when there is no answer: a sum changes nothing, so it may be worked out
-twice.
+keeps what the operation is, whether anyone gave the model the numbers and how an answer is written.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from jarvis import calc
+from jarvis import calc, contract
+from jarvis.operations import OperationError
+from jarvis_host import toolprogram
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,7 +24,7 @@ WITHIN_S: Final = 10.0  # for a program that hangs: the longest sum takes about 
 
 
 def worked_out(program: ToolProgram) -> Callable[[str], str]:
-    """Return what stands in for `calc.evaluate`, with `program` doing it when it can."""
+    """Return what works a sum out with `program`."""
 
     def work_out(expression: str) -> str:
         try:
@@ -37,16 +37,12 @@ def worked_out(program: ToolProgram) -> Callable[[str], str]:
             case {"why": str(why), "unreadable": bool(unreadable)}:
                 raise (calc.UnreadableError if unreadable else calc.CalcError)(why)
             case _:
-                return calc.evaluate(expression)
+                raise OperationError(contract.CALCULATOR["said"]["long"])
 
     return work_out
 
 
 def calculator(tools: ToolsConfig, written: FormatConfig | None = None) -> list[Operation]:
-    """Return `calculate` as `[tools] calculate` says, writing answers as `written` says."""
-    if tools.calculate != "rust":
-        return calc.operations(written)
-    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
-
+    """Return `calculate`, writing answers as `written` says."""
     program = toolprogram.shared(toolprogram.chosen(tools))
     return calc.operations(written, work_out=worked_out(program))

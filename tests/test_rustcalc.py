@@ -1,19 +1,19 @@
-"""`calculate` through the Rust program: when Python works a sum out itself, and what is told on.
+"""`calculate` through the Rust program: what is told on, and what comes of no answer.
 
 The tests at the end need the program's test build: `JARVIS_TOOLS_RELAYED=<host-rs target>/release/
-examples/relayed`. The calculator's own tests run with the program through `rust_calc_plugin`.
+examples/relayed`.
 """
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
-from jarvis import calc
 from jarvis.config import FormatConfig, ToolsConfig
-from jarvis_host import rustcalc, toolprogram
+from jarvis.operations import OperationError
+from jarvis_host import toolprogram
 from jarvis_host.rustcalc import calculator
 
 if TYPE_CHECKING:
@@ -47,18 +47,6 @@ def _run(program: Said, monkeypatch: pytest.MonkeyPatch, expression: str = "2 + 
     return op.run({"expression": expression})
 
 
-def test_python_works_sums_out_when_the_setting_says_python(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def never(_path: Path) -> None:
-        pytest.fail("no program is asked")
-
-    monkeypatch.setattr(toolprogram, "shared", never)
-    (op,) = calculator(ToolsConfig(calculate="python"))
-
-    assert op.run({"expression": "1200 + 34"}).text == "1200 + 34 = 1,234"
-
-
 def test_the_programs_answer_is_given_in_the_configured_form(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -88,13 +76,11 @@ def test_a_sum_the_program_refuses_is_not_worked_out_here(
     "said",
     [None, {}, TimeoutError(), {"answer": 4.5}, {"why": "no"}, {"why": 1, "unreadable": True}],
 )
-def test_without_an_answer_python_works_the_sum_out(
+def test_without_an_answer_the_sum_fails(
     monkeypatch: pytest.MonkeyPatch, said: dict[str, Any] | TimeoutError | None
 ) -> None:
-    result = _run(Said(said), monkeypatch)
-
-    assert result.ok
-    assert result.text == "2 + 2 = 4"
+    with pytest.raises(OperationError, match="too long"):
+        _run(Said(said), monkeypatch)
 
 
 @pytest.fixture(name="program")
@@ -105,36 +91,18 @@ def _program(tmp_path: Path) -> Iterator[ToolProgram]:
 
 
 @pytest.mark.skipif(not RELAYED, reason="needs the program's test build")
-def test_every_shared_sum_has_its_answer_from_the_program(program: ToolProgram) -> None:
-    def answer(expression: str) -> str | None:
-        said = program.call("calculate", {"expression": expression}, session="", within=10)
-        return cast("dict[str, Any]", said).get("answer")
+def test_every_shared_sum_has_its_answer_or_its_reason_from_the_program(
+    program: ToolProgram,
+) -> None:
+    def said(expression: str) -> dict[str, Any] | None:
+        return program.call("calculate", {"expression": expression.strip()}, session="", within=10)
 
-    assert [case for case in SUMS if answer(case["expression"]) != case["answer"]] == []
+    def expected(case: dict[str, Any]) -> dict[str, Any]:
+        if case["answer"] is not None:
+            return {"answer": case["answer"]}
+        return {"why": case["why"], "unreadable": case["unreadable"]}
 
-
-@pytest.mark.skipif(not RELAYED, reason="needs the program's test build")
-def test_a_refusal_has_the_same_words_and_the_same_next_step(program: ToolProgram) -> None:
-    def refused(expression: str) -> tuple[type, str]:
-        with pytest.raises(calc.CalcError) as caught:
-            work_out(expression)
-        return type(caught.value), str(caught.value)
-
-    sums = [
-        "", "1 / 0", "5 mod 0", "sqrt(-1)", "log(0)", "log(5, 1)", "log(5, 1 + 1/10**400)",
-        "pi / 1e-400", "(-8) ** 0.5", "0 ** -0.5", "0 ** -1", "9 ** 9 ** 9", "exp(1000)", "1e400",
-        "1e99999", "2.5!", "(-1)!", "1001!", "!3", "5!!", "round(1, 11)", "round(1, 0.5)", "min()",
-        "sqrt(1, 2)", "foo(1)", "x + 1", "tan(pi / 2)", "7%-3", "000 + 1", "max(1,000.5)",
-        "(" * 31 + "1" + ")" * 31, "1 + " * 70 + "1", "1" * 301, "1 000 * 2", "1,234 * 2", "05",
-        "(1,234 + 1) * 2", "5(3)", "1 < 2", "5j", "'5'", "~5", "5 // // 2", "pi!", "5! !", "mod 3",
-        "3 mod", "cos365%", "True", "()", "$5 + 1", "5 km", "round(2, places=1)",
-    ]  # fmt: skip
-    python = {}
-    work_out = calc.evaluate
-    for expression in sums:
-        python[expression] = refused(expression)
-    work_out = rustcalc.worked_out(program)
-    assert {expression: refused(expression) for expression in sums} == python
+    assert [case for case in SUMS if said(case["expression"]) != expected(case)] == []
 
 
 @pytest.mark.skipif(not RELAYED, reason="needs the program's test build")

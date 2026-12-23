@@ -100,8 +100,6 @@ CHOICES: Final[dict[str, Any]] = _read("choices")
 TEXTS: Final[dict[str, dict[str, str]]] = _read("texts")
 # How the text of some values must look, whole, as regular expressions both sides can run.
 PATTERNS: Final[dict[str, str]] = _read("patterns")
-# What is taken out of a document, and where people write in one, the same in Python and in Rust.
-DOCUMENT: Final[dict[str, Any]] = _read("document")
 # What is masked wherever text is kept or shown: secrets, and what names how Jarvis is set up.
 MASKS: Final[dict[str, Any]] = _read("masks")
 # The words and shapes long-term memory goes by, the same in Python and in the terminal client.

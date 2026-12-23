@@ -1,13 +1,17 @@
-"""Shared field selectors and checks for document copies in a workspace."""
+"""The document tools of a request: what each may name, and whose words may be in it.
+
+`jarvis-tools` makes and changes the files (`cli-rs/documents`).
+"""
 
 from __future__ import annotations
 
+import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract, operationdata, paths
-from jarvis.client.sought import VALUES
 from jarvis.grounding import taken_from
 from jarvis.operations import Operation, Result, current_request
 
@@ -43,7 +47,7 @@ _PRIVATE: Final = frozenset(
     }
 )
 
-type Converter = Callable[[bytes, str, dict[str, Any]], tuple[bytes, str]]
+_BINARIES = ("bwrap", "prlimit", "pdftotext", "pdftoppm", "pdfimages", "pdffonts")
 
 
 def _reserved(path: Path) -> bool:
@@ -85,15 +89,11 @@ def workspace_path(root: Path, rel: str) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class Workspace:
-    """Web workers supply their own request-bound reader and create-only writer."""
+    """Web workers supply whether the request goes on, and what makes a file."""
 
     allowed: Callable[[], bool]
-    save: Callable[[Path | None, Path, Callable[[bytes], tuple[bytes, str]]], str]
-    # Makes a whole document from a tool's name and arguments, or gives None to have it done here.
-    program: Callable[[str, dict[str, Any], Path | None, Path], str | None] | None = None
-
-
-type Conversion = tuple[bytes, int, dict[str, int]]
+    # Makes a document from a tool's name and arguments, and says what it is.
+    make: Callable[[str, dict[str, Any], Path | None, Path], str]
 
 
 def _allowed(access: Workspace) -> bool:
@@ -120,14 +120,12 @@ def _validate_format(ext: str) -> None:
         raise ValueError("Unsupported format.")
 
 
-def local_tool(
-    root: Path,
-    access: Workspace,
-    name: str,
-    *,
-    convert: Converter,
-) -> Operation:
-    """Bind one document change to the source revision and a new destination."""
+# The tool that removes values from a document of each format.
+REDACTS = {"docx": "redact_docx", "xlsx": "redact_xlsx", "pdf": "redact_pdf"}
+
+
+def local_tool(root: Path, access: Workspace, name: str) -> Operation:
+    """Bind one document tool to the workspace and a new destination."""
     takes = operationdata.definition(name).fields["parameters"]["properties"]
 
     def run(args: dict[str, Any]) -> Result:
@@ -141,12 +139,10 @@ def local_tool(
         if (
             (root / dest).exists()
             or (source and source.suffix.lower() != dest.suffix.lower())
-            or (name.startswith("redact_") and name != "redact_" + ext)
+            or (name in REDACTS.values() and name != REDACTS.get(ext))
         ):
             return Result("Choose a new output with the same supported extension.", ok=False)
-        report = access.program(name, args, source, dest) if access.program else None
-        if report is None:
-            report = access.save(source, dest, lambda data: convert(data, ext, args))
+        report = access.make(name, args, source, dest)
         return Result("Created in Files. " + report, acted=True, dispatched=True)
 
     def dispatch(args: dict[str, Any]) -> Result:
@@ -161,30 +157,16 @@ def local_tool(
     return Operation.of(name, dispatch, offered=access.allowed)
 
 
-def operation(
-    root: Path,
-    access: Workspace,
-    kind: str,
-    *,
-    convert: Callable[[bytes, set[str]], Conversion],
-    report: str,
-) -> Operation:
-    """Register field detection with value-free reporting."""
+def operations(root: Path, access: Workspace) -> list[Operation]:
+    """Expose making, changing and each kind of redaction, a permission of its own for each."""
+    names = ["create_document", "edit_document", "redact_xlsx", "redact_docx"]
+    if can_read_pdf():
+        names.append("redact_pdf")
+    return [local_tool(root, access, name) for name in names]
 
-    def redact(data: bytes, _ext: str, args: dict[str, Any]) -> tuple[bytes, str]:
-        fields = set(args["fields"])
-        if not fields or not fields <= VALUES.keys():
-            raise ValueError("Unsupported field.")
-        result, units, counts = convert(data, fields)
-        changes = ", ".join(f"{k} {counts[k]}" for k in sorted(fields))
-        return result, (
-            f"{units} {report} Matches removed: {changes}. "
-            "Original unchanged. Review for missed formats before sharing."
-        )
 
-    return local_tool(
-        root,
-        access,
-        "redact_" + kind,
-        convert=redact,
+def can_read_pdf() -> bool:
+    """The isolated PDF reader needs the local Linux Poppler tools."""
+    return sys.platform == "linux" and all(
+        os.access("/usr/bin/" + name, os.X_OK) for name in _BINARIES
     )

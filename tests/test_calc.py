@@ -1,16 +1,13 @@
-"""The calculator: exact arithmetic on an expression the model writes, and nothing else."""
+"""`calculate`: whose the numbers of a sum are, and how its answer is written.
 
-import json
-import math
-import subprocess
-import sys
-from fractions import Fraction
-from pathlib import Path
+The sums themselves are in `contracts/cases/sums.json`, which holds the calculator in Rust to its
+answers and to its reasons (`cli-rs/local/src/calc.rs`).
+"""
 
 import pytest
+from sums import operations
 
-from jarvis import calc, numbersource
-from jarvis.calc import CalcError, UnreadableError, evaluate, operations
+from jarvis import calc
 from jarvis.config import FormatConfig
 from jarvis.operations import (
     MAX_ONCE,
@@ -20,183 +17,6 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [
-        ("48 * 31", "1488"),  # "how much is 48 times 31"
-        ("30 / 120 * 100", "25"),  # "what percentage is 30 out of 120"
-        ("15% * 80", "12"),  # "what is 15 percent of 80"
-        ("200 * (1 + 7.5%)", "215"),  # "200 plus 7.5 percent"
-        ("0.1 + 0.2", "0.3"),  # exact, not 0.30000000000000004
-        ("7 / 2", "3.5"),
-        ("1 / 3", "0.3333333333"),
-        ("2 ** 10", "1024"),
-        ("2 ^ 10", "1024"),  # said "to the power of", often written ^
-        ("-3 + +4", "1"),
-        ("17 // 5", "3"),
-        ("17 mod 5", "2"),
-        ("17 % 5", "2"),
-        ("(3 + 4) * 2", "14"),
-        ("3 + 4 * 2", "11"),
-        ("max(5,100)", "100"),  # a comma between arguments is never a thousands separator
-        ("log(1000,10)", "3"),
-        ("log(10 ** 400, 10)", "400"),
-        ("7 % -3", "-2"),  # % with space around it, before a signed number, is the remainder
-        ("80 * 15% + 80", "92"),  # a percentage touching its number, then a plus, is a percentage
-        ("100 - 20% - 5", "94.8"),
-        ("15% + 5%", "0.2"),
-        ("50% + 10", "10.5"),
-        ("200 * 10% - 5", "15"),
-        ("17 % + 5", "2"),  # spaced on both sides: the remainder of 17 by +5
-        ("17%5", "2"),  # touching both numbers: the remainder
-        ("17%(2 + 3)", "2"),
-        ("(7 // 2)!", "6"),  # a floor division is a whole number like any other
-        ("factorial(7 // 2)", "6"),
-        ("round(2.567, 4 // 2)", "2.57"),
-        ("10**18 // 7", "142857142857142857"),
-        ("(10**18 + 1) // 1", "1000000000000000001"),
-        ("7.5 // 2", "3"),
-        ("10 ** 5000 / 10 ** 4999", "10"),
-        ("1e3 + 1", "1001"),
-        ("sqrt(144)", "12"),
-        ("sqrt(2)", "1.414213562"),
-        ("abs(-5)", "5"),
-        ("round(2.567, 2)", "2.57"),
-        ("floor(2.7) + ceil(2.1)", "5"),
-        ("log10(1000)", "3"),
-        ("log(8, 2)", "3"),
-        ("ln(e)", "1"),
-        ("log(100)", "2"),  # log alone is base 10, as on a calculator; ln is the natural one
-        ("pi * 2", "6.283185307"),
-        ("max(3, 9, 4) - min(3, 9, 4)", "6"),
-        ("10!", "3628800"),
-        ("factorial(5)", "120"),
-        ("2 \u00d7 3 \u00f7 4 \u2212 1", "0.5"),  # the signs as typed: times, divide, minus
-        ("1 / 3 * 3", "1"),
-        ("123456789 * 987654321", "121932631112635269"),
-        ("round(2.5)", "3"),  # a half rounds away from zero, as calculators do
-        ("round(-2.5)", "-3"),
-        ("round(0.125, 2)", "0.13"),
-        ("round(cos(0) * 0.5)", "1"),
-        ("cos(pi) ** 2", "1"),  # a negative number to a whole power is real
-        ("(sin(4) * 2) ** 2", "2.291000068"),
-        ("cos(pi) ** 3", "-1"),
-        ("-7 // 2", "-4"),  # floor division rounds down, below zero too
-        ("floor(-2.5) + ceil(-2.5)", "-5"),
-        ("log2(8) + log2(0.5)", "2"),
-        ("log(8, 2.5)", "2.269412392"),  # an inexact base is worked out in floating point
-        ("2 ** 0.5", "1.414213562"),
-    ],
-)
-def test_an_expression_is_worked_out_exactly(expression: str, value: str) -> None:
-    assert evaluate(expression) == value
-
-
-@pytest.mark.parametrize(
-    "expression",
-    [
-        "__import__('os').system('true')",
-        "open('/etc/passwd')",
-        "x + 1",
-        "(1).__class__",
-        "[1, 2]",
-        "'a' * 3",
-        "lambda: 1",
-        "1 if 1 else 2",
-        "1 < 2",
-        "sqrt",
-        "sqrt(x=4)",
-        "sqrt(*[4])",
-        "foo(1)",
-        "acos(0.5)",
-        "2 @ 3",
-        "1 +",
-        "eval('1')",
-        "1; 2",
-        "",
-        "   ",
-    ],
-)
-def test_anything_but_arithmetic_is_refused(expression: str) -> None:
-    with pytest.raises(CalcError):
-        evaluate(expression)
-
-
-@pytest.mark.parametrize(
-    ("expression", "says"),
-    [
-        ("1 / 0", "divide by zero"),
-        ("5 mod 0", "divide by zero"),
-        ("sqrt(-1)", "not a real number"),
-        ("log(0)", "not a real number"),
-        ("(-8) ** 0.5", "not a real number"),
-        ("2.5!", "whole number"),
-        ("(-1)!", "whole number"),
-        ("log(-1)", "not a real number"),
-        ("log(-2.5, 3)", "not a real number"),
-        ("0 ** -1", "divide by zero"),
-        ("(-8) ** (1/3)", "not a real number"),
-        ("factorial(2.5)", "whole number"),
-        ("round(1.25, 0.5)", "whole number"),
-        ("round(2.5, 11)", "0 to 10 places"),
-        ("min()", "1 to 20 numbers"),
-        ("sqrt(1, 2)", "1 to 1 numbers"),
-        ("!3", "number before the !"),
-    ],
-)
-def test_an_impossible_sum_says_why(expression: str, says: str) -> None:
-    with pytest.raises(CalcError, match=says):
-        evaluate(expression)
-
-
-@pytest.mark.parametrize(
-    "expression",
-    [
-        "9 ** 9 ** 9",  # would take the process down
-        "10 ** 100000",
-        "2 ** 2 ** 2 ** 2 ** 2",
-        "100000!",
-        "factorial(10 ** 9)",
-        "exp(1000)",
-        "degrees(10 ** 308)",
-        "2.0 ** 10000.5",
-        "10 ** -10001",
-        "(" * 60 + "1" + ")" * 60,
-        "1 + " * 300 + "1",
-    ],
-)
-def test_a_sum_too_big_to_work_out_is_refused_at_once(expression: str) -> None:
-    with pytest.raises(CalcError, match="too"):
-        evaluate(expression)
-
-
-@pytest.mark.parametrize("expression", ["1,234 + 1", "1,000"])
-def test_a_number_written_with_thousands_commas_is_refused(expression: str) -> None:
-    # Requirement changed (review): a comma always separates arguments, so the model writes 1234.
-    with pytest.raises(CalcError):
-        evaluate(expression)
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [("3 * 10 ** 5000", "3e+5000"), ("10 ** 400 / 3", "3.333333333e+399")],
-)
-def test_an_answer_past_python_s_own_limits_is_still_given(expression: str, value: str) -> None:
-    assert evaluate(expression) == value
-
-
-@pytest.mark.parametrize("expression", ["1e400", "sqrt(2 * 10 ** 700)"])
-def test_a_float_too_big_says_so(expression: str) -> None:
-    with pytest.raises(CalcError, match="too big"):
-        evaluate(expression)
-
-
-def test_a_very_large_or_small_answer_is_given_in_powers_of_ten() -> None:
-    assert evaluate("10 ** 30") == "1e+30"
-    assert evaluate("2 ** 100") == "1.2676506e+30"
-    assert evaluate("1 / 10 ** 12") == "1e-12"
 
 
 def test_the_operation_is_a_safe_pure_read() -> None:
@@ -259,147 +79,10 @@ def test_arguments_are_checked_before_anything_runs(args: dict[str, object]) -> 
         validate_args(op, args)
 
 
-def _within(seconds: float, expression: str) -> str:
-    """Return `evaluate(expression)` worked out in a child process stopped after `seconds`.
-
-    A thread would not do: a big-integer power holds the interpreter lock until it ends.
-    """
-    code = "import sys; from jarvis.calc import evaluate; print(evaluate(sys.argv[1]))"
-    try:
-        done = subprocess.run(
-            [sys.executable, "-c", code, expression],
-            capture_output=True,
-            text=True,
-            timeout=seconds,
-            check=True,
-        )
-    except subprocess.TimeoutExpired:
-        pytest.fail(f"{expression} was still being worked out after {seconds} s")
-    return done.stdout.strip()
-
-
-def test_a_logarithm_of_a_huge_exact_base_is_worked_out_at_once() -> None:
-    # 47 characters; the check for a whole answer raised the 100,000-bit base to the 9933rd power.
-    answer = _within(10.0, "log(2.7, (10**10000 + 10**9996 + 1)/10**10000)")
-
-    assert answer.startswith("9933.")
-
-
-def test_a_logarithm_to_a_base_just_above_one_is_worked_out() -> None:
-    assert evaluate("log(5, 1 + 1/10**30)") == "1.609437912e+30"
-
-
-@pytest.mark.parametrize("expression", ["min(1,000, 2,500)", "000 + 1", "max(00, 5)"])
-def test_a_number_with_a_leading_zero_is_refused(expression: str) -> None:
-    # min(1,000, 2,500) read as min(1, 0, 2, 500) answered 0.
-    with pytest.raises(CalcError, match="start with a zero"):
-        evaluate(expression)
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [("sqrt(9)!", "6"), ("abs(-3)!", "6"), ("round(3.2)! + 1", "7"), ("2 * max(1, 3)!", "12")],
-)
-def test_a_factorial_of_a_function_s_answer_is_worked_out(expression: str, value: str) -> None:
-    assert evaluate(expression) == value
-
-
-def test_a_double_factorial_is_refused_rather_than_guessed() -> None:
-    # 5!! is 15 as a double factorial but 120! read as two factorials: say so, never guess.
-    with pytest.raises(CalcError, match="double factorial"):
-        evaluate("5!!")
-
-
-def test_a_logarithm_to_a_base_too_close_to_one_says_so() -> None:
-    with pytest.raises(CalcError, match="too close to 1"):
-        evaluate("log(5, 1 + 1/10**400)")
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [
-        ("log(pi, 1 + 1/10**20)", "1.144729886e+20"),
-        ("log(pi, 1 - 1/10**80)", "-1.144729886e+80"),
-        ("log(pi, 1/10**400)", "-0.001242874682"),
-        ("log(1/10**400, pi)", "-804.586347"),
-        ("log(pi, 1 + 1/10**10)", "1.144729886e+10"),
-    ],
-)
-def test_a_logarithm_beside_a_float_keeps_a_fraction_exact(expression: str, value: str) -> None:
-    # Regression: as a float the fraction was 0 or 1, which divided by zero or was no logarithm.
-    assert evaluate(expression) == value
-
-
-def test_every_shared_sum_has_its_answer() -> None:
-    # The Rust calculator is held to the same file (`cli-rs/local/src/calc.rs`).
-    def answer(expression: str) -> str | None:
-        try:
-            return evaluate(expression.strip())
-        except CalcError:
-            return None
-
-    shared = json.loads(Path("contracts/cases/sums.json").read_text(encoding="utf-8"))
-
-    assert [case for case in shared if answer(case["expression"]) != case["answer"]] == []
-
-
-def test_an_answer_is_rounded_once() -> None:
-    # Regression: 9.9999999965000000005e76 was rounded to 15 digits first, and that down.
-    assert evaluate("99999999995 ** 7") == "9.999999997e+76"
-
-
-@pytest.mark.parametrize(
-    ("expression", "says"),
-    [
-        ("1,234 * 2", "hold a comma"),
-        ("1 000 * 2", "hold a comma"),
-        ("sqrt(1,234.5)", "1 to 1 numbers"),
-        ("(1,234 + 1) * 2", "hold a comma"),
-        ("5(3)", "can be read"),
-        ("1 < 2", "can be read"),
-        ("5j + 1", "can be read"),
-        ("3 mod", "can be read"),
-        ("cos365%", "can be read"),
-        ("pi!", "whole number"),
-        ("True + 1", "'True' is not arithmetic"),
-    ],
-)
-def test_what_is_no_sum_says_so(expression: str, says: str) -> None:
-    with pytest.raises(CalcError, match=says) as caught:
-        evaluate(expression)
-
-    assert isinstance(caught.value, UnreadableError) == ("read" in says or "comma" in says)
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [
-        ("202 - 1e-05", "201.99999"),  # as programs write a small number
-        ("965.% -3", "6.65"),
-        ("5% mod 3", "0.05"),
-        ("7mod-3", "-2"),
-        ("1_000%", "10"),
-        ("10 !", "3628800"),
-        ("7\u00a0+\t3", "10"),
-    ],
-)
-def test_a_number_is_read_however_it_is_written(expression: str, value: str) -> None:
-    assert evaluate(expression) == value
-
-
-@pytest.mark.parametrize("sum_", ["pi / 1e-400", "pi // 1e-400", "e mod 51.5e-400"])
-def test_a_float_divided_by_a_number_too_small_for_one_says_so(sum_: str) -> None:
-    # Regression: as above.
-    with pytest.raises(CalcError, match="too small to divide by"):
-        evaluate(sum_)
-
-
 def test_the_description_says_what_percent_and_remainder_are() -> None:
     (op,) = operations()
 
     assert "n% is a percentage; use mod for the remainder" in op.description
-    assert evaluate("15% * 80") == "12"
-    assert evaluate("7 mod 3") == evaluate("7 % 3") == "1"
 
 
 @pytest.mark.parametrize(
@@ -420,88 +103,6 @@ def test_a_sum_that_fails_has_the_one_shape_and_one_next_step(expression: str, e
     assert result.text.endswith(ends)
     assert " I " not in result.text
     assert "'" not in result.text.replace("can't", "")
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [
-        # A decimal is read from the digits written, never from a binary float (WEB-1).
-        ("123456789012345678.5 - 123456789012345678", "0.5"),
-        ("1.00000000000000000001 - 1", "1e-20"),
-        ("0.1234567890123456789 * 10**19", "1234567890123456789"),
-        ("1e-400 * 10**400", "1"),
-        ("1e-400", "1e-400"),
-        ("1_000.5 * 2", "2001"),
-        ("1.e2 + .5", "100.5"),
-    ],
-)
-def test_a_decimal_literal_is_exact_to_every_digit_written(expression: str, value: str) -> None:
-    assert evaluate(expression) == value
-
-
-@pytest.mark.parametrize("expression", ["1e999999999", "1e-999999999", "5e-20000"])
-def test_a_literal_with_a_huge_exponent_is_refused_at_once(expression: str) -> None:
-    with pytest.raises(CalcError, match="too big"):
-        evaluate(expression)
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [
-        # A result that is a whole number to within the argument's own rounding is that number
-        # (WEB-3).
-        ("sin(pi)", "0"),
-        ("cos(radians(90))", "0"),
-        ("sin(radians(180))", "0"),
-        ("sin(radians(90))", "1"),
-        ("tan(pi / 4)", "1"),
-        ("tan(pi)", "0"),
-        ("sin(radians(30))", "0.5"),
-        ("sin(pi) * 10 ** 10", "0"),
-        ("sin(1e-16)", "1e-16"),  # tiny because the argument is, not through rounding
-        ("sin(1e15)", f"{math.sin(1e15):.10g}"),  # a huge argument is never snapped
-    ],
-)
-def test_a_trig_answer_that_is_whole_is_not_shown_with_float_noise(
-    expression: str, value: str
-) -> None:
-    assert evaluate(expression) == value
-
-
-@pytest.mark.parametrize("expression", ["tan(radians(90))", "tan(pi / 2)", "tan(radians(270))"])
-def test_a_tangent_at_an_odd_multiple_of_a_quarter_turn_is_undefined(expression: str) -> None:
-    with pytest.raises(CalcError, match="undefined"):
-        evaluate(expression)
-
-
-def test_a_snapped_zero_is_a_real_zero_afterwards() -> None:
-    with pytest.raises(CalcError, match="divide by zero"):
-        evaluate("1 / sin(pi)")
-
-
-@pytest.mark.parametrize(
-    ("expression", "value"),
-    [
-        # `mod` or `%` before a name or function is a remainder (WEB-4).
-        ("17 mod sqrt(4)", "1"),
-        ("17 mod e", f"{17 % math.e:.10g}"),
-        ("17 % pi", f"{17 % math.pi:.10g}"),
-        ("17 %pi", f"{17 % math.pi:.10g}"),
-        ("17%sqrt(4)", "1"),
-        (".5% * 80", "0.4"),
-        ("7 % -3", "-2"),
-        ("7 %-3", "-2"),
-        ("7% -3", "-2.93"),  # a percentage touching its number, then a minus
-    ],
-)
-def test_a_percent_sign_before_a_name_is_a_remainder(expression: str, value: str) -> None:
-    assert evaluate(expression) == value
-
-
-@pytest.mark.parametrize("expression", ["7%-3", "20%-5", "7%-(1 + 1)", "7%-pi", "10 mod 4%-3"])
-def test_a_percent_touching_a_minus_sign_is_refused_as_unclear(expression: str) -> None:
-    with pytest.raises(CalcError, match="unclear"):
-        evaluate(expression)
 
 
 def _prepare(expression: str) -> dict[str, object]:
@@ -780,9 +381,8 @@ _SAMPLE_LITERALS = [
 
 @pytest.mark.parametrize("literal", _SAMPLE_LITERALS)
 def test_every_literal_the_calculator_reads_is_given_when_the_owner_wrote_it(literal: str) -> None:
-    assert numbersource.needs_source(Fraction(calc.evaluate(literal)))  # worth a source...
     with request_scope(foreign=False, words="what time is it"):
-        _refused(f"{literal} + 1")  # ...so another request's words do not ground it
+        _refused(f"{literal} + 1")  # another request's words do not ground it
     with request_scope(foreign=False, words=f"work out {literal} plus 1"):
         assert _prepare(f"{literal} + 1") == {"expression": f"{literal} + 1"}
 

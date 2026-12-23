@@ -76,7 +76,8 @@ pub(super) fn all(known: &Known) -> Part {
     );
     let why = problem(&path, TOOLS, &mut digests);
     let of = KNOWS.tools_of.iter();
-    let of = of.filter(|(key, _)| values["tools"][key] == "rust");
+    // What has no switch any more is always the program's work.
+    let of = of.filter(|(key, _)| values["tools"][key].as_str().is_none_or(|side| side == "rust"));
     let of: Vec<_> = of.map(|(_, name)| name.as_str()).collect();
     if let Some((last, before)) = of.split_last() {
         let names = match before {

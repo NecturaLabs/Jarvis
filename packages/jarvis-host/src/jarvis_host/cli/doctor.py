@@ -760,8 +760,11 @@ def agent_program_check(cfg: config.Config) -> _Checks:
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
-    """Say whether the program that is to run some of the tools can (ADR 0072), if one is."""
-    which = [name for key, name in _KNOWS["tools_of"] if getattr(cfg.tools, key) == "rust"]
+    """Say whether the program that runs the tools can (ADR 0072).
+
+    What has no switch any more is always its work.
+    """
+    which = [name for key, name in _KNOWS["tools_of"] if getattr(cfg.tools, key, "rust") == "rust"]
     if not which:
         return [], []
     path = toolprogram.chosen(cfg.tools)

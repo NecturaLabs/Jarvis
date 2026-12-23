@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 import pytest
+from sums import operations as calc_operations
 from test_sing_score import rows
 
 from jarvis import agent as agent_module
@@ -54,7 +55,6 @@ from jarvis.agent import (
     own_words,
 )
 from jarvis.audit import AuditLog
-from jarvis.calc import operations as calc_operations
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import Turn, saved_turn, tokens

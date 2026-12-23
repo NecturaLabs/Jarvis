@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
 GROUPS: Final = (
-    *("pc", "desktop", "memory", "commands", "processes", "artifacts", "documents", "calculate"),
+    *("pc", "desktop", "memory", "commands", "processes", "artifacts"),
     *("schedule", "guides", "about"),
 )
 # Of each switched group: calls that change nothing outside the test's own home.

@@ -29,7 +29,7 @@ from webchat_engine import (
 )
 
 from jarvis import contract, logfiles
-from jarvis.client import pdf
+from jarvis.client import documents
 from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
@@ -753,19 +753,18 @@ def test_a_report_is_made_changed_and_shown(
     assert section["content"] in results[2]
 
 
-@pytest.mark.parametrize("side", ["python", "rust"])
 def test_documents_are_made_and_cleaned_inside_the_sandbox(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: Side
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     require_tools()
-    tools = ToolsConfig(web="python", documents=side, spotify="python", program=str(TOOLS))
+    tools = ToolsConfig(web="python", spotify="python", program=str(TOOLS))
     sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     fields = [{"name": "Mail", "value": "mira@example.org"}, {"name": "City", "value": "Haifa"}]
     calls = [
         called(name, f"{name}-{ext}", **args)
-        for ext in ("docx", "xlsx", *(["pdf"] if pdf.available() else []))
+        for ext in ("docx", "xlsx", *(["pdf"] if documents.can_read_pdf() else []))
         for name, args in (
             ("create_document", {"output": f"in/a.{ext}", "title": "Visit", "fields": fields}),
             (f"redact_{ext}", {"path": f"in/a.{ext}", "output": f"b.{ext}", "fields": ["email"]}),

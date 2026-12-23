@@ -1083,17 +1083,23 @@ mod tests {
             assert!(evaluate(input).is_err(), "{input}");
         }
     }
-    /// The server works out the same.
+    /// The words why one is not worked out are part of each case.
     #[test]
     fn every_shared_sum_has_its_answer() {
         let cases = include_str!("../../../contracts/cases/sums.json");
         let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
         let mut wrong = vec![];
-        for case in cases {
-            let expression = case["expression"].as_str().unwrap();
-            let got = evaluate(expression.trim()).ok().map(|(answer, _)| answer);
-            if json!(got) != case["answer"] {
-                wrong.push(format!("{expression:.60}: {} not {got:?}", case["answer"]));
+        for mut case in cases {
+            let expression = case["expression"].take();
+            let expression = expression.as_str().unwrap();
+            let got = match work_out(expression.trim()) {
+                Ok(answer) => json!({"expression": null, "answer": answer}),
+                Err(Unworked { why, unreadable }) => {
+                    json!({"expression": null, "answer": null, "why": why, "unreadable": unreadable})
+                }
+            };
+            if got != case {
+                wrong.push(format!("{expression:.60}: {case} not {got}"));
             }
         }
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));

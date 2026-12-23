@@ -52,7 +52,6 @@ HTTPCORE_FILES = {
 
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
-    "jarvis/client/pdf.py": "Poppler's readers in an offline bwrap namespace, for a PDF copy",
     "jarvis_host/hostprogram.py": "Jarvis's own Rust programs, `jarvis-web` at the web server's "
     "address (ADR 0070) and `jarvis-tools` (ADR 0072), with no environment and one private socket",
     "jarvis_host/reader/pages.py": "the process that turns pages into text, only inside `bwrap` "

@@ -6,6 +6,7 @@
     "model": ["max_tokens"],
     "chat": ["resume", "verbosity", "toolbar", "project_line", "time_format", "while_working", "reply_text", "ask_timeout_s", "history_size"],
     "audio": ["pc_audio_cooldown_s", "speech_process"],
+    "tools": ["calculate", "documents"],
     "webchat": ["engine", "engine_accounts"]
   },
   "replaced_by_run_config": ["model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"],
@@ -398,8 +399,6 @@
       "commands": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs shell commands."},
       "processes": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side lists the running programs and stops one, reads how the PC is doing and looks at what is watched."},
       "artifacts": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side makes, changes and shows what Jarvis saves as artifacts."},
-      "documents": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side makes and changes PDF, Word and Excel files in Jarvis Web."},
-      "calculate": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side works out sums."},
       "schedule": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side keeps reminders and scheduled requests and gives out those that are due."},
       "gate": {"type": "choice", "of": ["python", "compare", "rust"], "default": "rust", "about": "What decides whether a tool call may run. With `compare` Python does and Rust is asked too."},
       "guides": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side reads the guides the model is shown."},

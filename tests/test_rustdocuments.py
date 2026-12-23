@@ -1,7 +1,7 @@
-"""The document tools of a web request with the Rust program behind them, and without it.
+"""The document tools of a web request: what the Rust program is asked, and what comes of it.
 
-What the program itself does is in `test_document_cases.py`, `test_client_office.py` and
-`test_client_pdf.py` with `rust_documents_plugin.py`, and in `cli-rs/documents/tests`.
+What it does to a file is in `test_document_cases.py`, `test_client_office.py`,
+`test_client_pdf.py` and `cli-rs/documents/tests`.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis import contract
-from jarvis.config_tools import ToolsConfig
 from jarvis.operations import OperationRefusedError, UncertainOutcomeError, request_scope
 from jarvis_host import rustdocuments, toolprogram
 from jarvis_host.pc.files import Boundary
@@ -58,12 +57,11 @@ class _Program(ToolProgram):
 
 
 def _tools(
-    root: Path, monkeypatch: pytest.MonkeyPatch, program: ToolProgram, side: str = "rust"
+    root: Path, monkeypatch: pytest.MonkeyPatch, program: ToolProgram
 ) -> tuple[Edits, dict[str, Operation]]:
     monkeypatch.setattr(toolprogram, "shared", lambda _path: program)
     edits = Edits(root, Boundary(root, (root,), (root,)))
-    tools = ToolsConfig.without_program().model_copy(update={"documents": side})
-    return edits, {op.name: op for op in edits.document_operations({}, tools)}
+    return edits, {op.name: op for op in edits.document_operations({})}
 
 
 def _run(made: tuple[Edits, dict[str, Operation]], name: str, args: dict[str, Any]) -> Result:
@@ -72,17 +70,15 @@ def _run(made: tuple[Edits, dict[str, Operation]], name: str, args: dict[str, An
         return edits.write(ops[name], args)
 
 
-@pytest.mark.parametrize(
-    ("side", "answer"), [("python", {"done": "x"}), ("rust", None), ("rust", {})]
-)
-def test_python_makes_it_where_the_program_did_not(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: str, answer: Answer
+@pytest.mark.parametrize("answer", [None, {}, TimeoutError()], ids=["none", "ended", "hung"])
+def test_nothing_is_made_without_the_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Answer
 ) -> None:
     program = _Program(answer)
-    result = _run(_tools(tmp_path, monkeypatch, program, side), "create_document", FORM)
-    assert result.text == "Created in Files. Created docx with 1 editable fields."
-    assert (tmp_path / FORM["output"]).read_bytes().startswith(b"PK")
-    assert len(program.calls) == (side == "rust")
+    result = _run(_tools(tmp_path, monkeypatch, program), "create_document", FORM)
+    assert (result.ok, result.text) == (False, contract.TEXTS["document"]["unverified"])
+    assert len(program.calls) == 1
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("answer", [{}, TimeoutError()], ids=["ended", "hung"])
@@ -94,9 +90,7 @@ def test_a_file_that_is_there_without_an_answer_is_not_vouched_for(
         _run(made, "create_document", FORM)
 
 
-def test_what_the_program_refuses_python_does_not_try(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_what_the_program_refuses_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     made = _tools(tmp_path, monkeypatch, _Program({"failed": "invalid"}))
     result = _run(made, "create_document", FORM)
     assert (result.ok, result.text) == (False, contract.TEXTS["document"]["unverified"])
@@ -106,18 +100,25 @@ def test_what_the_program_refuses_python_does_not_try(
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize(
-    "output", ["../visit.docx", ".tmp/visit.docx", "artifacts", "forms/./visit.docx", "link/a.docx"]
-)
-def test_the_program_is_not_asked_for_a_path_python_would_not_write(
+@pytest.mark.parametrize("output", ["../visit.docx", ".tmp/visit.docx", "artifacts", "link/a.docx"])
+def test_the_program_is_not_asked_for_a_path_outside_or_in_the_way(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
 ) -> None:
     (tmp_path / "link").symlink_to(tmp_path.parent)
     program = _Program({"done": "x"})
     made = _tools(tmp_path, monkeypatch, program)
     with contextlib.suppress(OperationRefusedError):
-        assert not _run(made, "create_document", {**FORM, "output": output}).ok or "/./" in output
+        assert not _run(made, "create_document", {**FORM, "output": output}).ok
     assert not program.calls
+
+
+def test_the_program_is_told_the_name_a_file_is_kept_under(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = _Program({"done": "x"})
+    made = _tools(tmp_path, monkeypatch, program)
+    assert _run(made, "create_document", {**FORM, "output": "forms/./visit.docx"}).ok
+    assert program.calls[0][1]["output"] == "forms/visit.docx"
 
 
 def test_the_program_is_not_asked_for_a_target_that_outside_text_named(
@@ -156,37 +157,36 @@ def relay(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Relay[Any]]:
     one.close()
 
 
-def test_the_program_makes_changes_and_redacts_like_python(
+def test_the_program_makes_changes_and_redacts_each_kind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relay: Relay[Any]
 ) -> None:
-    """Every tool and kind, side by side: the same answers, and no file but the ones asked for."""
-    said: dict[str, list[str]] = {}
-    for side in ("python", "rust"):
-        root = tmp_path / side
-        root.mkdir()
-        made = _tools(root, monkeypatch, relay.program, side)
-        assert made[1].keys() >= DOCUMENTS - {"redact_pdf"}
-        told = said.setdefault(side, [])
-        for ext, target in (("docx", "Mail"), ("xlsx", "Sheet1!B2"), ("pdf", "Mail")):
-            first = f"forms/a.{ext}"
-            told.append(_run(made, "create_document", {**FORM, "output": first}).text)
-            told.append(_run(made, "create_document", {**FORM, "output": first}).text)
-            change = {"action": "set", "target": target, "value": "ola@example.org"}
-            asked = {"path": first, "output": f"b.{ext}", "changes": [change]}
-            told.append(_run(made, "edit_document", asked).text)
-            tool = f"redact_{ext}"
-            if tool in made[1] and (ext != "pdf" or shutil.which("bwrap")):
-                asked = {"path": f"b.{ext}", "output": f"new/c.{ext}", "fields": ["email"]}
-                told.append(_run(made, tool, asked).text)
-                asked = {**asked, "output": f"new/d.{ext}", "fields": ["phone"]}
-                told.append(_run(made, tool, asked).text)
-                assert b"example.org" not in (root / f"new/c.{ext}").read_bytes()
-        assert not list(root.rglob("d.*"))
-        assert not list(root.rglob(".*"))
-        assert (root / "forms").stat().st_mode & 0o777 == 0o700
-        assert (root / "b.docx").stat().st_mode & 0o777 == 0o600
-    assert said["rust"] == said["python"]
-    assert "Matches removed: email 1." in " ".join(said["rust"])
+    """Every tool and kind: what each says, and no file but the ones asked for."""
+    made = _tools(tmp_path, monkeypatch, relay.program)
+    assert made[1].keys() >= DOCUMENTS - {"redact_pdf"}
+    unverified = contract.TEXTS["document"]["unverified"]
+    for ext, target in (("docx", "Mail"), ("xlsx", "Sheet1!B2"), ("pdf", "Mail")):
+        first = f"forms/a.{ext}"
+        said = _run(made, "create_document", {**FORM, "output": first})
+        assert said.text == f"Created in Files. Created {ext} with 1 editable fields."
+        said = _run(made, "create_document", {**FORM, "output": first})
+        assert said.text == "Choose a new output with the same supported extension."
+        change = {"action": "set", "target": target, "value": "ola@example.org"}
+        asked = {"path": first, "output": f"b.{ext}", "changes": [change]}
+        said = _run(made, "edit_document", asked)
+        assert said.text == (
+            "Created in Files. Applied 1 changes. Source unchanged. Check layout before sharing."
+        )
+        tool = f"redact_{ext}"
+        if tool in made[1] and (ext != "pdf" or shutil.which("bwrap")):
+            asked = {"path": f"b.{ext}", "output": f"new/c.{ext}", "fields": ["email"]}
+            assert "Matches removed: email 1." in _run(made, tool, asked).text
+            asked = {**asked, "output": f"new/d.{ext}", "fields": ["phone"]}
+            assert _run(made, tool, asked).text == unverified
+            assert b"example.org" not in (tmp_path / f"new/c.{ext}").read_bytes()
+    assert not list(tmp_path.rglob("d.*"))
+    assert not list(tmp_path.rglob(".*"))
+    assert (tmp_path / "forms").stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / "b.docx").stat().st_mode & 0o777 == 0o600
 
 
 def test_the_program_writes_nothing_once_it_is_too_late(

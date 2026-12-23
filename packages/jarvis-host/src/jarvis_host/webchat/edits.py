@@ -18,7 +18,8 @@ from jarvis.artifacts import (
     stamp,
     validate_artifact_path,
 )
-from jarvis.client import document_tools, documents, office, pdf
+from jarvis.client import documents
+from jarvis.config_tools import ToolsConfig
 from jarvis.files import FolderBusyError
 from jarvis.grounding import workspace_source
 from jarvis.operations import (
@@ -29,14 +30,13 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.textfiles import text_encoding
-from jarvis_host import rustdocuments
+from jarvis_host import rustdocuments, toolprogram
 from jarvis_host.pc.files import MAX_READ_BYTES, open_regular
 from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from jarvis.config_tools import ToolsConfig
     from jarvis.operations import Operation
     from jarvis_host.pc.files import Boundary
 
@@ -174,38 +174,21 @@ class Edits:
     ) -> list[Operation]:
         """Offer only converters that have the underlying workspace permissions.
 
-        `tools` says whether `jarvis-tools` does their work.
+        `tools` names the program that does their work.
         """
         if any(classes.get(key) == "deny" for key in ("read_file", "write_file")):
             return []
-        made = rustdocuments.maker(tools, self.root, self._granted) if tools else None
+        program = toolprogram.shared(toolprogram.chosen(tools or ToolsConfig()))
 
-        def in_rust(name: str, args: dict[str, Any], source: Path | None, dest: Path) -> str | None:
+        def make(name: str, args: dict[str, Any], source: Path | None, dest: Path) -> str:
             self._document_paths(source, dest)
-            return made(name, args) if made else None
+            given = {**args, "output": str(dest), **({"path": str(source)} if source else {})}
+            return rustdocuments.made(program, self.root, self._granted, name, given)
 
-        access = documents.Workspace(self._granted, self._save_document, in_rust if made else None)
-        ops = [*document_tools.operations(self.root, access), *office.operations(self.root, access)]
-        if pdf.available() and classes.get("run_command") != "deny":
-            ops.append(pdf.operation(self.root, access))
+        ops = documents.operations(self.root, documents.Workspace(self._granted, make))
+        if classes.get("run_command") == "deny":
+            ops = [op for op in ops if op.name != "redact_pdf"]
         return [replace(op, offered=None) for op in ops if classes.get(op.name) != "deny"]
-
-    def _save_document(
-        self, source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]
-    ) -> str:
-        self._document_paths(source, dest)
-
-        def read() -> bytes:
-            if not source:
-                return b""
-            return workspaces.download_file(self.root, str(source), max_bytes=documents.SCAN)[1]
-
-        data = read()
-        output, report = convert(data)
-        if not self._granted() or read() != data or len(output) > documents.SCAN:
-            raise OperationRefusedError(STALE)
-        workspaces.create_file(self.root, str(dest), output, overwrite=False)
-        return report
 
     def _document_paths(self, source: Path | None, dest: Path) -> None:
         self._check_name(self._writable(str(dest)))

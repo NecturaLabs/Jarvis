@@ -36,8 +36,7 @@ Paths are relative to either Python package.
   [`engine/`](../cli-rs/engine/README.md), runs in [`process/`](../cli-rs/process/README.md) for
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools`, `toolbox/` (0072), `logs/` (0074).
-- `client/`: `document_tools.py`, `documents.py`, `document_create.py`,
-  `forms.py`, `pdf.py`, `office.py`, `sought.py`, `rustdocuments.py`;
+- `client/`: `documents.py`, `rustdocuments.py`: the document tools of Jarvis Web;
   `research.py`: gateway lookups.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
   `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
@@ -184,7 +183,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py`, `rustschedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py`, `rustabout.py` | How Jarvis is set up. | Take a path from the model; change config. |
-| `calc.py`, `rustcalc.py` | `calculate`: exact arithmetic. | Run the text; compute unbounded. |
+| `calc.py`, `rustcalc.py` | `calculate`: whose numbers a sum has; `jarvis-tools` works it out. | Run the text; work a sum out. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
 | `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |

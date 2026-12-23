@@ -343,6 +343,21 @@ def test_a_write_nobody_confirmed_holds_what_would_follow(
     assert not (tmp_path / "artifacts/notes/two.md").exists()
 
 
+@pytest.fixture
+def makes_documents(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the tool program write a file for every document it is asked for."""
+
+    def made(_program: object, root: Path, _wanted: object, name: str, args: dict[str, Any]) -> str:
+        path = root / args["output"]
+        path.parent.mkdir(exist_ok=True)
+        with path.open("xb") as file:
+            file.write(name.encode())
+        return "Made."
+
+    monkeypatch.setattr("jarvis_host.rustdocuments.made", made)
+
+
+@pytest.mark.usefixtures("makes_documents")
 def test_web_document_operations_are_bound_to_requested_new_workspace_copies(
     tmp_path: Path,
 ) -> None:
@@ -1089,6 +1104,7 @@ def test_a_command_only_reads_when_the_user_limits_changes_to_one_file_at_the_ro
         assert turn.allow("run_command", run) == {**run, "read_only": True}
 
 
+@pytest.mark.usefixtures("makes_documents")
 def test_corrected_write_retires_the_failure_for_that_path(tmp_path: Path) -> None:
     folder = tmp_path / "demo"
     folder.mkdir()
