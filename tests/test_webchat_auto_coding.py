@@ -261,6 +261,7 @@ def test_worker_emits_no_mode_switch_even_on_obsolete_call(
     monkeypatch.setattr(worker, "StrataModel", lambda *_a, **_k: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(request) + "\n"))
     monkeypatch.setattr(watch, "RELAY", None)
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert not any("mode" in line for line in lines)
@@ -283,6 +284,7 @@ def test_an_old_coding_field_in_the_request_changes_nothing(
     monkeypatch.setattr(worker, "StrataModel", lambda *_a, **_k: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(request) + "\n"))
     monkeypatch.setattr(watch, "RELAY", None)
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
     capsys.readouterr()
     assert "run_command" in _tools(payloads[0])
