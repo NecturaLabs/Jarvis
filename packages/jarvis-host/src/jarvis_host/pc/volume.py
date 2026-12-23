@@ -8,9 +8,16 @@ argument list; this module only builds the arguments and reads the answer.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis.operations import Operation, OperationError, Result
+from jarvis import contract
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationStoppedError,
+    Result,
+    current_request,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -19,6 +26,7 @@ SINK = "@DEFAULT_AUDIO_SINK@"  # wpctl's name for the default output, whichever 
 MAX_PERCENT = 100  # never above full: wpctl allows more, and that distorts
 MAX_DELTA = MAX_PERCENT  # a step as large as the whole range, so any asked step reaches an end
 _VOLUME = re.compile(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)(\s*\[MUTED\])?")
+_SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["volume"]
 _WAYS = ("percent", "delta", "mute")
 
 
@@ -42,8 +50,7 @@ class VolumeOps:
         """
         match = _VOLUME.search(self._wpctl(["get-volume", SINK]))
         if match is None:
-            msg = "I couldn't read the PC's volume."
-            raise OperationError(msg)
+            raise OperationError(_SAID["unread"])
         return round(float(match.group(1)) * 100), bool(match.group(2))
 
     @staticmethod
@@ -55,8 +62,7 @@ class VolumeOps:
         """
         given = [way for way in _WAYS if way in args]
         if len(given) > 1:
-            msg = "give one of percent, delta or mute, not more"
-            raise OperationError(msg)
+            raise OperationError(_SAID["one_way"])
         return given[0] if given else ""
 
     def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -77,22 +83,31 @@ class VolumeOps:
         way = self._way(args)
         if not way:
             percent, muted = self._read()
-            said = f"The PC's volume is {percent} percent{', and it is muted' if muted else ''}."
+            said = _SAID["is_muted" if muted else "is"].format(percent=percent)
             return Result(said, spoken=said)
         if way == "mute":
-            self._wpctl(["set-mute", SINK, "1" if args["mute"] else "0"])
-            said = "Muted." if args["mute"] else "Unmuted."
-            return Result(f"The PC's output is {said.lower()}", spoken=said, acted=True)
+            self._change("set-mute", "1" if args["mute"] else "0")
+            what = "muted" if args["mute"] else "unmuted"
+            return Result(_SAID[what], spoken=_SAID[f"{what}_spoken"], acted=True)
         if way == "delta":
             prepared = args if "target" in args else self.prepare(args)
             target = int(prepared["target"])
         else:
             target = _clamp(int(args["percent"]))
-        self._wpctl(["set-volume", SINK, f"{target / 100:.2f}"])
-        said = f"The PC's volume is now {target} percent."
-        if self._still_muted():
-            said = f"The PC's volume is now {target} percent, but it is still muted."
+        self._change("set-volume", f"{target / 100:.2f}")
+        said = _SAID["set_muted" if self._still_muted() else "set"].format(percent=target)
         return Result(said, spoken=said, acted=True)
+
+    def _change(self, how: str, to: str) -> None:
+        """Tell wpctl to change the output.
+
+        Raises:
+            OperationStoppedError: the request ended before, so nothing was changed.
+        """
+        request = current_request()
+        if request is not None and request.cancelled():
+            raise OperationStoppedError(_SAID["stopped"])
+        self._wpctl([how, SINK, to])
 
     def _still_muted(self) -> bool:
         """Whether the output is muted after a change: a new level does not lift the mute.

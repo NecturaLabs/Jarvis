@@ -34,6 +34,7 @@ on:
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
+      - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -92,6 +93,7 @@ on:
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
+      - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -234,6 +236,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_pc_plugin -m "not local" \
             tests/test_pc_files.py tests/test_workspace.py
           uv run --no-sync pytest -q tests/test_rustfiles_program.py
+
+      - name: The shell commands' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_commands_plugin -m "not local" tests/test_pc_shell.py
+          uv run --no-sync pytest -q -p rust_coding_plugin -m "not local" tests/test_pc_coding_shell.py
 
       - name: The desktop tools' tests, with the program at work
         env:

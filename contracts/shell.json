@@ -1,0 +1,21 @@
+{
+  "programs": {
+    "setpriv": "/usr/bin/setpriv",
+    "env": "/usr/bin/env",
+    "sh": "/bin/sh"
+  },
+  "path": "/usr/local/bin:/usr/bin",
+  "description": "Jarvis shell command",
+  "headroom": 250,
+  "said": {
+    "moved": "the folder the command would start in changed after it was bound, so nothing was run.",
+    "not_started": "the command could not be started.",
+    "done": "Exit status 0.",
+    "left": "the command ran, but something it started may still be running",
+    "late": "the command ran out of time after {seconds} seconds and was ended",
+    "signal": "the command was ended by signal {signal}, perhaps by a limit",
+    "status": "the command ended with exit status {status}",
+    "cut": "[output cut at {count} characters]",
+    "lost": "the program that ran the command ended before the command did, so what the command did is not known"
+  }
+}

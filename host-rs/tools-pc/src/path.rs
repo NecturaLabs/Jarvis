@@ -29,10 +29,14 @@ pub fn last(path: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// Names on the way through links after which a path is not followed further. No real one comes near.
+const STEPS: usize = 200_000;
+
 /// `os.path.realpath`: the absolute path that `path` leads to, through every link that can be read.
-/// What is missing stays as it is written. A link that leads to itself stands for itself.
+/// What is missing stays as it is written. A link that leads to itself stands for itself, and
+/// so does one that leads on without an end: whoever opens the path then meets a link and refuses it.
 pub fn real(path: &Path) -> PathBuf {
-    Links::default().real(path)
+    follow(path, &mut HashMap::new(), &mut Vec::new()).0
 }
 
 /// Where links lead, kept from one path to the next: each of many that lead to one another is then
@@ -41,27 +45,35 @@ pub fn real(path: &Path) -> PathBuf {
 pub struct Links(HashMap<PathBuf, Option<PathBuf>>);
 
 impl Links {
-    pub fn real(&mut self, path: &Path) -> PathBuf {
+    /// Nothing when the path leads on without an end.
+    pub fn real(&mut self, path: &Path) -> Option<PathBuf> {
         let mut added = Vec::new();
-        let (real, looped) = follow(path, &mut self.0, &mut added);
-        if looped {
+        let (real, way) = follow(path, &mut self.0, &mut added);
+        if way != Way::Whole {
             // Where the links of a loop lead depends on which one comes first.
             for link in &added {
                 self.0.remove(link);
             }
         }
-        real
+        (way != Way::Endless).then_some(real)
     }
 }
 
-/// Follows a path, with the links that are `seen` already and those that are `added` to them. Also
-/// says whether a link led to itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Whole,
+    /// A link led to itself.
+    Looped,
+    Endless,
+}
+
+/// Follows a path, with the links that are `seen` already and those that are `added` to them.
 fn follow(
     path: &Path,
     seen: &mut HashMap<PathBuf, Option<PathBuf>>,
     added: &mut Vec<PathBuf>,
-) -> (PathBuf, bool) {
-    let mut looped = false;
+) -> (PathBuf, Way) {
+    let (mut way, mut steps) = (Way::Whole, 0);
     let mut real = PathBuf::from("/");
     if path.is_relative() {
         real = env::current_dir().unwrap_or(real);
@@ -74,6 +86,15 @@ fn follow(
     };
     walk(&mut rest, path);
     while let Some((name, link)) = rest.pop() {
+        steps += 1;
+        if steps == STEPS {
+            way = Way::Endless;
+            if let Some(first) = rest.iter().position(|(name, _)| name.is_none()) {
+                real.clone_from(&rest[first].1);
+                rest.truncate(first);
+                continue;
+            }
+        }
         let Some(name) = name else {
             seen.insert(link, Some(real.clone()));
             continue;
@@ -86,13 +107,13 @@ fn follow(
             }
             _ => real.push(&name),
         }
-        if !real.is_symlink() {
+        if way == Way::Endless || !real.is_symlink() {
             continue;
         }
         if let Some(led) = seen.get(&real) {
             match led {
                 Some(led) => real.clone_from(led),
-                None => looped = true,
+                None => way = Way::Looped,
             }
             continue;
         }
@@ -110,7 +131,7 @@ fn follow(
         rest.push((None, link));
         walk(&mut rest, &target);
     }
-    (real, looped)
+    (real, way)
 }
 
 #[cfg(test)]
@@ -121,6 +142,28 @@ mod tests {
 
     use super::*;
     use crate::home::Home;
+
+    #[test]
+    fn a_link_that_leads_on_without_an_end_stands_for_itself() {
+        let home = Home::new();
+        home.put("far/a/x.md", "");
+        for link in 0..600 {
+            let target = format!("{}n{}", "a/../".repeat(400), link + 1);
+            symlink(target, home.at(&format!("far/n{link}"))).unwrap();
+        }
+        symlink("far/n0", home.at("long")).unwrap();
+        symlink("far/n599", home.at("short")).unwrap();
+        for (path, leads) in [
+            ("long", "long"),
+            ("long/b.md", "long/b.md"),
+            ("short", "far/n600"),
+        ] {
+            assert_eq!(real(&home.at(path)), home.at(leads), "{path}");
+        }
+        let mut links = Links::default();
+        assert_eq!(links.real(&home.at("long")), None);
+        assert_eq!(links.real(&home.at("short")), Some(home.at("far/n600")));
+    }
 
     /// In whatever order they are asked for, loops among them.
     #[test]
@@ -147,7 +190,7 @@ mod tests {
             let mut links = Links::default();
             for name in names.iter().chain(names.iter().rev()) {
                 let path = home.at("").join(name);
-                assert_eq!(links.real(&path), real(&path), "{name} in {names:?}");
+                assert_eq!(links.real(&path), Some(real(&path)), "{name} in {names:?}");
             }
         }
     }

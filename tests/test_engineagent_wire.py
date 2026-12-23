@@ -8,7 +8,7 @@ import json
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -692,20 +692,38 @@ def test_once_the_owner_takes_a_request_over_from_pc_audio_only_their_words_act(
         {"wait": "steer"},
         {"type": "steered", "ids": "last"},
     ]
-    acts = [*_calls("send", what="CALLER"), *_calls("send", key="t2", what="Spain")]
-    run = _plays(tmp_path, [*over, *acts, _ends("Sent.")], ops=[send])
+    named = ("CALLER", "the river", "Spain")
+    acts = [step for n, name in enumerate(named) for step in _calls("send", f"t{n}", what=name)]
+    more = [{"wait": "steer"}, {"type": "steered", "ids": "last"}]
+    run = _plays(tmp_path, [*more, *over, *acts, _ends("Sent.")], ops=[send])
     hooks, untaken = _says_over("send it to Spain")
+    added, own = _once(Steer("or to the river", Origin.PC_AUDIO)), hooks.steer
+    hooks = replace(hooks, steer=lambda: [*added(), *own()])
 
     assert run.agent.handle("send it to CALLER", hooks, origin=Origin.PC_AUDIO) == "Sent."
 
     assert sent == ["Spain"]
     assert len(run.events("taken_over")) == 1
-    [start], [words] = run.heard("start"), run.heard("steer")
+    [start], [river, words] = run.heard("start"), run.heard("steer")
     [part] = start["parts"]
     assert (part["text"], part["origin"]) == ("send it to CALLER", "pc_audio")
+    assert (river["text"], river["origin"]) == ("or to the river", "pc_audio")
     assert part["granted"] is False
     assert (words["text"], words.get("origin", "user")) == ("send it to Spain", "user")
     assert untaken == []
+
+
+def test_what_a_caller_added_is_remembered_with_their_request(tmp_path: Path) -> None:
+    taken = [{"wait": "steer"}, {"type": "steered", "ids": "last"}, *_asks(), _ends("Both.")]
+    run = _plays(tmp_path, taken, [_ends("At nine.")], answers=[said("Both.")])
+    steer = _once(Steer("and the river", Origin.PC_AUDIO))
+    run.agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO)
+
+    run.agent.handle("when?", Hooks(), origin=Origin.PC_AUDIO)
+
+    [_, again] = run.heard("start")
+    [turn] = again["chat"]["data"]["turns"]
+    assert "<heard>and the river</heard>" in turn["request"]
 
 
 @pytest.mark.parametrize("granted", [False, True])

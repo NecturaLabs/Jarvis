@@ -777,6 +777,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "videos": cfg.tools.media,
         "files": cfg.tools.pc,
         "windows and programs": cfg.tools.desktop,
+        "commands": cfg.tools.commands,
     }
     which = [name for name, side in chosen.items() if side == "rust"]
     if not which:

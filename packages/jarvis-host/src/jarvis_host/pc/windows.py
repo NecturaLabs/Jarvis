@@ -5,7 +5,7 @@ program the owner named that has one window open, or on a number from the latest
 same request, and only once the model has read it (a call written beside the listing, in the same
 model message, is refused: the number would be a guess).
 The number is bound to that window's Hyprland address, stable id, class and PID before any
-question (its title too, for a close of a window with no stable id), and checked again when
+question (its title too, for a window with no stable id), and checked again when
 the call runs. Everything goes through Hyprland's socket (`pc/hyprland.py`):
 no program is started. A window list Hyprland does not give is an error, never "no windows".
 
@@ -16,9 +16,10 @@ A fullscreen window that may be a game's (`crashrisk`) is left alone: a game can
 moved, resized, closed or covered, or when a window is moved onto, laid out beside or focused over
 it. So nothing but focusing the fullscreen window itself, taking it out of fullscreen, or moving it
 on the owner's own words just now (out of fullscreen, moved, fullscreen again) is done to it;
-nothing is done to another window on its workspace, no window is moved there, and no special
-workspace is opened over a monitor that shows one. Fullscreen is Hyprland's live state
-(`fullscreen` or `fullscreenClient` above 0), read when acting, on any workspace.
+nothing is done to another window on its workspace, no window is moved there, no special workspace
+is opened over a monitor that shows one, and on one that is no window is laid over it. Fullscreen
+is Hyprland's live state (`fullscreen` or `fullscreenClient` above 0), read when acting, on any
+workspace.
 """
 
 import re
@@ -67,6 +68,7 @@ ACTIONS = ("focus", "move", "fullscreen_on", "fullscreen_off", "float_on", "floa
 UNREADABLE: Final = _SAID["unreadable"]
 UNNAMED: Final = "name the window by a window number or a program."
 FULLSCREEN_SAFE = frozenset({"focus", "fullscreen_off"})  # all that may be done to a fullscreen one
+LAID_OVER = frozenset({"focus", "move", "fullscreen_on", "float_on"})  # may cover what is below
 
 
 @dataclass(frozen=True, slots=True)
@@ -514,15 +516,28 @@ class WindowOps:
                 wording.TELL_OWNER,
                 refused=True,
             )
-        if action == "focus" and window.workspace.startswith("special:"):
-            showing = {m.workspace for m in self.desktop.monitors()}
-            covered = next((w for w in windows if w.workspace in showing and _spared_game(w)), None)
-            if covered is not None:
-                _deny(
-                    _CHANGE["covers"].format(app=window.app, covered=covered.app),
-                    wording.TELL_OWNER,
-                    refused=True,
-                )
+        covered = self._covered(window, windows, action, target)
+        if covered is not None:
+            _deny(
+                _CHANGE["covers"].format(app=window.app, covered=covered.app),
+                wording.TELL_OWNER,
+                refused=True,
+            )
+
+    def _covered(self, window: Win, windows: list[Win], action: str, target: str) -> Win | None:
+        """Return the game that the window would be laid over, as special workspaces are.
+
+        Showing a window opens its special workspace over a monitor. The others lay it over a game
+        only where that workspace is on screen already.
+        """
+        laid = target or window.workspace
+        if not laid.startswith("special:") or action not in LAID_OVER:
+            return None
+        if action != "focus" and self._done(window, action, target):
+            return None
+        monitors = self.desktop.monitors()
+        below = {m.workspace for m in monitors if action == "focus" or m.special == laid}
+        return next((w for w in windows if w.workspace in below and _spared_game(w)), None)
 
     @staticmethod
     def _target(action: str, workspace: object) -> str:
@@ -580,6 +595,7 @@ class WindowOps:
             "action": action,
             **({"workspace": workspace} if action == "move" else {}),
             "address": window.address,
+            "stable": window.stable,
             "app": window.app,
             "title": printable(window.title, MAX_TITLE),
         }
@@ -629,21 +645,37 @@ class WindowOps:
             "float_off": not window.floating,
         }[action]
 
-    def _shows(self, address: str, check: Callable[[Win | None], bool], wait_s: float) -> bool:
-        """Read the window back until `check` holds for it, for at most `wait_s`."""
+    def _until(self, check: Callable[[list[Win]], bool], wait_s: float) -> list[Win] | None:
+        """Read the windows until `check` holds and return them, or None after `wait_s`."""
         deadline = self._clock() + wait_s
         while True:
             try:
                 windows: list[Win] | None = self.desktop.windows()
             except OperationError:
                 windows = None  # an unreadable list proves nothing either way
-            if windows is not None and check(
-                next((w for w in windows if w.address == address), None)
-            ):
-                return True
+            if windows is not None and check(windows):
+                return windows
             if self._clock() >= deadline:
-                return False
+                return None
             self._sleep(POLL_S)
+
+    def _seen(self, window: Win, action: str, target: str) -> tuple[Win | None, list[Win]] | None:
+        """Read `window` back until it shows `action`: it and every window then, or None.
+
+        In its place None when another window has its address by now: it closed.
+        """
+
+        def over(windows: list[Win]) -> bool:
+            now = _at(windows, window.address)
+            return now is not None and (
+                now.identity != window.identity or self._done(now, action, target)
+            )
+
+        windows = self._until(over, VERIFY_S)
+        if windows is None:
+            return None
+        now = _at(windows, window.address)
+        return now if now is not None and now.identity == window.identity else None, windows
 
     def act(self, args: dict[str, Any]) -> Result:
         """Do the bound action, if the window is still the one listed, and read it back.
@@ -656,7 +688,7 @@ class WindowOps:
         action = str(bound["action"])
         target = self._target(action, bound.get("workspace"))
         window, windows = self.now(self.named(bound))
-        if window.address != bound["address"]:
+        if not _is_bound(window, bound):
             raise OperationError(_CHANGE["other"])
         request = self.owner_request()
         self._callers_own(request, window, "change")
@@ -676,9 +708,8 @@ class WindowOps:
             return self._carry(window, target)
         if not self.desktop.run(self._lua(action, window.address, target)):
             _deny(_CHANGE["not_taken"].format(app=window.app))
-        if self._shows(
-            window.address, lambda w: w is not None and self._done(w, action, target), VERIFY_S
-        ):
+        seen = self._seen(window, action, target)
+        if seen is not None and seen[0] is not None:
             return Result(_said(f"{action}_done", window.app, target), Origin.PROCESS)
         return Result(
             _CHANGE["unseen"].format(what=_said(f"{action}_asked", window.app, target)),
@@ -691,20 +722,36 @@ class WindowOps:
     def _carry(self, window: Win, target: str) -> Result:
         """Move a fullscreen window: out of fullscreen, to `target`, and fullscreen again there.
 
-        Each step is read back before the next, so a step that did not show stops the rest.
+        Each step is read back before the next, so a step that did not show stops the rest. So does
+        a window that closed, whose address another may have by then, and a game that became
+        fullscreen meanwhile where the window is or goes. A request that ended does not: a window
+        left half-way is worse (ADR 0080).
         """
-        steps = (
-            ("fullscreen_off", lambda w: not w.fullscreen),
-            ("move", lambda w: w.workspace == target),
-            ("fullscreen_on", lambda w: w.fullscreen),
-        )
-        for done, (action, check) in enumerate(steps):
+        now, windows = window, list[Win]()
+        for done, action in enumerate(("fullscreen_off", "move", "fullscreen_on")):
+            place_to = target if action == "move" else ""
+            if done:  # `act` looked at all this before the first step
+                if self._done(now, action, place_to):
+                    continue
+                try:
+                    self._spared(now, windows, action, place_to)
+                except OperationError as exc:
+                    stopped = ("stopped_small", "stopped_small_there")[done - 1]
+                    return self._half_way(stopped, window, target, why=str(exc))
             told = self.desktop.run(self._lua(action, window.address, target))
-            if not told or not (
-                self._shows(window.address, lambda w, c=check: w is not None and c(w), VERIFY_S)
-            ):
+            seen = self._seen(window, action, target) if told else None
+            if seen is None:
                 return self._carry_stopped(window, target, done, told=told)
+            if seen[0] is None:
+                return self._half_way("closed_moving", window, target)
+            now, windows = seen[0], seen[1]
         return Result(_said("carried", window.app, target), Origin.PROCESS)
+
+    @staticmethod
+    def _half_way(what: str, window: Win, target: str, *, why: str = "") -> Result:
+        """Say how far a fullscreen window's move went before something was in its way."""
+        text = _CHANGE[what].format(app=window.app, place=where(target), why=why)
+        return Result(text, Origin.PROCESS, ok=False, acted=True, note=wording.TELL_OWNER)
 
     @staticmethod
     def _carry_stopped(window: Win, target: str, done: int, *, told: bool) -> Result:
@@ -789,7 +836,7 @@ class WindowOps:
         window = hyprland.lua_string(f"address:{address}")
         if not self.desktop.run(f"hl.dispatch(hl.dsp.window.close({{ window = {window} }}))"):
             _deny(_CLOSE["not_taken"].format(app=app))
-        if self._shows(address, lambda w: w is None, CLOSE_WAIT_S):
+        if self._until(lambda windows: _at(windows, address) is None, CLOSE_WAIT_S) is not None:
             return Result(_CLOSE["closed"].format(app=app), Origin.PROCESS)
         return Result(
             _CLOSE["still_open"].format(app=app, seconds=f"{CLOSE_WAIT_S:g}"),
@@ -883,6 +930,20 @@ def _program_names(klass: str) -> set[str]:
     """Return the names a window's class answers to: itself, and its last dotted part."""
     name = klass.casefold()
     return {name, name.rsplit(".", 1)[-1]}
+
+
+def _at(windows: list[Win], address: str) -> Win | None:
+    return next((w for w in windows if w.address == address), None)
+
+
+def _is_bound(window: Win, bound: dict[str, Any]) -> bool:
+    """Whether `window` is the one that a call was bound to, and none that took its address.
+
+    Its stable id proves it, though its title may change. Without one the title has to be the same.
+    """
+    if (window.address, window.stable) != (bound["address"], bound.get("stable", "")):
+        return False
+    return bool(window.stable) or printable(window.title, MAX_TITLE) == bound.get("title")
 
 
 def _carried(action: str) -> bool:

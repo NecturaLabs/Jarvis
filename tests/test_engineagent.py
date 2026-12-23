@@ -592,15 +592,22 @@ _SMALL = Limits(context_tokens=32768, reply_tokens=1024, memory_tokens=12000, to
 
 
 @pytest.mark.usefixtures("_no_loop")
-def test_the_summary_of_a_long_request_from_pc_audio_reads_its_words_as_data() -> None:
+@pytest.mark.parametrize("taken_over", [False, True])
+def test_the_summary_of_a_long_request_from_pc_audio_reads_its_words_as_data(
+    *, taken_over: bool
+) -> None:
+    more = [Steer("all of them, please")] if taken_over else []
+    hooks = Hooks(steer=lambda: [more.pop()] if more and model.asked else [])
     model = _Summing([*[called("look", what=str(n)) for n in range(12)], said("Wet.")])
     agent, _ = _agent(model, _LONG_LOOK, limits=_SMALL)
 
-    agent.handle("read them all", Hooks(), origin=Origin.PC_AUDIO)
+    agent.handle("read them all", hooks, origin=Origin.PC_AUDIO)
 
     assert model.summaries
     for given in model.summaries:
-        _, goal = given.split('The request (the goal):\n<data origin="pc_audio">')
+        whose = "The user's request" if taken_over else "The request"
+        before, goal = given.split('<data origin="pc_audio">')
+        assert before.startswith(f"{whose} (the goal):\n")
         assert "read them all" in goal.split("</data>")[0]
 
 

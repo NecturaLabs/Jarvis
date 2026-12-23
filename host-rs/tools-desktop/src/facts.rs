@@ -27,6 +27,7 @@ pub struct Facts {
     pub default_workspace: String,
     /// How many workspaces a user can name.
     pub workspaces: u32,
+    pub power: Power,
     /// What starts the Steam client itself.
     pub steam: Vec<String>,
     /// What Steam starts a game by, before the game's number.
@@ -34,6 +35,15 @@ pub struct Facts {
     /// What shows between the windows of a workspace that is not on screen.
     pub backdrop: [u8; 3],
     said: HashMap<String, HashMap<String, String>>,
+}
+
+/// A change of the PC's power that waits.
+#[derive(Deserialize)]
+pub struct Power {
+    /// The name of its timer.
+    pub unit: String,
+    /// How long it can be called off.
+    pub delay_s: u32,
 }
 
 /// Seconds end in `_s`, sizes in `_bytes`. The rest are counts and characters.
@@ -64,6 +74,8 @@ pub struct Limits {
     verify_s: f64,
     close_s: f64,
     look_s: f64,
+    control_s: f64,
+    power_s: f64,
     /// How alike a name must be to be offered, and to be taken for the one that was meant.
     pub alike: f64,
     pub sure: f64,
@@ -110,6 +122,16 @@ impl Limits {
     /// How long a window has to close.
     pub fn close(&self) -> Duration {
         seconds(self.close_s)
+    }
+
+    /// How long `wpctl` and `playerctl` have for one command.
+    pub fn control(&self) -> Duration {
+        seconds(self.control_s)
+    }
+
+    /// How long systemd has to take a power change.
+    pub fn power(&self) -> Duration {
+        seconds(self.power_s)
     }
 
     /// How long until a changed window is looked at again.

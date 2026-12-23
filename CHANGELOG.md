@@ -34,8 +34,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
-- `jarvis-tools` can also list, change and close the open windows, take screenshots, and find and open your programs,
-  Steam games and web pages. It is off by default: set `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
+  Steam games and web pages, and change the PC's volume, media players and power. It is off by default: set
+  `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
+  background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts and the owner's pages. It passes the
@@ -255,7 +258,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume` and `hush`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
-  when the voice service does not answer.
+  when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
+  Settings that nothing reads any more are named as before, and no longer send every command to Python.
 - A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
   told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
 - Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
@@ -1301,10 +1305,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
+  Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), some IPv6 addresses, and one that a
+  word or a colon touches ("ip:fe80::1"). A question about `::` in C++ is no longer refused.
+- A request that Jarvis hears in PC audio can no longer have it search for your name, birthday or other private details.
+- The weather and the time in a place are not looked up when the "place" is a password, a key or a card number, or
+  after Jarvis has read a page also an e-mail address, a phone number or a private address.
+- A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
+  When a stopped command was not seen to end, Jarvis says that something of it may still be running.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
-- A video download that is stopped in its first moments no longer goes on unseen.
 - Words you say over the notice that Jarvis can't work on requests, or that it lost track of one, are now a request of
   their own. While no engine started, the voice began the old request again without end; after a crash it could do
   twice what it had done already.
@@ -1313,6 +1324,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - A screenshot of a web page that has moved on to another site is named after the site it shows, not the one that was
   opened.
+- A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
@@ -1362,7 +1374,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   looks at the window and says what it sees.
 - Jarvis no longer says that a program or page was not opened when the desktop was only slow to answer, which could
   open it twice. It waits longer for that answer now, and then says that it does not know.
-- Jarvis no longer opens a program or page, or changes or closes a window, for a request that was stopped just before.
+- Jarvis no longer opens a program or page, changes or closes a window, or changes the volume, a media player or the
+  PC's power for a request that was stopped just before.
+- Jarvis no longer says that the volume was not changed when the sound server was only slow to answer, but that it does
+  not know.
+- Moving a fullscreen window stops when a game becomes fullscreen meanwhile where the window is or goes. Such a game
+  could crash. It also stops when the window closes on the way, where the next window could be moved instead.
+- Jarvis moves no window to the background while the background is shown over a fullscreen game, and makes none there
+  fullscreen or floating.
+- When you open a second window of a program that Jarvis is just opening, yours is no longer moved along.
+- A change of a window that you named by its program is not made to another window that got its place in Hyprland's list
+  meanwhile.
 - A fullscreen window that is told to leave fullscreen and does not show it yet is no longer said to have stayed as it
   was: Jarvis says that it is uncertain.
 - Jarvis no longer says that a page was opened when it could not tell which workspace is on screen and opened nothing.

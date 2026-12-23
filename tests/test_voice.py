@@ -3094,7 +3094,8 @@ def test_a_request_is_served_before_the_song_that_waited_behind_it() -> None:
         songs.put(SONG)  # the chat hands one over while the request is being served
         return "Paused."
 
-    _run(_loop(Agent(reply), Mic(*REQUEST, *[SILENCE] * 3), speaker, songs=songs))
+    mic = Mic(*REQUEST, until(lambda: "Paused." in speaker.queued_in_order), *[SILENCE] * 3)
+    _run(_loop(Agent(reply), mic, speaker, songs=songs))
 
     assert speaker.queued_in_order == ["Paused.", "sound: la la"]
 

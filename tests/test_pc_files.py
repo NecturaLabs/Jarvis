@@ -1051,16 +1051,18 @@ def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(
     assert "Permission denied" not in str(refused.value)  # the system's own text stays in the log
 
 
-def test_a_file_in_a_folder_that_may_not_be_listed_is_not_read(home: Path) -> None:
+@pytest.mark.parametrize("path", ["shut/a.md", "shut/in/a.md"])
+def test_a_file_below_a_folder_that_may_not_be_listed_is_not_read(home: Path, path: str) -> None:
     shut = home / "Documents" / "shut"
-    shut.mkdir()
-    (shut / "a.md").write_text("x\n", encoding="utf-8")
+    file = home / "Documents" / path
+    file.parent.mkdir(parents=True)
+    file.write_text("x\n", encoding="utf-8")
     shut.chmod(0o111)
     try:
         if os.access(shut, os.R_OK):
             pytest.skip("this user may read everything")
         with pytest.raises(OperationError, match="could not be opened"):
-            _read(_ops(home), "~/Documents/shut/a.md")
+            _read(_ops(home), f"~/Documents/{path}")
     finally:
         shut.chmod(0o700)
 

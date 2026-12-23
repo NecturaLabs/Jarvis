@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import (
@@ -68,7 +68,7 @@ COLD_LEVEL = 19
 MAX_THAWED = 256 * 1024 * 1024  # a compressed transcript that grows past this is not ours
 PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
-CUT = " [... cut: the rest was longer than a transcript keeps]"
+CUT = f" {contract.TEXTS['transcript']['cut']}"
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
 SEARCH_BYTES = 64 * 1024 * 1024  # what one search reads at most, newest first
@@ -1098,6 +1098,7 @@ class TranscriptSearch:
 
 # --- the index of earlier sessions (ADR 0037) ---------------------------------------------------
 
+EARLIER_CHATS = contract.TEXTS["prompt"]["earlier_chats"]
 INDEX_SESSIONS = 8  # earlier sessions the prompt names
 INDEX_CHARS = 100  # of each one's first request
 INDEX_LINES = 40  # lines of a transcript read for its first request
@@ -1145,7 +1146,7 @@ class Index:
         if not found:
             return self
         return Index(
-            "\n\nEarlier chats by tag. Use only on explicit reference.\n" + found + body,
+            f"\n\n{EARLIER_CHATS}\n{found}{body}",
             self.sessions,
         )
 
