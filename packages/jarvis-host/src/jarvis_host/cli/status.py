@@ -78,18 +78,17 @@ def _no_switch(to: str) -> str:
     return ""
 
 
-def switch_model(  # ruff: ignore[too-many-parameters] - the switch and how the caller shows it
+def switch_model(
     cfg: config.Config,
     to: str,
     say: Callable[[str], None],
     source: str,
     *,
-    only_if: Callable[[], bool] = lambda: True,
     waiting: Callable[[modes.Mode], contextlib.AbstractContextManager[object]] = (
         lambda _to: contextlib.nullcontext()
     ),
 ) -> str:
-    """Switch to mode `to` for the owner if `only_if` still allows it under the mode lock.
+    """Switch to mode `to` for the owner.
 
     `waiting` is held while the model loads (the terminal's progress line).
     """
@@ -100,13 +99,10 @@ def switch_model(  # ruff: ignore[too-many-parameters] - the switch and how the 
         wanted,
         "owner",
         say,
-        only_if=only_if,
         waiting=waiting,
     )
     if done.error:
         return done.error
-    if done.stopped:
-        return ""  # the request was stopped before the switch
     name = modes.model_name(cfg, done.mode)
     if cfg.strata.mode == "remote":
         return services.said(

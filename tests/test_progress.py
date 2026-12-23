@@ -13,9 +13,9 @@ from jarvis.agent import Agent, Hooks, Progress
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Registry
-from jarvis_host.acp import PACE_EVERY_S, Pace
 from jarvis_host.activity import Doing, progress_label, progress_parts
 from jarvis_host.app import no_action_operation
+from jarvis_host.cli.frontends import PACE_EVERY_S, Pace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -148,7 +148,7 @@ def test_the_working_line_comes_in_parts_for_the_chat_to_fit() -> None:
     )
 
 
-def test_t3_hears_a_line_when_the_work_changes_and_every_so_often_meanwhile() -> None:
+def test_the_terminal_hears_a_line_when_the_work_changes_and_every_so_often_meanwhile() -> None:
     clock = Clock()
     lines: list[str] = []
     pace = Pace(lines.append, clock)

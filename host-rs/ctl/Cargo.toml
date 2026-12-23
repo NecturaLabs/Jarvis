@@ -23,7 +23,6 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 jarvis-accounts = { path = "../accounts" }
-jarvis-acp = { path = "../acp" }
 jarvis-agent = { path = "../agent" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }

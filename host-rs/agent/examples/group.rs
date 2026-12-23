@@ -1,6 +1,6 @@
 //! Does calls of tools as a request of the PC does them, to compare them with Python's.
 //!
-//! `group <front: ask|acp> <mode: normal|coding> [<port>]` reads a line of JSON for each call:
+//! `group <tools of: ask|chat> <mode: normal|coding> [<port>]` reads a line of JSON for each call:
 //! `{"tool", "args", "request": {…}, "message", "beside", "has_acted", "heard", "is_contained", "gave"}`,
 //! all but the first two left out where they are the usual ones. `request` is that of
 //! `contracts/cases/gate.json`, and `gave` what a file showed before. With a port the network is a test's.
@@ -25,7 +25,7 @@ use jarvis_agent::{
 };
 use jarvis_engine::inert;
 use jarvis_gate::Request;
-use jarvis_operations::Front;
+use jarvis_operations::{Ask, Channel, Front, There, offered, pc};
 use jarvis_services::{Mode, Place};
 use jarvis_settings::folders::Folders;
 use jarvis_system::scope::Stop;
@@ -167,7 +167,6 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let is = |at: usize, word: &str| args.get(at).is_some_and(|arg| arg == word);
-    let front = if is(0, "acp") { Front::Acp } else { Front::Ask };
     let mode = if is(1, "coding") {
         Mode::Coding
     } else {
@@ -178,7 +177,15 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let python = Path::new(&python).join("bin/python3");
     let place = Place::new(&folders, false, &python).ok_or("no place")?;
     let settings = place.settings()?.values;
-    let setup = Setup::of(front, mode, false, &settings, &place, "1")?;
+    let mut setup = Setup::of(Front::Ask, mode, false, &settings, &place, "1")?;
+    let mut channel = Front::Ask.channel();
+    if is(0, "chat") {
+        channel = Channel::Chat;
+        let boundary = pc::boundary(&setup.values, &place, true).ok_or("no boundary")?;
+        let there = There::of_pc(&setup.values, &place, &boundary).ok_or("no tools")?;
+        let ask = Ask::of_channel(channel, mode == Mode::Coding, &setup.values, &there);
+        setup.tools = offered(&ask)?;
+    }
     let here = jarvis_toolbox::Place::here("/proc/self/exe", None);
     let wire: Arc<dyn Wire> = match args.get(2) {
         Some(port) => Arc::new(Relay(port.parse()?)),
@@ -192,7 +199,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         place,
         values: setup.values.clone(),
         limits: setup.limits.clone(),
-        channel: front.channel(),
+        channel,
         offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
         version: "1.2.3".into(),
         request: "a".into(),

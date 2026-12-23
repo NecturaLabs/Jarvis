@@ -8,13 +8,12 @@ is sent only what `web_facts` tells. Both tools only read, so what it does not a
 from __future__ import annotations
 
 import logging
-import os
 from typing import TYPE_CHECKING, Any, Final, override
 
 from jarvis import __version__, paths, profiles
 from jarvis.operations import OperationError, Result
 from jarvis.policy import Origin
-from jarvis_host import services, t3push
+from jarvis_host import services
 from jarvis_host.about import AboutOps
 from jarvis_host.pc.rustfiles import boundary_setting
 from jarvis_host.pc.workspace import files_in_use
@@ -33,7 +32,7 @@ SESSION: Final = "about"  # the program keeps nothing between two calls
 WITHIN_S: Final = 10.0  # for a program that hangs
 # The sections of the settings that something is told of.
 _TOLD: Final = frozenset(
-    {"persona", "audio", "strata", "model", "boundaries", "shell", "acp", "privacy", "data_dir"}
+    {"persona", "audio", "strata", "model", "boundaries", "shell", "privacy", "data_dir"}
 )
 
 
@@ -110,11 +109,6 @@ class RustAboutOps(AboutOps):
         config, limits, session = self._config(), self._limits, self._session_file()
         settings = config.model_dump(mode="json", include=set(_TOLD))
         settings["files"] = files_in_use(config.files).model_dump(mode="json")
-        command = config.acp.t3_command
-        if "/" in command:  # the program has another folder to start from
-            settings["acp"]["t3_command"] = os.path.abspath(command)  # ruff: ignore[os-path-abspath] - as `which` reads it, no link followed
-        search = os.environ.get("PATH", os.defpath)
-        folders = [os.path.abspath(folder) for folder in search.split(os.pathsep)] if search else []  # ruff: ignore[os-path-abspath] - the same
         return {
             "version": __version__,
             "profile": paths.profile(),
@@ -131,7 +125,6 @@ class RustAboutOps(AboutOps):
             "state": str(paths.state_dir()),
             "session": None if session is None else str(session),
             "model": self._reported_model,
-            "t3": {"home": str(t3push.t3_home().absolute()), "search": os.pathsep.join(folders)},
         }
 
     def _folders(self) -> dict[str, Any]:

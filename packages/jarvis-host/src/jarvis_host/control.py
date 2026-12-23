@@ -87,7 +87,6 @@ STATUS_LOADING_S = 1.0  # ... and while the model loads
 STATUS_ALIVE_S = 30.0  # how long a status stream stays quiet before it says it is alive
 MAX_LINE = 1024  # bytes of one request
 TIMEOUT_S = 2.0  # how long one connection may take to send its whole line
-MAX_STREAM_LINE = 64 * 1024  # bytes of one line of a stream
 
 # The voice loop's states (voice.State values) as the bar shows them.
 _LOOP_STATES = {
@@ -729,8 +728,8 @@ class ControlServer:
         command = _command(line)
         if command == SUBSCRIBE:
             if _subscriber_profile(line) not in {None, paths.profile()}:
-                # A window or an ACP session of the other profile (ADR 0043): its reminders
-                # are not this one's, and this one's are not for it.
+                # A panel of the other profile (ADR 0043): its reminders are not this
+                # one's, and this one's are not for it.
                 refusal = {"ok": False, "error": f"this Jarvis runs in the {paths.profile()}"}
                 conn.sendall(json.dumps(refusal).encode() + b"\n")
                 log.info("refused a subscriber of another profile")
@@ -909,103 +908,6 @@ def _exchange(
         return obj(json.loads(line))
     except ValueError:
         return {"ok": False, "error": SAID["unreadable"]}
-
-
-class Feed:
-    """A subscription to the running Jarvis's announcements: iterate it, and `close` it."""
-
-    def __init__(self, conn: socket.socket, pending: bytes) -> None:
-        """Read announcements from `conn`, which already read `pending` past its first line."""
-        super().__init__()
-        self._conn = conn
-        self._buffer = pending
-        self.dropped = 0  # announcements the service dropped for being read too slowly
-
-    def __iter__(self) -> Feed:
-        """Iterate over the announcements as they come."""
-        return self
-
-    def __next__(self) -> announce.Announcement:
-        """Return the next announcement, waiting for it.
-
-        Raises:
-            StopIteration: the service ended the stream, or this was closed.
-        """
-        while True:
-            line = self._line()
-            if line is None:
-                raise StopIteration
-            found = _json_object(line)
-            if isinstance(found.get("dropped"), int):
-                self.dropped += found["dropped"]
-                continue
-            item = announce.Announcement.from_json(found.get("announcement"))
-            if item is not None:
-                return item
-
-    def _line(self) -> bytes | None:
-        while b"\n" not in self._buffer:
-            if len(self._buffer) > MAX_STREAM_LINE:
-                return None  # not what the service writes
-            try:
-                chunk = self._conn.recv(4096)
-            except OSError:
-                return None
-            if not chunk:
-                return None
-            self._buffer += chunk
-        line, _, self._buffer = self._buffer.partition(b"\n")
-        return line
-
-    def close(self) -> None:
-        """Close the connection; a read waiting on it ends."""
-        with contextlib.suppress(OSError):
-            self._conn.shutdown(socket.SHUT_RDWR)
-        self._conn.close()
-
-
-def _json_object(line: bytes) -> dict[str, Any]:
-    try:
-        return obj(json.loads(line))
-    except ValueError:
-        return {}
-
-
-def _subscribed(conn: socket.socket, request: dict[str, object]) -> bytes | None:
-    """Ask for the stream; return what followed the answer's line, or None if it was refused."""
-    conn.sendall(json.dumps(request).encode() + b"\n")
-    data = b""
-    while b"\n" not in data:
-        chunk = conn.recv(4096)
-        if not chunk:
-            break
-        data += chunk
-    first, _, rest = data.partition(b"\n")
-    return rest if _json_object(first).get("subscribed") is True else None
-
-
-def subscribe(
-    path: Path | None = None, *, after: int | None = None, timeout: float = 10.0
-) -> Feed | None:
-    """Follow the running Jarvis's announcements; None when none runs or it refuses.
-
-    With `after`, the announcements it remembers above that number come first.
-    """
-    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    conn.settimeout(timeout)
-    request: dict[str, object] = {"command": SUBSCRIBE, "profile": paths.profile()}
-    if after is not None:
-        request["after"] = after
-    try:
-        conn.connect(str(path or socket_path()))
-        rest = _subscribed(conn, request)
-    except OSError:
-        rest = None
-    if rest is None:
-        conn.close()
-        return None
-    conn.settimeout(None)  # waits for the next announcement for as long as it takes
-    return Feed(conn, rest)
 
 
 def _read_reply(conn: socket.socket) -> bytes:

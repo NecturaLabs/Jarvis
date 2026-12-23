@@ -160,7 +160,6 @@ PROSE_QUOTES = [
         "working_line_s",
         1,
     ),
-    ("docs/privacy.md", r"`chat\.archive_keep` \((\d+)\)", "chat", "archive_keep", 1),
     ("SECURITY.md", r"`boundaries\.max_actions` \((\d+)\)", "boundaries", "max_actions", 1),
 ]
 

@@ -329,3 +329,12 @@ def test_processes_taking_places_at_once_never_take_more_than_the_limit(tmp_path
 
     assert taken.count(True) == limit
     assert len(json.loads(path.read_text(encoding="ascii"))["taken"]) == limit
+
+
+def test_a_look_at_the_count_leaves_no_file(tmp_path: Path) -> None:
+    rate = ActionRate(tmp_path / "state" / "actions.json", limit=1)
+
+    assert not rate.full()
+    assert not (tmp_path / "state").exists()
+    assert rate.take()
+    assert rate.full()

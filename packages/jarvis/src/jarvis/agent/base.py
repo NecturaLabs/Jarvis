@@ -10,7 +10,6 @@ from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from jarvis import contract
 from jarvis.agent.constants import CALL_IDLE_S, CONTEXT_MARGIN, STILL_WAITING_S
 from jarvis.agent.hooks import ContextUse
 from jarvis.agent.limits import Limits, Modes, Setup
@@ -19,7 +18,6 @@ from jarvis.config import PC_SPEAKERS
 from jarvis.jsonutil import obj
 from jarvis.memory import Conversation, Turn, shared_budget, tokens
 from jarvis.model import date_line
-from jarvis.operations import inert
 from jarvis.ratelimit import ActionRate
 from jarvis.toolgroups import USE_TOOLS
 from jarvis.transcript import Index, Transcript
@@ -30,7 +28,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.audit import AuditLog
-    from jarvis.config import RequestConfig
     from jarvis.longterm.ops import Recalled
     from jarvis.model import ChatModel
     from jarvis.operations import Registry, Request
@@ -164,9 +161,8 @@ class AgentBase:
         self._overrides = overrides
         self._limits = limits or Limits()
         self._schemas = tokens(json.dumps(registry.tool_schemas(every=True)))
-        # The note naming the project folder the conversation is about, and the index of earlier
-        # sessions with the session it was worked out for (`_follow_index`).
-        self._folder, self._index = "", cast("tuple[str, Index] | None", None)
+        # The index of earlier sessions, with the session it was worked out for (`_follow_index`).
+        self._index = cast("tuple[str, Index] | None", None)
         self._style = (
             style  # the passing style's prompt note (`jarvis_host.persona`), read each request
         )
@@ -309,22 +305,8 @@ class AgentBase:
         self._fixed = tokens(self._instructions()) + self._schemas
         self._set_budgets()
 
-    def set_folder(self, folder: str) -> None:
-        """Tell the model, from the next request on, which project folder the conversation is in.
-
-        A coding app opens each conversation in a project; its requests ("the tests", "this
-        repo") are about that folder. Whether Jarvis may read or write there is still the file
-        boundary's to decide.
-        """
-        # The path is the coding app's (ACP's cwd), not the owner's words: data, made inert.
-        self._folder = (
-            contract.PROMPT["notes"]["folder"].format(folder=inert(folder)) if folder else ""
-        )
-        self._fixed = tokens(self._instructions()) + self._schemas
-        self._set_budgets()
-
     def _instructions(self, *, owner: bool = True) -> str:
-        """Return the prompt, today's date, the folder's and style's notes, then the index.
+        """Return the prompt, today's date, the style's note, then the index.
 
         The index of earlier sessions is for the `owner`'s own request only, none for anyone else's.
 
@@ -333,7 +315,7 @@ class AgentBase:
         reads only those lines again, never the prompt and the tools.
         """
         index = self._index[1].text if owner and self._index is not None else ""
-        return self._system + date_line(self._today()) + self._folder + self._styled + index
+        return self._system + date_line(self._today()) + self._styled + index
 
     def instructions(self) -> str:
         """Return the prompt a request now begins with, but the index of earlier sessions."""
@@ -376,24 +358,6 @@ class AgentBase:
             self._styled = note
             self._fixed = tokens(self._instructions()) + self._schemas
             self._set_budgets()
-
-    def thinking_effort(self, mode: str) -> str | None:
-        """Return the effort the next request starts at in `mode`, or None when not in it now.
-
-        In the mode it is in, it is this agent's own (`set_thinking` included); another mode's is
-        known only from its config, so None says to work it out there.
-        """
-        if mode != self._mode:
-            return None
-        thinking = self._limits.thinking
-        return "none" if thinking is None else thinking.effort
-
-    def set_thinking(self, section: RequestConfig) -> None:
-        """Think as `section` says (its effort, caps and ceiling) from the next request on."""
-        fresh = Limits.of(section, self._limits.context_tokens)
-        self._limits = replace(self._limits, thinking=fresh.thinking, raised=fresh.raised)
-        # An answer's room includes its thinking.
-        self._set_budgets()
 
     @property
     def memory(self) -> Conversation:
@@ -506,7 +470,6 @@ class AgentBase:
         head = [
             self._system,
             date_line(self._today()),
-            self._folder,
             self._style() + self._notes(),
             self._index[1].text if self._index is not None else "",
             self._offered(()),

@@ -956,7 +956,7 @@ def channel_of(front: str | None) -> Channel:
 def shared_turns(config: Config, via: str | None) -> Session | None:
     """Return the voice service's hold on the conversation it keeps in a file, if on.
 
-    `jarvisctl -p`, an ACP session and a speech test keep their own conversation (ADR 0035). The
+    `jarvisctl -p` and a speech test keep their own conversation (ADR 0035). The
     first time, the conversation an earlier version's chat window saved becomes this one, and the
     turns file the two used to copy each other's requests through (ADR 0030) is removed.
     """
@@ -1230,7 +1230,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     pc_enabled: Callable[[], bool] | None = None,
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
-    mode: mode_state.Mode | None = None,
     model_client: StrataModel | None = None,
     additional: Sequence[Operation] = (),
     web_found: Found | None = None,
@@ -1245,7 +1244,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
 ) -> Jarvis:
     """Assemble the agent from the config.
 
-    `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
+    `via` and `session` label audit events. The desktop follows `units`.
     `model_off` says whether the model server was turned off, so that a request can say so.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
@@ -1258,8 +1257,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     """
     if config.strata.mode == "backend":
         raise SetupError(services.said("serves_only"))
-    own_mode = conversation_mode is not None and mode is None
-    units = None if mode is not None or own_mode or paths.profile() == paths.SANDBOX else units
+    own_mode = conversation_mode is not None
+    units = None if own_mode or paths.profile() == paths.SANDBOX else units
     if model_client is None:
         config, key, model = _agent_model(config)
         model = _knowing_when_off(model, model_off)
@@ -1278,7 +1277,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     )  # only the voice's
     # The voice service says reminders; is one running?
     elsewhere = channel == "chat" or via == "ask"
-    shared_profile = mode is not None and not mode_state.own_model(config)
     todos = TodoList() if channel == "chat" else None  # both modes share them: one conversation
     # Made before the agent, which is made below, after the operations.
     web_turn = via == WEB_VIA
@@ -1323,8 +1321,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         coding = mode == "coding"
         base = config if chat is None else config.model_copy(update={"chat": chat})
         cfg = mode_state.effective(base, mode)
-        if shared_profile:
-            cfg = cfg.model_copy(update={"strata": base.strata})
         cfg = hearing.voice_config(cfg, pc_on=pc_on)
         limits = channel_limits(cfg, channel)
         registry = offered_registry(
@@ -1368,7 +1364,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
         client = (
             model.with_mode_settings(cfg.model)
-            if model_client is not None or (shared_profile and model.remote)
+            if model_client is not None
             else _knowing_when_off(strata_model(cfg, key), model_off)
         )
         prompt += web_checks()
@@ -1396,17 +1392,15 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         agent_modes = voice_modes(
             switcher,
             setup,
-            fixed=mode,
             pc_enabled=pc_enabled,
             with_pc=lambda name, on: setup(name, pc_on=on),
         )
-    start = mode or conversation_mode
-    normal = agent_modes.setup(start or "normal") if agent_modes is not None else setup("normal")
+    start = conversation_mode or "normal"
+    normal = setup("normal") if agent_modes is None else agent_modes.setup(start)
     # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
     made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
     agent = made(
-        # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
-        (normal.model or model) if mode is not None and not model.remote else model,
+        model,
         normal.registry,
         normal.system_prompt,
         audit,

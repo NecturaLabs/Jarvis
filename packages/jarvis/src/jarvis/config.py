@@ -190,7 +190,7 @@ class AgentConfig(RequestConfig):
 
 
 class ChatConfig(RequestConfig):
-    """The same limits for typed requests (Jarvis Web, ACP), with room for longer, written work."""
+    """The same limits for typed requests (Jarvis Web), with room for longer, written work."""
 
     max_steps: int = Field(default=30, ge=1, le=100)
     max_lookups: int = Field(default=0, ge=0, le=100)  # written research may read on
@@ -210,8 +210,6 @@ class ChatConfig(RequestConfig):
     browser: bool = True
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
-    # Chat conversations kept in the archive for /resume and reading back; 0 keeps none.
-    archive_keep: int = Field(default=50, ge=0, le=1000)
 
 
 # Keys the model's Strata run config replaced: model, tokenizer, name, prompt chunk, picture reader.
@@ -971,31 +969,6 @@ class ShellConfig(_Section):
     tasks_max: int = Field(default=256, ge=8, le=4096)
 
 
-class AcpConfig(_Section):
-    """`jarvisctl acp`: what it does beside answering (ADR 0023).
-
-    With `push_to_t3` (off until the owner turns it on), an announcement (a reminder) is sent
-    into the newest open T3 Code thread of the project a session was opened in whose provider
-    runs `jarvisctl acp`, by `t3_command` (T3 Code's own program), so T3 Code shows it at once.
-    `t3_provider` names that provider's id in T3 Code; empty finds it in T3 Code's settings.
-    Nothing happens when `t3_command` is not installed or no such thread exists: the
-    announcement then waits for the next reply.
-    """
-
-    push_to_t3: bool = False
-    t3_command: str = "t3"
-    t3_provider: str = ""
-
-    @field_validator("t3_command", "t3_provider")
-    @classmethod
-    def _plain_words(cls, value: str) -> str:
-        plain = value.strip()
-        if any(not c.isprintable() for c in plain) or plain.startswith("-"):
-            msg = "must be one plain word or path, not starting with a dash"
-            raise ValueError(msg)
-        return plain
-
-
 class CodingChatConfig(_Section):
     """What coding mode changes for a typed request, laid over `[chat]`.
 
@@ -1122,8 +1095,8 @@ class BoundariesConfig(_Section):
 class PrivacyConfig(_Section):
     """How long Jarvis keeps what it recorded about you, and how much of your words its log holds.
 
-    `keep_days` is how long the audit log, the conversations, the chat archive, T3 Code's sessions,
-    the shown pictures, the typed history, the output recordings and the wake clips are kept: older
+    `keep_days` is how long the audit log, the conversations, the chat archive, the shown
+    pictures, the typed history, the output recordings and the wake clips are kept: older
     ones are deleted when Jarvis starts and, for the audit log, when it rotates; 0 keeps them for
     ever. Notes, reminders and your settings are kept until you remove them. `audit_text` "full"
     logs what was said and done in words; "digest" logs only the length and SHA-256 of those words.
@@ -1223,7 +1196,7 @@ class PluginsAlwaysOn(_Section):
 
     chat: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
     voice: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
-    # In coding mode (the chat and T3 Code) these are on instead of the chat's.
+    # In coding mode these are on instead of the chat's.
     coding: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
 
 
@@ -1277,7 +1250,6 @@ class Config(_Section):
     files: FilesConfig = Field(default_factory=FilesConfig)
     apps: AppsConfig = Field(default_factory=AppsConfig)
     shell: ShellConfig = Field(default_factory=ShellConfig)
-    acp: AcpConfig = Field(default_factory=AcpConfig)
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     logging: logfiles.LoggingConfig = Field(default_factory=logfiles.LoggingConfig)

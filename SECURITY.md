@@ -143,6 +143,6 @@ refusal below says otherwise. What exists today and what is in scope:
   audio) to that folder, mode 0600, for debugging; leave it unset otherwise.
 
 Everything built is in scope, the web tools (search, page reading, the headless browser and the local SearXNG
-container), the PC operations, Jarvis Web, the terminal client, `jarvisctl acp`, `jarvis acp` and the
+container), the PC operations, Jarvis Web, the terminal client, `jarvis acp` and the
 plugins' skills included; `docs/plan.md` says what is built.
 [AGENTS.md](AGENTS.md) ("Boundaries") lists the security-sensitive code.

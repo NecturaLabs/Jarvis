@@ -9,7 +9,6 @@ import pytest
 from jarvis import __version__, paths
 from jarvis.agent import Limits
 from jarvis.config import (
-    AcpConfig,
     AudioConfig,
     BoundariesConfig,
     Config,
@@ -19,7 +18,6 @@ from jarvis.config import (
 )
 from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
 from jarvis.policy import Origin
-from jarvis_host import t3push
 from jarvis_host.about import (
     HIDDEN,
     AboutOps,
@@ -75,7 +73,6 @@ def test_the_facts_are_plain_words_and_keep_paths_ports_and_settings_for_the_det
     config = Config(
         strata=StrataConfig(run_config=_run_config(tmp_path)),
         audio=AudioConfig(voice="kokoro:af_heart"),
-        acp=AcpConfig(push_to_t3=True),
     )
 
     plain, details = _split(facts(config, "voice", LIMITS))
@@ -90,7 +87,6 @@ def test_the_facts_are_plain_words_and_keep_paths_ports_and_settings_for_the_det
         str(paths.config_file()),
         str(paths.state_dir()),
         "GPL-3.0-or-later",
-        "push_to_t3",
         "af_heart",
         "kokoro:",
         "https://",
@@ -104,7 +100,6 @@ def test_the_facts_are_plain_words_and_keep_paths_ports_and_settings_for_the_det
         "weights.gguf",
         str(paths.config_file()),
         "GPL-3.0-or-later",
-        "push_to_t3",
         "read_jarvis_file",
     ):
         assert kept in details
@@ -453,79 +448,6 @@ def test_a_secret_is_hidden_by_its_look_whatever_its_name_is(tmp_path: Path) -> 
     assert token not in read
     assert "ExecStart=/bin/x" in read
     assert f"API_KEY={HIDDEN} B=2" in read
-
-
-def _t3(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, program: bool, data: bool) -> None:
-    home = tmp_path / "t3home"
-    if data:
-        home.mkdir(exist_ok=True)
-    monkeypatch.setenv("T3CODE_HOME", str(home))
-
-    def which(_name: str) -> str | None:
-        return "/usr/bin/t3" if program else None
-
-    monkeypatch.setattr(t3push.shutil, "which", which)
-
-
-def _t3_line(config: Config) -> str:
-    return next(line for line in facts(config, "chat", LIMITS).splitlines() if "T3 Code" in line)
-
-
-def _t3_details(config: Config) -> str:
-    return facts(config, "chat", LIMITS).partition(DETAILS)[2]
-
-
-def test_it_says_t3_code_is_not_installed_and_where_to_get_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _t3(monkeypatch, tmp_path, program=False, data=False)
-
-    assert "not installed" in _t3_line(Config())
-    assert "https://github.com/pingdotgg/t3code" in _t3_details(Config())
-
-
-def test_it_explains_why_push_cannot_work_when_t3_code_is_absent(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _t3(monkeypatch, tmp_path, program=False, data=False)
-
-    line = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
-
-    assert "pushing announcements into it is on" in line
-    assert "cannot work" in line
-    assert "push_to_t3" not in line
-
-
-def test_it_says_whether_pushing_into_t3_code_can_work(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _t3(monkeypatch, tmp_path, program=True, data=True)
-    off = _t3_line(Config())
-    on = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
-    _t3(monkeypatch, tmp_path, program=False, data=True)
-    cannot = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
-
-    assert "installed" in off
-    assert "not installed" not in off
-    assert "pushing announcements into it is off" in off
-    assert "pushing announcements into it is on" in on
-    assert "a matching open Jarvis thread" in on
-    assert "cannot work" in cannot
-    assert "`t3` program is not on the path" in cannot
-    assert "push_to_t3, on" in _t3_details(Config(acp=AcpConfig(push_to_t3=True)))
-
-
-def test_looking_up_t3_code_runs_no_program(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _t3(monkeypatch, tmp_path, program=True, data=True)
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("a program was started")
-
-    monkeypatch.setattr(t3push, "run_t3", refuse)
-
-    assert "T3 Code" in facts(Config(acp=AcpConfig(push_to_t3=True)), "chat", LIMITS)
 
 
 def test_with_a_speech_server_it_does_not_say_voxtype_hears_here() -> None:

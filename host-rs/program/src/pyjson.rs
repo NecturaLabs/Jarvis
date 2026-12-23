@@ -30,18 +30,11 @@ pub fn indented(value: &Value) -> String {
 /// `sort_keys=True` and `separators=(",", ":")`.
 pub fn canonical(value: &Value) -> String {
     let mut out = String::new();
-    write_dense(&mut out, value, true);
+    write_dense(&mut out, value);
     out
 }
 
-/// Without spaces and in ASCII alone, the names in their own order. As with `separators=(",", ":")`.
-pub fn compact(value: &Value) -> String {
-    let mut out = String::new();
-    write_dense(&mut out, value, false);
-    out
-}
-
-fn write_dense(out: &mut String, value: &Value, in_order: bool) {
+fn write_dense(out: &mut String, value: &Value) {
     match value {
         Value::Array(items) => {
             out.push('[');
@@ -49,15 +42,13 @@ fn write_dense(out: &mut String, value: &Value, in_order: bool) {
                 if at > 0 {
                     out.push(',');
                 }
-                write_dense(out, item, in_order);
+                write_dense(out, item);
             }
             out.push(']');
         }
         Value::Object(items) => {
             let mut items: Vec<_> = items.iter().collect();
-            if in_order {
-                items.sort_unstable_by_key(|(name, _)| *name);
-            }
+            items.sort_unstable_by_key(|(name, _)| *name);
             out.push('{');
             for (at, (name, item)) in items.into_iter().enumerate() {
                 if at > 0 {
@@ -65,7 +56,7 @@ fn write_dense(out: &mut String, value: &Value, in_order: bool) {
                 }
                 write_words(out, name, true);
                 out.push(':');
-                write_dense(out, item, in_order);
+                write_dense(out, item);
             }
             out.push('}');
         }
@@ -286,7 +277,6 @@ mod tests {
             canonical(&read),
             r#"{"a":{},"b":[1,{"c":"\u00e9","d":1.0}]}"#
         );
-        assert_eq!(compact(&read), r#"{"b":[1,{"d":1.0,"c":"\u00e9"}],"a":{}}"#);
         let odd = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY].map(repr);
         assert_eq!(odd, ["nan", "inf", "-inf"]);
     }

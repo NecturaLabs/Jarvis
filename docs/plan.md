@@ -84,7 +84,7 @@ and [restart behavior](web-chat.md#restarts).
   and research come after it works.
 - Light on the PC so gaming stays decent at any time: no GPU or CPU use while idle and no heavy CPU use between
   requests (decided 2026-11-21: a loaded idle model may hold RAM and VRAM; Jarvis must run beside games). The tasks are simple, so a small model is enough.
-- Jarvis speaks its replies and its announcements (reminders, watch alerts). Announcements also go to T3 Code through `jarvisctl acp` (owner's change, 2026-11-26, [ADR 0023](adr/0023-acp-front-end.md)).
+- Jarvis speaks its replies and its announcements (reminders, watch alerts). Coding apps are served by the terminal client alone (`jarvis acp`), and nothing is sent into T3 Code (owner's change, 2026-12-23, [ADR 0088](adr/0088-the-terminal-client-is-the-only-acp-front.md)).
   Still no desktop notifications.
 - The owner speaks freely and never repeats a set phrase: the model decides what a request means. No new fixed
   phrasings or keyword lists for spoken requests; a new ability is a typed tool the model picks.

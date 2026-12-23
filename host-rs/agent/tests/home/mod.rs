@@ -16,13 +16,13 @@ use jarvis_agent::{
     start::{Asked, Before},
     tool::Desk,
 };
-use jarvis_operations::Front;
+use jarvis_operations::{Ask, Channel, Front, Operation, There, offered, pc};
 use jarvis_services::{Mode, Place};
 use jarvis_settings::folders::Folders;
 use jarvis_system::scope::{Runner, Stop, Systemd};
 use jarvis_toolbox::Toolbox;
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 /// Reaches nobody, and counts who was to be reached.
@@ -44,6 +44,16 @@ impl Wire for Nowhere {
 pub struct Home {
     pub place: Place,
     pub folder: TempDir,
+}
+
+/// The settings of a mode, and every tool that a chat on this computer can have in it.
+pub fn of_chat(mode: Mode, home: &Home) -> (Map<String, Value>, Vec<Operation>) {
+    let values = home.setup(mode, false).unwrap().values;
+    let boundary = pc::boundary(&values, &home.place, true).unwrap();
+    let there = There::of_pc(&values, &home.place, &boundary).unwrap();
+    let ask = Ask::of_channel(Channel::Chat, mode == Mode::Coding, &values, &there);
+    let tools = offered(&ask).unwrap();
+    (values, tools)
 }
 
 impl Home {
@@ -81,7 +91,7 @@ impl Home {
             session: None,
             parts: vec![json!({"text": "When is high tide?", "origin": "user"})],
             pictures: Vec::new(),
-            instructions: setup.instructions(&self.place, "2026-01-02".parse().unwrap(), "/a<b"),
+            instructions: setup.instructions(&self.place, "2026-01-02".parse().unwrap()),
             language,
             is_heard: false,
             seconds: 0.2,

@@ -16,7 +16,7 @@ from jarvis import paths, profiles
 from jarvis.audit import AuditLog
 from jarvis.gatewire import request_fields
 from jarvis.operations import OperationError, OperationRefusedError, Result, current_request
-from jarvis_host.modes import Mode, Switched, Switcher, read_state
+from jarvis_host.modes import Switched, Switcher, read_state
 from jarvis_host.services import said
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from jarvis.config import Config, ToolsConfig
-    from jarvis_host.modes import By
+    from jarvis_host.modes import By, Mode
     from jarvis_host.toolprogram import ToolProgram
 
 LOG = logging.getLogger(__name__)

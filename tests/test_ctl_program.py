@@ -131,7 +131,6 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
         ["run"],
         ["speech"],
         ["webchat", "serve"],
-        ["acp"],
         ["-p"],
         ["-p", "two words"],
     ],
@@ -171,7 +170,7 @@ def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> N
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    done = ask_program(environment, "acp")  # one that Python always answers
+    done = ask_program(environment, "run")  # one that Python always answers
 
     assert done.returncode == 127
     assert "cannot be started" in done.stderr

@@ -58,7 +58,7 @@ writes to disk, what leaves the PC and how to remove it.
 | Notes | `~/.local/state/jarvis/notes.json`, mode 0600 | The standing instructions and preferences you asked Jarvis to keep for good (`remember`): at most 40 short notes of up to 200 characters each, with the time each was written (a lock file beside it), read into every request's instructions by voice and in the chat. Forgetting the conversation leaves them; ask Jarvis to forget a note, or delete the file, to remove them. | Until you ask Jarvis to forget them. |
 | Chat input history | `~/.local/state/jarvis/chat-history`, mode 0600 | Written only by earlier versions' chat window: the last 1000 lines you sent in it, for ↑, with the text you pasted into each kept beside it so a long paste brought back still counts as pasted. | The last 1000 lines, and `privacy.keep_days` after the last one was typed. |
 | Chat archive | `~/.local/state/jarvis/chat-archive/`, folder 0700, files 0600 | Every chat conversation, for `/resume` and for reading back: three files each, the conversation as the model remembers it (with which parts came from outside text or your files), a log of the window's own events (your requests, the steps and tool results with their text, the replies, the times) and its name, times and number of requests. With `chat.memory_detail = "full"` (the default) the conversation file also holds each request's tool calls and results: whole pages, file text, command output and text written to files, in each of up to `chat.archive_keep` conversations. Written after each request, and on `/clear`, `/resume` and when the chat closes if something changed; opening and closing the chat with nothing new writes no copy. `/clear` starts a new conversation and leaves the archived one in place. Only the newest `chat.archive_keep` (50) are kept, older ones are deleted; with `0` the chat keeps none and deletes those kept before when it opens. `/forget all` in the chat deletes them all and forgets the conversation in the window too, as `/clear` does, so none of it is archived again; it waits while a request runs. Deleting the folder removes them as well. | `privacy.keep_days` after a conversation was last written (30 days), and the newest `chat.archive_keep` (50). |
-| Host editor sessions | `~/.local/state/jarvis-host/acp-sessions/` | [Host ACP configuration](configuration.md#acp-jarvis-in-t3-code) | Up to 200 recent sessions, subject to `privacy.keep_days`. |
+| Host editor sessions | `~/.local/state/jarvis-host/acp-sessions/` | Written only by earlier versions: the conversations of the host's editor front end, which is gone ([ADR 0088](adr/0088-the-terminal-client-is-the-only-acp-front.md)). | `privacy.keep_days` after a conversation was last written (30 days). `jarvisctl forget --everything` deletes them, and so may you. |
 | CLI notes | `memory/` in the client state folder, files 0600 in a 0700 folder | What you told the CLI to remember: `everywhere.md` for every folder and one file per project, named by a digest of its path. Each line is a note of up to 300 characters. The notes go to the model with every CLI request except from editors ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)). | Until you ask Jarvis to forget a note or delete the file. |
 | CLI editor sessions | `sessions/editor/` in the client state folder | See [CLI recovery](#cli-recovery). | Up to 200 recent sessions, subject to `privacy.keep_days`. |
 | CLI calls | `sessions/callers/` in the client state folder | What the people in a call asked with `jarvis --pc-audio`, and the answers ([ADR 0078](adr/0078-callers-talk-to-the-terminal-client.md)). No other chat reads them. | `privacy.keep_days` after the last request, when the next chat or call opens in the terminal or an editor. A call that still runs stays, and what opens says when one could not be deleted. |
@@ -79,10 +79,10 @@ writes to disk, what leaves the PC and how to remove it.
 | Speech test set | The folder `jarvisctl speech-test` was given (`speech-test` in the data folder by default), mode 0700, files 0600 | Only when you run `jarvisctl speech-test record`: each request you said as a WAV file, with the card, the words you confirmed or typed and its sound levels (`set.jsonl`). `score --out` writes what was heard to the file you name, mode 0600. Nothing is sent anywhere; delete the folder to remove it. | Until you delete the folder. |
 
 On the host, `privacy.keep_days` (default 30, `0` keeps it all) is how long the audit log, the conversations, the chat
-archive, T3 Code's sessions, the session transcripts, the typed history, the shown pictures, the output
+archive, the old host editor sessions, the session transcripts, the typed history, the shown pictures, the output
 recordings and the wake clips are kept:
-what was last written longer ago is deleted when Jarvis starts (the voice service, the chat, `jarvisctl -p`
-or `jarvisctl acp`), and the audit log and the chat archive drop it again as they rotate and save. Age is
+what was last written longer ago is deleted when Jarvis starts (the voice service or `jarvisctl -p`),
+and the audit log and the chat archive drop it again as they rotate and save. Age is
 checked at those moments, not continuously: a log left alone, with Jarvis not started, is not trimmed until
 the next start, and a file may outlast its days by as long as Jarvis was off. Every event in the audit log
 expires the same way, the update, Strata update and plugin status events included. Notes, reminders,
@@ -377,15 +377,14 @@ from ever running.
 - On the client, `jarvis forget --everything` immediately removes saved sessions,
   history and the audit log. See [CLI recovery](#cli-recovery).
 - On the host, `jarvisctl forget --everything` deletes everything Jarvis kept about you in one go: the audit log, the
-  conversations and the chat archive, T3 Code's sessions, the session transcripts, the typed history and shown pictures, the output
+  conversations and the chat archive, the old host editor sessions, the session transcripts, the typed history and shown pictures, the output
   recordings, the wake clips, the voice library, the diagnostic log files, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login
   (run `jarvisctl spotify-login` again) and what is in the model server's log, with every set-aside copy
   (`<file>.bad-<time>`) of these. A link among them is removed, and what it leads to stays; nothing is deleted
   behind a folder that is a link, which it says. It lists them, asks you to type
   `forget everything`, and is refused while the voice service or a `jarvisctl run`, a chat window, a request
-  being answered (a `jarvisctl -p`, a `jarvisctl acp` request) or the model server runs: stop them first with
-  `jarvisctl stop`. A `jarvisctl acp` that is open but idle holds nothing Jarvis can see, so close it in T3 Code
-  first. It leaves your config, the model
+  being answered (a `jarvisctl -p`) or the model server runs: stop them first with
+  `jarvisctl stop`. It leaves your config, the model
   and voice files, Strata's key and the install, the files Jarvis made for you in its workspace, any ZIP you
   exported with `jarvisctl archive`, and the systemd journal.
 - Disable the update timer with `jarvisctl update --auto off` and stop Jarvis before removing the

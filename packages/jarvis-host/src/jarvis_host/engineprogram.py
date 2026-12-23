@@ -1,7 +1,7 @@
 """The one engine process a program keeps for all its requests (ADR 0071).
 
-Jarvis Web starts an engine for each request, inside that request's sandbox. The voice service, an
-ACP session and `jarvisctl -p` keep one outside any sandbox instead: it gets no folder, so every
+Jarvis Web starts an engine for each request, inside that request's sandbox. The voice service and
+`jarvisctl -p` keep one outside any sandbox instead: it gets no folder, so every
 tool runs in this process, and no environment. It is started before it is needed, waits without
 using the processor, and is started again after a crash with the next request.
 """

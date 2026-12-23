@@ -19,7 +19,6 @@ import wave
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
 from zipfile import ZipFile
@@ -37,11 +36,9 @@ from jarvis.agent import Hooks, Progress
 from jarvis.audit import AuditLog
 from jarvis.cliout import strip
 from jarvis.config_tools import ToolsConfig
-from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
-from jarvis.secretfile import ensure_api_key, write_private, write_private_json
+from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import (
-    acpstore,
     app,
     cli,
     control,
@@ -80,7 +77,7 @@ from jarvis_host.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Generator
+    from pathlib import Path
 
     from numpy.typing import NDArray
 
@@ -754,240 +751,6 @@ def test_doctor_shows_the_conversation_cache_settings(
     assert all(part in lines[0] for part in said)
 
 
-def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_where_set_up(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _t3_absent(monkeypatch)
-    cli.main(["doctor"])
-    recommended = [line for line in _doctor_output(capsys) if "T3 Code" in line]
-    assert len(recommended) == 1
-    assert recommended[0].startswith("note ")
-    assert "not installed" in recommended[0]
-    assert "normal and coding modes" in recommended[0]
-    assert "another device" in recommended[0]
-    assert "https://github.com/pingdotgg/t3code" in recommended[0]
-
-    (Path.home() / ".t3").mkdir()
-
-    def which(name: str, **_how: object) -> str:
-        return f"/opt/bin/{name}"
-
-    monkeypatch.setattr(cli_doctor.shutil, "which", which)
-    monkeypatch.setattr(cli_doctor, "unit_state", lambda _unit: "inactive")
-    cli.main(["doctor"])
-
-    said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
-    assert len(said) == 1
-    assert said[0].startswith("note ")
-    assert "not installed" not in said[0]
-    assert "Local ACP command" in said[0]
-    assert "/opt/bin/jarvisctl " in said[0]
-    assert "and the argument acp;" in said[0]
-    assert said[0].rstrip().endswith("it lists the normal and coding modes as models")
-
-
-def test_doctor_does_not_recommend_t3_code_when_its_program_is_on_the_path(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    real = shutil.which
-
-    def which(name: str, path: str | None = None) -> str | None:
-        return "/usr/bin/t3" if name == "t3" else real(name, path=path)
-
-    monkeypatch.setattr(shutil, "which", which)
-
-    cli.main(["doctor"])  # no T3 data folder, but the program is there
-
-    assert not any("T3 Code is not installed" in line for line in _doctor_output(capsys))
-
-
-def test_doctor_gives_one_t3_note_when_pushing_is_on_and_t3_code_is_missing(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _t3_absent(monkeypatch)
-    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
-
-    cli.main(["doctor"])
-
-    said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
-    assert len(said) == 1  # the problem, which already says to install it
-    assert "push_to_t3" in said[0]
-    assert "https://github.com/pingdotgg/t3code" in said[0]
-
-
-def test_doctor_looks_for_t3_code_where_t3code_home_says(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.setenv("T3CODE_HOME", str(elsewhere))
-
-    cli.main(["doctor"])
-
-    assert any("T3 Code" in line for line in _doctor_output(capsys))
-
-
-def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jarvis(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _t3_absent(monkeypatch)
-    home = tmp_path / "t3"
-    (home / "userdata").mkdir(parents=True)
-    settings = {
-        "providerInstances": {
-            "jarvis": {"config": {"commandPath": "/usr/bin/jarvis", "commandArgs": ["acp"]}},
-            "other": {"config": {"commandPath": "/usr/bin/other", "commandArgs": ["acp"]}},
-        }
-    }
-    (home / "userdata" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
-    monkeypatch.setenv("T3CODE_HOME", str(home))
-    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True, t3_provider="other")))
-
-    cli.main(["doctor"])
-
-    notes = _doctor_output(capsys)
-    assert any("push_to_t3 is on" in line for line in notes)
-    said = [line for line in notes if "t3_provider" in line]
-    assert len(said) == 1
-    assert "other" in said[0]
-    assert "nothing is pushed" in said[0]
-
-
-def _t3_absent(monkeypatch: pytest.MonkeyPatch) -> None:
-    real = cli_doctor.shutil.which
-
-    def which(name: str, path: str | None = None) -> str | None:
-        return None if name == "t3" else real(name, path=path)
-
-    monkeypatch.setattr(shutil, "which", which)  # the one module `cli` and `t3push` share
-
-
-def test_doctor_says_t3_is_missing_when_pushing_to_it_is_on(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _t3_absent(monkeypatch)
-    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
-
-    cli.main(["doctor"])
-
-    said = [line for line in _doctor_output(capsys) if "push_to_t3" in line]
-    assert len(said) == 1
-    assert said[0].startswith("note ")
-    assert "`t3` is not installed" in said[0]
-    assert "install T3 Code" in said[0]
-    assert "set push_to_t3 to false" in said[0]
-
-
-def test_doctor_does_not_call_t3_code_missing_when_its_data_is_here_and_pushing_is_off(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _t3_absent(monkeypatch)
-    (Path.home() / ".t3").mkdir()  # T3 Code's data is here, its program is not on the path
-
-    cli.main(["doctor"])
-
-    lines = _doctor_output(capsys)
-    assert not any("`t3`" in line or "not installed" in line for line in lines if "T3" in line)
-
-
-def test_doctor_reports_a_missing_t3_in_the_agent_format(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _t3_absent(monkeypatch)
-    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
-
-    cli.main(["doctor", "--agent"])
-
-    answer = json.loads(capsys.readouterr().out)
-    assert [n for n in answer["notes"] if "push_to_t3" in n and "not installed" in n]
-
-
-def test_acp_warns_once_at_start_when_pushing_to_a_missing_t3_is_on(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    _t3_absent(monkeypatch)
-    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
-
-    with caplog.at_level("WARNING"):
-        _Acp().run(monkeypatch)
-
-    warned = [r for r in caplog.records if r.levelname == "WARNING" and "push_to_t3" in r.message]
-    assert len(warned) == 1
-    assert "`t3` is not installed" in warned[0].message
-
-
-def test_acp_does_not_warn_of_a_missing_t3_while_pushing_is_off(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    _t3_absent(monkeypatch)
-
-    with caplog.at_level("WARNING"):
-        _Acp().run(monkeypatch)
-
-    assert not any("t3" in r.message for r in caplog.records)
-
-
-class _Said:
-    """The agent a fake `build` hands out, and what was asked of it."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.asked: list[str] = []
-        self.thinking: list[tuple[str, str]] = []
-        self.memory = Conversation(budget=10_000)
-
-    def set_thinking(self, section: config.AgentConfig) -> None:
-        self.thinking.append((section.thinking, section.thinking_max))
-
-    def handle(self, text: str, hooks: Hooks, *, pictures: object = ()) -> str:  # ruff: ignore[unused-method-parameter] - the agent's call
-        self.asked.append(text)
-        return "answer"
-
-
-@dataclass
-class _Acp:
-    """`jarvisctl acp` with the built agent, the model switch and the serve loop replaced."""
-
-    built: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
-    configs: list[config.Config] = field(default_factory=list[config.Config])
-    switched: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
-    switch_configs: list[config.Config] = field(default_factory=list[config.Config])
-    reply: str = "Now in coding mode: flash-coder, loaded in 3 s."
-    agent: _Said = field(default_factory=_Said)
-    made: Callable[..., Any] | None = None
-    models: list[Any] = field(default_factory=list[Any])
-
-    def run(self, monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
-        def build(cfg: config.Config, **kwargs: object) -> SimpleNamespace:
-            self.configs.append(cfg)
-            self.built.append(kwargs)
-            return SimpleNamespace(agent=self.agent, todos=None)  # as `app.build` returns them
-
-        def switch(
-            cfg: config.Config, to: str, _say: object, source: str, *, only_if: Callable[[], bool]
-        ) -> str:
-            assert only_if()
-            self.switch_configs.append(cfg)
-            self.switched.append((to, source))
-            if self.reply.startswith("Now in"):  # the real switch leaves the mode in the state file
-                modes._write_state(modes.State("coding"))
-            return self.reply
-
-        def serve(_source: object, _out: object, make: Callable[..., Any], **kw: object) -> int:
-            self.made = make
-            self.models = list(cast("list[Any]", kw["models"]))
-            return 0
-
-        def claim() -> tuple[None, None]:
-            return None, None
-
-        monkeypatch.setattr(cli_frontends, "build", build)
-        monkeypatch.setattr(cli_frontends, "switch_model", switch)
-        monkeypatch.setattr(cli_frontends.acp, "serve", serve)
-        monkeypatch.setattr(cli_frontends, "_claim_stdio", claim)
-        assert main(["acp", *args]) == 0
-
-
 def _own_coding_model(tmp_path: Path, name: str = "flash-coder-iq1_m") -> None:
     install_engine(tmp_path / "components")
     run = engine_run_config(tmp_path)
@@ -1005,120 +768,6 @@ def _own_coding_model(tmp_path: Path, name: str = "flash-coder-iq1_m") -> None:
     config.save(config.Config(strata=strata))
 
 
-def test_acp_builds_the_normal_agent_that_follows_the_owners_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch)
-    assert acp.made is not None
-    acp.made("s1")
-
-    assert acp.built[0].get("mode") is None
-    assert acp.built[0]["units"] is not None
-    assert acp.switched == []
-
-
-def test_acp_lists_each_mode_by_its_models_short_name_with_its_use_below(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    acp = _Acp()
-    acp.run(monkeypatch)
-
-    assert [(m.id, m.name, m.effort) for m in acp.models] == [
-        ("normal", "Flash", "none"),
-        ("coding", "Flash Coder", "medium"),
-    ]
-    assert [m.description for m in acp.models] == [
-        modes.PURPOSE["normal"],
-        modes.PURPOSE["coding"],
-    ]
-    assert modes.PURPOSE["normal"] != modes.PURPOSE["coding"]
-
-
-def test_acp_adds_the_mode_when_both_modes_models_share_a_name(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path, name="flash-iq2_xs")
-    acp = _Acp()
-    acp.run(monkeypatch)
-
-    assert [m.name for m in acp.models] == [
-        "Normal \N{MIDDLE DOT} Flash",  # the mode first, so a cut name still tells them apart
-        "Coding \N{MIDDLE DOT} Flash",
-    ]
-
-
-def test_acp_names_a_mode_whose_run_config_cannot_be_used_in_a_few_words(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    (tmp_path / "coder.json").unlink()
-    acp = _Acp()
-    acp.run(monkeypatch)
-
-    assert [m.name for m in acp.models] == ["Flash", "Coding model not ready"]
-    assert [m.description for m in acp.models] == list(modes.PURPOSE.values())
-
-
-def test_acp_tells_the_modes_apart_before_any_run_config_is_set(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch)
-
-    assert [m.name for m in acp.models] == ["Normal model not ready", "Coding model not ready"]
-
-
-def test_acp_coding_lists_coding_mode_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-
-    assert [m.id for m in acp.models] == ["coding", "normal"]
-
-
-def test_acp_makes_each_sessions_agent_for_the_mode_it_chose(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch)
-    assert acp.made is not None
-    hooks = Hooks()
-
-    normal, coding = acp.made("s1", "normal"), acp.made("s1", "coding")
-
-    assert normal.handle("one", hooks) == "answer"
-    assert coding.handle("two", hooks) == "answer"
-    assert acp.built[0].get("mode") is None
-    assert acp.built[0]["units"] is not None
-    assert acp.built[1]["mode"] == "coding"
-
-
-@pytest.mark.parametrize("mode", ["normal", "coding"])
-def test_acp_sets_a_sessions_effort_raising_the_ceiling_with_it(
-    monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    config.save(config.Config(chat=config.ChatConfig(thinking_max="low")))
-    if mode == "coding":
-        config.save(
-            config.Config(
-                chat=config.ChatConfig(thinking_max="low"),
-                coding=config.CodingConfig(
-                    chat=config.CodingChatConfig(thinking="none", thinking_max="low")
-                ),
-            )
-        )
-    acp = _Acp()
-    acp.run(monkeypatch)
-    assert acp.made is not None
-    session = acp.made("s1", mode)
-
-    session.set_effort("high")
-    session.set_effort("none")
-
-    assert acp.agent.thinking == [("high", "high"), ("none", "low")]
-
-
 class _InMode:
     """An agent in normal mode at `effort`, for the chat footer's effort."""
 
@@ -1128,237 +777,6 @@ class _InMode:
 
     def thinking_effort(self, mode: str) -> str | None:
         return self.effort if mode == "normal" else None
-
-
-def test_acp_coding_keeps_the_chosen_effort_on_the_agent_made_for_a_new_model(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    session.set_effort("high")
-    _own_coding_model(tmp_path)
-
-    assert session.handle("hello", Hooks()) == "answer"
-
-    assert len(acp.built) == 2  # the agent was made again for the coding model's config
-    assert acp.agent.thinking[-1][0] == "high"
-
-
-def test_acp_coding_builds_agents_fixed_in_coding_mode_without_touching_the_model(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    hooks = Hooks()
-
-    assert session.handle("hello", hooks) == "answer"
-
-    assert acp.built[0]["mode"] == "coding"
-    assert acp.built[0].get("units") is None
-    assert acp.switched == []  # the same model: nothing to switch
-
-
-def test_acp_coding_loads_the_coding_model_once_before_the_first_request_and_says_so(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    first, second = acp.made("s1"), acp.made("s2")
-    drafts: list[str] = []
-    hooks = Hooks(draft=drafts.append)
-
-    first.handle("one", hooks)
-    second.handle("two", hooks)
-
-    assert acp.switched == [("coding", "acp")]
-    assert drafts == [acp.reply]
-    assert acp.agent.asked == ["one", "two"]
-
-
-def test_acp_coding_switches_back_to_coding_when_the_server_was_moved_to_another_mode(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    # `jarvisctl model normal`, or coding mode's idle return, moves the shared server off the coding
-    # model: a later request must not be answered by it as if it were the coding model.
-    _own_coding_model(tmp_path)
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    hooks = Hooks()
-    session.handle("one", hooks)
-    assert acp.switched == [("coding", "acp")]
-    modes._write_state(modes.State("normal"))
-
-    session.handle("two", hooks)
-
-    assert acp.switched == [("coding", "acp"), ("coding", "acp")]
-    assert acp.agent.asked == ["one", "two"]
-
-
-def test_acp_coding_without_a_model_of_its_own_never_switches_on_later_requests(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    hooks = Hooks()
-    session.handle("one", hooks)
-    modes._write_state(modes.State("normal"))
-
-    assert session.handle("two", hooks) == "answer"
-
-    assert acp.switched == []  # the one model serves both modes: there is nothing to put back
-    assert acp.agent.asked == ["one", "two"]
-
-
-def test_acp_coding_says_so_when_the_server_cannot_go_back_to_coding_mode(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    hooks = Hooks()
-    session.handle("one", hooks)
-    modes._write_state(modes.State("normal"))
-    acp.reply = "Jarvis is answering a request. Try again when it has finished."
-
-    assert session.handle("two", hooks) == acp.reply
-
-    assert acp.agent.asked == ["one"]  # the second never reached the wrong model
-
-
-def test_acp_coding_answers_with_the_failed_switch_and_tries_again_next_time(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    acp = _Acp(reply="The voice service is busy; try again.")
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    hooks = Hooks()
-
-    assert session.handle("one", hooks) == acp.reply
-    acp.reply = "Already in coding mode (flash-coder)."
-    assert session.handle("two", hooks) == "answer"
-
-    assert acp.switched == [("coding", "acp"), ("coding", "acp")]
-    assert acp.agent.asked == ["two"]  # the first never reached the model
-
-
-def test_acp_coding_rechecks_the_model_when_its_run_config_is_removed(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    cfg = config.load()
-    config.save(
-        cfg.model_copy(
-            update={"strata": cfg.strata.model_copy(update={"coding_run_config": Path()})}
-        )
-    )
-
-    assert session.handle("hello", Hooks()) == "answer"
-    assert acp.switched == []
-    assert acp.configs[-1].strata.coding_run_config == Path()
-
-
-def test_acp_coding_does_not_switch_after_waiting_cancelled_for_the_first_switch_lock(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    first = cli_frontends._CodingFirst()  # exercise the shared switch gate
-    cancelled = threading.Event()
-
-    @contextlib.contextmanager
-    def wait_for_busy_switch() -> Generator[None]:
-        cancelled.set()  # the request was stopped before the busy switch let go of the lock
-        yield
-
-    monkeypatch.setattr(first, "_lock", wait_for_busy_switch())
-    first.ready(Hooks(cancelled=cancelled.is_set))
-
-    assert acp.switched == []
-
-
-def test_acp_coding_uses_the_first_requests_snapshot_for_the_new_model_and_agent(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    _own_coding_model(tmp_path)
-
-    assert session.handle("hello", Hooks()) == "answer"
-    assert acp.switched == [("coding", "acp")]
-    assert acp.switch_configs[0] is acp.configs[-1]
-
-
-def test_acp_coding_keeps_a_reopened_sessions_talk_when_it_builds_the_new_models_agent(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    acp = _Acp()
-    acp.run(monkeypatch, "--coding")
-    assert acp.made is not None
-    session = acp.made("s1")
-    acp.agent.memory.add(Turn("earlier question", "earlier answer", outside="web"))
-    acp.agent.memory.summary, acp.agent.memory.summary_private = "older talk", True
-    rebuilt = acp.agent = _Said()  # the next build hands out a new agent
-    _own_coding_model(tmp_path)
-
-    assert session.handle("hello", Hooks()) == "answer"
-    assert rebuilt.asked == ["hello"]
-    assert [(t.request, t.outside) for t in rebuilt.memory.turns] == [("earlier question", "web")]
-    assert (rebuilt.memory.summary, rebuilt.memory.summary_private) == ("older talk", True)
-
-
-def test_acp_coding_rechecks_cancellation_under_the_shared_mode_lock(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _own_coding_model(tmp_path)
-    cancelled = threading.Event()
-    switched: list[str] = []
-
-    class SharedSwitcher:
-        @staticmethod
-        def switch(
-            to: modes.Mode,
-            _by: modes.By,
-            _say: Callable[[str], None],
-            *,
-            only_if: Callable[[], bool] = lambda: True,
-            waiting: object = None,  # the real switch takes the progress line too
-        ) -> modes.Switched:
-            del waiting
-            cancelled.set()  # cancelled by the time the shared mode lock is available
-            if only_if():
-                switched.append(to)
-                return modes.Switched(to, changed=True)
-            return modes.Switched("normal")
-
-    def switcher(_cfg: config.Config, _source: str) -> SharedSwitcher:
-        return SharedSwitcher()
-
-    monkeypatch.setattr(cli_status, "_switcher", switcher)
-    first = cli_frontends._CodingFirst()  # use the real switch wrapper
-    first.ready(Hooks(cancelled=cancelled.is_set))
-
-    assert not switched
 
 
 def test_doctor_names_the_release_of_a_model_file_it_recognises(
@@ -2067,31 +1485,6 @@ def test_doctor_without_a_spotify_login_fails_that_line(
     _doctor_config(home / "models")
 
     assert _login_line(capsys).startswith("FAIL")
-
-
-def test_an_acp_session_hands_its_todo_list_to_the_plan_it_shows() -> None:
-    ensure_api_key(paths.strata_key_file())
-    session = cli_frontends._NormalSession(config.Config(), "s1")  # what jarvisctl acp makes
-    seen: list[tuple[str, ...]] = []
-    session.follow_plan(lambda items: seen.append(tuple(item.content for item in items)))
-    todo = session._agent._registry.get("todo_write")  # the tool the model calls
-    assert todo is not None
-
-    todo.run({"todos": [{"content": "Read the logs", "status": "in_progress"}]})
-    session.forget()
-
-    assert seen == [("Read the logs",), ()]
-
-
-def test_t3_code_sessions_are_not_kept_when_the_chat_keeps_no_archive() -> None:
-    kept = paths.acp_sessions_dir()
-    kept.mkdir(parents=True)
-    (kept / "jarvis-0123456789ab.json").write_text("{}", encoding="utf-8")
-
-    assert cli_frontends._acp_store(50) == kept  # the store jarvisctl acp is given
-    assert cli_frontends._acp_store(0) is None  # the store jarvisctl acp is given
-    # what an earlier setting kept is deleted; only the time it was forgotten stays
-    assert [p.name for p in kept.iterdir()] == [acpstore.FORGOTTEN]
 
 
 def _transcribed(monkeypatch: pytest.MonkeyPatch, text: str) -> list[tuple[str, Path | None]]:
@@ -3433,6 +2826,15 @@ def _terminal() -> io.StringIO:
     return shown
 
 
+def test_help_lists_the_commands_as_dash_dash_help_does(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["help"]) == 0
+    shown = capsys.readouterr().out
+
+    cli.build_parser().print_help()
+    assert shown == capsys.readouterr().out
+    assert "doctor" in shown
+
+
 def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -3475,15 +2877,6 @@ def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPa
     assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
 
 
-def test_help_lists_the_commands_as_dash_dash_help_does(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["help"]) == 0
-    shown = capsys.readouterr().out
-
-    cli.build_parser().print_help()
-    assert shown == capsys.readouterr().out
-    assert "doctor" in shown
-
-
 def _help(capsys: pytest.CaptureFixture[str], *args: str) -> str:
     """Return a command's help as a wide colour terminal would get it."""
     with contextlib.suppress(SystemExit):
@@ -3509,7 +2902,7 @@ def test_help_lists_every_command_once_in_groups_within_80_columns(
     assert "Run `jarvisctl <command> --help` for a command's options." in shown
 
 
-@pytest.mark.parametrize("command", ["pause", "doctor", "unload", "acp", "logs", "status"])
+@pytest.mark.parametrize("command", ["pause", "doctor", "unload", "logs", "status"])
 def test_each_command_says_what_it_does_in_its_own_help(
     capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
@@ -4946,7 +4339,7 @@ def test_forget_is_refused_while_a_foreground_jarvis_run_holds_the_voice_lock(
 def test_forget_is_refused_while_a_request_is_being_answered(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A `jarvisctl -p`, a `jarvisctl acp` request, a chat or a voice one holds this mark.
+    # A request of the web or of the voice holds this mark.
     conversation, _ = _keep_something()
     _stopped(monkeypatch)
     asked = _typed(monkeypatch, "forget everything")

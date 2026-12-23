@@ -2,12 +2,13 @@
 
 import threading
 import time
-from typing import override
-
-import pytest
+from typing import TYPE_CHECKING, override
 
 from jarvis_host import announce
 from jarvis_host.announce import Announcement, Hub
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_a_published_line_is_numbered_timed_and_kept() -> None:
@@ -135,41 +136,6 @@ def test_the_module_level_publish_goes_to_this_process_hub_and_never_raises(
 
     monkeypatch.setattr(announce, "HUB", Broken())
     announce.publish("unseen", announce.WATCH)  # the voice loop is not stopped by it
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        None,
-        {},
-        {"id": "1", "at": 1.0, "kind": "x", "text": "t"},
-        {"id": True, "at": 1.0, "kind": "x", "text": "t"},
-        {"id": 1, "at": "now", "kind": "x", "text": "t"},
-        {"id": 1, "at": 1.0, "kind": 3, "text": "t"},
-    ],
-)
-def test_a_line_that_is_not_an_announcement_is_not_read_as_one(value: object) -> None:
-    assert Announcement.from_json(value) is None
-
-
-def test_an_announcement_survives_the_trip_through_json() -> None:
-    item = Announcement(7, 12.5, "process", "firefox stopped")
-
-    assert Announcement.from_json(item.to_json()) == item
-
-
-def test_written_drops_the_label_of_a_reminder_on_time_only() -> None:
-    on_time = announce.Announcement(1, 1.0, announce.REMINDER, "Reminder: tea")
-    late = announce.Announcement(
-        2, 1.0, announce.REMINDER, "This reminder was due 5 minutes ago: tea"
-    )
-    watch = announce.Announcement(3, 1.0, announce.WATCH, "Reminder: tea")
-    bare = announce.Announcement(4, 1.0, announce.REMINDER, "Reminder: ")
-
-    assert announce.written(on_time) == "tea"
-    assert announce.written(late) == late.text
-    assert announce.written(watch) == watch.text
-    assert announce.written(bare) == bare.text
 
 
 def test_a_wake_ends_a_waiting_get_early_with_nothing() -> None:

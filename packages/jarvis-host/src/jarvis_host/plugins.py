@@ -82,7 +82,7 @@ DIGEST_CHARS: Final = _LIMITS["digest"]
 MIN_QUOTED = 2  # the two quotes of an empty value
 # What a plugin may hold that Jarvis never uses; `jarvisctl plugins list` says which are there.
 IGNORED: Final[tuple[str, ...]] = tuple(contract.PLUGINS["ignored"])
-CHANNELS = ("chat", "voice", "coding")  # coding: the chat and T3 Code in coding mode
+CHANNELS = ("chat", "voice", "coding")  # coding: the chat in coding mode
 
 
 class MarketplaceError(ValueError):
