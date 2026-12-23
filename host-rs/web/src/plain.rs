@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
-    time::{timeout, timeout_at},
+    time::{Instant, timeout, timeout_at},
 };
 
 use crate::{
@@ -32,6 +32,8 @@ use crate::{
 
 /// How long a client may stay silent before its request is whole.
 const SILENCE: Duration = Duration::from_secs(10);
+/// How long the head of a request may take as a whole.
+const LONGEST_HEAD: Duration = Duration::from_secs(30);
 /// How long to wait for the rest of a request that is refused by its head.
 const LAST_BYTES: Duration = Duration::from_millis(500);
 /// How long a client may take nothing of its reply.
@@ -77,28 +79,20 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut read = BytesMut::with_capacity(4096);
-    let wanted = loop {
-        match door.look(&read) {
-            Look::Own(wanted) => break wanted,
-            Look::Say(wanted, short) => {
-                let mut told = Told::new(Via::Http1);
-                let reply = door.short(&wanted, short, &mut told);
-                write_reply(&mut client, reply, false).await?;
-                if !wanted.path.is_empty() {
-                    told.ok();
-                }
-                // What still comes of its body is dropped, so that the answer is not lost with it.
-                drain(&mut client, PIECE, Patience::new(LAST_BYTES, LAST_BYTES)).await;
-                return Ok(());
+    let wanted = match head(&mut client, &mut read, |read| door.look(read)).await? {
+        Look::Own(wanted) => wanted,
+        Look::Say(wanted, short) => {
+            let mut told = Told::new(Via::Http1);
+            let reply = door.short(&wanted, short, &mut told);
+            write_reply(&mut client, reply, false).await?;
+            if !wanted.path.is_empty() {
+                told.ok();
             }
-            Look::More => {}
+            // What still comes of its body is dropped, so that the answer is not lost with it.
+            drain(&mut client, PIECE, Patience::new(LAST_BYTES, LAST_BYTES)).await;
+            return Ok(());
         }
-        match timeout(SILENCE, client.read_buf(&mut read)).await {
-            Ok(Ok(0)) => return Ok(()),
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => return Err(error),
-            Err(_) => return Ok(()),
-        }
+        Look::More => return Ok(()), // the client is gone, or too slow
     };
     let under_way = door.enter().await;
     let mut told = Told::new(Via::Http1);
@@ -191,6 +185,28 @@ where
         whole = read.freeze();
     }
     pass_on(client, &whole, door, &mut told).await
+}
+
+/// Reads until `look` knows what the request is. `More` when the client left before that, or took too
+/// long.
+async fn head(
+    client: &mut (impl AsyncRead + Unpin),
+    read: &mut BytesMut,
+    look: impl Fn(&[u8]) -> Look,
+) -> io::Result<Look> {
+    let ends = Instant::now() + LONGEST_HEAD;
+    loop {
+        let known = look(read);
+        if known != Look::More {
+            return Ok(known);
+        }
+        let patience = SILENCE.min(ends.saturating_duration_since(Instant::now()));
+        match timeout(patience, client.read_buf(read)).await {
+            Ok(Ok(1..)) => {}
+            Ok(Err(error)) => return Err(error),
+            Ok(Ok(0)) | Err(_) => return Ok(Look::More),
+        }
+    }
 }
 
 /// Waits until a client that has sent its whole request is gone.
@@ -483,6 +499,24 @@ mod tests {
         drop(server);
         gives.await.unwrap(); // nothing is held for it any more
         assert!(takes.await.unwrap() > 90, "it took some all the time");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_head_that_comes_a_byte_at_a_time_is_not_waited_for_without_end() {
+        let (mut server, mut client) = tokio::io::duplex(64);
+        tokio::spawn(async move {
+            while client.write_all(b"a").await.is_ok() {
+                tokio::time::sleep(SILENCE - Duration::from_secs(1)).await;
+            }
+        });
+        let began = tokio::time::Instant::now();
+        let look = |read: &[u8]| match read.len() {
+            ..1000 => Look::More,
+            _ => panic!("nobody waits for so long"),
+        };
+        let found = head(&mut server, &mut BytesMut::new(), look).await;
+        assert_eq!(found.unwrap(), Look::More);
+        assert_eq!(began.elapsed(), LONGEST_HEAD);
     }
 
     #[test]
