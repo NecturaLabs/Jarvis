@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
+from jarvis import offers
 from jarvis.agent import Limits
 from jarvis.agent.constants import LONG_RUN_CEILING
 from jarvis.config import AgentConfig, ChatConfig, CodingChatConfig, CodingVoiceConfig, Config
@@ -106,7 +107,7 @@ def test_the_todo_list_is_offered_to_every_written_front_end(via: str, tmp_path:
     )
 
     assert registry.get("todo_write") is not None
-    assert "web" in app.SHOWS_TODOS
+    assert "todo_write" in offers.offer("web", "chat")
 
 
 def test_the_voice_still_has_no_todo_list() -> None:

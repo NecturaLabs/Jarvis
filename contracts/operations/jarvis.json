@@ -17,6 +17,7 @@
     },
     "read_jarvis_file": {
       "description": "Read one of your own config files, or one [section] of it.",
+      "offered": {"not_to": ["web"], "when": ["own_files"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -30,6 +31,7 @@
     },
     "switch_profile": {
       "description": "Switch Jarvis to its live or its sandbox profile, when the owner asks for it in any words. The sandbox has its own memory, settings and persona, where people heard in PC audio may use the web, memory and talking tools freely. Takes effect after this reply.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {"profile": {"type": "string", "enum": ["live", "sandbox"]}},

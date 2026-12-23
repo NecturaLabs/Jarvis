@@ -68,7 +68,6 @@ _STATS = (
         _plain,
     ),
 )
-ABOUT = ("cpu", "memory", "graphics", "disks")
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,9 +191,7 @@ def _counted(count: int, unit: str) -> str:
 class StatsOps:
     """The `pc_stats` operation over one `Sampler`."""
 
-    # What the model is told that it reads, and which parts it may ask about: more in Rust.
-    covers: ClassVar[str] = "disks"
-    about: ClassVar[tuple[str, ...]] = ABOUT
+    disk_health: ClassVar[bool] = False  # whether it reads the drives' health: only Rust does
 
     def __init__(  # ruff: ignore[too-many-parameters] - all but `sampler` keyword-only, three for tests
         self,
@@ -401,7 +398,7 @@ class StatsOps:
             Operation.of(
                 "pc_stats",
                 self.stats,
-                {"covers": self.covers, "about": list(self.about)},
+                {"disk_health": self.disk_health},
                 shortcuts=_STATS,
             )
         ]
