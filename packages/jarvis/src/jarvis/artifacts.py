@@ -45,18 +45,15 @@ MADE: tuple[str, ...] = tuple(contract.CHOICES["artifact_made"])
 BUILT = frozenset({"report", "plan"})  # whose page `Reports` writes
 TYPED = tuple(kind for kind in KINDS if kind in MADE)  # what a person can write in the page
 MAX_ARTIFACT_BYTES: int = contract.LIMITS["artifact"]["bytes"]
-_FILE: dict[str, Any] = {"type": "string", "maxLength": MAX_ARTIFACT_BYTES}
 MAX_LIST = 200
 MAX_SHOWN: int = contract.LIMITS["report"]["all_bytes"]  # characters of one, as long as a report
 _SLUG_MAX: int = contract.LIMITS["artifact"]["slug_characters"]
-_TITLE_MAX: int = contract.LIMITS["artifact"]["title_characters"]
 _PATH_PATTERN = (
     rf"artifacts/(?:{'|'.join(CATEGORIES)})"
     rf"/[a-zA-Z0-9][a-zA-Z0-9._-]{{0,{contract.LIMITS['artifact']['name_characters'] - 1}}}"
 )
 _AROUND = 200  # characters that a result may have around what is shown
 _LEAST = 200  # characters shown at a time, however little room there is
-_LANG_PATTERN = r"[a-z0-9_+-]{1,24}"
 
 
 def slugify(title: str) -> str:
@@ -379,56 +376,6 @@ def _new_path(args: dict[str, Any]) -> str:
     return f"{ARTIFACTS_DIR}/{args['category']}/{slugify(str(args['title']))}{extension}"
 
 
-def _list_of(
-    fields: dict[str, Any], *required: str, most: int = 0, about: str = ""
-) -> dict[str, Any]:
-    said: dict[str, Any] = {"description": about} if about else {}
-    if most:
-        said["maxItems"] = most
-    # A key it does not name is refused without saying so here: every request carries this.
-    item = {"type": "object", "properties": fields, "required": list(required)}
-    return {"type": "array", **said, "items": item}
-
-
-def _report_fields(*, new: bool) -> dict[str, Any]:
-    """Return the schema of what a report or plan is made from, or of a change to one.
-
-    `Reports` checks every limit and says what is too much. A limit is named here only where the
-    check of all tools' arguments would stop at less.
-    """
-    most = contract.LIMITS["report"]
-    text = {"type": "string"}
-    long = {**text, "maxLength": most["source_characters"]}
-    icons = {"enum": list(contract.CHOICES["section_icon"])} if new else {}
-    section = {
-        "name": text,
-        "icon": {**text, **icons},
-        "content": {**text, "maxLength": most["section_characters"]},
-    }
-    about = (
-        "Of a report or plan, in Markdown without HTML. A quote that opens the first section is "
-        "the main point. ```figures with label: value lines shows large numbers. ```chart draws "
-        "chart JSON as in chat, and Mermaid stays text. [1] links to source 1. In a plan, a "
-        "heading above - [x] tasks is a phase."
-        if new
-        else "Only those to replace by name or add. Empty content removes one."
-    )
-    status = {"description": "How sure a report is, or how far a plan is."} if new else {}
-    return {
-        "status": {**text, **status},
-        "facts": _list_of(
-            {"label": text, "value": text},
-            "label",
-            "value",
-            about="Shown at the top, such as date and scope." if new else "",
-        ),
-        "sections": _list_of(
-            section, *(section if new else ("name", "content")), most=most["sections"], about=about
-        ),
-        "sources": _list_of({"text": long, "url": long}, "text", most=most["sources"]),
-    }
-
-
 def _sections(fields: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {section["name"]: section for section in fields["sections"]}
 
@@ -475,99 +422,27 @@ class ArtifactOps:
     def operations(self) -> list[Operation]:
         """Return the four artifact operations."""
         return [
-            Operation(
-                name="artifact_create",
-                description=(
-                    "Save a new artifact: a report or plan, whose page Jarvis designs from your "
-                    "sections, or Markdown notes or code in content. Findings or a comparison to "
-                    "keep or pass on is a report. Any other page is a Site (site_manage)."
-                ),
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "minLength": 1, "maxLength": _TITLE_MAX},
-                        "category": {
-                            "type": "string",
-                            "enum": [name for name in CATEGORIES if name != "html"],
-                        },
-                        "kind": {"type": "string", "enum": list(MADE)},
-                        "content": {**_FILE, "minLength": 1},
-                        "language": {"type": "string", "pattern": _LANG_PATTERN},
-                        **_report_fields(new=True),
-                        "overwrite": {"type": "boolean"},
-                    },
-                    "required": ["title", "category", "kind"],
-                    "additionalProperties": False,
-                },
-                run=self.create,
+            Operation.of(
+                "artifact_create",
+                self.create,
+                {"categories": [name for name in CATEGORIES if name != "html"]},
                 prepare=self.made,
-                side_effect=True,
-                contained=True,
-                targets=("title",),
-                audit_text=False,
-                spoken_summary=lambda args: f"save artifact {args.get('title', '')}",
             ),
-            Operation(
-                name="artifact_update",
-                description=(
-                    "Change an artifact by its path. Of a report or plan give only what changes, "
-                    "and of any other file its whole new content."
-                ),
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string", "pattern": _PATH_PATTERN},
-                        "content": {**_FILE, "minLength": 1},
-                        "title": {"type": "string", "maxLength": _TITLE_MAX},
-                        **_report_fields(new=False),
-                    },
-                    "required": ["path"],
-                    "additionalProperties": False,
-                },
-                run=self.update,
+            Operation.of(
+                "artifact_update",
+                self.update,
+                {"path": _PATH_PATTERN},
                 prepare=self.changed,
-                side_effect=True,
-                contained=True,
-                targets=("path",),
-                audit_text=False,
-                spoken_summary=lambda args: f"update artifact {args.get('path', '')}",
             ),
-            Operation(
-                name="artifact_list",
-                description=(
-                    "List saved artifacts, or show the one at path, or its section or part."
-                ),
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "category": {"type": "string", "enum": list(CATEGORIES)},
-                        "path": {"type": "string", "pattern": _PATH_PATTERN},
-                        "section": {"type": "string"},
-                        "part": {"type": "integer", "minimum": 1},
-                    },
-                    "additionalProperties": False,
-                },
-                run=self.listed,
-                side_effect=False,
-                contained=True,
+            Operation.of(
+                "artifact_list",
+                self.listed,
+                {"path": _PATH_PATTERN},
             ),
-            Operation(
-                name="artifact_delete",
-                description="Delete one saved artifact under artifacts/ by its workspace path.",
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string", "pattern": _PATH_PATTERN},
-                    },
-                    "required": ["path"],
-                    "additionalProperties": False,
-                },
-                run=self.delete,
-                side_effect=True,
-                contained=True,
-                targets=("path",),
-                audit_text=False,
-                spoken_summary=lambda args: f"delete artifact {args.get('path', '')}",
+            Operation.of(
+                "artifact_delete",
+                self.delete,
+                {"path": _PATH_PATTERN},
             ),
         ]
 

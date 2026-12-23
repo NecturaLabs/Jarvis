@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 
     from jarvis.operations import Request
 
-ACTIONS = ("status", "play", "pause", "next", "previous")
 _OWN_TOOLS = frozenset({"spotify"})  # players Jarvis drives through their own tools
 _NO_PLAYERS = "No players found"
 _SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["media"]
@@ -191,21 +190,8 @@ class MediaOps:
     def operations(self) -> list[Operation]:
         """Return `pc_media`."""
         return [
-            Operation(
+            Operation.of(
                 "pc_media",
-                "Play, pause or skip in other media players (a video in the browser, VLC), or "
-                "say what plays. Spotify has its own tools; everything: true also pauses Spotify. "
-                "player: a name pc_media said (firefox, vlc), to pick one when several are open.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "action": {"type": "string", "enum": list(ACTIONS)},
-                        "everything": {"type": "boolean"},
-                        "player": {"type": "string", "maxLength": 24},
-                    },
-                    "required": ["action"],
-                    "additionalProperties": False,
-                },
                 self.run,
                 spoken_summary=self.summary,
                 prepare=self.prepare,
