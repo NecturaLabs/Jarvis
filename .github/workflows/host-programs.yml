@@ -335,6 +335,9 @@ jobs:
           rustup override set 1.100.1
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
+          # Commands are offered only where their sandbox is.
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           cargo test --locked
           cargo build --release --locked --bins --examples
           mkdir dist

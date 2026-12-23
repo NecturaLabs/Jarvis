@@ -31,6 +31,7 @@ from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.turn_front import FrontTurn
 from jarvis_host.webchat.usage import UsageStore
 from jarvis_host.webchat.workspaces import (
     MAX_UPLOAD_BYTES,
@@ -333,10 +334,15 @@ def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
     renamed = "renamed.txt"
     worker_profiles: list[str] = []
 
-    def reply(sandbox: EngineSandbox, profile: Path, *_args: object, **_kwargs: object) -> str:
-        # Stand in for the isolated worker at its boundary, without a model or FUSE.
+    def reply(
+        answers: EngineSandbox | FrontTurn, profile: Path, *_args: object, **_kwargs: object
+    ) -> str:
+        # Stand in for the isolated worker at its boundary, without a model or FUSE. With the Rust
+        # program in front, that one runs the worker.
         worker_profiles.append(profile.name)
-        folder = sandbox.workspaces.mount(profile.name)
+        folder = (answers.sandbox if isinstance(answers, FrontTurn) else answers).workspaces.mount(
+            profile.name
+        )
         if (folder / path).exists():
             assert (folder / path).read_text() == "from Files"
             (folder / path).write_text("from worker")
@@ -345,6 +351,7 @@ def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
         return "Workspace checked."
 
     monkeypatch.setattr(EngineSandbox, "reply", reply)
+    monkeypatch.setattr(FrontTurn, "reply", reply)
     monkeypatch.setattr(
         StrataModel, "probe", lambda _model: ModelStatus(reachable=True, latency_ms=0)
     )
