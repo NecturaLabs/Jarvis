@@ -248,6 +248,15 @@ class ToolProgram:
             if hung:
                 self._replace(running)
 
+    @staticmethod
+    def can_read(**said: object) -> bool:
+        """Whether the program could read these fields, as `check` tells for a whole call."""
+        try:
+            check(said)
+        except UnsendableError:
+            return False
+        return True
+
     def _answered(
         self, running: _Running, name: str, asked: dict[str, Any], answer: dict[str, Any]
     ) -> bool:
