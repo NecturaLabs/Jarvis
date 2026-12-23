@@ -1536,6 +1536,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl model` no longer says at times that a request is still running when the last one has just ended.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.
 - In Jarvis Web, a chat in which a command had run goes on after a restart of the server or the PC. It could say
