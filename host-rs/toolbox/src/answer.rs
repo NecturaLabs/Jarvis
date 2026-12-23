@@ -1,12 +1,223 @@
-//! What the smaller calls are asked and answer.
+//! Which crate does a call, and how its end is told.
 
-use jarvis_tools_media::Failed;
-use jarvis_tools_spotify::Step;
+use std::time::Duration;
+
+use jarvis_filter::{Filters, Verdict};
+use jarvis_schedule::tools;
+use jarvis_system::scope::Stop;
+use jarvis_tools_media::{Download, Failed, Watch};
+use jarvis_tools_pc::commands::Commands;
+use jarvis_tools_spotify::{Spotify, Step};
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::{Call, Caller, Held, Session, documents, memory};
+
+impl Held {
+    /// Answers one call, as the crate says. `asks` is asked back meanwhile.
+    pub async fn answer(
+        &self,
+        call: Call,
+        session: &Session,
+        stop: Stop,
+        asks: &dyn Caller,
+    ) -> Value {
+        let _turn = tokio::select! {
+            turn = self.turns.acquire() => match turn {
+                Ok(turn) => Some(turn),
+                Err(_) => return Value::Null,
+            },
+            // It says itself that it changed nothing, and that needs no turn.
+            () = stopped(&stop), if jarvis_tools_memory::knows(&call.name) => None,
+        };
+        if Spotify::knows(&call.name) {
+            let Ok(Operation { step, args }) = Operation::deserialize(call.args) else {
+                return Value::Null;
+            };
+            let (session, setting) = (&session.spotify, &call.setting);
+            let answered = self
+                .spotify
+                .call(session, &call.name, step, &args, setting, asks);
+            return answered.await.unwrap_or(Value::Null);
+        }
+        if jarvis_tools_pc::knows(&call.name) {
+            let Call {
+                request,
+                name,
+                args,
+                setting,
+                ..
+            } = call;
+            let itself = self.program.clone();
+            let work = move || {
+                let work = || jarvis_tools_pc::call(&name, args, setting, &itself, &stop);
+                jarvis_program::request::within_here(&request, work)
+            };
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if tools::knows(&call.name) {
+            let work = move || {
+                let zone = TimeZone::system();
+                tools::call(&call.name, call.args, call.setting, &zone)
+            };
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if call.name == "gate" {
+            // Asked beside Python's gate, which decides and writes the audit log (ADR 0086).
+            let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::beside(call.args));
+            return done.await.unwrap_or_else(|_| json!({}));
+        }
+        if jarvis_tools_memory::knows(&call.name) {
+            let work =
+                move || jarvis_tools_memory::call(&call.name, call.args, call.setting, &stop);
+            // An empty one: it failed inside, and whether it changed something is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if jarvis_tools_desktop::knows(&call.name) {
+            let work = move || {
+                let is_stopped = || stop.is_set();
+                jarvis_tools_desktop::call(&call.name, call.args, call.setting, &is_stopped)
+            };
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if jarvis_tools_processes::knows(&call.name) {
+            let pc = self.pc.clone();
+            let work = move || {
+                let Call {
+                    name,
+                    args,
+                    setting,
+                    ..
+                } = call;
+                jarvis_tools_processes::call(&name, args, setting, &pc, &stop)
+            };
+            // An empty one: it failed inside, and whether it stopped a process is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if jarvis_tools_guides::knows(&call.name) {
+            let work = move || jarvis_tools_guides::call(&call.name, call.args, call.setting);
+            // An empty one: it failed inside. It only reads, so Python reads it again.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if jarvis_tools_about::knows(&call.name) {
+            let work = move || jarvis_tools_about::call(&call.name, call.args, call.setting);
+            // An empty one: it failed inside. It only reads, so Python reads it again.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if jarvis_tools_artifacts::knows(&call.name) {
+            let Call {
+                name,
+                args,
+                setting,
+                ..
+            } = call;
+            let work = move || jarvis_tools_artifacts::call(&name, args, setting, &stop);
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if documents::knows(&call.name) {
+            let work = move || documents::call(&call.name, &call.args, call.setting, &stop);
+            // An empty one: it failed inside, and whether a file was made is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.unwrap_or_else(|_| json!({}));
+        }
+        if Commands::knows(&call.name) {
+            let done = self
+                .commands
+                .call(&call.name, call.args, call.setting, stop);
+            return done.await.unwrap_or(Value::Null);
+        }
+        if jarvis_reports::knows(&call.name) {
+            let work = move || jarvis_reports::call(&call.name, call.args);
+            // An empty one: it failed inside. No file was written.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        match &*call.name {
+            "calculate" => {
+                let Ok(asked) = Calculated::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let done = tokio::task::spawn_blocking(move || asked.answer()).await;
+                return done.unwrap_or_else(|_| json!({}));
+            }
+            memory::NAME => {
+                let Ok(asked) = memory::Asked::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                // An empty one: it failed inside, and whether it changed something is not known.
+                let done = tokio::task::spawn_blocking(move || memory::call(&asked)).await;
+                return done.unwrap_or_else(|_| json!({}));
+            }
+            "filter_question" => {
+                let Ok(asked) = Judged::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
+                let filters = Filters::without(&asked.off);
+                let question = match &asked.again {
+                    Some(refused) => filters.second(&requests, &asked.user, refused),
+                    None => filters.question(&requests, &asked.user),
+                };
+                // More than can be judged at once: nothing may leave, and the caller says so.
+                return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
+            }
+            "filter_verdict" => {
+                let Ok(said) = Answered::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                return match Filters::without(&said.off).verdict(&said.message) {
+                    Verdict::Allowed => json!({"allowed": true}),
+                    Verdict::Refused { filter, says } => {
+                        json!({"allowed": false, "filter": filter, "says": says})
+                    }
+                    Verdict::Unjudged => json!({"allowed": null}),
+                };
+            }
+            "media_download" => {
+                let Ok(what) = Download::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let done = self.media.download(&what, asks, stop).await;
+                return media_answer(done.map(|line| json!({"line": line})));
+            }
+            "watch_video" => {
+                let Ok(what) = Watch::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let seen = self.media.watch(&what, asks, stop).await;
+                return media_answer(seen.map(|seen| json!({"seen": seen})));
+            }
+            _ => {}
+        }
+        let answered = self
+            .web
+            .call(&session.web, &call.name, call.args, &call.setting, asks);
+        answered.await.unwrap_or(Value::Null)
+    }
+}
+
+/// Waits until `stop` is set.
+async fn stopped(stop: &Stop) {
+    while !stop.is_set() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// An empty one lets Python find out for itself, and say in its own way, what fails on this computer.
-pub fn media_answer(answer: Result<Value, Failed>) -> Value {
+fn media_answer(answer: Result<Value, Failed>) -> Value {
     answer.unwrap_or_else(|failed| match failed {
         Failed::Said(text) => json!({"failed": {"kind": "operation", "text": text}}),
         Failed::Stopped(text) => json!({"failed": {"kind": "stopped", "text": text}}),
@@ -16,12 +227,12 @@ pub fn media_answer(answer: Result<Value, Failed>) -> Value {
 
 /// A sum, which the calculator of the terminal client works out.
 #[derive(Deserialize)]
-pub struct Calculated {
+struct Calculated {
     expression: String,
 }
 
 impl Calculated {
-    pub fn answer(&self) -> Value {
+    fn answer(&self) -> Value {
         match jarvis_local::work_out(&self.expression) {
             Ok(answer) => json!({"answer": answer}),
             Err(no) => json!({"why": no.why, "unreadable": no.unreadable}),
@@ -31,22 +242,22 @@ impl Calculated {
 
 /// What is about to leave for the web, the user's newest words, and the filters that are off.
 #[derive(Deserialize)]
-pub struct Judged {
-    pub requests: Vec<Leaving>,
-    pub user: String,
-    pub off: Vec<String>,
+struct Judged {
+    requests: Vec<Leaving>,
+    user: String,
+    off: Vec<String>,
     /// The filter that refused them at the first look.
-    pub again: Option<String>,
+    again: Option<String>,
 }
 
 #[derive(Deserialize)]
-pub struct Leaving {
+struct Leaving {
     about_to: String,
     sends: String,
 }
 
 impl Leaving {
-    pub fn told(&self) -> jarvis_filter::Request<'_> {
+    fn told(&self) -> jarvis_filter::Request<'_> {
         jarvis_filter::Request {
             about_to: &self.about_to,
             sends: &self.sends,
@@ -56,14 +267,14 @@ impl Leaving {
 
 /// What the model answered to a `filter_question`, asked with the same filters off.
 #[derive(Deserialize)]
-pub struct Answered {
-    pub message: Value,
-    pub off: Vec<String>,
+struct Answered {
+    message: Value,
+    off: Vec<String>,
 }
 
 /// The arguments of a call that has two steps.
 #[derive(Deserialize)]
-pub struct Operation {
-    pub step: Step,
-    pub args: serde_json::Map<String, Value>,
+struct Operation {
+    step: Step,
+    args: serde_json::Map<String, Value>,
 }

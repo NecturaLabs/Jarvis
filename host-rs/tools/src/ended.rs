@@ -3,8 +3,8 @@
 use std::time::Instant;
 
 use jarvis_program::log::{Event, Level, Outcome};
+use jarvis_toolbox::Lost;
 use serde_json::Value;
-use tokio::task::JoinError;
 
 /// A call, for its one line in the log: which tool, how it ended, and never what it was asked.
 pub struct Told {
@@ -22,7 +22,7 @@ impl Told {
         }
     }
 
-    pub fn ended(&self, result: &Result<Value, JoinError>) {
+    pub fn ended(&self, result: &Result<Value, Lost>) {
         let end = End::of(result);
         let mut line = Event::new(end.level, "tools.call.ended", "The tool program did a call")
             .request(&self.request)
@@ -54,7 +54,7 @@ pub struct End {
 }
 
 impl End {
-    pub fn of(result: &Result<Value, JoinError>) -> Self {
+    pub fn of(result: &Result<Value, Lost>) -> Self {
         let (level, outcome, error) = match result {
             // Python answers it: this program lacks the tool or its data, or cannot read the call.
             Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
@@ -63,8 +63,8 @@ impl End {
                 Some(error) => (Level::Info, Outcome::Failed, error),
                 None => (Level::Info, Outcome::Ok, ""),
             },
-            Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
-            Err(_) => (Level::Error, Outcome::Failed, "panicked"),
+            Err(Lost::Cancelled) => (Level::Info, Outcome::Stopped, ""),
+            Err(Lost::Panicked) => (Level::Error, Outcome::Failed, "panicked"),
         };
         let result = result.as_ref().unwrap_or(&Value::Null);
         let found = &result["found"];

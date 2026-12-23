@@ -106,10 +106,24 @@ reach the program's address check. That sandbox holds the program read-only and 
 - The value of a key in `config.toml` that no setting has is left out, also in a comment. A misspelt name would
   otherwise show what the right one hides.
 
+## Amendment (2026-12-23): the calls are a library
+
+A Rust program that runs a request in its own process needs the same calls without a second program and a socket.
+
+- `host-rs/toolbox` does every call and holds what outlives one: what a conversation's web and Spotify calls
+  remember, commands in the background, the download under way. `host-rs/tools` keeps the socket, its
+  messages, its start and end, and the log line of each call. The messages stay as they were.
+- **A toolbox has its own two threads**, so that dropping it can wait until its commands, sandboxes, folders and
+  threads are gone, wherever it is dropped. The program's own thread does the socket. A dropped toolbox waits
+  60 seconds at most, as nothing can end a read that hangs in Linux itself. The program first waits without a limit
+  for its commands, its sandboxes and the saving of a renewed login, as before.
+- Two toolboxes in one process share no conversation, no command and no turn.
+- Whether a call may run stays with whoever makes it: a toolbox runs what it is given.
+
 ## Related
 
 - [ADR 0075](0075-spotify-moves-to-rust.md) and [ADR 0076](0076-videos-move-to-rust.md): the next groups, Spotify and
   videos
 - [ADR 0068](0068-one-contract-folder.md): where shared facts live
 - [ADR 0070](0070-the-web-server-moves-to-rust.md): the workspace, and the program that holds the web server's address
-- `host-rs/tools-web/`, `host-rs/tools/`, `toolprogram.py`, `hostprogram.py`, `web/rustclients.py`
+- `host-rs/tools-web/`, `host-rs/tools/`, `host-rs/toolbox/`, `toolprogram.py`, `hostprogram.py`, `web/rustclients.py`
