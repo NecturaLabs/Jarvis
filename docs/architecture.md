@@ -23,9 +23,8 @@
  └──────────────────────────────────────────┘
 ```
 
-Remote clients run wake, agent, policy, tools, audit and speech. They send a key,
-inputs, tool results and images to Strata. Setup uses
-`default.target`.
+Remote clients run all but the model. They send Strata a key,
+inputs, tool results and images.
 See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
@@ -92,9 +91,9 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `callgate.py`, `gatewire.py`, `besidegate.py`, `failures.py` | What a call may do; in Rust, `host-rs/gate` | Ask, or run a refused call. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument and call checks. | Accept an unknown argument or operation. |
-| `numbersource.py` | `Sources`: numbers given to the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
+| `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
-| `shortcuts.py` | Plain spoken commands matched to one call. | Guess; take a new phrasing (ADR 0013). |
+| `shortcuts.py` | Plain spoken commands, each one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
 | `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |
@@ -181,7 +180,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
 | `artifacts.py`, `rustartifacts.py` | `artifact_*` tools: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
-| `posixutil.py` | Cross-OS wrappers for POSIX file flags, permissions and advisory locks. | Drop POSIX security checks on Linux/macOS. |
+| `posixutil.py` | POSIX file flags, permissions and locks on every OS. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py`, `rustschedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py` | `about_jarvis`: how Jarvis is set up. | Take a path from the model; change config. |
