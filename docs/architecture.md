@@ -31,7 +31,7 @@ See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 Paths are relative to either Python package.
 
-- `contracts/` holds once what client, host and page share (ADR 0068).
+- `contracts/` holds what client, host and page share (ADR 0068).
 - [`cli-rs/`](../cli-rs/README.md) is the Rust terminal client ([0065](adr/0065-native-client.md)). Its agent,
   [`engine/`](../cli-rs/engine/README.md), runs in [`process/`](../cli-rs/process/README.md) for
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).

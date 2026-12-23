@@ -170,8 +170,10 @@ def coded(*, known: bool) -> DictionaryObject:
         letters = "".join(f"<{n:04x}> <{ord(c):04x}>\n" for n, c in enumerate("Mira Stern", 1))
         says = DecodedStreamObject()
         says.set_data(
-            b"begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n"
-            + f"10 beginbfchar\n{letters}endbfchar\nendcmap".encode()
+            b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /X def\n"
+            b"1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n"
+            + f"10 beginbfchar\n{letters}endbfchar\nendcmap\n".encode()
+            + b"CMapName currentdict /CMap defineresource pop\nend\nend"
         )
         font[NameObject("/ToUnicode")] = says
     return font

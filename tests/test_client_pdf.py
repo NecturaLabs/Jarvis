@@ -221,6 +221,24 @@ def test_pdf_disallows_images_misaligned_renders_and_residual_text(
         pdf.redact(b"%PDF-test", {"phone"})
 
 
+@pytest.mark.parametrize("found", ["fonts", "written"])
+def test_a_page_that_no_search_reads_to_its_end_gives_no_copy(
+    monkeypatch: pytest.MonkeyPatch, found: str
+) -> None:
+    said = {
+        "images": b"header\n---\n",
+        "fonts": b"header\n---\n",
+        "layout": layout([(10, 30, "212-555-0199")]),
+        "straight": b"212-555-0199\n",
+        "written": b"212-555-0199\n",
+    }
+    listed = b"A CID TrueType  Identity-H  yes yes no  6  0\n"
+    said[found] += listed if found == "fonts" else b"212-555-0137\n"
+    monkeypatch.setattr(pdf, "extract", lambda _data, mode, _page=1: said[mode])
+    with pytest.raises(ValueError, match=r"without letters|Slanted"):
+        pdf.redact(b"%PDF-test", {"phone"})
+
+
 def test_pdf_filter_uses_private_bounded_stdin_and_no_shell(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

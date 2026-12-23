@@ -662,6 +662,11 @@ fn isolated_poppler_rasterizes_masks_and_rejects_image_inputs() {
             &coded,
             false,
         ),
+        (
+            format!("{straight} BT /G 12 Tf 54 600 Td <0024002500260027> Tj ET"),
+            &coded,
+            false,
+        ),
     ] {
         let dir = tempdir().unwrap();
         page(dir.path(), &text, objects, &[], &[]);
@@ -720,7 +725,8 @@ fn a_phrase_in_the_numbers_of_a_font_or_in_a_name_is_not_passed_over() {
         [vec![font.clone(), descendant(), map.into()], more].concat()
     };
     type On<'a> = &'a [(&'a str, u32)];
-    let cases: [(&str, String, Vec<Object>, On, On, bool); 9] = [
+    type Case<'a> = (&'a str, String, Vec<Object>, On<'a>, On<'a>, bool);
+    let cases: [Case; 9] = [
         (
             "a page",
             format!("{SAYS} {coded}"),
@@ -1372,7 +1378,7 @@ fn a_name_may_hold_a_colon() {
 fn a_page_with_too_many_operations_is_refused() {
     let dir = tempdir().unwrap();
     let redacted = json!([{"action":"redact","target":"Bluebird"}]);
-    for (many, ok) in [(1000, true), (3_000_000, false)] {
+    for (many, ok) in [(1000, true), (1_500_000, false)] {
         let out = format!("out{many}.pdf");
         page(
             dir.path(),
