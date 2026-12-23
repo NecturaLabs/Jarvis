@@ -90,7 +90,16 @@ def cut_inert(text: str, room: int) -> str:
 
 
 class UncertainOutcomeError(Exception):
-    """An operation may or may not have taken effect (a timeout after the request was sent)."""
+    """An operation may or may not have taken effect (a timeout after the request was sent).
+
+    The model is told what the call was, by its summary. `origin` says where that has words from: a
+    window's title is not Jarvis's own.
+    """
+
+    def __init__(self, message: str, *, origin: Origin = Origin.TOOL_STATUS) -> None:
+        """Keep the message, and the origin of the words in the call's summary."""
+        super().__init__(message)
+        self.origin = origin
 
 
 class ArgumentError(ValueError):

@@ -22,6 +22,7 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
+from jarvis_host import toolprogram
 from jarvis_host.audioerror import AudioError
 from jarvis_host.media import download, rustmedia, watch
 from jarvis_host.media.rustmedia import RustDownloads, RustWatcher
@@ -376,6 +377,20 @@ def test_a_video_the_program_had_for_long_is_not_begun_again(
 
 def test_the_program_is_the_default() -> None:
     assert ToolsConfig().media == "rust"
+
+
+def test_videos_have_a_program_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A window or a file that hangs ends the program that was asked, and so a download in it."""
+    asked: list[str] = []
+
+    def shared(path: Path, use: str = "") -> toolprogram.ToolProgram:
+        asked.append(use)
+        return toolprogram.ToolProgram(path)
+
+    monkeypatch.setattr(toolprogram, "shared", shared)
+
+    assert isinstance(rustmedia.downloads(ToolsConfig()), RustDownloads)
+    assert asked == ["media"]
 
 
 def test_the_setting_chooses_who_does_videos(
