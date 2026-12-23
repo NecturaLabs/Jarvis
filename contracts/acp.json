@@ -1,0 +1,80 @@
+{
+  "about": "What Jarvis is to an app that speaks the Agent Client Protocol (`jarvisctl acp`, ADR 0023): the limits, the waits, and the words it says by itself.",
+  "limits": {
+    "line_characters": 41943040,
+    "pictures": 4,
+    "picture_bytes": 20971520,
+    "folder_characters": 4096,
+    "step_characters": 200,
+    "shown_characters": 400,
+    "target_characters": 60,
+    "announcements": 50,
+    "pushes": 8,
+    "pushed_characters": 500,
+    "pushed_tags": 200,
+    "waiting_prompts": 3,
+    "kept_sessions": 200,
+    "feed_line_bytes": 65536
+  },
+  "waits": {"feed_s": 10, "stopped_s": 10, "close_s": 10, "still_at_it_s": 15, "push_s": 20, "stale_file_s": 3600},
+  "picture_types": {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"},
+  "targets": ["path", "url", "query", "q", "name", "post_id", "location"],
+  "said": {
+    "no_reply": "(Jarvis had nothing to say.)",
+    "forged": "That looks like one of my announcements but its tag is not valid, so I ignored it.",
+    "no_words": "(a picture, no words)",
+    "clear": "Forget this conversation and start afresh",
+    "cleared": "Started afresh: I've forgotten this conversation.",
+    "waking": "Waking the model; the first answer takes longer",
+    "loading": "Still loading the model",
+    "thinks": "How hard the model thinks before it answers.",
+    "announced": "Jarvis: {words}",
+    "mark": "⟲ Jarvis: "
+  },
+  "refused": {
+    "pictures": "I take at most {most} pictures in one request.",
+    "block": "I read text and pictures here; a {kind} block is not something I can read.",
+    "too_long": "That is too long to read in one go (over {most} characters).",
+    "empty": "There was nothing in that request to answer.",
+    "picture_type": "I read PNG, JPEG, GIF and WebP pictures here.",
+    "picture_missing": "That picture had no data.",
+    "picture_size": "That picture is too big to send (over {most} MB).",
+    "picture_data": "That picture's data is not valid.",
+    "picture_unread": "{name} could not be read."
+  },
+  "errors": {
+    "json": "not JSON",
+    "line": "message too long",
+    "message": "one request or notification per line",
+    "id": "id is a string or a number",
+    "method": "method not found: {method}",
+    "version": "protocolVersion is a number",
+    "sessions": "at most {most} sessions at once, all busy",
+    "session": "unknown session",
+    "option": "no option {option} with the value {value}",
+    "prompt": "prompt is a list of content blocks",
+    "busy": "a request is still being answered",
+    "failed": "Jarvis failed on that request",
+    "unread": "Jarvis could not read that prompt",
+    "broken": "Jarvis failed: {kind}"
+  },
+  "steps": {
+    "call": "{action}: {target}",
+    "end": "→ {words}",
+    "refused": "{action} refused: {why}",
+    "rejected": "{action} rejected: {why}",
+    "failed": "{action} failed: {why}",
+    "uncertain": "{action}: not sure it went through",
+    "not_kept": "{op} finished; its output is not kept in the log",
+    "unclean": "done, not cleanly: {words}",
+    "undone": "not done: {words}"
+  },
+  "progress": {
+    "thinking": "Thinking",
+    "reply": "Writing the reply",
+    "call": "Preparing {what}",
+    "line": "{what} · about {tokens} tokens",
+    "speed": "{rate} tok/s",
+    "fast": "{what} · about {tokens} tokens · {speed}"
+  }
+}

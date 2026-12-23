@@ -11,7 +11,7 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
-from typing import TYPE_CHECKING, BinaryIO, cast
+from typing import TYPE_CHECKING, BinaryIO, Final, cast
 
 from jarvis import contract
 from jarvis.jsonutil import obj
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 VOICE_VIA = "voice"  # the `via` of every event the voice service's agent writes
-MAX_SHOWN_CHARS = 400
+MAX_SHOWN_CHARS: int = contract.ACP["limits"]["shown_characters"]
 READ_CHUNK = 1 << 16
 
 
@@ -246,11 +246,13 @@ def _request(entry: dict[str, object]) -> _Line:
     return "you", words, False, "by voice"
 
 
-MAX_ARGUMENT_CHARS = 60
+MAX_ARGUMENT_CHARS: int = contract.ACP["limits"]["target_characters"]
+_STEPS: Final[dict[str, str]] = contract.ACP["steps"]
+_PROGRESS: Final[dict[str, str]] = contract.ACP["progress"]
 
 
 # Argument names that say what a call works on; the first one a call has is its target.
-_TARGET_KEYS = ("path", "url", "query", "q", "name", "post_id", "location")
+_TARGET_KEYS: Final[list[str]] = contract.ACP["targets"]
 
 
 def call_target(value: object) -> str:
@@ -278,20 +280,21 @@ def _tool_call(entry: dict[str, object]) -> _Line:
     action = _action(entry.get("op", ""))
     gist = _arguments(entry.get("args"))
     if entry.get("verdict") == "deny":
-        return "warn", f"{action} refused: {_plain(entry.get('reason', ''))}", False, ""
+        why = _plain(entry.get("reason", ""))
+        return "warn", _STEPS["refused"].format(action=action, why=why), False, ""
     return "step", action, False, gist
 
 
 def _tool_result(entry: dict[str, object]) -> _Line:
     if "text" not in entry and "text_sha256" in entry:  # kept only as a digest (`audit_text`)
-        words = f"{entry.get('op', 'a tool')} finished; its output is not kept in the log"
+        words = _STEPS["not_kept"].format(op=entry.get("op", "a tool"))
     else:
         words = _plain(entry.get("text", ""))
     if entry.get("ok"):
         return ("result", words, True, "")
     if entry.get("acted"):  # it ran, but did not end cleanly
-        return ("warn", f"done, not cleanly: {words}", True, "")
-    return ("warn", f"not done: {words}", True, "")
+        return ("warn", _STEPS["unclean"].format(words=words), True, "")
+    return ("warn", _STEPS["undone"].format(words=words), True, "")
 
 
 def _seconds(entry: dict[str, object]) -> str:
@@ -305,12 +308,13 @@ def _reply(entry: dict[str, object]) -> _Line:
 
 def _simple(entry: dict[str, object]) -> _Line | None:
     op = _action(entry.get("op", ""))
+    error, reason = _plain(entry.get("error", "")), _plain(entry.get("reason", ""))
     lines: dict[str, _Line] = {
         "shortcut": ("step", op, False, "without the model"),
-        "tool_failed": ("warn", f"{op} failed: {_plain(entry.get('error', ''))}", True, ""),
-        "tool_uncertain": ("warn", f"{op}: not sure it went through", True, ""),
-        "tool_rejected": ("warn", f"{op} rejected: {_plain(entry.get('reason', ''))}", False, ""),
-        "tool_denied": ("warn", f"{op} refused: {_plain(entry.get('reason', ''))}", False, ""),
+        "tool_failed": ("warn", _STEPS["failed"].format(action=op, why=error), True, ""),
+        "tool_uncertain": ("warn", _STEPS["uncertain"].format(action=op), True, ""),
+        "tool_rejected": ("warn", _STEPS["rejected"].format(action=op, why=reason), False, ""),
+        "tool_denied": ("warn", _STEPS["refused"].format(action=op, why=reason), False, ""),
         "tool_repeated": ("detail", f"{op} already done in this request", True, ""),
         "tool_budget": ("warn", "too many actions in one request", True, ""),
         "tool_duplicates_dropped": ("detail", "dropped copies of the same call", True, ""),
@@ -526,21 +530,21 @@ def progress_parts(doing: str, tokens: int, rate: float) -> Doing:
     `doing` is "thinking", "reply" or the tool call being written (`agent.Progress`).
     """
     what = (
-        "Thinking"
+        _PROGRESS["thinking"]
         if doing == "thinking"
-        else "Writing the reply"
+        else _PROGRESS["reply"]
         if doing in {"reply", "no_action"}
-        else f"Preparing {_plain(doing.replace('_', ' '))}"
+        else _PROGRESS["call"].format(what=_plain(doing.replace("_", " ")))
     )
     count = f"{tokens / THOUSAND:.1f}k" if tokens >= THOUSAND else str(tokens)
-    return Doing(what, count, f"{rate:.0f} tok/s" if rate > 0 else "")
+    return Doing(what, count, _PROGRESS["speed"].format(rate=f"{rate:.0f}") if rate > 0 else "")
 
 
 def progress_label(doing: str, tokens: int, rate: float) -> str:
     """Return the same as one line of words, for a front end that shows only text."""
     parts = progress_parts(doing, tokens, rate)
-    speed = f" · {parts.rate}" if parts.rate else ""
-    return f"{parts.verb} · about {parts.tokens} tokens{speed}"
+    line = _PROGRESS["fast" if parts.rate else "line"]
+    return line.format(what=parts.verb, tokens=parts.tokens, speed=parts.rate)
 
 
 MAX_LAST_CHARS = 60  # the most of the last action's sentence the working line shows
