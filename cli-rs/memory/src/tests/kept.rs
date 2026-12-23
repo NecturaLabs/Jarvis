@@ -569,8 +569,10 @@ fn what_was_not_used_for_a_while_is_listed() {
 /// The invented set that ADR 0040 chose the limits of a recall by. These are the shares reached then.
 #[test]
 fn a_recall_keeps_to_its_measured_share_of_each_kind() {
-    let set = include_str!("../../../../tests/fixtures/longterm/recall.json");
-    let set: Value = serde_json::from_str(set).unwrap();
+    // Read when the test runs: the client's crates hold no file from outside (`test_native_client.py`).
+    let set =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/longterm/recall.json");
+    let set: Value = serde_json::from_slice(&fs::read(set).unwrap()).unwrap();
     let (_folder, path) = place();
     let store = at(&path, START);
     for memory in list(&set, "memories") {
