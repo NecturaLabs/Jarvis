@@ -86,6 +86,26 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
   header (`application_id`). Without the mark a file of that name is the user's: both stores leave it, no copy is made,
   and Jarvis names it when something is forgotten.
 
+## Amendment (2026-12-23): the search of earlier sessions
+
+`search_transcripts` ([ADR 0036](0036-session-transcripts.md)) follows `[tools] memory`, too. It reads the same kind of
+private words for the same requests, so it needs no setting of its own.
+
+- **A call names no folder,** only whose sessions are meant: the owner's (with the sandbox's), the sandbox's or an
+  account's. The program finds them in the state folder it was given at its start. For an account it refuses when the
+  owner's state is there, as that program is not the account's.
+- **What the caller has to say:** that the user asked, that it was not heard, that it was not scheduled, whose sessions, and
+  which one is in progress or that there is none. One that is missing or not understood is a refusal.
+- **What is read:** at most 64 MiB of one folder, the newest first, and no folder or file that is a link. A compressed
+  transcript that comes to nothing takes what was unpacked of it from these. What was found comes back as outside text.
+  The log gets no word of it.
+- **How long it takes:** at most about 20 seconds, then the search says that it took too long. After 30 Python takes the
+  program to hang and starts another, which would end the other calls in it.
+- **Lines of others.** A program in an account's sandbox can write any line into its transcripts, so the reader checks a
+  line as Python's does, without calling itself for what is nested. Nothing new is linked for compressed transcripts:
+  `ruzstd` was in `jarvis-web` already.
+- **Without an answer** Python searches by itself, since a search changes nothing.
+
 ## Consequences
 
 - **Good:** one set of rules, no new part to install, and the store is ready for `jarvisctl` and the web server.

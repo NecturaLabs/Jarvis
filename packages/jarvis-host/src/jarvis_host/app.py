@@ -47,7 +47,6 @@ from jarvis.web.page import PageReader
 from jarvis_host import (
     besidegate,
     enginechoice,
-    osskills,
     plugins,
     privacy,
     profileops,
@@ -110,8 +109,10 @@ from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
 from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.rustcalc import calculator
+from jarvis_host.rustguides import Prompt, guides_for
 from jarvis_host.rustmemory import memory_ops
 from jarvis_host.rustschedule import schedule_ops
+from jarvis_host.rustsessions import transcript_search
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
@@ -417,32 +418,16 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         pictures_text = for_browser_user(pictures_text)
     if web:
         style = f"{browser_audience(owner=web_owner)}\n\n{style}"
-    extra = plugins.loaded(config.plugins, config.data_dir)
-    slot = "coding" if coding else channel  # coding work has its own always-on skills
-    listed = tuple(
-        skill
-        for skill in skills.usable(
-            skills.guides(extra.skills, web=web),
-            None
-            if registry is None
-            else lambda tool: tool in elsewhere or registry.get(tool) is not None,
-        )
-        if skill.name not in extra.always_on(slot)  # their text is in the prompt already
-    )
+    guides = guides_for(config, offered_lines)
     offered = None if registry is None else frozenset(registry.names())
-    if offered is not None and "read_skill" not in offered:
-        listed = ()
-    guides = (
-        ""
-        if web
-        else osskills.prompt_section(osskills.available(osskills.catalog(), channel, coding=coding))
-    )
+    has = None if offered is None else offered.union(elsewhere)
+    reads = offered is None or "read_skill" in offered
     fill = {
         **channel_prompt_fill(web=web, shared_channels=config.channels.shared, offered=offered),
         "toolbox": toolbox_section(registry)
         if registry is not None and registry.get(USE_TOOLS) is not None
         else "",
-        "skills": skills.web_section(listed) if web else skills.prompt_section(listed) + guides,
+        "skills": guides.section(Prompt(channel, web=web, coding=coding, offered=has, reads=reads)),
         "identity": identity_line(config.persona, described=web),
         "persona": persona_block(config.persona, described=web, owner=not web),
         "name": config.persona.name,
@@ -466,7 +451,7 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     }
     text = core + "\n" + style + coding_text
     text = fill_template(offered_lines(text, offered), fill)
-    text += extra.text(slot)
+    text += guides.loaded().text("coding" if coding else channel)  # coding work has its own
     where_profile = "an isolated browser chat profile" if web else f"the {paths.profile()} profile"
     mode_text = "" if web else f", in {'coding' if coding else 'normal'} mode"
     text += f"\nYou run in {where_profile}{mode_text}.\n"
@@ -882,15 +867,11 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     web = config.model_copy(
         update={"research": config.research.model_copy(update={"page_chars": pages})}
     )
-    shipped = skills.guides(plugins.loaded(config.plugins, config.data_dir).skills, web=web_turn)
-    guides = osskills.available(osskills.catalog(), channel, coding=coding)
+    guides = guides_for(config, offered_lines)
 
-    def read_skill(found: tuple[skills.Skill, ...]) -> Operation:
-        return skills.skill_operation(
-            found,
-            max_chars=limits.tool_text_chars,
-            values=skills.values_for(config, part_chars=write_part_chars(limits)),
-        )
+    def read_skill(offered: frozenset[str] | None = None) -> list[Operation]:
+        values = skills.values_for(config, part_chars=write_part_chars(limits))
+        return guides.read_skill(limits.tool_text_chars, values, web=web_turn, offered=offered)
 
     shown = chat_pictures() if channel == "chat" else None
     memory = memory or memory_ops(paths.memory_file(), config.tools, web=web_turn)
@@ -955,19 +936,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             twelve_hour=config.clock.twelve_hour,
             voice_running=voice_running,
         ).operations(),
-        *([read_skill(shipped)] if shipped else []),
-        *(
-            [
-                osskills.os_skill_operation(
-                    guides,
-                    max_chars=limits.tool_text_chars,
-                    root=osskills.ROOT,
-                    owner=osskills.OWNER,
-                )
-            ]
-            if guides
-            else []
-        ),
+        *read_skill(),
+        *guides.os_skill(limits.tool_text_chars, channel, coding=coding),
         *(
             HearingOps(
                 listening, heard=pc_audio_heard(config), max_chars=limits.tool_text_chars
@@ -987,7 +957,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         (owner or OwnerDetails(person="user" if web_turn else "owner", web=web_turn)).operation(),
         (forgetter or Forgetter()).operation(),
         *(
-            [(transcripts or TranscriptSearch.here()).operation(room=room)]
+            [(transcripts or transcript_search(config.tools, web=web_turn)).operation(room=room)]
             if config.privacy.transcripts
             else []
         ),
@@ -1016,11 +986,13 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     if web_turn and "browser_preview" in off:
         off = {*off, "browser_act"}
     ops = [online.addresses.withheld(op) for op in ops if op.name not in off]
-    online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
-    usable = skills.filtered(shipped, offered, offered_lines)
-    if usable != shipped:
-        ops = [read_skill(usable) if op.name == "read_skill" else op for op in ops]
-        ops = [op for op in ops if usable or op.name != "read_skill"]
+    offered = frozenset(op.name for op in ops)
+    online.browser_offered = "browser_open" in offered
+    ops = [
+        fitted
+        for op in ops
+        for fitted in (read_skill(offered) if op.name == "read_skill" else [op])
+    ]
     if limits.tools == "routed":
         groups = [group.name for group in Registry(ops).groups()]
         ops.insert(-1, use_tools_operation(groups))
@@ -1434,9 +1406,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     shared_profile = mode is not None and not mode_state.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     # Made before the agent, which is made below, after the operations.
-    forgetter, transcripts = Forgetter(), TranscriptSearch.here()
-    persona = PersonaStore(paths.persona_file())  # one style for every front end
     web_turn = via == WEB_VIA
+    forgetter, transcripts = Forgetter(), transcript_search(config.tools, web=web_turn)
+    persona = PersonaStore(paths.persona_file())  # one style for every front end
     person = "user" if web_turn else "owner"
     # One set of notes and one long-term memory for every front end; the memory's ranking follows
     # the language replies are in.

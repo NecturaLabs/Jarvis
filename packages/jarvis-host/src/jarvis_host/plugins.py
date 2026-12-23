@@ -32,11 +32,18 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 from urllib.parse import urlsplit
 
-from jarvis import config, paths
-from jarvis_host.skills import Skill, cut_at_word, third_party, tool_names
+from jarvis import config, contract, paths
+from jarvis_host.skills import (
+    FILE_SAID,
+    Skill,
+    cut_at_word,
+    shown_name,
+    third_party,
+    tool_names,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -55,19 +62,23 @@ _KEY = re.compile(r"^(?P<key>[A-Za-z][A-Za-z0-9_-]*):[ \t]*(?P<value>.*)$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _BLOCK = re.compile(r"[>|][+-]?")
 
-MAX_JSON_BYTES = 262_144  # a marketplace file
-MAX_ENTRIES = 100  # plugins read from one marketplace
-MAX_SKILL_BYTES = 16_000  # one SKILL.md, read whole as one tool result
-MAX_SKILLS_PER_PLUGIN = 30
-MAX_PLUGIN_SKILLS = 60  # all plugins together
-MAX_DESCRIPTION_CHARS = 120  # one skill's line in the prompt
-MAX_DESCRIPTION_SOURCE = 2000  # of a description read, before it is cut for the prompt
-MAX_DESCRIPTIONS_CHARS = 1500  # all plugin skills' lines together
-MAX_ALWAYS_ON_BYTES = 8_000  # one always-on skill's body
-MAX_ALWAYS_ON_TOTAL_BYTES = 12_000  # one channel's always-on bodies together
+_LIMITS: Final[dict[str, int]] = contract.SKILLS["limits"]["plugins"]
+_SAID: Final[dict[str, str]] = contract.SKILLS["said"]["plugins"]
+MAX_JSON_BYTES: Final = _LIMITS["marketplace_bytes"]  # a marketplace file
+MAX_ENTRIES: Final = _LIMITS["entries"]  # plugins read from one marketplace
+MAX_SKILL_BYTES: Final = _LIMITS["bytes"]  # one SKILL.md, read whole as one tool result
+MAX_SKILLS_PER_PLUGIN: Final = _LIMITS["of_one"]
+MAX_PLUGIN_SKILLS: Final = _LIMITS["count"]  # all plugins together
+MAX_DESCRIPTION_CHARS: Final = _LIMITS["description"]  # one skill's line in the prompt
+# Of a description read, before it is cut for the prompt.
+MAX_DESCRIPTION_SOURCE: Final = _LIMITS["description_read"]
+MAX_DESCRIPTIONS_CHARS: Final = _LIMITS["descriptions"]  # all plugin skills' lines together
+MAX_ALWAYS_ON_BYTES: Final = _LIMITS["always_on_bytes"]  # one always-on skill's body
+# One channel's always-on bodies together.
+MAX_ALWAYS_ON_TOTAL_BYTES: Final = _LIMITS["always_on_total_bytes"]
 MAX_NOTES = 20  # the most problems `jarvisctl doctor` names
-MAX_DIR_NAME = 100
-DIGEST_CHARS = 12
+MAX_DIR_NAME: Final = _LIMITS["folder_name"]
+DIGEST_CHARS: Final = _LIMITS["digest"]
 MIN_QUOTED = 2  # the two quotes of an empty value
 # What a plugin may hold that Jarvis never uses; `jarvisctl plugins list` says which are there.
 IGNORED = (
@@ -223,16 +234,15 @@ def _open_dir(parent: int | None, name: str | Path) -> int:
         raise
     except OSError as error:
         if error.errno == errno.ELOOP:
-            msg = f"{name} is a link, which is not followed"
+            msg = _SAID["folder_link"].format(name=name)
         elif error.errno == errno.ENOTDIR:
-            msg = f"{name} is not a folder"
+            msg = _SAID["folder_kind"].format(name=name)
         else:
-            msg = f"{name} could not be opened ({error.strerror})"
+            msg = _SAID["folder_unopened"].format(name=name, why=error.strerror)
         raise ValueError(msg) from error
     if not _yours_alone(os.fstat(fd)):
         os.close(fd)
-        msg = f"{name} is not yours alone (another user owns it, or others can write to it)"
-        raise ValueError(msg)
+        raise ValueError(_SAID["folder_shared"].format(name=name))
     return fd
 
 
@@ -253,30 +263,26 @@ def read_file(folder: int, name: str, limit: int) -> str:
     except FileNotFoundError:
         raise
     except OSError as error:
-        msg = "a link, which is not followed" if error.errno == errno.ELOOP else "unreadable"
+        msg = FILE_SAID["link" if error.errno == errno.ELOOP else "unreadable"]
         raise ValueError(msg) from error
+    too_large = FILE_SAID["large"].format(limit=limit)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            msg = "not a regular file"
-            raise ValueError(msg)
+            raise ValueError(FILE_SAID["kind"])
         if not _yours_alone(info):
-            msg = "not yours alone (another user owns it, or others can write to it)"
-            raise ValueError(msg)
+            raise ValueError(_SAID["shared"])
         if info.st_size > limit:
-            msg = f"bigger than {limit} bytes"
-            raise ValueError(msg)
+            raise ValueError(too_large)
         data = os.read(fd, limit + 1)
     finally:
         os.close(fd)
     if len(data) > limit:
-        msg = f"bigger than {limit} bytes"
-        raise ValueError(msg)
+        raise ValueError(too_large)
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as error:
-        msg = "not UTF-8 text"
-        raise ValueError(msg) from error
+        raise ValueError(FILE_SAID["text"]) from error
 
 
 def _source(raw: object) -> Source:
@@ -288,30 +294,24 @@ def _source(raw: object) -> Source:
     """
     if isinstance(raw, str):
         if raw != "." and not raw.startswith("./"):
-            msg = "a folder source must start with ./"
-            raise ValueError(msg)
+            raise ValueError(_SAID["source_folder"])
         parts = tuple(part for part in raw.split("/")[1:] if part)
         if not all(_RELATIVE.fullmatch(part) and part not in {".", ".."} for part in parts):
-            msg = "a folder source may only name plain folders inside the marketplace"
-            raise ValueError(msg)
+            raise ValueError(_SAID["source_plain"])
         return Source(path=parts)
     if not isinstance(raw, dict):
-        msg = "the source is neither a folder nor a Git repository"
-        raise TypeError(msg)
+        raise TypeError(_SAID["source_kind"])
     fields = cast("dict[str, Any]", raw)
     if "ref" in fields or "sha" in fields:
-        msg = "it pins a version, and Jarvis follows the latest of a repository"
-        raise ValueError(msg)
+        raise ValueError(_SAID["source_pinned"])
     kind = fields.get("source")
     if kind == "github" and isinstance(fields.get("repo"), str):
         if not re.fullmatch(config.GITHUB_REPO.pattern, str(fields["repo"])):
-            msg = "the GitHub repository is not owner/repo"
-            raise ValueError(msg)
+            raise ValueError(_SAID["source_github"])
         return Source(url=address(str(fields["repo"])))
     if kind == "url" and isinstance(fields.get("url"), str):
         return Source(url=address(str(fields["url"])))
-    msg = "only folder, github and https url sources are used"
-    raise ValueError(msg)
+    raise ValueError(_SAID["source_other"])
 
 
 def parse_marketplace(text: str) -> Marketplace:
@@ -323,31 +323,27 @@ def parse_marketplace(text: str) -> Marketplace:
     """
     try:
         raw = cast("object", json.loads(text))
-    except ValueError as error:
-        msg = "marketplace.json is not valid JSON"
-        raise MarketplaceError(msg) from error
+    except (ValueError, RecursionError) as error:  # the second: nested as deep as no reader goes
+        raise MarketplaceError(_SAID["json"]) from error
     if not isinstance(raw, dict):
-        msg = "marketplace.json is not an object"
-        raise MarketplaceError(msg)
+        raise MarketplaceError(_SAID["object"])
     top = cast("dict[str, Any]", raw)
     name = top.get("name")
     if not isinstance(name, str) or not NAME.fullmatch(name):
-        msg = "marketplace.json needs a name of lowercase letters, digits and hyphens"
-        raise MarketplaceError(msg)
+        raise MarketplaceError(_SAID["name"])
     listed = top.get("plugins")
     if not isinstance(listed, list):
-        msg = "marketplace.json has no plugins list"
-        raise MarketplaceError(msg)
+        raise MarketplaceError(_SAID["list"])
     entries: list[Entry] = []
     refused: list[str] = []
     for item in cast("list[object]", listed)[:MAX_ENTRIES]:
         fields = cast("dict[str, Any]", item) if isinstance(item, dict) else {}
         called = fields.get("name")
         if not isinstance(called, str) or not NAME.fullmatch(called):
-            refused.append("an entry without a valid name")
+            refused.append(_SAID["entry_name"])
             continue
         if any(entry.name == called for entry in entries):
-            refused.append(f"{called}: listed twice")
+            refused.append(f"{called}: {_SAID['entry_twice']}")
             continue
         try:
             source = _source(fields.get("source"))
@@ -359,7 +355,7 @@ def parse_marketplace(text: str) -> Marketplace:
             Entry(called, tidy(described, 200) if isinstance(described, str) else "", source)
         )
     if len(cast("list[object]", listed)) > MAX_ENTRIES:
-        refused.append(f"only the first {MAX_ENTRIES} entries are read")
+        refused.append(_SAID["entries"].format(limit=MAX_ENTRIES))
     return Marketplace(name, tuple(entries), tuple(refused))
 
 
@@ -473,12 +469,14 @@ def _skills_of(base: int, plugin: str) -> tuple[list[Skill], list[str]]:
                 for name in names[:MAX_SKILLS_PER_PLUGIN]
             }
     except FileNotFoundError:
-        return found, [f"{plugin}: has no skills folder"]
+        return found, [f"{plugin}: {_SAID['no_folder']}"]
     except ValueError as error:
         return found, [f"{plugin}: {error}"]
-    notes = [f"{plugin}:{tidy(name, 40)}: {why}" for name, why in reasons.items() if why]
+    notes = [
+        f"{plugin}:{shown_name(tidy(name, 40))}: {why}" for name, why in reasons.items() if why
+    ]
     if len(names) > MAX_SKILLS_PER_PLUGIN:
-        notes.append(f"{plugin}: only {MAX_SKILLS_PER_PLUGIN} skills are read")
+        notes.append(f"{plugin}: {_SAID['of_one'].format(limit=MAX_SKILLS_PER_PLUGIN)}")
     return found, notes
 
 
@@ -493,21 +491,21 @@ def _plain_file(folder: int, name: str) -> bool:
 def _skill_into(skills_fd: int, name: str, plugin: str, found: list[Skill]) -> str:
     """Add one skill folder's skill to `found`, or return why it was left out."""
     if not NAME.fullmatch(name):
-        return "the folder name must be lowercase letters, digits and hyphens (at most 40)"
+        return _SAID["skill_name"]
     try:
         with descend(skills_fd, name) as folder:
             text = read_file(folder, SKILL_FILE, MAX_SKILL_BYTES)
     except FileNotFoundError:
-        return "has no SKILL.md"
+        return _SAID["no_file"]
     except ValueError as error:
         return str(error)
     head = front_matter(text)
     description = head[0].get("description", "").strip() if head else ""
     if head is None or not description:
-        return "SKILL.md does not open with a --- block holding a description"
+        return _SAID["front"]
     body = _CONTROL.sub("", head[1]).strip()
     if not body:
-        return "SKILL.md has no instructions"
+        return _SAID["no_body"]
     shown = cut_at_word(tidy(description, MAX_DESCRIPTION_SOURCE), MAX_DESCRIPTION_CHARS)
     needs = tool_names(head[0].get("requires", ""))
     found.append(Skill(f"{plugin}:{name}", shown, body + "\n", plugin=True, requires=needs))
@@ -537,15 +535,18 @@ def _markets(
             folder = stack.enter_context(open_tree(root, *marketplace_parts(spec)))
             read = _marketplace_in(folder)
         except FileNotFoundError:
-            notes.append(f"marketplace {spec} is not downloaded: run `jarvisctl plugins update`")
+            notes.append(_SAID["marketplace_missing"].format(spec=spec))
         except ValueError as error:  # a marketplace that cannot be used is one such error
             notes.append(f"marketplace {spec}: {error}")
         else:
             if read.name in market:
-                notes.append(f"marketplace {spec} has the name {read.name}, which is taken")
+                notes.append(_SAID["marketplace_taken"].format(spec=spec, name=read.name))
             else:
                 market[read.name] = _Market(spec, read, folder)
-            notes.extend(f"marketplace {read.name}: left out {why}" for why in read.refused)
+            notes.extend(
+                _SAID["marketplace_left_out"].format(name=read.name, why=why)
+                for why in read.refused
+            )
     return market
 
 
@@ -559,7 +560,7 @@ def _plugin_skills(
         else:
             base = stack.enter_context(descend(market.folder, *entry.source.path))
     except FileNotFoundError:
-        return [], [f"{entry.name}: is not downloaded: run `jarvisctl plugins update`"]
+        return [], [f"{entry.name}: {_SAID['missing']}"]
     except ValueError as error:
         return [], [f"{entry.name}: {error}"]
     return _skills_of(base, entry.name)
@@ -613,11 +614,12 @@ def load(settings: config.PluginsConfig, data_dir: Path) -> Loaded:
         for ref in settings.enabled:
             name, _, called = ref.partition("@")
             if called not in market:
-                notes.append(f"{ref}: its marketplace is not added")
+                notes.append(f"{ref}: {_SAID['not_added']}")
                 continue
             entry = market[called].read.entry(name)
             if entry is None:
-                notes.append(f"{ref}: marketplace {called} lists no plugin {name}")
+                why = _SAID["not_listed"].format(marketplace=called, name=name)
+                notes.append(f"{ref}: {why}")
                 continue
             got, why = _plugin_skills(root, market[called], entry, stack)
             notes.extend(why)
@@ -638,10 +640,8 @@ def _unshared(gathered: list[tuple[str, Skill]], notes: list[str]) -> list[Skill
         sources.setdefault(skill.name, set()).add(called)
     for name, called in sources.items():
         if len(called) > 1:
-            notes.append(
-                f"{name} is in marketplaces {' and '.join(sorted(called))}, so it is not read: "
-                "enable the plugin from one of them only"
-            )
+            both = " and ".join(sorted(called))
+            notes.append(_SAID["shared_name"].format(name=name, marketplaces=both))
     return [skill for _, skill in gathered if len(sources[skill.name]) == 1]
 
 
@@ -653,14 +653,12 @@ def _within_limits(
     room = MAX_DESCRIPTIONS_CHARS
     for skill in skills:
         if len(found) >= MAX_PLUGIN_SKILLS:
-            notes.append(f"only {MAX_PLUGIN_SKILLS} plugin skills are read")
+            notes.append(_SAID["count"].format(limit=MAX_PLUGIN_SKILLS))
             break
         hidden = skill.name in settings.hide
         if not hidden and len(skill.description) > room:
-            notes.append(
-                f"{skill.name}: all descriptions together may be "
-                f"{MAX_DESCRIPTIONS_CHARS} characters"
-            )
+            why = _SAID["descriptions"].format(limit=MAX_DESCRIPTIONS_CHARS)
+            notes.append(f"{skill.name}: {why}")
             continue
         found.append(skill)
         room -= 0 if hidden else len(skill.description)
@@ -670,9 +668,7 @@ def _within_limits(
 def _arranged(settings: config.PluginsConfig, found: tuple[Skill, ...], notes: list[str]) -> Loaded:
     """Decide each channel's always-on skills, within the size limits."""
     by_name = {skill.name: skill for skill in found}
-    notes.extend(
-        f"hide names {name}, which is not loaded" for name in settings.hide if name not in by_name
-    )
+    notes.extend(_SAID["hide"].format(name=name) for name in settings.hide if name not in by_name)
     sections: dict[str, str] = {}
     active: list[tuple[str, tuple[str, ...]]] = []
     for channel in CHANNELS:
@@ -681,18 +677,18 @@ def _arranged(settings: config.PluginsConfig, found: tuple[Skill, ...], notes: l
         for name in cast("list[str]", getattr(settings.always_on, channel)):
             skill = by_name.get(name)
             if skill is None:
-                notes.append(f"always_on.{channel} names {name}, which is not loaded")
+                notes.append(_SAID["always_on"].format(channel=channel, name=name))
                 continue
             size = len(skill.body.encode())
             if size > MAX_ALWAYS_ON_BYTES:
+                why = _SAID["too_long"]
                 notes.append(
-                    f"{name} is too long to be always on in the {channel} ({size} bytes, at most "
-                    f"{MAX_ALWAYS_ON_BYTES}): it is listed and read with read_skill instead"
+                    why.format(name=name, channel=channel, size=size, limit=MAX_ALWAYS_ON_BYTES)
                 )
             elif total + size > MAX_ALWAYS_ON_TOTAL_BYTES:
+                why = _SAID["too_much"]
                 notes.append(
-                    f"{name} is not always on in the {channel}: all always-on skills together "
-                    f"may be {MAX_ALWAYS_ON_TOTAL_BYTES} bytes"
+                    why.format(name=name, channel=channel, limit=MAX_ALWAYS_ON_TOTAL_BYTES)
                 )
             else:
                 total += size

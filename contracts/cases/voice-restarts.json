@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {"about": "the model runs", "units": {"jarvis.service": "active", "jarvis-strata.service": "active"}, "calls": ["is-active jarvis.service", "reset-failed jarvis.service", "is-active jarvis-strata.service", "restart jarvis.service"], "restarted": true},
+    {"about": "the model is being loaded", "units": {"jarvis.service": "active", "jarvis-strata.service": "activating"}, "calls": ["is-active jarvis.service", "reset-failed jarvis.service", "is-active jarvis-strata.service", "restart jarvis.service"], "restarted": true},
+    {"about": "the model is off", "units": {"jarvis.service": "active", "jarvis-strata.service": "inactive"}, "calls": ["is-active jarvis.service", "reset-failed jarvis.service", "is-active jarvis-strata.service", "restart jarvis.service --job-mode=ignore-requirements"], "restarted": true},
+    {"about": "the model server failed", "units": {"jarvis.service": "active", "jarvis-strata.service": "failed"}, "calls": ["is-active jarvis.service", "reset-failed jarvis.service", "is-active jarvis-strata.service", "restart jarvis.service --job-mode=ignore-requirements"], "restarted": true},
+    {"about": "the voice service restarts itself", "units": {"jarvis.service": "active", "jarvis-strata.service": "active"}, "at_once": true, "calls": ["is-active jarvis.service", "reset-failed jarvis.service", "is-active jarvis-strata.service", "--no-block restart jarvis.service"], "restarted": true},
+    {"about": "the voice service restarts itself, the model is off", "units": {"jarvis.service": "active", "jarvis-strata.service": "inactive"}, "at_once": true, "calls": ["is-active jarvis.service", "reset-failed jarvis.service", "is-active jarvis-strata.service", "--no-block restart jarvis.service --job-mode=ignore-requirements"], "restarted": true},
+    {"about": "systemd refuses", "units": {"jarvis.service": "active", "jarvis-strata.service": "inactive"}, "fails": true, "calls": ["is-active jarvis.service", "reset-failed jarvis.service", "is-active jarvis-strata.service", "restart jarvis.service --job-mode=ignore-requirements"], "restarted": false},
+    {"about": "the voice service is off", "units": {"jarvis.service": "inactive", "jarvis-strata.service": "active"}, "calls": ["is-active jarvis.service"], "restarted": true},
+    {"about": "the voice service failed", "units": {"jarvis.service": "failed", "jarvis-strata.service": "inactive"}, "calls": ["is-active jarvis.service"], "restarted": true},
+    {"about": "the voice service is starting", "units": {"jarvis.service": "activating", "jarvis-strata.service": "inactive"}, "calls": ["is-active jarvis.service"], "restarted": true}
+  ]
+}

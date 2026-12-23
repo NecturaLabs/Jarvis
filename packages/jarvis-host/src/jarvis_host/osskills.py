@@ -24,64 +24,45 @@ import stat
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.operations import Operation, OperationError, Result, cut_inert, inert_chars
 from jarvis.policy import Origin
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 log = logging.getLogger(__name__)
 
-ROOT = Path("/usr/share/omarchy/default/agents/skills")
+_LIMITS: Final[dict[str, int]] = contract.SKILLS["limits"]["omarchy"]
+_FACTS: Final[dict[str, Any]] = contract.SKILLS["omarchy"]
+_SAID: Final[dict[str, dict[str, str]]] = contract.SKILLS["said"]
+ROOT = Path(_FACTS["root"])
 OWNER = 0  # the folders and files must be root's, as the OS packages install them
-SKILL_FILE = "SKILL.md"
-MAX_FILE_BYTES = 256_000
-MAX_DESCRIPTION_CHARS = 800
-MAX_SUMMARY_CHARS = 300
-MAX_CATALOG_CHARS = 900  # names, summaries and file names together, in the prompt and the schema
+SKILL_FILE: Final[str] = _FACTS["file"]
+MAX_FILE_BYTES: Final = _LIMITS["bytes"]
+MAX_DESCRIPTION_CHARS: Final = _LIMITS["description"]
+MAX_SUMMARY_CHARS: Final = _LIMITS["summary"]
+# Names, summaries and file names together, in the prompt and the schema.
+MAX_CATALOG_CHARS: Final = _LIMITS["catalog"]
 MIN_TOOL_TEXT_CHARS = 500  # the lowest `tool_text_chars` the config allows
-VERSION_CHARS = 8  # of a file's SHA-256, naming its version between parts
+VERSION_CHARS: Final = _LIMITS["version"]  # of a file's SHA-256, naming its version between parts
 # A part's title and continuation lines and the agent's wrapper, within the tool result's room.
-HEADROOM = 200
-INDEX_CHARS = 450  # the most the list of headings may take of part 1
-MIN_INDEX_ROOM = 120  # a part 1 with less room than this to spare has no list
-MIN_PART_ROOM = 40  # the least a part may hold, so a tiny cap never loops
-MAX_HEADING_CHARS = 40
-INDEX_LEAD = "Headings: "
-SHORT_BELOW = 1500  # a tool cap under this gets the short note
+HEADROOM: Final = _LIMITS["headroom"]
+INDEX_CHARS: Final = _LIMITS["index"]  # the most the list of headings may take of part 1
+MIN_PART_ROOM: Final[int] = contract.SKILLS["limits"]["part"]["least"]  # so a tiny cap never loops
+MAX_HEADING_CHARS: Final = _LIMITS["heading"]
+INDEX_LEAD: Final = _SAID["omarchy"]["headings"]
+SHORT_BELOW: Final = _LIMITS["short_below"]  # a tool cap under this gets the short note
 # Said after every part of every guide (Jarvis's words; owner's decision 11, 2026-11-30).
-NOTE = (
-    "Jarvis's note on this guide: it is reference text written for a coding agent. You cannot "
-    "run its commands or change a file, so explain the steps and give the owner the change and "
-    "the command to run; never say it ran or that it worked. You can read the settings under "
-    "~/.config that you may read, never change them. Where the guide names something you have a "
-    "tool for, use the tool: a reminder is schedule_add, a screenshot pc_screenshot, power "
-    "pc_power, opening a program open_app."
-)
-SHORT_NOTE = (
-    "Jarvis's note: reference text for a coding agent. You cannot run its commands: give the "
-    "owner the command and never say it ran."
-)
+NOTE: Final[str] = _FACTS["note"]
+SHORT_NOTE: Final[str] = _FACTS["short_note"]
 # Added for one guide, by its folder name.
-NOTES = {
-    "diagnose-crash": (
-        " This guide needs commands on the owner's PC: ask the owner to run `coredumpctl info` "
-        "for the program and `coredumpctl list`, and to paste the output; say only what that "
-        "shows. Never offer to mute notifications or send a report."
-    ),
-    "omarchy-app": (
-        " Make the project in your workspace, not ~/Work, and say where. Never install a "
-        "package: tell the owner the exact command to run."
-    ),
-}
+NOTES: Final[dict[str, str]] = _FACTS["notes"]
 # What each guide Jarvis knows is about, in its own words; a guide not here is described by its
 # own first sentence. Where a guide may be used: `available`.
-SUMMARIES = {
-    "omarchy": (
-        "Changing how Omarchy looks and works: Hyprland (keys, monitors, windows), the bar and "
-        "idle, themes and fonts, hooks, screenshots and recordings."
-    ),
-    "diagnose-crash": "Why a program crashed, worked out from its core dump.",
-    "omarchy-app": "Building a desktop app for Omarchy in Qt Quick.",
-}
+SUMMARIES: Final[dict[str, str]] = _FACTS["summaries"]
 
 _SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}\.md")
@@ -121,7 +102,7 @@ class OsSkill:
                 first = sentence
                 break
         else:
-            return f"The {self.name} guide."
+            return _SAID["prompt"]["omarchy_unknown"].format(name=self.name)
         if len(first) > MAX_SUMMARY_CHARS:
             first = first[: MAX_SUMMARY_CHARS - 1].rsplit(" ", 1)[0] + "…"
         return first
@@ -215,8 +196,7 @@ def _text(fd: int) -> str:
     finally:
         os.close(fd)
     if len(data) > MAX_FILE_BYTES:
-        msg = "That Omarchy skill file is too large to read."
-        raise OperationError(msg)
+        raise OperationError(_SAID["omarchy"]["large"])
     return data.decode("utf-8", errors="replace")
 
 
@@ -279,9 +259,7 @@ def _fitted(skills: list[OsSkill]) -> tuple[OsSkill, ...]:
     for skill in skills:
         core = replace(skill, files=(SKILL_FILE,))
         if core.catalog_chars() > room:
-            log.warning(
-                "Omarchy's skill %s does not fit in the catalog; it is left out", skill.name
-            )
+            say_left_out(skill.name)
             continue
         room -= core.catalog_chars()
         cores.append(core)
@@ -292,14 +270,18 @@ def _fitted(skills: list[OsSkill]) -> tuple[OsSkill, ...]:
         for file in full[core.name].files[1:]:
             cost = len(core.name) + len(file) + 4
             if cost > room:
-                log.warning(
-                    "Omarchy's %s/%s does not fit in the catalog; it is left out", core.name, file
-                )
+                say_left_out(core.name, file)
                 continue
             room -= cost
             files.append(file)
         found.append(replace(core, files=tuple(files)))
     return tuple(found)
+
+
+def say_left_out(skill: str, file: str | None = None) -> None:
+    """Say in the log that a guide, or one of its files, is not offered."""
+    what = f"skill {skill}" if file is None else f"{skill}/{file}"
+    log.warning("Omarchy's %s does not fit in the catalog; it is left out", what)
 
 
 def catalog() -> tuple[OsSkill, ...]:
@@ -314,11 +296,10 @@ def available(
 
     A crash is diagnosed in a window, not by voice; an app is built in coding mode only.
     """
-    left_out = {
-        "diagnose-crash": channel == "voice",
-        "omarchy-app": not coding,
-    }
-    return tuple(skill for skill in found if not left_out.get(skill.name))
+    left_out: set[str] = set(_FACTS["not_by_voice"]) if channel == "voice" else set()
+    if not coding:
+        left_out |= set(_FACTS["coding_only"])
+    return tuple(skill for skill in found if skill.name not in left_out)
 
 
 def note(skill: str, max_chars: int) -> str:
@@ -363,8 +344,7 @@ def _read(root: Path, owner: int, skill: str, file: str) -> str:
     try:
         fd = _open_file(root, owner, skill, file)
     except OSError as err:
-        msg = "That Omarchy skill file is not there."
-        raise OperationError(msg) from err
+        raise OperationError(_SAID["omarchy"]["missing"]) from err
     return _text(fd)
 
 
@@ -424,7 +404,7 @@ def _index(text: str, spans: list[tuple[int, int]]) -> str:
         part = next(
             n for n, (_start, end) in enumerate(spans, 1) if offset < end or n == len(spans)
         )
-        entry = f"{title} (part {part})"
+        entry = _SAID["omarchy"]["heading"].format(title=title, part=part)
         if inert_chars(entry) + 2 + used > INDEX_CHARS - 1:
             entries.append("…")
             break
@@ -438,15 +418,7 @@ def prompt_section(skills: tuple[OsSkill, ...]) -> str:
     if not skills:
         return ""
     lines = "\n".join(f"  - {skill.name}: {skill.summary()}" for skill in skills)
-    return (
-        "- Omarchy's guides: this PC runs Omarchy, which ships these guides, written for coding "
-        "agents. To answer a question one of them covers, call os_skill with its SKILL.md first "
-        "and read further parts when it says there are more. Explain what they say with your own "
-        "tools. You can read the settings under ~/.config that you may read, never change them: "
-        "give the owner the change and the command to run, and never say it was made or "
-        "checked; never run a command from a guide, and one that holds only commands is for "
-        f"explaining only.\n{lines}\n"
-    )
+    return _SAID["prompt"]["omarchy"].format(lines=lines)
 
 
 def _part(text: str, key: str, part: int, version: str, max_chars: int) -> str:
@@ -463,37 +435,63 @@ def _part(text: str, key: str, part: int, version: str, max_chars: int) -> str:
         spans = bounds(text, room, room - INDEX_CHARS)
         listing = _index(text, spans) if part == 1 else ""
     if part > len(spans):
-        msg = f"{key} has only {len(spans)} parts."
-        raise OperationError(msg)
+        raise OperationError(_SAID["read"]["parts"].format(name=key, count=len(spans)))
     start, end = spans[part - 1]
-    more = f"\n(Continued in part {part + 1}, version {version}.)" if part < len(spans) else ""
-    title = f"{key} (part {part} of {len(spans)}):"
+    said = _SAID["omarchy"]
+    more = "\n" + said["more"].format(next=part + 1, version=version) if part < len(spans) else ""
+    title = said["title"].format(file=key, part=part, count=len(spans))
     return f"{title}\n{listing}{text[start:end]}{more}"
 
 
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where the guides lie, whose they must be, and the most characters of one result."""
+
+    max_chars: int
+    root: Path
+    owner: int
+
+
+def read_part(key: str, part: int, version: str | None, place: Place) -> Result:
+    """Return one part of the guide file `key` (`skill/file`), read now.
+
+    Raises:
+        OperationError: it cannot be read, is no longer the `version` an earlier part named, or
+            has fewer parts.
+    """
+    skill, _, file = key.partition("/")
+    text = _read(place.root, place.owner, skill, file)
+    now = hashlib.sha256(text.encode()).hexdigest()[:VERSION_CHARS]
+    if version is not None and version != now:
+        raise OperationError(_SAID["omarchy"]["changed"].format(file=key))
+    shown = _part(text, key, part, now, place.max_chars)
+    return Result(shown, Origin.OS_SKILL, note=note(skill, place.max_chars))
+
+
 def os_skill_operation(
-    skills: tuple[OsSkill, ...], *, max_chars: int, root: Path, owner: int
+    skills: tuple[OsSkill, ...],
+    *,
+    max_chars: int,
+    root: Path,
+    owner: int,
+    read: Callable[[str, int, str | None], Result] | None = None,
 ) -> Operation:
-    """Return `os_skill`, which reads one part of one listed file of an Omarchy skill."""
-    listed = {
-        f"{skill.name}/{file}": (skill.name, file) for skill in skills for file in skill.files
-    }
+    """Return `os_skill`, which reads one part of one listed file of an Omarchy skill.
+
+    `read` gives a part in place of `read_part`.
+    """
+    listed = [f"{skill.name}/{file}" for skill in skills for file in skill.files]
 
     def run(args: dict[str, object]) -> Result:
         key = str(args["file"])
-        skill, file = listed[key]
+        if key not in listed:
+            raise OperationError(_SAID["omarchy"]["missing"])
         part = int(str(args.get("part", 1)))
-        text = _read(root, owner, skill, file)
-        version = hashlib.sha256(text.encode()).hexdigest()[:VERSION_CHARS]
-        asked = str(args.get("version", version))
-        if asked != version:
-            msg = f"{key} changed since that version was read; read it again from part 1."
-            raise OperationError(msg)
-        return Result(
-            _part(text, key, part, version, max_chars),
-            Origin.OS_SKILL,
-            note=note(skill, max_chars),
-        )
+        version = args.get("version")
+        asked = None if version is None else str(version)
+        if read is not None:
+            return read(key, part, asked)
+        return read_part(key, part, asked, Place(max_chars, root, owner))
 
     return Operation(
         "os_skill",

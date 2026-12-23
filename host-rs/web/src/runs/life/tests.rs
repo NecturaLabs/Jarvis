@@ -7,7 +7,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use super::*;
+use super::{super::queue::Place, *};
 use crate::{
     runs::files::Scratch,
     store::{Db, access::Access, usage::Usage},
@@ -280,7 +280,8 @@ async fn a_message_whose_worker_dies_waits_first_and_is_held() {
 
 /// What a start goes on with, by its words, and that it asked first what is left of each.
 async fn goes_on(now: &mut Serves, many: usize) -> Vec<String> {
-    tokio::spawn(Arc::clone(&now.life).resume());
+    let cut = now.life.reserve().await;
+    tokio::spawn(Arc::clone(&now.life).resume(cut));
     let mut words = Vec::new();
     for _ in 0..2 * many {
         let mut worker = now.work().await;
@@ -358,7 +359,8 @@ async fn a_request_that_has_its_reply_or_is_given_up_is_not_done_again() {
         drop(worker);
         first.is_free("one").await;
         let mut second = state.serve();
-        tokio::spawn(Arc::clone(&second.life).resume());
+        let cut = second.life.reserve().await;
+        tokio::spawn(Arc::clone(&second.life).resume(cut));
         let mut worker = second.work().await;
         assert_eq!(worker.asked["do"], "recover");
         worker.answers(left).await;
@@ -378,7 +380,8 @@ async fn a_request_that_is_stopped_before_it_goes_on_is_kept_with_what_it_did() 
     drop(worker);
     first.is_free("one").await;
     let mut second = state.serve();
-    tokio::spawn(Arc::clone(&second.life).resume());
+    let cut = second.life.reserve().await;
+    tokio::spawn(Arc::clone(&second.life).resume(cut));
     let mut worker = second.work().await;
     assert!(second.life.stop("one", "1", "", Manner::default()));
     let file = std::fs::read(worker.asked["file"].as_str().unwrap()).unwrap();
@@ -438,4 +441,383 @@ async fn a_stop_that_came_first_holds_after_a_restart_too() {
     second.work().await.ends("done").await;
     second.is_free("one").await;
     second.asks_for_nothing();
+}
+
+/// The words that wait in a chat, as a server that starts now finds them.
+fn found(state: &State, profile: &str) -> Vec<String> {
+    let view = Queues::new(state.0.0.clone()).view(profile, CHAT);
+    let items = view["items"].as_array().unwrap().iter();
+    items
+        .map(|item| item["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_request_goes_on_before_a_new_message() {
+    let state = State::new();
+    let mut first = state.serve();
+    first.start(message("one", "1", CHAT)).await;
+    let worker = first.work().await;
+    first.python.abort();
+    drop(worker);
+    first.is_free("one").await;
+    let mut second = state.serve();
+    let cut = second.life.reserve().await;
+    let new = second.life.start(message("one", "2", CHAT)).await;
+    assert!(matches!(new, Err(NotStarted::Refused(Refused::Busy))));
+    // Another program has the account's folder for a moment longer.
+    let other = lease(&run::folder(second.life.root(), "one")).unwrap();
+    tokio::spawn(Arc::clone(&second.life).resume(cut));
+    sleep(AGAIN / 2).await;
+    second.asks_for_nothing();
+    drop(other);
+    assert_eq!(second.work().await.asked["do"], "recover");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_page_hears_that_a_cut_request_was_stopped() {
+    let state = State::new();
+    let mut first = state.serve();
+    let one = first.start(message("one", "1", CHAT)).await;
+    let mut worker = first.work().await;
+    let two = first.start(message("two", "2", CHAT)).await; // it waits in the line
+    assert_eq!(first.life.line.drain().len(), 2); // before their runs are set aside
+    assert_eq!(worker.hear().await["cut"], true);
+    worker.ends("stopped").await;
+    for (profile, run) in [("one", one), ("two", two)] {
+        first.is_free(profile).await;
+        assert_eq!(run.ended().0, None);
+        assert!(!state.kept(profile).is_empty(), "it goes on later");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_loses_no_words_on_their_way() {
+    let state = State::new();
+    let mut first = state.serve();
+    let run = first.start(message("one", "1", CHAT)).await;
+    let mut worker = first.work().await;
+    for words in ["Added", "Later"] {
+        assert!(first.life.adds(&run, &waiting(words)));
+    }
+    assert_eq!(found(&state, "one"), ["Added", "Later"]);
+    worker.say(json!({"say": "reads"})).await;
+    for _ in 0..2 {
+        assert_eq!(worker.hear().await["say"], "steer");
+    }
+    let took = json!({"say": "event", "kind": "steered", "values": {"count": 1}});
+    worker.say(took).await;
+    worker.keeps().await;
+    assert_eq!(found(&state, "one"), ["Later"]); // the checkpoint has the other
+    worker.ends("done").await;
+    let next = first.work().await;
+    assert_eq!(next.words(), "Later");
+    assert_eq!(found(&state, "one"), [""; 0]); // its own file has it
+
+    let queues = &first.life.queues;
+    let item = waiting("Taken");
+    queues.add("two", CHAT, item.clone(), Place::Last).unwrap();
+    assert_eq!(queues.take("two", CHAT, &item.id).unwrap().text, "Taken");
+    assert_eq!(found(&state, "two"), ["Taken"]);
+    queues.drop_session("two", "browser");
+    assert_eq!(found(&state, "two"), [""; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_of_the_queue_is_in_one_place_after_a_crash_and_goes_back_when_it_fails() {
+    let state = State::new();
+    let mut first = state.serve();
+    let item = waiting("Queued");
+    let queues = &first.life.queues;
+    queues.add("one", CHAT, item.clone(), Place::Last).unwrap();
+    assert!(first.life.start_next("one", None).await.is_some());
+    let worker = first.work().await;
+    first.python.abort();
+    drop(worker);
+    first.is_free("one").await;
+    // As when it crashed between the two files.
+    Queues::new(state.0.0.clone())
+        .add("one", CHAT, item, Place::Last)
+        .unwrap();
+
+    let mut second = state.serve();
+    let cut = second.life.reserve().await;
+    assert_eq!(second.life.queues.view("one", CHAT)["items"], json!([]));
+    tokio::spawn(Arc::clone(&second.life).resume(cut));
+    let mut worker = second.work().await;
+    let file = std::fs::read(worker.asked["file"].as_str().unwrap()).unwrap();
+    let mut meta: Value = serde_json::from_slice(&file).unwrap();
+    meta.as_object_mut().unwrap().remove("queued"); // the Python server reads past it
+    worker.answers(meta).await;
+    let worker = second.work().await;
+    assert_eq!(worker.words(), "Queued");
+    worker.ends("error").await;
+    second.is_free("one").await;
+    assert_eq!(found(&state, "one"), ["Queued"]);
+    assert_eq!(second.life.queues.view("one", CHAT)["held"], true);
+}
+
+/// The program crashes after it saved where to go on, or once the reply was saved, and before it let go
+/// of the words that are in there.
+#[tokio::test(flavor = "multi_thread")]
+async fn added_words_that_a_request_has_are_not_sent_again_after_a_crash() {
+    for is_over in [false, true] {
+        let state = State::new();
+        let mut first = state.serve();
+        let run = first.start(message("one", "1", CHAT)).await;
+        let mut worker = first.work().await;
+        let items = ["First", "Second", "Third"].map(waiting);
+        for item in &items {
+            assert!(first.life.adds(&run, item));
+        }
+        worker.say(json!({"say": "reads"})).await;
+        for _ in &items {
+            worker.hear().await;
+        }
+        let took = |count| json!({"say": "event", "kind": "steered", "values": {"count": count}});
+        worker.say(took(1)).await;
+        worker.keeps().await;
+        worker.say(took(2)).await;
+        worker
+            .say(json!({"say": "event", "kind": "text", "values": {}}))
+            .await;
+        timeout(SOON, async {
+            while run.ended().1 < 3 {
+                sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap();
+        first.python.abort();
+        drop(worker);
+        first.is_free("one").await;
+        let queue = state.0.0.join("queues/one.json");
+        std::fs::remove_file(queue).unwrap();
+        let before = Queues::new(state.0.0.clone());
+        for item in items {
+            before.add("one", CHAT, item, Place::Last).unwrap();
+        }
+
+        let mut second = state.serve();
+        let cut = second.life.reserve().await;
+        assert_eq!(found(&state, "one"), ["Second", "Third"]);
+        tokio::spawn(Arc::clone(&second.life).resume(cut));
+        let mut worker = second.work().await;
+        let left = if is_over { json!(CHAT) } else { json!(null) };
+        worker.answers(left).await;
+        second.is_free("one").await;
+        let left: &[&str] = if is_over {
+            &["Third"]
+        } else {
+            &["Second", "Third"]
+        };
+        assert_eq!(found(&state, "one"), left);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_back_in_the_queue_before_its_own_file_goes() {
+    let state = State::new();
+    let mut now = state.serve();
+    // More than a pipe holds, so that who writes it waits until all of it is read.
+    let item = waiting(&"é".repeat(15_000));
+    let queues = &now.life.queues;
+    queues.add("one", CHAT, item, Place::Last).unwrap();
+    assert!(now.life.start_next("one", None).await.is_some());
+    let worker = now.work().await;
+    let written = format!("queues/one.json.{}.tmp", std::process::id());
+    let written = state.0.0.join(written);
+    let made = std::process::Command::new("mkfifo").arg(&written).status();
+    assert!(made.unwrap().success());
+    tokio::spawn(worker.ends("error"));
+    let folder = run::folder(&state.0.0, "one");
+    let reads = tokio::task::spawn_blocking(move || {
+        let mut words = String::new();
+        let mut file = std::fs::File::open(written).unwrap();
+        let kept = std::fs::read_dir(folder).unwrap().flatten();
+        let is_kept = kept
+            .map(|entry| entry.path())
+            .any(|path| path.extension().is_some_and(|kind| kind == "json"));
+        std::io::Read::read_to_string(&mut file, &mut words).unwrap();
+        (is_kept, words)
+    });
+    let (is_kept, words) = timeout(SOON, reads).await.unwrap().unwrap();
+    assert!(is_kept);
+    assert!(words.len() > 1 << 16);
+    now.is_free("one").await;
+    assert_eq!(state.kept("one"), [""; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_waited_is_worked_on_only_for_who_is_signed_in() {
+    let state = State::new();
+    let mut now = state.serve();
+    let item = Queued {
+        session: "ended".to_owned(),
+        ..waiting("Queued")
+    };
+    now.life.queues.add("one", CHAT, item, Place::Last).unwrap();
+    let run = now.life.start_next("one", None).await.unwrap();
+    now.is_free("one").await;
+    assert_eq!(run.ended().0, Some("error"));
+    now.asks_for_nothing();
+    assert_eq!(now.life.queues.view("one", CHAT)["held"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_of_a_request_waits_after_its_browser_signed_out() {
+    let state = State::new();
+    let mut now = state.serve();
+    let run = now.start(message("one", "1", CHAT)).await;
+    let mut worker = now.work().await;
+    assert!(now.life.adds(&run, &waiting("Added")));
+    now.life.end_session("one", "browser");
+    let told = worker.hear().await;
+    assert_eq!(
+        (&told["say"], &told["signed_out"]),
+        (&json!("stop"), &json!(true))
+    );
+    worker.ends("stopped").await;
+    now.is_free("one").await;
+    assert_eq!(found(&state, "one"), [""; 0]);
+    now.asks_for_nothing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_accounts_request_is_told_to_stop() {
+    let state = State::new();
+    let mut now = state.serve();
+    now.start(message("one", "1", CHAT)).await;
+    let mut worker = now.work().await;
+    let db = Connection::open(state.0.0.join("access")).unwrap();
+    db.execute("DELETE FROM approved_profile WHERE profile = 'one'", [])
+        .unwrap();
+    assert_eq!(worker.hear().await["say"], "stop");
+    worker.ends("stopped").await;
+    now.is_free("one").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_browser_that_sent_a_request_adds_words_to_it() {
+    let state = State::new();
+    let now = state.serve();
+    let run = now.start(message("one", "1", CHAT)).await;
+    let other = Queued {
+        session: "another".to_owned(),
+        ..waiting("Added")
+    };
+    assert!(!now.life.adds(&run, &other));
+    assert_eq!(found(&state, "one"), [""; 0]);
+    assert!(now.life.adds(&run, &waiting("Added")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_request_has_the_owners_rights_only_while_its_account_does() {
+    for (profile, is_owner) in [("one", true), ("two", false)] {
+        let state = State::new();
+        let mut first = state.serve();
+        let send = Send {
+            web_owner: true,
+            ..message(profile, "1", CHAT)
+        };
+        first.start(send).await;
+        let worker = first.work().await;
+        first.python.abort();
+        drop(worker);
+        first.is_free(profile).await;
+
+        let mut second = state.serve();
+        let cut = second.life.reserve().await;
+        tokio::spawn(Arc::clone(&second.life).resume(cut));
+        let mut worker = second.work().await;
+        let file = std::fs::read(worker.asked["file"].as_str().unwrap()).unwrap();
+        let meta: Value = serde_json::from_slice(&file).unwrap();
+        assert_eq!(meta["web_owner"], true);
+        worker.answers(meta).await;
+        let worker = second.work().await;
+        assert_eq!(worker.asked["meta"]["web_owner"], is_owner);
+        worker.ends("done").await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_crash_left_of_a_request_that_was_over_is_deleted() {
+    let state = State::new();
+    let life = state.serve().life;
+    let folder = run::folder(life.root(), "one");
+    std::fs::create_dir_all(folder.join("a.1.pictures")).unwrap();
+    for name in [
+        "a.1.ndjson",
+        "a.1.cursor",
+        "b.2.json.7.tmp",
+        "b.2.json",
+        "b.2.ndjson",
+        "c.stop",
+    ] {
+        std::fs::write(folder.join(name), "words").unwrap();
+    }
+    life.reserve().await;
+    let mut left = state.kept("one");
+    left.sort();
+    assert_eq!(left, ["b.2.json", "b.2.ndjson", "c.stop"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_replaced_as_the_program_dies_is_kept_and_not_done_again() {
+    let state = State::new();
+    let mut first = state.serve();
+    first.start(message("one", "1", CHAT)).await;
+    let mut worker = first.work().await;
+    worker.keeps().await;
+    let how = Manner {
+        settles: false,
+        replaces: true,
+    };
+    assert!(first.life.stop("one", "1", "", how));
+    first.python.abort();
+    drop(worker);
+    let folder = run::folder(first.life.root(), "one");
+    let file = folder.join(format!("{CHAT}.1.json"));
+    let died = std::fs::read(&file).unwrap();
+    assert!(file.with_extension("stopped").exists());
+    first.is_free("one").await;
+    std::fs::write(&file, &died).unwrap(); // as it was when the program died
+    std::fs::write(file.with_extension("stopped"), "replaced").unwrap();
+
+    let mut second = state.serve();
+    let cut = second.life.reserve().await;
+    tokio::spawn(Arc::clone(&second.life).resume(cut));
+    let mut worker = second.work().await;
+    worker.answers(serde_json::from_slice(&died).unwrap()).await;
+    let mut worker = second.work().await;
+    assert_eq!(
+        (&worker.asked["do"], &worker.asked["replaced"]),
+        (&json!("keep"), &json!(true))
+    );
+    worker.answers(json!(true)).await;
+    second.is_free("one").await;
+    assert_eq!(state.kept("one"), [""; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_replaced_in_the_line_is_kept_later_when_the_python_server_is_gone() {
+    let state = State::new();
+    let mut first = state.serve();
+    first.start(message("two", "1", CHAT)).await;
+    let holds = first.work().await;
+    let run = first.start(message("one", "2", CHAT)).await;
+    let how = Manner {
+        settles: true,
+        replaces: true,
+    };
+    assert!(first.life.stop("one", "2", "", how));
+    let keeps = first.work().await;
+    assert_eq!(keeps.asked["do"], "keep");
+    first.python.abort();
+    // With the server, each of its workers ends.
+    drop((holds, keeps));
+    first.is_free("one").await;
+    assert_eq!(run.ended().0, None);
+    let names = [format!("{CHAT}.2.json"), format!("{CHAT}.2.stopped")];
+    assert!(names.iter().all(|name| state.kept("one").contains(name)));
 }

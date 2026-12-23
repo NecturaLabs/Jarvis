@@ -2,9 +2,9 @@
 
 `jarvisctl uninstall` goes by this record (ADR 0019): it removes the user units by name, the
 environment the installer synced and the `jarvisctl` command link it made in `~/.local/bin`. The
-model folders Jarvis made are listed too, and stay. The record is a private file in the state
-folder; an install from before it has none, and `jarvisctl uninstall` then falls back on the known
-names.
+record is a private file in the state folder; an install from before it has none, and `jarvisctl
+uninstall` then falls back on the known names. Records of earlier releases also list `folders` for
+models, which nothing removes any more: that list is not read, and goes with the next change.
 """
 
 import json
@@ -14,6 +14,7 @@ from typing import cast
 
 from jarvis import paths
 from jarvis.secretfile import read_private, write_private_json
+from jarvis_host.services import said
 
 VERSION = 1
 
@@ -27,6 +28,14 @@ def link_file() -> Path:
     return Path.home() / ".local" / "bin" / "jarvisctl"
 
 
+def real_place(path: Path) -> Path:
+    """Return `path` with the links on the way to it followed, but not one at its own name.
+
+    A checkout reached through a linked folder has two paths, and this is the same for both.
+    """
+    return path.parent.resolve() / path.name
+
+
 def record_file() -> Path:
     """Return the install record, `installed.json` in the state folder."""
     return paths.state_dir() / "installed.json"
@@ -34,12 +43,11 @@ def record_file() -> Path:
 
 @dataclass(frozen=True, slots=True)
 class Installed:
-    """What one install created: unit names, the environment, the command link, model folders."""
+    """What one install created: unit names, the environment and the command link."""
 
     units: tuple[str, ...] = ()
     venv: Path | None = None
     link: Path | None = None
-    folders: tuple[Path, ...] = ()
 
     def as_json(self) -> dict[str, object]:
         """Return the record as the file holds it."""
@@ -48,7 +56,6 @@ class Installed:
             "units": list(self.units),
             "venv": str(self.venv or ""),
             "link": str(self.link or ""),
-            "folders": [str(folder) for folder in self.folders],
         }
 
 
@@ -56,8 +63,7 @@ def _path(value: object, key: str) -> Path | None:
     if not value:
         return None
     if not isinstance(value, str) or not Path(value).is_absolute():
-        msg = f"{record_file()}: {key} must be an absolute path"
-        raise RecordError(msg)
+        raise RecordError(said("record_path", path=record_file(), key=key))
     return Path(value)
 
 
@@ -65,8 +71,7 @@ def _texts(value: object, key: str) -> list[str]:
     if not isinstance(value, list) or not all(
         isinstance(v, str) for v in cast("list[object]", value)
     ):
-        msg = f"{record_file()}: {key} must be a list of names"
-        raise RecordError(msg)
+        raise RecordError(said("record_names", path=record_file(), key=key))
     return cast("list[str]", value)
 
 
@@ -80,25 +85,20 @@ def read() -> Installed | None:
     try:
         text = read_private(record_file())
     except OSError as exc:
-        msg = f"cannot read the install record: {exc}"
-        raise RecordError(msg) from exc
+        raise RecordError(said("record_unread", why=exc)) from exc
     if text is None:
         return None
     try:
         loaded: object = json.loads(text)
     except ValueError as exc:
-        msg = f"{record_file()} is not JSON: {exc}"
-        raise RecordError(msg) from exc
+        raise RecordError(said("record_no_json", path=record_file(), why=exc)) from exc
     data = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
     if data.get("version") != VERSION:
-        msg = f"{record_file()} is not an install record of version {VERSION}"
-        raise RecordError(msg)
-    folders = [_path(f, "folders") for f in _texts(data.get("folders", []), "folders")]
+        raise RecordError(said("record_version", path=record_file(), version=VERSION))
     return Installed(
         units=tuple(_texts(data.get("units", []), "units")),
         venv=_path(data.get("venv", ""), "venv"),
         link=_path(data.get("link", ""), "link"),
-        folders=tuple(f for f in folders if f is not None),
     )
 
 
@@ -107,7 +107,6 @@ def record(
     units: tuple[str, ...] = (),
     venv: Path | None = None,
     link: Path | None = None,
-    folders: tuple[Path, ...] = (),
 ) -> None:
     """Add what was just created to the record; what it held already stays.
 
@@ -122,7 +121,6 @@ def record(
         units=tuple(dict.fromkeys((*known.units, *units))),
         venv=venv or known.venv,
         link=link or known.link,
-        folders=tuple(dict.fromkeys((*known.folders, *folders))),
     )
     if updated != known or not record_file().exists():
         write_private_json(record_file(), updated.as_json())
@@ -142,5 +140,5 @@ def drop_units(*units: str) -> None:
     kept = tuple(unit for unit in known.units if unit not in units)
     write_private_json(
         record_file(),
-        Installed(kept, known.venv, known.link, known.folders).as_json(),
+        Installed(kept, known.venv, known.link).as_json(),
     )

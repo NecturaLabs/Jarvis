@@ -721,7 +721,8 @@ telling the page the run stopped, and exits. The engine checkpoints after each s
 and at compaction. The next one goes on from the checkpoint. It keeps the steering order, outside sources,
 elapsed time and used calls. If an action may have run after the checkpoint or there
 is none to go on from, the reply reports an interruption. Jarvis leaves the workspace in place for
-inspection. A stopped run stays stopped. A run cut three times or a removed profile ends
+inspection. A stopped run stays stopped. Queued messages and added words stay in the queue's file until the run's own
+file has them, so a crash loses none. A run cut three times or a removed profile ends
 recovery. The service keeps a private copy of attached images during recovery
 and removes it when the run ends. Earlier steps and restart notes stay with
 the answer. Unfinished attempts appear as unconfirmed. Event numbers continue

@@ -5,6 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     thread,
+    time::Duration,
 };
 
 use jarvis_settings::{
@@ -12,7 +13,7 @@ use jarvis_settings::{
     folders::{Folders, pure},
 };
 
-use crate::Refused;
+use crate::{Refused, contract::CONTRACT};
 
 /// The name of the host's folders. The terminal client has its own.
 const APP: &str = "jarvis-host";
@@ -43,7 +44,11 @@ pub struct Place {
     pub meminfo: PathBuf,
     /// Where the kernel says what each unit holds.
     pub cgroups: PathBuf,
-    folders: Folders,
+    /// How long to wait for another program that changes the mode or restarts the model server.
+    pub mode_wait: Duration,
+    /// How long to wait for another program that saves settings.
+    pub save_wait: Duration,
+    pub(crate) folders: Folders,
 }
 
 impl Place {
@@ -68,6 +73,8 @@ impl Place {
             sandbox,
             meminfo: "/proc/meminfo".into(),
             cgroups: "/sys/fs/cgroup".into(),
+            mode_wait: Duration::from_secs(CONTRACT.mode_lock_s),
+            save_wait: Duration::from_secs(5),
             folders: folders.clone(),
         })
     }
@@ -80,6 +87,11 @@ impl Place {
     pub fn settings(&self) -> Result<Settings, Refused> {
         let read = jarvis_settings::load(Path::new(&self.settings_file()), &self.folders);
         read.map_err(|refused| Refused(refused.said))
+    }
+
+    /// The first profile's folder for what Jarvis keeps. The second one uses its Spotify login.
+    pub fn live_state(&self) -> String {
+        format!("{}/{APP}", self.state_home)
     }
 
     pub fn settings_file(&self) -> String {

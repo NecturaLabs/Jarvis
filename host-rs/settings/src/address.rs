@@ -284,6 +284,17 @@ pub fn marketplace(source: &str) -> Result<(), Refused> {
     Ok(())
 }
 
+/// Where Git finds what [`marketplace`] takes: the host in lower case, and the path from it.
+pub fn repository(source: &str) -> Result<(String, String), Refused> {
+    marketplace(source)?;
+    if is_github_repository(source) {
+        let name = source.strip_suffix(".git").unwrap_or(source);
+        return Ok(("github.com".into(), format!("/{name}.git")));
+    }
+    let parts = Parts::of(source.strip_suffix('/').unwrap_or(source))?;
+    Ok((parts.host, parts.path.to_owned()))
+}
+
 /// Whether a resolver takes the end of a host name for a part of an address: `127.1`, `0x7f.1`.
 fn is_number(label: &str) -> bool {
     match label.strip_prefix("0x") {
@@ -294,7 +305,8 @@ fn is_number(label: &str) -> bool {
     }
 }
 
-fn is_github_repository(source: &str) -> bool {
+/// `owner/repo`, as GitHub names them.
+pub fn is_github_repository(source: &str) -> bool {
     let named = |name: &str| {
         (1..=100).contains(&name.len())
             && name

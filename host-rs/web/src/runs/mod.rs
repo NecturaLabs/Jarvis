@@ -20,7 +20,6 @@ mod titles;
 mod turn;
 
 pub use feed::Page;
-pub use inbox::Steer;
 pub use life::{Life, NotStarted, Send, Stores, new_id};
 pub use line::{Asked, Editing, Manner, Refused, Ticket};
 pub use pictures::are_there;

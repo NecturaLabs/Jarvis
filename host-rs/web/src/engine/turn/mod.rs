@@ -414,6 +414,7 @@ impl<'a> Run<'a> {
             "window": window,
             "effort": asked.effort,
             "run_id": asked.request,
+            "session": asked.session,
             "began": began,
             "web_state": asked.web_state,
             "web_owner": asked.is_owner,

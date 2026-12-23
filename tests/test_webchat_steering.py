@@ -81,6 +81,7 @@ def test_effort_limits_raise_a_lower_ceiling_to_the_chosen_effort() -> None:
     assert webconfig.effort_limits(chat, "extreme") == {}
 
 
+@pytest.mark.timeout(120)  # four engines, each in a sandbox of its own
 def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
     payloads: list[dict[str, Any]] = []
     model = _model(payloads)

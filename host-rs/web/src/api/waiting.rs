@@ -13,7 +13,7 @@ use super::{
     send::{MESSAGE, RUN, SENT, bad, id_or_none, named, typed, wish, wordless},
 };
 use crate::{
-    runs::{Kind, Manner, Place, Queued, Run, Steer, are_there, is_compact, new_id},
+    runs::{Kind, Manner, Place, Queued, Run, are_there, is_compact, new_id},
     store::access::Identity,
 };
 
@@ -101,13 +101,9 @@ impl Api {
         let running = self.life.run_of(profile, None).filter(is_named);
         let item = self.queued(asked, user, words)?;
         let is_identified = asked.body.get("identified") == Some(&Value::Bool(true));
-        let steer = Steer {
-            id: item.id.clone(),
-            text: item.text.clone(),
-        };
         if let Some(run) = &running
             && self.has_workspaces()?
-            && self.life.adds(run, &item.session, steer)
+            && self.life.adds(run, &item)
         {
             let mut said = json!({"steered": true});
             if is_identified {
@@ -250,6 +246,7 @@ impl Api {
         if let Some(run) = self.life.run_of(profile, Some(chat))
             && run.inbox.edit(id, words)
         {
+            self.life.queues.reword(profile, id, words);
             return Ok(fine(&self.tell_all(profile, &run)));
         }
         if !self.life.queues.edit(profile, chat, id, words) {
@@ -267,6 +264,7 @@ impl Api {
         if let Some(run) = self.life.run_of(profile, Some(chat))
             && let Some(Ok(words)) = run.inbox.claim(id, |_| Ok::<_, ()>(()))
         {
+            self.life.queues.let_go(profile, &[id.to_owned()]);
             let mut said = json!({"item": {"id": id, "text": words}});
             let mut all = self.tell_all(profile, &run);
             for name in ["queue", "steers"] {
@@ -309,7 +307,7 @@ impl Api {
                 match moved {
                     None => return Ok(gone()),
                     Some(Err(_)) => return Ok(full()),
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => queues.let_go(profile, &[id.to_owned()]),
                 }
             }
             let all = self.tell_all(profile, &run);
@@ -327,7 +325,7 @@ impl Api {
             }
             return Ok(fine(&said));
         }
-        let Some(item) = queues.remove(profile, chat, id) else {
+        let Some(item) = queues.take(profile, chat, id) else {
             return Ok(gone());
         };
         let elsewhere = |run: Option<Arc<Run>>| {
