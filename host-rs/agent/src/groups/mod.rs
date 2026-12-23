@@ -2,13 +2,17 @@
 
 mod apps;
 mod browser;
+mod calc;
 mod desktop;
 mod documents;
 mod files;
+pub(crate) mod guides;
 mod links;
 mod listed;
 mod media;
+mod memory;
 mod own;
+mod schedule;
 mod screen;
 mod shell;
 mod shown;
@@ -31,6 +35,10 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
     let listed = Arc::<listed::Listed>::default();
     vec![
         Box::new(own::Own),
+        Box::new(calc::Calculator),
+        Box::new(schedule::Schedule::new(place)),
+        Box::new(memory::Memories::new(place, session)),
+        Box::new(guides::Guides::new(values, place, session)),
         Box::new(stats::Stats),
         Box::new(files::Files::new(values, place)),
         Box::new(shell::Commands::new(values, place, session)),

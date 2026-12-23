@@ -104,6 +104,8 @@
         }
       },
       "prepares": true,
+      "hashed": ["drops", "note"],
+      "audit_text": false,
       "contained": true
     },
     "memory_save": {

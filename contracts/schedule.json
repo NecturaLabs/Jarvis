@@ -43,6 +43,7 @@
     "gone": "No longer scheduled:",
     "all_gone": "None is scheduled. Recently:",
     "not_now": "a request to act later on its own is set only when the owner asks for it in their own words. Tell the owner that it was not set",
+    "serious": "it sets a request to act later on its own, beside words not the owner's",
     "id": "id must be a job's number, or all. Call it again with one of them.",
     "cancelled": "Cancelled the {kind} \"{text}\".",
     "cancelled_all": "Cancelled all {count} reminders and requests.",

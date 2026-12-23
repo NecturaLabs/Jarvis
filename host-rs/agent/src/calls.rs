@@ -390,6 +390,7 @@ impl Calls<'_> {
         if let Some(tool) = tool.filter(|_| !NO_LOOK_UPS.contains(&name)) {
             turn.count(name, &wanted.args, tool.side_effect, &done);
         }
+        turn.forgets |= done.forgets;
         if self.goes_nowhere(turn, wanted, &done) {
             told.result.insert("last".into(), true.into());
         }

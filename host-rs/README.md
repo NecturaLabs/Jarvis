@@ -345,8 +345,8 @@ answers.
 
 ## `agent`: a whole request of the user of this PC
 
-What `jarvis_host/app.py` and the agent of `packages/jarvis` do around a request on the PC. No program uses it yet:
-so far it writes what the model reads before a request.
+What `jarvis_host/app.py` and the agent of `packages/jarvis` do around a request on the PC. `jarvis-ctl`
+answers `-p` with it (`ctl/src/ask.rs`).
 
 | File | What it does |
 |---|---|

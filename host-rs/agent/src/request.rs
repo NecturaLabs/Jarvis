@@ -244,6 +244,7 @@ impl Jarvis<'_> {
                 limits: setup.limits.clone(),
                 channel: self.front.channel(),
                 offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
+                version: self.version.into(),
                 request: audit.request.clone(),
                 stop: stop.within(),
             };
@@ -325,6 +326,11 @@ impl Jarvis<'_> {
             }
             audit.record("reply", line);
             keeps.keep(|it| it.reply_of(&text, took, turn.is_stopped));
+            if turn.forgets {
+                // Nothing follows it here. What is kept says so all the same.
+                keeps.keep(Transcript::cleared);
+                audit.record("memory_cleared", json!({}));
+            }
             self.modes.used();
             return Ok(Reply {
                 text,

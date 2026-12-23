@@ -135,7 +135,7 @@ fn read(address: &str) -> Option<IpAddr> {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::net::{TcpListener, TcpStream};
+    use std::net::{Shutdown, TcpListener, TcpStream};
 
     use super::*;
 
@@ -172,7 +172,8 @@ mod tests {
 
             assert!(is_own(theirs, ours), "{address}");
             assert!(!is_own(theirs, SocketAddr::new(ours.ip(), 1)));
-            drop(other);
+            // A program that another test starts just now holds a copy, which outlasts a mere drop.
+            other.shutdown(Shutdown::Both).unwrap();
             assert!(!is_own(theirs, ours), "{address}");
         }
     }

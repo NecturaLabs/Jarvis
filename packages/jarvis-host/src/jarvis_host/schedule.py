@@ -1058,7 +1058,7 @@ def _serious_add(args: dict[str, Any]) -> str:
         return ""
     request = current_request()
     if request is None or request.foreign or request.outside:
-        return "it sets a request to act later on its own, beside words not the owner's"
+        return _SAID["serious"]
     return ""
 
 

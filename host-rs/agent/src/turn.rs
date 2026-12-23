@@ -96,6 +96,8 @@ pub struct Turn {
     pub thought: String,
     /// How fast the model wrote last, in tokens a second. 0 where nobody looked.
     pub rate: f64,
+    /// The conversation is to be forgotten once the request is over.
+    pub forgets: bool,
     /// Calls of the request before it went on in another mode.
     pub earlier: Vec<String>,
 }
@@ -149,6 +151,7 @@ impl Turn {
             has_failed: false,
             thought: String::new(),
             rate: 0.0,
+            forgets: false,
             earlier: Vec::new(),
         }
     }
@@ -159,6 +162,7 @@ impl Turn {
         self.request = before.request;
         self.outside = before.outside;
         self.looked = before.looked;
+        self.forgets = before.forgets;
         self.earlier = before.earlier;
         self.earlier.extend(before.actions);
     }

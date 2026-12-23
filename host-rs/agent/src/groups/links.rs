@@ -496,7 +496,7 @@ pub fn page_chars(desk: &Desk, headroom: usize) -> usize {
 }
 
 /// The time, and how the user has it said.
-pub fn clock(values: &Map<String, Value>) -> Map<String, Value> {
+fn clock(values: &Map<String, Value>) -> Map<String, Value> {
     let now = jiff::ZonedDateTime::now();
     let since = Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default();
     let clock = json!({
@@ -517,9 +517,34 @@ fn mine(desk: &Desk) -> Value {
 }
 
 /// Whether text from outside may steer what is sent now.
-pub fn is_after_outside(asked: &Asked<'_>) -> bool {
+fn is_after_outside(asked: &Asked<'_>) -> bool {
     let request = &asked.moment.request;
     request.foreign || !request.outside.is_empty()
+}
+
+/// What the toolbox must know to tell the time or the weather of a place, and what is said without an
+/// answer.
+pub fn of_a_place(asked: &Asked<'_>) -> (Value, String) {
+    let values = &asked.desk.values;
+    let set = &values["weather"];
+    let point = &set["coordinates"];
+    let is_set = point.as_array().is_some_and(|point| !point.is_empty());
+    let mut setting = Value::Object(clock(values));
+    setting["home"] = json!({
+        "place": set["place"],
+        "point": if is_set { point } else { &Value::Null },
+    });
+    for name in ["temperature_unit", "wind_unit"] {
+        setting[name] = set[name].clone();
+    }
+    // The name of a place may leave this PC.
+    setting["outside"] = is_after_outside(asked).into();
+    let missing = format!(
+        "{}. {}",
+        say("weather", "down", &[]),
+        say("step", "no_retry", &[])
+    );
+    (setting, missing)
 }
 
 /// The user's own words of the request. A scheduled one has the model's.

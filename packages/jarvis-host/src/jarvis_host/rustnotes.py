@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, override
 from jarvis.longterm.ops import uncertain
 from jarvis.operations import Result
 from jarvis_host.notes import NAME, NotesStore
-from jarvis_host.rustmemory import ask
+from jarvis_host.rustmemory import ENDED, ask
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,7 +37,7 @@ class RustNotesStore(NotesStore):
             args,
             self._path,
             person=self._person,
-            stopped="the request ended first, so the notes were not changed",
+            stopped=ENDED["notes"],
             fields=() if step == "prepare" else ("text", "ok"),
             step=step,
         )
@@ -52,7 +52,7 @@ class RustNotesStore(NotesStore):
         if done is None:
             return super()._changed(args, heard=heard)
         if not done:
-            return uncertain("the notes may or may not have been changed")
+            return uncertain("notes")
         return Result(done["text"], ok=done["ok"])
 
 
