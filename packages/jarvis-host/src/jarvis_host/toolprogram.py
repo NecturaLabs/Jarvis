@@ -48,7 +48,7 @@ _STOPPED: Final[str] = contract.MEDIA["said"]["watch"]["stopped"]
 CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
-# As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which reads no longer one.
+# Of a tool's call. The program reads longer lines, for the gate (`rustgate.LONGEST_LINE`).
 # A page of 256 KiB, of which each byte may be six in JSON, with the largest change fits.
 LONGEST_LINE = 1792 * 1024
 # How many lists and objects of a line may lie in each other, the line itself among them. The
@@ -87,6 +87,40 @@ def problem(path: Path) -> str:
 def chosen(settings: ToolsConfig) -> Path:
     """Return the program to start: the one named in the settings, or the checkout's own build."""
     return Path(settings.program).expanduser() if settings.program else BUILT
+
+
+def begin(path: Path) -> tuple[hostprogram.Process, socket.socket, BinaryIO]:
+    """Start the program at `path` and wait until it is ready; return what reads its lines, too.
+
+    Raises:
+        OSError: it cannot be used, and why.
+    """
+    if why := problem(path):
+        raise OSError(why)
+    link, theirs = socket.socketpair()
+    with theirs:
+        try:
+            process = hostprogram.start(path, theirs, session=True)
+        except OSError as exc:
+            link.close()
+            msg = f"{path}: {exc.strerror}"
+            raise OSError(msg) from exc
+    link.settimeout(START_S)
+    reader = link.makefile("rb")
+    try:
+        hello = {"versions": [PROTOCOL], "certificates": certifi.where()}
+        link.sendall(_line(type="hello", **hello, log_level=log_level()))
+        hello = json.loads(reader.readline())
+        ready = hello["type"] == "hello" and hello["version"] == PROTOCOL
+    except OSError, ValueError, LookupError, TypeError:
+        ready = False
+    if not ready:
+        hang_up(link)
+        reader.close()
+        end(process)
+        msg = f"{path} did not get ready"
+        raise OSError(msg)
+    return process, link, reader
 
 
 @functools.cache
@@ -391,29 +425,10 @@ class ToolProgram:
         self._crashes = [at for at in self._crashes if now - at < CRASH_WINDOW_S]
         if len(self._crashes) >= CRASHES:
             return self._give_up("it crashed too often")
-        if why := problem(self._path):
-            return self._give_up(why)
-        link, theirs = socket.socketpair()
-        with theirs:
-            try:
-                process = hostprogram.start(self._path, theirs, session=True)
-            except OSError as exc:
-                link.close()
-                return self._give_up(f"{self._path}: {exc.strerror}")
-        link.settimeout(START_S)
-        reader = link.makefile("rb")
         try:
-            hello = {"versions": [PROTOCOL], "certificates": certifi.where()}
-            link.sendall(_line(type="hello", **hello, log_level=log_level()))
-            hello = json.loads(reader.readline())
-            ready = hello["type"] == "hello" and hello["version"] == PROTOCOL
-        except OSError, ValueError, LookupError, TypeError:
-            ready = False
-        if not ready:
-            hang_up(link)
-            reader.close()
-            end(process)
-            return self._give_up(f"{self._path} did not get ready")
+            process, link, reader = begin(self._path)
+        except OSError as exc:
+            return self._give_up(str(exc))
         # The reader waits for as long as it takes, and only what is sent has a limit.
         link.settimeout(None)
         whole, part = divmod(SEND_S, 1)

@@ -250,9 +250,23 @@ impl Links {
         rows.map(|(_, listed)| listed.clone()).collect()
     }
 
-    /// Remembers the addresses in what a file or a command gave, or in words that were added. Only
+    /// The address that a search listed under this number.
+    pub fn numbered(&self, number: u64) -> Option<String> {
+        let mut rows = self.now.as_ref()?.results.iter();
+        let (_, url) = rows.find(|(at, _)| *at == number)?;
+        Some(url.clone())
+    }
+
+    /// Remembers the addresses in what a file or a command gave. Only
     /// while the chat holds no text of the web: a page could have the model write one there and read it
-    /// back.
+    /// back. `has_web`: this request read such text itself.
+    pub fn read(&mut self, text: &str, has_web: bool) {
+        if !has_web {
+            self.gave(text);
+        }
+    }
+
+    /// The same for words that were added.
     pub fn gave(&mut self, text: &str) {
         if !self.before.web {
             self.given.read(text);

@@ -9,7 +9,9 @@
 use std::sync::{Arc, Mutex};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
+use jarvis_system::scope::Stop;
 use jarvis_tools_web::{
+    Web,
     answers::{self, Answered, Conversation, Failure, NotShown, Said, Seen, Setting, Shown, World},
     facts::plain,
     found::Record,
@@ -18,16 +20,16 @@ use jarvis_tools_web::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{OnceCell, oneshot};
+use tokio::sync::OnceCell;
 
-use crate::{Call, Program, lock};
+use crate::{Call, Session, lock};
 
 /// Gives the address that a call names, for a tool that opens it elsewhere.
 const ADDRESS: &str = "web_address";
 
 /// The conversation that a session has now, by the name Python gave it.
 #[derive(Default)]
-pub struct Now(Mutex<(String, Arc<OnceCell<Arc<Conversation>>>)>);
+pub(crate) struct Now(Mutex<(String, Arc<OnceCell<Arc<Conversation>>>)>);
 
 #[derive(Deserialize)]
 struct Set {
@@ -47,44 +49,27 @@ struct Links {
     challenges: Vec<String>,
 }
 
-pub fn knows(name: &str) -> bool {
+pub(crate) fn knows(name: &str) -> bool {
     name == ADDRESS || answers::knows(name)
 }
 
+/// Who is asked what a look-up needs, in the words of `jarvis_host/web/rustanswers.py`.
+pub trait Caller: Send + Sync {
+    /// The answer to a question, of which many are asked at once. Null: there is none.
+    fn look_up<'a>(&'a self, about: &'a str, asked: Value) -> Later<'a, Value>;
+
+    /// Tells what needs no answer: `answered`, with what the call `said`, when only pages that are read
+    /// ahead keep it.
+    fn tell(&self, said: Value);
+}
+
 /// Asks Python what a call needs.
-struct Python {
-    program: Arc<Program>,
-    request: String,
-    id: String,
-}
-
-/// Forgets a question that nobody waits for any more.
-struct Asked<'a>(&'a Python, u64);
-
-impl Drop for Asked<'_> {
-    fn drop(&mut self) {
-        lock(&self.0.program.looks).remove(&(self.0.id.clone(), self.1));
-    }
-}
+struct Python(Arc<dyn crate::Caller>);
 
 impl Python {
-    fn tell(&self, mut said: Value) {
-        said["type"] = "look_up".into();
-        said["request"] = (*self.request).into();
-        said["id"] = (*self.id).into();
-        let _ = self.program.say.send(said.into());
-    }
-
     /// Python's answer, or null when it has none.
-    async fn ask(&self, about: &str, mut asked: Value) -> Value {
-        let (answer, waiting) = oneshot::channel();
-        let number = self.program.next_look();
-        lock(&self.program.looks).insert((self.id.clone(), number), answer);
-        let _asked = Asked(self, number);
-        asked["about"] = about.into();
-        asked["ask"] = number.into();
-        self.tell(asked);
-        waiting.await.unwrap_or_default()
+    async fn ask(&self, about: &str, asked: Value) -> Value {
+        self.0.look_up(about, asked).await
     }
 
     fn unread(why: &Value) -> Unread {
@@ -236,20 +221,26 @@ fn with_links(answer: &mut Value, conversation: &Conversation, seen: u64) -> u64
     found.revision
 }
 
-pub async fn call(program: &Arc<Program>, call: Call) -> Value {
-    let Ok(Set { links, web }) = Set::deserialize(call.setting) else {
+pub(crate) async fn call(
+    web: &Web,
+    session: &Session,
+    call: Call,
+    stop: &Stop,
+    asks: Arc<dyn crate::Caller>,
+) -> Value {
+    let Ok(Set {
+        links,
+        web: setting,
+    }) = Set::deserialize(call.setting)
+    else {
         return Value::Null;
     };
-    if call.stop.is_set() {
+    if stop.is_set() {
         return Value::Null; // nobody waits for it, so nothing is asked of the web
     }
-    let python = Arc::new(Python {
-        program: program.clone(),
-        request: call.request,
-        id: call.id,
-    });
+    let python = Arc::new(Python(asks));
     let place = {
-        let mut now = lock(&call.session.links.0);
+        let mut now = lock(&session.links.0);
         if now.0 != links.conversation {
             *now = (links.conversation, Arc::default());
         }
@@ -268,8 +259,8 @@ pub async fn call(program: &Arc<Program>, call: Call) -> Value {
         .told(&links.given, links.web, &links.challenges);
     if call.name == ADDRESS {
         let address = match call.args["admit"].as_str() {
-            Some(address) => conversation.admit(address, &web),
-            None => conversation.address(&call.args, &web),
+            Some(address) => conversation.admit(address, &setting),
+            None => conversation.address(&call.args, &setting),
         };
         let said = address.map(|text| Said {
             text,
@@ -281,7 +272,7 @@ pub async fn call(program: &Arc<Program>, call: Call) -> Value {
     }
     let world = python.clone();
     let answered = conversation
-        .call(&program.web, &call.name, &call.args, web, world)
+        .call(web, &call.name, &call.args, setting, world)
         .await;
     let Ok(Answered {
         said,
@@ -296,7 +287,7 @@ pub async fn call(program: &Arc<Program>, call: Call) -> Value {
     while reads.try_join_next().is_some() {}
     if !reads.is_empty() {
         // The model need not wait for pages that are only read ahead.
-        python.tell(json!({"about": "answered", "said": said}));
+        python.0.tell(json!({"about": "answered", "said": said}));
         while reads.join_next().await.is_some() {}
         if let Some(said) = said.as_object_mut() {
             said.remove("links");

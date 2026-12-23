@@ -221,6 +221,8 @@ def _conversation(net: Net, seed: int, make: Callable[..., WebOps], folder: Path
     return {"told": told, "left": getattr(ops, "left", 0)}
 
 
+# Of a made-up time such as "2026 0:15 AEDT". Outside the tests it is no more than a warning.
+@pytest.mark.filterwarnings("ignore:tzname:dateutil.parser.UnknownTimezoneWarning")
 @pytest.mark.parametrize("first", range(FIRST, LAST, AT_ONCE))
 def test_both_languages_say_the_same_of_the_same_web(net: Net, tmp_path: Path, first: int) -> None:
     for seed in range(first, min(first + AT_ONCE, LAST)):

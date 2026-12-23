@@ -323,7 +323,7 @@ its own action count, so the cap never lifts. `jarvisctl forget --everything` de
 
 The code AGENTS.md ("Boundaries") calls security-sensitive:
 
-- the policy engine: `policy.py`, `callgate.py`, `gatewire.py`, `besidegate.py`, `host-rs/gate/`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
+- the policy engine: `policy.py`, `callgate.py`, `gatewire.py`, `besidegate.py`, `rustgate.py`, `host-rs/gate/`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
   in `agent/`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
   `callgate.py`, `pc/serious.py` and each operation's `serious`;
@@ -341,7 +341,7 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
   `host-rs/schedule/`, `host-rs/system/` and `host-rs/tools/` with `toolprogram.py`; which build of it may run,
   `hostprogram.py` and `host-rs/program/`; and which download becomes one, `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
-- pictures: `pictures.py` and `host-rs/web/src/pictures.rs`, decoding picture bytes anyone may have made;
+- pictures: `pictures.py` and `host-rs/pictures/`, decoding picture bytes anyone may have made;
 - the remembered conversation and its provenance marks: `memory.py`;
 - the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,

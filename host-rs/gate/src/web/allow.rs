@@ -16,6 +16,8 @@ use crate::{
 
 /// The user's folder, as the engine names it.
 const WORKSPACE: &str = "/workspace/";
+/// The user's whole folder, as they may spell it.
+pub(super) const WHOLE: [&str; 4] = [".", "./", "/workspace", "/workspace/"];
 /// The folder of saved artifacts.
 const ARTIFACTS: &str = "artifacts";
 
@@ -149,6 +151,15 @@ impl Work {
         ["words", "constraints"].map(|key| self.task.get(key))
     }
 
+    /// Whether the user set a limit that names no folder, as with "change only notes.md". What they named is
+    /// then all that may change. Their whole folder is no limit.
+    fn is_limited_to_names(&self) -> bool {
+        let names_all = |spelled: &str| words::names_all(spelled, &self.texts());
+        self.task.is("only_project")
+            && self.project().is_empty()
+            && !WHOLE.into_iter().any(names_all)
+    }
+
     /// Whether a file is one that the request is about: in the folder the user named, or named by them.
     pub fn in_project(&self, value: &str) -> bool {
         let root = Pure::new(&self.root);
@@ -157,10 +168,11 @@ impl Work {
             return false;
         }
         let project = self.project();
-        if target.below(&root.join(&project)).is_some() {
+        let is_by_name = self.is_limited_to_names();
+        if !is_by_name && target.below(&root.join(&project)).is_some() {
             return true;
         }
-        if self.task.is("only_project") {
+        if !is_by_name && self.task.is("only_project") {
             return false; // "only shop, not config.json" names a file to keep it out
         }
         let texts = self.texts();
@@ -225,6 +237,9 @@ impl Work {
         // A build, a package manager and Git also write outside the folder they run in, so naming a
         // project does not confine them. Asking for it does.
         let project = self.project();
+        if self.is_limited_to_names() {
+            limits.read_only = true; // the file tools can still change what the user named
+        }
         if !self.task.is("only_project") || project.is_empty() {
             return Ok(limits);
         }

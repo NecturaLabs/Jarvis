@@ -6,9 +6,10 @@ same user. Nothing here talks to a model or decides what to do next.
 
 One JSON object per line. The server sends the set-up first, then `{"call": {...}}`,
 `{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
-`{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
-for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
-`leaves`, and the lines `alive`, `watch` and `shown_image`.
+`{"fetched": ...}` for a download that it made itself, `{"finish": ...}` once the engine has
+replied, `{"cancel": id}` for one call and `{"stop": true}` for all. This program writes `ready`,
+`result`, `finished`, the questions `scope`, `verify` and `leaves`, and the lines `alive`, `watch`
+and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -615,6 +616,8 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
                 if isinstance(words := message.get("words"), str):
                     request.added(words)
                     host.proof.words_added()
+                elif fetched := obj(message.get("fetched")):
+                    host.proof.fetched(str(fetched.get("path", "")), str(fetched.get("how", "")))
                 elif "finish" in message:
                     emit({"finished": host.finish(message)})
             calls.settle()

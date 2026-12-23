@@ -145,7 +145,9 @@ mod tests {
 
     use jarvis_system::{folder::Private, names::text};
 
-    use super::{super::model::tests::cases, *};
+    use jarvis_model::stand::cases;
+
+    use super::*;
 
     fn toolbox(all: bool) -> Toolbox {
         Toolbox {

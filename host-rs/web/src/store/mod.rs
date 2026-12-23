@@ -8,7 +8,6 @@ pub mod artifacts;
 pub mod chats;
 pub mod consent;
 pub mod devices;
-pub mod inside;
 pub mod settings;
 pub mod sites;
 pub mod usage;
@@ -20,8 +19,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use aws_lc_rs::{digest, rand};
-use base64::{Engine as _, prelude::BASE64_URL_SAFE_NO_PAD};
+pub use jarvis_records::bytes::{base64url, hashed, hex, random, sha256, token};
+pub use jarvis_system::inside;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 /// A time or a number of rows from `contracts/limits.json`.
@@ -169,35 +168,6 @@ pub fn nanos() -> i64 {
 /// The time in seconds, with what is past the last whole one.
 pub fn clock() -> f64 {
     since_1970().as_secs_f64()
-}
-
-/// SHA-256 as hex: what is kept of a token, a code or an address.
-pub fn hashed(words: &str) -> String {
-    hex(&sha256(words.as_bytes()))
-}
-
-pub fn sha256(bytes: &[u8]) -> Vec<u8> {
-    digest::digest(&digest::SHA256, bytes).as_ref().to_vec()
-}
-
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// `N` bytes nobody can guess.
-pub fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
-    let mut bytes = [0; N];
-    rand::fill(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// A new secret in 43 letters, digits, dashes and underscores.
-pub fn token() -> anyhow::Result<String> {
-    Ok(base64url(&random::<32>()?))
-}
-
-pub fn base64url(bytes: &[u8]) -> String {
-    BASE64_URL_SAFE_NO_PAD.encode(bytes)
 }
 
 #[cfg(test)]

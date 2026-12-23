@@ -3,6 +3,7 @@
 pub mod alone;
 pub mod file;
 pub mod folder;
+pub mod inside;
 pub mod listen;
 pub mod names;
 pub mod ran;

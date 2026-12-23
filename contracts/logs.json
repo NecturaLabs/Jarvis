@@ -89,6 +89,8 @@
     "gate.differed": "The gates in Python and in Rust decided differently about a call, and Python's holds: the tool and both reasons",
     "gate.compare.failed": "The gate in Rust gave no answer to compare with Python's: the tool",
     "gate.compare.skipped": "A call was not compared, as too many waited for it",
+    "gate.unanswered": "The gate in Rust gave no answer about a call, so it was refused: the tool and why",
+    "gate.start.failed": "The gate in Rust cannot be used, so no tool call is made: why",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
     "tools.line.unread": "A line to the tool program was not sent, or it could not read one: why",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",

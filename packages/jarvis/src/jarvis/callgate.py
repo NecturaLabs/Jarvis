@@ -3,11 +3,15 @@
 Whoever decides which tool to call, this is what lets it run: the classes in the settings, the
 refusals for a request heard in PC audio, scheduled or steered by outside text, and the cap on
 actions, each in the audit log.
+
+With `CallGate.decides` the gate in Rust decides (ADR 0086), and none of the rules here is asked.
+What an operation refuses itself, once it is let through, stays with it (`prepare` and `run`).
 """
 
 import hashlib
 import logging
 from contextlib import AbstractContextManager, nullcontext
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
@@ -24,7 +28,7 @@ from jarvis.grounding import (
     workspace_source,
 )
 from jarvis.logline import event
-from jarvis.operations import Result, contained_call
+from jarvis.operations import OperationStoppedError, Result, contained_call
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis.redact import redact
 
@@ -32,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from jarvis.audit import AuditLog
-    from jarvis.operations import Operation, Request
+    from jarvis.operations import Decides, Operation, Request
     from jarvis.ratelimit import ActionRate
 
 log = logging.getLogger(__name__)
@@ -113,6 +117,10 @@ def _came_from(origin: str, *, target: bool, web: bool = False, path: bool = Fal
     return replace(_refusal(what, source=_source(origin)), source=origin)
 
 
+# A request that ended while its call was decided, as the agent says it anywhere else.
+_STOPPED: Final = Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
+
+
 class Caller(Protocol):
     """Whose request a call belongs to."""
 
@@ -151,9 +159,15 @@ class CallGate:
     web_root: str = ""  # the workspace of a web chat's sandbox
     # Given each call as Rust is asked about it, and the refusal or None (`[tools] gate`).
     beside: Callable[[dict[str, Any], Result | None], None] | None = None
+    decides: Decides | None = None  # the gate in Rust, when it decides
 
     def weighed(self, op: Operation, args: dict[str, Any], who: Caller) -> str | Result:
-        """Return why a call is serious or "", or the refusal of one that may not be weighed."""
+        """Return why a call is serious or "", or the refusal of one that may not be weighed.
+
+        When Rust decides, it refuses such a call in `decided`.
+        """
+        if self.decides is not None:
+            return self._serious(op, args)
         if who.foreign and op.name in HEARD_NEVER_CHANGES and args:
             self.audit.record("tool_rejected", op=op.name, reason=_REASONS["volume"])
             return self._told(self._asked(op, args, who, ""), _refusal("volume"))
@@ -179,6 +193,8 @@ class CallGate:
         with its arguments bound and audited. `bound` is told them, and `unbound` a failure to
         prepare them.
         """
+        if self.decides is not None:
+            return self._decided_there(self.decides, call, asked, who, bound=bound, unbound=unbound)
         told = self._asked(*call, who, asked[1])  # before the call is noted in the request
         failed: list[Failed] = []
 
@@ -198,7 +214,8 @@ class CallGate:
         if self.beside is None or who.request is None:
             return None
         try:
-            return gatewire.asked(self, op, args, who, serious=serious)
+            # As it is now, whatever the call and its request become.
+            return deepcopy(gatewire.asked(self, op, args, who, serious=serious))
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - comparing never stops a call
             event(log, "gate.compare.failed", "No call to compare", tool=op.name, error=exc)
             return None
@@ -221,8 +238,7 @@ class CallGate:
         bound: Callable[[dict[str, Any], str], None],
         unbound: Callable[[Failed], None],
     ) -> Result | ApprovedCall:
-        (op, args), (asked_for, serious) = call, asked
-        said = dict(args)  # as the model called it, before `prepare` binds more into it
+        (op, args), (_, serious) = call, asked
         decision = decide(op, op.name, self.classes)
         acts = op.side_effect and not (op.name in HEARD_READS_BARE and not args)
         if decision.verdict is Verdict.RUN and acts and self.ungranted(op, who):
@@ -239,6 +255,91 @@ class CallGate:
         stopped = _refusal("switched_off") if decision.verdict is Verdict.DENY else None
         if stopped is None and (refused := self.outside_refused(op, args, who.request)) is not None:
             return refused  # after the grant and the switch, which are the owner's own say
+        line = {
+            "verdict": decision.verdict.value,
+            "reason": decision.reason,
+            **({"serious": serious} if serious else {}),
+            **({"contained": True} if who.foreign and self.grants_contained(op) else {}),
+        }
+        return self._made_ready(
+            call,
+            (asked[0], line, stopped),
+            who,
+            full=lambda digest: self.over_limit(op, digest),
+            bound=bound,
+            unbound=unbound,
+        )
+
+    def _decided_there(  # ruff: ignore[too-many-parameters] - as `decided`, and who decides
+        self,
+        decides: Decides,
+        call: tuple[Operation, dict[str, Any]],
+        asked: tuple[str, str],
+        who: Caller,
+        *,
+        bound: Callable[[dict[str, Any], str], None],
+        unbound: Callable[[Failed], None],
+    ) -> Result | ApprovedCall:
+        """Decide a call as the gate in Rust says, and refuse one it gives no answer about."""
+        op, args = call
+        said: object = None
+        try:
+            stopped = who.request.cancelled if who.request is not None else lambda: False
+            said = decides(gatewire.asked(self, op, args, who, serious=asked[1]), stopped)
+        except OperationStoppedError:
+            return _STOPPED
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - no answer lets nothing run
+            event(
+                log,
+                "gate.unanswered",
+                "The gate gave no answer about a call, so it was refused",
+                level=logging.WARNING,
+                tool=op.name,
+                error=exc,
+            )
+        ruling = gatewire.ruled(said)
+        if ruling is None:
+            self.audit.record("tool_rejected", op=op.name, reason=_REASONS["unanswered"])
+            return _refusal("unanswered")
+        refused, full = ruling.refused, ruling.full
+        if ruling.line is None:
+            if refused is None:  # which `ruled` never says
+                return _refusal("unanswered")
+            self.audit.record(ruling.event, op=op.name, **ruling.why)
+            return refused
+
+        def is_full(digest: str) -> Result | None:
+            if full is None:
+                return None
+            self.audit.record("action_limit", op=op.name, action=digest, **full)
+            return refused
+
+        return self._made_ready(
+            call,
+            (asked[0], ruling.line, None if full else refused),
+            who,
+            full=is_full,
+            bound=bound,
+            unbound=unbound,
+        )
+
+    def _made_ready(  # ruff: ignore[too-many-parameters] - what was decided, and who is told
+        self,
+        call: tuple[Operation, dict[str, Any]],
+        decided: tuple[str, Mapping[str, object], Result | None],
+        who: Caller,
+        *,
+        full: Callable[[str], Result | None],
+        bound: Callable[[dict[str, Any], str], None],
+        unbound: Callable[[Failed], None],
+    ) -> Result | ApprovedCall:
+        """Bind the arguments of a call that no rule refused, and audit it.
+
+        `decided` holds its hash as it was asked for, the line of the log, and the refusal of a tool
+        that is switched off. `full` refuses one more action than the window has room for.
+        """
+        (op, args), (asked_for, line, stopped) = call, decided
+        said = dict(args)  # as the model called it, before `prepare` binds more into it
         if stopped is None and op.prepare is not None:
             with self.contained_scope(op):
                 ready = self.attempt(op.prepare, op, args, asked_for)
@@ -254,13 +355,12 @@ class CallGate:
             op=op.name,
             args=audit_args(op, args),
             action=digest,
-            verdict=decision.verdict.value,
-            reason=decision.reason,
+            verdict=line["verdict"],
+            reason=line["reason"],
             **({"not_run": True} if stopped is not None else {}),
-            **({"serious": serious} if serious else {}),
-            **({"contained": True} if who.foreign and self.grants_contained(op) else {}),
+            **{key: line[key] for key in ("serious", "contained") if key in line},
         )
-        held = stopped or self.over_limit(op, digest)
+        held = stopped or full(digest)
         if held is None and who.request is not None and op.side_effect:
             who.request.ran(op.name, said)  # before outside text: the owner's request asked
         return held or ApprovedCall(op, args, digest)

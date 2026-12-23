@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 
 # Characters the audit log keeps of a reason, an error or a result.
 MAX_AUDIT_TEXT: Final[int] = contract.GATE["compared"]["audited"]
+_UNCERTAIN: Final[dict[str, str]] = contract.REPLIES["uncertain_call"]
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -63,10 +64,8 @@ def _uncertain(op: Operation, args: dict[str, Any], origin: Origin) -> Result:
         log.exception("the summary of %s failed", op.name)
         what = ""
     is_own = origin in TRUSTED_ORIGINS
-    reason = "it may or may not have gone through" + (f" ({what})" if what and is_own else "")
-    said = wording.line(
-        wording.UNCERTAIN, reason, "Don't try it again; tell the owner it may not have worked."
-    )
+    reason = _UNCERTAIN["reason"] + (f" ({what})" if what and is_own else "")
+    said = wording.line(wording.UNCERTAIN, reason, _UNCERTAIN["step"])
     if is_own or not what:
         return Result(said, ok=False, uncertain=True)
     return Result(f"{what}.", origin, note=said, ok=False, uncertain=True)

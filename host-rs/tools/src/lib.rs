@@ -8,7 +8,7 @@
 //! before it is. `hear` asks what is said in a piece of sound and `show`
 //! hands over a picture for the model; both name a file. `keep` tells it what later calls are held to,
 //! in case this program ends before the call does, and `started` that a long one has begun. `look_up`
-//! is what a look-up asks (`lookups`), with a number of its own as many are asked at once. The fields
+//! is what a look-up asks, with a number of its own as many are asked at once. The fields
 //! follow the engine's messages (`cli-rs/process`). `stop` asks a call to end what it started and
 //! answer; `cancel` says that nobody waits for it. A line that cannot be read is answered with a
 //! `tool_result` that has an `error`, and ends nothing. At the end of its input the program ends, once
@@ -20,54 +20,46 @@ use std::{
     os::fd::{AsFd as _, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
-    process::ExitCode,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
 };
 
-mod documents;
-mod lookups;
-mod memory;
+mod ended;
 
 use anyhow::Context as _;
-use jarvis_filter::{Filters, Verdict};
-use jarvis_program::log::{Event, Level, Outcome};
-use jarvis_schedule::tools;
-use jarvis_system::scope::{Runner, Stop};
-use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
-use jarvis_tools_pc::{apart, commands::Commands};
-use jarvis_tools_processes::Pc;
-use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
+use ended::Told;
+use jarvis_program::log::{Event, Level};
+use jarvis_system::scope::Stop;
+use jarvis_toolbox::{Call, Canceller, Toolbox, lookups};
+pub use jarvis_toolbox::{Place, helped};
+use jarvis_tools_media::Piece;
+use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::{
-    Web,
     page::Gate,
     wire::{Later, Wire},
 };
-use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
     net::{UnixStream, unix::OwnedReadHalf},
     signal::unix::{Signal, SignalKind, signal},
-    sync::{Semaphore, mpsc, oneshot},
-    task::{AbortHandle, JoinError},
+    sync::{mpsc, oneshot},
+    task::JoinSet,
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 6;
-/// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
-/// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.
-const LONGEST_LINE: u64 = 1792 * 1024;
+pub const PROTOCOL: u32 = 5;
+/// The longest line Python may send, so that no more is ever held: what the gate is asked, with the
+/// million characters a request keeps of what it read. Each may stand there twice, with six bytes in
+/// JSON. As `LONGEST_LINE` in `jarvis_host/rustgate.py`; Python sends no other call as long.
+const LONGEST_LINE: u64 = 16 * 1024 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
 const LONGEST_NAME: usize = 200;
 const NAMES_AT_ONCE: usize = 50;
-/// Calls that run side by side. More wait for their turn.
-const AT_ONCE: usize = 32;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -155,46 +147,6 @@ impl Back {
     }
 }
 
-/// What the tools remember for one conversation.
-#[derive(Default)]
-struct Session {
-    web: jarvis_tools_web::Session,
-    spotify: jarvis_tools_spotify::Session,
-    links: lookups::Now,
-}
-
-/// What the tools need of the computer, next to the network.
-pub struct Place {
-    /// Where Linux lists this PC's own networks.
-    pub networks: PathBuf,
-    pub world: Arc<dyn World>,
-    pub runner: Arc<dyn Runner>,
-    pub pc: Arc<dyn Pc>,
-    /// This program, which starts itself for what [`helped`] does.
-    pub program: PathBuf,
-}
-
-/// Does what the program starts itself for, when the command line says so: `bridge <folder> <port>
-/// <socket>` in the sandbox of a download, and `match` for the regular expression of a search.
-pub fn helped() -> Option<ExitCode> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (ran, failed) = match args[..] {
-        ["bridge", folder, port, socket] => {
-            let port = port.parse().ok();
-            let ran =
-                port.and_then(|port| bridge::run(folder.as_ref(), port, socket.as_ref()).ok());
-            (ran, "the bridge of a download could not run")
-        }
-        [apart::COMMAND] => {
-            let ran = apart::run().ok().map(|()| ExitCode::SUCCESS);
-            (ran, "the matcher of a search could not go on")
-        }
-        _ => return None,
-    };
-    Some(ran.unwrap_or_else(|| jarvis_program::failed(failed)))
-}
-
 /// Runs until Python closes the socket. `connect` makes the network, given Python's certificate
 /// authorities.
 pub fn serve(
@@ -206,8 +158,8 @@ pub fn serve(
         .set_nonblocking(true)
         .and_then(|()| socket.peer_addr())
         .context("Jarvis starts this program, with a socket to it")?;
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+    // The calls have threads of their own.
+    tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(run(socket, place, connect))
@@ -266,20 +218,16 @@ async fn run(
     say.send(hello.into())?;
     jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let program = Arc::new(Program {
-        web: Web::new(wire.clone(), &place.networks),
-        spotify: Spotify::new(wire.clone(), place.world),
-        commands: Commands::new(place.runner.clone()),
-        media: Media::new(wire, place.networks, place.runner, &place.program),
-        pc: place.pc,
-        itself: place.program,
-        python,
-        say,
-        turns: Semaphore::new(AT_ONCE),
-        sessions: Mutex::default(),
+        toolbox: Toolbox::new(place, wire)?,
+        link: Arc::new(Link {
+            python,
+            say,
+            asked: Mutex::default(),
+            looks: Mutex::default(),
+            looked: AtomicU64::default(),
+        }),
         running: Mutex::default(),
-        asked: Mutex::default(),
-        looks: Mutex::default(),
-        looked: AtomicU64::default(),
+        answering: Mutex::default(),
     });
     let ended = loop {
         match next(&mut read).await {
@@ -289,15 +237,10 @@ async fn run(
             Err(error) => break Err(error),
         }
     };
-    for (_, (work, stop)) in lock(&program.running).drain() {
-        stop.set();
-        work.abort();
-    }
-    tokio::join!(
-        program.spotify.finish(),
-        program.media.finish(),
-        program.commands.finish(),
-    );
+    lock(&program.running).clear(); // nobody is left to answer
+    program.toolbox.finish().await;
+    let mut answering = std::mem::take(&mut *lock(&program.answering));
+    while answering.join_next().await.is_some() {} // each has its line in the log
     ended
 }
 
@@ -383,19 +326,18 @@ impl From<Value> for Line {
 }
 
 struct Program {
-    web: Web,
-    spotify: Spotify,
-    media: Media,
-    commands: Commands,
-    pc: Arc<dyn Pc>,
-    /// Its own file.
-    itself: PathBuf,
+    toolbox: Toolbox,
+    link: Arc<Link>,
+    running: Mutex<HashMap<String, (Canceller, Stop)>>,
+    /// Waits for the end of each call.
+    answering: Mutex<JoinSet<()>>,
+}
+
+/// The way to Python, which each call has too.
+struct Link {
     /// The socket, by which a call sees that Python has hung up.
     python: Arc<OwnedFd>,
     say: mpsc::UnboundedSender<Line>,
-    turns: Semaphore,
-    sessions: Mutex<HashMap<String, Arc<Session>>>,
-    running: Mutex<HashMap<String, (AbortHandle, Stop)>>,
     /// What the calls asked Python back, by call and type.
     asked: Mutex<HashMap<(String, &'static str), oneshot::Sender<Back>>>,
     /// The same of look-ups, by call and number, and how many there were.
@@ -403,14 +345,16 @@ struct Program {
     looked: AtomicU64,
 }
 
-struct Call {
-    request: String,
-    id: String,
-    name: String,
-    args: Value,
-    setting: Value,
-    session: Arc<Session>,
-    stop: Stop,
+impl Link {
+    /// Tells a call that nothing it asked is answered.
+    fn goes_unanswered(&self, id: &str) {
+        lock(&self.asked).retain(|(call, _), _| *call != id);
+        lock(&self.looks).retain(|(call, _), _| *call != id);
+    }
+
+    fn next_look(&self) -> u64 {
+        self.looked.fetch_add(1, Ordering::Relaxed)
+    }
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -430,20 +374,18 @@ impl Program {
                 setting,
                 stopped,
             } => {
-                let session = lock(&self.sessions).entry(session).or_default().clone();
-                let stop = Stop::asked_by(self.python.clone());
+                let stop = Stop::asked_by(self.link.python.clone());
                 if stopped {
                     stop.set();
                 }
-                self.start(Call {
+                let call = Call {
                     request,
-                    id,
+                    session,
                     name,
                     args,
                     setting,
-                    session,
-                    stop,
-                });
+                };
+                self.start(id, call, stop);
             }
             Said::Redirect { id, go } => self.back(id, Back::Go(go)),
             Said::Sounds { id, sounds } => self.back(id, Back::Sounds(sounds)),
@@ -451,7 +393,7 @@ impl Program {
             Said::Hear { id, words } => self.back(id, Back::Heard(words)),
             Said::Show { id, ok } => self.back(id, Back::Shown(ok)),
             Said::LookUp { id, ask, said } => {
-                if let Some(waiting) = lock(&self.looks).remove(&(id, ask)) {
+                if let Some(waiting) = lock(&self.link.looks).remove(&(id, ask)) {
                     let _ = waiting.send(said);
                 }
             }
@@ -461,15 +403,12 @@ impl Program {
                 }
             }
             Said::Cancel { id } => {
-                self.goes_unanswered(&id);
-                if let Some((work, stop)) = lock(&self.running).remove(&id) {
-                    stop.set();
-                    work.abort();
+                self.link.goes_unanswered(&id);
+                if let Some((call, _)) = lock(&self.running).remove(&id) {
+                    call.cancel();
                 }
             }
-            Said::Forget { session } => {
-                lock(&self.sessions).remove(&session);
-            }
+            Said::Forget { session } => self.toolbox.forget(&session),
         }
     }
 
@@ -491,47 +430,37 @@ impl Program {
         let Some(id) = id else { return };
         if lock(&self.running).contains_key(&id) {
             // It answers what the call asked, which goes on without that answer.
-            self.goes_unanswered(&id);
+            self.link.goes_unanswered(&id);
             return;
         }
         let said = json!({
             "type": "tool_result", "id": id, "result": null, "error": "unreadable",
         });
-        let _ = self.say.send(said.into());
-    }
-
-    /// Tells a call that nothing it asked is answered.
-    fn goes_unanswered(&self, id: &str) {
-        lock(&self.asked).retain(|(call, _), _| *call != id);
-        lock(&self.looks).retain(|(call, _), _| *call != id);
-    }
-
-    fn next_look(&self) -> u64 {
-        self.looked.fetch_add(1, Ordering::Relaxed)
+        let _ = self.link.say.send(said.into());
     }
 
     fn back(&self, id: String, said: Back) {
-        if let Some(waiting) = lock(&self.asked).remove(&(id, said.kind())) {
+        if let Some(waiting) = lock(&self.link.asked).remove(&(id, said.kind())) {
             let _ = waiting.send(said);
         }
     }
 
-    fn start(self: &Arc<Self>, call: Call) {
-        let (request, id, stop) = (call.request.clone(), call.id.clone(), call.stop.clone());
-        let told = Told::new(&call.request, &call.name);
-        let mut running = lock(&self.running);
+    fn start(self: &Arc<Self>, id: String, call: Call, stop: Stop) {
+        let (request, told) = (call.request.clone(), Told::new(&call.request, &call.name));
+        let asks = Asks {
+            link: self.link.clone(),
+            request: request.clone(),
+            id: id.clone(),
+        };
+        let call = self.toolbox.begin(call, &stop, Arc::new(asks));
+        lock(&self.running).insert(id.clone(), (call.canceller(), stop));
         let program = self.clone();
-        let work = tokio::spawn(async move {
-            let request = call.request.clone();
-            jarvis_program::request::within(&request, program.answer(call)).await
-        });
-        running.insert(id.clone(), (work.abort_handle(), stop));
-        drop(running);
-        let program = self.clone();
-        tokio::spawn(async move {
+        let mut answering = lock(&self.answering);
+        while answering.try_join_next().is_some() {} // those that are over
+        answering.spawn(async move {
             // An empty result: the call failed inside after it may have asked the network, so Python
             // counts it as one this program had. One that was cancelled is not waited for.
-            let result = work.await;
+            let result = call.await;
             told.ended(&result);
             let result = result.unwrap_or_else(|_| json!({}));
             if lock(&program.running).remove(&id).is_some() {
@@ -541,409 +470,69 @@ impl Program {
                     "id": id,
                     "result": result,
                 });
-                let _ = program.say.send(said.into());
+                let _ = program.link.say.send(said.into());
             }
         });
     }
-
-    async fn answer(self: Arc<Self>, call: Call) -> Value {
-        let _turn = tokio::select! {
-            turn = self.turns.acquire() => match turn {
-                Ok(turn) => Some(turn),
-                Err(_) => return Value::Null,
-            },
-            // It says itself that it changed nothing, and that needs no turn.
-            () = stopped(&call.stop), if jarvis_tools_memory::knows(&call.name) => None,
-        };
-        if lookups::knows(&call.name) {
-            return lookups::call(&self, call).await;
-        }
-        let asks = Asks {
-            program: &self,
-            request: &call.request,
-            id: &call.id,
-        };
-        if Spotify::knows(&call.name) {
-            let Ok(Operation { step, args }) = Operation::deserialize(call.args) else {
-                return Value::Null;
-            };
-            let (session, setting) = (&call.session.spotify, &call.setting);
-            let answered = self
-                .spotify
-                .call(session, &call.name, step, &args, setting, &asks);
-            return answered.await.unwrap_or(Value::Null);
-        }
-        if jarvis_tools_pc::knows(&call.name) {
-            let Call {
-                request,
-                name,
-                args,
-                setting,
-                stop,
-                ..
-            } = call;
-            let itself = self.itself.clone();
-            let work = move || {
-                let work = || jarvis_tools_pc::call(&name, args, setting, &itself, &stop);
-                jarvis_program::request::within_here(&request, work)
-            };
-            // An empty one: it failed inside, and what it did until then is not known.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if tools::knows(&call.name) {
-            let work = move || {
-                let zone = TimeZone::system();
-                tools::call(&call.name, call.args, call.setting, &zone)
-            };
-            // An empty one: it failed inside, and what it did until then is not known.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if call.name == "gate" {
-            // Asked beside Python's gate, which decides and writes the audit log (ADR 0086).
-            let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::beside(call.args));
-            return done.await.unwrap_or_else(|_| json!({}));
-        }
-        if jarvis_tools_memory::knows(&call.name) {
-            let work =
-                move || jarvis_tools_memory::call(&call.name, call.args, call.setting, &call.stop);
-            // An empty one: it failed inside, and whether it changed something is not known.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if jarvis_tools_desktop::knows(&call.name) {
-            let work = move || {
-                let is_stopped = || call.stop.is_set();
-                jarvis_tools_desktop::call(&call.name, call.args, call.setting, &is_stopped)
-            };
-            // An empty one: it failed inside, and what it did until then is not known.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if jarvis_tools_processes::knows(&call.name) {
-            let pc = self.pc.clone();
-            let work = move || {
-                let Call {
-                    name,
-                    args,
-                    setting,
-                    stop,
-                    ..
-                } = call;
-                jarvis_tools_processes::call(&name, args, setting, &pc, &stop)
-            };
-            // An empty one: it failed inside, and whether it stopped a process is not known.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if jarvis_tools_guides::knows(&call.name) {
-            let work = move || jarvis_tools_guides::call(&call.name, call.args, call.setting);
-            // An empty one: it failed inside. It only reads, so Python reads it again.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if jarvis_tools_about::knows(&call.name) {
-            let work = move || jarvis_tools_about::call(&call.name, call.args, call.setting);
-            // An empty one: it failed inside. It only reads, so Python reads it again.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if jarvis_tools_artifacts::knows(&call.name) {
-            let Call {
-                name,
-                args,
-                setting,
-                stop,
-                ..
-            } = call;
-            let work = move || jarvis_tools_artifacts::call(&name, args, setting, &stop);
-            // An empty one: it failed inside, and what it did until then is not known.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        if documents::knows(&call.name) {
-            let work = move || documents::call(&call.name, &call.args, call.setting, &call.stop);
-            // An empty one: it failed inside, and whether a file was made is not known.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.unwrap_or_else(|_| json!({}));
-        }
-        if Commands::knows(&call.name) {
-            let done = self
-                .commands
-                .call(&call.name, call.args, call.setting, call.stop);
-            return done.await.unwrap_or(Value::Null);
-        }
-        if jarvis_reports::knows(&call.name) {
-            let work = move || jarvis_reports::call(&call.name, call.args);
-            // An empty one: it failed inside. No file was written.
-            let done = tokio::task::spawn_blocking(work).await;
-            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
-        }
-        match &*call.name {
-            "calculate" => {
-                let Ok(asked) = Calculated::deserialize(call.args) else {
-                    return Value::Null;
-                };
-                let done = tokio::task::spawn_blocking(move || asked.answer()).await;
-                return done.unwrap_or_else(|_| json!({}));
-            }
-            memory::NAME => {
-                let Ok(asked) = memory::Asked::deserialize(call.args) else {
-                    return Value::Null;
-                };
-                // An empty one: it failed inside, and whether it changed something is not known.
-                let done = tokio::task::spawn_blocking(move || memory::call(&asked)).await;
-                return done.unwrap_or_else(|_| json!({}));
-            }
-            "filter_question" => {
-                let Ok(asked) = Judged::deserialize(call.args) else {
-                    return Value::Null;
-                };
-                let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
-                let filters = Filters::without(&asked.off);
-                let question = match &asked.again {
-                    Some(refused) => filters.second(&requests, &asked.user, refused),
-                    None => filters.question(&requests, &asked.user),
-                };
-                // More than can be judged at once: nothing may leave, and the caller says so.
-                return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
-            }
-            "filter_verdict" => {
-                let Ok(said) = Answered::deserialize(call.args) else {
-                    return Value::Null;
-                };
-                return match Filters::without(&said.off).verdict(&said.message) {
-                    Verdict::Allowed => json!({"allowed": true}),
-                    Verdict::Refused { filter, says } => {
-                        json!({"allowed": false, "filter": filter, "says": says})
-                    }
-                    Verdict::Unjudged => json!({"allowed": null}),
-                };
-            }
-            "media_download" => {
-                let Ok(what) = Download::deserialize(call.args) else {
-                    return Value::Null;
-                };
-                let done = self.media.download(&what, &asks, call.stop).await;
-                return media_answer(done.map(|line| json!({"line": line})));
-            }
-            "watch_video" => {
-                let Ok(what) = Watch::deserialize(call.args) else {
-                    return Value::Null;
-                };
-                let seen = self.media.watch(&what, &asks, call.stop).await;
-                return media_answer(seen.map(|seen| json!({"seen": seen})));
-            }
-            _ => {}
-        }
-        let answered = self.web.call(
-            &call.session.web,
-            &call.name,
-            call.args,
-            &call.setting,
-            &asks,
-        );
-        answered.await.unwrap_or(Value::Null)
-    }
-}
-
-/// An empty one lets Python find out for itself, and say in its own way, what fails on this computer.
-fn media_answer(answer: Result<Value, Failed>) -> Value {
-    answer.unwrap_or_else(|failed| match failed {
-        Failed::Said(text) => json!({"failed": {"kind": "operation", "text": text}}),
-        Failed::Stopped(text) => json!({"failed": {"kind": "stopped", "text": text}}),
-        Failed::Inside(_) => json!({}),
-    })
-}
-
-/// A sum, which the calculator of the terminal client works out.
-#[derive(Deserialize)]
-struct Calculated {
-    expression: String,
-}
-
-impl Calculated {
-    fn answer(&self) -> Value {
-        match jarvis_local::work_out(&self.expression) {
-            Ok(answer) => json!({"answer": answer}),
-            Err(no) => json!({"why": no.why, "unreadable": no.unreadable}),
-        }
-    }
-}
-
-/// What is about to leave for the web, the user's newest words, and the filters that are off.
-#[derive(Deserialize)]
-struct Judged {
-    requests: Vec<Leaving>,
-    user: String,
-    off: Vec<String>,
-    /// The filter that refused them at the first look.
-    again: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Leaving {
-    about_to: String,
-    sends: String,
-}
-
-impl Leaving {
-    fn told(&self) -> jarvis_filter::Request<'_> {
-        jarvis_filter::Request {
-            about_to: &self.about_to,
-            sends: &self.sends,
-        }
-    }
-}
-
-/// What the model answered to a `filter_question`, asked with the same filters off.
-#[derive(Deserialize)]
-struct Answered {
-    message: Value,
-    off: Vec<String>,
-}
-
-/// The arguments of a call that has two steps.
-#[derive(Deserialize)]
-struct Operation {
-    step: Step,
-    args: serde_json::Map<String, Value>,
-}
-
-/// A call, for its one line in the log: which tool, how it ended, and never what it was asked.
-struct Told {
-    request: String,
-    tool: String,
-    began: Instant,
-}
-
-impl Told {
-    fn new(request: &str, tool: &str) -> Self {
-        Self {
-            request: request.to_owned(),
-            tool: tool.to_owned(),
-            began: Instant::now(),
-        }
-    }
-
-    fn ended(&self, result: &Result<Value, JoinError>) {
-        let end = End::of(result);
-        let mut line = Event::new(end.level, "tools.call.ended", "The tool program did a call")
-            .request(&self.request)
-            .code("tool", &self.tool)
-            .outcome(end.outcome)
-            .took(self.began.elapsed());
-        if !end.error.is_empty() {
-            line = line.error(end.error);
-        }
-        if let Some(status) = end.status {
-            line = line.count("status", status);
-        }
-        if let Some(found) = end.found {
-            line = line.count("found", found);
-        }
-        line.write();
-    }
-}
-
-/// What the log says of how a call ended: codes and numbers, and none of the answer's words.
-struct End {
-    level: Level,
-    outcome: Outcome,
-    error: String,
-    /// The status a site or Spotify answered with.
-    status: Option<u64>,
-    /// How much a search or the archive found.
-    found: Option<u64>,
-}
-
-impl End {
-    fn of(result: &Result<Value, JoinError>) -> Self {
-        let (level, outcome, error) = match result {
-            // Python answers it: this program lacks the tool or its data, or cannot read the call.
-            Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
-            Ok(result) => match failure(result) {
-                Some("stopped") => (Level::Info, Outcome::Stopped, ""),
-                Some(error) => (Level::Info, Outcome::Failed, error),
-                None => (Level::Info, Outcome::Ok, ""),
-            },
-            Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
-            Err(_) => (Level::Error, Outcome::Failed, "panicked"),
-        };
-        let result = result.as_ref().unwrap_or(&Value::Null);
-        let found = &result["found"];
-        let found = [found, &found["hits"], &found["pictures"]];
-        Self {
-            level,
-            outcome,
-            error: error.to_owned(),
-            status: [&result["status"], &result["failed"]["status"]]
-                .into_iter()
-                .find_map(Value::as_u64),
-            found: found
-                .into_iter()
-                .find_map(Value::as_array)
-                .map(|found| found.len() as u64),
-        }
-    }
-}
-
-/// The kind of failure an answer tells of, "" when it names none, or `None` when it tells of none.
-/// The web's answers, Spotify's `answer` and what a command has `done` have `ok`; what was not done is
-/// under `failed`. A command that was stopped with its request is only `stopped`.
-fn failure(result: &Value) -> Option<&str> {
-    if result.as_object().is_some_and(serde_json::Map::is_empty) {
-        return Some("inside"); // something on this computer, which Python words
-    }
-    if let Some(failed) = result.get("failed") {
-        return Some(failed["kind"].as_str().unwrap_or_default());
-    }
-    if result["stopped"] == true {
-        return Some("stopped");
-    }
-    if result.get("artists").is_some_and(Value::is_null) {
-        return Some("no-library"); // no part of it came
-    }
-    let answers = [result, &result["answer"], &result["done"]];
-    if answers.iter().any(|answer| answer["ok"] == false) {
-        return Some(if result["busy"].is_number() {
-            "busy"
-        } else {
-            ""
-        });
-    }
-    None
 }
 
 /// Asks Python back for one call.
-struct Asks<'a> {
-    program: &'a Program,
-    request: &'a str,
-    id: &'a str,
+struct Asks {
+    link: Arc<Link>,
+    request: String,
+    id: String,
 }
 
-impl Asks<'_> {
+impl Asks {
     async fn ask(&self, kind: &'static str, mut asked: Value) -> Option<Back> {
         let (answer, waiting) = oneshot::channel();
-        lock(&self.program.asked).insert((self.id.to_owned(), kind), answer);
+        lock(&self.link.asked).insert((self.id.clone(), kind), answer);
         asked["type"] = kind.into();
         self.tell(asked)?;
         waiting.await.ok()
     }
 
     fn tell(&self, said: Value) -> Option<()> {
-        self.program.say.send(self.marked(said).into()).ok()
+        self.link.say.send(self.marked(said).into()).ok()
     }
 
     fn marked(&self, mut said: Value) -> Value {
-        said["request"] = self.request.into();
-        said["id"] = self.id.into();
+        said["request"] = self.request.as_str().into();
+        said["id"] = self.id.as_str().into();
         said
     }
 }
 
-impl Gate for Asks<'_> {
+/// Forgets a question that nobody waits for any more.
+struct Asked<'a>(&'a Asks, u64);
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.link.looks).remove(&(self.0.id.clone(), self.1));
+    }
+}
+
+impl lookups::Caller for Asks {
+    fn look_up<'a>(&'a self, about: &'a str, mut asked: Value) -> Later<'a, Value> {
+        Box::pin(async move {
+            let (answer, waiting) = oneshot::channel();
+            let number = self.link.next_look();
+            lock(&self.link.looks).insert((self.id.clone(), number), answer);
+            let _asked = Asked(self, number);
+            asked["about"] = about.into();
+            asked["ask"] = number.into();
+            lookups::Caller::tell(self, asked);
+            waiting.await.unwrap_or_default()
+        })
+    }
+
+    fn tell(&self, mut said: Value) {
+        said["type"] = "look_up".into();
+        self.tell(said);
+    }
+}
+
+impl Gate for Asks {
     fn may_open<'a>(&'a self, address: &'a str) -> Later<'a, bool> {
         Box::pin(async move {
             let asked = json!({"url": address});
@@ -952,7 +541,7 @@ impl Gate for Asks<'_> {
     }
 }
 
-impl jarvis_tools_media::Caller for Asks<'_> {
+impl jarvis_tools_media::Caller for Asks {
     fn started(&self, text: &str, note: &str) {
         self.tell(json!({"type": "started", "text": text, "note": note}));
     }
@@ -974,7 +563,7 @@ impl jarvis_tools_media::Caller for Asks<'_> {
     }
 }
 
-impl jarvis_tools_spotify::Caller for Asks<'_> {
+impl jarvis_tools_spotify::Caller for Asks {
     fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
         Box::pin(async move {
             let mut all = Vec::with_capacity(names.len());
@@ -1000,19 +589,12 @@ impl jarvis_tools_spotify::Caller for Asks<'_> {
             said: self.marked(json!({"type": "keep", "kept": memory})),
             written: Some(written),
         };
-        let _ = self.program.say.send(line);
+        let _ = self.link.say.send(line);
         Box::pin(async move { drop(wait.await) }) // without Python there is no one to tell
     }
 
     fn may_save(&self) -> Later<'_, bool> {
         Box::pin(async { matches!(self.ask("save", json!({})).await, Some(Back::Save(true))) })
-    }
-}
-
-/// Waits until `stop` is set.
-async fn stopped(stop: &Stop) {
-    while !stop.is_set() {
-        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -1025,7 +607,9 @@ mod tests {
         time::Duration,
     };
 
-    use jarvis_system::scope::{Job, Ran, Systemd, Trouble};
+    use ended::End;
+    use jarvis_program::log::Outcome;
+    use jarvis_system::scope::{Job, Ran, Runner, Systemd, Trouble};
     use jarvis_tools_spotify::world::Computer;
     use jarvis_tools_web::wire::{Opened, Secure};
 
@@ -1096,6 +680,7 @@ mod tests {
         assert!(!lock(&goes.stops)[0].is_set());
         drop(python);
         assert!(lock(&goes.stops)[0].is_set());
+        lock(&goes.held).clear(); // nothing of it is left
     }
 
     /// A `stop` that follows its call can come too late.
@@ -1112,6 +697,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(lock(&goes.stops)[0].is_set());
+        lock(&goes.held).clear(); // nothing of it is left
     }
 
     /// Else a command of the user's could go on after the program that ends it.
@@ -1124,6 +710,7 @@ mod tests {
             runner: goes.clone(),
             pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
+            log: None,
         };
         let (mut python, theirs) = StdUnixStream::pair().unwrap();
         theirs.set_nonblocking(true).unwrap();
@@ -1158,6 +745,7 @@ mod tests {
             runner: goes.clone(),
             pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
+            log: None,
         };
         let (python, theirs) = StdUnixStream::pair().unwrap();
         theirs.set_nonblocking(true).unwrap();
@@ -1244,6 +832,7 @@ mod tests {
         assert!(last.get("error").is_none());
         assert!(!lock(&goes.stops)[0].is_set());
         assert!(!serving.is_finished());
+        lock(&goes.held).clear(); // nothing of it is left
         serving.abort();
     }
 
@@ -1253,16 +842,16 @@ mod tests {
     async fn a_call_whose_answer_cannot_be_read_goes_on_without_it() {
         let (say, mut lines) = mpsc::unbounded_channel();
         let (_python, ours) = StdUnixStream::pair().unwrap();
-        let program = program(say, ours, Arc::new(Goes::default()));
+        let goes = Arc::new(Goes::default());
+        let program = program(say, ours, goes.clone());
         program.take(serde_json::from_value(shell_call()).unwrap());
         let asked = |id: &'static str| {
             let program = program.clone();
             tokio::spawn(async move {
-                let (program, request) = (&*program, "");
                 let asks = Asks {
-                    program,
-                    request,
-                    id,
+                    link: program.link.clone(),
+                    request: String::new(),
+                    id: id.into(),
                 };
                 asks.ask("hear", json!({})).await.is_some()
             })
@@ -1277,6 +866,53 @@ mod tests {
         assert!(!other.is_finished());
         assert!(lock(&program.running).contains_key("1"));
         assert!(lines.try_recv().is_err());
+        while lock(&goes.held).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        lock(&goes.held).clear(); // nothing of it is left
+    }
+
+    #[tokio::test]
+    async fn each_question_of_a_look_up_is_answered_by_its_number_or_forgotten() {
+        let (say, mut lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let goes = Arc::new(Goes::default());
+        let program = program(say, ours, goes.clone());
+        program.take(serde_json::from_value(shell_call()).unwrap());
+        let mut asked = Vec::new();
+        for number in 0..3 {
+            let link = program.link.clone();
+            let work = tokio::spawn(async move {
+                let (request, id) = (String::new(), "1".into());
+                let asks = Asks { link, request, id };
+                lookups::Caller::look_up(&asks, "page", json!({})).await
+            });
+            let said = lines.recv().await.unwrap().said;
+            assert_eq!(
+                [&said["type"], &said["about"], &said["ask"]],
+                [&json!("look_up"), &json!("page"), &json!(number)]
+            );
+            asked.push(work);
+        }
+        let [first, second, third] = <[_; 3]>::try_from(asked).unwrap();
+        let short = Duration::from_secs(5);
+
+        let answer = json!({"type": "look_up", "id": "1", "ask": 1, "said": "tea"});
+        program.take(serde_json::from_value(answer).unwrap());
+        let second = tokio::time::timeout(short, second).await;
+        assert_eq!(second.unwrap().unwrap(), "tea");
+
+        third.abort();
+        assert!(third.await.unwrap_err().is_cancelled());
+        assert_eq!(lock(&program.link.looks).len(), 1);
+
+        program.unread(br#"{"type": "look_up", "id": "1", "ask": 0, "said": NaN}"#);
+        let first = tokio::time::timeout(short, first).await;
+        assert_eq!(first.unwrap().unwrap(), Value::Null);
+        while lock(&goes.held).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        lock(&goes.held).clear(); // nothing of it is left
     }
 
     async fn result_of(name: &str, args: Value) -> Value {
@@ -1288,26 +924,25 @@ mod tests {
         python: StdUnixStream,
         runner: Arc<dyn Runner>,
     ) -> Arc<Program> {
-        Arc::new(Program {
-            web: Web::new(Arc::new(Fails), "/nonexistent"),
-            spotify: Spotify::new(Arc::new(Fails), Arc::new(Computer::default())),
-            media: Media::new(
-                Arc::new(Fails),
-                "/nonexistent",
-                Arc::new(Systemd),
-                "/nonexistent",
-            ),
-            commands: Commands::new(runner),
+        let place = Place {
+            networks: "/nonexistent".into(),
+            world: Arc::new(Computer::default()),
+            runner,
             pc: Arc::new(jarvis_tools_processes::Computer),
-            itself: "/nonexistent".into(),
-            python: Arc::new(python.into()),
-            say,
-            turns: Semaphore::new(AT_ONCE),
-            sessions: Mutex::default(),
+            program: "/nonexistent".into(),
+            log: None,
+        };
+        Arc::new(Program {
+            toolbox: Toolbox::new(place, Arc::new(Fails)).unwrap(),
+            link: Arc::new(Link {
+                python: Arc::new(python.into()),
+                say,
+                asked: Mutex::default(),
+                looks: Mutex::default(),
+                looked: AtomicU64::default(),
+            }),
             running: Mutex::default(),
-            asked: Mutex::default(),
-            looks: Mutex::default(),
-            looked: AtomicU64::default(),
+            answering: Mutex::default(),
         })
     }
 
@@ -1388,9 +1023,11 @@ mod tests {
         denied["settings"]["class"] = "deny".into();
         let mut unread = call.clone();
         unread["request"].as_object_mut().unwrap().remove("foreign");
+        // Python fills in the arguments and their digest.
+        let line = json!({"event": "tool_call", "verdict": "run", "reason": "class safe"});
         assert_eq!(
             result_of("gate", call).await,
-            json!({"runs": true, "text": ""})
+            json!({"runs": true, "refusal": null, "lines": [line]})
         );
         for (asked, part) in [
             (denied, "switched off"),
@@ -1399,7 +1036,8 @@ mod tests {
         ] {
             let said = result_of("gate", asked).await;
             assert_eq!(said["runs"], false);
-            assert!(said["text"].as_str().unwrap().contains(part), "{said}");
+            let text = said["refusal"]["text"].as_str().unwrap();
+            assert!(text.contains(part), "{said}");
         }
     }
 

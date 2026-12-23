@@ -14,3 +14,25 @@ pub fn fill(words: &str, with: &[(&str, &str)]) -> String {
     }
     filled + rest
 }
+
+/// `text` without the space around it, and with one full stop at its end unless it ends a sentence.
+/// `sentence` of `jarvis/wording.py`.
+pub fn sentence(text: &str) -> String {
+    let is_space = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
+    let mut text = text.trim_matches(is_space);
+    while text.ends_with("..") {
+        text = &text[..text.len() - 1];
+    }
+    let is_open = !text.is_empty() && !text.ends_with(['.', '?', '!']);
+    format!("{text}{}", if is_open { "." } else { "" })
+}
+
+/// What a tool says when it did not do what was asked: `line` of `jarvis/wording.py`.
+pub fn line(prefix: &str, reason: &str, step: &str) -> String {
+    let said = format!("{prefix}: {}", sentence(reason));
+    if step.is_empty() {
+        said
+    } else {
+        format!("{said} {}", sentence(step))
+    }
+}

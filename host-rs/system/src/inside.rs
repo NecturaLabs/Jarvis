@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jarvis_system::alone::{Alone, WAIT, alone, hold};
+use crate::alone::{Alone, WAIT, alone, hold};
 use rustix::{
     fs::{
         AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fchmod, linkat, mkdirat, open,
@@ -79,28 +79,16 @@ impl Inside {
     }
 
     /// A handle on the folder `name` that also one gives which may not be looked into.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the engine, which nothing calls yet")
-    )]
     pub fn handle(&self, name: &str) -> io::Result<OwnedFd> {
         let flags = OFlags::PATH | FOLDER;
         Ok(openat2(&self.0, name, flags, Mode::empty(), NO_LINK)?)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the engine, which nothing calls yet")
-    )]
     /// Where this folder is now, whatever stands at the name it was opened by.
     pub fn place(&self) -> io::Result<PathBuf> {
         std::fs::read_link(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the engine, which nothing calls yet")
-    )]
     pub fn into_handle(self) -> OwnedFd {
         self.0
     }
@@ -196,12 +184,12 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     use super::*;
-    use crate::store::token;
+    use crate::folder::Private;
 
     #[test]
     fn no_link_is_followed_and_a_folder_stays_the_one_that_was_opened() {
-        let root = std::env::temp_dir().join(format!("jarvis-web-{}", token().unwrap()));
-        let (mine, theirs) = (root.join("mine"), root.join("theirs"));
+        let root = Private::new(&std::env::temp_dir(), "jarvis-inside-").unwrap();
+        let (mine, theirs) = (root.path().join("mine"), root.path().join("theirs"));
         for profile in [&mine, &theirs] {
             fs::create_dir_all(profile.join("state/logs")).unwrap();
             fs::write(profile.join("state/logs/kept"), "words").unwrap();
@@ -227,6 +215,5 @@ mod tests {
         assert!(logs.folder("folder").is_err());
         logs.remove("linked").unwrap();
         assert!(!logs.has("linked") && theirs.join("state/logs/kept").is_file());
-        fs::remove_dir_all(root).unwrap();
     }
 }

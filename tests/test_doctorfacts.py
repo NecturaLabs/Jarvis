@@ -6,7 +6,7 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis_host import doctorfacts, pluginsync
+from jarvis_host import doctorfacts
 from jarvis_host.cli import doctor
 
 if TYPE_CHECKING:
@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 
 def test_it_answers_what_it_is_asked_and_nothing_else(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pluginsync, "doctor_notes", lambda *_: ["a plugin is held"])
     waited: list[bool] = []
 
     def check(_cfg: config.Config, *, wait: bool) -> tuple[bool, str, str]:
@@ -28,7 +27,6 @@ def test_it_answers_what_it_is_asked_and_nothing_else(monkeypatch: pytest.Monkey
     monkeypatch.setattr(doctor, "far_server_check", check)
 
     assert doctorfacts.told({}) == {}
-    assert doctorfacts.told({"plugins": True}) == {"plugins": ["a plugin is held"]}
     for asked in (True, "wait"):
         assert doctorfacts.told({"server": asked}) == {"server": (False, "the server", "start it")}
     assert waited == [False, True]

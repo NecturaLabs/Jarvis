@@ -122,6 +122,8 @@ PROCESSES: Final[dict[str, Any]] = _read("processes")
 GATE: Final[dict[str, Any]] = _read("gate")
 # What is known and said of the guides the model reads, the same in Python and in Rust.
 SKILLS: Final[dict[str, Any]] = _read("skills")
+# How the plugins are fetched and what is said of it, the same in Python and in Rust.
+PLUGINS: Final[dict[str, Any]] = _read("plugins")
 # What Jarvis says of itself and its own settings files, the same in Python and in Rust.
 ABOUT: Final[dict[str, Any]] = _read("about")
 # What reminders and scheduled requests know and say, the same in Python and in Rust.

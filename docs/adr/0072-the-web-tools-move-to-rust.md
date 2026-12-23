@@ -127,6 +127,23 @@ health of the drives, which only Rust reads (`tests/test_tools_default.py`).
   tools had run, with two programs. The programs share their file, about 9 MB of which is then in memory. Starting one
   took 6 to 30 ms, and calls took as long as in Python or less, but for some that already took under 2 ms.
 
+## Amendment (2026-12-23): the calls are a library
+
+A Rust program that runs a request in its own process needs the same calls without a second program and a socket.
+
+- `host-rs/toolbox` does every call and holds what outlives one: what a conversation's web and Spotify calls
+  remember, commands in the background, the download under way. `host-rs/tools` keeps the socket, its
+  messages, its start and end, and the log line of each call. The messages stay as they were.
+- **A toolbox has its own two threads**, so that dropping it can wait until its commands, sandboxes, folders and
+  threads are gone, wherever it is dropped. The program's own thread does the socket. A dropped toolbox waits
+  60 seconds at most, as nothing can end a read that hangs in Linux itself. The program first waits without a limit
+  for its commands, its sandboxes and the saving of a renewed login, as before.
+- Two toolboxes in one process share no conversation, no command and no turn.
+- Whether a call may run stays with whoever makes it: a toolbox runs what it is given.
+- A toolbox takes the place its log lines go to from its caller, as the standard error of a command of the user's is
+  their terminal. `jarvisctl -p` and `jarvisctl acp` give it Jarvis's log files, in the form of
+  [ADR 0074](0074-one-log-format-for-every-program.md), once they use one.
+
 ## Amendment (2026-12-23): whole look-ups
 
 `jarvis-tools` can also work out the whole answer of a web search, a page, a picture search and a Reddit thread
@@ -154,4 +171,4 @@ conversation may name by number. It needs `web = "rust"`, and unlike the groups 
   videos
 - [ADR 0068](0068-one-contract-folder.md): where shared facts live
 - [ADR 0070](0070-the-web-server-moves-to-rust.md): the workspace, and the program that holds the web server's address
-- `host-rs/tools-web/`, `host-rs/tools/`, `toolprogram.py`, `hostprogram.py`, `web/rustclients.py`
+- `host-rs/tools-web/`, `host-rs/tools/`, `host-rs/toolbox/`, `toolprogram.py`, `hostprogram.py`, `web/rustclients.py`

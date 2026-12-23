@@ -388,14 +388,11 @@ impl Allowed {
 
 #[cfg(test)]
 mod tests {
+    use jarvis_model::stand::{Does, Stand, calls};
     use jarvis_system::folder::Private;
     use serde_json::json;
 
     use super::*;
-    use crate::engine::{
-        calls::tests::calls,
-        model::tests::{Does, Stand},
-    };
 
     const CHAT: &str = "20261222-101500-aaaaaa";
     const WORDS: &str = "Make a page about the pier in the folder pier.";

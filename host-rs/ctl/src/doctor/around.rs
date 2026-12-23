@@ -2,14 +2,20 @@
 //! the user's guides, an older config file, and what is newer.
 
 use std::{
-    collections::BTreeSet, env, fs, os::unix::fs::PermissionsExt as _, path::Path, path::PathBuf,
-    sync::LazyLock, time::SystemTime,
+    collections::{BTreeSet, HashMap},
+    env, fs,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    path::PathBuf,
+    sync::LazyLock,
+    time::SystemTime,
 };
 
 use jarvis_acp::providers;
 use jarvis_contracts::AUDIT;
 use jarvis_services::{
     lifecycle::Talk,
+    plugins,
     runner::Runner,
     setup::quoted,
     steps::Steps,
@@ -280,23 +286,55 @@ pub fn updates(known: &Known, only_strata: bool) -> Part {
     Part { checks, notes }
 }
 
-/// The newest event of a kind in the audit log, or in the older logs beside it.
+/// The enabled plugins: their commits, updates that failed or wait, and guides that were left out.
+pub fn plugins(known: &Known) -> Part {
+    let (place, values) = (&known.place, &known.values);
+    let names = plugins::repositories(values);
+    let mut last = HashMap::new();
+    for event in events(known).filter(|event| event.get("event").is_some_and(|of| of == "plugin")) {
+        let name = event.get("name").and_then(Value::as_str);
+        if let Some(name) = names.iter().find(|one| Some(&***one) == name) {
+            last.entry(name.clone()).or_insert(event);
+        }
+        if last.len() == names.len() {
+            break;
+        }
+    }
+    Part {
+        notes: plugins::notes(place, values, &mut Runner::of_a_look(place), &last),
+        ..Part::default()
+    }
+}
+
+/// The newest event of a kind.
 fn last(known: &Known, event: &str) -> Option<Last> {
+    let row = events(known).find(|row| row.get("event").is_some_and(|of| of == event))?;
+    let said = |name, otherwise: &str| row.get(name).map_or_else(|| otherwise.to_owned(), text_of);
+    Some(Last {
+        result: said("result", "unknown"),
+        at: said("ts", "unknown time"),
+    })
+}
+
+/// What the audit log holds, the newest event first, then the older logs beside it.
+fn events(known: &Known) -> impl Iterator<Item = Map<String, Value>> {
     const OLDER: usize = AUDIT.at("older_logs").whole();
-    let file = format!("{}/audit.jsonl", known.place.state);
-    let older = (1..=OLDER + 1).map(|number| format!("{file}.{number}"));
-    [file.clone()].into_iter().chain(older).find_map(|file| {
-        let read = fs::read(file).ok()?;
-        let mut lines = read.split(|&byte| byte == b'\n').rev();
-        lines.find_map(|line| {
-            let row: Map<String, Value> = serde_json::from_slice(line).ok()?;
-            (row.get("event")? == event).then_some(())?;
-            let said =
-                |name, otherwise: &str| row.get(name).map_or_else(|| otherwise.to_owned(), text_of);
-            Some(Last {
-                result: said("result", "unknown"),
-                at: said("ts", "unknown time"),
-            })
+    let file = PathBuf::from(format!("{}/audit.jsonl", known.place.state));
+    let older = (1..=OLDER + 1).map(|number| format!("audit.jsonl.{number}"));
+    let files: Vec<_> = older.map(|name| file.with_file_name(name)).collect();
+    let files = [file].into_iter().chain(files);
+    files.flat_map(|file| {
+        let mut read = fs::read(file).unwrap_or_default();
+        std::iter::from_fn(move || {
+            while !read.is_empty() {
+                let begin = read.iter().rposition(|&byte| byte == b'\n');
+                let line = read.split_off(begin.map_or(0, |at| at + 1));
+                read.truncate(begin.unwrap_or_default());
+                if let Ok(event) = serde_json::from_slice(&line) {
+                    return Some(event);
+                }
+            }
+            None
         })
     })
 }

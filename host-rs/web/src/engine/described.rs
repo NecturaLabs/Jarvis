@@ -144,7 +144,9 @@ mod tests {
     use jarvis_system::folder::Private;
     use jiff::civil::date;
 
-    use super::{super::model::tests::cases, *};
+    use jarvis_model::stand::cases;
+
+    use super::*;
 
     fn place() -> io::Result<Private> {
         Private::new(&std::env::temp_dir(), "jarvis-web-")

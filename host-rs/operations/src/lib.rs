@@ -16,7 +16,7 @@ pub mod web;
 
 pub use contract::{always_offered, names, needing};
 pub use groups::{Group, core, groups};
-pub use offer::{Ask, Channel, Front, Limits, There, Voice, of_music, offered};
+pub use offer::{Ask, Channel, Front, Limits, There, Voice, of_music, of_web, offered};
 pub use operation::Operation;
 
 #[cfg(test)]
