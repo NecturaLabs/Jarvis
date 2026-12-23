@@ -12,7 +12,7 @@ pub mod archive;
 pub mod body;
 pub mod client;
 pub mod facts;
-mod forecast;
+pub mod forecast;
 pub mod guard;
 pub mod page;
 mod places;

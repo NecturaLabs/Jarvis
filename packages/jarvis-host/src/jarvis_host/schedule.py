@@ -31,9 +31,9 @@ import re
 import time
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import ArgumentError, Operation, OperationError, Result, current_request
 from jarvis.policy import Origin
@@ -48,18 +48,27 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FILE_VERSION = 1
-MAX_JOBS = 50
-MAX_TEXT = 200
-MAX_IN_MINUTES = 7 * 24 * 60  # a week ahead
-MAX_IN_SECONDS = 3600  # past an hour, minutes say it
-_IN_SECONDS_UNDER = 120  # a one-off job due sooner than this is said in seconds
-MIN_EVERY_MINUTES = 5
-MAX_EVERY_MINUTES = 24 * 60
-LATE_S = 10 * 60.0  # later than this, a request or a repeating reminder is not done
-LATE_REMINDER_S = 6 * 3600.0  # a one-off reminder is still said this late
+_LIMITS: Final[dict[str, int]] = contract.SCHEDULE["limits"]
+_WRONG: Final[dict[str, str]] = contract.SCHEDULE["wrong"]
+_DUE: Final[dict[str, str]] = contract.SCHEDULE["due"]
+_WHEN: Final[dict[str, str]] = contract.SCHEDULE["when"]
+MAX_JOBS: Final[int] = _LIMITS["jobs"]
+MAX_TEXT: Final[int] = _LIMITS["text"]
+MAX_IN_MINUTES: Final[int] = _LIMITS["in_minutes"]  # a week ahead
+MAX_IN_SECONDS: Final[int] = _LIMITS["in_seconds"]  # past an hour, minutes say it
+# A one-off job due sooner than this is said in seconds.
+_IN_SECONDS_UNDER: Final[int] = _LIMITS["seconds_under"]
+MIN_EVERY_MINUTES: Final[int] = _LIMITS["every_minutes_min"]
+MAX_EVERY_MINUTES: Final[int] = _LIMITS["every_minutes_max"]
+LATE_S: Final = float(
+    _LIMITS["late_s"]
+)  # later than this, a request or a repeating one is not done
+# A one-off reminder is still said this late.
+LATE_REMINDER_S: Final = float(_LIMITS["late_reminder_s"])
 POLL_S = 1.0  # how often the voice service looks at the jobs file
-RESULT_KEEP_S = 24 * 3600.0  # a run's result is listed this long after its job is gone
-MAX_RESULTS = 100
+# A run's result is listed this long after its job is gone.
+RESULT_KEEP_S: Final = float(_LIMITS["result_keep_s"])
+MAX_RESULTS: Final[int] = _LIMITS["results"]
 
 type Action = Literal["remind", "do"]
 type Repeat = Literal["none", "daily", "weekdays", "weekends", "weekly", "every"]
@@ -78,17 +87,8 @@ OUTCOMES: tuple[Outcome, ...] = (
     "failed",
     "cancelled",
 )
-_OUTCOME_WORDS: dict[Outcome, str] = {
-    "due": "came due and is not known to have run",
-    "missed": "was missed because it came too late to do",
-    "started": "started and is not known to have finished yet",
-    "completed": "was done",
-    "stopped": "was stopped part way",
-    "declined": "was not done because the owner said no",
-    "failed": "failed",
-    "cancelled": "was cancelled before it ran",
-}
-DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_OUTCOME_WORDS: Final[dict[str, str]] = contract.SCHEDULE["outcomes"]
+DAY_NAMES: Final[tuple[str, ...]] = tuple(contract.SCHEDULE["days"])
 _DAYS_OF: dict[str, tuple[int, ...]] = {"weekdays": (0, 1, 2, 3, 4), "weekends": (5, 6)}
 _CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
 _WEEK = 7
@@ -143,9 +143,10 @@ class Ran:
     at: float
 
 
-_SAYS_LATE_S = 120.0  # a reminder later than this says how late it is
+_SAYS_LATE_S: Final[int] = _LIMITS["says_late_s"]  # a reminder later than this says how late it is
 _ONE_HOUR_S = 3600.0
-_IN_MINUTES_UNDER = 90  # a delay shorter than this many minutes is said in minutes
+# A delay shorter than this many minutes is said in minutes.
+_IN_MINUTES_UNDER: Final[int] = _LIMITS["minutes_under"]
 
 
 def reminder_words(due: Due) -> str:
@@ -154,24 +155,21 @@ def reminder_words(due: Due) -> str:
         return f"{announce.REMINDER_LABEL}{due.job.text}"
     minutes = round(due.late_s / 60)
     if minutes < _IN_MINUTES_UNDER:
-        ago = f"{minutes} minutes"
+        ago = _DUE["minutes"].format(count=minutes)
     else:
         hours = round(due.late_s / _ONE_HOUR_S)
-        ago = "an hour" if hours == 1 else f"{hours} hours"
-    return f"This reminder was due {ago} ago: {due.job.text}"
+        ago = _DUE["hour" if hours == 1 else "hours"].format(count=hours)
+    return _DUE["late"].format(ago=ago, text=due.job.text)
 
 
 def missed_words(job: Job) -> str:
     """Return what Jarvis says of a scheduled request that came too late to run."""
-    return f"A scheduled request came too late to run, so it was not done: {job.text}"
+    return _DUE["missed"].format(text=job.text)
 
 
 def scheduled_request(job: Job) -> str:
     """Return the words a scheduled request is handed to the agent with."""
-    return (
-        "(A request you scheduled earlier, due now. The owner may not be there: do it, or say "
-        f"plainly why not; don't ask a question.) {job.text}"
-    )
+    return _DUE["request"].format(text=job.text)
 
 
 def _local(epoch: float) -> datetime:
@@ -192,8 +190,7 @@ def _clock_of(text: str) -> str:
     """
     found = _CLOCK.fullmatch(text.strip())
     if found is None:
-        msg = "at must be a time of day on a 24-hour clock, such as 07:30 or 18:05"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["clock"])
     return f"{int(found.group(1)):02d}:{found.group(2)}"
 
 
@@ -242,15 +239,13 @@ def _when_of(args: dict[str, Any]) -> _When:
     seconds = args.get("in_seconds")
     clock = _clock_of(str(args["at"])) if args.get("at") else ""
     if sum(given is not None for given in (minutes, seconds, clock or None)) > 1:
-        msg = "give only one of in_seconds, in_minutes and at"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["one_time"])
     every = int(args.get("every_minutes") or 0)
     day = str(args.get("day", "")).strip().casefold()
     if args.get("repeat") in _OWN_DAYS:
         day = ""  # the repeat sets the days: a `day` beside it ("weekday") says nothing more
     if day and day not in {"today", "tomorrow", *DAY_NAMES}:
-        msg = "day must be today, tomorrow or a weekday's name"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["day"])
     return _When(
         None if minutes is None else int(minutes),
         clock,
@@ -260,7 +255,9 @@ def _when_of(args: dict[str, Any]) -> _When:
     )
 
 
-MAX_ORIGIN = 32  # characters of one outside origin a job keeps ("web", "file", "memory")
+MAX_ORIGIN: Final[int] = _LIMITS[
+    "origin"
+]  # characters of one outside origin a job keeps ("web", "file", "memory")
 
 
 def plan(args: dict[str, Any], now: float, ident: int) -> Job:
@@ -274,12 +271,10 @@ def plan(args: dict[str, Any], now: float, ident: int) -> Job:
     text = " ".join(str(args["text"]).split())
     when = _when_of(args)
     if (repeat == "every") != bool(when.every):
-        msg = "repeat every goes with every_minutes, and every_minutes only with it"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["every"])
     if when.seconds is not None:
         if repeat != "none":
-            msg = "in_seconds is for a one-off job; a repeating one takes in_minutes or at"
-            raise ArgumentError(msg)
+            raise ArgumentError(_WRONG["seconds"])
         return Job(ident, action, text, repeat, "", (), 0, now + float(when.seconds))
     if repeat == "every":
         first = now + 60.0 * (when.minutes if when.minutes is not None else when.every)
@@ -288,8 +283,7 @@ def plan(args: dict[str, Any], now: float, ident: int) -> Job:
         return Job(ident, action, text, repeat, "", (), when.every, first)
     if repeat != "none":
         if not when.clock:
-            msg = f"repeat {repeat} needs at, the time of day"
-            raise ArgumentError(msg)
+            raise ArgumentError(_WRONG["at"].format(repeat=repeat))
         days = _DAYS_OF.get(repeat, _EVERY_DAY)
         if repeat == "weekly":
             start = _local(now) + timedelta(days=1 if when.day == "tomorrow" else 0)
@@ -308,14 +302,12 @@ def _once_at(when: _When, now: float) -> float:
         ArgumentError: no time was given, or it has passed today.
     """
     if not when.clock:
-        msg = "say when: in_seconds, in_minutes, or at a time of day"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["when"])
     today = _local(now)
     if when.day == "today":
         moment = _at(today, when.clock).timestamp()
         if moment <= now:
-            msg = f"{when.clock} has already passed today, so the day cannot be today"
-            raise ArgumentError(msg)
+            raise ArgumentError(_WRONG["passed"].format(at=when.clock))
         return moment
     if when.day == "tomorrow":
         return _at(today + timedelta(days=1), when.clock).timestamp()
@@ -327,32 +319,36 @@ def _on_day(moment: datetime, now: float, clock: str) -> str:
     """Return the day and time of `moment` as said from `now`: "tomorrow at 9:00 AM"."""
     days = (moment.date() - _local(now).date()).days
     if days in {0, 1}:
-        return f"{'today' if days == 0 else 'tomorrow'} at {clock}"
-    if days < _WEEK:
-        return f"on {moment:%A} at {clock}"
-    return f"on {moment:%A} {moment.day} {moment:%B} at {clock}"
+        return _WHEN["today" if days == 0 else "tomorrow"].format(clock=clock)
+    return _dated("weekday" if days < _WEEK else "date", moment, clock)
+
+
+def _dated(what: str, moment: datetime, clock: str) -> str:
+    return _WHEN[what].format(
+        weekday=f"{moment:%A}", day=moment.day, month=f"{moment:%B}", clock=clock
+    )
 
 
 def _repeating(job: Job, now: float, clock: str) -> str | None:
     """Return how a repeating job's times are said, or None for a one-off job."""
     if job.repeat == "every":
-        hours, minutes = divmod(job.every, _HOUR)
-        step = f"{hours} hours" if hours and not minutes else f"{job.every} minutes"
         moment = _local(job.next)
         if job.next < now:
-            next_one = f"overdue since {_since(moment, now, clock)}"
+            next_one = _WHEN["overdue"].format(since=_since(moment, now, clock))
         elif moment.date() == _local(now).date():
-            next_one = f"next at {clock}"
+            next_one = _WHEN["next_at"].format(clock=clock)
         else:
-            next_one = f"next {_on_day(moment, now, clock)}"
-        return f"every {'hour' if job.every == _HOUR else step}, {next_one}"
-    if job.repeat == "daily":
-        return f"every day at {clock}"
-    if job.repeat in {"weekdays", "weekends"}:
-        return f"on {job.repeat} at {clock}"
-    if job.repeat == "weekly":
-        return f"every {DAY_NAMES[job.days[0]].capitalize()} at {clock}"
-    return None
+            next_one = _WHEN["next"].format(when=_on_day(moment, now, clock))
+        hours, minutes = divmod(job.every, _HOUR)
+        if job.every == _HOUR:
+            return _WHEN["every_hour"].format(next=next_one)
+        if hours and not minutes:
+            return _WHEN["every_hours"].format(count=hours, next=next_one)
+        return _WHEN["every_minutes"].format(count=job.every, next=next_one)
+    if job.repeat == "none":
+        return None
+    day = DAY_NAMES[job.days[0]].capitalize() if job.repeat == "weekly" else ""
+    return _WHEN[job.repeat].format(clock=clock, weekday=day)
 
 
 def _since(moment: datetime, now: float, clock: str) -> str:
@@ -361,8 +357,8 @@ def _since(moment: datetime, now: float, clock: str) -> str:
     if days == 0:
         return clock
     if days == 1:
-        return f"yesterday at {clock}"
-    return f"{moment:%A} {moment.day} {moment:%B} at {clock}"
+        return _WHEN["yesterday"].format(clock=clock)
+    return _dated("past", moment, clock)
 
 
 def spoken_when(job: Job, now: float, *, twelve_hour: bool) -> str:
@@ -376,10 +372,10 @@ def spoken_when(job: Job, now: float, *, twelve_hour: bool) -> str:
     if repeating is not None:
         return repeating
     if job.next < now:
-        return f"overdue since {_since(moment, now, clock)}"
+        return _WHEN["overdue"].format(since=_since(moment, now, clock))
     seconds = round(job.next - now)
     if 0 < seconds < _IN_SECONDS_UNDER:
-        return f"in {seconds} second{'' if seconds == 1 else 's'}"
+        return _WHEN["second" if seconds == 1 else "seconds"].format(count=seconds)
     return _on_day(moment, now, clock)
 
 

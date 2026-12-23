@@ -12,6 +12,7 @@
     "host-rs/engine",
     "host-rs/filter",
     "host-rs/program",
+    "host-rs/schedule",
     "host-rs/services",
     "host-rs/settings",
     "host-rs/system",

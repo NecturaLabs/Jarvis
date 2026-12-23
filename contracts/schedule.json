@@ -1,0 +1,55 @@
+{
+  "about": "Reminders and scheduled requests: what `jarvis_host/schedule.py` and `host-rs/schedule` share. `{…}` is filled in.",
+  "limits": {"jobs": 50, "text": 200, "in_minutes": 10080, "in_seconds": 3600, "seconds_under": 120, "every_minutes_min": 5, "every_minutes_max": 1440, "late_s": 600, "late_reminder_s": 21600, "says_late_s": 120, "minutes_under": 90, "result_keep_s": 86400, "results": 100, "origin": 32},
+  "actions": ["remind", "do"],
+  "repeats": ["none", "daily", "weekdays", "weekends", "weekly", "every"],
+  "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+  "outcomes": {
+    "due": "came due and is not known to have run",
+    "missed": "was missed because it came too late to do",
+    "started": "started and is not known to have finished yet",
+    "completed": "was done",
+    "stopped": "was stopped part way",
+    "declined": "was not done because the owner said no",
+    "failed": "failed",
+    "cancelled": "was cancelled before it ran"
+  },
+  "wrong": {
+    "clock": "at must be a time of day on a 24-hour clock, such as 07:30 or 18:05",
+    "one_time": "give only one of in_seconds, in_minutes and at",
+    "day": "day must be today, tomorrow or a weekday's name",
+    "every": "repeat every goes with every_minutes, and every_minutes only with it",
+    "seconds": "in_seconds is for a one-off job; a repeating one takes in_minutes or at",
+    "at": "repeat {repeat} needs at, the time of day",
+    "when": "say when: in_seconds, in_minutes, or at a time of day",
+    "passed": "{at} has already passed today, so the day cannot be today"
+  },
+  "due": {
+    "late": "This reminder was due {ago} ago: {text}",
+    "minutes": "{count} minutes",
+    "hour": "an hour",
+    "hours": "{count} hours",
+    "missed": "A scheduled request came too late to run, so it was not done: {text}",
+    "request": "(A request you scheduled earlier, due now. The owner may not be there: do it, or say plainly why not; don't ask a question.) {text}"
+  },
+  "when": {
+    "today": "today at {clock}",
+    "tomorrow": "tomorrow at {clock}",
+    "weekday": "on {weekday} at {clock}",
+    "date": "on {weekday} {day} {month} at {clock}",
+    "yesterday": "yesterday at {clock}",
+    "past": "{weekday} {day} {month} at {clock}",
+    "second": "in {count} second",
+    "seconds": "in {count} seconds",
+    "overdue": "overdue since {since}",
+    "next_at": "next at {clock}",
+    "next": "next {when}",
+    "every_hour": "every hour, {next}",
+    "every_hours": "every {count} hours, {next}",
+    "every_minutes": "every {count} minutes, {next}",
+    "daily": "every day at {clock}",
+    "weekdays": "on weekdays at {clock}",
+    "weekends": "on weekends at {clock}",
+    "weekly": "every {weekday} at {clock}"
+  }
+}

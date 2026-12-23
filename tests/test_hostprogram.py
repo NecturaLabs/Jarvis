@@ -21,6 +21,7 @@ def checkout(tmp_path: Path) -> Path:
         "Cargo.toml",
         "ctl/a",
         "program/a",
+        "schedule/a",
         "services/a",
         "settings/a",
         "tools/src/lib.rs",
