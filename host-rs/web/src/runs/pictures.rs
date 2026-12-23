@@ -50,7 +50,7 @@ pub fn keep(root: &Path, profile: &str, picture: &Picture) -> anyhow::Result<Opt
 }
 
 /// Deletes what waited too long, of any account, and the folders with nothing left in them.
-fn sweep(root: &Path) {
+pub fn sweep(root: &Path) {
     let folders = fs::read_dir(root.join("uploads"));
     for folder in folders.into_iter().flatten().flatten() {
         if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {

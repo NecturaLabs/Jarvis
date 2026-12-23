@@ -485,9 +485,9 @@ behind it, over the same socket and with the same messages, for what only that o
   then closes the socket, which ends the Python server. One that still runs 30 seconds later is killed, before systemd
   would end both. A key at the terminal goes to the program alone. While the Python server still starts, a stop ends
   both at once.
-- **The program tidies up:** recordings that nobody sent, old logs, and chats that were quiet for a week. It compresses
-  those with `ruzstd`, which it reads them with already, at a level that makes them about a tenth to twice as large as
-  Python's did. It reads each back before the original is deleted.
+- **The program tidies up:** pictures and recordings that nobody sent, old logs, and chats that were quiet for a week.
+  It compresses those chats with `ruzstd`, which it reads them with already, at a level that makes them about a tenth to
+  twice as large as Python's did. It reads each back before the original is deleted.
 - **The program says at the start why its engine cannot be used,** by the same check as `jarvisctl doctor`. The site is
   served all the same and is under maintenance.
 - **What is wrong ends the start.** The program makes every table before it serves, and one that cannot be made ends the
@@ -517,7 +517,7 @@ answers questions (`link::Question`) and does the work of a request. It gets a w
 - **A request that is not written as RFC 9112 has it is refused.** Python also took one with a folded header, a header
   without a name, line ends of one byte, a whole address in its first line, or an end before its head was whole. No
   browser and no client of this repository sends these, and what stands before the server could read them in another way.
-  A head takes 32 KiB at most. A method other than `GET`, `POST` and `OPTIONS` is 501.
+  A head takes 32 KiB and 30 seconds at most. A method other than `GET`, `POST` and `OPTIONS` is 501.
 - **JSON is what the standard says.** `NaN`, half a letter and a mark at the start are refused, which Python's parser took, and
   so is a `Content-Type` that is said twice.
 - **Nothing is answered from a store that cannot be read.** An account's chats then give 500, and any other store ends the

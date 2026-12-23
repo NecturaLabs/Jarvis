@@ -1,5 +1,6 @@
-//! What is tidied up below the accounts' folders while the server runs: recordings that nobody sent,
-//! old logs, and chats that were quiet for long, which are compressed (`webchat/coldstore.py`).
+//! What is tidied up while the server runs: pictures that nobody sent, and below the accounts' folders
+//! recordings that nobody sent, old logs, and chats that were quiet for long, which are compressed
+//! (`webchat/coldstore.py`).
 //!
 //! A worker can write in these folders, so nothing in them is reached through a link.
 
@@ -15,7 +16,7 @@ use jarvis_program::log::{Event, Level};
 use jarvis_records::{TRANSCRIPT, is_session, transcript::Transcript};
 use jarvis_system::inside::Inside;
 
-use crate::speech::kept;
+use crate::{runs::pictures, speech::kept};
 
 const DAY: Duration = Duration::from_secs(86_400);
 /// How long nobody wrote or spoke in a chat that is compressed.
@@ -27,14 +28,23 @@ const EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Tidies up below `profiles` for as long as the program runs.
 pub fn begin(profiles: PathBuf, logs: LogFiles) -> io::Result<()> {
     let work = move || {
+        forget_waiting(&profiles); // what waited while nobody served
         thread::sleep(FIRST);
         loop {
+            forget_waiting(&profiles);
             sweep(&profiles, &logs, SystemTime::now());
             thread::sleep(EVERY);
         }
     };
     let sweeper = thread::Builder::new().name("jarvis-sweep".into());
     sweeper.spawn(work).map(drop)
+}
+
+/// Deletes the pictures that nobody sent, which wait beside the folders of the accounts.
+fn forget_waiting(profiles: &Path) {
+    if let Some(state) = profiles.parent() {
+        pictures::sweep(state);
+    }
 }
 
 /// What cannot be tidied up is left for the next time.
@@ -107,6 +117,7 @@ mod tests {
         os::unix::fs::symlink,
         path::Path,
         process::{Command, Stdio},
+        time::Instant,
     };
 
     use jarvis_records::COLD;
@@ -223,6 +234,25 @@ mod tests {
             kept::reply(&profile(&site), SESSION, &format!("{CLIP}.wav")).unwrap()[..4],
             *b"RIFF"
         );
+    }
+
+    #[test]
+    fn a_picture_that_nobody_sent_goes_when_the_program_starts() {
+        let site = Site::new();
+        let uploads = site.home.path().join("uploads/one");
+        let (old, new) = (
+            uploads.join("a".repeat(32) + ".png"),
+            uploads.join("b".repeat(32) + ".jpg"),
+        );
+        site.file(&old, b"picture", QUIET);
+        site.file(&new, b"picture", Duration::ZERO);
+        begin(site.home.path().join("profiles"), site.logs.clone()).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while old.exists() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!old.exists());
+        assert!(new.exists());
     }
 
     fn profile(site: &Site) -> PathBuf {
