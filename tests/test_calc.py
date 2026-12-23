@@ -1,14 +1,16 @@
 """The calculator: exact arithmetic on an expression the model writes, and nothing else."""
 
+import json
 import math
 import subprocess
 import sys
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
 from jarvis import calc, numbersource
-from jarvis.calc import CalcError, evaluate, operations
+from jarvis.calc import CalcError, UnreadableError, evaluate, operations
 from jarvis.config import FormatConfig
 from jarvis.operations import (
     MAX_ONCE,
@@ -158,6 +160,7 @@ def test_an_impossible_sum_says_why(expression: str, says: str) -> None:
         "100000!",
         "factorial(10 ** 9)",
         "exp(1000)",
+        "degrees(10 ** 308)",
         "2.0 ** 10000.5",
         "10 ** -10001",
         "(" * 60 + "1" + ")" * 60,
@@ -310,6 +313,85 @@ def test_a_double_factorial_is_refused_rather_than_guessed() -> None:
 def test_a_logarithm_to_a_base_too_close_to_one_says_so() -> None:
     with pytest.raises(CalcError, match="too close to 1"):
         evaluate("log(5, 1 + 1/10**400)")
+
+
+@pytest.mark.parametrize(
+    ("expression", "value"),
+    [
+        ("log(pi, 1 + 1/10**20)", "1.144729886e+20"),
+        ("log(pi, 1 - 1/10**80)", "-1.144729886e+80"),
+        ("log(pi, 1/10**400)", "-0.001242874682"),
+        ("log(1/10**400, pi)", "-804.586347"),
+        ("log(pi, 1 + 1/10**10)", "1.144729886e+10"),
+    ],
+)
+def test_a_logarithm_beside_a_float_keeps_a_fraction_exact(expression: str, value: str) -> None:
+    # Regression: as a float the fraction was 0 or 1, which divided by zero or was no logarithm.
+    assert evaluate(expression) == value
+
+
+def test_every_shared_sum_has_its_answer() -> None:
+    # The Rust calculator is held to the same file (`cli-rs/local/src/calc.rs`).
+    def answer(expression: str) -> str | None:
+        try:
+            return evaluate(expression.strip())
+        except CalcError:
+            return None
+
+    shared = json.loads(Path("contracts/cases/sums.json").read_text(encoding="utf-8"))
+
+    assert [case for case in shared if answer(case["expression"]) != case["answer"]] == []
+
+
+def test_an_answer_is_rounded_once() -> None:
+    # Regression: 9.9999999965000000005e76 was rounded to 15 digits first, and that down.
+    assert evaluate("99999999995 ** 7") == "9.999999997e+76"
+
+
+@pytest.mark.parametrize(
+    ("expression", "says"),
+    [
+        ("1,234 * 2", "hold a comma"),
+        ("1 000 * 2", "hold a comma"),
+        ("sqrt(1,234.5)", "1 to 1 numbers"),
+        ("(1,234 + 1) * 2", "hold a comma"),
+        ("5(3)", "can be read"),
+        ("1 < 2", "can be read"),
+        ("5j + 1", "can be read"),
+        ("3 mod", "can be read"),
+        ("cos365%", "can be read"),
+        ("pi!", "whole number"),
+        ("True + 1", "'True' is not arithmetic"),
+    ],
+)
+def test_what_is_no_sum_says_so(expression: str, says: str) -> None:
+    with pytest.raises(CalcError, match=says) as caught:
+        evaluate(expression)
+
+    assert isinstance(caught.value, UnreadableError) == ("read" in says or "comma" in says)
+
+
+@pytest.mark.parametrize(
+    ("expression", "value"),
+    [
+        ("202 - 1e-05", "201.99999"),  # as programs write a small number
+        ("965.% -3", "6.65"),
+        ("5% mod 3", "0.05"),
+        ("7mod-3", "-2"),
+        ("1_000%", "10"),
+        ("10 !", "3628800"),
+        ("7\u00a0+\t3", "10"),
+    ],
+)
+def test_a_number_is_read_however_it_is_written(expression: str, value: str) -> None:
+    assert evaluate(expression) == value
+
+
+@pytest.mark.parametrize("sum_", ["pi / 1e-400", "pi // 1e-400", "e mod 51.5e-400"])
+def test_a_float_divided_by_a_number_too_small_for_one_says_so(sum_: str) -> None:
+    # Regression: as above.
+    with pytest.raises(CalcError, match="too small to divide by"):
+        evaluate(sum_)
 
 
 def test_the_description_says_what_percent_and_remainder_are() -> None:
