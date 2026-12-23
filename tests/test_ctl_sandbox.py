@@ -153,7 +153,9 @@ def test_what_manages_the_model_server_is_refused_in_the_sandbox(
     assert (code, tree_of(paths.live_state_dir())) == (2, before)
     keep_file(sandbox.parent / "profile", "live\n")
     if command != "unload":
-        assert ask_program(environment, command, *agent).returncode == 7
+        # In live the program shows the modes itself, and leaves the others to Python.
+        left = ask_program(environment, command, *agent).returncode
+        assert left == (0 if command == "model" else 7)
 
 
 @pytest.mark.parametrize("words", [[], ["status"], ["unload"], ["logs", "--files"]])
