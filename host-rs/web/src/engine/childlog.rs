@@ -16,6 +16,7 @@ use std::{
 
 use jarvis_contracts::{Json, TEXTS};
 use jarvis_program::log::{Event, Level};
+use jarvis_secrets::masked;
 use regex_lite::Regex;
 use rustix::pipe::{PipeFlags, fcntl_setpipe_size, pipe_with};
 use serde_json::{Map, Value};
@@ -117,17 +118,10 @@ impl ChildLog {
 async fn listens(mut from: BufReader<Receiver>, of: Speaker) {
     let mut taker = Taker::new(of);
     let mut line = Vec::new();
-    while matches!(
-        (&mut from)
-            .take(LONGEST_LINE)
-            .read_until(b'\n', &mut line)
-            .await,
-        Ok(1..)
-    ) {
+    while next(&mut from, &mut line).await {
         if let Some(event) = taker.take(&line) {
             event.write();
         }
-        line.clear();
     }
     if taker.left_out > 0 {
         Event::new(Level::Warning, "logs.dropped", LEFT_OUT)
@@ -135,6 +129,13 @@ async fn listens(mut from: BufReader<Receiver>, of: Speaker) {
             .count("lines", taker.left_out)
             .write();
     }
+}
+
+/// Reads the next line, or as much of it as a line may have. False when there are no more.
+async fn next(from: &mut BufReader<Receiver>, line: &mut Vec<u8>) -> bool {
+    line.clear();
+    let mut from = from.take(LONGEST_LINE);
+    matches!(from.read_until(b'\n', line).await, Ok(1..))
 }
 
 struct Taker {
@@ -262,7 +263,8 @@ impl Taker {
             "program" => word == self.of.program,
             "outcome" => OUTCOMES.contains(&word),
             "file" => FILE.is_match(word),
-            _ => CODE.is_match(word),
+            // A token has the look of a code, too.
+            _ => CODE.is_match(word) && masked(word) == word,
         };
         if may {
             (event.code(name, word), true)
@@ -380,6 +382,7 @@ mod tests {
                 json!({
                     "event": "herons.are.grey", "level": "CRITICAL", "program": "other",
                     "outcome": "herons", "file": "/home/me/herons.txt", "logger": "jarvis.herons",
+                    "tool": format!("ghp_{}", "a1B2".repeat(9)),
                 }),
                 json!({
                     "level": "ERROR", "event": "program.output",
@@ -459,8 +462,45 @@ mod tests {
         assert!(taker.take(b"{}").is_none());
         taker.of.account.push_str(" and another");
         assert!(taker.take(b"{}").is_some());
-        taker.lines = MOST_LINES;
+        taker.bytes = MOST_BYTES;
         assert!(taker.take(b"{}").is_none());
+        (taker.bytes, taker.lines) = (0, MOST_LINES);
+        assert!(taker.take(b"{}").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_says_only_so_many_things() -> anyhow::Result<()> {
+        let all: Map<_, _> = NUMBERS
+            .map(|name| (name.to_owned(), 1.into()))
+            .into_iter()
+            .collect();
+        let said = logged(&mut taker(None), &Value::from(all).to_string())?;
+        let numbers = NUMBERS.iter().filter(|name| said.get(**name).is_some());
+        assert_eq!(numbers.count(), MOST_FIELDS);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_line_without_an_end_is_read_in_pieces() -> anyhow::Result<()> {
+        let (read, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
+        let mut write = fs::File::from(write);
+        write.write_all(&[b'x'; 40_000])?;
+        write.write_all(b"\n{}\n")?;
+        drop(write);
+        let mut from = BufReader::new(Receiver::from_owned_fd(read)?);
+        let (mut line, mut sizes) = (Vec::new(), Vec::new());
+        while next(&mut from, &mut line).await {
+            sizes.push(line.len());
+        }
+        assert_eq!(sizes, [16384, 16384, 7233, 3]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_end_that_stays_open_holds_up_nobody() -> anyhow::Result<()> {
+        let (log, _end) = ChildLog::new(taker(None).of)?;
+        assert!(timeout(Duration::from_secs(15), log.close()).await.is_ok());
         Ok(())
     }
 

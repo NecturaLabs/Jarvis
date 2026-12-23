@@ -315,7 +315,9 @@ def _may_say(key: str, value: object) -> bool:
         return key in _THEIR_NUMBERS and abs(value) < MOST_NUMBER
     if key not in _THEIR_CODES or not isinstance(value, str):
         return False
-    return (_THEIR_FILE if key == "file" else _THEIR_CODE).fullmatch(value) is not None
+    if (_THEIR_FILE if key == "file" else _THEIR_CODE).fullmatch(value) is None:
+        return False
+    return redact(value) == value  # a token has the look of a code, too
 
 
 def _of_the_sandbox(name: object) -> dict[str, object]:
