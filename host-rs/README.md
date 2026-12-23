@@ -432,8 +432,8 @@ uv run pytest tests/test_spotify_program.py
 uv run pytest tests/test_media_download.py tests/test_media_watch.py
 uv run pytest tests/test_pc_files.py tests/test_workspace.py
 uv run pytest tests/test_rustfiles_program.py
-uv run pytest -p rust_commands_plugin tests/test_pc_shell.py
-uv run pytest -p rust_coding_plugin tests/test_pc_coding_shell.py
+uv run pytest tests/test_pc_shell.py
+uv run pytest tests/test_pc_coding_shell.py
 uv run pytest tests/test_longterm_ops.py
 uv run pytest tests/test_memory_program.py tests/test_memory_tools_program.py
 uv run pytest tests/test_notes.py
@@ -449,7 +449,7 @@ uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the shell command with `jarvis-tools` doing the work. `rust_plugins_plugin` puts `jarvisctl plugins` behind the tests of the plugins, with a `git` that asks the test. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+the programs with `jarvis-tools` doing the work. `rust_plugins_plugin` puts `jarvisctl plugins` behind the tests of the plugins, with a `git` that asks the test. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_web_answers_program.py` compares the look-ups of both languages over a made-up web.
 `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
 request. `test_notes_program.py` has six processes of both languages change one file of notes at once, and also ends the

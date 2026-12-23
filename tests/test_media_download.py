@@ -12,11 +12,11 @@ from typing import Any, override
 import open_files
 import pytest
 from made_media import BRIDGE_DIR, Downloads, media_program
+from run_commands import Ran
 
 from jarvis import paths
 from jarvis.operations import OperationError, OperationRefusedError, Result, request_scope
 from jarvis_host.media import download
-from jarvis_host.pc.shell import Ran
 
 __all__ = ["media_program"]  # it works beside every test here
 

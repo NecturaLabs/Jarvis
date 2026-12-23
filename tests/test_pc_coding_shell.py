@@ -2,20 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`run_command`: a sandboxed shell in one project folder, for coding work (ADR 0033)."""
 
-import errno
-import io
 import os
 import select
 import subprocess
-import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, override
 
-import open_files
 import pytest
+from run_commands import CodingShell, Ran, command_programs, for_real
 
+from jarvis import contract
 from jarvis.config import CodingShellConfig, FilesConfig
 from jarvis.operations import (
     REMEMBERED,
@@ -24,28 +21,20 @@ from jarvis.operations import (
     REMEMBERED_PRIVATE,
     OperationError,
     OperationRefusedError,
-    OperationStoppedError,
     Result,
-    UncertainOutcomeError,
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc import background
-from jarvis_host.pc.background import Background, Job, Process
-from jarvis_host.pc.coding_shell import (
-    FENCE,
-    FENCED,
-    LANDLOCK_ABI,
-    OUTSIDE_TEXT,
-    PYTHON,
-    SANDBOX_HOME,
-    CodingShell,
-)
+from jarvis_host.pc.coding_shell import OUTSIDE_TEXT
 from jarvis_host.pc.files import Boundary
-from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran, run_in_scope, start_in_scope
+from jarvis_host.pc.shell import SYSTEMD_RUN
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+__all__ = ["command_programs"]  # it works beside every test here
+
+SETPRIV = contract.SHELL["programs"]["setpriv"]
+SANDBOX_HOME, _FENCE = contract.CODING["home"], contract.CODING["fence"]
+PYTHON, LANDLOCK_ABI, FENCED = _FENCE["python"], _FENCE["landlock"], _FENCE["failed"]
+FENCE = "".join(f"{line}\n" for line in _FENCE["script"])
 
 
 @dataclass
@@ -212,34 +201,15 @@ def test_a_tool_folder_is_mounted_as_opened_through_the_owners_links_alone(home:
 def test_a_tool_folder_that_leads_nowhere_is_left_out(home: Path, target: str) -> None:
     tool = home / "tools" / "loop"
     shell = _shell(home, FakeRunner(), tool_paths=[str(tool)])
+    project = home / "Projects" / "game"
     tool.mkdir()
-    assert shell.tools() == [tool]
+    with shell.command_line("ls", project, "unit") as (argv, files):
+        assert str(tool) in _mounted(argv, files)
     tool.rmdir()
     tool.symlink_to(target)
 
-    assert shell._followed(tool) in {tool, home / "nowhere"}
-
-
-def test_nothing_runs_when_no_more_files_can_be_opened(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project, runner = home / "Projects" / "game", FakeRunner()
-    git = _repository(project)
-    before, real = open_files.count(), os.open
-
-    def full(path: str, flags: int, *args: int, dir_fd: int | None = None) -> int:
-        if path == "worktrees":
-            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
-        return real(path, flags, *args, dir_fd=dir_fd)
-
-    monkeypatch.setattr(os, "open", full)
-    with pytest.raises(OperationError, match="could not be started"):
-        _run(_shell(home, runner), "ls", str(project))
-    monkeypatch.undo()
-
-    assert git.is_dir()
-    assert runner.calls == []
-    assert open_files.count() == before
+    with shell.command_line("ls", project, "unit") as (argv, files):
+        assert str(tool) not in {*_mounted(argv, files), *_mounts(argv, "--ro-bind")}
 
 
 def test_a_missing_hooks_folder_is_made_read_only_and_empty(home: Path) -> None:
@@ -275,28 +245,24 @@ def _swapped(project: Path, victim: Path) -> None:
 
 
 @pytest.mark.parametrize("background", [False, True])
+@pytest.mark.parametrize(
+    ("other", "why"),
+    [
+        ("Projects/other", "folder changed after the command was checked"),
+        ("tools", "outside the folders that may be written to"),
+    ],
+)
 def test_a_folder_swapped_for_a_link_after_the_check_is_not_opened(
-    home: Path, monkeypatch: pytest.MonkeyPatch, *, background: bool
+    home: Path, other: str, why: str, *, background: bool
 ) -> None:
-    project, victim = home / "Projects" / "game", home / "tools"
-    shell, runner = _shell(home, FakeRunner()), FakeRunner()
-    monkeypatch.setattr(shell, "_runner", runner)
-    monkeypatch.setattr(shell, "_starter", lambda *_: pytest.fail("it was started"))
-    checked = shell.folder
-
-    def folder(raw: str) -> Path:
-        found = checked(raw)
-        if swap:
-            _swapped(project, victim)
-        return found
-
-    monkeypatch.setattr(shell, "folder", folder)
-    op, swap = shell.operations()[0], False
+    project, victim, runner = home / "Projects" / "game", home / other, FakeRunner()
+    victim.mkdir(exist_ok=True)
+    op = _shell(home, runner).operations()[0]
     with request_scope(foreign=False, words="build it"):
         assert op.prepare is not None
         bound = op.prepare({"command": "ls", "folder": str(project), "background": background})
-        swap = True
-        with pytest.raises(OperationError, match="folder changed after the command was checked"):
+        _swapped(project, victim)
+        with pytest.raises(OperationError, match=why):
             op.run(bound)
 
     assert runner.calls == []
@@ -310,16 +276,9 @@ def test_a_folder_swapped_as_its_sandbox_starts_leads_nowhere_else(tmp_path: Pat
     (victim / "key").write_text("secret", encoding="utf-8")
     files = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path / "Projects")])
 
-    def run(
-        argv: list[str],
-        unit: str,
-        timeout_s: float,
-        keep: int,
-        *,
-        pass_fds: tuple[int, ...] = (),
-    ) -> Ran:
+    def run(*_command: object, **_files: object) -> None:
         _swapped(project, victim)
-        return run_in_scope(argv, unit, timeout_s, keep, pass_fds=pass_fds)
+        for_real()
 
     shell = CodingShell(
         CodingShellConfig(tool_paths=[]),
@@ -692,323 +651,3 @@ def test_text_from_off_the_pc_makes_a_command_serious_beside_the_owners_own(
         request.saw(Origin.FILE.value)
         request.saw(origin)
         assert op.serious({"command": "bun test"}) == OUTSIDE_TEXT
-
-
-class FakeProcess:
-    """A started background command: it runs until killed, printing one line."""
-
-    pid = 4242
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.returncode: int | None = None
-        self.stdout = io.BytesIO(b"listening\n")
-        self.killed = False
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def kill(self) -> None:
-        self.killed = True
-        self.returncode = -9
-
-    def wait(self) -> int:
-        return self.returncode or 0
-
-
-@dataclass
-class FakeScopes:
-    """The user manager as the background commands see it."""
-
-    listening: set[tuple[str, int]] = field(default_factory=lambda: {("127.0.0.1", 5173)})
-    ended: list[str] = field(default_factory=list[str])
-    gone: bool = True  # whether a scope is seen to be gone once it was ended
-    takes_s: float = 0
-
-    def end(self, unit: str) -> bool:
-        time.sleep(self.takes_s)
-        self.ended.append(unit)
-        return self.gone
-
-    def listeners(self, _unit: str) -> set[tuple[str, int]]:
-        return set(self.listening)
-
-
-def _background_shell(
-    home: Path,
-    scopes: FakeScopes,
-    starter: Callable[[], Process] = FakeProcess,
-    **config: object,
-) -> tuple[CodingShell, list[list[str]]]:
-    files = FilesConfig(read_roots=[str(home)], write_roots=[str(home / "Projects")])
-    settings = CodingShellConfig.model_validate(
-        {"tool_paths": [str(home / "tools" / "bun")]} | config
-    )
-    bwrap = home / "bwrap"
-    bwrap.write_text("", encoding="utf-8")
-    started: list[list[str]] = []
-
-    def start(argv: list[str], given: tuple[int, ...]) -> Process:
-        _mounted(argv, given)
-        started.append(argv)
-        return starter()
-
-    shell = CodingShell(
-        settings,
-        Boundary.of(files, home, workspace=False),
-        max_chars=4000,
-        bwrap=str(bwrap),
-        background=Background(scopes.end, scopes.listeners),
-        starter=start,
-    )
-    return shell, started
-
-
-def _start_background(
-    shell: CodingShell, home: Path, stopped: Callable[[], bool] = lambda: False
-) -> Result:
-    op = shell.operations()[0]
-    with request_scope(foreign=False, words="serve it", cancelled=stopped):
-        assert op.prepare is not None
-        bound = op.prepare(
-            {
-                "command": "bun run dev",
-                "folder": str(home / "Projects" / "game"),
-                "background": True,
-            }
-        )
-        return op.run(bound)
-
-
-def test_a_background_command_keeps_running_and_gives_the_owner_its_link(home: Path) -> None:
-    # The owner (2026-12-02): Jarvis runs its own dev server while it works and links it.
-    scopes = FakeScopes()
-    shell, started = _background_shell(home, scopes)
-
-    result = _start_background(shell, home)
-
-    assert result.ok
-    assert "http://127.0.0.1:5173/" in result.text
-    (job,) = shell.background.running()
-    assert job.id in result.text
-    assert job.unit in result.text
-    assert str(job.pid) in result.text
-    (argv,) = started
-    assert f"PORT={job.port}" not in argv  # given by --setenv, never through the shell
-    assert argv[argv.index("PORT") + 1] == str(job.port)
-    assert argv[argv.index("HOST") + 1] == "127.0.0.1"
-    assert "RuntimeMaxSec=14400" in argv
-    assert scopes.ended == []
-
-
-def test_a_background_command_stopped_while_it_starts_ends_and_is_not_said_to_run(
-    home: Path,
-) -> None:
-    # The security review (2026-12-23): it was said to run 8 s after the owner had stopped it.
-    scopes = FakeScopes(listening=set())
-    shell, started = _background_shell(home, scopes)
-    op = shell.operations()[0]
-    args = {"command": "x", "folder": str(home / "Projects" / "game"), "background": True}
-
-    with request_scope(foreign=False, words="serve it", cancelled=lambda: bool(started)):
-        assert op.prepare is not None
-        with pytest.raises(OperationStoppedError):
-            op.run(op.prepare(args))
-
-    assert len(started) == len(scopes.ended) == 1
-    assert shell.background.running() == []
-
-
-def test_a_request_that_was_stopped_starts_nothing_in_the_background(home: Path) -> None:
-    shell, started = _background_shell(home, FakeScopes())
-
-    with pytest.raises(OperationStoppedError):
-        _start_background(shell, home, lambda: True)
-
-    assert started == []
-
-
-def test_a_stop_while_the_ports_are_asked_for_still_ends_the_command(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scopes = FakeScopes()
-    shell, started = _background_shell(home, scopes)
-    stopped = threading.Event()
-
-    def ports(_job: Job) -> list[int]:
-        stopped.set()
-        return [5173]
-
-    monkeypatch.setattr(shell.background, "ports", ports)
-
-    with pytest.raises(OperationStoppedError):
-        _start_background(shell, home, stopped.is_set)
-
-    assert len(started) == len(scopes.ended) == 1
-    assert shell.background.running() == []
-
-
-def test_a_stopped_background_command_that_was_not_seen_to_end_is_said_so(home: Path) -> None:
-    shell, started = _background_shell(home, FakeScopes(listening=set(), gone=False))
-
-    with pytest.raises(UncertainOutcomeError, match="may still be running"):
-        _start_background(shell, home, lambda: bool(started))
-
-
-def test_a_stop_beside_another_end_answers_once_that_is_over(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    others: list[threading.Thread] = []
-
-    class EndsMeanwhile(Job):
-        """It ends elsewhere just after the first look of a stop at whether it has ended."""
-
-        why = ""
-
-        @property
-        @override
-        def ended(self) -> str:
-            seen = self.why
-            if others and others[0].ident is None:
-                others[0].start()
-                while not self.why:
-                    time.sleep(0.01)
-            return seen
-
-        @ended.setter
-        @override
-        def ended(self, why: str) -> None:
-            self.why = why
-
-    monkeypatch.setattr(background, "Job", EndsMeanwhile)
-    monkeypatch.setattr(background, "WATCH_S", 60)  # its own watcher looks no more
-    shell, _ = _background_shell(home, FakeScopes(listening=set(), takes_s=0.5))
-    _start_background(shell, home)
-    (job,) = shell.background.running()
-    other = threading.Thread(target=shell.background.stop, args=(job.id,))
-    others.append(other)
-
-    stopped = shell.background.stop(job.id)
-
-    assert stopped is job
-    assert not job.left
-    other.join()
-
-
-@pytest.mark.parametrize("gone", [True, False])
-def test_a_wide_background_command_is_said_to_be_ended_only_when_that_was_seen(
-    home: Path, monkeypatch: pytest.MonkeyPatch, *, gone: bool
-) -> None:
-    # The thread that watches it finds it first, and is still ending it when the start looks.
-    wide = ("0.0.0.0", 5173)  # ruff: ignore[hardcoded-bind-all-interfaces] - what a server must not do
-    scopes = FakeScopes(listening={wide}, gone=gone, takes_s=0.5)
-    shell, _ = _background_shell(home, scopes)
-
-    def settle(job: Job, **_given: object) -> None:
-        while not job.ended:
-            time.sleep(0.01)
-
-    monkeypatch.setattr(shell.background, "settle", settle)
-
-    result = _start_background(shell, home)
-
-    assert len(scopes.ended) == 1
-    assert (result.ok, result.acted) == (False, True)
-    assert ("it was ended" in result.text) is gone
-    left = "Uncertain: the command ran, but something it started may still be running."
-    assert result.text.startswith(left) is not gone
-
-
-def test_a_background_command_outlives_the_thread_of_its_request(home: Path) -> None:
-    # `bwrap --die-with-parent` ends it with the thread that started it.
-    starters: list[threading.Thread] = []
-
-    def start() -> Process:
-        starters.append(threading.current_thread())
-        return start_in_scope(["/usr/bin/sleep", "60"], ())
-
-    scopes = FakeScopes()
-    shell, _ = _background_shell(home, scopes, start)
-    request = threading.Thread(target=_start_background, args=(shell, home))
-    request.start()
-    request.join(20)
-    (job,) = shell.background.running()
-    assert job.process is not None
-    time.sleep(0.3)
-
-    assert job.process.poll() is None
-    assert starters[0].is_alive()
-
-    assert shell.background.stop(job.id) is not None
-    assert job.process.poll() is not None
-    starters[0].join(5)
-    assert not starters[0].is_alive()
-
-
-def test_a_background_command_that_cannot_start_leaves_none_running(home: Path) -> None:
-    def start() -> Process:
-        raise OSError("no such program")
-
-    shell, _ = _background_shell(home, FakeScopes(), start)
-
-    with pytest.raises(OperationError, match="could not be started"):
-        _start_background(shell, home)
-
-    assert shell.background.running() == []
-
-
-def test_a_background_command_listening_beyond_the_pc_is_ended_by_its_scope(home: Path) -> None:
-    wide = ("0.0.0.0", 5173)  # ruff: ignore[hardcoded-bind-all-interfaces] - what a server must not do
-    scopes = FakeScopes(listening={wide})
-    shell, _ = _background_shell(home, scopes)
-
-    result = _start_background(shell, home)
-
-    assert not result.ok
-    assert "listened beyond this PC" in result.text
-    assert len(scopes.ended) == 1
-    assert scopes.ended[0].startswith("jarvis-coding-")
-    assert shell.background.running() == []
-
-
-def test_stop_command_ends_a_background_command_by_its_id_and_nothing_else(home: Path) -> None:
-    scopes = FakeScopes()
-    shell, _ = _background_shell(home, scopes)
-    _start_background(shell, home)
-    (job,) = shell.background.running()
-    stop = shell.operations()[1]
-    assert stop.name == "stop_command"
-
-    assert not stop.run({"id": "nope"}).ok
-    assert scopes.ended == []
-    assert stop.run({"id": job.id}).ok
-
-    assert scopes.ended == [job.unit]
-    assert shell.background.running() == []
-
-
-def test_clearing_the_conversation_or_leaving_coding_mode_ends_background_commands(
-    home: Path,
-) -> None:
-    scopes = FakeScopes()
-    shell, _ = _background_shell(home, scopes)
-    _start_background(shell, home)
-    _start_background(shell, home)
-    assert len(shell.background.running()) == 2
-
-    shell.reset()
-
-    assert len(scopes.ended) == 2
-    assert shell.background.running() == []
-
-
-def test_no_more_background_commands_start_than_the_setting_allows(home: Path) -> None:
-    scopes = FakeScopes()
-    shell, started = _background_shell(home, scopes, max_background=1)
-    _start_background(shell, home)
-
-    refused = _start_background(shell, home)
-
-    assert not refused.ok
-    assert "stop_command" in refused.text
-    assert len(started) == 1

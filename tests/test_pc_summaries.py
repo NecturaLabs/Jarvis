@@ -26,6 +26,7 @@ from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.watch import _summary as watch_summary  # ruff: ignore[import-private-name]
 from jarvis_host.pc.windows import WindowOps, _summary  # ruff: ignore[import-private-name]
 from jarvis_host.recording import OutputRecorder
+from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
     from jarvis.operations import Operation
@@ -46,10 +47,13 @@ def _ops(tmp_path: Path) -> dict[str, Operation]:
     boundary = Boundary.of(files, tmp_path, workspace=False)
     audit = AuditLog(None)
     found: dict[str, Operation] = {}
+    none = ToolProgram(Path("/nonexistent"))
     for ops in (
         PowerOps().operations(),
-        ShellOps(ShellConfig(enabled=True), HOME, max_chars=100).operations(),
-        CodingShell(CodingShellConfig(), boundary, max_chars=100, bwrap="/bin/true").operations(),
+        ShellOps(ShellConfig(enabled=True), HOME, none, max_chars=100).operations(),
+        CodingShell(
+            CodingShellConfig(), boundary, none, max_chars=100, bwrap="/bin/true"
+        ).operations(),
         FileOps(boundary, max_chars=100).operations(),
         MediaOps(lambda _a: "").operations(),
         [PcAudioAuthority(AudioConfig(), tmp_path / "a.json", audit).operation()],

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`run_command` with the Rust program behind it, and without it (ADR 0080).
 
-What the program itself does is held to the tests of Python's own by `rust_coding_plugin.py`.
+What the program itself does is tested in `test_pc_coding_shell.py` and `host-rs/tools-pc`.
 """
 
 from __future__ import annotations
@@ -24,11 +24,9 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host import toolprogram
 from jarvis_host.pc import shell
-from jarvis_host.pc.coding_shell import CodingShell
+from jarvis_host.pc.coding_shell import CodingShell, coding_shell
 from jarvis_host.pc.files import Boundary
-from jarvis_host.pc.rustcoding import RustCodingShell, coding_shell
-from jarvis_host.pc.rustshell import command_program
-from jarvis_host.pc.shell import Ran
+from jarvis_host.pc.shell import command_program
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
@@ -69,22 +67,11 @@ def project(tmp_path: Path) -> Path:
     return made
 
 
-def _made(project: Path, **answers: Answer) -> tuple[RustCodingShell, _Program, list[str]]:
+def _made(project: Path, **answers: Answer) -> tuple[CodingShell, _Program]:
     program = _Program(**answers)
-    ran: list[str] = []
-
-    def runner(
-        argv: list[str], unit: str, timeout_s: float, keep: int, *, pass_fds: tuple[int, ...] = ()
-    ) -> Ran:
-        del unit, timeout_s, keep, pass_fds
-        ran.append(argv[-1])
-        return Ran(0, "by Python\n")
-
     config = CodingShellConfig(tool_paths=["~/tools"], timeout_s=20)
-    made = RustCodingShell(
-        config, _boundary(project), program, max_chars=4000, author="Ada", runner=runner
-    )
-    return made, program, ran
+    made = CodingShell(config, _boundary(project), program, max_chars=4000, author="Ada")
+    return made, program
 
 
 def _boundary(project: Path) -> Boundary:
@@ -94,7 +81,7 @@ def _boundary(project: Path) -> Boundary:
 
 
 def test_the_program_is_given_the_boundary_and_the_limits(project: Path) -> None:
-    ops, program, ran = _made(project, run_command={"done": DONE})
+    ops, program = _made(project, run_command={"done": DONE})
 
     with request_scope(foreign=False):
         result = ops.run({"command": "ls", "folder": str(project)})
@@ -110,11 +97,10 @@ def test_the_program_is_given_the_boundary_and_the_limits(project: Path) -> None
     assert setting["boundary"]["write_roots"] == [str(project.parent)]
     assert setting["tools"] == [str(Path("~/tools").expanduser())]
     assert (setting["author"], setting["timeout_s"], setting["room"]) == ("Ada", 20.0, 4000)
-    assert ran == []
 
 
 def test_looking_up_the_folder_ends_with_the_request(project: Path) -> None:
-    ops, program, _ = _made(project, bind_project={"done": str(project)})
+    ops, program = _made(project, bind_project={"done": str(project)})
 
     with request_scope(foreign=False, cancelled=lambda: True) as request:
         ops.folder(str(project))
@@ -125,40 +111,45 @@ def test_looking_up_the_folder_ends_with_the_request(project: Path) -> None:
     assert (stopped["stopped"], stopped["only_reads"]) == (None, False)
 
 
-def test_python_does_all_of_it_when_there_is_no_program(project: Path) -> None:
-    ops, _, ran = _made(project)
+@pytest.mark.parametrize("answer", [None, {}, TimeoutError()], ids=["none", "ended", "hung"])
+def test_without_an_answer_no_folder_is_bound(project: Path, answer: Answer) -> None:
+    ops, _ = _made(project, bind_project=answer)
 
-    with request_scope(foreign=False):
-        assert ops.folder(str(project)) == project
-        assert "by Python" in ops.run({"command": "ls", "folder": str(project)}).text
+    with request_scope(foreign=False), pytest.raises(OperationError, match="could not be started"):
+        ops.folder(str(project))
 
-    assert ran == ["ls"]
+
+def test_without_a_program_nothing_runs(project: Path, ended: list[str]) -> None:
+    ops, _ = _made(project)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="could not be started"):
+        ops.run({"command": "ls", "folder": str(project)})
+
+    assert ended == []
 
 
 @pytest.mark.parametrize("answer", [{}, TimeoutError()], ids=["ended", "hung"])
 def test_a_command_the_program_never_answered_is_ended_and_not_run_again(
     project: Path, ended: list[str], answer: Answer
 ) -> None:
-    ops, program, ran = _made(project, run_command=answer, bind_project=answer)
+    ops, program = _made(project, run_command=answer)
 
-    assert ops.folder(str(project)) == project  # looking for a folder again changes nothing
     with request_scope(foreign=False), pytest.raises(UncertainOutcomeError, match="not known"):
         ops.run({"command": "rm notes", "folder": str(project)})
 
-    assert ran == []
     assert ended == [program.calls[-1][1]["unit"]]
 
 
 def test_a_refused_folder_keeps_its_kind_and_where_its_words_come_from(project: Path) -> None:
     words = {"text": "~/x is outside", "note": "a note"}
-    ops, _, _ = _made(
+    ops, _ = _made(
         project, bind_project={"failed": {"kind": "refused", "names_paths": True, **words}}
     )
     with pytest.raises(OperationRefusedError, match="outside") as refused:
         ops.folder("x")
     assert (refused.value.origin, refused.value.note) == (Origin.FILE, "a note")
 
-    ops, _, _ = _made(project, bind_project={"failed": {"kind": "failed", **words}})
+    ops, _ = _made(project, bind_project={"failed": {"kind": "failed", **words}})
     with pytest.raises(OperationError) as failed:
         ops.folder("x")
     assert not isinstance(failed.value, OperationRefusedError)
@@ -168,7 +159,7 @@ def test_a_refused_folder_keeps_its_kind_and_where_its_words_come_from(project: 
 STARTED: Final = {"done": {"text": "Started.", "spoken": "", "ok": True, "acted": True}}
 
 
-def _started(ops: RustCodingShell, program: _Program, project: Path) -> str:
+def _started(ops: CodingShell, program: _Program, project: Path) -> str:
     with request_scope(foreign=False):
         asked = {"command": "serve it", "folder": str(project), "background": True}
         assert ops.run(asked).text == "Started."
@@ -177,7 +168,7 @@ def _started(ops: RustCodingShell, program: _Program, project: Path) -> str:
 
 def test_a_command_in_the_background_is_the_programs_and_stopped_by_it(project: Path) -> None:
     stopped = {"done": {"text": "Stopped.", "spoken": "", "ok": True, "acted": True}}
-    ops, program, ran = _made(project, start_command=STARTED, stop_command=stopped)
+    ops, program = _made(project, start_command=STARTED, stop_command=stopped)
 
     job = _started(ops, program, project)
     assert ops.stop({"id": job}).text == "Stopped."
@@ -186,7 +177,6 @@ def test_a_command_in_the_background_is_the_programs_and_stopped_by_it(project: 
     assert start["whose"]
     assert start["whose"] == stop["whose"]
     assert (stop["id"], given["setting"]["max_background"]) == (job, 3)
-    assert ran == []
 
 
 def _ending(*, ok: bool, acted: bool) -> dict[str, Any]:
@@ -213,7 +203,7 @@ def test_a_stop_that_the_program_did_not_hear_in_time_ends_the_command(
     gone: bool,
 ) -> None:
     # It answers that the command runs, in the moment before it is told of the stop.
-    ops, program, _ = _made(project, start_command=STARTED, stop_command=answer)
+    ops, program = _made(project, start_command=STARTED, stop_command=answer)
     ended: list[str] = []
     monkeypatch.setattr(shell, "end_scope", lambda unit: ended.append(unit) or gone)
     asked = {"command": "serve it", "folder": str(project), "background": True}
@@ -236,7 +226,7 @@ def test_a_command_whose_program_ended_is_never_said_to_run(
     project: Path, ended: list[str], answer: Answer
 ) -> None:
     # The program that kept it is gone, and the one asked now has never heard of it.
-    ops, program, _ = _made(project, start_command=STARTED, stop_command=answer)
+    ops, program = _made(project, start_command=STARTED, stop_command=answer)
     job = _started(ops, program, project)
 
     said = ops.stop({"id": job})
@@ -252,14 +242,14 @@ def test_a_command_whose_program_ended_is_never_said_to_run(
 def test_clearing_the_conversation_ends_what_the_program_keeps(
     project: Path, ended: list[str]
 ) -> None:
-    ops, program, _ = _made(project, start_command=STARTED, stop_commands={"done": True})
+    ops, program = _made(project, start_command=STARTED, stop_commands={"done": True})
     _started(ops, program, project)
     ops.reset()
     ops.reset()
     assert [name for name, *_ in program.calls] == ["start_command", "stop_commands"]
     assert ended == []
 
-    ops, program, _ = _made(project, start_command=STARTED, stop_commands={})
+    ops, program = _made(project, start_command=STARTED, stop_commands={})
     _started(ops, program, project)
     ops.reset()
     assert ended == [program.calls[0][1]["unit"]]
@@ -269,24 +259,22 @@ def test_clearing_the_conversation_ends_what_the_program_keeps(
 def test_only_the_owners_own_request_reaches_the_program(
     project: Path, *, foreign: bool, scheduled: bool
 ) -> None:
-    ops, program, ran = _made(project, run_command={"done": DONE})
+    ops, program = _made(project, run_command={"done": DONE})
 
     refused = pytest.raises(OperationError, match="owner's own request")
     with request_scope(foreign=foreign, scheduled=scheduled), refused:
         ops.run({"command": "ls", "folder": str(project)})
 
     assert program.calls == []
-    assert ran == []
 
 
-def test_the_program_is_the_default_and_commands_have_one_of_their_own(project: Path) -> None:
+def test_commands_have_a_program_of_their_own(project: Path) -> None:
     def made(tools: ToolsConfig) -> CodingShell:
         config, boundary = CodingShellConfig(), _boundary(project)
         return coding_shell(tools, config, boundary, max_chars=100, author="Ada")
 
     on = ToolsConfig()
-    assert type(made(ToolsConfig(commands="python"))) is CodingShell
-    assert type(made(on)) is RustCodingShell
+    assert type(made(on)) is CodingShell
     # A file or a web call that hangs ends the program that it was given to.
     assert command_program(on) is command_program(on)
     assert command_program(on) is not toolprogram.shared(toolprogram.chosen(on))

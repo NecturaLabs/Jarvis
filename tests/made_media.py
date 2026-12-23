@@ -26,8 +26,9 @@ from jarvis_host.toolprogram import ToolProgram
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from run_commands import Ran
+
     from jarvis.operations import Result
-    from jarvis_host.pc.shell import Ran
 
 BRIDGE_DIR = "/run/bridge"  # where a download's sandbox sees the folder of its Unix socket
 JOB_FILE, SOCKET_FILE = "job.json", "proxy.sock"
@@ -44,7 +45,7 @@ class _Computer:
         self.proxies: list[tuple[Any, Path]] = []
 
     def run(self, job: dict[str, Any]) -> dict[str, Any]:
-        """Run a job as `run_in_scope` would be asked to."""
+        """Run a job in the test's own way."""
         command: list[str] = job["command"]
         given = job["unit"], job["limit"], job["keep"]
         if BRIDGE_DIR in command:

@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from made_media import Watcher, media_program
 from PIL import Image
+from run_commands import Ran
 
 from jarvis import paths
 from jarvis.operations import (
@@ -30,12 +31,9 @@ from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.media import watch
 from jarvis_host.media.download import LIMITS
 from jarvis_host.media.watch import MAX_FRAMES
-from jarvis_host.pc.shell import Ran
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    from jarvis_host.pc.shell import OpenRunner
 
 
 __all__ = ["media_program"]  # it works beside every test here
@@ -168,7 +166,7 @@ class _Programs:
 
 def _watcher(
     tmp_path: Path,
-    programs: OpenRunner,
+    programs: Callable[..., Ran],
     heard: list[float] | Callable[[bytes, float], str] | None = None,
     swap: Callable[[Path], None] | None = None,
     single: Callable[[Path], bool] = lambda _path: True,

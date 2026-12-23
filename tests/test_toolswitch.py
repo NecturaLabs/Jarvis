@@ -8,7 +8,7 @@ from jarvis.config import BoundariesConfig, Config, OpClassName, SpotifyConfig
 from jarvis.policy import OpClass
 from jarvis_host import app
 from jarvis_host.app import spotify_operations
-from jarvis_host.pc import rustcoding
+from jarvis_host.pc import coding_shell
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.toolswitch import ToolSetting, tool_settings, with_class
 
@@ -82,7 +82,7 @@ def test_a_coding_only_tool_is_known_to_class_overrides_and_listed(
     # `run_command` is offered only in coding mode, yet `boundaries.classes` may name it: an
     # unknown name refuses to start Jarvis, and the tools list is where its class is changed.
     monkeypatch.setattr(
-        rustcoding, "CodingShell", functools.partial(CodingShell, bwrap="/bin/true")
+        coding_shell, "CodingShell", functools.partial(CodingShell, bwrap="/bin/true")
     )
     config = _config(run_command="deny")
 
@@ -96,7 +96,7 @@ def test_a_class_override_for_a_coding_only_tool_is_known_without_the_sandbox(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        rustcoding, "CodingShell", functools.partial(CodingShell, bwrap="/nonexistent")
+        coding_shell, "CodingShell", functools.partial(CodingShell, bwrap="/nonexistent")
     )
 
     assert app.unknown_overrides(_config(run_command="deny"), []) == []

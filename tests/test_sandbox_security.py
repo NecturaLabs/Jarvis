@@ -240,6 +240,7 @@ def test_the_sandbox_prompt_names_only_the_folders_the_sandbox_can_use(sandbox: 
     assert "~/Documents/Jarvis (" not in prompt
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_owner_writes_and_reads_a_file_in_the_sandbox_workspace(sandbox: None) -> None:
     del sandbox
     config = Config(tools=ToolsConfig(gate="python"))  # Rust's refuses without its program

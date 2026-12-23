@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from made_media import Watcher, media_program
 from PIL import Image
+from run_commands import Ran
 
 from jarvis.operations import (
     OperationError,
@@ -22,7 +23,6 @@ from jarvis.pictures import prepare
 from jarvis.policy import Origin
 from jarvis_host.media import watch
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.shell import Ran
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat.videos import (
     GONE,

@@ -3,14 +3,14 @@
 import json
 import os
 import subprocess
-import sys
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
+from run_commands import Ran, ShellOps, command_programs, for_real
 
+from jarvis import contract
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ShellConfig
@@ -18,31 +18,20 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
-    OperationStoppedError,
     Registry,
     Result,
-    UncertainOutcomeError,
     request_scope,
     validate_args,
 )
 from jarvis.policy import OpClass, Origin, effective_class
 from jarvis_host.app import no_action_operation, pc_operations
 from jarvis_host.pc import shell
-from jarvis_host.pc.shell import (
-    DESCRIPTION,
-    ENV,
-    SETPRIV,
-    SH,
-    SYSTEMD_RUN,
-    Ran,
-    ShellOps,
-    launcher_environment,
-    run_in_scope,
-)
+from jarvis_host.pc.shell import SYSTEMD_RUN, launcher_environment
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+__all__ = ["command_programs"]  # it works beside every test here
 
+DESCRIPTION, PROGRAMS = contract.SHELL["description"], contract.SHELL["programs"]
+ENV, SETPRIV, SH = PROGRAMS["env"], PROGRAMS["setpriv"], PROGRAMS["sh"]
 HOME = Path("/home/owner")
 ON = ShellConfig(enabled=True, timeout_s=20, memory_max_mib=512, cpu_percent=150, tasks_max=64)
 
@@ -480,34 +469,8 @@ def test_the_audit_keeps_the_command_but_never_its_output_or_environment(
 # The real runner, on this PC's own user manager (never in CI).
 
 
-def _scope_gone(unit: str) -> bool:
-    """Ask the user manager; only a clear answer that the scope is not there counts."""
-    shown = subprocess.run(
-        [
-            "/usr/bin/systemctl",
-            "--user",
-            "show",
-            "--property=ActiveState",
-            "--value",
-            f"{unit}.scope",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return shown.stdout.strip() in {"inactive", "failed"}
-
-
-def _pids(text: str) -> list[int]:
-    return [int(word) for word in text.split() if word.isdigit()]
-
-
-def _alive(pid: int) -> bool:
-    return Path(f"/proc/{pid}").exists()
-
-
 def _real(config: ShellConfig = ON) -> ShellOps:
-    return ShellOps(config, Path.home(), max_chars=4000)
+    return ShellOps(config, Path.home(), max_chars=4000, runner=for_real)
 
 
 @pytest.mark.local
@@ -524,26 +487,6 @@ def test_real_a_command_runs_in_its_scope_scrubbed_and_cannot_use_sudo() -> None
 
 
 @pytest.mark.local
-def test_real_a_command_past_its_time_is_stopped_with_everything_it_started() -> None:
-    ops = _real(ON.model_copy(update={"timeout_s": 2}))
-    unit = "jarvis-shell-probe-timeout"
-    # The second child ignores SIGTERM, so only a kill of the whole scope ends it.
-    script = "sleep 300 & echo $!; (trap '' TERM; exec sleep 300) & echo $!; wait"
-    argv = ops.command_line(script, unit)
-
-    started = time.monotonic()
-    ran = run_in_scope(argv, unit, 2, 4000)
-
-    assert ran.status is None
-    assert time.monotonic() - started < 15
-    assert ran.ended
-    assert _scope_gone(unit)
-    pids = _pids(ran.output)
-    assert len(pids) == 2
-    assert not any(_alive(pid) for pid in pids)
-
-
-@pytest.mark.local
 def test_real_the_memory_limit_ends_a_command_that_grows_past_it() -> None:
     ops = _real(ON.model_copy(update={"memory_max_mib": 64}))
     grow = "python3 -c 'b = bytearray(512 * 1024 * 1024); print(len(b))'"
@@ -552,21 +495,6 @@ def test_real_the_memory_limit_ends_a_command_that_grows_past_it() -> None:
 
     assert result.text.startswith("Failed: the command was ended by signal 9")
     assert str(512 * 1024 * 1024) not in result.text
-
-
-@pytest.mark.local
-def test_real_what_a_finished_command_left_running_is_ended_with_its_scope() -> None:
-    ops = _real()
-    unit = "jarvis-shell-probe-leftover"
-    argv = ops.command_line("sleep 300 > /dev/null 2>&1 & echo $!", unit)
-
-    ran = run_in_scope(argv, unit, 20, 4000)
-
-    assert ran.status == 0
-    assert ran.ended
-    assert _scope_gone(unit)
-    (pid,) = _pids(ran.output)
-    assert not _alive(pid)
 
 
 @pytest.mark.local
@@ -581,167 +509,6 @@ def test_real_the_command_reaches_the_shell_as_written_with_no_variable_of_jarvi
         del os.environ["SECRET_PROBE"]
 
     assert result.text == "Exit status 0.\n[][${SECRET_PROBE}][${XDG_RUNTIME_DIR}]"
-
-
-def _scope_ends(monkeypatch: pytest.MonkeyPatch, *, ended: bool = True) -> list[str]:
-    """Fake the scope's end; return the units it was asked to end."""
-    units: list[str] = []
-
-    def end(unit: str) -> bool:
-        units.append(unit)
-        return ended
-
-    monkeypatch.setattr(shell, "_end_scope", end)
-    return units
-
-
-def test_only_the_first_bytes_of_endless_output_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    units = _scope_ends(monkeypatch)
-    script = (
-        "import sys\nfor _ in range(64): sys.stdout.write('x' * 16384)\n"
-        "print('tail', file=sys.stderr)"
-    )
-
-    ran = run_in_scope([sys.executable, "-c", script], "jarvis-shell-test", 20, 100)
-
-    assert ran.status == 0
-    assert ran.output == "x" * 100
-    assert ran.ended
-    assert units == ["jarvis-shell-test"]
-
-
-def test_errors_come_back_with_the_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    _scope_ends(monkeypatch)
-    script = (
-        "import sys\nprint('out', flush=True)\n"
-        "print('err', file=sys.stderr, flush=True)\nsys.exit(3)"
-    )
-
-    ran = run_in_scope([sys.executable, "-c", script], "jarvis-shell-test", 20, 4000)
-
-    assert ran.status == 3
-    assert ran.output.split() == ["out", "err"]
-
-
-def test_a_command_past_its_time_is_killed_and_its_scope_still_ended(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    units = _scope_ends(monkeypatch, ended=False)
-    started = time.monotonic()
-
-    ran = run_in_scope(
-        [sys.executable, "-c", "import signal; signal.pause()"], "jarvis-shell-t", 0.3, 4000
-    )
-
-    assert ran.status is None
-    assert not ran.ended
-    assert units == ["jarvis-shell-t"]
-    assert time.monotonic() - started < 10
-
-
-def test_a_command_ends_as_soon_as_its_request_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
-    units = _scope_ends(monkeypatch)
-    started = time.monotonic()
-    stop_at = started + 0.4
-
-    with (
-        request_scope(foreign=False, cancelled=lambda: time.monotonic() > stop_at),
-        pytest.raises(OperationStoppedError, match="stopped with the request"),
-    ):
-        run_in_scope(
-            [sys.executable, "-c", "import signal; signal.pause()"], "jarvis-shell-s", 30, 4000
-        )
-
-    assert units == ["jarvis-shell-s"]  # the scope was ended all the same
-    assert time.monotonic() - started < 5
-
-
-def test_a_stopped_command_is_not_said_to_have_ended_when_that_was_not_seen(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _scope_ends(monkeypatch, ended=False)
-    uncertain = pytest.raises(UncertainOutcomeError, match="may still be running")
-
-    with request_scope(foreign=False, cancelled=lambda: True), uncertain:
-        run_in_scope(
-            [sys.executable, "-c", "import signal; signal.pause()"], "jarvis-shell-s", 30, 4000
-        )
-
-
-def test_a_command_that_is_stopped_before_it_has_a_scope_never_starts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """`systemd-run` waits for the service manager, and only then starts the command."""
-    made, began = tmp_path / "made", tmp_path / "began"
-
-    def end(_unit: str) -> bool:  # the manager makes the scope while it is asked to end it
-        made.touch()
-        asked = time.monotonic()
-        while not began.exists() and time.monotonic() - asked < 1:
-            time.sleep(0.01)
-        return True
-
-    monkeypatch.setattr(shell, "_end_scope", end)
-    waits = f"until [ -e {made} ]; do sleep 0.01; done; touch {began}"
-
-    with (
-        request_scope(foreign=False, cancelled=lambda: True),
-        pytest.raises(OperationStoppedError),
-    ):
-        run_in_scope(["/bin/sh", "-c", waits], "jarvis-shell-s", 30, 4000)
-
-    assert not began.exists()
-
-
-@pytest.mark.parametrize(
-    "start",
-    ["run_in_scope({command}, 'jarvis-shell-t', 60, 9)", "start_in_scope({command}, ())"],
-    ids=["waited for", "in the background"],
-)
-def test_a_command_ends_with_a_jarvis_that_is_killed(start: str, tmp_path: Path) -> None:
-    pid = tmp_path / "pid"
-    command = ["/bin/sh", "-c", f"echo $$ > {pid}.new; mv {pid}.new {pid}; exec sleep 60"]
-    script = (
-        "import time\nfrom jarvis_host.pc import shell\n"
-        f"shell.{start.format(command=command)}\ntime.sleep(60)\n"
-    )
-    with subprocess.Popen([sys.executable, "-c", script]) as jarvis:
-        try:
-            _until(pid.exists)
-            started = Path("/proc") / pid.read_text(encoding="ascii").strip()
-            assert _runs(started)
-        finally:
-            jarvis.kill()
-
-    _until(lambda: not _runs(started))
-
-
-def test_a_command_never_starts_when_jarvis_ended_before_it_was_tied(tmp_path: Path) -> None:
-    ran = tmp_path / "ran"
-    # Its parent is this shell and not the Jarvis that asked, as when that one is gone.
-    other = ["/bin/sh", "-c", '"$@"; exit 0', "other", *shell.tied(["touch", str(ran)])]
-
-    subprocess.run(other, check=True, timeout=20)
-    assert not ran.exists()
-
-    subprocess.run(shell.tied(["touch", str(ran)]), check=True, timeout=20)
-    assert ran.exists()
-
-
-def _runs(process: Path) -> bool:
-    """Whether it still runs. One that has ended keeps its entry where nobody collects orphans."""
-    try:
-        state = (process / "stat").read_text(encoding="ascii").rpartition(")")[2].split()[0]
-    except FileNotFoundError, ProcessLookupError:
-        return False
-    return state not in {"Z", "X"}
-
-
-def _until(done: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 20
-    while not done():
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
 
 
 @dataclass
@@ -820,21 +587,27 @@ def test_a_user_manager_that_cannot_be_asked_is_reported_not_gone(
 
 
 def test_a_command_with_a_zero_character_is_a_failure_not_a_crash() -> None:
-    ops = ShellOps(ON, HOME, max_chars=100)
+    ops = ShellOps(ON, HOME, max_chars=100, runner=for_real)
 
     with request_scope(foreign=False), pytest.raises(OperationError, match="could not be started"):
         _op(ops).run({"command": "echo a\0b"})
 
 
 def test_the_description_says_a_command_runs_at_once() -> None:
-    op = ShellOps(ON, HOME, max_chars=100).operations()[0]
+    op = _ops(FakeRunner(), max_chars=100).operations()[0]
 
     assert "confirm" not in op.description
     assert "runs at once" in op.description
 
 
 def test_a_folder_is_named_from_home() -> None:
-    ops = ShellOps(ON, HOME, max_chars=100, workspace=HOME / ".local/share/jarvis/work")
+    ops = ShellOps(
+        ON,
+        HOME,
+        max_chars=100,
+        runner=for_real,
+        workspace=HOME / ".local/share/jarvis/work",
+    )
 
     shown = ops._shown(HOME / "Projects/app")
 

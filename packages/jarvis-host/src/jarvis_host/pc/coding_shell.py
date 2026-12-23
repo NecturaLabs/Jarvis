@@ -25,6 +25,11 @@ the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope
   (ABI 6, Linux 6.12) runs nothing;
 - every process it started is killed when it ends: nothing is left running.
 
+`jarvis-tools` judges the project folder, opens it, builds that sandbox and runs the command there
+(ADR 0080), also one that goes on in the background (`background`, `stop_command`): a dev server or
+a watcher, in a scope of its own, which must listen on this PC only and ends with its time, the
+conversation, coding mode or Jarvis. Without the program nothing runs.
+
 The folder must be one the file operations may write (`Boundary.writable`), never a write root
 itself or the workspace root. A command runs at once (ADR 0041), a serious one
 (`jarvis_host.pc.serious`) included, and is refused for a request PC audio played over. Its
@@ -32,99 +37,67 @@ output is
 other programs' words, kept as data (`Origin.SHELL`).
 """
 
-import contextlib
-import errno
-import logging
-import math
-import os
+from __future__ import annotations
+
 import secrets
-import stat
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from jarvis import contract, wording
 from jarvis.operations import (
     Operation,
     OperationError,
-    OperationRefusedError,
     OperationStoppedError,
     Result,
     UncertainOutcomeError,
     current_request,
-    cut_inert,
 )
 from jarvis.policy import ON_THE_PC, Origin
-from jarvis_host.pc.background import Background, Process, free_port
-from jarvis_host.pc.files import FileRefusalError, open_folder
+from jarvis_host.pc import shell
+from jarvis_host.pc.files import boundary_setting
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.serious import serious_command
 from jarvis_host.pc.shell import (
-    DESCRIPTION,
-    HEADROOM,
-    PATH,
-    SETPRIV,
-    STOPPED,
-    SYSTEMD_RUN,
-    OpenRunner,
-    cut_short,
-    end_scope,
-    run_in_scope,
-    start_in_scope,
+    DONE,
+    ENDING_S,
+    FAILED,
+    SESSION,
+    command_program,
+    ended_by_program,
+    has,
+    not_run,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
-
     from jarvis.config import CodingShellConfig
-    from jarvis_host.pc.files import Boundary
+    from jarvis.config_tools import ToolsConfig
+    from jarvis_host.pc.boundary import Boundary
+    from jarvis_host.toolprogram import ToolProgram
 
-log = logging.getLogger(__name__)
-
-_FACTS = contract.CODING
-_SAID: dict[str, str] = _FACTS["said"]
-_KEPT: dict[str, Any] = _FACTS["background"]  # commands that go on in the background
+_SAID: dict[str, str] = contract.CODING["said"]
+_KEPT: dict[str, Any] = contract.CODING["background"]  # commands that go on in the background
+START_WAIT_S: float = _KEPT["settle_s"]  # how long a start waits for the command to listen or end
 BWRAP = "/usr/bin/bwrap"
-# Inside the sandbox: an empty home on its own tmpfs, gone when the command ends; never the
-# PC's /tmp.
-SANDBOX_HOME: str = _FACTS["home"]
-PYTHON: str = _FACTS["fence"]["python"]
-LANDLOCK_ABI: int = _FACTS["fence"]["landlock"]
-FENCED: int = _FACTS["fence"]["failed"]  # the exit status when nothing ran for want of a fence
-_ENDS: dict[str, str] = contract.SHELL["said"]
-CHANGED = _SAID["changed"]
-NOT_STARTED = _ENDS["not_started"]
 OUTSIDE_TEXT = _SAID["outside_text"]
 # Outside text that does not make a command serious: the PC's own (the owner's files, command
 # output, listings, skills), now or remembered (the owner's choice, 2026-12-02, ADR 0033).
 OWN_TEXT = frozenset(
     {origin.value for origin in ON_THE_PC} | set(contract.GATE["origins"]["remembered_on_the_pc"])
 )
-# Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command. It waits
-# until the sandbox ends with its parent: its process 1 sees to that and then sleeps. Then it leaves
-# if that parent (the outer bwrap, which ends with Jarvis) is gone already. Then it puts up a
-# Landlock domain that allows TCP connects only to `ports` and keeps abstract Unix sockets
-# and signals inside, then the shell. Binding stays open, so a project's own server can listen.
-FENCE = "".join(f"{line}\n" for line in _FACTS["fence"]["script"])
-# Starts bwrap with a pipe whose writing end the outer bwrap alone holds: it keeps its status file
-# to itself. The fence gets the reading end, its number as the last argument: it hangs up as soon as
-# the outer bwrap ends, which is before the sandbox could be killed for that.
-HELD: list[str] = _FACTS["fence"]["held"]
 
 
 class CodingShell:
     """`run_command` over `[coding.shell]` and the file operations' boundary."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - collaborators and keyword-only settings
+    def __init__(  # ruff: ignore[too-many-parameters] - the settings, the program and where it works
         self,
         config: CodingShellConfig,
         boundary: Boundary,
+        program: ToolProgram,
         *,
         max_chars: int,
         author: str = "Jarvis",
-        runner: OpenRunner = run_in_scope,
         bwrap: str = BWRAP,
-        background: Background | None = None,
-        starter: Callable[[list[str], tuple[int, ...]], Process] | None = None,
     ) -> None:
         """Run commands as `config` limits them, within `boundary`, keeping `max_chars` of output.
 
@@ -132,194 +105,65 @@ class CodingShell:
         """
         super().__init__()
         self._config = config
-        self._boundary = boundary
-        self._max_chars = max_chars
-        self._author = author
-        self._runner = runner
         self._bwrap = bwrap
-        self.background = background or Background(end_scope)
-        self._starter = starter or start_in_scope
+        self._program = program
+        self._setting = {
+            "boundary": boundary_setting(boundary),
+            "tools": [str(Path(path).expanduser()) for path in config.tool_paths],
+            "author": author,
+            "bwrap": bwrap,
+            "room": max_chars,
+            **config.model_dump(
+                include={
+                    "timeout_s",
+                    "memory_max_mib",
+                    "cpu_percent",
+                    "tasks_max",
+                    "background_max_s",
+                    "max_background",
+                }
+            ),
+        }
+        self._whose = secrets.token_hex(6)  # what tells this conversation's commands apart
+        # What the program was asked to keep running, by id: the scope and the command.
+        self._kept: dict[str, tuple[str, str]] = {}
 
-    def tools(self) -> list[Path]:
-        """Return the tool folders that exist, as named, for the sandbox's `PATH`."""
-        found: list[Path] = []
-        for raw in self._config.tool_paths:
-            path = Path(raw).expanduser()
-            if path.is_dir():
-                found.append(path)
-        return list(dict.fromkeys(found))
+    def _ask(self, name: str, args: dict[str, Any], *, only_reads: bool = False) -> dict[str, Any]:
+        """Return what the program says, nothing when it is not there, ended or hung.
+
+        A call that `only_reads` is left when the request is stopped (`ToolProgram.call`).
+        """
+        request = current_request()
+        try:
+            said = self._program.call(
+                name,
+                args,
+                session=SESSION,
+                within=ENDING_S,
+                setting=self._setting,
+                stopped=request.cancelled if only_reads and request is not None else None,
+                only_reads=only_reads,
+            )
+        except TimeoutError:
+            return {}
+        return said if isinstance(said, dict) else {}
 
     def folder(self, raw: str) -> Path:
         """Return the project folder a command may write, resolved.
 
         Raises:
-            OperationError: it is outside the folders Jarvis may write, or not a folder.
+            OperationError: it is outside the folders Jarvis may write, not a folder, or there is
+                no answer.
         """
-        try:
-            path = self._boundary.writable(raw)
-        except FileRefusalError as exc:
-            if self._a_write_root(raw):
-                raise OperationError(_SAID["write_root"], note=exc.note) from exc
-            error = (
-                OperationRefusedError if isinstance(exc, OperationRefusedError) else OperationError
-            )
-            raise error(str(exc), origin=exc.origin, note=exc.note) from exc
-        if not path.is_dir():
-            raise OperationError(_SAID["not_folder"])
-        return path
-
-    def _a_write_root(self, raw: str) -> bool:
-        """Whether `raw` names a write root itself, a folder projects are made in."""
-        try:
-            path = self._boundary.readable(raw, folder=True)
-        except FileRefusalError:
-            return False
-        return path in self._boundary.write_roots
-
-    @contextlib.contextmanager
-    def command_line(
-        self, command: str, folder: Path, unit: str, *, port: int | None = None
-    ) -> Generator[tuple[list[str], tuple[int, ...]]]:
-        """Give the argument list that runs `command` in `folder`'s sandbox, in scope `unit`.
-
-        With it come the open files that bwrap mounts by their numbers. A command still running in
-        a folder above can put a link at any name in between, and a mount by name would follow it.
-
-        With `port` it is a background command: it may run `background_max_s`, and `$PORT` and
-        `$HOST` tell it where to listen.
-
-        Raises:
-            OperationError: a link, or nothing, stands now where the folder was checked.
-        """
-        with _Opened() as opened:
-            try:
-                project = opened.keep(open_folder(folder))
-            except (FileNotFoundError, NotADirectoryError) as exc:
-                raise OperationError(CHANGED) from exc
-            except OSError as exc:
-                raise OperationError(CHANGED if exc.errno == errno.ELOOP else NOT_STARTED) from exc
-            mounts = [
-                *opened.mount("--bind-fd", project, folder),
-                *_git_guard(folder, project, opened),
-            ]
-            tools = self._tool_mounts(opened)
-            yield self._argv(command, folder, unit, tools, mounts, port), tuple(opened.given)
-
-    def _tool_mounts(self, opened: _Opened) -> dict[Path, list[str]]:
-        """Return the mount of each tool folder, opened; one that led through a planted link is not.
-
-        Raises:
-            OSError: no more files can be opened.
-        """
-        mounts: dict[Path, list[str]] = {}
-        for tool in self.tools():
-            try:
-                folder = opened.keep(open_folder(self._followed(tool)))
-            except OSError as exc:
-                if exc.errno in {errno.EMFILE, errno.ENFILE}:
-                    raise
-                log.warning("the tool folder %s is left out: %s", tool, exc)
-            else:
-                mounts[tool] = opened.mount("--ro-bind-fd", folder, tool)
-        return mounts
-
-    def _followed(self, path: Path) -> Path:
-        """Return where `path` leads through the owner's own links, such as a tool manager's.
-
-        A link that a command could have put there stays in it, for `open_folder` to refuse.
-        """
-        names = list(reversed(path.parts[1:]))
-        at, links = Path("/"), 0
-        while names:
-            name = names.pop()
-            if name == "..":
-                at = at.parent
-                continue
-            at /= name
-            if at.is_symlink() and not self._could_be_planted(at) and links < _FACTS["most_links"]:
-                target = at.readlink()
-                at = Path("/") if target.is_absolute() else at.parent
-                names += reversed([part for part in target.parts if part != "/"])
-                links += 1
-        return at
-
-    def _could_be_planted(self, path: Path) -> bool:
-        """Return whether some command may write at `path`: every one gets a folder of a write root.
-
-        That folder is never a hidden one, but in the workspace; what is in it may well be.
-        """
-        for root in self._boundary.write_roots:
-            if path.is_relative_to(root):
-                below = path.relative_to(root).parts
-                hidden = bool(below) and below[0].startswith(".")
-                if root == self._boundary.workspace or not hidden:
-                    return True
-        return False
-
-    def _argv(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - one command line's parts
-        self,
-        command: str,
-        folder: Path,
-        unit: str,
-        tools: dict[Path, list[str]],
-        project: list[str],
-        port: int | None,
-    ) -> list[str]:
-        cfg = self._config
-        limits = {
-            "MemoryMax": f"{cfg.memory_max_mib}M",
-            "MemorySwapMax": "0",
-            "CPUQuota": f"{cfg.cpu_percent}%",
-            "TasksMax": str(cfg.tasks_max),
-            "RuntimeMaxSec": str(
-                math.ceil(cfg.timeout_s if port is None else cfg.background_max_s)
-            ),
-        }
-        mounts = [
-            *(part for mount in _FACTS["system"] for part in mount),
-            *(part for mount in tools.values() for part in mount),
-            *("--dir", SANDBOX_HOME),
-            *project,
-            *("--chdir", str(folder)),
-        ]
-        environment = {
-            "PATH": ":".join([*(str(tool) for tool in tools), PATH]),
-            "HOME": SANDBOX_HOME,
-            **_FACTS["environment"],
-            "GIT_AUTHOR_NAME": self._author,
-            "GIT_AUTHOR_EMAIL": _FACTS["email"],
-            "GIT_COMMITTER_NAME": self._author,
-            "GIT_COMMITTER_EMAIL": _FACTS["email"],
-            **({"PORT": str(port), "HOST": _KEPT["host"]} if port is not None else {}),
-        }
-        return [
-            SYSTEMD_RUN,
-            "--user",
-            "--scope",
-            "--quiet",
-            "--collect",
-            "--expand-environment=no",
-            f"--unit={unit}",
-            f"--description={DESCRIPTION}",
-            *[part for key, value in limits.items() for part in ("-p", f"{key}={value}")],
-            "--",
-            SETPRIV,
-            "--no-new-privs",
-            *HELD,
-            self._bwrap,
-            *_FACTS["sandbox"],
-            *[part for key, value in environment.items() for part in ("--setenv", key, value)],
-            *mounts,
-            "--",
-            PYTHON,
-            "-I",
-            "-S",
-            "-c",
-            FENCE,
-            str(LANDLOCK_ABI),
-            ",".join(str(port) for port in _FACTS["fence"]["ports"]),
-            command,
-        ]
+        said = self._ask("bind_project", {"folder": raw}, only_reads=True)
+        match said:
+            case {"failed": failed} if has(failed, FAILED):
+                failure = not_run(failed)
+                raise failure
+            case {"done": str(done)}:
+                return Path(done)
+            case _:
+                raise OperationError(contract.SHELL["said"]["not_started"])
 
     @staticmethod
     def _owner_request(args: dict[str, Any]) -> dict[str, Any]:
@@ -362,125 +206,70 @@ class CodingShell:
     def run(self, args: dict[str, Any]) -> Result:
         """Run the command once in its sandbox; return its exit status and output.
 
-        Raises:
-            OperationError: the request is not the owner's, the folder changed or is not
-                allowed, or the command could not start.
+        With `background` it goes on, and what is returned is how it began.
         """
         self._owner_request(args)
-        folder = Path(str(args["folder"]))
-        if self.folder(str(folder)) != folder:
-            raise OperationError(CHANGED)
-        command = str(args["command"])
+        asked = {"command": args["command"], "folder": args["folder"]}
         unit = f"jarvis-coding-{secrets.token_hex(6)}"
+        limit_s, name, job = self._config.timeout_s, "run_command", ""
         if args.get("background"):
-            return self._start_background(command, folder, unit)
-        try:
-            with self.command_line(command, folder, unit) as (argv, files):
-                ran = self._runner(
-                    argv, unit, self._config.timeout_s, self._max_chars * 4, pass_fds=files
-                )
-        except OSError as exc:
-            log.warning("the command could not be started: %s", exc)
-            raise OperationError(NOT_STARTED) from exc
-        output = ran.output
-        kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM))
-        if kept != output:
-            output = f"{kept}\n{_ENDS['cut'].format(count=len(kept))}"
-        if not ran.ended:
-            log.warning("the command's scope %s could not be seen ended", unit)
-            return cut_short(wording.UNCERTAIN, _ENDS["left"], output)
-        if ran.status is None:
-            seconds = f"{self._config.timeout_s:g}"
-            late = _SAID["late"].format(seconds=seconds)
-            said = _ENDS["late"].format(seconds=seconds)
-            return cut_short(wording.STOPPED, late, output, said=said)
-        if ran.status == FENCED and output.startswith("run_command:"):
-            return cut_short(wording.FAILED, _SAID["fenced"], output, acted=False)
-        if ran.status == 0:
-            return Result(f"{_ENDS['done']}\n{output}", Origin.SHELL, acted=True)
-        if ran.status < 0:
-            why = _ENDS["signal"].format(signal=-ran.status)
-        else:
-            why = _ENDS["status"].format(status=ran.status)
-        head = wording.line(wording.FAILED, why)
-        return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
+            limit_s, name, job = START_WAIT_S, "start_command", secrets.token_hex(3)
+            asked |= {"id": job, "whose": self._whose}
+        done = ended_by_program(
+            self._program, name, asked, unit=unit, limit_s=limit_s, setting=self._setting
+        )
+        if job and done["ok"]:
+            self._kept[job] = (unit, str(args["command"]))
+            request = current_request()
+            if request is not None and request.cancelled():
+                self._end_unheard(job)
+        return Result(
+            done["text"],
+            Origin.SHELL,
+            ok=done["ok"],
+            spoken=done["spoken"],
+            acted=done["acted"],
+        )
 
-    def _start_background(self, command: str, folder: Path, unit: str) -> Result:
-        """Start `command` to keep running (a dev server); say where it listens and its id.
+    def _end_unheard(self, job: str) -> None:
+        """End a command that the program let run just before it was told of the stop.
 
         Raises:
-            OperationError: the command could not be started.
-            OperationStoppedError: the request was stopped before that was known, and it with it.
-            UncertainOutcomeError: the same, but its scope was not seen to be gone.
+            OperationStoppedError: it ended.
+            UncertainOutcomeError: it was not seen to end.
         """
-        running = self.background.running()
-        if len(running) >= self._config.max_background:
-            listed = ", ".join(f"{job.id} ({job.command[:40]})" for job in running)
-            return Result(
-                wording.line(
-                    wording.NOT_RUN,
-                    _KEPT["full"].format(count=len(running), running=listed),
-                    _KEPT["full_step"],
-                ),
-                ok=False,
-            )
-        request = current_request()
-        cancelled = request.cancelled if request is not None else lambda: False
-        if cancelled():
-            raise OperationStoppedError(STOPPED)
-        port = free_port()
-        try:
-            with self.command_line(command, folder, unit, port=port) as (argv, files):
-                job = self.background.start(
-                    lambda: self._starter(argv, files), unit, command, folder, port
-                )
-        except OSError as exc:
-            log.warning("the background command could not be started: %s", exc)
-            raise OperationError(NOT_STARTED) from exc
-        self.background.settle(job, stopped=cancelled)
-        ports = self.background.ports(job)
-        # Last of all: nobody would be told that it goes on.
-        if cancelled() and self.background.stop(job.id) is not None:
-            if job.left:
-                raise UncertainOutcomeError(_ENDS["left"])
-            raise OperationStoppedError(STOPPED)
-        output = cut_inert(self.background.output(job), self._max_chars // 2)
-        if job.ended:
-            job.over.wait()  # the thread that watches it may be ending it now
-            if job.left:
-                left = wording.line(wording.UNCERTAIN, _ENDS["left"])
-                return Result(f"{left}\n{output}", Origin.SHELL, ok=False, acted=True)
-            head = wording.line(wording.FAILED, _KEPT["failed"].format(why=job.ended))
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
-        where = (
-            ", ".join(f"http://127.0.0.1:{port}/" for port in ports)
-            if ports
-            else _KEPT["silent"].format(port=job.port)
-        )
-        hours = f"{self._config.background_max_s / 3600:g}"
-        head = _KEPT["started"].format(
-            id=job.id, unit=job.unit, pid=job.pid, where=where, hours=hours
-        )
-        return Result(f"{head}\n{output}", Origin.SHELL, acted=True)
+        said = self._ask("stop_command", {"id": job, "whose": self._whose})
+        unit, _ = self._kept.pop(job)
+        if has(done := said.get("done"), DONE):
+            ended = done["ok"] or not done["acted"]  # neither: it had ended by itself
+        else:  # the program ended, and the command with it, or hung
+            ended = shell.end_scope(unit)
+        if not ended:
+            raise UncertainOutcomeError(contract.SHELL["said"]["left"])
+        raise OperationStoppedError(shell.STOPPED)
 
     def stop(self, args: dict[str, Any]) -> Result:
         """Stop one background command by its id."""
-        job = self.background.stop(str(args["id"]), "the owner's work no longer needs it")
-        if job is None:
-            running = ", ".join(job.id for job in self.background.running()) or "none"
-            return Result(
-                wording.line(
-                    wording.NOT_RUN, _KEPT["unknown"].format(id=args["id"], running=running)
-                ),
-                ok=False,
-            )
-        if job.left:
-            return Result(wording.line(wording.UNCERTAIN, _ENDS["left"]), ok=False, acted=True)
-        return Result(_KEPT["stopped"].format(id=job.id, command=job.command[:60]), acted=True)
+        job = str(args["id"])
+        said = self._ask("stop_command", {"id": job, "whose": self._whose})
+        unit, command = self._kept.pop(job, ("", ""))
+        if has(done := said.get("done"), DONE):
+            return Result(done["text"], ok=done["ok"], acted=done["acted"])
+        if not unit:
+            unknown = _KEPT["unknown"].format(id=job, running=", ".join(self._kept) or "none")
+            return Result(wording.line(wording.NOT_RUN, unknown), ok=False)
+        # The program that kept it has ended, and the command with it. If that hung instead, its
+        # scope is ended here.
+        shell.end_scope(unit)
+        lost = _KEPT["lost"].format(id=job, command=command[:60])
+        return Result(wording.line(wording.NOT_RUN, lost), ok=False)
 
     def reset(self) -> None:
         """End every background command: the conversation they served is gone."""
-        self.background.stop_all("the conversation was cleared")
+        if self._kept and not self._ask("stop_commands", {"whose": self._whose}):
+            for unit, _ in self._kept.values():
+                shell.end_scope(unit)
+        self._kept.clear()
 
     def operations(self) -> list[Operation]:
         """Return `run_command` when `[coding.shell] enabled` is set and bwrap is there."""
@@ -509,119 +298,14 @@ class CodingShell:
         ]
 
 
-class _Opened:
-    """Files and folders opened for bwrap, never through a link, and closed together."""
-
-    def __init__(self) -> None:
-        """Start with none."""
-        super().__init__()
-        self._all: list[int] = []
-        # What bwrap mounts, and closes. Any other would stay open in the command, which could
-        # reach around the read-only parts through it.
-        self.given: list[int] = []
-
-    def __enter__(self) -> Self:
-        """Give itself."""
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        """Close all: bwrap has its own by now."""
-        for fd in self._all:
-            os.close(fd)
-
-    def keep(self, fd: int) -> int:
-        """Close `fd` with the others."""
-        self._all.append(fd)
-        return fd
-
-    def mount(self, how: str, fd: int, path: Path) -> list[str]:
-        """Give `fd` to bwrap, to be mounted at `path`."""
-        self.given.append(fd)
-        return [how, str(fd), str(path)]
-
-    def inner(self, name: str, at: int, *, kind: Callable[[int], bool]) -> int | None:
-        """Open `name` in the open folder `at`; None when it is missing or not of this `kind`."""
-        try:
-            # It is only named to bwrap: a pipe is not waited for, and a link is itself.
-            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
-        except FileNotFoundError:
-            return None
-        if not kind(os.fstat(fd).st_mode):
-            os.close(fd)
-            return None
-        return self.keep(fd)
-
-
-def _git_guard(folder: Path, project: int, opened: _Opened) -> list[str]:
-    """Return bwrap's mounts that keep git's executable configuration in `folder` read-only.
-
-    The project's `.git` folder is bound onto itself, so it cannot be renamed or replaced, and
-    its `config`, `config.worktree`, `hooks` and `info` are bound read-only over it; the same for
-    each submodule's and worktree's git folder. A `hooks` or `info` folder that is missing gets
-    an empty read-only one, so a command cannot make it. Objects, refs and the index stay
-    writable: commits and fetches work.
-    """
-    top = folder / ".git"
-    git = opened.inner(".git", project, kind=stat.S_ISDIR)
-    if git is None:
-        return []  # none, or a worktree's `.git` file pointing outside the project
-    mounts = opened.mount("--bind-fd", git, top)
-    for path, gitdir in [(top, git), *_inner_git_dirs(top, git, opened)]:
-        for name in _FACTS["git"]["files"]:
-            file = opened.inner(name, gitdir, kind=stat.S_ISREG)
-            if file is not None:
-                mounts += opened.mount("--ro-bind-fd", file, path / name)
-        for name in _FACTS["git"]["folders"]:
-            inner = opened.inner(name, gitdir, kind=stat.S_ISDIR)
-            if inner is not None:
-                mounts += opened.mount("--ro-bind-fd", inner, path / name)
-            elif gitdir == git and not _is_there(name, git):
-                mounts += ["--tmpfs", str(path / name), "--remount-ro", str(path / name)]
-    return mounts
-
-
-def _is_there(name: str, at: int) -> bool:
-    try:
-        os.stat(name, dir_fd=at, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def _inner_git_dirs(path: Path, gitdir: int, opened: _Opened) -> list[tuple[Path, int]]:
-    """Return the git folders inside `gitdir`: its worktrees' and its submodules' at any depth."""
-    found: list[tuple[Path, int]] = []
-    worktrees = opened.inner("worktrees", gitdir, kind=stat.S_ISDIR)
-    if worktrees is not None:
-        found += [
-            (path / "worktrees" / name, inner)
-            for name, inner in _folders(worktrees, opened)
-            if _is_git_dir(inner)
-        ]
-    modules = opened.inner("modules", gitdir, kind=stat.S_ISDIR)
-    # A submodule's name may hold slashes: modules/a/b.
-    waiting = [] if modules is None else [(path / "modules", modules)]
-    while waiting:
-        above, holder = waiting.pop()
-        for name, inner in _folders(holder, opened):
-            if _is_git_dir(inner):
-                found += [(above / name, inner), *_inner_git_dirs(above / name, inner, opened)]
-            else:
-                waiting.append((above / name, inner))
-    return found
-
-
-def _folders(at: int, opened: _Opened) -> list[tuple[str, int]]:
-    """Open every folder in the open folder `at`."""
-    names = sorted(entry.name for entry in Path(f"/proc/self/fd/{at}").iterdir())
-    inner = ((name, opened.inner(name, at, kind=stat.S_ISDIR)) for name in names)
-    return [(name, fd) for name, fd in inner if fd is not None]
-
-
-def _is_git_dir(at: int) -> bool:
-    """Return whether git takes the open folder `at` for one of its own: `HEAD` may be a link."""
-    try:
-        head = os.stat("HEAD", dir_fd=at, follow_symlinks=False).st_mode
-    except FileNotFoundError:
-        return False
-    return stat.S_ISREG(head) or stat.S_ISLNK(head)
+def coding_shell(
+    tools: ToolsConfig,
+    config: CodingShellConfig,
+    boundary: Boundary,
+    *,
+    max_chars: int,
+    author: str,
+) -> CodingShell:
+    """Return `run_command` with the program that the settings name."""
+    program = command_program(tools)
+    return CodingShell(config, boundary, program, max_chars=max_chars, author=author)

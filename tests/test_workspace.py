@@ -6,6 +6,7 @@ import stat
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from run_commands import Ran, ShellOps
 from test_agent import Clock, Counter, ScriptedModel
 from told_about import facts, needs_program, told_about
 from worked_files import FileOps, kept_program
@@ -25,7 +26,6 @@ from jarvis_host.app import files_boundary, no_action_operation, system_prompt
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import setup as cli_setup
 from jarvis_host.pc.files import Boundary, FileRefusalError
-from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
 
 if TYPE_CHECKING:
@@ -401,12 +401,22 @@ def test_setup_makes_the_workspace_and_says_where(
 def test_a_shell_command_starts_in_the_workspace_with_home_unchanged(home: Path) -> None:
     folder = home / "Documents" / "Jarvis"
     folder.mkdir()
-    ops = ShellOps(ShellConfig(enabled=True), home, max_chars=1000, workspace=folder)
-    argv = ops.command_line("pwd", "jarvis-shell-1")
+    lines: list[list[str]] = []
 
+    def run(line: list[str], *_limits: object) -> Ran:
+        lines.append(line)
+        return Ran(0, "")
+
+    for workspace in (folder, None):
+        ops = ShellOps(
+            ShellConfig(enabled=True), home, max_chars=1000, runner=run, workspace=workspace
+        )
+        with request_scope(foreign=False, words="run pwd"):
+            ops.run({"command": "pwd"})
+
+    (argv, plain) = lines
     assert f"--working-directory={folder}" in argv
     assert f"HOME={home}" in argv
-    plain = ShellOps(ShellConfig(enabled=True), home, max_chars=1000).command_line("pwd", "u")
     assert f"--working-directory={home}" in plain
 
 
@@ -564,10 +574,21 @@ def test_the_facts_say_when_the_workspace_is_not_in_use(home: Path) -> None:
     assert "not in use" in said
 
 
-def _shell(home: Path) -> tuple[ShellOps, Operation, Path]:
+def _shell(home: Path) -> tuple[list[list[str]], Operation, Path]:
     folder = home / "Documents" / "Jarvis"
-    ops = ShellOps(ShellConfig(enabled=True), home, max_chars=1000, workspace=folder)
-    return ops, Registry(ops.operations()).get("pc_shell") or pytest.fail("no pc_shell"), folder
+    lines: list[list[str]] = []
+
+    def run(line: list[str], *_limits: object) -> Ran:
+        lines.append(line)
+        return Ran(0, "")
+
+    ops = ShellOps(ShellConfig(enabled=True), home, max_chars=1000, runner=run, workspace=folder)
+    return lines, Registry(ops.operations()).get("pc_shell") or pytest.fail("no pc_shell"), folder
+
+
+def _ran(op: Operation, bound: dict[str, Any]) -> None:
+    with request_scope(foreign=False, words="run ls"):
+        op.run(bound)
 
 
 def _prepared(op: Operation) -> dict[str, Any]:
@@ -578,7 +599,7 @@ def _prepared(op: Operation) -> dict[str, Any]:
 def test_a_shell_command_binds_its_start_folder_and_the_summary_and_run_name_it(
     home: Path,
 ) -> None:
-    ops, op, folder = _shell(home)
+    lines, op, folder = _shell(home)
     assert _prepared(op)["start"] == str(home)
     assert op.spoken_summary(_prepared(op)).endswith("in your home folder")
 
@@ -587,17 +608,19 @@ def test_a_shell_command_binds_its_start_folder_and_the_summary_and_run_name_it(
 
     assert bound["start"] == str(folder)
     assert op.spoken_summary(bound).endswith("in your workspace folder")
-    assert f"--working-directory={folder}" in ops.command_line("ls", "u", folder)
+    _ran(op, bound)
+    assert f"--working-directory={folder}" in lines[0]
 
 
 def test_a_workspace_that_is_a_link_is_not_a_place_to_start_a_command(home: Path) -> None:
-    ops, op, folder = _shell(home)
+    lines, op, folder = _shell(home)
     elsewhere = home / "elsewhere"
     elsewhere.mkdir()
     folder.symlink_to(elsewhere)
 
     assert _prepared(op)["start"] == str(home)
-    assert f"--working-directory={home}" in ops.command_line("ls", "u")
+    _ran(op, _prepared(op))
+    assert f"--working-directory={home}" in lines[0]
 
 
 def test_a_shell_command_is_not_run_if_its_start_folder_changed_after_it_was_bound(

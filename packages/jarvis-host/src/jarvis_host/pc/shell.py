@@ -7,6 +7,10 @@ switches it off. When on, a call runs at once, unasked (ADR 0041); a serious one
 request, with no outside text in it, may run one: not PC audio, even under the owner's grant, and
 not a scheduled job.
 
+`jarvis-tools` runs it (ADR 0080): it starts the command in its scope, ends it and says how it went.
+Without the program nothing runs. Python keeps whose request it is, the folder a command is bound
+to and the name of its scope, which it ends itself when the program was lost with it.
+
 Each command runs once, as the owner's user, under `systemd-run --user --scope` with memory,
 swap, CPU, task and run-time limits, behind `setpriv --no-new-privs` (so `sudo` and every other
 set-user-ID program cannot raise its rights) and with an environment of only `PATH`, `HOME`,
@@ -14,228 +18,54 @@ set-user-ID program cannot raise its rights) and with an environment of only `PA
 owner's user can, and reach the network. Its output is other programs' words, kept as data.
 """
 
+from __future__ import annotations
+
 import logging
-import math
 import os
 import secrets
-import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, TypeGuard
 
-from jarvis import contract, wording
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
+    OperationRefusedError,
     OperationStoppedError,
     Result,
     UncertainOutcomeError,
     current_request,
-    cut_inert,
 )
 from jarvis.policy import Origin
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.serious import serious_command
 
 if TYPE_CHECKING:
-    import subprocess
-
     from jarvis.config import ShellConfig
+    from jarvis.config_tools import ToolsConfig
+    from jarvis_host.toolprogram import ToolProgram
 
 log = logging.getLogger(__name__)
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
-SETPRIV: str = contract.SHELL["programs"]["setpriv"]
-ENV: str = contract.SHELL["programs"]["env"]
-SH: str = contract.SHELL["programs"]["sh"]
 PATH: str = contract.SHELL["path"]
-# Runs where the command will, once that is tied to Jarvis: the command starts only if Jarvis, whose
-# process ID is the first argument, has not ended before the tie was made.
-STILL_THERE = '[ "$PPID" = "$1" ] || exit 1; shift; exec "$@"'
 STOP_WAIT_S = 10.0
-CHECK_S = 0.25  # how often a running command checks whether its request was stopped
-# The longest status line, the note that output was cut and the agent's wrapper around a result.
-HEADROOM: int = contract.SHELL["headroom"]
-# Never the command line, which the journal would keep.
-DESCRIPTION: str = contract.SHELL["description"]
 _SAID: dict[str, str] = contract.SHELL["said"]
 STOPPED: str = contract.MEDIA["said"]["watch"]["stopped"]
-
-
-@dataclass(frozen=True, slots=True)
-class Ran:
-    """How one command ended: its exit status (None when it ran out of time) and its output.
-
-    `ended` is False when the scope could not be seen gone afterwards, so something the command
-    started may still be running.
-    """
-
-    status: int | None
-    output: str
-    ended: bool = True
-
-
-class Runner(Protocol):
-    """Runs an argument list under a named scope, for at most `timeout_s`."""
-
-    def __call__(self, argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran:
-        """Run `argv`, keeping the first `keep` bytes of output; then end the scope `unit`."""
-        ...
-
-
-class OpenRunner(Protocol):
-    """Runs an argument list under a named scope (`run_in_scope`), given open files."""
-
-    def __call__(
-        self,
-        argv: list[str],
-        unit: str,
-        timeout_s: float,
-        keep: int,
-        *,
-        pass_fds: tuple[int, ...] = (),
-    ) -> Ran:
-        """Run `argv` with the files `pass_fds` open in it; then end the scope `unit`."""
-        ...
+SESSION: Final = "commands"  # the program keeps nothing between two calls
+# To end a scope, see it gone and read what was left takes the program three times `STOP_WAIT_S`.
+ENDING_S: Final = 4 * STOP_WAIT_S
+# What the program says of a command that ran, and of one that did not.
+DONE: Final[dict[str, type]] = {"text": str, "spoken": str, "ok": bool, "acted": bool}
+FAILED: Final[dict[str, type]] = {"kind": str, "text": str, "note": str}
 
 
 def launcher_environment() -> dict[str, str]:
     """Return the environment `systemd-run` gets: only what it needs to reach the user manager."""
     keep = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
     return {"PATH": PATH} | {key: os.environ[key] for key in keep if key in os.environ}
-
-
-def run_in_scope(
-    argv: list[str], unit: str, timeout_s: float, keep: int, *, pass_fds: tuple[int, ...] = ()
-) -> Ran:
-    """Run `argv` with its output and errors together, then end its whole scope.
-
-    `pass_fds` are open files it is given by number; no other descriptor of Jarvis's is.
-
-    Only the first `keep` bytes are kept: the rest is read and dropped, so a command that writes
-    without end neither blocks nor fills Jarvis's memory. The pipe is read unbuffered, so it can
-    be closed while a reader still waits on it. Whatever happens, the scope is killed (SIGKILL, no
-    grace period) and checked gone, also as soon as the request it runs for is stopped (Esc,
-    speech over it, `/clear`): then nothing it printed is returned.
-
-    Raises:
-        OperationStoppedError: the request was stopped while the command ran.
-        UncertainOutcomeError: the same, but its scope was not seen to be gone.
-    """
-    import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
-
-    process = subprocess.Popen(
-        tied(argv),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=launcher_environment(),
-        bufsize=0,
-        pass_fds=pass_fds,
-    )
-    kept = bytearray()
-    reader = threading.Thread(
-        target=_drain, args=(process.stdout, kept, keep), name="jarvis-shell-output", daemon=True
-    )
-    reader.start()
-    status: int | None = None
-    ended = False
-    request = current_request()
-    deadline = time.monotonic() + timeout_s
-    stopped = False
-    try:
-        while True:
-            left = deadline - time.monotonic()
-            try:
-                status = process.wait(timeout=max(0.0, min(CHECK_S, left)))
-                break
-            except subprocess.TimeoutExpired:
-                stopped = request is not None and request.cancelled()
-                if stopped or left <= CHECK_S:
-                    status = None
-                    break
-    finally:
-        # First, for it may still wait for its scope: that would be made later, and the command
-        # would go on in it.
-        if process.poll() is None:
-            process.kill()
-        process.wait()
-        ended = _end_scope(unit)
-        reader.join(STOP_WAIT_S)
-        if not reader.is_alive() and process.stdout is not None:
-            process.stdout.close()
-    if stopped and not ended:
-        raise UncertainOutcomeError(_SAID["left"])
-    if stopped:
-        raise OperationStoppedError(STOPPED)
-    return Ran(status, bytes(kept).decode(errors="replace"), ended)
-
-
-def _drain(stream: IO[bytes] | None, kept: bytearray, keep: int) -> None:
-    """Read `stream` to its end, keeping its first `keep` bytes."""
-    if stream is None:
-        return
-    for chunk in iter(lambda: stream.read(65536), b""):
-        room = keep - len(kept)
-        if room > 0:
-            kept.extend(chunk[:room])
-
-
-def tied(argv: list[str]) -> list[str]:
-    """`argv`, killed with the thread that starts it, and so with Jarvis, from its first moment.
-
-    That thread has to stay for as long as the command may run.
-    """
-    still_there = [SH, "-c", STILL_THERE, "jarvis", str(os.getpid())]
-    return [SETPRIV, "--pdeathsig", "KILL", "--", *still_there, *argv]
-
-
-def start_in_scope(argv: list[str], pass_fds: tuple[int, ...]) -> subprocess.Popen[bytes]:
-    """Start a background command's scope, its output and errors together on one pipe.
-
-    It is given the open files `pass_fds`, by number.
-
-    The caller keeps it and ends its scope (`end_scope`); nothing here waits for it. It ends with
-    the thread that calls this (`tied`).
-    """
-    import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
-
-    return subprocess.Popen(
-        tied(argv),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=launcher_environment(),
-        bufsize=0,
-        pass_fds=pass_fds,
-    )
-
-
-def scope_pids(unit: str) -> list[str]:
-    """Return the process ids in the user scope `unit`, from its control group; [] if none."""
-    import subprocess  # ruff: ignore[import-outside-top-level] - only a background command needs it
-
-    try:
-        shown = subprocess.run(
-            [SYSTEMCTL, "--user", "show", "--property=ControlGroup", "--value", f"{unit}.scope"],
-            capture_output=True,
-            text=True,
-            timeout=STOP_WAIT_S,
-            check=False,
-            stdin=subprocess.DEVNULL,
-            env=launcher_environment(),
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return []
-    group = shown.stdout.strip()
-    if not group:
-        return []
-    try:
-        return Path(f"/sys/fs/cgroup{group}/cgroup.procs").read_text(encoding="ascii").split()
-    except OSError:
-        return []
 
 
 def end_scope(unit: str) -> bool:
@@ -285,14 +115,80 @@ def _end_scope(unit: str) -> bool:
     return False
 
 
-def cut_short(prefix: str, why: str, output: str, *, said: str = "", acted: bool = True) -> Result:
-    """Return the result of a command that did not end by itself, for the owner in words too.
+def ended_by_program(  # ruff: ignore[too-many-parameters] - one command's own
+    program: ToolProgram,
+    name: str,
+    args: dict[str, Any],
+    *,
+    unit: str,
+    limit_s: float,
+    setting: dict[str, Any],
+) -> dict[str, Any]:
+    """Return how a command ended that the program ran in the scope `unit`.
 
-    Those are `why`, unless `said` is something else.
+    What was not run is raised in the program's words.
+
+    Raises:
+        OperationError: there is no program, so nothing ran.
+        OperationStoppedError: the request was stopped, and the command with it.
+        UncertainOutcomeError: the program ended or hung with it, or said nothing that can be read:
+            its scope is ended here. Or it was stopped, and its scope was not seen to be gone.
     """
-    text = f"{wording.line(prefix, why)}\n{output}"
-    said = said or why
-    return Result(text, Origin.SHELL, ok=False, spoken=f"{said[0].upper()}{said[1:]}.", acted=acted)
+    request = current_request()
+    # Later the program does not start it: nobody would wait for it, or could end it. The clock
+    # is the one that runs on while the program is stopped.
+    until = time.clock_gettime(time.CLOCK_BOOTTIME) + ENDING_S / 4
+    try:
+        said = program.call(
+            name,
+            {**args, "unit": unit, "until": until},
+            session=SESSION,
+            within=limit_s + ENDING_S,
+            setting=setting,
+            stopped=request.cancelled if request is not None else None,
+        )
+    except TimeoutError:
+        said = {}
+    if said is None:
+        raise OperationError(_SAID["not_started"])
+    match said:
+        case {"stopped": True, "ended": True}:
+            raise OperationStoppedError(STOPPED)
+        case {"stopped": True}:
+            raise UncertainOutcomeError(contract.SHELL["said"]["left"])
+        case {"failed": failed} if has(failed, FAILED):
+            failure = not_run(failed)
+            raise failure
+        case {"done": done} if has(done, DONE):
+            return done
+        case _:  # it had the command and ended, so the command may still run
+            end_scope(unit)
+            raise UncertainOutcomeError(contract.SHELL["said"]["lost"])
+
+
+def has(said: object, fields: dict[str, type]) -> TypeGuard[dict[str, Any]]:
+    """Whether `said` is an object with these `fields`, each of its type."""
+    return isinstance(said, dict) and all(
+        isinstance(said.get(name), kind) for name, kind in fields.items()
+    )
+
+
+def not_run(failed: dict[str, Any]) -> OperationError:
+    """Return what the program refused, or could not do, as an error."""
+    kind = OperationRefusedError if failed["kind"] == "refused" else OperationError
+    if failed.get("names_paths"):  # which anyone may have chosen
+        return kind(failed["text"], origin=Origin.FILE, note=failed["note"])
+    return kind(failed["text"], note=failed["note"])
+
+
+def command_program(tools: ToolsConfig) -> ToolProgram:
+    """Return the program that runs commands: one of its own.
+
+    A file or a web call that hangs ends the program it was given to, and so what else that runs.
+    """
+    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
+    return toolprogram.shared(toolprogram.chosen(tools), SESSION)
 
 
 class ShellOps:
@@ -302,9 +198,9 @@ class ShellOps:
         self,
         config: ShellConfig,
         home: Path,
+        program: ToolProgram,
         *,
         max_chars: int,
-        runner: Runner = run_in_scope,
         workspace: Path | None = None,
     ) -> None:
         """Run commands as `config` limits them, keeping `max_chars` of output.
@@ -316,8 +212,15 @@ class ShellOps:
         self._config = config
         self._home = home
         self._start = workspace or home
-        self._max_chars = max_chars
-        self._runner = runner
+        self._program = program
+        self._setting = {
+            "home": str(home),
+            "workspace": None if workspace is None else str(workspace),
+            "room": max_chars,
+            **config.model_dump(
+                include={"timeout_s", "memory_max_mib", "cpu_percent", "tasks_max"}
+            ),
+        }
 
     def _where(self) -> Path:
         """Return the folder a command starts in: the workspace, or home if it is not a folder.
@@ -357,39 +260,6 @@ class ShellOps:
         """
         return {**self._owner_request(args), "start": str(self._where())}
 
-    def command_line(self, command: str, unit: str, start: Path | None = None) -> list[str]:
-        """Return the full argument list that runs `command` in the scope `unit`, from `start`."""
-        cfg = self._config
-        limits = {
-            "MemoryMax": f"{cfg.memory_max_mib}M",
-            "MemorySwapMax": "0",
-            "CPUQuota": f"{cfg.cpu_percent}%",
-            "TasksMax": str(cfg.tasks_max),
-            "RuntimeMaxSec": str(math.ceil(cfg.timeout_s)),
-        }
-        environment = {"PATH": PATH, "HOME": str(self._home), "LANG": "C.UTF-8", "TERM": "dumb"}
-        return [
-            SYSTEMD_RUN,
-            "--user",
-            "--scope",
-            "--quiet",
-            "--collect",
-            "--expand-environment=no",
-            f"--unit={unit}",
-            f"--description={DESCRIPTION}",
-            f"--working-directory={start or self._where()}",
-            *[part for key, value in limits.items() for part in ("-p", f"{key}={value}")],
-            "--",
-            SETPRIV,
-            "--no-new-privs",
-            ENV,
-            "-i",
-            *[f"{key}={value}" for key, value in environment.items()],
-            SH,
-            "-c",
-            command,
-        ]
-
     @staticmethod
     def _owner_request(args: dict[str, Any]) -> dict[str, Any]:
         """Refuse unless the owner's own words, alone, asked for it.
@@ -410,39 +280,24 @@ class ShellOps:
     def run(self, args: dict[str, Any]) -> Result:
         """Run the command once and return its exit status and output.
 
-        Raises:
-            OperationError: the request is not the owner's own, or the command could not start.
+        `OperationError` says that the request is not the owner's own, or that nothing ran.
         """
         self._owner_request(args)
-        command = str(args["command"])
-        start = Path(str(args["start"])) if args.get("start") else self._where()
-        if start != self._where():
-            raise OperationError(_SAID["moved"])
-        unit = f"jarvis-shell-{secrets.token_hex(6)}"
-        try:
-            argv = self.command_line(command, unit, start)
-            ran = self._runner(argv, unit, self._config.timeout_s, self._max_chars * 4)
-        except (OSError, ValueError) as exc:  # a zero character cannot be in a command line
-            log.warning("the shell command could not be started: %s", exc)
-            raise OperationError(_SAID["not_started"]) from exc
-        output = ran.output
-        kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM))
-        if kept != output:
-            output = f"{kept}\n{_SAID['cut'].format(count=len(kept))}"
-        if not ran.ended:
-            log.warning("the shell command's scope %s could not be seen ended", unit)
-            return cut_short(wording.UNCERTAIN, _SAID["left"], output)
-        if ran.status is None:
-            late = _SAID["late"].format(seconds=f"{self._config.timeout_s:g}")
-            return cut_short(wording.STOPPED, late, output)
-        if ran.status == 0:
-            return Result(f"{_SAID['done']}\n{output}", Origin.SHELL)
-        if ran.status < 0:  # a memory limit ends a command with SIGKILL
-            why = _SAID["signal"].format(signal=-ran.status)
-        else:
-            why = _SAID["status"].format(status=ran.status)
-        head = wording.line(wording.FAILED, why)
-        return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
+        done = ended_by_program(
+            self._program,
+            "pc_shell",
+            {"command": args["command"], "start": args.get("start")},
+            unit=f"jarvis-shell-{secrets.token_hex(6)}",
+            limit_s=self._config.timeout_s,
+            setting=self._setting,
+        )
+        return Result(
+            done["text"],
+            Origin.SHELL,
+            ok=done["ok"],
+            spoken=done["spoken"],
+            acted=not done["ok"],
+        )
 
     def operations(self) -> list[Operation]:
         """Return `pc_shell` when `[shell] enabled` is set, else nothing."""
@@ -457,3 +312,16 @@ class ShellOps:
                 serious=lambda args: serious_command(str(args.get("command", ""))),
             ),
         ]
+
+
+def shell_ops(
+    tools: ToolsConfig,
+    config: ShellConfig,
+    home: Path,
+    *,
+    max_chars: int,
+    workspace: Path | None = None,
+) -> ShellOps:
+    """Return `pc_shell` with the program that the settings name."""
+    program = command_program(tools)
+    return ShellOps(config, home, program, max_chars=max_chars, workspace=workspace)
