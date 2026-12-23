@@ -98,10 +98,15 @@
       "unreadable": "the window list could not be read. Tell the owner in a few words.",
       "screens": "the screens could not be read. Tell the owner in a few words.",
       "gone": "The {app} window that was listed is no longer open.",
-      "gone_step": "List the windows again to see what is open now."
+      "gone_step": "List the windows again to see what is open now.",
+      "unlisted": "window {number} was not listed in this request. Name it by its program, or call pc_windows and use a number from its list.",
+      "unread": "the window list was not read yet. Call pc_windows alone, read it, then use a number from it."
     },
     "window": {
       "action": "change a window",
+      "which": "name the window by a window number or a program.",
+      "listed": "listed",
+      "titled": "{asked} called {title}",
       "none": "No {name} window is open. Call pc_windows to see what is.",
       "several": "{count} {name} windows are open. Call pc_windows and use the number of the one the owner means.",
       "other": "that window now names another window. List the windows again.",
@@ -149,6 +154,7 @@
     },
     "close": {
       "action": "close a window",
+      "asked": "close the {app} window",
       "other": "that window now names another window. Nothing was closed.",
       "title_changed": "that window's title changed since the owner was asked, so nothing was closed. Ask the owner again.",
       "spared": "The {app} window is fullscreen, and a fullscreen program such as a game must not be interrupted.",
@@ -224,7 +230,12 @@
       "unread": "I couldn't read the PC's volume.",
       "one_way": "give one of percent, delta or mute, not more",
       "stopped": "changing the volume was stopped before it began.",
-      "late": "it took too long, so the volume was not changed."
+      "late": "it took too long, so the volume was not changed.",
+      "asked_mute": "mute the PC's sound",
+      "asked_unmute": "unmute the PC's sound",
+      "asked_change": "change the PC's volume from {current} to {target} percent",
+      "asked_set": "set the PC's volume to {percent} percent",
+      "asked_is": "read the PC's volume"
     },
     "media": {
       "a_player": "a player",
@@ -244,7 +255,17 @@
       "ended": "Then the request ended.",
       "left": " Not told: {names}.",
       "next": "Asked {names} to skip to the next track.",
-      "previous": "Asked {names} to go back a track."
+      "previous": "Asked {names} to go back a track.",
+      "asked_status": "say what plays",
+      "asked_play": "play {names} again",
+      "asked_pause": "pause {names}",
+      "asked_next": "skip to the next track in {names}",
+      "asked_previous": "go back a track in {names}",
+      "no_player": "no player"
+    },
+    "hearing": {
+      "action": "listen to PC audio",
+      "no_service": "PC audio can be heard only while the voice service runs. Tell the owner in a few words."
     },
     "power": {
       "action": "change the PC's power",
@@ -287,7 +308,16 @@
       "unsaved": "the screenshot could not be saved. Tell the owner in a few words.",
       "screen": "the screen",
       "windows": "the windows {place}",
-      "window": "the {app} window{place}"
+      "window": "the {app} window{place}",
+      "taken": "Took a screenshot of {shown}: {also}.",
+      "copied": "saved and copied to the clipboard",
+      "not_copied": "saved, but not copied",
+      "in_chat": " It shows in the chat.",
+      "not_attached": " The picture could not be attached for you.",
+      "taken_spoken": "Took a screenshot of {shown}; it's in {folder}.",
+      "copied_spoken": "Took a screenshot of {shown}; it's in {folder} and on the clipboard.",
+      "file": "The file is {path}: for tools only, never read it out.",
+      "caption": "{shown} · {name}"
     }
   }
 }

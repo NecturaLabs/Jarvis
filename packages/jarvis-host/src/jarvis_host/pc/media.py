@@ -176,16 +176,8 @@ class MediaOps:
     def summary(args: dict[str, Any]) -> str:
         """The words of a question about the call, naming the players it is bound to."""
         action = str(args["action"])
-        if action == "status":
-            return "say what plays"
-        bound = [str(name) for name in args.get("players", [])]
-        names = _names(bound) or "no player"
-        return {
-            "play": f"play {names} again",
-            "pause": f"pause {names}",
-            "next": f"skip to the next track in {names}",
-            "previous": f"go back a track in {names}",
-        }[action]
+        names = _names([str(name) for name in args.get("players", [])]) or _SAID["no_player"]
+        return _SAID[f"asked_{action}"].format(names=names)
 
     def operations(self) -> list[Operation]:
         """Return `pc_media`."""
