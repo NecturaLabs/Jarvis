@@ -84,10 +84,12 @@ on:
       - "tests/test_longterm_ops.py"
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
+      - "tests/test_router_bench.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
+      - "tools/router_bench*"
       - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
@@ -157,10 +159,12 @@ on:
       - "tests/test_longterm_ops.py"
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
+      - "tests/test_router_bench.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
+      - "tools/router_bench*"
       - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
 
@@ -386,7 +390,7 @@ jobs:
           coding=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
-            tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py
+            tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
           wait "$coding" || { cat coding.txt; exit 1; }
           tail -n 1 coding.txt
           uv run --no-sync python tools/engine_tests.py
