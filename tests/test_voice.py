@@ -37,7 +37,15 @@ from jarvis_host.audio import stt as audio_stt
 from jarvis_host.audio.speechserver import SpeechServerError
 from jarvis_host.mutes import PcMute
 from jarvis_host.pc.hearing import PcHearing
-from jarvis_host.schedule import LATE_S, Due, Job, JobStore, Outcome
+from jarvis_host.schedule import (
+    LATE_S,
+    PAUSE_DUE_S,
+    BusyError,
+    Due,
+    Job,
+    JobStore,
+    Outcome,
+)
 from jarvis_host.session import Session
 from jarvis_host.sing import soulx
 from jarvis_host.sing.handover import SongQueue
@@ -5069,6 +5077,48 @@ def test_a_job_that_may_have_run_is_not_run_but_said_to_be_perhaps_missed(late_s
         "This reminder may have been missed: stretch",
     ]
     assert runs.kept == []  # `begin` noted it, so that it is not done when the clock goes back
+
+
+def test_a_job_whose_file_is_busy_is_tried_again_and_the_voice_listens_meanwhile() -> None:
+    clock = Clock()
+    agent = Agent()
+    audit = AuditLog(None)
+    jobs = [_job(6, "do", "close the blinds"), _job(7, "remind", "stretch")]
+    due = DueJobs([Due(job, 1.0) for job in jobs])
+    tries: list[int] = []
+
+    def begin(job: Job) -> bool:
+        tries.append(job.id)
+        if len(tries) == 1:
+            raise BusyError("in use")
+        return True
+
+    mic = Mic(
+        SILENCE,
+        lambda: _tried(tries, [6]),  # the other one is not tried either
+        *REQUEST,
+        *[SILENCE] * 3,
+        lambda: _tried(tries, [6]),
+        clock.advance(PAUSE_DUE_S),
+        *[SILENCE] * 3,
+    )
+    speaker = Speaker()
+
+    _run(_loop(agent, mic, speaker, clock=clock, audit=audit, due=due, begin=begin))
+
+    assert tries == [6, 6, 7]
+    assert [text.rsplit(maxsplit=3)[-3:] for text, _ in agent.calls] == [
+        ["pause", "the", "music"],
+        ["close", "the", "blinds"],
+    ]
+    assert speaker.said[-1] == "Reminder: stretch"
+    assert not any("may" in said for said in speaker.said)
+    late = {e["id"]: e["late_s"] for e in audit.events if e["event"] == "schedule_due"}
+    assert late == {6: 1 + PAUSE_DUE_S, 7: 1 + PAUSE_DUE_S}
+
+
+def _tried(tries: list[int], what: list[int]) -> None:
+    assert tries == what
 
 
 @dataclass

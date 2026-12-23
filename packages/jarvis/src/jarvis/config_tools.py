@@ -13,9 +13,11 @@ class ToolsConfig(BaseModel):
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
     windows and installed programs, `memory` long-term memory, `commands` shell commands,
-    `processes` running programs, `artifacts` what Jarvis saves under `artifacts/`, and `documents`
-    making and changing PDF, Word and Excel files in Jarvis Web. Empty `program`: the one built in
-    the checkout's `host-rs/`.
+    `processes` running programs, `artifacts` what Jarvis saves under `artifacts/`, `calculate`
+    sums, `schedule` reminders and scheduled requests, `guides` the guides the model reads, and
+    `documents` making and changing PDF, Word and Excel files in Jarvis Web. With
+    `gate` on `compare` Python decides whether a call may run and the program is asked too. Empty
+    `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -30,6 +32,10 @@ class ToolsConfig(BaseModel):
     processes: Literal["python", "rust"] = "python"
     artifacts: Literal["python", "rust"] = "python"
     documents: Literal["python", "rust"] = "python"
+    calculate: Literal["python", "rust"] = "python"
+    schedule: Literal["python", "rust"] = "python"
+    gate: Literal["python", "compare"] = "python"
+    guides: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
@@ -46,4 +52,8 @@ class ToolsConfig(BaseModel):
             processes="python",
             artifacts="python",
             documents="python",
+            calculate="python",
+            schedule="python",
+            gate="python",
+            guides="python",
         )

@@ -77,7 +77,7 @@ from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
-from jarvis_host import app, enginelink, services
+from jarvis_host import app, enginelink, osskills, services
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.screenshot import ScreenshotOps
@@ -1266,10 +1266,23 @@ def _program(name: str) -> str | None:
 def offering_everything() -> Generator[None]:
     """Offer the browser tools and a fixed set of Omarchy guides, whatever this machine has."""
     with (
+        tempfile.TemporaryDirectory(prefix="jarvis-bench-guides-") as folder,
         mock.patch.object(app.shutil, "which", _program),
-        mock.patch.object(app.osskills, "catalog", return_value=GUIDES),
+        mock.patch.object(osskills, "ROOT", _installed(Path(folder).resolve())),
+        mock.patch.object(osskills, "OWNER", os.getuid()),
     ):
         yield
+
+
+def _installed(root: Path) -> Path:
+    """Write `GUIDES` below `root`, where Python and `jarvis-tools` both read them."""
+    for guide in GUIDES:
+        (root / guide.name).mkdir(mode=0o700)
+        for name in guide.files:
+            file = root / guide.name / name
+            file.write_text(f"---\ndescription: {guide.description}\n---\n", encoding="utf-8")
+            file.chmod(0o600)
+    return root
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,7 +9,7 @@ use jarvis_program::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Refused,
+    NotWritten, Refused,
     contract::{CONTRACT, refused},
     engine::reader,
     files,
@@ -253,14 +253,14 @@ pub fn seed_expert_profile(strata: &Strata, place: &Place) -> Result<(), Refused
 /// # Errors
 ///
 /// As [`strata_profile`] and [`seed_expert_profile`], or the file cannot be written.
-pub fn write_strata_profile(strata: &Strata, place: &Place) -> Result<String, Refused> {
+pub fn write_strata_profile(strata: &Strata, place: &Place) -> Result<String, NotWritten> {
     let path = place.profile_file();
     let profile = strata_profile(strata, place)?;
     seed_expert_profile(strata, place)?;
     let text = pyjson::indented(&profile.into()) + "\n";
     let written = files::private_folder(Path::new(&place.config));
     let written = written.and_then(|()| files::write_if_changed(&path, &text, files::PRIVATE));
-    written.map_err(|error| Refused(trouble(&error, &path)))?;
+    written.map_err(|error| NotWritten::File(Refused(trouble(&error, &path))))?;
     make_log_private(place);
     Ok(path)
 }

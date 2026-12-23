@@ -28,6 +28,7 @@ def checkout(tmp_path: Path) -> Path:
         "system/a",
         "tools-artifacts/a",
         "tools-desktop/a",
+        "tools-guides/a",
         "tools-media/a",
         "tools-memory/a",
         "tools-pc/a",
@@ -36,6 +37,7 @@ def checkout(tmp_path: Path) -> Path:
         "tools-web/a",
         "engine/a",
         "filter/a",
+        "gate/a",
         "reports/a",
         "web/a",
     ):
@@ -45,6 +47,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/contracts/src/lib.rs",
         "cli-rs/documents/a",
         "cli-rs/engine/a",
+        "cli-rs/grounding/a",
         "cli-rs/local/a",
         "cli-rs/log/src/lib.rs",
         "cli-rs/process/a",

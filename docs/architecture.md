@@ -23,9 +23,8 @@
  └──────────────────────────────────────────┘
 ```
 
-Remote clients run wake, agent, policy, tools, audit and speech. They send a key,
-inputs, tool results and images to Strata. Setup uses
-`default.target`.
+Remote clients run all but the model. They send Strata a key,
+inputs, tool results and images.
 See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
@@ -90,12 +89,12 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 |---|---|---|
 | `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `digest.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
-| `callgate.py`, `failures.py` | `CallGate`: what a call may do | Ask, or run a refused call. |
+| `callgate.py`, `gatewire.py`, `besidegate.py`, `failures.py` | What a call may do; in Rust, `host-rs/gate` | Ask, or run a refused call. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
-| `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
-| `numbersource.py` | `Sources`: numbers given to the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
+| `operations.py` | `Operation`, `Registry`, argument and call checks. | Accept an unknown argument or operation. |
+| `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
-| `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
+| `shortcuts.py` | Plain spoken commands, each one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
 | `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |
@@ -105,7 +104,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `pluginsync.py`, `pluginchange.py` | Git for plugins and `jarvisctl plugins`: clone, hold, review, update. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `toolgroups.py`, `router.py` | The tool router: every operation in one group, groups opened on request (ADR 0022). | Match the owner's words; run a tool. |
-| `osskills.py` | Omarchy's agent guides: listed and read safely. | Follow a link; run a guide's commands. |
+| `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |
 | `memory.py` | `Conversation`: turns and summary in a token budget, saved and loaded. | Decide what is trusted. |
 
 ### Operations and Spotify
@@ -182,11 +181,11 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
 | `artifacts.py`, `rustartifacts.py` | `artifact_*` tools: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
-| `posixutil.py` | Cross-OS wrappers for POSIX file flags, permissions and advisory locks. | Drop POSIX security checks on Linux/macOS. |
+| `posixutil.py` | POSIX file flags, permissions and locks on every OS. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
-| `schedule.py` | `ScheduleOps`: reminders and scheduled requests. | Say or run a job; write a unit or cron line. |
+| `schedule.py`, `rustschedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py` | `about_jarvis`: how Jarvis is set up. | Take a path from the model; change config. |
-| `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
+| `calc.py`, `rustcalc.py` | `calculate`: exact arithmetic. | Run the text; compute unbounded. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
 | `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |

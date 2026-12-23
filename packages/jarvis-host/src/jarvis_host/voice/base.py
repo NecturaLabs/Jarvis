@@ -274,6 +274,7 @@ class VoiceBase:
         self._due_failed = False  # the last look at the due jobs failed (logged once)
         self._held: list[tuple[Due, float]] = []  # due jobs waiting for dictation to end, and when
         self._cut_off: list[Job] = []  # those of them that a pause cut off, only to be told of
+        self._busy_until = float("-inf")  # until when they wait, as the jobs file was in use
         self._held_notices: list[str] = []  # the service's own lines, waiting the same way
         self._asleep_s = asleep_s
         self._after_sleep = after_sleep

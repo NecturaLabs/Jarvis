@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 
 use jarvis_schedule::{
-    job::{Action, Due, Job, Repeat, missed, request},
+    job::{Action, Due, Job, Repeat, missed, request, unsure},
     times::{earliest, following, plan},
     words::Now,
 };
@@ -90,6 +90,8 @@ struct Late {
 struct Words {
     text: String,
     missed: String,
+    unsure: String,
+    unsure_reminder: String,
     request: String,
 }
 
@@ -225,9 +227,16 @@ fn a_job_that_came_late() {
 fn the_words_around_a_request() {
     let words = &CASES.words;
     let job = Job {
+        action: Action::Do,
         text: words.text.clone(),
         ..tea()
     };
     assert_eq!(missed(&job), words.missed);
+    assert_eq!(unsure(&job), words.unsure);
+    let reminder = Job {
+        action: Action::Remind,
+        ..job.clone()
+    };
+    assert_eq!(unsure(&reminder), words.unsure_reminder);
     assert_eq!(request(&job), words.request);
 }

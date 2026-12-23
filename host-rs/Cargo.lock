@@ -501,6 +501,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -982,11 +992,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-gate"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex",
+ "jarvis-grounding",
+ "jarvis-program",
+ "jarvis-settings",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "jarvis-grounding"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "regex",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
 name = "jarvis-local"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "jarvis-contracts",
+ "jarvis-grounding",
  "jarvis-secrets",
  "jiff",
  "num-bigint",
@@ -1029,6 +1066,7 @@ dependencies = [
  "jarvis-secrets",
  "regex",
  "sha2",
+ "unicase",
  "unicode-normalization",
  "unicode-properties",
 ]
@@ -1040,6 +1078,7 @@ dependencies = [
  "jarvis-log",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "unicode-properties",
 ]
@@ -1061,8 +1100,11 @@ name = "jarvis-schedule"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "jarvis-program",
+ "jarvis-system",
  "jarvis-tools-web",
  "jiff",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -1080,16 +1122,24 @@ dependencies = [
 name = "jarvis-services"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "getrandom 0.4.4",
  "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
  "jiff",
  "regex",
  "rustix",
+ "rustls",
+ "ruzstd",
  "serde",
  "serde_json",
+ "sha2",
+ "signal-hook",
+ "tar",
  "tempfile",
  "tokio",
+ "toml_edit",
 ]
 
 [[package]]
@@ -1115,6 +1165,7 @@ dependencies = [
  "command-fds",
  "getrandom 0.4.4",
  "jarvis-contracts",
+ "jiff",
  "rustix",
  "serde",
  "serde_json",
@@ -1130,18 +1181,23 @@ dependencies = [
  "anyhow",
  "jarvis-documents",
  "jarvis-filter",
+ "jarvis-gate",
+ "jarvis-local",
  "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",
+ "jarvis-schedule",
  "jarvis-system",
  "jarvis-tools-artifacts",
  "jarvis-tools-desktop",
+ "jarvis-tools-guides",
  "jarvis-tools-media",
  "jarvis-tools-memory",
  "jarvis-tools-pc",
  "jarvis-tools-processes",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
+ "jiff",
  "rustls",
  "serde",
  "serde_json",
@@ -1178,6 +1234,20 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-tools-guides"
+version = "0.1.0"
+dependencies = [
+ "jarvis-settings",
+ "jarvis-system",
+ "jarvis-tools-web",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -1276,6 +1346,7 @@ dependencies = [
  "idna",
  "jarvis-contracts",
  "jarvis-outgoing",
+ "jarvis-program",
  "jarvis-system",
  "jiff",
  "rcgen",
@@ -2194,6 +2265,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]

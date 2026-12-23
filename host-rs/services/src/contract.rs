@@ -1,4 +1,5 @@
-//! `contracts/services.json`: the units, the numbers and the words Python has too.
+//! `contracts/services.json` and `contracts/updates.json`: the units, the numbers and the words
+//! Python has too.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -12,18 +13,102 @@ pub static CONTRACT: LazyLock<Contract> = LazyLock::new(|| {
         .expect("contracts/services.json is what this was built with")
 });
 
+/// Why a folder cannot be the workspace: from `contracts/files.json`, as the tools that write there
+/// say it.
+static OF_WORKSPACE: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Files {
+        workspace: HashMap<String, String>,
+    }
+    let files: Files = serde_json::from_str(include_str!("../../../contracts/files.json"))
+        .expect("contracts/files.json is what this was built with");
+    files.workspace
+});
+
+/// `contracts/updates.json`: what an update needs to know, and what it says.
+pub static UPDATES: LazyLock<Updates> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/updates.json"))
+        .expect("contracts/updates.json is what this was built with")
+});
+
+#[derive(Deserialize)]
+pub struct Updates {
+    pub programs: Programs,
+    pub strata: StrataUpdates,
+    pub own: Own,
+    said: HashMap<String, String>,
+}
+
+/// Where the builds of the Rust programs are published and by which workflow, and their limits.
+#[derive(Deserialize)]
+pub struct Programs {
+    pub repository: String,
+    pub workflow: String,
+    pub branch: String,
+    /// The only kind of processor that builds are published for.
+    pub machine: String,
+    pub archive: String,
+    /// The file beside the programs of a build with the SHA-256 of each.
+    pub sums: String,
+    /// Of the archive, and of each program in it.
+    pub most_bytes: u64,
+    /// Of the two files beside it.
+    pub small_bytes: u64,
+    pub export_s: u64,
+    /// For the download of a published build and its checks.
+    pub published_s: u64,
+    pub build_s: u64,
+    /// What Git writes out of a commit, to build from.
+    pub folders: Vec<String>,
+}
+
+/// How Jarvis updates itself. The times are in seconds.
+#[derive(Deserialize)]
+pub struct Own {
+    pub git_s: u64,
+    pub sync_s: u64,
+    pub systemctl_s: u64,
+    /// For each check of the updated Jarvis.
+    pub health_s: u64,
+    /// To fetch the Rust programs, and to build them if that fails.
+    pub programs_s: u64,
+    /// The variables that lead Git to another checkout or change what it sees of one.
+    pub git_context: Vec<String>,
+    /// What every program of an update gets.
+    pub environment: HashMap<String, String>,
+    /// How the Jarvis that is in the checkout by then does its part of the update, for its Python.
+    pub updated: String,
+}
+
+/// How Strata's own update commands are used.
+#[derive(Deserialize)]
+pub struct StrataUpdates {
+    /// For its feed.
+    pub check_s: u64,
+    /// For the download and the test start of the model.
+    pub update_s: u64,
+    pub remove_s: u64,
+    /// The endings of a model's file.
+    pub models: Vec<String>,
+}
+
 #[derive(Deserialize)]
 pub struct Contract {
     /// Lines that more than one unit has, or that a unit has only sometimes.
     pub blocks: HashMap<String, Vec<String>>,
     pub units: HashMap<String, Vec<String>>,
     pub memory_check: MemoryCheck,
+    /// How long a command waits for the lock that a switch of modes holds.
+    pub mode_lock_s: u64,
     /// The voice service's memory, without a speech model held in it.
     pub voice_memory_gib: u64,
     /// How much of `MemoryHigh` `MemoryMax` is.
     pub memory_max_percent: u128,
     pub profile: Profile,
     pub loading: Loading,
+    /// The files `uv` makes in an environment beside those of the packages, as a regular
+    /// expression for the whole of a name in there.
+    pub uv_files: String,
     said: HashMap<String, String>,
 }
 
@@ -69,6 +154,16 @@ pub struct Profile {
 /// Why something is refused: the contract's sentence `name` about these things.
 pub fn refused(name: &str, about: &[(&str, &str)]) -> Refused {
     Refused(filled(&CONTRACT.said[name], about))
+}
+
+/// Why a folder cannot be the workspace.
+pub fn of_workspace(name: &str, about: &[(&str, &str)]) -> String {
+    filled(&OF_WORKSPACE[name], about)
+}
+
+/// A sentence of an update about these things.
+pub fn of_updates(name: &str, about: &[(&str, &str)]) -> String {
+    filled(&UPDATES.said[name], about)
 }
 
 /// The contract's sentence `name` about these things.

@@ -12,9 +12,9 @@ import tomllib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.audit import AuditLog, last_event
 from jarvis.files import write_atomic, write_atomic_bytes
 from jarvis_host import (
@@ -33,32 +33,23 @@ if TYPE_CHECKING:
 
     type BeforeApply = Callable[[config.Config, AuditLog], None]
 
-TIMER = "jarvis-update.timer"
-JOB = "jarvis-update.service"
+_OWN: Final[dict[str, Any]] = contract.UPDATES["own"]
+GIT_S: Final[int] = _OWN["git_s"]
+SYNC_S: Final[int] = _OWN["sync_s"]
+SYSTEMCTL_S: Final[int] = _OWN["systemctl_s"]
+HEALTH_S: Final[int] = _OWN["health_s"]
+# To download the Rust programs, and to build them if that fails.
+PROGRAMS_S: Final[int] = _OWN["programs_s"]
+TIMER = services.UPDATE_TIMER
+JOB = services.UPDATE_UNIT
 TIMER_ENV = "JARVIS_UPDATE_TIMER"
-UV_ENV = "JARVIS_UPDATE_UV"
+UV_ENV = services.UPDATE_UV_ENV
 BUSY = 75
 INTERRUPTED = 130
-GIT_S = 120
-SYNC_S = 900
-SYSTEMCTL_S = 120
-HEALTH_S = 60
 WAIT_S = 30
-PROGRAMS_S = 3600  # to download the Rust programs, and to build them if that fails
-STOP_S = 2 * SYNC_S  # for the timer's job to undo an update once it is told to end
 HURRY_S = 40  # of the `HEALTH_S` that an older Jarvis gives this one
 
-_TIMER_TEXT = """\
-[Unit]
-Description=Check for and apply Jarvis updates daily
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=2h
-Persistent=true
-[Install]
-WantedBy=timers.target
-"""
-_WORKER = "from jarvis_host.cli import finish_update; raise SystemExit(finish_update())"
+_WORKER: Final[str] = _OWN["updated"]
 
 
 class UpdateError(Exception):
@@ -78,21 +69,13 @@ class NotRunningError(UpdateError):
 
 
 # These variables can redirect Git to another checkout or rewrite its view of ancestry.
-_GIT_CONTEXT = {
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
-    "GIT_GRAFT_FILE",
-    "GIT_SHALLOW_FILE",
-    "GIT_REPLACE_REF_BASE",
-    "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-}
+_GIT_CONTEXT = frozenset(_OWN["git_context"])
+
+
+def _said(name: str, **about: object) -> str:
+    """Return the sentence `name` of the contract about these things."""
+    words: str = contract.UPDATES["said"][name]
+    return words.format(**about)
 
 
 class Finished(Protocol):
@@ -144,12 +127,7 @@ _LAUNCH: ContextVar[Launch] = ContextVar("jarvis_update_launch")
 
 def _run(args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False) -> Finished:
     env = {key: value for key, value in os.environ.items() if key not in _GIT_CONTEXT}
-    env.update(
-        GIT_TERMINAL_PROMPT="0",
-        GIT_NO_REPLACE_OBJECTS="1",
-        GH_TELEMETRY="false",
-        UV_PROJECT_ENVIRONMENT=str(cwd / ".venv"),
-    )
+    env.update(_OWN["environment"], UV_PROJECT_ENVIRONMENT=str(cwd / ".venv"))
     try:
         launch = _LAUNCH.get()
     except LookupError:
@@ -165,7 +143,7 @@ def _git(root: Path, *args: str) -> Finished:
 def _read_git(root: Path, *args: str) -> str:
     done = _git(root, *args)
     if done.returncode:
-        msg = f"Git could not read the checkout ({args[0]})"
+        msg = _said("git_unread", what=args[0])
         raise UpdateError(msg)
     return done.stdout.strip()
 
@@ -187,14 +165,14 @@ def _version_line(root: Path, before: str, target: str) -> str | None:
     old, new = _version_at(root, before), _version_at(root, target)
     if old is None or new is None:
         return None
-    return f"version {old} → {new}" if old != new else f"version {old} (unchanged)"
+    return _said("newer_version" if old != new else "same_version", old=old, new=new)
 
 
 def _root() -> Path:
     venv = Path(sys.prefix)
     root = venv.parent
     if venv.name != ".venv" or not (root / ".git").exists():
-        msg = "run update from the Jarvis checkout's .venv/bin/jarvisctl"
+        msg = _said("no_checkout")
         raise UpdateError(msg)
     return root.resolve()
 
@@ -217,11 +195,11 @@ class Checkout:
         root = _root()
         ref = f"refs/heads/{branch}"
         if _git(root, "check-ref-format", ref).returncode:
-            msg = "set update.branch to a valid Git branch name"
+            msg = _said("no_branch_name")
             raise UpdateError(msg)
         current = _git(root, "symbolic-ref", "--quiet", "HEAD")
         if current.returncode or current.stdout.strip() != ref:
-            msg = f"checkout is not on the configured branch {branch}; switch it yourself"
+            msg = _said("other_branch", branch=branch)
             raise UpdateError(msg)
         remote = _git(root, "config", "--get", f"branch.{branch}.remote").stdout.strip()
         upstream = _git(root, "config", "--get", f"branch.{branch}.merge").stdout.strip()
@@ -230,7 +208,7 @@ class Checkout:
             or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", remote)
             or _git(root, "remote", "get-url", remote).returncode
         ):
-            msg = f"set {branch} to track the same branch on a named Git remote"
+            msg = _said("no_upstream", branch=branch)
             raise UpdateError(msg)
         return cls(root, branch, remote)
 
@@ -246,7 +224,7 @@ class Checkout:
             UpdateError: The checkout has local edits.
         """
         if _read_git(self.root, "status", "--porcelain", "--untracked-files=all"):
-            msg = "checkout is dirty; commit or move your changes before updating"
+            msg = _said("edited")
             raise UpdateError(msg)
         return _read_git(self.root, "rev-parse", "--verify", "HEAD")
 
@@ -268,7 +246,7 @@ class Checkout:
             f"+refs/heads/{self.branch}:{self.remote_ref}",
         )
         if fetched.returncode:
-            msg = f"could not fetch {self.remote}/{self.branch}; check its URL and connection"
+            msg = _said("not_fetched", remote=self.remote, branch=self.branch)
             raise UpdateError(msg)
         return _read_git(self.root, "rev-parse", "--verify", f"{self.remote_ref}^{{commit}}")
 
@@ -279,7 +257,7 @@ class Checkout:
             UpdateError: The checkout has commits absent from the remote branch.
         """
         if _git(self.root, "merge-base", "--is-ancestor", before, target).returncode:
-            msg = "the checkout is ahead of or diverged from the remote; fast-forwards only"
+            msg = _said("not_forward")
             raise UpdateError(msg)
 
 
@@ -292,7 +270,7 @@ def _locked() -> Generator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            msg = "another update is in progress"
+            msg = _said("another_update")
             raise BusyError(msg) from exc
         yield
     finally:
@@ -309,7 +287,9 @@ def _checked(root: Path, argv: tuple[str, ...], phase: str, timeout: float) -> N
 
 
 def _systemctl(root: Path, *args: str) -> None:
-    _checked(root, ("systemctl", "--user", *args), f"systemd could not {args[0]}", SYSTEMCTL_S)
+    _checked(
+        root, ("systemctl", "--user", *args), _said("systemd_failed", what=args[0]), SYSTEMCTL_S
+    )
 
 
 def _unit_state(root: Path, unit: str) -> str:
@@ -320,7 +300,7 @@ def _unit_state(root: Path, unit: str) -> str:
     )
     state = result.stdout.strip()
     if result.returncode or state not in {"active", "inactive", "failed"}:
-        msg = f"could not establish whether {unit} is running (try again once services settle)"
+        msg = _said("unit_unclear", unit=unit)
         raise UpdateError(msg)
     return state
 
@@ -335,8 +315,8 @@ def _settled(root: Path, unit: str) -> str:
 
 # The two services an update waits for: the updated Jarvis's name for each, and what a person reads.
 _WAITED_FOR = {
-    services.STRATA_UNIT: ("strata", "the model server"),
-    services.JARVIS_UNIT: ("voice", "the voice service"),
+    services.STRATA_UNIT: ("strata", _said("the_server")),
+    services.JARVIS_UNIT: ("voice", _said("the_voice")),
 }
 
 
@@ -351,6 +331,7 @@ class Ran:
         """Begin with nothing noted."""
         super().__init__()
         self._units: frozenset[str] = frozenset()
+        self._active: frozenset[str] = frozenset()  # those of them that ran as `note` looked
         self.owed: frozenset[str] = frozenset()  # stopped by a step, and not seen to answer since
         self._away: frozenset[str] = frozenset()  # those of them that did not run after that step
 
@@ -372,13 +353,34 @@ class Ran:
         stopped it.
         """
         states = {unit: _unit_state(root, unit) for unit in _WAITED_FOR}
+        self._active = frozenset(unit for unit, state in states.items() if state == "active")
         self._units = frozenset(
             unit
             for unit, state in states.items()
-            if state == "active"
+            if unit in self._active
             or unit in self._away
             or (state == "failed" and unit in self._units)
         )
+
+    def strata_is_down(self, root: Path) -> bool:
+        """Whether the model server ran and does not run now, so it is to be started.
+
+        One that ran as `note` looked and is off now was stopped by somebody: it stays off, and
+        from here on it is one that did not run. One that an earlier step left off, or that failed,
+        still ran.
+        """
+        unit = services.STRATA_UNIT
+        if not self.strata:
+            return False
+        state = _settled(root, unit)
+        if unit in self._active and state == "inactive":
+            self._units -= {unit}
+            self.owed -= {unit}
+        return self.strata and state != "active"
+
+    def strata_is_started(self) -> None:
+        """Note that this step starts it itself: from here on, nobody stopped one that is off."""
+        self._active -= {services.STRATA_UNIT}
 
     def owe_all(self) -> None:
         """Owe every service that ran, from before a step stops the first of them."""
@@ -387,7 +389,9 @@ class Ran:
     def owe(self, root: Path, units: Collection[str]) -> None:
         """Owe only `units`, once a step has started again what it stopped."""
         self.owed = frozenset(units)
-        self._away = frozenset(unit for unit in units if _settled(root, unit) != "active")
+        self._away = frozenset(
+            unit for unit in _WAITED_FOR if unit in units and _settled(root, unit) != "active"
+        )
 
     def owe_nothing(self) -> None:
         """Owe nothing: each one that ran answers, or it was said that one does not."""
@@ -403,13 +407,18 @@ class Ran:
 
     def missing(self, root: Path) -> str:
         """Name those that ran and do not run now, "" for none."""
-        return _left_off([unit for unit in self._units if _settled(root, unit) != "active"])
+        return _left_off(
+            [u for u in _WAITED_FOR if u in self._units and _settled(root, u) != "active"]
+        )
 
 
 def _left_off(units: Collection[str]) -> str:
     """Say of these units that they ran before and are not back, "" for none."""
     names = [name for unit, (_phase, name) in _WAITED_FOR.items() if unit in units]
-    return f"{' and '.join(names)} ran before the update and did not come back" if names else ""
+    if not names:
+        return ""
+    what = _said("both", one=names[0], other=names[1]) if names[1:] else names[0]
+    return _said("left_off", what=what)
 
 
 def _uv() -> str:
@@ -418,13 +427,13 @@ def _uv() -> str:
         candidate = Path.home() / ".local" / "bin" / "uv"
         if os.access(candidate, os.X_OK):
             return str(candidate)
-        msg = "uv is missing; install it with sudo pacman -S uv"
+        msg = _said("no_uv")
         raise UpdateError(msg)
     return str(Path(found).absolute())
 
 
 def _sync(root: Path, uv: str) -> None:
-    _checked(root, (uv, "sync", "--locked"), "uv sync --locked failed", SYNC_S)
+    _checked(root, (uv, "sync", "--locked"), _said("sync_failed"), SYNC_S)
 
 
 def _worker(root: Path, phase: str, *options: str) -> None:
@@ -432,7 +441,7 @@ def _worker(root: Path, phase: str, *options: str) -> None:
     _checked(
         root,
         (str(python), "-c", _WORKER, phase, *options),
-        f"updated Jarvis failed its {phase} check",
+        _said("check_failed", phase=phase),
         HEALTH_S,
     )
 
@@ -451,12 +460,13 @@ class SavedFile:
 
     path: Path
     contents: bytes | None
+    rights: int = 0
 
     @classmethod
     def read(cls, path: Path) -> SavedFile:
         """Read the old file, or note that it was absent."""
         try:
-            return cls(path, path.read_bytes())
+            return cls(path, path.read_bytes(), path.stat().st_mode & 0o777)
         except FileNotFoundError:
             return cls(path, None)
 
@@ -465,12 +475,12 @@ class SavedFile:
         return self.contents != self.read(self.path).contents
 
     def restore(self) -> None:
-        """Put the original contents back if the file changed."""
+        """Put the original contents back if the file changed, for no more eyes than before."""
         if self.changed():
             if self.contents is None:
                 self.path.unlink(missing_ok=True)
             else:
-                write_atomic_bytes(self.path, self.contents)
+                write_atomic_bytes(self.path, self.contents, self.rights)
 
 
 _ERROR = (UpdateError, programbuilds.BuildError, config.ConfigError, OSError)
@@ -492,11 +502,7 @@ def no_room_for_the_model() -> bool:
     except config.ConfigError, OSError:
         return False
     if why:
-        print(
-            f"jarvisctl update: the model server was not restarted, so it keeps running what it "
-            f"loaded. {why} Run jarvisctl restart when there is room.",
-            file=sys.stderr,
-        )
+        print(f"jarvis: {_said('server_keeps', why=why)}", file=sys.stderr)
     return bool(why)
 
 
@@ -535,7 +541,6 @@ class Apply:
         self.uv = _uv()
         self.ran = ran or Ran()
         self.ran.note(self.root)
-        self.voice, self.strata = self.ran.voice, self.ran.strata
         unit_dir = services.unit_dir()
         self.profile = SavedFile.read(services.strata_profile_file())
         self.strata_unit = SavedFile.read(unit_dir / services.STRATA_UNIT)
@@ -549,31 +554,39 @@ class Apply:
     def apply(self) -> None:
         """Install and validate the forward update, preserving which services were running."""
         self.ran.owe_all()  # for an interrupt during the undo, which nobody undoes
-        if self.voice:
+        if self.ran.voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
         _checked(
             self.root,
             ("git", "merge", "--ff-only", "--no-overwrite-ignore", self.target),
-            "Git could not fast-forward the checkout",
+            _said("not_forwarded"),
             GIT_S,
         )
         if self.programs is not None:
             programbuilds.use(self.root, self.programs, self.programs_before)
         _sync(self.root, self.uv)
         _worker(self.root, "health")
-        left_off = self.strata and _settled(self.root, services.STRATA_UNIT) != "active"
+        left_off = self.ran.strata_is_down(self.root)
         reload_strata = (
-            self.strata and not left_off and self._strata_stale() and not no_room_for_the_model()
+            self.ran.strata
+            and not left_off
+            and self._strata_stale()
+            and not no_room_for_the_model()
         )
         if self._units_changed() or reload_strata:
             _systemctl(self.root, "daemon-reload")
-        if left_off:  # Strata's own update did not bring it back
-            _start_strata(self.root)
+        if left_off:  # Strata's own update did not bring it back, or it failed since
+            self._start_strata()
         elif reload_strata:
+            self.ran.strata_is_started()
             _systemctl(self.root, "restart", services.STRATA_UNIT)
         self._start_voice()
         self._ensure_ready()
         self.ran.owe_nothing()
+
+    def _start_strata(self) -> None:
+        self.ran.strata_is_started()
+        _start_strata(self.root)
 
     def _units_changed(self) -> bool:
         units = (self.strata_unit, self.voice_unit, self.speech_unit)
@@ -603,8 +616,8 @@ class Apply:
         ready = [
             name
             for name, on in (
-                ("strata", not self.remote and self.strata),
-                ("voice", self.voice),
+                ("strata", not self.remote and self.ran.strata),
+                ("voice", self.ran.voice),
             )
             if on
         ]
@@ -619,11 +632,11 @@ class Apply:
                 _systemctl(self.root, "try-restart", services.SPEECH_UNIT)
             except UpdateError as exc:
                 failed = exc  # the voice service starts all the same
-        if self.voice:
+        if self.ran.voice:
             if _unit_state(self.root, services.JARVIS_UNIT) == "failed":
                 _systemctl(self.root, "reset-failed", services.JARVIS_UNIT)
             self.started_voice = True
-            _systemctl(self.root, *services.voice_job("start", model_runs=self.strata))
+            _systemctl(self.root, *services.voice_job("start", model_runs=self.ran.strata))
         if failed is not None:
             raise failed
 
@@ -644,11 +657,11 @@ class Apply:
             self._restore_services()
             return
         if Checkout.installed(self.checkout.branch) != self.checkout:
-            msg = "the configured remote changed during the update"
+            msg = _said("remote_changed")
             raise UpdateError(msg)
         head = self.checkout.clean_head()
         if head not in {self.before, self.target}:
-            msg = "HEAD changed during the update; restore the previous commit manually"
+            msg = _said("head_changed")
             raise UpdateError(msg)
         if self.started_voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
@@ -657,7 +670,7 @@ class Apply:
             _checked(
                 self.root,
                 ("git", "reset", "--keep", self.before),
-                "Git could not restore the previous commit",
+                _said("not_reset"),
                 GIT_S,
             )
             failed = self._restore_builds()
@@ -713,11 +726,10 @@ class Apply:
         if units_changed:
             _systemctl(self.root, "daemon-reload")
         failed: UpdateError | None = None
-        if self.strata and (
-            strata_changed or _settled(self.root, services.STRATA_UNIT) != "active"
-        ):
+        down = self.ran.strata_is_down(self.root)
+        if down or (strata_changed and self.ran.strata):
             try:
-                _start_strata(self.root)
+                self._start_strata()
             except UpdateError as exc:
                 failed = exc
         self._start_voice()
@@ -739,16 +751,17 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
 ) -> int:
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
-            msg = "Jarvis is handling a request; try the update again when it is idle"
+            msg = _said("answering")
             raise BusyError(msg)
         if Checkout.installed(checkout.branch) != checkout or checkout.clean_head() != before:
-            msg = "the checkout changed while fetching; run the update check again"
+            msg = _said("checkout_changed")
             raise UpdateError(msg)
         action = Apply(checkout, before, target, remote=remote, programs=programs, ran=ran)
         try:
             action.apply()
         except (*_ERROR, KeyboardInterrupt) as exc:
-            print(f"jarvis: update failed ({str(exc) or 'interrupted'})", file=sys.stderr)
+            why = str(exc) or _said("interrupted")
+            print(f"jarvis: {_said('update_failed', why=why)}", file=sys.stderr)
             code = INTERRUPTED if isinstance(exc, KeyboardInterrupt) else 1
             try:
                 action.restore()
@@ -758,7 +771,7 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
                 action.ran.owe_nothing()  # said here, and not tried once more
                 code = 1
                 print(
-                    f"jarvis: rollback failed ({restore}); previous commit was {before}",
+                    f"jarvis: {_said('not_restored', why=restore, before=before)}",
                     file=sys.stderr,
                 )
                 audit.record(
@@ -769,10 +782,10 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
                     error=restore[:200],
                 )
             else:
-                print(f"jarvis: restored {before[:12]}", file=sys.stderr)
+                print(f"jarvis: {_said('restored', commit=before[:12])}", file=sys.stderr)
                 audit.record("update", result="rolled back", before=before, target=target)
             return code
-    print(f"jarvis: updated {before[:12]} to {target[:12]}")
+    print(f"jarvis: {_said('updated', before=before[:12], target=target[:12])}")
     audit.record("update", result="applied", before=before, target=target)
     return 0
 
@@ -790,15 +803,14 @@ def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> int:
             (python, "-c", _WORKER, *phase), cwd=root, timeout=PROGRAMS_S + HEALTH_S, show=True
         )
     except (*_ERROR, KeyboardInterrupt) as exc:
-        _no_programs(str(exc) or "interrupted", audit)
+        _no_programs(str(exc) or _said("interrupted"), audit)
         return 1
     return int(bool(done.returncode))  # it has said why
 
 
 def _no_programs(why: str, audit: AuditLog) -> None:
     print(
-        f"jarvis: the Rust programs are not the ones this version needs: {why}.\n"
-        "jarvis: jarvisctl update --apply tries again",
+        f"jarvis: {_said('programs_missing', why=why)}\njarvis: {_said('tried_again')}",
         file=sys.stderr,
     )
     audit.record("host-programs", result="missing", error=why[:200])
@@ -829,7 +841,7 @@ def _ways(audit: AuditLog, *, quiet: bool, hurry: bool = False) -> programbuilds
 def finish_host_programs(
     root: Path, launch: Launch, audit: AuditLog, *, quiet: bool = False, hurry: bool = False
 ) -> bool:
-    """Get the Rust programs of `root` when they are not built from the sources it has now.
+    """Get the Rust programs of `root` when one is damaged or not built from the sources it has.
 
     An update has them ready before it moves the checkout. This is for a new installation, for one
     that was pulled by hand, and for an update made by a Jarvis from before that. Such a Jarvis
@@ -839,11 +851,14 @@ def finish_host_programs(
     token = _LAUNCH.set(launch)
     ways = _ways(audit, quiet=quiet, hurry=hurry)
     try:
-        if not hostprogram.outdated(root) or (hurry and programbuilds.cargo() is not None):
+        if not hostprogram.outdated(root) and not programbuilds.damaged(root):
+            programbuilds.note_sums(root)
+            return True
+        if hurry and programbuilds.cargo() is not None:
             return True
         why = _bring_programs(root, ways)
     except (*_ERROR, KeyboardInterrupt) as exc:
-        why = str(exc) or "interrupted"
+        why = str(exc) or _said("interrupted")
     finally:
         _LAUNCH.reset(token)
     if why:
@@ -863,9 +878,6 @@ def _bring_programs(root: Path, ways: programbuilds.Ways) -> str:
     return left and f"{left} did not come from the sources of this checkout"
 
 
-_UNTIL_IT_RUNS = "until the model server runs: its test loads the model"
-
-
 def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran) -> None:
     """Update Strata with `--apply`, else say whether it is behind (unless `--quiet`)."""
     if args.apply:
@@ -881,14 +893,12 @@ def _show_strata(cfg: config.Config) -> None:
     try:
         versions = strataupdate.check(cfg, _LAUNCH.get())
     except (strataupdate.StrataUpdateError, UpdateError) as exc:
-        print(f"jarvis: Strata update check failed ({exc})", file=sys.stderr)
+        print(f"jarvis: {_said('strata_not_checked', why=exc)}", file=sys.stderr)
         return
-    if versions.behind:
-        off = _settled(Path.home(), services.STRATA_UNIT) in {"inactive", "failed"}
-        how = f"waits {_UNTIL_IT_RUNS}" if off else "jarvisctl update --apply installs it"
-        print(f"jarvis: Strata {versions.describe()} ({how})")
-    else:
-        print(f"jarvis: Strata up to date ({versions.describe()})")
+    name = "strata_offered" if versions.behind else "strata_is_current"
+    if versions.behind and _settled(Path.home(), services.STRATA_UNIT) in {"inactive", "failed"}:
+        name = "strata_offered_off"
+    print(f"jarvis: {_said(name, versions=versions.describe())}")
 
 
 def _update_strata(cfg: config.Config, audit: AuditLog, ran: Ran, *, quiet: bool) -> None:
@@ -908,35 +918,43 @@ def _update_strata(cfg: config.Config, audit: AuditLog, ran: Ran, *, quiet: bool
     try:
         versions = strataupdate.check(cfg, launch)
         result = _install_strata(cfg, launch, ran) if versions.behind else None
-        removed = strataupdate.remove_old(cfg, launch, result.unproven if result else frozenset())
-        if removed:
-            services.write_strata_profile(modes.effective(cfg, modes.current()))
     except BusyError:
         raise
     except NotRunningError as exc:
-        print(f"jarvis: Strata installed, but {exc}; the old versions stay", file=sys.stderr)
+        print(f"jarvis: {_said('strata_not_running', why=exc)}", file=sys.stderr)
         audit.record("strata-update", result="not running", error=str(exc)[:200])
         return
     except (_ServerOffError, strataupdate.NoRoomError) as exc:
         off = isinstance(exc, _ServerOffError)
-        print(
-            f"jarvis: Strata update waits {'' if off else 'for free memory. '}{exc}",
-            file=sys.stderr,
-        )
+        waits = _said("strata_waits_off" if off else "strata_waits", why=exc)
+        print(f"jarvis: {waits}", file=sys.stderr)
         result = "server off" if off else "waiting"
         audit.record("strata-update", result=result, error=str(exc)[:200])
         return
     except (strataupdate.StrataUpdateError, services.StrataSetupError, *_ERROR) as exc:
-        print(f"jarvis: Strata not updated ({exc})", file=sys.stderr)
+        print(f"jarvis: {_said('strata_not_updated', why=exc)}", file=sys.stderr)
         audit.record("strata-update", result="failed", error=str(exc)[:200])
         return
     if result is not None and result.changed:
-        print(f"jarvis: Strata updated ({versions.describe()})")
+        print(f"jarvis: {_said('strata_updated', versions=versions.describe())}")
         audit.record("strata-update", result="applied", versions=versions.describe())
     elif not quiet:
-        print(f"jarvis: Strata up to date ({versions.describe()})")
+        print(f"jarvis: {_said('strata_is_current', versions=versions.describe())}")
+    _remove_old_strata(cfg, audit, result.unproven if result else frozenset())
+
+
+def _remove_old_strata(cfg: config.Config, audit: AuditLog, new: frozenset[str]) -> None:
+    """Remove the versions nothing uses. `new` are those installed now that have not run yet."""
+    try:
+        removed = strataupdate.remove_old(cfg, _LAUNCH.get(), new)
+        if removed:
+            services.write_strata_profile(modes.effective(cfg, modes.current()))
+    except (strataupdate.StrataUpdateError, services.StrataSetupError, *_ERROR) as exc:
+        print(f"jarvis: {_said('strata_not_removed', why=exc)}", file=sys.stderr)
+        audit.record("strata-update", result="not removed", error=str(exc)[:200])
+        return
     if removed:
-        print(f"jarvis: removed old Strata versions: {', '.join(removed)}")
+        print(f"jarvis: {_said('strata_removed', names=', '.join(removed))}")
         audit.record("strata-update", result="removed", removed=removed)
 
 
@@ -967,11 +985,11 @@ def _install_strata(cfg: config.Config, launch: Launch, ran: Ran) -> strataupdat
     checkout = _root()  # the updated Jarvis's ready check runs from there
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
-            msg = "Jarvis is handling a request; try the update again when it is idle"
+            msg = _said("answering")
             raise BusyError(msg)
         ran.note(root)
         if not ran.strata:
-            raise _ServerOffError(_UNTIL_IT_RUNS)
+            raise _ServerOffError(_said("strata_until_on"))
         strataupdate.require_room(cfg, "strata update")
         ran.owe_all()
         try:
@@ -980,9 +998,7 @@ def _install_strata(cfg: config.Config, launch: Launch, ran: Ran) -> strataupdat
             _look(root, checkout, ran)
             raise
         if _look(root, checkout, ran):
-            msg = (
-                "the model server or the voice service does not answer (jarvisctl doctor says why)"
-            )
+            msg = _said("strata_no_answer")
             raise NotRunningError(msg)
         return result
 
@@ -1032,13 +1048,14 @@ def _start_again(root: Path, units: Collection[str]) -> None:
                 _systemctl(root, "reset-failed", unit)
             _systemctl(root, *start)
         except UpdateError as exc:
-            print(f"jarvis: {unit} did not start again ({exc})", file=sys.stderr)
+            print(f"jarvis: {_said('not_started_again', unit=unit, why=exc)}", file=sys.stderr)
 
 
 def _bring_back(ran: Ran, why: str = "") -> None:
     """Try what an earlier step still owes once more, and fail when it does not come back.
 
-    `why` is what else failed, which is said first.
+    While another command holds the lock of the mode nothing is started, and what is off is named
+    all the same. `why` is what else failed, which is said first.
 
     Raises:
         NotRunningError: a service that ran does not answer.
@@ -1048,11 +1065,15 @@ def _bring_back(ran: Ran, why: str = "") -> None:
     if not owed:
         return
     checkout = _root()
-    with modes.locked():
-        _start_again(root, owed)
+    try:
+        with modes.locked():
+            _start_again(root, owed)
+    except (config.ConfigError, OSError) as exc:
+        held = str(exc)
+        why = f"{why}; {held}" if why and why != held else held
     left = [unit for unit in owed if not _is_back(checkout, unit)]
     if left:
-        msg = f"{why and why + '; '}{_left_off(left)} (jarvisctl doctor says why)"
+        msg = _said("doctor_says", why=f"{why and why + '; '}{_left_off(left)}")
         raise NotRunningError(msg)
     ran.owe_nothing()
 
@@ -1069,25 +1090,12 @@ def _is_back(checkout: Path, unit: str) -> bool:
     return True
 
 
-def _job_text(root: Path) -> str:
-    """Return the unit of the timer's job.
-
-    systemd ends a job that is still busy after `TimeoutStopSec`, and what it stopped then stays
-    off. The limit that a system sets for all units can be two seconds.
-    """
-    exe = services.exec_program(str(root / ".venv" / "bin" / "jarvisctl"))
-    uv = services.environment_line(UV_ENV, _uv())
-    return f"""\
-[Unit]
-Description=Update Jarvis when idle
-[Service]
-Type=oneshot
-Environment={TIMER_ENV}=1
-{services.xdg_environment()}{uv}
-ExecStart={exe} update --apply --quiet
-SuccessExitStatus={BUSY} {INTERRUPTED}
-TimeoutStopSec={STOP_S}
-"""
+def _is_old(job: Path, text: str) -> bool:
+    """Whether `job` holds something else than `text`. Somebody's own job is refused."""
+    if job.read_text(encoding="utf-8") == text:
+        return False
+    services.require_ours(JOB)
+    return True
 
 
 def _renew_job(cfg: config.Config) -> None:
@@ -1097,11 +1105,12 @@ def _renew_job(cfg: config.Config) -> None:
         return
     try:
         root = Checkout.installed(cfg.update.branch).root
-        if job.read_text(encoding="utf-8") != (text := _job_text(root)):
+        text = services.update_units(root, _uv())[JOB]
+        if _is_old(job, text):
             write_atomic(job, text)
             _systemctl(root, "daemon-reload")
     except _ERROR as exc:  # the update goes on without
-        print(f"jarvis: {JOB} could not be renewed: {exc}", file=sys.stderr)
+        print(f"jarvis: {_said('job_not_renewed', unit=JOB, why=exc)}", file=sys.stderr)
 
 
 def _timer(cfg: config.Config, *, on: bool) -> None:
@@ -1109,12 +1118,15 @@ def _timer(cfg: config.Config, *, on: bool) -> None:
     timer, job = directory / TIMER, directory / JOB
     if on:
         root = Checkout.installed(cfg.update.branch).root
-        write_atomic(job, _job_text(root))
-        write_atomic(timer, _TIMER_TEXT)
+        services.require_ours(JOB, TIMER)
+        texts = services.update_units(root, _uv())
+        write_atomic(job, texts[JOB])
+        write_atomic(timer, texts[TIMER])
         _recorded(installed.record, units=(TIMER, JOB))
         _systemctl(root, "daemon-reload")
         _systemctl(root, "enable", "--now", TIMER)
     elif timer.exists() or job.exists() or cfg.update.auto:
+        services.require_ours(JOB, TIMER)
         root = Path.home()
         if timer.exists():
             _systemctl(root, "disable", "--now", TIMER)
@@ -1134,7 +1146,7 @@ def _recorded(change: Callable[..., None], *args: object, **kwargs: object) -> N
     try:
         change(*args, **kwargs)
     except OSError as exc:
-        print(f"jarvis: the install record could not be written: {exc}", file=sys.stderr)
+        print(f"jarvis: {services.said('record_not_updated', why=exc)}", file=sys.stderr)
 
 
 def command(args: Namespace, launch: Launch, before_apply: BeforeApply | None = None) -> int:
@@ -1196,7 +1208,7 @@ def _logged(args: Namespace, before_apply: BeforeApply | None) -> int:
         audit.record("update", result="refused")
         return 1
     except KeyboardInterrupt:
-        print("jarvis: the update was stopped", file=sys.stderr)
+        print(f"jarvis: {_said('stopped')}", file=sys.stderr)
         audit.record("update", result="stopped")
         return INTERRUPTED
 
@@ -1207,7 +1219,7 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         _timer(cfg, on=args.auto == "on")
         audit.record("update", result=f"auto {args.auto}")
         if not args.quiet:
-            print(f"jarvis: automatic updates {args.auto}")
+            print(f"jarvis: {_said('auto_set', what=args.auto)}")
         return 0
     if os.environ.get(TIMER_ENV) == "1" and not cfg.update.auto:
         audit.record("update", result="auto disabled")
@@ -1221,7 +1233,7 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         _strata_step(cfg, audit, args, ran)
         code = _jarvis_step(cfg, audit, args, ran)
     except (*_ERROR, KeyboardInterrupt) as exc:
-        _bring_back(ran, str(exc) or "interrupted")
+        _bring_back(ran, str(exc) or _said("interrupted"))
         raise
     _bring_back(ran)
     if args.apply and not code:  # also with nothing to pull: after a pull by hand
@@ -1237,11 +1249,12 @@ def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran)
     checkout.fast_forward(before, target)
     if before == target:
         if not args.quiet:
-            print(f"jarvis: up to date at {before[:12]}")
+            print(f"jarvis: {_said('up_to_date', commit=before[:12])}")
         audit.record("update", result="up to date", before=before)
         return 0
     if not args.quiet:
-        print(f"jarvis: {checkout.remote}/{checkout.branch} {before[:12]} → {target[:12]}")
+        names = {"remote": checkout.remote, "branch": checkout.branch}
+        print(f"jarvis: {_said('offered', **names, before=before[:12], target=target[:12])}")
         if version := _version_line(checkout.root, before, target):
             print(f"jarvis: {version}")
         print(_read_git(checkout.root, "log", "--oneline", f"{before}..{target}"))
@@ -1264,7 +1277,7 @@ def _ready_programs(root: Path, target: str, audit: AuditLog, *, quiet: bool) ->
         return programbuilds.obtain(root, target, _ways(audit, quiet=quiet))
     except programbuilds.BuildError as exc:
         audit.record("host-programs", result="missing", target=target, error=str(exc)[:200])
-        msg = f"Jarvis was not updated: {exc}"
+        msg = _said("not_updated", why=exc)
         raise UpdateError(msg) from exc
 
 
@@ -1275,17 +1288,16 @@ def _available(cfg: config.Config) -> str:
         known = _read_git(checkout.root, "rev-parse", "--verify", checkout.remote_ref)
         checkout.fast_forward(before, known)
     except _ERROR as exc:
-        return f"unknown ({exc})"
-    return "up to date as of the last fetch" if before == known else f"yes ({known[:12]})"
+        return _said("is_unknown", why=exc)
+    return _said("is_current") if before == known else _said("is_newer", commit=known[:12])
 
 
 def _last_result() -> str:
     row = last_event(paths.audit_file(), "update")
-    return (
-        f"{row.get('result', 'unknown')} ({row.get('ts', 'unknown time')})"
-        if row
-        else "none recorded"
-    )
+    if not row:
+        return _said("no_result")
+    at = row.get("ts", "unknown time")
+    return _said("last_result", result=row.get("result", "unknown"), at=at)
 
 
 def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
@@ -1300,15 +1312,11 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
         _LAUNCH.reset(token)
     state = "off"
     if cfg.update.auto:
-        state = (
-            "on"
-            if (services.unit_dir() / TIMER).is_file()
-            else "on (run jarvisctl update --auto on to install timer)"
-        )
+        state = "on" if (services.unit_dir() / TIMER).is_file() else _said("no_timer")
     return [
-        f"note update available: {available}",
-        f"note automatic updates: {state}",
-        f"note last update result: {_last_result()}",
+        _said("note_available", what=available),
+        _said("note_auto", what=state),
+        _said("note_last", what=_last_result()),
         *strata_notes(cfg, launch),
     ]
 
@@ -1318,4 +1326,4 @@ def strata_notes(cfg: config.Config, launch: Launch) -> list[str]:
     try:
         return strataupdate.doctor_notes(cfg, launch)
     except UpdateError as exc:  # the launcher stopped the check at its timeout
-        return [f"note Strata update check failed: {exc}"]
+        return [_said("strata_unread", why=exc)]

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import io
+import math
 import os
 import re
 import sqlite3
@@ -219,8 +220,14 @@ def words(side: Side, step: Step) -> str:
 
 def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on: bool) -> str:
     """Take a step on both servers, check that they answer alike and who answered, and return it."""
-    before = len(sides[1].handed_on)
+    before, began = len(sides[1].handed_on), time.monotonic()
     python, rust = (words(side, step) for side in sides)
+    # The second was asked later, so it may have less to wait for: by that time and no more.
+    waits = [re.search(r"(?<=\r\nRetry-After: )\d+", said) for said in (python, rust)]
+    if waits[0] and waits[1]:
+        less = int(waits[0][0]) - int(waits[1][0])
+        if 0 < less <= math.ceil(time.monotonic() - began):
+            rust = rust[: waits[1].start()] + waits[0][0] + rust[waits[1].end() :]
     assert (name, rust) == (name, python)  # so that a failure shows where they differ
     assert python.startswith("HTTP/1.1 "), name
     assert (len(sides[1].handed_on) > before) == handed_on, name

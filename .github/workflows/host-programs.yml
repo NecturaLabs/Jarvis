@@ -20,12 +20,19 @@ on:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
       - "packages/jarvis/src/jarvis/callgate.py"
+      - "packages/jarvis/src/jarvis/gatewire.py"
+      - "packages/jarvis/src/jarvis/grounding.py"
+      - "packages/jarvis/src/jarvis/policy.py"
+      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/*skills.py"
+      - "packages/jarvis-host/src/jarvis_host/plugins.py"
+      - "packages/jarvis-host/src/jarvis_host/rustguides.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
@@ -46,6 +53,7 @@ on:
       - "cli-rs/contracts/**"
       - "cli-rs/documents/**"
       - "cli-rs/engine/**"
+      - "cli-rs/grounding/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
       - "cli-rs/memory/**"
@@ -57,22 +65,29 @@ on:
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
       - "contracts/cases/document.json"
+      - "contracts/cases/schedule.json"
       - "contracts/cases/processes.json"
+      - "contracts/cases/skills.json"
+      - "contracts/guides/*.md"
       - "contracts/cases/stops.json"
       - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
+      - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/lifecycle.json"
       - "contracts/cases/services.json"
+      - "contracts/cases/setup.json"
+      - "contracts/cases/uninstall.json"
       - "contracts/cases/systemctl.sh"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
@@ -80,10 +95,16 @@ on:
       - "tests/scripted_program.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
+      - "tests/test_besidegate.py"
+      - "tests/test_gate_cases.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/guide_trees.py"
+      - "tests/test_guide*.py"
       - "tests/test_longterm_ops.py"
+      - "tests/test_*skills.py"
+      - "tests/test_plugins.py"
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
@@ -100,12 +121,19 @@ on:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
       - "packages/jarvis/src/jarvis/callgate.py"
+      - "packages/jarvis/src/jarvis/gatewire.py"
+      - "packages/jarvis/src/jarvis/grounding.py"
+      - "packages/jarvis/src/jarvis/policy.py"
+      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/*skills.py"
+      - "packages/jarvis-host/src/jarvis_host/plugins.py"
+      - "packages/jarvis-host/src/jarvis_host/rustguides.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
@@ -126,6 +154,7 @@ on:
       - "cli-rs/contracts/**"
       - "cli-rs/documents/**"
       - "cli-rs/engine/**"
+      - "cli-rs/grounding/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
       - "cli-rs/memory/**"
@@ -137,12 +166,16 @@ on:
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
       - "contracts/cases/document.json"
+      - "contracts/cases/schedule.json"
       - "contracts/cases/processes.json"
+      - "contracts/cases/skills.json"
+      - "contracts/guides/*.md"
       - "contracts/cases/stops.json"
       - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
+      - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
@@ -150,6 +183,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
@@ -157,10 +191,16 @@ on:
       - "tests/scripted_program.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
+      - "tests/test_besidegate.py"
+      - "tests/test_gate_cases.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/guide_trees.py"
+      - "tests/test_guide*.py"
       - "tests/test_longterm_ops.py"
+      - "tests/test_*skills.py"
+      - "tests/test_plugins.py"
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
@@ -290,6 +330,16 @@ jobs:
             tests/test_pc_files.py tests/test_workspace.py
           uv run --no-sync pytest -q tests/test_rustfiles_program.py
 
+      - name: The reminders' tests, with the program at work
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_schedule_plugin -m "not local" \
+            tests/test_schedule.py tests/test_schedule_random.py
+          uv run --no-sync pytest -q tests/test_schedule_program.py
+
       - name: The shell commands' tests, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -327,6 +377,33 @@ jobs:
             tests/test_client_pdf.py tests/test_document_cases.py
           uv run --no-sync pytest -q tests/test_rustdocuments.py
 
+      - name: Whether a call may run, by Python and by Rust, on the shared cases and random ones
+        env:
+          ASK: ${{ github.workspace }}/host-rs/target/release/examples/ask
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q tests/test_besidegate.py
+          uv run --no-sync python tests/rust_gate.py "$ASK" --calls 40000 >calls.txt 2>&1 &
+          calls=$!
+          uv run --no-sync python tests/rust_gate.py "$ASK" --chats --calls 40000 >chats.txt 2>&1 &
+          chats=$!
+          failed=0
+          wait "$calls" || failed=1
+          wait "$chats" || failed=1
+          tail -n 40 calls.txt chats.txt
+          exit "$failed"
+
+      - name: The guides' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_guides_plugin -m "not local" \
+            tests/test_skills.py tests/test_osskills.py tests/test_plugins.py
+          uv run --no-sync pytest -q tests/test_guides_program.py
+
       - name: Long-term memory, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -336,6 +413,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_memory_plugin -m "not local" tests/test_longterm_ops.py
           uv run --no-sync pytest -q tests/test_memory_program.py tests/test_memory_tools_program.py \
             tests/test_memory_ops_program.py
+
+      - name: The calculator's tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_calc_plugin tests/test_calc.py
+          uv run --no-sync pytest -q tests/test_rustcalc.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

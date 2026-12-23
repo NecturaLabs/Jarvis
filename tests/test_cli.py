@@ -4201,11 +4201,9 @@ def test_doctor_notes_when_the_model_cannot_be_locked_in_ram(
     monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: limit)
 
     cli.main(["doctor"])
-    notes = [line for line in _doctor_lines(capsys) if "lock" in line and line.startswith("note ")]
+    told = [line for line in _doctor_lines(capsys) if "keeping-the-model-in-ram" in line]
 
-    assert bool(notes) is noted
-    if noted:
-        assert "keeping-the-model-in-ram" in notes[0]
+    assert [line.startswith("note ") for line in told] == [True] * noted
 
 
 @pytest.mark.parametrize(("limit", "noted"), [("1999", True), ("2000", False)])

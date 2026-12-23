@@ -220,6 +220,10 @@
     {"file": "schema_version = 1\n", "set": [["sing", "device", 1]], "becomes": "schema_version = 4\n\n[sing]\ndevice = 1\n"},
     {"file": "schema_version = 1\n[boundaries]\n# mine\nbypass_consent = false\nmax_actions = 5\n", "set": [["sing", "device", 1]], "becomes": "schema_version = 4\n[boundaries]\n# mine\nmax_actions = 5\n\n[sing]\ndevice = 1\n"},
     {"file": "sing = 3\n", "set": [["sing", "device", 1]], "refused": "1 validation error for Config\nsing\n  Input should be a valid dictionary or instance of SingConfig [type=model_type]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"},
-    {"file": "schema_version = 4\n[model]\nmax_tokens = 5\nmodel = \"a\"\n", "set": [["sing", "device", 1]], "becomes": "schema_version = 4\n[model]\nmodel = \"a\"\n\n[sing]\ndevice = 1\n"}
+    {"file": "schema_version = 4\n[model]\nmax_tokens = 5\nmodel = \"a\"\n", "set": [["sing", "device", 1]], "becomes": "schema_version = 4\n[model]\nmodel = \"a\"\n\n[sing]\ndevice = 1\n"},
+    {"file": "schema_version = 4\n[audio]\nsource = \"x\"\n", "set": [["data_dir", "/b"]], "becomes": "schema_version = 4\ndata_dir = \"/b\"\n\n[audio]\nsource = \"x\"\n"},
+    {"file": "[audio]\nsource = \"x\"\n", "set": [["data_dir", "/b"]], "becomes": "schema_version = 4\ndata_dir = \"/b\"\n\n[audio]\nsource = \"x\"\n"},
+    {"file": "schema_version = 4\n\n[audio]\nsource = \"x\"\n", "set": [["data_dir", "/b"]], "becomes": "schema_version = 4\ndata_dir = \"/b\"\n\n[audio]\nsource = \"x\"\n"},
+    {"file": "", "set": [["data_dir", "/b"]], "becomes": "schema_version = 4\ndata_dir = \"/b\"\n"}
   ]
 }

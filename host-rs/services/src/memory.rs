@@ -81,11 +81,16 @@ impl Verdict {
 /// runs, has given back its own.
 pub fn check(strata: &Strata, place: &Place) -> Verdict {
     let model = read_run_config(strata).ok().and_then(|run| run.model());
+    of_model(model, strata.resident_experts, strata, place)
+}
+
+/// The same for another `model`, of which Strata keeps in RAM only what fits when it is `resident`.
+pub fn of_model(model: Option<String>, resident: bool, strata: &Strata, place: &Place) -> Verdict {
     let size = |path: &String| fs::metadata(path).ok().map(|found| found.len());
     let credit = held(place, STRATA);
     Verdict {
         need: match model.as_ref() {
-            Some(_) if strata.resident_experts => Some(0),
+            Some(_) if resident => Some(0),
             Some(model) => size(model),
             None => None,
         },
@@ -93,7 +98,7 @@ pub fn check(strata: &Strata, place: &Place) -> Verdict {
         margin: strata.min_free_ram_mib << 20,
         credit,
         allowed: strata.allow_low_ram,
-        resident: strata.resident_experts,
+        resident,
         model,
     }
 }

@@ -430,6 +430,25 @@ def test_a_long_description_is_cut_at_a_sentence_or_word_end_never_in_a_word(dat
     assert "gam…" not in found["tidy:words"]
 
 
+def test_a_marketplace_file_nested_too_deep_is_left_out(data: Path) -> None:
+    """Whoever writes the file must not keep Jarvis from writing its prompt."""
+    deep = "[" * 100_000 + "]" * 100_000
+    write(install_market(data), {".claude-plugin/marketplace.json": deep})
+
+    loaded = plugins.load(settings(), data)
+
+    assert loaded.skills == ()
+    assert "marketplace acme/market: marketplace.json is not" in loaded.notes[0]
+
+
+def test_a_folder_name_that_is_no_text_can_be_printed_by_the_doctor(data: Path) -> None:
+    (install_market(data) / "skills" / os.fsdecode(b"b\xffd")).mkdir()
+
+    (line,) = [note for note in plugins.doctor_notes(settings(), data) if "folder name" in note]
+
+    assert line.encode().startswith(b"note plugin: tidy:'b\\udcffd': ")
+
+
 def test_a_hidden_skill_is_not_listed_nor_readable_and_takes_no_room(data: Path) -> None:
     install_market(
         data,
