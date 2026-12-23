@@ -418,8 +418,8 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
     try:
         bound = listener(args.port, site, tls_pair, cfg.webchat)
         with speech_wanted(), bound as server:
-            # The Rust program has the voices loaded itself.
-            if site.chat.speech is not None and not isinstance(server, front.FrontServer):
+            # The Rust program has the voices loaded itself, where it has the accounts.
+            if site.chat.speech is not None and site.chat.keeper is None:
                 site.chat.speech.warm()
             protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""
             print(f"Jarvis Chat is listening at {site.origin}{protocols}", flush=True)
