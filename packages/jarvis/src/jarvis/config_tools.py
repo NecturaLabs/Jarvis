@@ -14,14 +14,13 @@ class ToolsConfig(BaseModel):
     what of the results and pages is told and what a chat remembers of them, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
     windows and installed programs, `memory` what Jarvis keeps about the user (memories, notes, how
-    it talks, their details) and the search of earlier sessions,
-    `commands` shell commands, `processes` running programs, `artifacts` what Jarvis saves under
-    `artifacts/`, `schedule` reminders and scheduled requests, `guides` the
-    guides the model reads, `about` what Jarvis says of itself and its own settings files,
-    and `switching` the changes of mode and profile the model makes. Sums and the documents of
-    Jarvis Web are always the program's. With `gate` on `compare` Python decides whether a call may
-    run and the program is asked too; on `rust` the program decides, and a call it gives no answer
-    about is refused.
+    it talks, their details) and the search of earlier sessions, `commands` shell commands,
+    `processes` running programs, `artifacts` what Jarvis saves under `artifacts/`, `schedule`
+    reminders and scheduled requests, `guides` the guides the model reads and `switching` the
+    changes of mode and profile the model makes. What has no switch is always the program's: sums,
+    the documents of Jarvis Web and what Jarvis says of itself.
+    With `gate` on `compare` Python decides whether a call may run and the program is asked too; on
+    `rust` the program decides, and a call it gives no answer about is refused.
     Empty `program`: the one built in the checkout's `host-rs/`.
     """
 
@@ -41,7 +40,6 @@ class ToolsConfig(BaseModel):
     gate: Literal["python", "compare", "rust"] = "rust"
     guides: Literal["python", "rust"] = "rust"
     switching: Literal["python", "rust"] = "rust"
-    about: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
@@ -62,5 +60,4 @@ class ToolsConfig(BaseModel):
             gate="python",
             guides="python",
             switching="python",
-            about="python",
         )

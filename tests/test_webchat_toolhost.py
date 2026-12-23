@@ -34,6 +34,7 @@ from jarvis.policy import Origin
 from jarvis.redact import typed
 from jarvis.transcript import Transcript
 from jarvis.web.page import Page, PageReader
+from jarvis_host import toolprogram
 from jarvis_host.media import watch
 from jarvis_host.web import browserops
 from jarvis_host.web.browser import Browser, BrowserError
@@ -282,6 +283,7 @@ def test_a_tool_the_profile_shuts_is_named_for_the_engine_too(
     assert "write_file" not in names
 
 
+@pytest.mark.skipif(not toolprogram.BUILT.is_file(), reason="needs the built jarvis-tools")
 def test_a_document_is_written_and_told_of_at_the_end(serve: Callable[..., Host]) -> None:
     host = serve()
     assert host.next("ready") == {}

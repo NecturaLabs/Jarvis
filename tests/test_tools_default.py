@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
 GROUPS: Final = (
     *("pc", "desktop", "memory", "commands", "processes", "artifacts"),
-    *("schedule", "guides", "about"),
+    *("schedule", "guides"),
 )
 # Of each switched group: calls that change nothing outside the test's own home.
 CALLS: Final[list[tuple[str, dict[str, Any]]]] = [

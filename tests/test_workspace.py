@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_agent import Clock, Counter, ScriptedModel
+from told_about import facts, needs_program, told_about
 
 from jarvis import paths
 from jarvis.agent import Agent, Hooks, Limits
@@ -19,7 +20,6 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.about import facts
 from jarvis_host.app import files_boundary, no_action_operation, system_prompt
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import setup as cli_setup
@@ -31,6 +31,9 @@ from jarvis_host.pc.workspace import workspace_path, workspace_problem
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+
+__all__ = ["told_about"]
 
 
 @pytest.fixture
@@ -353,14 +356,11 @@ def _verdict(audit: AuditLog) -> tuple[str, str]:
 
 
 @pytest.mark.usefixtures("home")
-def test_the_prompt_and_the_facts_tell_the_model_where_the_workspace_is() -> None:
+def test_the_prompt_tells_the_model_where_the_workspace_is() -> None:
     custom = Config(files=_files(workspace="~/Work/Jarvis"))
 
     assert "Bare file names save in your workspace, ~/Documents/Jarvis" in system_prompt(Config())
     assert "your workspace, ~/Work/Jarvis" in system_prompt(custom, "chat")
-    assert "workspace ~/Work/Jarvis is always readable and writable" in facts(
-        custom, "voice", Limits()
-    )
 
 
 def test_the_prompt_stays_silent_about_a_workspace_that_cannot_be_used(home: Path) -> None:
@@ -542,10 +542,21 @@ def test_the_files_boundary_keeps_the_config_folder_shut(home: Path) -> None:
             boundary.readable(raw)
 
 
+@needs_program
+@pytest.mark.usefixtures("home")
+def test_the_facts_tell_the_model_where_the_workspace_is() -> None:
+    custom = Config(files=_files(workspace="~/Work/Jarvis"))
+
+    said = facts(custom, "voice", Limits())
+
+    assert "workspace ~/Work/Jarvis is always readable and writable" in said
+
+
+@needs_program
 def test_the_facts_say_when_the_workspace_is_not_in_use(home: Path) -> None:
     assert "always readable and writable" in facts(Config(), "voice", Limits())
     folder = home / "Documents" / "Jarvis"
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
     folder.chmod(0o777)
 
     said = facts(Config(), "voice", Limits())

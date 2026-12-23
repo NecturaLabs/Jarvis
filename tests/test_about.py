@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 
 import pytest
+from told_about import Ops, facts, needs_program, ops, told_about
+from told_about import shown as without_secrets
 
-from jarvis import __version__, paths
+from jarvis import __version__, contract, paths
 from jarvis.agent import Limits
 from jarvis.config import (
     AcpConfig,
@@ -20,16 +22,12 @@ from jarvis.config import (
 from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
 from jarvis.policy import Origin
 from jarvis_host import t3push
-from jarvis_host.about import (
-    HIDDEN,
-    AboutOps,
-    facts,
-    hide_secrets,
-    jarvis_files,
-    persona_line,
-    section_of,
-)
+from jarvis_host.about import jarvis_files
 
+pytestmark = needs_program
+__all__ = ["told_about"]
+
+HIDDEN = contract.ABOUT["hidden"]
 LIMITS = Limits(tool_text_chars=3000)
 
 
@@ -44,14 +42,14 @@ def _run_config(tmp_path: Path, name: str = "some-model-q4") -> Path:
     return path
 
 
-def _ops(config: Config, files: dict[str, Path]) -> AboutOps:
-    return AboutOps(config, "chat", LIMITS, files=lambda: files)
+def _ops(config: Config, files: dict[str, Path]) -> Ops:
+    return ops(config, "chat", LIMITS, files=lambda: files)
 
 
 def test_jarvis_names_its_version_and_the_model_its_run_config_names(tmp_path: Path) -> None:
     config = Config(strata=StrataConfig(run_config=_run_config(tmp_path)))
 
-    said = AboutOps(config, "voice", LIMITS).about({})
+    said = ops(config, "voice", LIMITS).about({})
 
     assert said.origin is Origin.TOOL_STATUS
     assert __version__ in said.text
@@ -161,7 +159,7 @@ def test_a_config_file_is_read_as_file_text(tmp_path: Path) -> None:
     ],
 )
 def test_a_value_under_a_secrets_name_is_hidden(line: str) -> None:
-    shown = hide_secrets(f"[x]\n{line}\nother = 1\n")
+    shown = without_secrets(f"[x]\n{line}\nother = 1\n")
 
     assert "abc123" not in shown
     assert HIDDEN in shown
@@ -213,7 +211,7 @@ def test_a_value_under_a_secrets_name_is_hidden(line: str) -> None:
 def test_more_ways_to_name_and_place_a_secret_are_hidden(line: str, kept: str) -> None:
     """Regression: glued names, plurals, a second assignment on a line, inline tables, JSON on one
     line, a flag's value and a value over several lines were all shown."""
-    shown = hide_secrets(f"[x]\n{line}\n")
+    shown = without_secrets(f"[x]\n{line}\n")
 
     assert "abc123" not in shown
     assert HIDDEN in shown
@@ -238,7 +236,7 @@ def test_more_ways_to_name_and_place_a_secret_are_hidden(line: str, kept: str) -
     ],
 )
 def test_names_that_only_contain_a_secrets_word_are_shown(line: str) -> None:
-    assert hide_secrets(line) == line
+    assert without_secrets(line) == line
 
 
 @pytest.mark.parametrize(
@@ -254,7 +252,7 @@ def test_names_that_only_contain_a_secrets_word_are_shown(line: str) -> None:
     ],
 )
 def test_ordinary_settings_are_shown_as_they_are(line: str) -> None:
-    assert hide_secrets(line) == line
+    assert without_secrets(line) == line
 
 
 def test_the_state_folder_is_never_among_the_files_it_reads(tmp_path: Path) -> None:
@@ -266,9 +264,7 @@ def test_the_state_folder_is_never_among_the_files_it_reads(tmp_path: Path) -> N
 
 def test_the_file_comes_from_a_fixed_list_and_never_from_a_path() -> None:
     op = next(
-        op
-        for op in AboutOps(Config(), "chat", LIMITS).operations()
-        if op.name == "read_jarvis_file"
+        op for op in ops(Config(), "chat", LIMITS).operations() if op.name == "read_jarvis_file"
     )
 
     with pytest.raises(ValueError, match="file"):
@@ -278,13 +274,13 @@ def test_the_file_comes_from_a_fixed_list_and_never_from_a_path() -> None:
 
 
 def test_neither_operation_changes_anything() -> None:
-    assert all(not op.side_effect for op in AboutOps(Config(), "chat", LIMITS).operations())
+    assert all(not op.side_effect for op in ops(Config(), "chat", LIMITS).operations())
 
 
 def test_one_section_comes_with_its_own_tables(tmp_path: Path) -> None:
     text = (
-        "[audio]\nvoice = 1\n\n[files]\nread_roots = []\n\n[files.extra]\nx = 2\n\n"
-        "[shell]\non = 3\n"
+        '[audio]\nvoice = "af_heart"\n\n[files]\nread_roots = []\n\n[files.extra]\nx = 2\n\n'
+        "[shell]\nenabled = true\n"
     )
     config_file = tmp_path / "config.toml"
     config_file.write_text(text, encoding="utf-8")
@@ -292,9 +288,33 @@ def test_one_section_comes_with_its_own_tables(tmp_path: Path) -> None:
     read = _ops(Config(), {"config": config_file}).read({"file": "config", "section": "[files]"})
 
     assert "read_roots" in read.text
-    assert "x = 2" in read.text
+    assert "[files.extra]" in read.text
     assert "voice" not in read.text
-    assert "on = 3" not in read.text
+    assert "enabled" not in read.text
+
+
+def test_a_value_whose_key_no_setting_has_is_left_out(tmp_path: Path) -> None:
+    text = '[audio]\nvoice = "af_heart"\napi_kye = "{0}"\n[new]\nplain = "{0}"\n{1}'
+    config_file = tmp_path / "config.toml"
+    for broken in ("", "voice ==\n"):
+        config_file.write_text(text.format("Bluebird", broken), encoding="utf-8")
+
+        said = _ops(Config(), {"config": config_file}).read({"file": "config"}).text
+
+        assert "Bluebird" not in said
+        assert 'voice = "af_heart"' in said
+        assert said.count(HIDDEN) >= 2
+
+
+def test_the_program_reads_each_file_by_the_name_it_is_offered_under(tmp_path: Path) -> None:
+    config = Config(strata=StrataConfig(run_config=tmp_path / "run.json"))
+    for name, path in jarvis_files(config).items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# this is {name}\n", encoding="utf-8")
+
+        said = ops(config, "chat", LIMITS).read({"file": name}).text
+
+        assert said == f"{path}:\n# this is {name}\n"
 
 
 def test_a_section_the_file_lacks_is_refused(tmp_path: Path) -> None:
@@ -326,11 +346,11 @@ def test_the_names_of_sections_are_the_files_words(tmp_path: Path) -> None:
 def test_for_the_web_no_file_is_read_whoever_asks(tmp_path: Path) -> None:
     config_file = tmp_path / "config.toml"
     config_file.write_text("[audio]\n", encoding="utf-8")
-    ops = AboutOps(Config(), "chat", LIMITS, files=lambda: {"config": config_file}, web=True)
+    asked = ops(Config(), "chat", LIMITS, files=lambda: {"config": config_file}, web=True)
 
-    assert ops.readable() == []
+    assert asked.readable() == []
     with pytest.raises(OperationError, match="config is not set up"):
-        ops.read({"file": "config"})
+        asked.read({"file": "config"})
 
 
 def test_a_long_file_is_cut_to_the_channels_room(tmp_path: Path) -> None:
@@ -351,10 +371,13 @@ def test_a_file_that_is_not_set_up_or_not_there_is_refused(tmp_path: Path, missi
         _ops(Config(), {"strata_run_config": path}).read({"file": "strata_run_config"})
 
 
-def test_section_of_finds_a_unit_files_section() -> None:
-    unit = "[Unit]\nDescription=x\n\n[Service]\nExecStart=/bin/true\n"
+def test_a_unit_files_section_is_found_whatever_its_case(tmp_path: Path) -> None:
+    unit = tmp_path / "jarvis.service"
+    unit.write_text("[Unit]\nDescription=x\n\n[Service]\nExecStart=/bin/true\n", encoding="utf-8")
 
-    assert section_of(unit, "service") == "[Service]\nExecStart=/bin/true"
+    read = _ops(Config(), {"voice_unit": unit}).read({"file": "voice_unit", "section": "service"})
+
+    assert read.text.endswith(":\n[Service]\nExecStart=/bin/true")
 
 
 def test_a_secret_in_a_file_read_is_hidden(tmp_path: Path) -> None:
@@ -373,7 +396,7 @@ def test_a_file_the_files_boundary_keeps_private_is_refused_through_a_link(tmp_p
     secret.write_text("x = 1\n", encoding="utf-8")
     link = tmp_path / "config.toml"
     link.symlink_to(secret)
-    ops = AboutOps(
+    asked = ops(
         Config(),
         "chat",
         LIMITS,
@@ -382,15 +405,15 @@ def test_a_file_the_files_boundary_keeps_private_is_refused_through_a_link(tmp_p
     )
 
     with pytest.raises(OperationError, match="kept private"):
-        ops.read({"file": "config"})
+        asked.read({"file": "config"})
 
 
-def _read_op(ops: AboutOps) -> Operation:
+def _read_op(ops: Ops) -> Operation:
     return next(op for op in ops.operations() if op.name == "read_jarvis_file")
 
 
 def test_the_file_argument_offers_only_the_files_that_may_be_read(tmp_path: Path) -> None:
-    ops = AboutOps(
+    asked = ops(
         Config(),
         "chat",
         LIMITS,
@@ -398,25 +421,25 @@ def test_the_file_argument_offers_only_the_files_that_may_be_read(tmp_path: Path
         files=lambda: {"config": tmp_path / "config.toml", "voxtype": tmp_path / "private.toml"},
     )
 
-    assert _read_op(ops).parameters["properties"]["file"]["enum"] == ["config"]
+    assert _read_op(asked).parameters["properties"]["file"]["enum"] == ["config"]
     with pytest.raises(ArgumentError, match="one of"):
-        validate_args(_read_op(ops), {"file": "voxtype"})
+        validate_args(_read_op(asked), {"file": "voxtype"})
 
 
 def test_a_file_that_is_not_set_up_is_not_offered(tmp_path: Path) -> None:
-    ops = _ops(Config(), {"config": tmp_path / "config.toml", "strata_run_config": Path()})
+    asked = _ops(Config(), {"config": tmp_path / "config.toml", "strata_run_config": Path()})
 
-    assert _read_op(ops).parameters["properties"]["file"]["enum"] == ["config"]
+    assert _read_op(asked).parameters["properties"]["file"]["enum"] == ["config"]
 
 
 def test_with_nothing_to_read_only_the_facts_are_offered() -> None:
-    ops = AboutOps(Config(), "chat", LIMITS, refused=lambda _path: True)
+    asked = ops(Config(), "chat", LIMITS, refused=lambda _path: True)
 
-    assert [op.name for op in ops.operations()] == ["about_jarvis"]
+    assert [op.name for op in asked.operations()] == ["about_jarvis"]
 
 
 def test_the_facts_name_only_the_files_that_may_be_read(tmp_path: Path) -> None:
-    ops = AboutOps(
+    asked = ops(
         Config(),
         "chat",
         LIMITS,
@@ -424,7 +447,7 @@ def test_the_facts_name_only_the_files_that_may_be_read(tmp_path: Path) -> None:
         files=lambda: {"config": tmp_path / "config.toml", "voxtype": tmp_path / "private.toml"},
     )
 
-    assert "Readable with read_jarvis_file: config." in ops.about({}).text
+    assert "Readable with read_jarvis_file: config." in asked.about({}).text
 
 
 def test_something_that_is_not_a_file_is_refused(tmp_path: Path) -> None:
@@ -541,8 +564,9 @@ def test_with_a_speech_server_it_does_not_say_voxtype_hears_here() -> None:
 def test_about_reports_the_persona() -> None:
     persona = PersonaConfig(personality="a helper", traits=("calm",), address="sir")
 
-    assert persona_line(persona) == (
+    assert (
         'Personality: a helper. Traits: calm. Addresses the owner as "sir" now and then.'
+        in facts(Config(persona=persona), "chat", LIMITS)
     )
 
 
@@ -575,15 +599,15 @@ def test_the_facts_say_to_give_only_what_was_asked() -> None:
 
 
 def test_web_facts_omit_host_paths_overrides_and_read_jarvis_file() -> None:
-    ops = AboutOps(
+    asked = ops(
         Config(),
         "chat",
         LIMITS,
         reported_model="fixture-model",
         web=True,
     )
-    assert [op.name for op in ops.operations()] == ["about_jarvis"]
-    text = ops.about({}).text
+    assert [op.name for op in asked.operations()] == ["about_jarvis"]
+    text = asked.about({}).text
     assert "browser chat" in text
     assert "fixture-model" not in text  # Diagnostics names no model, so Jarvis cannot either
     assert f"Version: {__version__}." in text

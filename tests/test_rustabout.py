@@ -1,25 +1,20 @@
-"""Which side says what Jarvis is, what the program is sent, and Python going on without it."""
+"""What the program is sent of Jarvis, and what comes of its answers."""
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 
-from jarvis import __version__, paths
+from jarvis import __version__
 from jarvis.agent import Limits
 from jarvis.config import Config, PersonaConfig, ToolsConfig
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis_host import toolprogram
-from jarvis_host.about import AboutOps
+from jarvis_host.about import AboutOps, about_ops
 from jarvis_host.app import files_boundary
-from jarvis_host.rustabout import RustAboutOps, about_ops
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 LIMITS = Limits(tool_text_chars=3000, context_tokens=4321)
-RUST, PYTHON = ToolsConfig(), ToolsConfig(about="python")  # the program is the default
 
 
 class Said:
@@ -51,7 +46,7 @@ def _ops(
     config = config or Config()
     monkeypatch.setattr(toolprogram, "shared", lambda _path: program)
     return about_ops(
-        RUST,
+        ToolsConfig(),
         lambda: config,
         "chat",
         LIMITS,
@@ -59,19 +54,6 @@ def _ops(
         web=web,
         reported_model=reported_model,
     )
-
-
-def test_python_answers_when_the_setting_says_python(monkeypatch: pytest.MonkeyPatch) -> None:
-    def never(_path: Path) -> None:
-        pytest.fail("no program is asked")
-
-    monkeypatch.setattr(toolprogram, "shared", never)
-    config = Config()
-
-    ops = about_ops(PYTHON, lambda: config, "chat", LIMITS, files_boundary(config))
-
-    assert not isinstance(ops, RustAboutOps)
-    assert __version__ in ops.about({}).text
 
 
 def test_what_the_program_says_is_passed_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,11 +65,9 @@ def test_what_the_program_says_is_passed_on(monkeypatch: pytest.MonkeyPatch) -> 
     assert (read.text, read.origin) == ("From the program.", Origin.FILE)
 
 
-def test_a_refusal_is_the_programs_and_python_does_not_read_after_it(
+def test_a_refusal_is_the_programs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    paths.config_dir().mkdir(parents=True, exist_ok=True)
-    paths.config_file().write_text("[audio]\n", encoding="utf-8")
     said = {"failed": {"kind": "operation", "text": "it is kept private"}}
 
     with pytest.raises(OperationError, match="it is kept private"):
@@ -116,20 +96,15 @@ def test_for_the_web_the_program_is_asked_for_no_file(monkeypatch: pytest.Monkey
 
 @pytest.mark.parametrize("said", [None, {}, {"done": 5}, {"other": "x"}, TimeoutError()])
 @pytest.mark.parametrize("web", [False, True])
-def test_python_answers_when_the_program_does_not(
+def test_without_an_answer_the_model_is_told_to_go_on(
     monkeypatch: pytest.MonkeyPatch, said: dict[str, Any] | TimeoutError | None, *, web: bool
 ) -> None:
-    config = Config()
-    ops = _ops(Said(said), monkeypatch, config, web=web)
-    paths.config_dir().mkdir(parents=True, exist_ok=True)
-    paths.config_file().write_text("[audio]\n", encoding="utf-8")
+    asked = _ops(Said(said), monkeypatch, web=web)
 
-    python = AboutOps(config, "chat", LIMITS, web=web)
-    monkeypatch.setattr(python, "readable", ops.readable)
-
-    assert ops.about({}).text == python.about({}).text
-    if not web:  # which reads no file
-        assert ops.read({"file": "config"}).text.endswith("[audio]\n")
+    with pytest.raises(OperationError, match="could not be read just now"):
+        asked.about({})
+    with pytest.raises(OperationError, match="not set up" if web else "could not be read just now"):
+        asked.read({"file": "config"})
 
 
 def test_for_the_web_the_program_is_sent_what_diagnostics_shows_and_no_more(

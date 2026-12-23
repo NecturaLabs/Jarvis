@@ -56,6 +56,7 @@ from jarvis_host import (
     voices,
 )
 from jarvis_host import modes as mode_state
+from jarvis_host.about import about_ops
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import rustmedia
 from jarvis_host.pc import hearing
@@ -101,7 +102,6 @@ from jarvis_host.personaprompt import (
     voice_note,
 )
 from jarvis_host.router import toolbox_section, use_tools_operation
-from jarvis_host.rustabout import about_ops
 from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.rustcalc import calculator
 from jarvis_host.rustguides import Prompt, guides_for

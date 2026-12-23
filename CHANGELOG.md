@@ -1498,8 +1498,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
-- The settings `calculate` and `documents` under `[tools]`, with the Python code they chose. The program `jarvis-tools`
-  works out every sum and makes every document of Jarvis Web. A configuration that still has them works and gives a
+- The settings `calculate`, `documents` and `about` under `[tools]`, with the Python code they chose. The program
+  `jarvis-tools` works out every sum, makes every document of Jarvis Web and says what Jarvis is. A configuration that still has them works and gives a
   warning that names them.
 - The settings `engine` and `engine_accounts` under `[webchat]`, with the Python worker they chose. The Rust engine
   answers everyone in Jarvis Web. A configuration that still has them works and gives a warning that names them.

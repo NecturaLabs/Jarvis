@@ -26,13 +26,13 @@ import httpx
 import pytest
 from strata_fixture import engine_run_config, install_engine
 from test_remote import KEY, LISTED, TUNNEL
+from told_about import facts, needs_program, told_about
 
 from jarvis import config, paths
 from jarvis.agent import Limits
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
 from jarvis_host import app, audio, cli, services, update
-from jarvis_host.about import facts
 from jarvis_host.cli import common as cli_common
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import run as cli_run
@@ -42,6 +42,8 @@ from jarvis_host.cli import status as cli_status
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
+
+__all__ = ["told_about"]
 
 PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
 
@@ -168,6 +170,7 @@ def _refusing(clock: Clock, seconds: float, seen: list[httpx.Request]) -> httpx.
 # 1. The local facts line is dev's, byte for byte.
 
 
+@needs_program
 def test_the_local_facts_line_is_devs_and_only_remote_words_it_differently() -> None:
     limits = Limits(tool_text_chars=3000)
     local = facts(config.Config(), "voice", limits)

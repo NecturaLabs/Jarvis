@@ -9,6 +9,7 @@ import httpx
 import pytest
 from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
+from with_tools import with_tools
 
 from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, SWITCH_MODEL, THINK_HARDER, Agent, Hooks, Limits
@@ -85,6 +86,8 @@ from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import VoiceControl
+
+__all__ = ["with_tools"]
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
@@ -229,6 +232,7 @@ def test_the_chat_memory_gives_way_when_thinking_needs_more_room(
     assert 0 < budgets[1] < budgets[0]
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_read_jarvis_file_reads_the_config_it_lists_but_still_masks_and_refuses_secrets() -> None:
     # The file tools never touch Jarvis's config folder; its own reader names those files and
     # must read them (it lists them as readable), with secrets masked.
@@ -852,6 +856,7 @@ def test_with_no_run_config_the_prompt_names_no_model() -> None:
     assert "on a local model served by Strata" in system_prompt(Config())
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_jarvis_files_the_owner_denied_are_not_read_by_read_jarvis_file(tmp_path: Path) -> None:
     run_config = tmp_path / "install" / "strata-some-model.json"
     run_config.parent.mkdir()

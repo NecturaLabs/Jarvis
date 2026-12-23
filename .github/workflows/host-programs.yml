@@ -116,6 +116,14 @@ on:
       - "packages/jarvis-host/src/jarvis_host/languages.py"
       - "packages/jarvis-host/src/jarvis_host/voices.py"
       - "packages/jarvis-host/scripts/**"
+      - "packages/jarvis-host/src/jarvis_host/about.py"
+      - "packages/jarvis/src/jarvis/client/**"
+      - "tests/with_tools.py"
+      - "tests/*documents.py"
+      - "tests/test_document_cases.py"
+      - "tests/test_client_*.py"
+      - "tests/test_app.py"
+      - "tests/test_remote_hardening.py"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
@@ -266,6 +274,14 @@ on:
       - "packages/jarvis-host/src/jarvis_host/languages.py"
       - "packages/jarvis-host/src/jarvis_host/voices.py"
       - "packages/jarvis-host/scripts/**"
+      - "packages/jarvis-host/src/jarvis_host/about.py"
+      - "packages/jarvis/src/jarvis/client/**"
+      - "tests/with_tools.py"
+      - "tests/*documents.py"
+      - "tests/test_document_cases.py"
+      - "tests/test_client_*.py"
+      - "tests/test_app.py"
+      - "tests/test_remote_hardening.py"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
@@ -598,8 +614,8 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -p rust_about_plugin tests/test_about.py
-          uv run --no-sync pytest -q tests/test_about_program.py tests/test_rustabout.py
+          uv run --no-sync pytest -q tests/test_about.py tests/test_rustabout.py tests/test_workspace.py \
+            tests/test_remote_hardening.py tests/test_app.py tests/test_webchat_toolhost.py
 
       - name: Long-term memory, with the program at work
         env:
