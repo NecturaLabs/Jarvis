@@ -12,6 +12,8 @@ against what the owner says.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jarvis import operationdata
+
 if TYPE_CHECKING:
     from collections.abc import Collection
 
@@ -43,190 +45,23 @@ class ToolGroup:
         return ToolGroup(self.name, f"{self.summary}: {listed}.", kept)
 
 
+def _group(name: str) -> ToolGroup:
+    said = operationdata.GROUPS[name]
+    names = dict.fromkeys(tool.partition("@")[0] for tool in said["operations"])
+    parts = tuple((phrase, tuple(needs)) for phrase, needs in said.get("parts", {}).items())
+    return ToolGroup(name, said["summary"], tuple(names), parts)
+
+
 # What every request may need, so it is always offered: the ways to answer and to go on (answer
 # with no tool, stay silent, keep the chat's todo list, think harder, move to coding mode, load a
 # group). `switch_model` must be the first and only call of its reply, so a detour through
 # `use_tools` would only cost a call.
-CORE = ToolGroup(
-    CORE_NAME,
-    "How you answer and go on: answer without a tool, stay quiet, change how you talk, remember "
-    "an instruction for good, keep and find facts in long-term memory, set the owner's details, "
-    "search earlier sessions, forget the conversation, keep todos, think harder, switch modes, "
-    "read a skill, grant authority to an audio source, load more tools.",
-    (
-        "no_action",
-        "stay_quiet",
-        "set_persona",
-        "remember",
-        "memory_save",
-        "memory_search",
-        "memory_forget",
-        "set_owner_details",
-        "search_transcripts",
-        "forget_conversation",
-        "todo_write",
-        "think_harder",
-        "switch_model",
-        "read_skill",
-        "pc_audio_authority",
-        USE_TOOLS,
-    ),
-)
-
-GROUPS = (
-    ToolGroup(
-        "music",
-        "Spotify: play music, pause, resume, skip, seek, Spotify's own volume, shuffle, repeat, "
-        "the queue, likes, the library, the owner's playlists and what is playing.",
-        (
-            "spotify_play",
-            "spotify_pause",
-            "spotify_resume",
-            "spotify_seek",
-            "spotify_next",
-            "spotify_previous",
-            "spotify_set_volume",
-            "spotify_change_volume",
-            "spotify_shuffle",
-            "spotify_repeat",
-            "spotify_queue",
-            "spotify_like",
-            "spotify_library",
-            "spotify_playlists",
-            "spotify_now_playing",
-        ),
-    ),
-    ToolGroup(
-        "sound",
-        "The PC's own sound, not Spotify's",
-        ("pc_volume", "pc_media", "pc_audio_listen", "set_voice", "sing", "voice_record"),
-        (
-            ("its volume", ("pc_volume",)),
-            ("play and pause in other media players", ("pc_media",)),
-            ("hearing what the PC plays", ("pc_audio_listen",)),
-            ("changing Jarvis's voice", ("set_voice",)),
-            ("recording what Jarvis says", ("voice_record",)),
-            ("singing", ("sing",)),
-        ),
-    ),
-    ToolGroup(
-        "screen",
-        "Windows and the screen",
-        (
-            "pc_windows",
-            "pc_window",
-            "pc_window_close",
-            "pc_screenshot",
-            "pc_watch",
-            "pc_watches",
-            "pc_watch_stop",
-        ),
-        (
-            ("list, focus, move and close windows", ("pc_windows", "pc_window", "pc_window_close")),
-            ("take screenshots", ("pc_screenshot",)),
-            (
-                "watch for screen conditions, window freezes or process trouble",
-                ("pc_watch", "pc_watches", "pc_watch_stop"),
-            ),
-        ),
-    ),
-    ToolGroup(
-        "apps",
-        "Programs: open, find or stop one, list running programs and rank CPU or RAM use.",
-        ("open_app", "find_processes", "stop_process"),
-    ),
-    ToolGroup(
-        "system",
-        "The PC itself",
-        ("pc_stats", "pc_shell", "pc_power", "run_command", "stop_command"),
-        (
-            ("its load, temperatures, memory, disks and specs", ("pc_stats",)),
-            ("power (suspend, restart, shut down, log out)", ("pc_power",)),
-            ("a shell command where the owner allows it", ("pc_shell",)),
-            (
-                "commands in a project folder (git, tests, builds, a dev server kept running)",
-                ("run_command", "stop_command"),
-            ),
-        ),
-    ),
-    ToolGroup(
-        "files",
-        "The owner's files: list a folder, search files for text or names, read a file, write or "
-        "change a file.",
-        ("list_dir", "search_files", "read_file", "write_file"),
-    ),
-    ToolGroup(
-        "artifacts",
-        "Saved documents sorted under artifacts/ in the workspace: create, update, list and "
-        "delete reports, plans, notes and reusable code. Also web pages and apps to host.",
-        (
-            "artifact_create",
-            "artifact_update",
-            "artifact_list",
-            "artifact_delete",
-            "site_manage",
-            "workspace_download",
-        ),
-    ),
-    ToolGroup(
-        "everyday",
-        "The time or date anywhere, the weather, and exact arithmetic.",
-        ("time_now", "weather", "calculate"),
-    ),
-    ToolGroup(
-        "web",
-        "The web",
-        (
-            "web_search",
-            "web_read",
-            "open_url",
-            "reddit_search",
-            "reddit_read",
-            "image_search",
-            "show_image",
-            "media_download",
-            "watch_video",
-            "see_pictures",
-        ),
-        (
-            ("search it", ("web_search",)),
-            ("read pages", ("web_read",)),
-            ("open a page in the owner's own browser", ("open_url",)),
-            ("search Reddit and read its threads", ("reddit_search", "reddit_read")),
-            ("find pictures", ("image_search",)),
-            ("show pictures", ("show_image",)),
-            ("download a video or its sound", ("media_download",)),
-            ("watch a video, a link or a file: what it says and shows", ("watch_video",)),
-            ("look at pictures on the web yourself", ("see_pictures",)),
-        ),
-    ),
-    ToolGroup(
-        "browser",
-        "A headless browser for pages that need scripts or clicking",
-        ("browser_open", "browser_preview", "browser_act", "browser_screenshot"),
-        (
-            ("open a page", ("browser_open",)),
-            ("click or type in it", ("browser_act",)),
-            ("show a screenshot of it", ("browser_screenshot",)),
-            ("preview a page you built to check it works", ("browser_preview",)),
-        ),
-    ),
-    ToolGroup(
-        "schedule",
-        "Reminders and requests for later: set one, list them, cancel one.",
-        ("schedule_add", "schedule_list", "schedule_cancel"),
-    ),
-    ToolGroup(
-        "guides",
-        "Omarchy's own guides to this desktop and its settings.",
-        ("os_skill",),
-    ),
-    ToolGroup(
-        "jarvis",
-        "Jarvis itself: its version, model, voice, settings, limits, config files and which "
-        "environment, live or sandbox, it runs in.",
-        ("about_jarvis", "read_jarvis_file", "switch_profile"),
-    ),
+CORE = _group(CORE_NAME)
+# Those of a file without a summary are in no group: only the web has them, which sends every tool.
+GROUPS = tuple(
+    _group(name)
+    for name, said in operationdata.GROUPS.items()
+    if name != CORE_NAME and "summary" in said
 )
 
 _GROUP_OF = {name: group.name for group in (CORE, *GROUPS) for name in group.tools}

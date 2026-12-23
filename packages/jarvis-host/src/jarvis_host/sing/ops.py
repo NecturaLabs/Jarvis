@@ -17,6 +17,7 @@ from contextlib import nullcontext
 from itertools import starmap
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from jarvis import contract, operationdata
 from jarvis.operations import (
     Lyric,
     Operation,
@@ -31,14 +32,9 @@ from jarvis.policy import Origin
 from jarvis_host.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis_host.sing.score import (
     DEFAULT_TEMPO,
-    MAX_BEATS,
     MAX_NOTES,
-    MAX_SECONDS,
-    MAX_SYLLABLE_CHARS,
     MAX_TEMPO,
-    MIN_BEATS,
     MIN_TEMPO,
-    PITCH_PATTERN,
     Score,
     ScoreError,
     fitting,
@@ -57,8 +53,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_TIMES = 50
-MAX_LOOP_SECONDS = 300.0  # all of a song's passes together: five minutes
+MAX_TIMES = operationdata.limit("sing", "times", "maximum")
+MAX_LOOP_SECONDS = float(
+    contract.LIMITS["sing"]["loop_seconds"]
+)  # all of a song's passes together: five minutes
 
 
 class Singer(Protocol):
@@ -93,7 +91,6 @@ def _budget(request: Request | None) -> Budget:
 MIN_KEPT = 4  # the notes the start of a song needs to be sung without the rest of it
 LEFT_OUT = "left_out"  # set by `_fitted`: how many notes at the end of the call are not sung
 WORDS_LEFT = "words_left"  # set by `_fitted`: how many words of the lyrics found no note
-MAX_LYRICS_CHARS = 1200
 
 
 def _fitted(args: dict[str, Any]) -> dict[str, Any]:
@@ -183,15 +180,6 @@ def _summary(args: dict[str, Any]) -> str:
     return f"sing a {score.seconds:.0f}-second song{often} with these words: {score.lyrics}"
 
 
-DESCRIPTION = (
-    "Sing only when asked to; humming at you is no request. Write it as notes. "
-    "For a real song, first look up its piano letter notes with lyrics and sing those; none "
-    "found, say the tune is yours. Sing the whole song unless asked for part: a verse "
-    f"a call, in order, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes each. It plays "
-    "after your words; then say a few words at most, never the lyrics again. To repeat it, "
-    "write it once, set times. Sing in English, every word in Latin letters as it sounds."
-)
-VERSES = "one verse in each call, sung one after the other"
 _NOTES_START = re.compile(r'"notes"\s*:\s*\[\s*')
 _NEXT_NOTE = re.compile(r"\s*,\s*")
 
@@ -256,34 +244,6 @@ LOOK_UP_FIRST = (
     "song's piano letter notes with lyrics, read a result, then sing those words and pitches. "
     "Only if nothing is found, call sing again and tell the owner the tune is your own."
 )
-SONG = "Title and artist of a real song; empty for your own."
-LYRICS = (
-    "The words of this part. Each note takes the next syllable; a hyphen splits a word "
-    "(di-a-mond). Numbers are written in words."
-)
-NOTES = "The melody in order. '~' as a note's syllable holds the sound before it on to a new pitch."
-NOTE = {
-    "type": "object",
-    "properties": {
-        "syllable": {
-            "type": "string",
-            "maxLength": MAX_SYLLABLE_CHARS + 2,
-            "description": "Only without lyrics: one word or syllable",
-        },
-        "pitch": {
-            "type": "string",
-            "pattern": PITCH_PATTERN,
-            "description": "A note name with its octave, C2 to C6 (F#4, Bb3), or rest",
-        },
-        "beats": {
-            "type": "number",
-            "minimum": MIN_BEATS,
-            "maximum": MAX_BEATS,
-            "description": "How long it lasts, in beats (0.5, 1, 1.5)",
-        },
-    },
-    "required": ["pitch", "beats"],
-}
 
 
 class SingOps:
@@ -386,55 +346,12 @@ class SingOps:
     def operations(self) -> list[Operation]:
         """Return the `sing` operation."""
         return [
-            Operation(
+            Operation.of(
                 "sing",
-                DESCRIPTION,
-                {
-                    "type": "object",
-                    "properties": {
-                        "song": {"type": "string", "maxLength": 120, "description": SONG},
-                        "lyrics": {
-                            "type": "string",
-                            "maxLength": MAX_LYRICS_CHARS,
-                            "description": LYRICS,
-                        },
-                        "notes": {
-                            "type": "array",
-                            "minItems": 1,
-                            "maxItems": MAX_NOTES,
-                            "items": NOTE,
-                            "description": NOTES,
-                        },
-                        "tempo_bpm": {
-                            "type": "integer",
-                            "minimum": MIN_TEMPO,
-                            "maximum": MAX_TEMPO,
-                            "default": DEFAULT_TEMPO,
-                            "description": "Beats a minute.",
-                        },
-                        "times": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": MAX_TIMES,
-                            "default": 1,
-                            "description": (
-                                "How many times to sing the song back to back, when asked for it "
-                                "more than once or on a loop; all of it together at most "
-                                f"{MAX_LOOP_SECONDS:.0f} seconds."
-                            ),
-                        },
-                    },
-                    "required": ["song", "notes"],
-                    "additionalProperties": False,
-                },
                 self._sing,
-                targets=("song",),  # the lyrics are the model's own work
-                clamped=frozenset({"tempo_bpm", "times"}),
                 spoken_summary=_summary,
                 prepare=_checked,
                 offered=self._offered,
-                in_parts=VERSES,
                 cut_args=cut_args,
-                contained=True,
             )
         ]

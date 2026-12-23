@@ -347,11 +347,16 @@ def remember(side: Side, name: str, reply: str) -> None:
         side.kept["computer"] = found[1]
 
 
+YEAR = 365 * 24 * 60  # in minutes
+
+
 def alike(words: str) -> str:
     """Take out what differs between runs: secrets, their hashes, and the time to the minute."""
 
     def from_now(found: re.Match[str]) -> str:
-        return f"NOW{round((float(found[0]) - time.time()) / 60):+}"
+        minutes = round((float(found[0]) - time.time()) / 60)
+        # A date that a test wrote down stays: the minutes from it change while it is read.
+        return found[0] if minutes < -YEAR else f"NOW{minutes:+}"
 
     for pattern, name in (
         (r"\r\nDate: [^\r]+", ""),

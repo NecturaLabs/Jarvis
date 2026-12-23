@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract, wording
-from jarvis.config import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -391,29 +390,12 @@ class VoiceControl:
     def operation(self) -> Operation:
         """Let Jarvis select a fixed catalogue voice for a spoken request."""
         listed = "\n".join(f"{v.choice} ({v.name}): {v.summary}" for v in self._voices)
-        return Operation(
+        return Operation.of(
             "set_voice",
-            "Change the speaking voice or its speed (1 normal) when the owner asks. Pick the ID "
-            "that fits their description; name a voice by its name, never its ID:\n" + listed,
-            {
-                "type": "object",
-                "properties": {
-                    "voice": {"type": "string", "enum": [v.choice for v in self._voices]},
-                    "speed": {
-                        "type": "number",
-                        "minimum": MIN_SPEECH_SPEED,
-                        "maximum": MAX_SPEECH_SPEED,
-                    },
-                },
-                "additionalProperties": False,
-            },
             self._run,
+            {"listed": listed, "voices": [v.choice for v in self._voices]},
             prepare=_owner_only,
-            # The voice is saved in the config: an action like any other.
-            side_effect=True,
             spoken_summary=self._summary,
-            contained=True,
-            clamped=frozenset({"speed"}),
         )
 
 
