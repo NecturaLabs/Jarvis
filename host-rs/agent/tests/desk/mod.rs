@@ -180,7 +180,7 @@ impl Turn<'_> {
         });
     }
 
-    fn does(&mut self, tool: &str, args: &Value) -> Result<Done, Failed> {
+    fn calls(&mut self, tool: &str, args: &Value) -> Result<Done, Failed> {
         let bound = self.binds(tool, args)?;
         self.with(tool, &bound, |group, asked| group.run(asked))
     }
@@ -311,11 +311,11 @@ fn a_window_of_the_user_is_not_changed_for_others_or_closed_for_what_was_read() 
             let tea = json!({"app": "tea", "where": "1"});
             let own = json!({"program": "teapot"});
             let opens = |request: Request| {
-                let done = Turn::new(&home, request).does("open_app", &tea).unwrap();
+                let done = Turn::new(&home, request).calls("open_app", &tea).unwrap();
                 assert!(done.is_ok, "{done:?}");
             };
             opens(Request::default());
-            let closes = || Turn::new(&home, heard()).does("pc_window_close", &own);
+            let closes = || Turn::new(&home, heard()).calls("pc_window_close", &own);
             why(closes(), How::Refused);
             stand.screen().windows.pop().unwrap();
             opens(heard());
@@ -324,7 +324,7 @@ fn a_window_of_the_user_is_not_changed_for_others_or_closed_for_what_was_read() 
                 outside: ["web".to_owned()].into_iter().collect(),
                 ..heard()
             };
-            let refused = Turn::new(&home, read).does("pc_window_close", &own);
+            let refused = Turn::new(&home, read).calls("pc_window_close", &own);
             assert!(why(refused, How::Refused).contains("a web page"));
             assert_eq!(closes().unwrap().text, "Closed the teapot window.");
             // It is forgotten once it is closed: its place may be another's by now.
@@ -336,7 +336,7 @@ fn a_window_of_the_user_is_not_changed_for_others_or_closed_for_what_was_read() 
                 delegated: false,
                 ..heard()
             };
-            let unlisted = Turn::new(&home, others).does("pc_window_close", &json!({"window": 9}));
+            let unlisted = Turn::new(&home, others).calls("pc_window_close", &json!({"window": 9}));
             why(unlisted, How::Refused);
         },
     );
@@ -360,7 +360,7 @@ fn a_game_leaves_fullscreen_only_when_that_was_asked_for() {
                 turn.moment.message -= 1; // both calls are of one message
             }
             turn.moment.message += 1;
-            let done = turn.does("pc_window", &call).unwrap();
+            let done = turn.calls("pc_window", &call).unwrap();
             assert_eq!(done.text, "Took the steam_app_7 window out of fullscreen.");
             // As the first thing of a request it is what the user asked for.
             stand.screen().windows[0]["fullscreen"] = 2.into();
@@ -428,7 +428,7 @@ fn a_picture_of_the_screen_is_saved_copied_and_looked_at() {
                 files.map(|file| file.unwrap().path()).max().unwrap()
             };
             let of = |home: &Tools, of: &str, request: Request| {
-                Turn::new(home, request).does("pc_screenshot", &json!({"of": of}))
+                Turn::new(home, request).calls("pc_screenshot", &json!({"of": of}))
             };
 
             let home = Tools::new("");
@@ -479,10 +479,10 @@ fn a_picture_of_the_screen_is_saved_copied_and_looked_at() {
             };
             why(of(&home, "screen", others.clone()), How::Refused);
             let numbered = json!({"of": "window", "window": 1});
-            let refused = Turn::new(&home, others).does("pc_screenshot", &numbered);
+            let refused = Turn::new(&home, others).calls("pc_screenshot", &numbered);
             why(refused, How::Refused);
             assert_eq!(said(folder).lines().count(), calls);
-            let unlisted = Turn::new(&home, Request::default()).does("pc_screenshot", &numbered);
+            let unlisted = Turn::new(&home, Request::default()).calls("pc_screenshot", &numbered);
             assert!(why(unlisted, How::Failed).contains("was not listed"));
             let saved = fs::read_dir(shots(&home)).unwrap().count();
             program(folder, "grim", "exit 1");
@@ -537,7 +537,7 @@ fn the_volume_ends_where_the_audit_log_says() {
                 "set-mute @DEFAULT_AUDIO_SINK@ 0",
             ),
         ] {
-            let done = turn.does("pc_volume", &args).unwrap();
+            let done = turn.calls("pc_volume", &args).unwrap();
             assert_eq!(done.has_acted, args != json!({}));
             assert!(said(folder).contains(command), "{command}");
             assert_eq!(turn.summary("pc_volume", &args), summary);
@@ -572,7 +572,7 @@ fn a_player_is_told_that_was_playing_and_its_name_is_not_jarvis_s_word() {
                 ("Asked vlc to pause.", "process")
             );
             assert!(done.has_acted && done.spoken == done.text);
-            let done = turn.does("pc_media", &status).unwrap();
+            let done = turn.calls("pc_media", &status).unwrap();
             assert_eq!((&*done.text, done.has_acted), ("vlc is playing.", false));
             // One that would not is no failure to speak of in Jarvis's own words.
             program(
@@ -580,7 +580,7 @@ fn a_player_is_told_that_was_playing_and_its_name_is_not_jarvis_s_word() {
                 "playerctl",
                 &format!("{plays}; [ \"$3\" != pause ]"),
             );
-            let failed = turn.does("pc_media", &pause).unwrap_err();
+            let failed = turn.calls("pc_media", &pause).unwrap_err();
             assert_eq!((failed.how, &*failed.origin), (How::Failed, "process"));
         },
     );
@@ -589,7 +589,7 @@ fn a_player_is_told_that_was_playing_and_its_name_is_not_jarvis_s_word() {
 #[test]
 fn what_the_pc_plays_is_heard_by_the_voice_service_alone() {
     let home = Tools::new("[audio]\nlisten_to_pc = true\n");
-    let call = |request| Turn::new(&home, request).does("pc_audio_listen", &json!({"seconds": 5}));
+    let call = |request| Turn::new(&home, request).calls("pc_audio_listen", &json!({"seconds": 5}));
     assert!(why(call(Request::default()), How::Failed).contains("while the voice service runs"));
     why(call(heard()), How::Failed);
     let due = Request {

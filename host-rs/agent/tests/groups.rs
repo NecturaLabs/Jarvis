@@ -4,7 +4,9 @@ mod desk;
 mod home;
 
 use std::{
+    collections::BTreeSet,
     fs, io,
+    net::{Ipv4Addr, SocketAddr},
     os::unix::process::CommandExt as _,
     process::{Child, Command},
     sync::{Arc, Mutex, atomic::Ordering},
@@ -17,6 +19,7 @@ use jarvis_agent::{
     setup::Setup,
     tool::{Asked, Desk, Done, Failed, Given, Group, How, Moment, Once, reported},
 };
+use jarvis_engine::inert;
 use jarvis_gate::{Args, Request};
 use jarvis_operations::{Front, Operation};
 use jarvis_services::Mode;
@@ -49,6 +52,12 @@ impl Runner for Stand {
 impl Tools {
     /// Those of coding mode, whose commands end so.
     fn commands(ends: Ends) -> (Self, Arc<Stand>) {
+        let ran = Mutex::default();
+        Self::commands_by(Arc::new(Stand { ends, ran }))
+    }
+
+    /// The same with another who runs them.
+    fn commands_by<T: Runner + 'static>(runs: Arc<T>) -> (Self, Arc<T>) {
         let home = Home::new(
             "[shell]\nenabled = true\n[files]\nwrite_roots = []\n[coding]\nwrite_roots = [\"~/Projects\"]\n",
         );
@@ -56,12 +65,8 @@ impl Tools {
         let settings = home.place.settings().unwrap().values;
         let (front, mode) = (Front::Acp, Mode::Coding);
         let setup = Setup::of(front, mode, false, &settings, &home.place, "1").unwrap();
-        let stand = Arc::new(Stand {
-            ends,
-            ran: Mutex::default(),
-        });
         let wire = Arc::new(Nowhere::default());
-        let mut desk = home.desk_with(wire.clone(), stand.clone());
+        let mut desk = home.desk_with(wire.clone(), runs.clone());
         desk.values = setup.values;
         let tools = setup.tools;
         (
@@ -71,8 +76,17 @@ impl Tools {
                 wire,
                 home,
             },
-            stand,
+            runs,
         )
+    }
+
+    /// A request in the conversation of this name.
+    fn of(&self, conversation: &str) -> Turn<'_> {
+        Turn {
+            home: self,
+            groups: groups::all(&self.desk.values, &self.desk.place, conversation),
+            moment: moment(Request::default()),
+        }
     }
 
     fn facts(&self, tool: &str, args: Value, outside: &[&str]) -> String {
@@ -291,7 +305,7 @@ fn a_command_is_serious_for_what_it_does_or_what_was_read_before_it() {
 
 #[test]
 fn how_a_command_ended_is_told_as_it_was() {
-    let ends: [(Ends, Option<How>); 4] = [
+    let ends: [(Ends, Option<How>); 5] = [
         (
             || {
                 Ok(Ran {
@@ -306,6 +320,8 @@ fn how_a_command_ended_is_told_as_it_was() {
             || Err(Trouble::NotStarted(io::ErrorKind::NotFound)),
             Some(How::Failed),
         ),
+        // It broke with the command, which may have run.
+        (|| panic!("made up"), Some(How::Uncertain)),
         (|| Err(Trouble::Stopped { ended: true }), Some(How::Stopped)),
         (
             || Err(Trouble::Stopped { ended: false }),
@@ -346,6 +362,52 @@ fn how_a_command_ended_is_told_as_it_was() {
         .unwrap();
     assert!(!gone.is_ok && gone.text.contains("abc"), "{gone:?}");
     assert!(stand.ran.lock().unwrap().is_empty());
+}
+
+/// Runs a server that listens until it is stopped.
+struct Serves;
+
+impl Runner for Serves {
+    fn run(&self, _: Job, stop: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        Box::pin(async move {
+            while !stop.is_set() {
+                self.sleep(Duration::from_millis(5)).await;
+            }
+            Err(Trouble::Stopped { ended: true })
+        })
+    }
+
+    fn listeners(&self, _: &str) -> BTreeSet<SocketAddr> {
+        BTreeSet::from([(Ipv4Addr::LOCALHOST, 5173).into()])
+    }
+}
+
+/// Where no transcripts are kept, a conversation has no name to tell its commands by.
+#[test]
+fn a_command_in_the_background_is_stopped_by_its_own_conversation_alone() {
+    let (home, _) = Tools::commands_by(Arc::new(Serves));
+    for (own, other) in [("a", "b"), ("", "")] {
+        let [own, other] = [own, other].map(|name| home.of(name));
+        let starts = json!({"command": "serve", "folder": IN_TEA, "background": true});
+        let started = own.does("run_command", &starts).unwrap();
+        let (_, rest) = started.text.split_once(" as ").unwrap();
+        let stops = json!({"id": rest.split_once(' ').unwrap().0});
+
+        let unknown = other.does("stop_command", &stops).unwrap();
+        assert!(!unknown.is_ok, "{}", unknown.text);
+        assert!(unknown.text.contains("running: none"), "{}", unknown.text);
+        other.with("stop_command", &Args::new(), |group, asked| {
+            group.left(asked.desk);
+        });
+        assert!(own.does("stop_command", &stops).unwrap().is_ok);
+
+        assert!(own.does("run_command", &starts).unwrap().is_ok);
+        own.with("stop_command", &Args::new(), |group, asked| {
+            group.left(asked.desk);
+        });
+        let gone = own.does("stop_command", &json!({"id": "x"})).unwrap();
+        assert!(gone.text.contains("running: none"), "{}", gone.text);
+    }
 }
 
 #[test]
@@ -482,6 +544,13 @@ impl<'a> Turn<'a> {
         self.with(tool, args, |group, asked| group.prepare(asked))
     }
 
+    /// Makes a call ready and does it.
+    fn does(&self, tool: &str, args: &Value) -> Result<Done, Failed> {
+        let args = args.as_object().unwrap();
+        let bound = self.with(tool, args, |group, asked| group.prepare(asked))?;
+        self.with(tool, &bound, |group, asked| group.run(asked))
+    }
+
     /// Lists what has the name. The model reads what `reads` leaves of it.
     fn finds(&mut self, name: &str, reads: fn(&str) -> &str) {
         self.moment.message += 1;
@@ -542,6 +611,18 @@ fn a_program_is_stopped_only_by_a_number_that_the_model_has_read() {
     // A line that was cut from the list was never read.
     turn.finds(&pot.1, |text| &text[..text.len() - 1]);
     assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    // One whose result never came has not been read, however late it is.
+    turn.moment.message += 1;
+    let args = json!({"name": pot.1});
+    turn.with(
+        "find_processes",
+        args.as_object().unwrap(),
+        |group, asked| {
+            assert!(group.run(asked).unwrap().is_ok);
+        },
+    );
+    assert!(why(turn.binds("stop_process", &call)).contains("was not read yet"));
+    let mut turn = Turn::new(&home, Request::default());
     // Another request was shown nothing.
     turn.finds(&pot.1, |text| text);
     let once = std::mem::take(&mut turn.moment.once);
@@ -696,6 +777,31 @@ fn a_report_is_changed_only_once_the_model_was_shown_all_that_changes() {
     args.insert("built".into(), "0".repeat(64).into());
     let stale = turn.with("artifact_update", &args, |group, asked| group.run(asked));
     assert_eq!(stale.unwrap_err().how, How::Failed);
+
+    // Sections that were shown of two versions are not known together.
+    let mut third = Turn::new(&home, Request::default());
+    let shows_one = |turn: &Turn<'_>, name: &str| {
+        let args = json!({"path": path, "section": name});
+        turn.with(
+            "artifact_list",
+            args.as_object().unwrap(),
+            |group, asked| {
+                let shown = inert(&group.run(asked).unwrap().text);
+                group.delivered(asked, &format!("<data origin=\"file\">{shown}</data>"));
+            },
+        );
+    };
+    shows_one(&third, "");
+    shows_one(&third, "Pots");
+    assert!(third.binds("artifact_update", &change).is_ok());
+    let mut third = Turn::new(&home, Request::default());
+    shows_one(&third, "Pots");
+    let more = json!({"path": path, "sections": [section("Pots", "Four.")]});
+    let bound = other.binds("artifact_update", &more).unwrap();
+    run(&other, "artifact_update", &bound);
+    shows_one(&third, "");
+    let stale = third.binds("artifact_update", &change).unwrap_err();
+    assert_eq!(stale.how, How::Nudged, "{}", stale.why);
 
     let gone = run(&turn, "artifact_delete", shows);
     assert_eq!(gone.text, format!("Deleted artifact {path}."));

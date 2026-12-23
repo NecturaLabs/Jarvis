@@ -117,6 +117,37 @@ fn a_second_call_is_not_let_through_while_the_model_is_asked() {
 }
 
 #[test]
+fn an_answer_that_comes_late_counts_as_none() {
+    let cut = Reply::Said(json!({"finish_reason": "length", "content": "CHANGE"}));
+    let late = says(&json!({"label": "CHANGE"}));
+    let when = |clock_s| Now {
+        clock_s,
+        ..at("Write it.")
+    };
+    let asks = |step: Step| match step {
+        Step::Ask { seconds, .. } => seconds,
+        Step::TakeTurn | Step::Done(_) => panic!("the model is not asked"),
+    };
+    let mut check = Check::new(Work::default(), &[], ("", ""), 600.0);
+    check.begin(&when(0.0));
+    assert_eq!(asks(check.turn(&when(0.0), |_| false)), 12.0);
+    // What it is asked again has only the time that is left.
+    assert_eq!(asks(check.answered(&cut, &when(4.0), |_| false)), 8.0);
+    let done = check.answered(&late, &when(13.0), |_| false);
+    assert!(matches!(done, Step::Done(label) if label == "UNFINISHED"));
+    assert_eq!(check.metrics["status"], "timeout");
+    // A model with less patience than the check is asked for no longer than that.
+    for (clock_s, status) in [(1.9, "failed"), (2.1, "timeout")] {
+        let mut check = Check::new(Work::default(), &[], ("", ""), 2.0);
+        check.begin(&when(0.0));
+        assert_eq!(asks(check.turn(&when(0.0), |_| false)), 2.0);
+        let done = check.answered(&Reply::Failed, &when(clock_s), |_| false);
+        assert!(matches!(done, Step::Done(label) if label == "UNFINISHED"));
+        assert_eq!(check.metrics["status"], status, "{clock_s}");
+    }
+}
+
+#[test]
 fn a_folder_is_found_in_the_longest_words() {
     let work = Work {
         root: "/workspace".into(),

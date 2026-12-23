@@ -12,10 +12,10 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     audit::Audit,
-    gate::{Ready, Refused, Rules},
+    gate::{Ready, Refused, Rules, logged},
     limits::{Limits, Thinking},
     setup::Setup,
-    tool::{Asked, Desk, Done, Group, Moment, Reference, is_trusted, prefix},
+    tool::{Asked, Desk, Done, Failed, Group, How, Moment, Reference, is_trusted, prefix},
     turn::{Turn, found_above},
 };
 
@@ -91,6 +91,19 @@ pub struct Told {
     pub origin: String,
 }
 
+/// In place of the group of a tool that nothing here does yet.
+struct NoGroup;
+
+impl Group for NoGroup {
+    fn has(&self, _: &str) -> bool {
+        false
+    }
+
+    fn run(&self, _: &Asked<'_>) -> Result<Done, Failed> {
+        Err(Failed::new(How::Broken, "nothing does it"))
+    }
+}
+
 /// What does the calls of a request.
 pub struct Calls<'a> {
     pub setup: &'a Setup,
@@ -118,6 +131,14 @@ impl Calls<'_> {
         group
             .map(Box::as_ref)
             .filter(|group| group.is_offered(name))
+    }
+
+    /// The arguments of a call that the engine refused, as the audit log keeps them.
+    pub fn logged(&self, name: &str, args: &Args) -> Args {
+        let group = self.groups.iter().find(|group| group.has(name));
+        let group = group.map_or(&NoGroup as &dyn Group, Box::as_ref);
+        self.tool(name)
+            .map_or_else(Args::new, |tool| logged(tool, group, args, Vec::new()))
     }
 
     /// Decides a call. The engine counted it and checked its arguments.
@@ -278,6 +299,7 @@ impl Calls<'_> {
                 .then_some(("tool_found_above", "found_above"))?
         };
         turn.reminded.insert(digest.into());
+        let args = logged(tool, group, args, Vec::new());
         self.audit
             .record(event, json!({"op": tool.name, "args": args}));
         Some(Done::not(said(words), ""))

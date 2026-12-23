@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -94,11 +95,13 @@ struct Old<'a> {
 }
 
 impl Old<'_> {
-    /// What is in a folder. Nothing when it, or the one it is in, is a link: what that leads to is not
+    /// What is in a folder. Nothing when it, or one it is in, is a link: what that leads to is not
     /// Jarvis's to delete.
     fn within(&self, folder: &Path) -> Vec<PathBuf> {
-        let above = folder.parent().filter(|above| *above != self.state);
-        if above.into_iter().chain([folder]).any(Path::is_symlink) {
+        let mut own = folder
+            .ancestors()
+            .take_while(|folder| *folder != self.state);
+        if own.any(Path::is_symlink) {
             return Vec::new();
         }
         let found = fs::read_dir(folder).into_iter().flatten().flatten();
@@ -140,10 +143,9 @@ impl Old<'_> {
         });
         let mut found: HashMap<String, (Option<SystemTime>, SystemTime, Vec<PathBuf>)> =
             HashMap::new();
-        let folder = self.state.join(EDITORS);
-        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let (name, path) = (entry.file_name(), entry.path());
-            let Some(named) = name.to_str().and_then(|name| SESSION.captures(name)) else {
+        for path in self.within(&self.state.join(EDITORS)) {
+            let name = path.file_name().and_then(OsStr::to_str);
+            let Some(named) = name.and_then(|name| SESSION.captures(name)) else {
                 continue;
             };
             let written = fs::symlink_metadata(&path).and_then(|found| found.modified());

@@ -128,6 +128,9 @@ pub struct Argument {
     /// The name of its value, when that is not its first option.
     pub to: Option<String>,
     pub takes: Option<Takes>,
+    /// What its value is, when that is not text.
+    #[serde(default, rename = "type")]
+    kind: String,
     #[serde(default)]
     pub choices: Vec<String>,
     /// What the help calls its value.
@@ -143,6 +146,11 @@ pub struct Argument {
 }
 
 impl Argument {
+    /// Whether its value is a whole number.
+    pub fn is_number(&self) -> bool {
+        self.kind == "int"
+    }
+
     fn allows(&self, value: &str) -> bool {
         self.choices.is_empty() || self.choices.iter().any(|choice| choice == value)
     }

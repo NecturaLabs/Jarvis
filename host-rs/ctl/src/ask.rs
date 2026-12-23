@@ -22,7 +22,7 @@ use jarvis_agent::{
 use jarvis_logs::{Labels, LogFiles};
 use jarvis_operations::Front;
 use jarvis_program::log;
-use jarvis_services::{Mode, Place, mode};
+use jarvis_services::{Mode, Place, mode, signals::heard};
 use jarvis_settings::words::strip;
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -128,15 +128,17 @@ fn asked(words: &str) -> Option<String> {
 
 /// A signal stops the request, and what its tools run. A second one ends this program at once.
 fn listen(stop: &Stop, came: &Arc<Mutex<Option<i32>>>) {
-    let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
+    // One that `nohup` or a script has this program ignore stays ignored.
+    let Ok(mut signals) = Signals::new(heard(&[SIGINT, SIGTERM, SIGHUP])) else {
         return;
     };
     let (stop, came) = (stop.clone(), came.clone());
     thread::spawn(move || {
         for signal in signals.forever() {
-            stop.set();
             let mut came = came.lock().unwrap_or_else(PoisonError::into_inner);
-            if came.replace(signal).is_some() {
+            let is_second = came.replace(signal).is_some();
+            stop.set(); // only now, so that whoever sees it can tell which signal it was
+            if is_second {
                 let _ = emulate_default_handler(signal);
             }
         }

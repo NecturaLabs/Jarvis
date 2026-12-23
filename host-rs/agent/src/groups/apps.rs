@@ -70,20 +70,25 @@ fn open(asked: &Asked<'_>) -> Result<Done, Failed> {
         let since = done["since"].as_u64().unwrap_or(u64::MAX);
         spawned::add(window.clone(), started, since);
     }
+    Ok(opened(&done))
+}
+
+/// What came of opening a program, whose own words may be in it.
+fn opened(done: &Value) -> Done {
     let is_ok = done["ok"] == true;
     let origin = if done["outside"] == true {
         PROCESS
     } else {
         OWN
     };
-    Ok(Done {
+    Done {
         origin: origin.into(),
         is_ok,
-        spoken: text(&done, "spoken").into(),
-        note: text(&done, "note").into(),
+        spoken: text(done, "spoken").into(),
+        note: text(done, "note").into(),
         has_acted: !is_ok,
-        ..Done::of(text(&done, "text"))
-    })
+        ..Done::of(text(done, "text"))
+    }
 }
 
 /// The windows that somebody heard in PC audio had opened. What the user had opened stays theirs alone.
@@ -126,8 +131,7 @@ fn may_stop(asked: &Asked<'_>) -> Result<(), Failed> {
 }
 
 /// The process as it was bound, with what decides whether its windows may close.
-fn bound(asked: &Asked<'_>, args: &Args) -> Value {
-    let is_foreign = asked.moment.request.foreign;
+fn bound(is_foreign: bool, args: &Args) -> Value {
     json!({
         "pid": args.get("pid"),
         "program": args.get("program"),
@@ -168,13 +172,14 @@ impl Apps {
         let pid = args.get("pid").and_then(Value::as_u64).unwrap_or_default();
         let shown = self.listed.get(asked.moment, pid, "stop")?;
         // A number that a program of theirs had may be of one of the user's now.
-        if asked.moment.request.foreign && !spawned::has_process(pid, shown.started) {
+        let is_foreign = asked.moment.request.foreign;
+        if is_foreign && !spawned::has_process(pid, shown.started) {
             return Err(Failed::new(How::Refused, say("not_heards", &[])));
         }
         args.insert("program".into(), shown.program.into());
         args.insert("started".into(), shown.started.into());
         args.insert("window".into(), shown.title.into());
-        let said = ask(asked, "check_process", bound(asked, &args), WITHIN);
+        let said = ask(asked, "check_process", bound(is_foreign, &args), WITHIN);
         let said = said.read(&say("no_windows", &[]))?;
         if said["failed"].is_object() {
             return Err(not_stopped(&said["failed"]));
@@ -188,7 +193,7 @@ impl Apps {
         let program = program.and_then(Value::as_str).unwrap_or_default();
         let number = |name: &str| args.get(name).and_then(Value::as_u64).unwrap_or_default();
         self.listed.get(asked.moment, number("pid"), "stop")?;
-        let mut told = bound(asked, args);
+        let mut told = bound(asked.moment.request.foreign, args);
         told["force"] = json!(args.get("force") == Some(&true.into()));
         // It is told nothing later than that, long before nobody waits for it any more.
         told["until"] = json!(Until::after(WITHIN / 2));
@@ -305,7 +310,24 @@ impl Group for Apps {
 mod tests {
     use serde_json::json;
 
-    use super::of_others;
+    use jarvis_gate::Args;
+
+    use super::{bound, of_others, opened};
+
+    #[test]
+    fn the_toolbox_is_told_for_whom_a_program_is_stopped() {
+        assert_eq!(bound(true, &Args::new())["foreign"], true);
+        assert_eq!(bound(false, &Args::new())["foreign"], false);
+        assert_eq!(bound(false, &Args::new())["opened"], json!([]));
+    }
+
+    #[test]
+    fn what_a_program_says_of_itself_is_not_jarviss_word() {
+        let said = |outside| opened(&json!({"text": "a", "ok": true, "outside": outside}));
+        assert_eq!(said(true).origin, "process");
+        assert_eq!(said(false).origin, "tool_status");
+        assert!(opened(&json!({"ok": false})).has_acted);
+    }
 
     #[test]
     fn what_the_user_had_opened_is_never_anothers_to_close() {
