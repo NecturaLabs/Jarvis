@@ -9,7 +9,7 @@ pub mod found;
 #[cfg(test)]
 mod home;
 mod log;
-pub mod names;
+pub use jarvis_system::names;
 mod path;
 pub mod pattern;
 mod plaintext;

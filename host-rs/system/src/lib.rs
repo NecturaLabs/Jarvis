@@ -2,4 +2,5 @@
 
 pub mod file;
 pub mod folder;
+pub mod names;
 pub mod scope;

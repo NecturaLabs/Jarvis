@@ -3,5 +3,12 @@
 //! Python still does this: nothing here is called yet, so its parts are built for their tests alone.
 
 mod chat;
+mod earlier;
 mod lines;
+mod sandbox;
+mod scratch;
+mod seccomp;
+mod shut;
 mod told;
+mod transcript;
+mod usrview;

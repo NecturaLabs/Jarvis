@@ -33,6 +33,11 @@ def jarvisctl() -> dict[str, Any]:
     return _read("jarvisctl")
 
 
+# What Git and the names of hosts are inside the sandbox of a web chat's command, as files to show.
+GITCONFIG: Final = _LINKS / "gitconfig"
+HOSTS: Final = _LINKS / "hosts"
+# Which of the PC's programs and files that sandbox shows, the same in Python and in Rust.
+VIEW: Final[dict[str, Any]] = _read("view")
 # How large and how long things may be, by what they are about.
 LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 # The values each option may have, in order, by the option's name; most with the label shown.

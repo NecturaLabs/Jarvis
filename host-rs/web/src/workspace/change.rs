@@ -314,7 +314,7 @@ fn is_too_deep(above: &Inside, name: &[u8], left: usize) -> Done<bool> {
 }
 
 /// Deletes a folder with all below it.
-fn remove_all(above: &Inside, name: &[u8], left: usize) -> Done<()> {
+pub fn remove_all(above: &Inside, name: &[u8], left: usize) -> Done<()> {
     let left = left.checked_sub(1).ok_or(Wrong::Io)?;
     let folder = above.step(name)?;
     let names: Vec<Vec<u8>> = folder.names()?.collect::<Result<_, Errno>>()?;

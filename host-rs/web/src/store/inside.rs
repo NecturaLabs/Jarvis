@@ -44,6 +44,24 @@ impl Inside {
         Ok(Self(opened))
     }
 
+    /// A handle on the folder `name` that also one gives which may not be looked into.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the engine, which nothing calls yet")
+    )]
+    pub fn handle(&self, name: &str) -> io::Result<OwnedFd> {
+        let flags = OFlags::PATH | FOLDER;
+        Ok(openat2(&self.0, name, flags, Mode::empty(), NO_LINK)?)
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the engine, which nothing calls yet")
+    )]
+    pub fn into_handle(self) -> OwnedFd {
+        self.0
+    }
+
     /// The folder `name` in this one, made when it is missing.
     pub fn folder(&self, name: &str) -> io::Result<Self> {
         match mkdirat(&self.0, name, Mode::RWXU) {

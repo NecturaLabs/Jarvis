@@ -1,4 +1,10 @@
 {
+  "prompt": {
+    "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
+  },
+  "transcript": {
+    "cut": "[... cut: the rest was longer than a transcript keeps]"
+  },
   "service": {
     "interrupted": "This run was interrupted. I couldn't reconcile the last action with its checkpoint. I stopped without repeating it. Inspect the workspace before continuing.",
     "maintenance": "Jarvis is temporarily under maintenance. Please try again later.",
