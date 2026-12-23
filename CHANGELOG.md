@@ -50,7 +50,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   default: set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` also tells how healthy your drives are, as they say themselves: how much of their life is used, spare
   blocks, bad sectors or media errors, temperature, hours and what was written. Ask how the PC is doing and a drive is named
-  only when it warns: it says it is failing, has errors, runs out of spare blocks or has used 90% of its life. UDisks
+  only when it warns: it says it is failing, has a figure at its maker's limit, has errors, runs out of spare blocks or has
+  used 90% of its life. Figures older than an hour come with their age. UDisks
   gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.

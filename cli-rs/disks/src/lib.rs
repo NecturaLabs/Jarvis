@@ -14,7 +14,7 @@ mod words;
 
 use std::{path::PathBuf, time::Duration};
 
-pub use health::{Critical, Flaws, Health, Spare, Warning};
+pub use health::{Critical, Flaws, Health, Silent, Spare, Warning};
 pub use words::{NO_DRIVES, line, summary};
 
 /// One drive, which may hold several file systems.
@@ -22,12 +22,11 @@ pub use words::{NO_DRIVES, line, summary};
 pub struct Drive {
     /// What its maker calls it, made plain. It may be empty.
     pub model: String,
+    /// 0: not known.
     pub bytes: u64,
     /// Where its file systems are mounted.
     pub folders: Vec<PathBuf>,
-    /// Nothing when it tells nothing, as many do behind USB, a RAID card or in a virtual computer. That is not
-    /// a healthy one.
-    pub health: Option<Health>,
+    pub health: Result<Health, Silent>,
 }
 
 /// Why nothing is known of any drive.

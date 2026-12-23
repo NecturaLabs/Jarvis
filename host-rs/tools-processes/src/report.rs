@@ -71,9 +71,10 @@ pub struct Report {
     text: String,
     /// Empty when nothing that was asked for is known.
     spoken: String,
-    /// Empty when it names programs, too: those are other programs' words.
+    /// Empty with `outside`, too.
     written: String,
-    names_programs: bool,
+    /// Whether it names programs or drives. What those call themselves is somebody else's words.
+    outside: bool,
 }
 
 /// What is near its limit first, or that nothing is, then the figures. The model reads them in words.
@@ -85,7 +86,8 @@ pub fn report(asked: &Asked, figures: &Figures, unit: Unit) -> Report {
     } else {
         Vec::new()
     };
-    let names_programs = !programs.is_empty();
+    let drives = figures.told_drives(asked.about);
+    let outside = !programs.is_empty() || !drives.is_empty();
     measured.extend(programs);
     measured.extend(figures.disks.iter().map(disk));
     measured.extend(figures.up.map(|up| told("up", &[("time", &time(up))])));
@@ -99,7 +101,7 @@ pub fn report(asked: &Asked, figures: &Figures, unit: Unit) -> Report {
     } else {
         String::new() // nothing is known to be well
     };
-    measured.extend(figures.health(asked.about, unit));
+    measured.extend(figures.health(asked.about, &drives, unit));
     let lines: Vec<String> = std::iter::once(head).chain(measured).collect();
     let details: Vec<String> = lines.iter().map(|line| in_words(line)).collect();
     let details = details.join("\n");
@@ -109,7 +111,7 @@ pub fn report(asked: &Asked, figures: &Figures, unit: Unit) -> Report {
         format!("{verdict}\n{}\n{details}", told("details", &[]))
     };
     let spoken = spoken(&strained, &figures.asked(asked.about, unit));
-    let written = if names_programs || spoken.is_empty() {
+    let written = if outside || spoken.is_empty() {
         String::new()
     } else {
         written(&verdict, &lines)
@@ -118,7 +120,7 @@ pub fn report(asked: &Asked, figures: &Figures, unit: Unit) -> Report {
         text,
         spoken,
         written,
-        names_programs,
+        outside,
     }
 }
 
@@ -210,24 +212,31 @@ impl Figures {
     /// The drives that something is wrong with.
     fn warned(&self) -> impl Iterator<Item = (&Drive, Vec<Warning>)> {
         let drives = self.drives.iter().flatten().map(|drive| {
-            let health = drive.health.as_ref();
+            let health = drive.health.as_ref().ok();
             (drive, health.map(Health::warnings).unwrap_or_default())
         });
         drives.filter(|(_, warnings)| !warnings.is_empty())
     }
 
-    /// What each drive says of itself, or why that is not known, when it was asked for. Otherwise only those
-    /// that something is wrong with.
-    fn health(&self, about: Option<Part>, unit: Unit) -> Vec<String> {
-        let line = |drive: &Drive| line(drive, &self.label(drive), |degrees| unit.shown(degrees));
-        if about != Some(Part::DiskHealth) {
-            return self.warned().map(|(drive, _)| line(drive)).collect();
+    /// Every drive when their health was asked for, otherwise those that something is wrong with.
+    fn told_drives(&self, about: Option<Part>) -> Vec<&Drive> {
+        if about == Some(Part::DiskHealth) {
+            return self.drives.iter().flatten().collect();
         }
-        match &self.drives {
-            Ok(drives) if drives.is_empty() => vec![sentence(&[NO_DRIVES.to_owned()])],
-            Ok(drives) => drives.iter().map(line).collect(),
-            Err(unknown) => vec![sentence(&[unknown.to_string()])],
+        self.warned().map(|(drive, _)| drive).collect()
+    }
+
+    /// What these drives say of themselves. Without one it says why, when it was asked for.
+    fn health(&self, about: Option<Part>, drives: &[&Drive], unit: Unit) -> Vec<String> {
+        let line = |drive: &&Drive| line(drive, &self.label(drive), |degrees| unit.shown(degrees));
+        if !drives.is_empty() || about != Some(Part::DiskHealth) {
+            return drives.iter().map(line).collect();
         }
+        let why = match &self.drives {
+            Ok(_) => NO_DRIVES.to_owned(),
+            Err(unknown) => unknown.to_string(),
+        };
+        vec![sentence(&[why])]
     }
 
     /// What the user has on a drive, when that has a name of its own.

@@ -157,6 +157,10 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
   rights and a package more. The crate `smartmon` needs the rights too.
 - **A figure is given only where its meaning is known.** SATA drives number their attributes as each maker likes. How much
   of its life is used is taken for the makers whose attribute the drive database of smartmontools explains.
+- **What is not known is said, and never counts as well.** A drive that was not asked yet, one that gave only a part of its
+  figures and one whose figures are older than an hour are told of as such. UDisks keeps the last answer of a drive that
+  sleeps, and of one that stopped answering.
+- **A drive's name is outside text.** A USB stick can call itself anything, so an answer that names a drive is process data.
 - **Nothing that names one single drive leaves the source.** UDisks puts the serial number into the names it keeps drives
   under. They are used for the next question and are in no answer, error or log line.
 

@@ -1,7 +1,11 @@
 //! What a drive says of itself, and which of it is a warning.
 
+use std::time::Duration;
+
 /// From how much of its life a drive is worn, in percent.
 const WORN: u32 = 90;
+/// From when on its figures are too old to be told of as if they were of now.
+const OLD: Duration = Duration::from_hours(1);
 
 /// What a drive says of itself. What it does not tell is unknown and never taken as good.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -9,6 +13,8 @@ pub struct Health {
     /// The drive itself expects to fail.
     pub fails: bool,
     pub critical: Vec<Critical>,
+    /// How many of its figures are at the limit that its maker set.
+    pub at_limit: u32,
     /// How much of the life its maker expects is used, in percent. It may be more than 100.
     pub life_used: Option<u32>,
     pub spare: Option<Spare>,
@@ -20,6 +26,18 @@ pub struct Health {
     pub written: Option<u64>,
     /// Some of its figures did not come.
     pub lacks_figures: bool,
+    /// How long ago it said all this. A drive that sleeps is not asked, and one that breaks may not answer.
+    pub age: Duration,
+}
+
+/// Why a drive has no health to tell of. Neither is a healthy one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Silent {
+    /// It has no figures, or nothing here can read them, as with many behind USB, a RAID card or in a virtual
+    /// computer.
+    Always,
+    /// It was not asked yet, as when it has slept since the computer started.
+    SoFar,
 }
 
 /// The blocks a drive keeps to replace worn ones, in percent.
@@ -55,6 +73,7 @@ pub enum Critical {
 pub enum Warning {
     Fails,
     Critical(Critical),
+    AtLimit(u32),
     Spare(Spare),
     Flaws(Flaws),
     Worn(u32),
@@ -69,16 +88,23 @@ impl Flaws {
 }
 
 impl Health {
+    /// How long ago it said this, when that is long.
+    pub fn old(&self) -> Option<Duration> {
+        Some(self.age).filter(|age| *age >= OLD)
+    }
+
     /// The worst first.
     pub fn warnings(&self) -> Vec<Warning> {
         let spare = self.spare.filter(|spare| spare.left <= spare.least);
         let critical = self.critical.iter().copied();
         // The figure says it better.
         let critical = critical.filter(|one| *one != Critical::Spare || spare.is_none());
+        let at_limit = Some(self.at_limit).filter(|count| *count > 0);
         let flaws = self.flaws.filter(|flaws| flaws.count() > 0);
         let worn = self.life_used.filter(|used| *used >= WORN);
         (self.fails.then_some(Warning::Fails).into_iter())
             .chain(critical.map(Warning::Critical))
+            .chain(at_limit.map(Warning::AtLimit))
             .chain(spare.map(Warning::Spare))
             .chain(flaws.map(Warning::Flaws))
             .chain(worn.map(Warning::Worn))
@@ -105,6 +131,7 @@ mod tests {
         let ill = Health {
             fails: true,
             critical: vec![Critical::Spare, Critical::ReadOnly],
+            at_limit: 2,
             life_used: Some(90),
             spare: spare(10),
             flaws: Some(Flaws::MediaErrors(1)),
@@ -113,6 +140,7 @@ mod tests {
         let expected = [
             Warning::Fails,
             Warning::Critical(Critical::ReadOnly),
+            Warning::AtLimit(2),
             Warning::Spare(Spare {
                 left: 10,
                 least: 10,
