@@ -123,10 +123,12 @@ def owner(**more: Any) -> Callable[[], WebTurn]:  # ruff: ignore[any-type] - a f
 
 
 def test_a_tool_beside_the_engine_gives_its_result(beside: Both) -> None:
+    more = {"seconds": 9000}  # which is not for the tools to grant
     told = beside.ask(
-        uses("web_search", query="tides", gives=gives()), said("At noon."), turn=owner()
+        uses("web_search", query="tides", gives=gives(more=more)), said("At noon."), turn=owner()
     )
     assert "High at noon." in told.asked[-1]
+    assert "9000" not in str([one["finished"] for one in told.whole])
     events = ["request", "model_call", "tool_outcome", "model_call", "reply"]
     assert [row.get("event") for row in told.audit] == events
     assert told.memory is not None

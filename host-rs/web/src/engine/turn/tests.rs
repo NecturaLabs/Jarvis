@@ -296,6 +296,8 @@ async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
         take
         say '"type": "approve", "id": "a1", "call": "c", "hash": "h", "action": {{"kind": "edit"}}'
         take
+        say '"type": "approve", "id": "a2", "call": "c", "hash": "h", "action": {{"kind": "remote", "op": "x"}}'
+        take
         {DONE}"#
     ))
     .await;
@@ -309,10 +311,12 @@ async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
     assert_eq!(heard[2]["text"], reads::UNCHECKED);
     assert_eq!(heard[3]["result"]["ok"], false);
     assert_eq!(heard[3]["result"]["started"], false);
-    assert_eq!(
-        (&heard[4]["hash"], &heard[4]["answer"]),
-        (&json!("h"), &json!("deny"))
-    );
+    for answer in &heard[4..6] {
+        assert_eq!(
+            (&answer["hash"], &answer["answer"]),
+            (&json!("h"), &json!("deny"))
+        );
+    }
 }
 
 #[tokio::test]
@@ -848,4 +852,45 @@ async fn work_that_may_have_gone_wrong_is_not_told_as_complete() {
         assert_eq!(finish["complete"], is_good, "{proof}");
         assert_eq!(finish["site"], true);
     }
+}
+
+#[tokio::test]
+async fn what_waits_for_others_never_begins_after_a_stop() {
+    // The engine withdraws the one that is judged, so that the other could begin.
+    let engine = [
+        calls("q1", "web_search", 1),
+        calls("q2", "memory_save", 0),
+        r#"while take; do case "$line" in *'"stop"'*) say '"type": "cancel", "id": "q1"';; esac; done"#.to_owned(),
+    ];
+    let place = Place::with(&engine.concat(), SEARCHES, r#"{"content": ""}"#).await;
+    let ends = place.ends_in(never_free(), place.asked(), Some("model_wait"));
+    let (end, _) = ends.await;
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
+    assert_eq!(place.given(), [""; 0]);
+    let mut results = place.results();
+    results.sort();
+    let told = ["q1", "q2"].map(|id| (id.to_owned(), "cancelled".to_owned()));
+    assert_eq!(results, told);
+
+    // The first may be the last look-up, and brings nothing once it is stopped.
+    let engine = [
+        calls("q1", "web_search", 0),
+        calls("q2", "web_search", 0),
+        r#"say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
+    ];
+    let slow = SEARCHES.replace(
+        "\"text\": \"High at noon.\", \"origin\": \"web\"}}\\n' \"$id\"",
+        "\"text\": \"\", \"origin\": \"own\"}}\\n' \"$(read -r line; echo \"$id\")\"",
+    );
+    assert_ne!(slow, SEARCHES);
+    let mut place = Place::with(&engine.concat(), &slow, r#"{"content": ""}"#).await;
+    place.server.limits.chat = json!({"max_lookups": 1}).as_object().cloned().unwrap();
+    let asked = TurnAsked {
+        is_owner: true,
+        ..place.asked()
+    };
+    let (end, _) = place.ends(asked, Some("steered")).await;
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
+    assert_eq!(place.given(), ["q1"]);
+    assert_eq!(place.results(), [("q1".to_owned(), String::new())]);
 }
