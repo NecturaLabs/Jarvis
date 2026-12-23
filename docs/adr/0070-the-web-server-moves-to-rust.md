@@ -450,7 +450,7 @@ behind it, over the same socket and with the same messages, for what only that o
 - **A setting, and not a choice of the script.** The setting can be changed back without a new build, `jarvisctl doctor`
   knows it, and it stands beside `server`, which chooses the program that holds the address.
 - **Nothing serves in its place.** With `start = "rust"` and no usable program, `jarvisctl` says why and what mends it, and ends
-  with 127, after which systemd does not start it again. A line or settings that are wrong are still Python's to explain.
+  with 127, which Jarvis's own units take as a reason not to start it again. A line or settings that are wrong are still Python's to explain.
 - **The two live and die together.** When one ends, the other reads the end of the socket and ends, too, and systemd
   starts both again. With Python first, a crashed `jarvis-web` was started again beside it.
 - **A stop reaches the Python server from the program,** which goes on until the running requests are set aside and

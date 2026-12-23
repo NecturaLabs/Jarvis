@@ -6,6 +6,7 @@ Runs with the program built: `JARVIS_WEB_PROGRAM=<host-rs target>/release/jarvis
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import ssl
 import subprocess
 import sys
 from collections import Counter
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -613,13 +614,20 @@ def test_what_cannot_be_served_is_refused_with_the_words_of_python(site: Path, n
 
 
 @needs_web
-def test_credentials_that_others_can_read_are_not_used(site: Path, tmp_path: Path) -> None:
+def test_credentials_that_are_open_or_wrong_are_not_used(site: Path, tmp_path: Path) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
     options = _options(site, port=_free())
     file = tmp_path / "google.json"
     for spoil in (
         lambda: file.chmod(0o644),
         lambda: (file.chmod(0o600), file.write_text("{", "utf-8")),
+        *(
+            functools.partial(
+                _private, file, {"web": {"client_id": client, "client_secret": secret}}
+            )
+            for client, secret in ((CLIENT, " "), (f"{CLIENT}\n", "s"), ("evil.example", "s"))
+        ),
+        lambda: _private(file, {"client_id": CLIENT, "client_secret": "s"}),
         lambda: (file.unlink(), file.symlink_to(tmp_path / "discord.json")),
     ):
         spoil()
@@ -828,6 +836,25 @@ def test_a_key_at_the_terminal_stops_the_program_which_stops_python(site: Path) 
         assert not Path(f"/proc/{python}/cmdline").exists()
 
 
+@contextmanager
+def _starting(site: Path, python: Path) -> Generator[tuple[subprocess.Popen[str], int]]:
+    """Run the program with a stand-in for Python that never gets ready; return that one, too."""
+    command = [WEB, "serve", str(python), *_options(site, port=_free())]
+    server = subprocess.Popen(command, stderr=subprocess.PIPE, text=True)
+    pids = [server.pid]
+    try:
+        assert server.stderr is not None
+        assert server.stderr.readline() == "began\n"
+        pids += _children(server.pid)
+        _, child = pids
+        yield server, child
+    finally:
+        for pid in pids:
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        server.communicate()
+
+
 def _stands_in(tmp_path: Path, script: str) -> Path:
     """Make a program in the place of Python."""
     python = tmp_path / "python"
@@ -841,13 +868,10 @@ def _stands_in(tmp_path: Path, script: str) -> Path:
 def test_a_stop_while_python_starts_is_a_good_end(site: Path, tmp_path: Path, who: str) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
     python = _stands_in(tmp_path, "echo began >&2; exec sleep 600")
-    command = [WEB, "serve", str(python), *_options(site, port=_free())]
-    with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as server:
-        assert server.stderr is not None
-        assert server.stderr.readline() == "began\n"
-        (child,) = _children(server.pid)
-        for pid in (server.pid, child)[: 1 if who == "the program" else 2]:
-            os.kill(pid, signal.SIGTERM)
+    with _starting(site, python) as (server, child):
+        if who == "both":  # and the end of Python is seen first
+            os.kill(child, signal.SIGTERM)
+        server.terminate()
         assert server.wait(20) == 0
         assert not Path(f"/proc/{child}/cmdline").exists()
 
@@ -856,13 +880,9 @@ def test_a_stop_while_python_starts_is_a_good_end(site: Path, tmp_path: Path, wh
 def test_a_python_that_goes_on_after_a_stop_is_ended(site: Path, tmp_path: Path) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
     python = _stands_in(tmp_path, "trap '' TERM; echo began >&2; while :; do sleep 0.1; done")
-    command = [WEB, "serve", str(python), *_options(site, port=_free())]
-    with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as server:
-        assert server.stderr is not None
-        assert server.stderr.readline() == "began\n"
-        (child,) = _children(server.pid)
+    with _starting(site, python) as (server, child):
         server.terminate()
-        assert server.wait(30) == 0
+        assert server.wait(20) == 0
         assert not Path(f"/proc/{child}/cmdline").exists()
 
 
@@ -876,7 +896,8 @@ def test_it_serves_on_when_its_lines_cannot_be_written(site: Path, where: str) -
         os.close(writes)
         writes = os.open("/dev/full", os.O_WRONLY)
     command = _by_itself(*_options(site, port=port))
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=writes, text=True) as server:
+    server = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=writes, text=True)
+    try:
         os.close(writes)
         os.close(reads)
         assert server.stdout is not None
@@ -887,3 +908,6 @@ def test_it_serves_on_when_its_lines_cannot_be_written(site: Path, where: str) -
         server.terminate()
         # It ends by itself. Python says with its code that its last lines were lost.
         assert server.wait(40) >= 0
+    finally:
+        server.kill()
+        server.communicate()
