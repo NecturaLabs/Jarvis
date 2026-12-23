@@ -109,6 +109,12 @@ def as_read(history: list[Message]) -> list[Message]:
     ]
 
 
+def latest_site(history: Sequence[Message]) -> str:
+    """Return the address of the site that the latest reply with one delivered, else ""."""
+    delivered = (site for line in reversed(history) if (site := line.get("site")))
+    return str(next(delivered, {}).get("url", ""))
+
+
 def holds_outside(history: Sequence[Message], summary: dict[str, Any] | None) -> bool:
     """Whether the conversation a request starts from holds outside text, or may hold some."""
     if summary and summary.get("outside") is not False and not summary.get("clear"):

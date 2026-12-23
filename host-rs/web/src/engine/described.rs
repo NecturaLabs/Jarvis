@@ -23,11 +23,12 @@ use crate::store::{hex, inside::Inside, sha256};
 /// Profiles that are remembered.
 const MOST: usize = 64;
 /// What of a request's set-up is about that request alone.
-const REQUEST_ONLY: [&str; 7] = [
+const REQUEST_ONLY: [&str; 8] = [
     "words",
     "run_id",
     "session",
     "sites",
+    "chat_site",
     "web_state",
     "describe",
     "began",

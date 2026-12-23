@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     READ, Task, UNFINISHED,
-    allow::{WHOLE, Work},
+    allow::{WHOLE, Work, is_something},
     words,
 };
 use crate::{
@@ -103,6 +103,20 @@ pub struct Check {
 /// A private key to compare words by.
 pub fn digest(words: &str) -> String {
     sha256(&pyjson::dumps(&words.into()))
+}
+
+/// Whether a reply did something, by what is kept of its actions.
+///
+/// A reply that changed a site ends with the server's words on it, never with a question. So one that asks
+/// only listed the sites, or was refused.
+pub fn did_something(actions: &Value) -> bool {
+    actions.as_str().map_or_else(
+        || is_something(actions),
+        |names| {
+            let mut names = names.split(", ");
+            names.any(|name| !name.is_empty() && name != "site_manage")
+        },
+    )
 }
 
 fn first(text: &str, characters: usize) -> String {
@@ -375,6 +389,7 @@ impl Check {
                 &self.unfinished,
                 label,
                 &self.previous,
+                self.is_answer,
             );
             self.note(&label.to_lowercase());
             self.work.task = std::mem::take(candidate);
@@ -496,6 +511,10 @@ fn decode(calls: &Value, task: &mut Task) -> Option<String> {
     task.set("public_request", text("public_request").unwrap_or_default());
     task.set("site", site);
     task.set("project", text("project").unwrap_or_default());
+    if let Some(meant) = text("site_meant") {
+        task.set("site_meant", meant);
+        task.set("site_words", strip(text("site_words").unwrap_or_default()));
+    }
     let alone = site != "none" && !task.is("also_artifact");
     task.set("site_only", if alone { "yes" } else { "no" });
     Some(label)
@@ -511,6 +530,13 @@ fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// Whether the user's words ask for this themselves, and do not only quote it.
+fn shares(quote: &str, said: &str) -> bool {
+    let plain = words::instruction_text(quote);
+    let plain = strip(&plain);
+    !plain.is_empty() && said.contains(quote) && words::instruction_text(said).contains(plain)
+}
+
 /// Holds what the model claims to what the user wrote: a wish to publish, work to go on with, a folder.
 fn bind(
     candidate: &mut Task,
@@ -518,13 +544,13 @@ fn bind(
     unfinished: &str,
     label: String,
     previous: &str,
+    is_answer: bool,
 ) -> String {
     if candidate.get("site") == "public" {
         let quote = strip(candidate.get("public_request"));
-        let plain = words::instruction_text(quote);
-        let plain = strip(&plain);
-        let theirs = said.contains(quote) && words::instruction_text(said).contains(plain);
-        if plain.is_empty() || !theirs {
+        // The answer to a question belongs to the request that it is about.
+        let goes_on = is_answer && candidate.is("continuation");
+        if !shares(quote, said) && !(goes_on && shares(quote, unfinished)) {
             candidate.set("site", "none");
         }
     }

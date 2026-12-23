@@ -14,6 +14,7 @@ from jarvis_host.webchat.proof import (
     SCOPE_LIMITS,
     UNFINISHED,
     Proof,
+    asks_back,
     digest,
     instruction_text,
 )
@@ -37,7 +38,9 @@ _SCOPE_ARGUMENT_LIMIT: Final[int] = _WEB["argument_characters"]
 # Checks of words that keep growing before nothing more may change.
 _SCOPE_ROUNDS: Final[int] = _WEB["rounds"]
 _SCOPE_FLAGS = ("also_artifact", "preference", "continuation", "only_project", *SCOPE_LIMITS)
+_SCOPE_WORDS = ("project", "public_request", "site_words")
 _SITE_ACTIONS: Final = tuple(_ASKED["site"]["enum"])
+_SITE_MEANT: Final = tuple(_ASKED["site_meant"]["enum"])
 
 
 def _tool(*, goes_on: bool) -> dict[str, Any]:
@@ -67,14 +70,18 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
     if not isinstance(pairs, list) or not all(isinstance(pair, tuple) for pair in pairs):
         return ""
     fields = dict(pairs)
-    known = {"label", "site", "project", "public_request", *_SCOPE_FLAGS}
+    known = {"label", "site", "site_meant", *_SCOPE_WORDS, *_SCOPE_FLAGS}
     if len(fields) != len(pairs) or fields.keys() - known:
         return ""
-    if fields.get("label") not in _SCOPE_LABELS or fields.get("site", "none") not in _SITE_ACTIONS:
+    if (
+        fields.get("label") not in _SCOPE_LABELS
+        or fields.get("site", "none") not in _SITE_ACTIONS
+        or fields.get("site_meant", _SITE_MEANT[0]) not in _SITE_MEANT
+    ):
         return ""
     if any(not isinstance(fields.get(key, False), bool) for key in _SCOPE_FLAGS):
         return ""
-    if any(not isinstance(fields.get(key, ""), str) for key in ("project", "public_request")):
+    if any(not isinstance(fields.get(key, ""), str) for key in _SCOPE_WORDS):
         return ""
     if task is not None:
         task.update(
@@ -88,6 +95,9 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
                 else "no"
             ),
         )
+        if "site_meant" in fields:
+            task["site_meant"] = fields["site_meant"]
+            task["site_words"] = fields.get("site_words", "").strip()
     return str(fields["label"])
 
 
@@ -193,13 +203,26 @@ def _declined(candidate: dict[str, str]) -> str:
     return "READ"
 
 
-def _bind_task(
-    candidate: dict[str, str], words: str, unfinished: str, label: str, previous: str
+def _shares(quote: str, words: str) -> bool:
+    """Whether the user's words ask for this themselves, and do not only quote it."""
+    plain = instruction_text(quote).strip()
+    return bool(plain) and quote in words and plain in instruction_text(words)
+
+
+def _bind_task(  # ruff: ignore[too-many-parameters] - the check's claims and all the user's words
+    candidate: dict[str, str],
+    words: str,
+    unfinished: str,
+    label: str,
+    previous: str,
+    *,
+    answers: bool,
 ) -> str:
     if candidate.get("site") == "public":
         quote = candidate.get("public_request", "").strip()
-        plain = instruction_text(quote).strip()
-        if not plain or quote not in words or plain not in instruction_text(words):
+        # The answer to a question belongs to the request that it is about.
+        goes_on = answers and candidate.get("continuation") == "yes"
+        if not _shares(quote, words) and not (goes_on and _shares(quote, unfinished)):
             candidate["site"] = "none"
     if candidate.get("continuation") == "yes":
         if not unfinished:
@@ -245,7 +268,6 @@ def _on_current_words(decide: Callable[[Request], str]) -> Callable[[Request], s
     return requested
 
 
-_CHOICE = re.compile(r"(?:\d{1,2}[.)]|[-*•])\s")
 # Questions in a row whose answers still belong to the request they are about.
 _MAX_ASKED: Final[int] = _WEB["asked"]
 # Characters of an earlier message that the check reads.
@@ -255,12 +277,20 @@ _EARLIER: Final[int] = _WEB["earlier_characters"]
 def _asked_back(message: Message) -> bool:
     """Whether a reply did nothing but ask: it ends with a question, or one with its choices."""
     kept = message.get("memory")
-    if message.get("stopped") or (isinstance(kept, dict) and kept.get("actions")):
+    if message.get("stopped") or (isinstance(kept, dict) and _acted(kept.get("actions"))):
         return False
-    lines = [line.strip() for line in message["content"].splitlines() if line.strip()]
-    while lines and _CHOICE.match(lines[-1]):
-        lines.pop()
-    return bool(lines) and lines[-1].rstrip("*_ ").endswith("?")
+    return asks_back(message["content"])
+
+
+def _acted(actions: object) -> bool:
+    """Whether a reply did something.
+
+    A reply that changed a site ends with the server's words on it, never with a question. So one
+    that asks only listed the sites, or was refused.
+    """
+    if isinstance(actions, str):
+        return any(name != "site_manage" for name in actions.split(", ") if name)
+    return bool(actions)
 
 
 def _open_request(history: list[Message]) -> str:
@@ -359,7 +389,7 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
             elapsed = round(1000 * (time.monotonic() - began))
             metrics["elapsed_ms"] = int(metrics.get("elapsed_ms", 0)) + max(0, elapsed)
         if metrics["status"] == label.lower():
-            label = _bind_task(candidate, words, unfinished, label, previous)
+            label = _bind_task(candidate, words, unfinished, label, previous, answers=asked)
             metrics["status"] = label.lower()
             details.clear()
             details.update(candidate, words=words, scope=label)

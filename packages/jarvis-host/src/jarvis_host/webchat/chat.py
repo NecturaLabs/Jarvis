@@ -50,7 +50,7 @@ from jarvis_host.webchat.titles import (
     provisional_title,
 )
 from jarvis_host.webchat.turn_front import FrontTurn, can_ask
-from jarvis_host.webchat.turn_memory import as_read, holds_outside, stopped_turn
+from jarvis_host.webchat.turn_memory import as_read, holds_outside, latest_site, stopped_turn
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.weblog import run_ended, run_failed, run_labels, run_started, title_labels
@@ -1035,6 +1035,7 @@ class ChatService:
         history = as_read(saved)
         session = chats.session(key) if key else (session_id or new_session_id())
         web_turn = self._web_turn(chats, key, web_owner=web_owner, resume=resume)
+        web_turn.chat_site = latest_site(saved)
 
         def checkpointed(snapshot: dict[str, object]) -> None:
             web_turn.checkpointed(snapshot)

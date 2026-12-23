@@ -56,7 +56,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from unittest import mock
 from uuid import uuid4
 
@@ -1044,10 +1044,24 @@ def _new_shelf(name: str) -> Stub:
     return answer
 
 
+SITES: Final = [
+    {
+        "id": "kQ3vT8mZr1XbN5cL",
+        "title": "Slow ferries",
+        "path": "ferries",
+        "visibility": "private",
+        "url": "/s/kQ3vT8mZr1XbN5cL/",
+        "revision": 1,
+        "live": True,
+        "expired": False,
+    }
+]
+
+
 def _sites(args: dict[str, Any]) -> str:
-    """Return no Sites, or that the change is prepared, as `SiteTools` words it."""
-    if args.get("action") == "list":
-        return "[]"
+    """Return the account's one site, or that the change is prepared, as `SiteTools` words it."""
+    if args.get("action") in {"list", "inspect"}:
+        return json.dumps(SITES)
     return (
         "Staged. The server adds the result and link to this same reply. Describe the work and "
         "checks only. Omit hosting status, internal steps and promises."

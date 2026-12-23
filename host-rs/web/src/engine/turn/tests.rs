@@ -204,6 +204,7 @@ impl Place {
             goes_on: false,
             web_state: String::new(),
             sites: json!([]),
+            chat_site: "/s/bay/".to_owned(),
             has_changed_a_site: false,
             is_owner: false,
             videos: None,
@@ -948,6 +949,20 @@ async fn work_that_may_have_gone_wrong_is_not_told_as_complete() {
         assert_eq!(finish["complete"], is_good, "{proof}");
         assert_eq!(finish["site"], true);
     }
+}
+
+#[tokio::test]
+async fn the_tools_are_told_which_site_the_chat_delivered() {
+    let engine = format!("{}take\n{DONE}", calls("q1", "web_search", 0));
+    let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
+    let mut told = told
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let begins = told.find(|line| line.get("sites").is_some()).unwrap();
+    assert_eq!(begins["chat_site"], "/s/bay/");
 }
 
 #[tokio::test]

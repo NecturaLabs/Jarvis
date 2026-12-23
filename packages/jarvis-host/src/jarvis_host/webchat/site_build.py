@@ -1,6 +1,7 @@
 """Collect the static files reachable from a Sites entry page."""
 
 import base64
+import contextlib
 import hashlib
 import html
 import posixpath
@@ -32,6 +33,58 @@ def _scripts(source: str) -> list[str]:
     if re.search(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(", source):
         raise SiteError("Use a static build with embedded data. Live requests need a server.")
     return _IMPORT.findall(source)
+
+
+# What a page does something with, besides showing its text and pictures.
+_ACTING = frozenset(
+    {
+        *("audio", "button", "details", "dialog", "embed", "form", "iframe", "input", "object"),
+        *("script", "select", "textarea", "video"),
+    }
+)
+_PROJECT = frozenset(contract.CHOICES["web_project_files"])
+
+
+class _Acts(HTMLParser):
+    """Whether a page has more to try than its look."""
+
+    acts = False
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.acts |= tag in _ACTING or any(
+            name.startswith("on")
+            or name in {"contenteditable", "popover"}
+            or (name == "http-equiv" and (value or "").strip().lower() == "refresh")
+            or (value or "").strip().lower().startswith("javascript:")
+            for name, value in attrs
+        )
+
+
+def only_shows(files: dict[str, bytes]) -> bool:
+    """Whether a look at the entry page of `collect`'s files shows all there is to them."""
+    if any(name.endswith((".html", ".htm", ".pdf")) for name in files if name != "index.html"):
+        return False  # it links to pages that nobody looked at
+    page = _Acts()
+    page.feed(files["index.html"].decode())
+    page.close()
+    return not page.acts
+
+
+def has_sources(root: Path, folder: str) -> bool:
+    """Whether a page may be the build of other files, which can have changed since.
+
+    That is so in a project, and in a folder of one that holds files of its own.
+    """
+    place = root / folder
+    if not place.is_relative_to(root) or ".." in place.parts:
+        return False
+    above = [parent for parent in place.parents if parent.is_relative_to(root)]
+    with contextlib.suppress(OSError):
+        if any((where / name).is_file() for where in (place, *above) for name in _PROJECT):
+            return True
+        return any(entry.is_file() for where in above[:-1] for entry in where.iterdir())
+    return True
 
 
 class _Page(HTMLParser):

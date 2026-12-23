@@ -41,7 +41,7 @@ from jarvis_host.webchat.edits import (
     ReviewRequiredError,
     scan,
 )
-from jarvis_host.webchat.site_build import collect, fingerprint
+from jarvis_host.webchat.site_build import collect, fingerprint, has_sources, only_shows
 from jarvis_host.webchat.verification import (
     CHANGES_SAVED,
     KNOWN,
@@ -61,6 +61,17 @@ def instruction_text(words: str) -> str:
     """Leave quotations out of sharing evidence."""
     words = re.sub(r"(?<!\w)'[^'\n]*'(?!\w)", " ", words)
     return re.sub(r'“[^”]*”|"[^"]*"|\u2018[^\u2019]*\u2019', " ", words)
+
+
+_CHOICE = re.compile(r"(?:\d{1,2}[.)]|[-*•])\s")
+
+
+def asks_back(reply: str) -> bool:
+    """Whether a reply ends with a question, or with one and its choices."""
+    lines = [line.strip() for line in reply.splitlines() if line.strip()]
+    while lines and _CHOICE.match(lines[-1]):
+        lines.pop()
+    return bool(lines) and lines[-1].rstrip("*_ ").endswith("?")
 
 
 _NOTE_LEAD = re.compile(
@@ -262,6 +273,7 @@ class Proof:
         self.active = False
         self.preview_stamp = self.preview_build = ""
         self.preview_path = ""
+        self._has_sources = self._has_more = False  # of a page that was looked at
         self._prior_task = ""
         self._prior_goal = ""
         self.prior_project = ""
@@ -647,16 +659,21 @@ class Proof:
         return op.run(args)
 
     def _candidate_digest(self) -> str:
+        """Return the digest of the page's files, and note what a look at it leaves open."""
         folder = (
             self.preview_path.removeprefix("/workspace/")
             .removeprefix("./")
             .rstrip("/")
             .removesuffix("/index.html")
         )
+        self._has_sources |= has_sources(self.edits.root, folder)
         try:
-            return fingerprint(collect(self.edits.root, folder))
+            files = collect(self.edits.root, folder)
         except ValueError, OSError:
+            self._has_more = True
             return ""
+        self._has_more |= not only_shows(files)
+        return fingerprint(files)
 
     def _preview_revision(self) -> str:
         root = self.edits.root
@@ -957,7 +974,8 @@ class Proof:
             notes.append("Failed checks: " + ", ".join(sorted(failed)) + ".")
         if blocked:
             notes.append("Blocked checks: " + ", ".join(sorted(blocked)) + ".")
-        if any(c.kind == "page" for c in current):
+        looked = [c for c in current if c.kind != "capture"]
+        if self._has_sources and any(c.kind == "page" for c in looked):
             notes.append(KNOWN["manifest_alone"])
         measured = {
             c.expected for c in current if c.kind == "interaction" and c.state == "verified"
@@ -968,7 +986,7 @@ class Proof:
                 + ", ".join(sorted(measured))
                 + f". {KNOWN['other_unverified']}"
             )
-        else:
+        elif self._has_more or not looked or any(c.state != "verified" for c in looked):
             notes.append(KNOWN["rendered_unverified"])
         if any(c.kind == "capture" for c in current):
             notes.append(KNOWN["capture_only"])

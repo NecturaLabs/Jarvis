@@ -611,6 +611,7 @@ class _Run:
                 "web_state": turn.previous if turn is not None else "",
                 "web_owner": self._owner(),
                 "sites": turn.sites if turn is not None else [],
+                "chat_site": turn.chat_site if turn is not None else "",
                 "words": "\n".join((self.words, *self.steers)),
             },
             limits.scope,

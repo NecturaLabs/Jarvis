@@ -69,6 +69,24 @@ and the model key stay out of reach. Commands heard in PC audio or run from a sc
 from outside still cannot make a site public, act on Spotify, or save a memory or an instruction by itself
 (ADR 0042). The desktop, voice and terminal rules do not change.
 
+## Amendment (2026-12-23): which site a request means
+
+A follow-up such as "take it offline" names no site. The check now also says how the words tell of the site
+(`site_meant`): `specific` by a title, topic or order, or `plain`, like "it" or "the site", with the user's words for it
+(`site_words`). Code finds a title or folder of the account's sites in the words by itself. Only if there is none and
+the words are plain does the change go to the one whose link the chat last delivered (the server keeps it with
+the reply), else to the account's only site, though never to make that one public. A name of no known site, a
+quote the user did not write, or a missing answer changes nothing, and Jarvis asks which one. Text from pages, files and
+tools is no part of this. Hosting changes nothing in the workspace, so words that the check labels as a command without changes
+allow every site action except a build.
+
+An answer to a question belongs to the request that it is about, and that request may hold the wish to publish.
+
+Measured with the served model (Qwen4-35B-A3B), the check asked alone, each case three times: 157 of 180 runs about
+sites were right, where the former check and tool had 102, and 42 of 42 about other work (40 before). No run let another
+site change, before or after. What is still wrong mostly ends in the question: the model at times takes "the site"
+for a name, more often in other languages than English. The answer takes about 40 tokens more.
+
 ## Consequences
 
 - **Good:** a dependency install works after Jarvis has read the project.

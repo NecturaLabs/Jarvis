@@ -294,6 +294,48 @@ def test_a_site_is_online_once_its_request_is_done(tmp_path: Path) -> None:
     _in_both(tmp_path, makes)
 
 
+def test_a_chat_goes_on_with_the_site_it_made(tmp_path: Path) -> None:
+    """The words need not name it again, and mean no other of the account's sites."""
+
+    def goes_on(serves: _Serves) -> object:
+        first = _online(serves)
+        assert first["text"].startswith("Your site is ready.")  # one page with nothing left to try
+        chat, site = serves.chat, first["site"]["url"].split("/")[2]
+        assert wait_until(lambda: not serves.model.answers)
+        (serves.workspace / "boats").mkdir()
+        (serves.workspace / "boats" / "index.html").write_text(PAGE)
+        other = serves.posts("/api/sites/create", {"path": "boats", "title": "Boats"})["site"]["id"]
+
+        def asks(words: str, action: str, key: str, reply: str, label: str = "CHANGE") -> Any:  # ruff: ignore[any-type] - an event
+            scope = {"public_request": words} if action == "public" else {}
+            meant = {"site_meant": "plain", "site_words": "it"}
+            serves.model.scope = allows(label, site=action, **meant, **scope)
+            serves.model.answers = [
+                called("site_manage", "l", action="list"),
+                called("site_manage", "s", action=action, id=key),
+                said(reply),
+                called("site_completion", complete=True) | {"content": None},
+            ]
+            done = serves.asks(words, chat=chat)
+            serves.model.answers.clear()
+            return done
+
+        asked = asks("Make it public.", "public", other, "Nothing changed. Which one?")
+        assert asked["text"] == "Nothing changed. Which one?"
+        before = len(serves.model.asked)
+        public = asks("Make it public.", "public", site, "Done.")
+        # A look at the sites is no work that would end the request it asked about.
+        assert any(b"answers_question" in said for said in serves.model.asked[before:])
+        assert (public["site"]["visibility"], public["site"]["revision"]) == ("public", 2)
+        stopped = asks("Take it offline.", "stop", site, "Done.", "COMMAND")
+        assert stopped["text"].endswith(SAID["stopped"])
+        gone = asks("Make it public.", "public", site, "Which one?")
+        assert "site" not in gone
+        return [public["site"]["revision"], stopped["text"], gone["text"]]
+
+    _in_both(tmp_path, goes_on)
+
+
 def test_a_site_waits_for_words_that_nobody_read(server: _Serves) -> None:
     (server.workspace / "tides").mkdir(parents=True)
     (server.workspace / "tides" / "index.html").write_text(PAGE)
