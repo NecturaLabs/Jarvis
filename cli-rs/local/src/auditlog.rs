@@ -223,23 +223,32 @@ fn older(number: usize) -> String {
 
 /// The log, private and locked. When another writer moved it aside meanwhile, the new one.
 fn open(dir: &Dir, until: Instant) -> io::Result<Lease> {
+    const PAUSE: Duration = Duration::from_millis(5);
     loop {
-        match dir.lock_until(NAME, until) {
-            Ok(file) => {
-                let log = Lease(file);
-                let info = inspect(&log.0)?;
-                if !info.single {
-                    return Err(invalid());
-                }
-                if absent(dir.metadata(NAME))?.is_some_and(|now| now.id == info.id) {
-                    return Ok(log);
-                }
+        let locked = dir.lock_until(NAME, until).and_then(|file| {
+            let log = Lease(file);
+            let info = inspect(&log.0)?;
+            if !info.single {
+                return Err(invalid());
             }
+            let there = absent(dir.metadata(NAME))?;
+            Ok(there.is_some_and(|now| now.id == info.id).then_some(log))
+        });
+        let is_over = Instant::now() >= until;
+        match locked {
+            Ok(Some(log)) => return Ok(log),
+            Ok(None) => {}
             // It was moved between the look for it and its opening.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            // Windows opens no file that was deleted while somebody still has it open.
+            Err(error)
+                if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied && !is_over =>
+            {
+                std::thread::sleep(PAUSE);
+            }
             Err(error) => return Err(error),
         }
-        if Instant::now() >= until {
+        if is_over {
             return Err(io::ErrorKind::WouldBlock.into());
         }
     }

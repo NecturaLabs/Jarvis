@@ -251,7 +251,9 @@ fn a_long_page_tells_callers_no_folder_of_this_pc() {
         assert!(read.contains("word word"), "{for_callers}");
         // In the user's chat the rest is in a file, and the model is told where.
         assert_eq!(read.contains("<persisted-output"), !for_callers);
-        let folder = std::env::temp_dir();
-        assert_eq!(read.contains(folder.to_str().unwrap()), !for_callers);
+        // As it is written there, which on Windows is not with the short names of `temp_dir`.
+        let folder = storage::canonical(&std::env::temp_dir()).unwrap();
+        let folder = json!(folder).to_string();
+        assert_eq!(read.contains(folder.trim_matches('"')), !for_callers);
     }
 }

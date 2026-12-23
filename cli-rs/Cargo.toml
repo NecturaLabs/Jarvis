@@ -20,6 +20,7 @@ unicode-normalization = "=0.1.26"
 jarvis-contracts = { path = "contracts" }
 jarvis-media = { path = "media" }
 jarvis-distribution = { path = "distribution" }
+jarvis-disks = { path = "disks" }
 jarvis-documents = { path = "documents" }
 jarvis-voice = { path = "voice", optional = true }
 jarvis-local = { path = "local" }
