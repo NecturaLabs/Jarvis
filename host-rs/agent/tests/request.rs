@@ -28,6 +28,8 @@ use serde_json::{Map, Value, json};
 const SETTINGS: &str = "[agent]\ntools = \"all\"\n[coding.voice]\nauto = true\n[spotify]\n\
                         client_id = \"0123456789abcdef0123456789abcdef\"\n";
 
+type Groups = fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>>;
+
 fn tools(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
     vec![Box::new(Script(Box::new(|asked| {
         Ok(match &*asked.tool.name {
@@ -102,13 +104,7 @@ fn ask(home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
 }
 
 /// The same with other tools than those of the script.
-fn ask_with(
-    home: &Home,
-    groups: fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>>,
-    words: &str,
-    answers: Vec<Answers>,
-    stop: &Stop,
-) -> After {
+fn ask_with(home: &Home, groups: Groups, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
     let model = Arc::new(Scripted {
         answers: Mutex::new(answers.into()),
         asked: Mutex::default(),

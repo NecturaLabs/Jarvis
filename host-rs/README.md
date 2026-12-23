@@ -363,8 +363,8 @@ so far it writes what the model reads before a request.
 ## `reader`: the client of `jarvis-reader`
 
 Starts the Python process that makes text of pages and drives a browser, asks it, and lets it end after a minute without
-a question ([ADR 0087](../docs/adr/0087-a-small-process-reads-pages.md)). `jarvis-web` and `agent` use it. `reader/src/talk.rs` is
-the format of each talk, which `jarvis-web` also has with the Python server about sound.
+a question ([ADR 0087](../docs/adr/0087-a-small-process-reads-pages.md)). `jarvis-web` and `agent` use it. `reader/src/talk.rs`
+hands a talk over to it. What is said in one has the format of `speech/src/talk.rs`.
 
 ## `logs`: the log files
 
@@ -389,7 +389,7 @@ A library for whoever speaks or listens through `jarvisctl speech`
 | `speech/src/lib.rs` | The connections, and the requests: how names sound, words of a recording, a text read aloud |
 | `speech/src/request.rs` | One request until its last answer, how it is stopped, and why it failed |
 | `speech/src/listen.rs` | A dictation and the wait for the wake word, which go on when the service comes back |
-| `speech/src/talk.rs` | Messages of JSON and raw sound over a socket |
+| `speech/src/talk.rs` | Messages of JSON and raw bytes over a socket, also those of `reader` |
 
 ## `model`, `records`, `pictures`: what every request needs
 
