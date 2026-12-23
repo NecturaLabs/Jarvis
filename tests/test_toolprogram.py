@@ -355,6 +355,7 @@ _UNREADABLE = {
     "very deep": _nested(900),
     "half a character": "\ud800",
     "long": "x" * toolprogram.LONGEST_LINE,
+    "a field without a number": {json.loads("NaN"): 1},
 }
 
 
@@ -433,12 +434,75 @@ def test_a_call_the_program_could_not_read_is_as_one_it_does_not_take(
 
 
 @pytest.mark.parametrize(
-    "said", ["what", '{"type": "tool_result", "id": "1"}', '{"id": "1"}', "[]"]
+    "said",
+    ["what", "[]", '["id", "1"]', '{"id": 1}', '{"result": {"id": "1"}, NaN}', '{"id": "1'],
 )
-def test_an_unreadable_answer_ends_the_program(program: Make, said: str) -> None:
+def test_an_unreadable_answer_to_nobody_ends_the_program(program: Make, said: str) -> None:
     script = program(f"hear()\nlink.sendall({said.encode()!r} + b'\\n')\nhear()\n")
 
     assert _ask(script.link) == {}
+    assert script.link.pid == 0
+
+
+# Of the call 1, with what a page can hold: another call's number.
+_OTHER = r'"a \", \"id\": \"2", "b": {"id": "2"}'
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        b'{"type": "tool_result", "id": "1"}',
+        b'{"id": "1"}',
+        b'{"id": "1", "type": "tool_result", "result": {"text": "cut off',
+        f'{{"result": {{"a": {_OTHER}, "c": [nan]}}, "id": "1"}}'.encode(),
+        b'{"result": "\\\\", "id": "1", "text": "\xff"}',
+        b'{"id": "1", "result": ' + b"[" * 100_000 + b"]" * 100_000 + b"}",
+    ],
+    ids=["no result", "no type", "cut off", "another within", "no text", "very deep"],
+)
+def test_an_unreadable_answer_ends_only_its_call(
+    program: Make, said: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program(f"""
+        first = hear()
+        second = hear()
+        link.sendall({said!r} + b"\\n")
+        cancel = hear()
+        answer(second, told=cancel)
+        while True: answer(hear(), ok=True)
+    """)
+    answers: dict[str, object] = {}
+
+    def ask(name: str) -> None:
+        answers[name] = _ask(script.link, name, within=20.0)
+
+    calls = [threading.Thread(target=ask, args=(name,)) for name in ("first", "second")]
+    until = time.monotonic() + 10
+    for sent, call in enumerate(calls, start=2):  # the hello, and each call
+        call.start()
+        while len(script.told) < sent and time.monotonic() < until:
+            time.sleep(0.01)
+    for call in calls:
+        call.join(10)
+
+    # As after a crash for the one, and the program is told; nothing happened to the other.
+    assert answers == {"first": {}, "second": {"told": {"type": "cancel", "id": "1"}}}
+    assert _ask(script.link) == {"ok": True}
+    assert script.starts == 1
+    # Another test's program may say only now that it ended.
+    unread = [r.__dict__ for r in caplog.records if r.__dict__.get("event") == "tools.line.unread"]
+    assert len(unread) == 1
+    assert "cut off" not in str(unread)
+
+
+def test_a_long_line_without_its_end_is_looked_through_quickly(program: Make) -> None:
+    line = r"""b'{"a": "' + b'\\"' * 500_000 + b"\\" + b"\n" """
+    script = program(f"hear()\nlink.sendall({line})\nhear()\n")
+    started = time.monotonic()
+
+    assert _ask(script.link, within=60.0) == {}
+
+    assert time.monotonic() - started < 10
 
 
 # --- the web tools when it fails ------------------------------------------------------------------

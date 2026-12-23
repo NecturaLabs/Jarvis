@@ -1100,7 +1100,11 @@ mod tests {
         .map(|(at, value)| call(100 + at, value).into_bytes())
         .collect();
         let long = usize::try_from(LONGEST_LINE).unwrap();
-        bad.push(call(100 + bad.len(), &format!("\"{}\"", "x".repeat(3 * long))).into());
+        // The part that is not read any more may look like a whole call, and is none.
+        let mut cut = call(100 + bad.len(), "\"");
+        cut.truncate(cut.rfind("\"}, \"session\"").unwrap());
+        cut.push_str(&"x".repeat(long - cut.len()));
+        bad.push((cut + &call(300, "1") + &"x".repeat(long)).into());
         bad.push(b"{\"args\": {\"id\": \"1\", \"a\": [\"]\", NaN]}, \"id\": \"109\"}".into());
         bad.push(b"{\"type\": \"no such type\", \"id\": \"110\", \"a\": \"\xff\"}".into());
         for (at, line) in bad.iter().enumerate() {

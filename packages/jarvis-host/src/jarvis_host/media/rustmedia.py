@@ -25,6 +25,7 @@ from jarvis_host.audioerror import AudioError
 from jarvis_host.media import download, watch
 from jarvis_host.media.download import Downloads, owner_address
 from jarvis_host.media.watch import Watcher
+from jarvis_host.toolprogram import UnsendableError, check
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -176,10 +177,15 @@ class RustWatcher(Watcher):
         if samples is None:
             return None
         try:
-            return self._transcribe(samples, piece["limit"])
+            words = self._transcribe(samples, piece["limit"])
+            check({"words": words})
         except AudioError as exc:  # Voxtype missing, failed or too slow: say so, go on
             log.warning("a piece of a video's sound was not transcribed: %s", exc)
             return None
+        except UnsendableError as exc:  # the program goes on without them, as above
+            log.warning("the words of a piece of a video's sound were not used: %s", exc)
+            return None
+        return words
 
 
 def _samples(file: Path, first: int, end: int) -> bytes | None:
