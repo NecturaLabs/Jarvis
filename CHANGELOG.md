@@ -1299,6 +1299,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the terminal.
 - Jarvis Web goes on with its own context window when the model server names one it cannot have. On the Rust engine
   every request ended.
+- The Rust engine reads a file again after somebody else changed it, and after a restart in the middle of a request.
+  It took the second read for a repeated one, so Jarvis could not change the file.
+- The Rust engine no longer loads the first part of a guide a second time when the model asks for it by number.
+- A request that the model server turns down ends at once. On the Rust engine it was sent again for over two minutes.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
 - A name in `files.deny` now also shuts a file whose name stores an accent apart from its letter, as some systems do.
 - Jarvis Web's instructions no longer name `browser_preview` when you have switched it off.

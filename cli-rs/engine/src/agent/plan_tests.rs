@@ -604,6 +604,15 @@ fn blocked_searches_stop_without_blocking_independent_work() {
 }
 
 #[test]
+fn the_first_part_of_a_guide_is_the_same_read_with_or_without_its_number() {
+    let mut turn = Turn::default();
+    assert!(turn.new_call("read_skill", &json!({"name":"security"})));
+    assert!(!turn.new_call("read_skill", &json!({"name":"security","part":1})));
+    assert!(turn.new_call("read_skill", &json!({"name":"security","part":2})));
+    assert!(!turn.new_call("read_skill", &json!({"part":2,"name":"security"})));
+}
+
+#[test]
 fn inspection_progress_tracks_pages_revisions_and_direction_but_keeps_denials() {
     let mut turn = Turn::default();
     let args = json!({"path":"demo"});

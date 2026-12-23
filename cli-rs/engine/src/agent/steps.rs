@@ -1075,6 +1075,13 @@ impl<H: Host> Runtime<H> {
             let fits = validate(schemas, name, &mut args) || self.given.amounts_fit(name, &args);
             let allowed = !stopped && !refused && fits;
             let vetoed = state.vetoed(name);
+            if name == "read_file"
+                && state.made(name, &args)
+                && let Some(path) = args["path"].as_str()
+                && self.host.reads_anew(path)
+            {
+                state.forget_call(name, &args); // somebody else changed the file meanwhile
+            }
             // Counted as made even if its result is unknown, so the same action is refused.
             let fresh = (kept.is_some() || allowed && !vetoed)
                 && (state.new_call(name, &args) || kept.is_some());

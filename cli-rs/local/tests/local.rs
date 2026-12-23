@@ -774,6 +774,23 @@ fn denied_editor_edits_cannot_move_to_a_different_script() {
 
 #[cfg(unix)]
 #[test]
+fn a_file_somebody_else_changed_may_be_read_again() {
+    let f = Fixture::new();
+    fs::write(f.root.join("code"), "one").unwrap();
+    let mut l = f.local("yolo", false);
+    let read = |l: &mut Local| call(l, "read_file", json!({"path":"code"}));
+    assert!(!l.reads_anew("code"));
+    assert_eq!(read(&mut l)["ok"], true);
+    assert!(!l.reads_anew("code"));
+    assert_eq!(read(&mut l)["category"], "repeated");
+    fs::write(f.root.join("code"), "two").unwrap();
+    assert!(l.reads_anew("./code"));
+    assert!(read(&mut l)["text"].as_str().unwrap().contains("two"));
+    assert!(!l.reads_anew("code"));
+}
+
+#[cfg(unix)]
+#[test]
 fn stale_file_attempt_does_not_reset_an_unrelated_duplicate_guard() {
     let f = Fixture::new();
     let mut l = f.local("yolo", false);

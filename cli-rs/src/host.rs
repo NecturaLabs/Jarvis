@@ -375,6 +375,9 @@ impl Workspace for Client {
     fn revision_key(&self, path: &str) -> Option<String> {
         self.local.revision_key(path)
     }
+    fn reads_anew(&mut self, path: &str) -> bool {
+        self.local.reads_anew(path)
+    }
     fn shown_args(&self, args: &Value) -> Value {
         self.local.shown_args(args)
     }

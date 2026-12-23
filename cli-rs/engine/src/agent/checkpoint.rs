@@ -312,6 +312,7 @@ impl<H: Host> Runtime<H> {
         };
         let mut progress = saved.progress;
         progress.state.given = self.given.clone();
+        progress.state.read_afresh();
         progress.guard.given = self.given.clone();
         progress.guard.status.clone_from(&self.abilities.status);
         progress.speech.said(since.said);

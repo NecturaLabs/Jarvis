@@ -732,6 +732,11 @@ impl Workspace for Program {
             None => Some(path.to_owned()),
         }
     }
+    fn reads_anew(&mut self, path: &str) -> bool {
+        self.local
+            .as_mut()
+            .is_some_and(|local| local.reads_anew(path))
+    }
     fn shown_args(&self, args: &Value) -> Value {
         self.local
             .as_ref()
