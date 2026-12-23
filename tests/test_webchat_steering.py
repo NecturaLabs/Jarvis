@@ -190,6 +190,7 @@ def test_the_worker_reads_its_request_line_then_steers(
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
 
     monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
 
     assert seen == {"effort": "medium", "steers": ["Be brief."]}
@@ -451,6 +452,7 @@ def test_the_worker_takes_the_served_window_from_its_request_line(
     monkeypatch.setattr(worker, "answer", fake_answer)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
     monkeypatch.setattr(watch, "RELAY", None)
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
     assert seen == {"window": 65536}
 

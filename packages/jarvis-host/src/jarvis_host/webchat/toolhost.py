@@ -5,10 +5,10 @@ asked of the server, which checks the call and hands it to this program, in a se
 same user. Nothing here talks to a model or decides what to do next.
 
 One JSON object per line. The server sends the set-up first, then `{"call": {...}}`,
-`{"words": ...}` for what the user added, the answers `watched`, `scoped` and `verified`,
+`{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
-for all. This program writes `ready`, `result`, `finished`, the questions `scope` and `verify`, and
-the worker's own lines `alive`, `watch` and `shown_image`.
+for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
+`leaves`, and the worker's own lines `alive`, `watch` and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -36,7 +36,13 @@ from jarvis.agent.longrun import heard_again, take_in
 from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    Request,
+    Result,
+    request_scope,
+    validate_args,
+)
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
@@ -50,9 +56,10 @@ from jarvis_host.webchat.sandbox import TOOL_PROGRAM
 from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
+from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from jarvis.model import Thinking
     from jarvis.operations import Operation, Registry
@@ -301,6 +308,7 @@ class Inbox:
     videos: VideoRelay
     calls: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
     answers: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
+    _asking: threading.Lock = field(default_factory=threading.Lock)
 
     def ask(self, question: dict[str, object]) -> dict[str, Any]:
         """Ask the server, and wait for its answer: one question at a time.
@@ -308,9 +316,11 @@ class Inbox:
         Raises:
             ModelCancelledError: the request ended first.
         """
-        childio.emit(question)
-        answer = self.answers.get()
+        with self._asking:
+            childio.emit(question)
+            answer = self.answers.get()
         if answer is None:
+            self.answers.put(None)  # for whoever asks next
             raise ModelCancelledError
         return answer
 
@@ -329,7 +339,7 @@ class Inbox:
                     self.clock.stopped.set()
                 elif "cancel" in message:
                     self.clock.withdrawn.add(str(message["cancel"]))
-                elif "scoped" in message or "verified" in message:
+                elif not message.keys().isdisjoint({"scoped", "verified", "left"}):
                     self.answers.put(message)
                 else:
                     self.calls.put(message)
@@ -338,6 +348,14 @@ class Inbox:
             self.videos.answer(None)
             self.answers.put(None)
             self.calls.put(None)
+
+
+def leaves(inbox: Inbox, addresses: Sequence[str]) -> list[str]:
+    """Ask the server which of these addresses may not be reached, and why ("" for one that may)."""
+    whys = inbox.ask({"leaves": list(addresses)}).get("left")
+    if isinstance(whys, list) and len(whys) == len(addresses):
+        return [why if isinstance(why, str) else NO_WEB for why in whys]
+    return [NO_WEB] * len(addresses)
 
 
 def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
@@ -392,6 +410,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     proof.began = began if type(began) is int else None
     sites = SiteTools(proof, objs(first.get("sites")))
     found = restore_web_state(first.get("web_state", ""))
+    found.leaves = lambda addresses: leaves(inbox, addresses)
     # It is never asked: the engine speaks with the model, through the server.
     model = StrataModel(config.ModelConfig(), "", pin_prefix=False)
     kept: list[Registry] = []

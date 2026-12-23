@@ -193,6 +193,8 @@ class Server(BoundedServer):
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
         site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
+        if (accounts := site.auth_store) is not None:
+            site.chat.still_owner = accounts.is_owner
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
         super().__init__(("127.0.0.1", port), Handler, MAX_CONNECTIONS, bind=bind)
@@ -497,9 +499,7 @@ class Handler(HttpHandler):
                 artifact_api.OWNER_READS,
                 lambda: self._workspace(artifact_api.owner_read(self._site, account, path, query)),
             )
-        )
-        simple.update(
-            dict.fromkeys(
+            | dict.fromkeys(
                 site_api.OWNER_READS,
                 lambda: self._workspace(site_api.owner_read(self._site, account, path)),
             )
@@ -901,7 +901,9 @@ class Handler(HttpHandler):
     def _gateway_socket(self, query: str) -> None:
         self.close_connection = True
         site = self._site
-        model = gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers)
+        model = gateway.Gateway(
+            site.computers(), site.usage_store(), site.chat, site.testers, research=site.research
+        )
         if refused := gateway_socket.serve(
             self.connection, self.headers, query, model, self.standing
         ):

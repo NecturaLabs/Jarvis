@@ -115,10 +115,7 @@ _CHANGES = frozenset({"CHANGE", "FILES", "SHELL", UNFINISHED})
 WRITERS: frozenset[str] = frozenset(contract.CHOICES["web_writers"])
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
 TRANSIENT = {"switch_model", "todo_write", "think_harder", "no_action", "browser_act"}
-INTERRUPTED = (
-    "This run was interrupted. I couldn't reconcile the last action with its checkpoint. "
-    "I stopped without repeating it. Inspect the workspace before continuing."
-)
+INTERRUPTED: str = contract.TEXTS["service"]["interrupted"]
 MAX_SEARCH_FAILURES = 3
 MAX_PARTS = 64
 MAX_CHECKS = 32

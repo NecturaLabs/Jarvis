@@ -8,6 +8,7 @@ import contextlib
 import fcntl
 import io
 import json
+import logging
 import os
 import pty
 import resource
@@ -26,7 +27,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from jarvis import __version__, config, contract, logread, paths
+from jarvis import __version__, config, config_migrate, contract, logread, paths
 from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import modes, privacy, services
 from jarvis_host.cli import data, parser, start, status
@@ -206,7 +207,7 @@ def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> N
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    done = _ask(environment, "unload")  # one that Python always answers
+    done = _ask(environment, "acp")  # one that Python always answers
 
     assert done.returncode == 127
     assert "cannot be started" in done.stderr
@@ -689,6 +690,11 @@ class _Answers(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.path += f" {self.headers['Content-Type']} {body}"
+        self.do_GET()
+
     @override
     def log_message(self, format: str, *args: object) -> None:
         """Say nothing."""
@@ -752,6 +758,60 @@ def test_a_model_file_that_is_gone_is_told(
     (state / "model.gguf").unlink()
 
     assert "is its drive mounted?" in _same(environment, capsys, "status").stdout
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ({"ok": True}, 0),
+        (b"HTTP/1.1 204 No Content\r\n\r\n", 0),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno", 0),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{", 1),
+        (b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n", 1),
+        (b"HTTP/1.1 302 Found\r\nLocation: /v1/models\r\nContent-Length: 0\r\n\r\n", 1),
+        (b"no HTTP", 1),
+        (b"", 1),
+        (None, 1),
+    ],
+)
+def test_the_model_is_unloaded_by_one_request(
+    environment: Path,
+    model_server: _ModelServer,
+    capsys: pytest.CaptureFixture[str],
+    answer: object,
+    *,
+    code: int,
+) -> None:
+    asked = "/v1/unload application/json {}"
+    model_server.answers[asked] = answer
+
+    got = _ask(environment, "unload")
+
+    assert model_server.asked == [(asked, "Bearer a-key")]
+    assert got.returncode == code
+    assert _same(environment, capsys, "unload").stdout == got.stdout
+    assert _same(environment, capsys, "unload", "--agent").returncode == code
+    assert model_server.asked == [(asked, "Bearer a-key")] * 5
+
+
+@pytest.mark.usefixtures("state")
+def test_a_model_that_cannot_be_asked_is_not_unloaded(
+    environment: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    settings = paths.config_dir() / "config.toml"
+    with socket.create_server(("127.0.0.1", 0)) as once:
+        port = once.getsockname()[1]  # no one listens there any more
+    settings.write_text(f"[strata]\nport = {port}\n", encoding="utf-8")
+
+    assert "could not unload" in _same(environment, capsys, "unload").stdout  # there is no key
+    write_private(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
+    assert _same(environment, capsys, "unload").returncode == 1
+    assert _ask(environment, "unload", "now").returncode == 7
+    settings.write_text(
+        '[strata]\nmode = "remote"\n[model]\nbase_url = "https://x.example/v1"\n', encoding="utf-8"
+    )
+    assert _ask(environment, "unload").returncode == 7
 
 
 def test_no_request_is_sent_without_a_key(
@@ -1056,6 +1116,22 @@ def test_how_long_the_spotify_login_lasts_is_told(
     assert shown.splitlines()[2] == said
 
 
+@pytest.mark.parametrize("token", ["access_token", "refresh_token"])
+@pytest.mark.parametrize("held", [None, "", 1])
+def test_a_spotify_login_without_one_of_its_tokens_is_left_to_python(
+    environment: Path, state: Path, units: Units, token: str, held: object
+) -> None:
+    units("inactive", "inactive")
+    login: dict[str, object] = {"access_token": "a", "refresh_token": "b", "expires_at": 1}
+    write_private_json(state / "spotify-token.json", login)
+    assert _ask(environment).returncode == 0
+
+    login[token] = held
+    write_private_json(state / "spotify-token.json", login)
+
+    assert _ask(environment).returncode == 7
+
+
 @pytest.mark.parametrize("name", ["pc-audio-authority.json", "spotify-token.json"])
 @pytest.mark.parametrize("holds", ["", "[]", '{"version": 2}', "open to others", "a link"])
 def test_a_private_file_that_is_not_as_written_is_left_to_python(
@@ -1184,6 +1260,114 @@ def _acting(reply: bytes | None) -> Generator[list[bytes]]:
         finally:
             door.shutdown(socket.SHUT_RDWR)
             place.unlink()
+
+
+# Of a release that asked before it acted, with two settings that nothing reads any more.
+OLD_SETTINGS = "schema_version = 1\n[model]\nmax_tokens = 5\n[chat]\nresume = 5\n"
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize(
+    "words",
+    [
+        [],
+        *(
+            [*words, *agent]
+            for words in (["speed"], ["wake"], ["pc-audio"], ["status"])
+            for agent in ([], ["--agent"])
+        ),
+        ["status", "--json"],
+    ],
+)
+def test_settings_no_longer_read_are_named_and_the_program_goes_on(
+    environment: Path,
+    units: Units,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    words: list[str],
+) -> None:
+    """The stand-in for Python would end with 7, so who answered is seen, too."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS, encoding="utf-8")
+    # As in a process of its own: it said none of it before, and no one but it collects the log.
+    monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
+    monkeypatch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
+
+    with _service(json.dumps(STATUS).encode() + b"\n"):
+        got = _ask(environment, *words)
+        code = start.main(words)
+
+    said = capsys.readouterr()
+    assert (got.stdout, got.stderr, got.returncode) == (said.out, said.err, code)
+    names = ["model.max_tokens", "chat.resume"]
+    notes = [f"config: {name} is no longer read; remove it" for name in names]
+    if "--agent" in words:
+        assert (json.loads(got.stdout)["errors"], got.stderr) == (notes, "")
+    else:
+        assert got.stderr.splitlines() == notes
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("words", [[], ["status"], ["speed"], ["wake", "--agent"], ["logs"]])
+@pytest.mark.parametrize("fault", ["no_such_key = 1\n", "[strata]\nmode = 5\n", "[chat\n"])
+def test_settings_no_longer_read_beside_wrong_ones_are_named_by_python_alone(
+    environment: Path, units: Units, words: list[str], fault: str
+) -> None:
+    """Python names them when it reads the file, so a word of this program would be the second."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS + fault, encoding="utf-8")
+
+    done = _ask(environment, *words)
+
+    assert (done.returncode, done.stderr) == (7, "")
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("words", [[], ["status"]])
+def test_settings_no_longer_read_are_named_once_when_python_has_to_answer(
+    environment: Path, units: Units, words: list[str]
+) -> None:
+    """The settings are right here, and what comes after them is for Python."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    settings = OLD_SETTINGS + '[strata]\nmode = "remote"\nurl = "https://x.example"\n'
+    (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
+    assert config.load().strata.mode == "remote"
+
+    done = _ask(environment, *words)
+
+    assert (done.returncode, done.stderr) == (7, "")
+
+
+def test_settings_no_longer_read_are_named_when_the_model_is_unloaded(
+    environment: Path, model_server: _ModelServer
+) -> None:
+    settings = paths.config_dir() / "config.toml"
+    settings.write_text(OLD_SETTINGS + settings.read_text(encoding="utf-8"), encoding="utf-8")
+    model_server.answers["/v1/unload application/json {}"] = {"ok": True}
+
+    done, told = _ask(environment, "unload"), _ask(environment, "unload", "--agent")
+
+    notes = done.stderr.splitlines()
+    assert [note.split()[1] for note in notes] == ["model.max_tokens", "chat.resume"]
+    assert (json.loads(told.stdout)["errors"], told.stderr) == (notes, "")
+    assert len(model_server.asked) == 2
+
+
+@pytest.mark.usefixtures("state")
+def test_settings_no_longer_read_are_named_before_the_journal(
+    environment: Path, stub_program: Callable[..., Path]
+) -> None:
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS, encoding="utf-8")
+    _journal(stub_program, json.dumps(UNIT | {"MESSAGE": "here"}) + "\n")
+
+    done = _ask(environment, "logs")
+
+    assert (done.returncode, done.stderr.count("is no longer read")) == (0, 2)
+    assert done.stdout.endswith("here\n")
 
 
 @pytest.mark.usefixtures("state")
@@ -1646,6 +1830,32 @@ def test_nothing_is_deleted_when_the_list_cannot_be_shown(
     os.close(write)
     assert (done.returncode, done.stderr) == (1, "")
     assert _left(state) == before
+
+
+def test_a_copy_the_user_made_of_the_memory_is_left(
+    environment: Path,
+    state: Path,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Jarvis makes no `memory.sqlite.backup`, so it is a file like any it does not know."""
+    units("inactive", "inactive")
+    monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
+    _keep(state / "memory.sqlite", "the memory")
+    copy = _keep(state / "memory.sqlite.backup", "the user's copy")
+    typed = "forget everything\n"
+
+    first = _forget(environment, typed, "--everything")
+
+    assert (first.returncode, "deleted long-term memory" in first.stdout) == (0, True)
+    assert not (state / "memory.sqlite").exists()
+    second = _forget(environment, typed, "--everything")
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    assert start.main(["forget", "--everything"]) == second.returncode == 0
+    assert second.stdout == capsys.readouterr().out
+    assert second.stdout == "Nothing is kept: there is nothing to forget.\n"
+    assert copy.read_text(encoding="utf-8") == "the user's copy"
 
 
 def test_nothing_kept_asks_nothing(

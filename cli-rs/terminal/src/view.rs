@@ -1,5 +1,6 @@
 use crate::{
     app::{App, Panel, Status},
+    callers,
     draft::{Editor, Point},
     field,
     platform::{self, Local},
@@ -72,6 +73,8 @@ impl App {
         let panel = self.panel.is_some();
         let approval = self.approval();
         let trust = self.awaiting_trust;
+        // Callers speak, so there is no box to type into and no line below it.
+        let apps = callers::heard(&self.data);
         let top = if !trust && h >= if approval { 15 } else { 12 } {
             4 + usize::from(h >= 20)
         } else {
@@ -91,8 +94,11 @@ impl App {
                 || editor.rows.len() + bottom + 3 < space
                 || self.hint.is_some()
                 || self.history.away());
-        let available = space - bottom - 2 * usize::from(rules) - usize::from(gap_row);
-        let count = if panel || trust {
+        let lines = if apps.is_some() { 1 } else { 2 };
+        let available = space - bottom - lines * usize::from(rules) - usize::from(gap_row);
+        let count = if apps.is_some() {
+            0
+        } else if panel || trust {
             usize::from(rules)
         } else {
             editor
@@ -261,13 +267,20 @@ impl App {
             rows.push(row);
         }
 
-        if rules {
+        if rules && apps.is_none() {
             rows.push(Row::new(&"─".repeat(w), rule));
         }
         if bottom == 1 && self.renaming && !panel {
             rows.push(crate::menu::hints(
                 "Session name  ENTER save  ESC cancel",
                 w,
+            ));
+        } else if let Some(apps) = apps.as_ref().filter(|_| bottom == 1) {
+            rows.push(callers::footer(
+                apps,
+                w,
+                self.exiting.is_some(),
+                callers::at_work(self),
             ));
         } else if bottom == 1 {
             let label = self
@@ -289,12 +302,13 @@ impl App {
             rows.push(footer);
         }
         self.pointer.highlight(&mut rows);
-        let cursor = (!trust && !panel && self.draft.range().is_empty()).then(|| {
-            (
-                input.start + editor.cursor.0 - first,
-                editor.cursor.1.min(w - 1),
-            )
-        });
+        let cursor =
+            (!trust && !panel && apps.is_none() && self.draft.range().is_empty()).then(|| {
+                (
+                    input.start + editor.cursor.0 - first,
+                    editor.cursor.1.min(w - 1),
+                )
+            });
         debug_assert_eq!(rows.len(), h);
         Frame {
             rows,

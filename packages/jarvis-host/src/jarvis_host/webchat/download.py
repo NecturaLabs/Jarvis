@@ -10,6 +10,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.web.page import PageError, public_download
+from jarvis_host.web.found import NotSentError
 from jarvis_host.web.ops import written_addresses
 from jarvis_host.webchat import workspaces
 
@@ -20,13 +21,16 @@ if TYPE_CHECKING:
     from jarvis_host.web.found import Found
 
 
-def _fetch(url: str, request: Request) -> bytes:
+def _fetch(url: str, request: Request, found: Found) -> bytes:
     try:
         return public_download(
             url,
             workspaces.MAX_DOWNLOAD_BYTES,
             cancelled=lambda: request.cancelled() or request.time_left() <= 0,
+            refuse=found.followed(url, lambda _url: False),
         )
+    except NotSentError as exc:
+        raise OperationRefusedError(str(exc), category="blocked") from exc
     except PageError as exc:
         raise OperationError("Public download failed. Check the address and 50 MiB limit.") from exc
 
@@ -46,7 +50,7 @@ def operation(root: Path, found: Found) -> Operation:
             raise OperationRefusedError("Use a user-supplied URL or a search result number.")
         if not url:
             raise OperationRefusedError("No matching search result.")
-        data = _fetch(url, request)
+        data = _fetch(url, request, found)
         if request.cancelled() or request.time_left() <= 0:
             raise OperationRefusedError("Download stopped.", category="cancelled")
         path = str((root / args["path"]).relative_to(root))

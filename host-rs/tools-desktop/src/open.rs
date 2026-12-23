@@ -200,6 +200,12 @@ pub fn spare_game(
     Err(Failed::refused(say("open", "beside", &with)).outside(say("open", step, &[])))
 }
 
+/// Whether the windows belong to more than one process.
+fn are_of_several<'a>(windows: impl Iterator<Item = &'a Placed>) -> bool {
+    let processes: BTreeSet<_> = windows.map(|window| window.identity.3).collect();
+    processes.len() > 1
+}
+
 struct Opening<'a> {
     named: Named<'a>,
     /// Finds the class of its windows.
@@ -251,14 +257,8 @@ impl Opening<'_> {
         let Some(windows) = self.gather(moving) else {
             return Ok(self.unsure(self.say("lost", &[])));
         };
-        let astray = windows
-            .iter()
-            .filter(|window| window.workspace != self.workspace);
-        let mut places: Vec<_> = astray.map(|window| at(&window.workspace)).collect();
-        if !places.is_empty() {
-            places.sort();
-            places.dedup();
-            return Ok(self.unsure(self.say("stayed", &[("places", &places.join(", "))])));
+        if let Some(text) = self.astray(&windows) {
+            return Ok(self.unsure(text));
         }
         let text = self.say("opened", &[]);
         Ok(Opened {
@@ -347,9 +347,24 @@ impl Opening<'_> {
         }
     }
 
+    /// Where its windows are, when some are not where they belong.
+    fn astray(&self, windows: &[Placed]) -> Option<String> {
+        let is_astray = |window: &&Placed| window.workspace != self.workspace;
+        windows.iter().find(is_astray)?;
+        let is_several = are_of_several(windows.iter());
+        let told = windows
+            .iter()
+            .filter(|window| is_several || is_astray(window));
+        let places: BTreeSet<_> = told.map(|window| at(&window.workspace)).collect();
+        let places = places.into_iter().collect::<Vec<_>>().join(", ");
+        let what = if is_several { "several" } else { "stayed" };
+        Some(self.say(what, &[("places", &places)]))
+    }
+
     /// Moves its windows to where they belong, and gives them all as they are then, or nothing when
     /// Hyprland does not answer. One that is fullscreen stays, and so does one beside a fullscreen game
-    /// or that would come beside one. None is moved after `moving`: the PC may have slept since.
+    /// or that would come beside one. All stay when they belong to several processes: the user may have
+    /// opened one meanwhile. None is moved after `moving`: the PC may have slept since.
     fn gather(&self, moving: Until) -> Option<Vec<Placed>> {
         let windows = self.desktop.placed().unwrap_or_default();
         let is_held = |workspace: &str| {
@@ -363,13 +378,11 @@ impl Opening<'_> {
         } else {
             self.workspace.to_owned()
         };
-        for window in windows.iter().filter(|window| self.is_its(window)) {
+        let its = || windows.iter().filter(|window| self.is_its(window));
+        let may_move = !moving.is_over() && !are_of_several(its());
+        for window in its() {
             let is_astray = window.workspace != self.workspace && !window.fullscreen;
-            if !moving.is_over()
-                && is_astray
-                && !is_held(&window.workspace)
-                && !is_held(self.workspace)
-            {
+            if may_move && is_astray && !is_held(&window.workspace) && !is_held(self.workspace) {
                 let address = quoted(&format!("address:{}", window.address()));
                 self.desktop.run(&format!(
                     "hl.dispatch(hl.dsp.window.move({{ workspace = {target}, follow = false, window = {address} }}))"

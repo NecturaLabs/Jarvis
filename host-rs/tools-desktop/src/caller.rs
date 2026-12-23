@@ -56,6 +56,11 @@ pub fn asked_now(caller: Option<&Caller>, action: &str) -> Result<(), Failed> {
     only(caller.is_some_and(now), action)
 }
 
+/// Refuses `action` to all but what the user said just now, as nothing asks them first.
+pub fn own_words_only(caller: Option<&Caller>, action: &str) -> Result<(), Failed> {
+    only(own_words(caller), action)
+}
+
 /// Whether it is what the user said just now, and nobody else and no job.
 pub fn own_words(caller: Option<&Caller>) -> bool {
     caller.is_some_and(|caller| caller.is_users() && !caller.scheduled && !caller.overlap)

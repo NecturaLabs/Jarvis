@@ -507,6 +507,7 @@ def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
 
     monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
 
     assert [model.pin_prefix for model in used] == [False]

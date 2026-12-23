@@ -1,5 +1,12 @@
 {
+  "prompt": {
+    "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
+  },
+  "transcript": {
+    "cut": "[... cut: the rest was longer than a transcript keeps]"
+  },
   "service": {
+    "interrupted": "This run was interrupted. I couldn't reconcile the last action with its checkpoint. I stopped without repeating it. Inspect the workspace before continuing.",
     "maintenance": "Jarvis is temporarily under maintenance. Please try again later.",
     "terms_first": "Accept the terms of use first."
   },
@@ -98,6 +105,12 @@
     "search": "Search is unavailable right now. Use any results already retrieved.",
     "reddit": "Reddit archive is unavailable. Use indexed results and note any missing comments.",
     "reddit_thread": "Reddit thread is not archived yet. Check indexed results for this post."
+  },
+  "filter": {
+    "unchecked": "This web request could not be checked, so nothing was sent. It can be tried again.",
+    "no_web": "The web cannot be used right now, so nothing was sent. Tell the user so in one sentence.",
+    "too_long": "This is too long to be checked, so nothing was sent. Send it in shorter parts.",
+    "too_many": "This request has already contacted as many new sites as it may, so nothing was sent. Go on with what is there, or ask the user to go on in a new message."
   },
   "web_note": {
     "unknown_url": "Note: that URL was not in the search results. Open a returned URL from web_search with web_read instead of guessing links.",

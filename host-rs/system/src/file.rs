@@ -9,7 +9,7 @@ use std::{
 
 use jarvis_contracts::{Json, TEXTS};
 use rustix::{
-    fs::{CWD, Mode, OFlags, ResolveFlags, openat, openat2},
+    fs::{CWD, Mode, OFlags, openat},
     io::Errno,
     process::getuid,
 };
@@ -44,10 +44,15 @@ impl Refusal {
     }
 }
 
-/// Opens the folder at `path`, an absolute one, to read what is in it. It follows no link on the way.
+/// Opens the folder at `path`, an absolute one, to read what is in it. It follows no link on the way,
+/// and every folder on it must be one that may be listed, as in Python.
 pub fn open_folder(path: &Path) -> Result<OwnedFd, Errno> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    openat2(CWD, path, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS)
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut open = openat(CWD, "/", flags, Mode::empty())?;
+    for name in path.iter().skip(1) {
+        open = openat(&open, name, flags, Mode::empty())?;
+    }
+    Ok(open)
 }
 
 /// Whether a folder was not opened because a name on the way became a link or a file.
@@ -56,7 +61,7 @@ pub fn is_swapped(error: Errno) -> bool {
 }
 
 /// Opens the file at `path`, an absolute one, for reading. It follows no link on the way and never
-/// waits for a pipe. The folder it is in must be one that may be listed, as in Python. With `single`, a file with a second name on disk is refused.
+/// waits for a pipe. Its folder is opened as by [`open_folder`]. With `single`, a file with a second name on disk is refused.
 pub fn open_regular(path: &Path, single: bool) -> Result<File, Refusal> {
     let (Some(name), Some(within)) = (path.file_name(), path.parent()) else {
         return Err(Refusal::Folder);

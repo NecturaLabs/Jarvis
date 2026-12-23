@@ -205,6 +205,11 @@ def _game_on(windows: list[Placed], workspace: str) -> Placed | None:
     )
 
 
+def _of_several(windows: list[Placed]) -> bool:
+    """Whether the windows belong to more than one process."""
+    return len({w.identity.pid for w in windows}) > 1
+
+
 def _spare_fullscreen(
     windows: list[Placed], workspace: str, outcome: str, *, in_sight: bool = False
 ) -> None:
@@ -247,6 +252,17 @@ def _not_shown(name: str, origin: Origin, *, cut_short: bool) -> Result:
     """Say the program was started but its window was not seen, nor how it went."""
     how = "cut_short" if cut_short else "not_shown"
     text = _SAID[how].format(name=name, seconds=f"{OPEN_WAIT_S:g}")
+    return Result(text, origin, ok=False, acted=True)
+
+
+def _astray(name: str, windows: list[Placed], workspace: str, origin: Origin) -> Result:
+    """Say where the program's windows are, some of which are not on `workspace`."""
+    several = _of_several(windows)
+    strays = [w for w in windows if several or w.workspace != workspace]
+    places = ", ".join(sorted({_where(_place_named(w.workspace)) for w in strays}))
+    text = _SAID["several" if several else "stayed"].format(
+        name=name, places=places, place=_where(_place_named(workspace))
+    )
     return Result(text, origin, ok=False, acted=True)
 
 
@@ -441,13 +457,11 @@ class AppOps:
             return _not_shown(name, origin, cut_short=request.cancelled())
         self._gather(mine, workspace)
         self._sleep(SETTLE_S)
-        strays = self._gather(mine, workspace)
-        if strays is None:
+        shown = self._gather(mine, workspace)
+        if shown is None:
             return Result(_SAID["lost"].format(name=name), origin, ok=False, acted=True)
-        if strays:
-            places = ", ".join(sorted({_where(_place_named(w.workspace)) for w in strays}))
-            text = _SAID["stayed"].format(name=name, places=places, place=_where(place))
-            return Result(text, origin, ok=False, acted=True)
+        if any(w.workspace != workspace for w in shown):
+            return _astray(name, shown, workspace, origin)
         if request.foreign:
             self._note_spawned(mine, since)
         text = _SAID["opened"].format(name=name, place=_where(place))
@@ -492,15 +506,17 @@ class AppOps:
             return []
 
     def _gather(self, mine: Callable[[Placed], bool], workspace: str) -> list[Placed] | None:
-        """Move the program's windows that are elsewhere to `workspace`; return those still out.
+        """Move the program's windows that are elsewhere to `workspace`; return them all then.
 
         A fullscreen window, and any window beside a fullscreen game, is never moved, and nothing
-        is moved onto a workspace that has such a game now. None: Hyprland did not answer.
+        is moved onto a workspace that has such a game now. Nor is any when they belong to several
+        processes: the owner may have opened one meanwhile. None: Hyprland did not answer.
         """
         target = hyprland.lua_string(workspace) if workspace == SPECIAL else workspace
         windows = self._read()
         held = {w.workspace for w in windows if w.fullscreen and may_be_game(w)}
-        for window in [w for w in windows if mine(w)]:
+        found = [w for w in windows if mine(w)]
+        for window in [] if _of_several(found) else found:
             moving = window.workspace != workspace and not window.fullscreen
             if moving and window.workspace not in held and workspace not in held:
                 address = hyprland.lua_string(f"address:{window.address}")
@@ -512,7 +528,7 @@ class AppOps:
             after = self._compositor.windows()
         except OperationError:
             return None
-        return [w for w in after if mine(w) and w.workspace != workspace]
+        return [w for w in after if mine(w)]
 
     def operations(self) -> list[Operation]:
         """Return `open_app` over the listed programs; none when the list is empty."""

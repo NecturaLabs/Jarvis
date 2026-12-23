@@ -70,6 +70,11 @@
       "jarvis_wav": "Jarvis WAV saved: {file}"
     }
   },
+  "unload": {
+    "done": "model unloaded",
+    "failed": "could not unload (busy or unreachable)",
+    "remote": "The remote model is managed on the backend. Run jarvisctl unload there."
+  },
   "control": {
     "line": "jarvis: {said}",
     "not_running": "not running (start it with `jarvisctl start`)",
@@ -685,6 +690,13 @@
                 "summary": "turn everyone but the owner away for now, or say if so",
                 "arguments": [
                   {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
+                ]
+              },
+              "filter": {
+                "summary": "show the web filters for everyone else, or switch one",
+                "arguments": [
+                  {"name": "name", "takes": "optional", "help": "the filter to switch"},
                   {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
                 ]
               },

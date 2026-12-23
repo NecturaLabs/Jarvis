@@ -21,6 +21,7 @@ pub struct Line {
     pub control: HashMap<String, String>,
     pub archive: Archive,
     pub memory: Memory,
+    pub unload: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,

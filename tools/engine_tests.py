@@ -23,7 +23,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MAKES_AN_AGENT = re.compile(r"\bAgent\b|\bfrom test_agent import\b|\bapp\.build\b")
+MAKES_AN_AGENT = re.compile(
+    r"\bAgent\b|\bfrom test_agent import\b|\bapp\.build\b"
+    r"|\bfrom jarvis_host\.app import\b.*\bbuild\b"
+)
 ELSEWHERE = re.compile(r"test_(webchat|engine)|test_product_rules|test_guards")
 PARTS = 4
 MOST_GIVEN_UP = 5  # a few tests have the engine work on something of its own
