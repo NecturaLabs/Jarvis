@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use fancy_regex::{Regex, escape};
+use fancy_regex::{Regex, RegexBuilder, escape};
 
 use crate::{listing::SPACE, path::Pure};
 
@@ -19,8 +19,12 @@ pub fn pattern(text: &str) -> Regex {
 }
 
 /// Whether a pattern with a name of the user's in it is in the text. One that cannot be looked for is not.
+/// The patterns take a few steps for each character, so words of any length are read to their end.
 fn has(pattern: &str, name: &str, text: &str) -> bool {
-    let found = Regex::new(&filled(pattern).replace("{name}", &escape(name)));
+    let pattern = filled(pattern).replace("{name}", &escape(name));
+    let found = RegexBuilder::new(&pattern)
+        .backtrack_limit(usize::MAX)
+        .build();
     found.is_ok_and(|found| found.is_match(text).unwrap_or(false))
 }
 
