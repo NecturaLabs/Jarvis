@@ -127,6 +127,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
 | `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/until.rs` | Until when a call may still change something |
+| `system/src/alone.rs` | One change in a folder at a time, by a lock that the programs in Python take too |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
