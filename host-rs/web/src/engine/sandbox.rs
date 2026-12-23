@@ -129,13 +129,13 @@ pub struct Lent {
 
 /// One request's sandbox. What was written for it goes when this is dropped.
 pub struct Prepared {
-    command: Vec<OsString>,
-    tmp: OwnedFd,
+    pub command: Vec<OsString>,
+    pub tmp: OwnedFd,
     pub shared: Private,
     /// What the user shut, as the engine takes it.
     pub shut: Value,
     /// Without it not all that the user shut could be kept from a command.
-    may_run: bool,
+    pub may_run: bool,
 }
 
 /// Does `work` on a thread that nobody else waits for, and gives it up after `limit`. What it came to

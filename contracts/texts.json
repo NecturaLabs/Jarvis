@@ -205,6 +205,7 @@
     "not_started": "Jarvis could not start that message. It waits first in the queue: try again."
   },
   "compaction": {
+    "running": "Compacting the conversation",
     "too_little": "There is too little conversation to save space by compacting.",
     "failed": "Summary failed. Kept the previous context.",
     "cancelled": "Compaction was cancelled.",
@@ -281,6 +282,8 @@
     "discord": "Enter a numeric Discord user ID."
   },
   "request": {
+    "unchecked": "Not run: what this request may change could not be checked.",
+    "unread_pictures": "The pictures sent with this message could not be read, so there is nothing to look at. Attach them again.",
     "added": "(The user adds, while you work on this request:)",
     "note": "(Jarvis's note, not the user's words, while you work on this request:)",
     "heard_more": "(More was heard in PC audio, while you work on this request:)",

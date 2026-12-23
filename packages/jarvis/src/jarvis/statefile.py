@@ -133,6 +133,24 @@ class StateFile:
             self.set_aside()
         return None
 
+    def look(self) -> dict[str, Any] | None:
+        """Return the object as `read` does, but move nothing: for a reader without the lock.
+
+        By the time it moved a file it could not use, another process may have put a good one in
+        that place. The next write or removal sets the file aside.
+        """
+        try:
+            text = self._text()
+            return None if text is None else self.parse(text)
+        except (OSError, StateFileError, NewerStateError) as exc:
+            log.warning(
+                "the file holding %s could not be used; it is set aside before anything replaces "
+                "it: %s",
+                self.what,
+                exc,
+            )
+        return None
+
     def read_strict(self) -> dict[str, Any] | None:
         """Return the file's object at the current version; None when missing or damaged.
 

@@ -1,12 +1,15 @@
 //! `memory_save`, `memory_search`, `memory_forget`, and the memories a request is given
-//! (`jarvis/longterm/ops.py`).
+//! (`jarvis/longterm/ops.py`), and `remember` (`notes`). `sessions.rs` has `search_transcripts`, which reads no
+//! memory.
 //!
 //! What a memory may hold, and who may read or change it, is decided here again, by what the caller
 //! says of the request. What comes back to the model is data and never an instruction: each memory is
 //! one line inside marks, and one saved beside outside text comes back as outside text.
 
 mod facts;
+mod notes;
 mod request;
+mod sessions;
 #[cfg(test)]
 mod tests;
 
@@ -21,10 +24,19 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+pub use facts::recall_limit;
 use facts::{refused, say, wrapper};
 use request::{Facts, Whose};
 
-const TOOLS: [&str; 4] = ["memory_save", "memory_search", "memory_forget", RECALL];
+const TOOLS: [&str; 6] = [
+    "memory_save",
+    "memory_search",
+    "memory_forget",
+    RECALL,
+    SESSIONS,
+    notes::NAME,
+];
+const SESSIONS: &str = "search_transcripts";
 const RECALL: &str = "memory_recall";
 
 /// How long a call waits for another program that has the file.
@@ -151,12 +163,19 @@ pub fn knows(name: &str) -> bool {
 /// Does one call, and nothing when it cannot be read. It waits for the disk and for another program
 /// that has the file. Once `stop` is set it ends: a change is then made whole or not at all.
 pub fn call(name: &str, args: Value, setting: Value, stop: &Stop) -> Option<Value> {
+    if name == SESSIONS {
+        return sessions::call(args, stop).map(answered);
+    }
     let asked: Asked = serde_json::from_value(args).ok()?;
     let setting: Setting = serde_json::from_value(setting).ok()?;
     let done = match (Whose::read(&asked.whose), name) {
         (None, _) => Err(Failed::refused(refused("change"))),
         (Some(whose), _) if !whose.may_use(&setting.file) => {
             Err(Failed::refused(refused("not_theirs")))
+        }
+        (Some(_), notes::NAME) => {
+            let facts = Facts::read(&asked.request);
+            notes::Notes::new(&setting.file, stop).call(asked.step, asked.args, facts)
         }
         (Some(whose), RECALL) => Memories::new(&setting, whose, stop).recall(&asked.args),
         (Some(whose), _) => {
@@ -174,10 +193,14 @@ pub fn call(name: &str, args: Value, setting: Value, stop: &Stop) -> Option<Valu
                 })
         }
     };
-    Some(match done {
+    Some(answered(done))
+}
+
+fn answered(done: Done) -> Value {
+    match done {
         Ok(done) => json!({"done": done}),
         Err(failed) => json!({"failed": failed}),
-    })
+    }
 }
 
 struct Memories<'a> {

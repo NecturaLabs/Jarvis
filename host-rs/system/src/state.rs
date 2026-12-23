@@ -94,14 +94,25 @@ impl State<'_> {
         }
     }
 
+    /// The same for a reader without the lock: nothing also when the file cannot be used, which stays where it
+    /// is. Another program may have put a good one in its place by now. `write` and `remove` set it aside.
+    pub fn look(&self) -> Option<Map<String, Value>> {
+        self.found().ok().flatten()
+    }
+
     /// Replaces the file whole, so that a reader sees the old one or the new one. `state` says its version.
     pub fn write(&self, state: &impl Serialize) -> io::Result<()> {
-        if self.found().is_err() {
-            self.set_aside()?;
-        }
         let mut text = Vec::new();
         let form = PrettyFormatter::with_indent(b" ");
         state.serialize(&mut serde_json::Serializer::with_formatter(&mut text, form))?;
+        self.write_text(&text)
+    }
+
+    /// The same for a file that has a form of its own.
+    pub fn write_text(&self, text: &[u8]) -> io::Result<()> {
+        if self.found().is_err() {
+            self.set_aside()?;
+        }
         let within = self.path.parent().unwrap_or(Path::new("/"));
         let mut name = OsString::from(".");
         name.push(self.name());
@@ -113,13 +124,24 @@ impl State<'_> {
             .mode(PRIVATE)
             .open(&new)?;
         let written = file
-            .write_all(&text)
+            .write_all(text)
             .and_then(|()| file.sync_all())
             .and_then(|()| fs::rename(&new, self.path));
         if written.is_err() {
             let _ = fs::remove_file(&new); // what counts is the error
         }
         written
+    }
+
+    /// Deletes the file, if there is one. One that cannot be used gets another name instead.
+    pub fn remove(&self) -> io::Result<()> {
+        if self.found().is_err() {
+            return self.set_aside();
+        }
+        match fs::remove_file(self.path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            done => done,
+        }
     }
 
     fn name(&self) -> &OsStr {
@@ -318,6 +340,26 @@ mod tests {
         assert_eq!(names(folder.path()).len(), 3);
         let kept = fs::read_to_string(folder.path().join("elsewhere")).unwrap();
         assert_eq!(kept, r#"{"version": 2}"#);
+    }
+
+    #[test]
+    fn a_file_is_deleted_only_when_it_can_be_used() {
+        let folder = Private::new(&std::env::temp_dir(), "jarvis-system-").unwrap();
+        let path = folder.path().join("state.json");
+        let state = State {
+            path: &path,
+            version: 1,
+        };
+        state.remove().unwrap(); // there is none
+        for (text, kept) in [("{}", 0), ("{", 1), (r#"{"version": 2}"#, 2)] {
+            keep(&path, text);
+            state.remove().unwrap();
+            assert!(!path.exists(), "{text}");
+            assert_eq!(names(folder.path()).len(), kept, "{text}");
+        }
+        fs::create_dir(&path).unwrap();
+        assert!(state.remove().is_err());
+        assert!(path.exists());
     }
 
     #[test]

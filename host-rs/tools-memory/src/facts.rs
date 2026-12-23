@@ -16,6 +16,32 @@ struct Facts {
     recall_s: f64,
     refused: HashMap<String, String>,
     said: HashMap<String, String>,
+    notes: Notes,
+}
+
+/// The notes: how long one may be, how many are kept, how long a change waits for the file, and what is
+/// said of them.
+#[derive(Deserialize)]
+pub struct Notes {
+    pub characters: usize,
+    pub kept: usize,
+    wait_s: f64,
+    pub refused: String,
+    said: HashMap<String, String>,
+}
+
+impl Notes {
+    pub fn wait(&self) -> Duration {
+        Duration::from_secs_f64(self.wait_s)
+    }
+
+    pub fn say(&self, name: &str, with: &[(&str, &str)]) -> String {
+        fill(&self.said[name], with)
+    }
+}
+
+pub fn notes() -> &'static Notes {
+    &FACTS.notes
 }
 
 /// The origin named on the marks around the user's own memories.

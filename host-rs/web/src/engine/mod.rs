@@ -1,57 +1,26 @@
 //! The server's end of the engine, one request at a time (`engine-seam` in ADR 0073).
 //!
 //! Python still does this. Only the look-ups of the terminal client call something here: who judges what
-//! leaves, and how the model is asked. The rest is built for its tests alone.
+//! leaves, and how the model is asked.
 
-#[cfg(test)]
-mod calls;
-#[cfg(test)]
-mod chat;
-#[cfg(test)]
+pub mod calls;
+pub mod chat;
 mod childlog;
-#[cfg(test)]
 mod described;
-#[cfg(test)]
 mod earlier;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the rest is for the engine, which nothing calls yet"
-    )
-)]
 pub mod filter;
-#[cfg(test)]
 mod lines;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the rest is for the engine, which nothing calls yet"
-    )
-)]
 pub mod model;
-#[cfg(test)]
 mod network;
-#[cfg(test)]
 mod outside;
-#[cfg(test)]
-mod sandbox;
-#[cfg(test)]
+pub mod sandbox;
 mod scratch;
-#[cfg(test)]
 mod seccomp;
-#[cfg(test)]
-mod shut;
-#[cfg(test)]
+pub mod shut;
 mod told;
-#[cfg(test)]
 mod toolbox;
-#[cfg(test)]
-mod tools;
-#[cfg(test)]
-mod transcript;
-#[cfg(test)]
+pub mod tools;
+pub mod transcript;
+pub mod turn;
 mod typed;
-#[cfg(test)]
-mod usrview;
+pub mod usrview;
