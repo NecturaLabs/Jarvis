@@ -126,6 +126,9 @@ WATCH_CHECK_S = 15.0
 
 
 TOO_LONG: str = _ENDINGS["took_too_long"]
+NOTHING_TO_ADD: str = _ENDINGS["done"]
+DONE_SO_FAR: str = _ENDINGS["done_so_far"]
+DONE_EARLIER: str = _ENDINGS["done_earlier"]
 RAN_OUT: str = _ENDINGS["ran_out"]
 ACTED_THEN_TOO_LONG: str = _ENDINGS["acted_then_ran_out"]
 STOPPED_REPLY: str = _ENDINGS["stopped"]

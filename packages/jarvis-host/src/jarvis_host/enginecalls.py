@@ -275,7 +275,9 @@ class EngineCalls(EngineGiven):
             if turn.request is not None:
                 turn.request.note_action()
             turn.uncertain = turn.uncertain or result.uncertain
+            turn.spoiled = turn.spoiled or not result.ok
             tally(turn, op.name, result, known=True)
+            turn.clean = not turn.spoiled
         elif result.ok:
             turn.lookups += result.origin is Origin.WEB
             if said := asked_args(obj(self._as_call(asked)["function"])):

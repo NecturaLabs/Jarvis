@@ -92,6 +92,9 @@
     "acted_first": "I made a change first.",
     "not_clean": "It ran, but it did not finish cleanly.",
     "no_answer": "I couldn't find an answer to that.",
+    "done": "Done.",
+    "done_so_far": "{stopped} Done so far{before}: {done}",
+    "done_earlier": " ({count} earlier not listed)",
     "mark": "(The owner stopped the request here.)"
   }
 }

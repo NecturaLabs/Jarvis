@@ -1485,6 +1485,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
+  action did not finish cleanly.
 - `jarvisctl plugins review` shows a plugin repository that waits when none was downloaded before. It said that Git was
   not installed.
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl
