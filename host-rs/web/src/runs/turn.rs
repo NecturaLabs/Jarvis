@@ -1,5 +1,6 @@
 //! The work of a request, which the Python server still does (`webchat/turn_worker.py`): this program
-//! asks for it on a socket of its own, and keeps the line, the events and the words added meanwhile.
+//! asks for it on a socket of its own, and keeps the line, the events and the words added meanwhile. The
+//! worker in turn has the engine's part of a reply done here ([`super::engine`]).
 //!
 //! Both sides write lines of JSON at any time, each with a `say`. The Python server waits for this
 //! program in two places, a turn of the model and a checkpoint. Neither answer may ever need one from
@@ -8,7 +9,7 @@
 //! Each side shows now and then that it is there. One that says or takes nothing for `SILENT` hangs, and
 //! is left as if it had ended. The work itself may take as long as it needs.
 
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 use jarvis_contracts::{CHOICES, Json, LIMITS};
 use serde::{Deserialize, Serialize};
@@ -19,12 +20,14 @@ use tokio::{
         UnixStream,
         unix::{OwnedReadHalf, OwnedWriteHalf},
     },
+    task::block_in_place,
     time::{Instant, Interval, MissedTickBehavior, interval_at, timeout, timeout_at},
 };
 
 use super::{
+    engine::{self, Engaged, Engines},
     inbox::{Inbox, Steer},
-    line::{Stop, Ticket, Told},
+    line::{Calls, Stop, Ticket, Told},
 };
 
 const ENDS: [&str; 3] = CHOICES.at("run_end").names();
@@ -119,6 +122,12 @@ enum Said {
     Title(Title),
     Answer(Value),
     Over(Over),
+    /// It asks for the engine's part of the reply.
+    Engine(Box<Engine>),
+    /// It took the last checkpoint of the engine.
+    Took,
+    /// Its answer about a video that the engine's tools watch.
+    Watched(Map<String, Value>),
     End,
     /// It only shows that it is there.
     Here,
@@ -128,6 +137,17 @@ enum Said {
 struct Event {
     kind: String,
     values: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct Engine {
+    asked: engine::Asked,
+    server: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Watched {
+    answer: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +247,24 @@ impl Work {
         ticket: &Ticket,
         inbox: &Inbox,
         hears: &mut impl Hears,
+        engines: &Engines,
+    ) -> io::Result<Over> {
+        let mut engaged = None;
+        let over = self.follow(ticket, inbox, hears, engines, &mut engaged);
+        let over = over.await;
+        if let Some(engaged) = engaged {
+            engaged.end().await; // Nobody is left to hear of it.
+        }
+        over
+    }
+
+    async fn follow<'a>(
+        &mut self,
+        ticket: &Ticket,
+        inbox: &'a Inbox,
+        hears: &mut impl Hears,
+        engines: &Engines,
+        engaged: &mut Option<Engaged<'a>>,
     ) -> io::Result<Over> {
         let (mut is_stopped, mut wants, mut ahead) = (false, false, None);
         let mut pings = pings();
@@ -240,6 +278,9 @@ impl Work {
                     if told.cut {
                         hears.cut(); // before the worker can say that it stopped
                     }
+                    if let Some(engaged) = engaged {
+                        engaged.stop();
+                    }
                     self.write(&Tells::Stop(told)).await?;
                 }
                 () = ticket.turn(), if wants => {
@@ -250,7 +291,11 @@ impl Work {
                     ahead = Some(count);
                     self.write(&Tells::Ahead { count }).await?;
                 }
-                steers = inbox.next() => {
+                told = next(engaged) => match told {
+                    Some(told) => self.write(&told).await?,
+                    None => *engaged = None,
+                },
+                steers = inbox.next(), if engaged.is_none() => {
                     for steer in &steers {
                         self.write(&Tells::Steer(steer)).await?;
                     }
@@ -281,7 +326,22 @@ impl Work {
                     Said::Ending => ticket.ends(),
                     Said::Title(title) => hears.title(title),
                     Said::Over(over) => return Ok(over),
-                    Said::Answer(_) | Said::End | Said::Here => {
+                    Said::Engine(asked) if engaged.is_none() => {
+                        let turns = Arc::new(ticket.calls());
+                        let began = begin(engines, *asked, turns, inbox, ticket.stop.clone());
+                        *engaged = Some(began.map_err(|_| io::ErrorKind::InvalidData)?);
+                    }
+                    Said::Took => {
+                        if let Some(engaged) = engaged {
+                            engaged.kept();
+                        }
+                    }
+                    Said::Watched(answer) => {
+                        if let Some(engaged) = engaged {
+                            engaged.watched(answer);
+                        }
+                    }
+                    Said::Engine(_) | Said::Answer(_) | Said::End | Said::Here => {
                         return Err(io::ErrorKind::InvalidData.into());
                     }
                 }
@@ -330,6 +390,25 @@ impl Work {
     }
 }
 
+/// What the engine has for the worker, if one is under way.
+async fn next(engaged: &mut Option<Engaged<'_>>) -> Option<Value> {
+    match engaged {
+        Some(engaged) => engaged.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn begin<'a>(
+    engines: &Engines,
+    asked: Engine,
+    turns: Arc<Calls>,
+    inbox: &'a Inbox,
+    stop: Stop,
+) -> anyhow::Result<Engaged<'a>> {
+    let server = block_in_place(|| engines.server(&asked.server))?;
+    engines.engage(server, asked.asked, turns, inbox, stop)
+}
+
 /// Whether a socket's other end was closed.
 fn is_gone(error: &io::Error) -> bool {
     use io::ErrorKind::{BrokenPipe, ConnectionReset};
@@ -363,6 +442,9 @@ fn parsed(line: &[u8]) -> io::Result<Said> {
         "title" => Said::Title(serde_json::from_slice(line)?),
         "answer" => Said::Answer(serde_json::from_slice::<Answer>(line)?.value),
         "over" => Said::Over(serde_json::from_slice(line)?),
+        "engine" => Said::Engine(serde_json::from_slice(line)?),
+        "took" => Said::Took,
+        "watched" => Said::Watched(serde_json::from_slice::<Watched>(line)?.answer),
         "end" => Said::End,
         "here" => Said::Here,
         _ => return Err(io::ErrorKind::InvalidData.into()),
@@ -386,6 +468,15 @@ fn note(event: &Event, ticket: &Ticket, inbox: &Inbox) {
         }
         _ => {}
     }
+}
+
+/// Nothing asks for the engine with these.
+#[cfg(test)]
+pub(super) fn unasked() -> Engines {
+    let roots = rustls::RootCertStore::empty();
+    Engines::new(Arc::new(
+        jarvis_tools_web::wire::System::new(roots).unwrap(),
+    ))
 }
 
 #[cfg(test)]
@@ -475,6 +566,7 @@ mod tests {
     /// `tests/test_webchat_turn_worker.py` plays the other side of the same lines.
     #[tokio::test]
     async fn both_sides_hold_to_one_conversation() {
+        let engines = unasked();
         #[derive(Deserialize)]
         struct Cases {
             reply: Vec<(String, Value)>,
@@ -521,7 +613,7 @@ mod tests {
                 }
                 told
             };
-            tokio::join!(plays, work.run(&own, &inbox, &mut heard))
+            tokio::join!(plays, work.run(&own, &inbox, &mut heard, &engines))
         };
         assert_eq!(over.unwrap().failed, "");
         let of = |what: &str| -> Vec<&Value> {
@@ -546,6 +638,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stop_waits_for_the_tools_and_is_told_once() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let (mut work, mut worker) = begin(&Asked::Command(message(&meta))).await;
         worker.hear().await;
@@ -578,12 +671,13 @@ mod tests {
                 .say(&json!({"say": "over", "timings": null, "failed": ""}))
                 .await;
         };
-        let ((), over) = tokio::join!(plays, work.run(&own, &inbox, &mut heard));
+        let ((), over) = tokio::join!(plays, work.run(&own, &inbox, &mut heard, &engines));
         assert_eq!(over.unwrap().timings, None);
     }
 
     #[tokio::test]
     async fn words_added_as_the_reply_ends_wait_for_the_next_request() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let steer = |id: &str| Steer {
             id: id.to_owned(),
@@ -612,7 +706,7 @@ mod tests {
                 }
                 worker.say(&over).await;
             };
-            let ((), ended) = tokio::join!(plays, work.run(&own, &inbox, &mut heard));
+            let ((), ended) = tokio::join!(plays, work.run(&own, &inbox, &mut heard, &engines));
             assert!(ended.is_ok());
             assert_eq!(inbox.waiting().len(), 1, "neither lost nor taken");
             inbox.close();
@@ -622,6 +716,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_that_is_gone_ends_the_work() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let line = Line::new(1);
         let own = ticket(&line, "own").await;
@@ -633,7 +728,10 @@ mod tests {
             .await
             .unwrap();
         drop(worker);
-        let gone = work.run(&own, &inbox, &mut heard).await.unwrap_err();
+        let gone = work
+            .run(&own, &inbox, &mut heard, &engines)
+            .await
+            .unwrap_err();
         assert!(matches!(
             gone.kind(),
             io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
@@ -642,6 +740,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_end_counts_that_the_worker_told_before_it_took_all() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let line = Line::new(1);
         let own = ticket(&line, "own").await;
@@ -656,7 +755,7 @@ mod tests {
         worker.say(&json!({"say": "end"})).await;
         drop(worker);
         assert!(line.stop("own", "own", "", Manner::default()));
-        let over = work.run(&own, &inbox, &mut heard).await;
+        let over = work.run(&own, &inbox, &mut heard, &engines).await;
         assert_eq!(over.unwrap().failed, "");
         assert_eq!(heard.events[0].0, "done");
         work.rest(&own.stop, &mut heard).await.unwrap();
@@ -664,6 +763,7 @@ mod tests {
 
     #[tokio::test]
     async fn neither_side_is_held_up_when_both_say_much_at_once() {
+        let engines = unasked();
         const TIMES: usize = 300;
         let long = "x".repeat(60_000);
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
@@ -698,7 +798,7 @@ mod tests {
             }
             steers
         };
-        let all = async { tokio::join!(says, hears, work.run(&own, &inbox, &mut heard)) };
+        let all = async { tokio::join!(says, hears, work.run(&own, &inbox, &mut heard, &engines)) };
         let ((), steers, over) = timeout(Duration::from_secs(20), all).await.unwrap();
         assert!(over.is_ok());
         assert_eq!(
@@ -709,11 +809,12 @@ mod tests {
 
     /// What each way of waiting for a worker comes to, whose other end does nothing by itself.
     async fn waits(how: &str, mut work: Work) -> io::Result<()> {
+        let engines = unasked();
         let line = Line::new(1);
         let own = ticket(&line, "own").await;
         let (inbox, mut heard) = (Inbox::default(), Heard::default());
         match how {
-            "run" => work.run(&own, &inbox, &mut heard).await.map(drop),
+            "run" => work.run(&own, &inbox, &mut heard, &engines).await.map(drop),
             "rest" => work.rest(&own.stop, &mut heard).await,
             _ => work.answer(std::future::pending()).await.map(drop),
         }

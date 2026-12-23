@@ -170,7 +170,6 @@ impl Place {
                 home,
             },
             setup: Object::new(),
-            videos: None,
             log_level: "INFO".to_owned(),
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
@@ -206,6 +205,7 @@ impl Place {
             web_state: String::new(),
             sites: json!([]),
             is_owner: false,
+            videos: None,
         }
     }
 

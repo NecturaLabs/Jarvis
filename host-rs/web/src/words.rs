@@ -31,10 +31,6 @@ pub fn is_format(letter: char) -> bool {
 }
 
 /// Whether Python shows it as it is.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the engine, which nothing calls yet")
-)]
 pub fn is_printable(letter: char) -> bool {
     use GeneralCategoryGroup::{Other, Separator};
     letter == ' ' || !matches!(letter.general_category_group(), Other | Separator)

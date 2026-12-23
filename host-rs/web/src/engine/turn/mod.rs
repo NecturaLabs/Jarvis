@@ -103,6 +103,11 @@ const TOOLS: &str = "web-tools";
 /// How often is looked at how far an answer is.
 const LOOKS: Duration = Duration::from_millis(200);
 
+/// Waits for a stop, or for the end of whoever could stop it.
+async fn is_set(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|is_set| *is_set).await;
+}
+
 /// What is asked for.
 pub struct TurnAsked {
     /// The folder of the profile, and its workspace as it is mounted.
@@ -135,6 +140,8 @@ pub struct TurnAsked {
     pub sites: Value,
     /// Read from the account when the request starts or goes on, never from a file of the request.
     pub is_owner: bool,
+    /// What watches videos for it, if anything does.
+    pub videos: Option<Arc<dyn Videos>>,
 }
 
 /// How a request ended.
@@ -217,8 +224,6 @@ pub struct Server {
     /// What the tools beside the engine are told of this server: `in_rust`, `spotify`, `search_url`,
     /// `videos`.
     pub setup: Object,
-    /// What watches videos, if anything does.
-    pub videos: Option<Arc<dyn Videos>>,
     pub log_level: String,
     /// The way of a command to the web, and where this computer's own networks are told.
     pub wire: Arc<dyn Wire>,
@@ -666,7 +671,7 @@ impl<'a> Run<'a> {
             checks,
             outside,
             beside,
-            videos: Watched::new(server.videos.clone(), asked.workspace.clone()),
+            videos: Watched::new(asked.videos.clone(), asked.workspace.clone()),
             calls: start::Budgets::of(&server.limits).whole("max_tool_calls"),
             stop: self.stop.clone(),
         };
@@ -737,7 +742,7 @@ impl<'a> Run<'a> {
         let mut stop = self.stop.clone();
         let (said, told) = tokio::select! {
             biased;
-            _ = stop.wait_for(|is_set| *is_set) => return Err(Ends::Stopped),
+            () = is_set(&mut stop) => return Err(Ends::Stopped),
             described = described => described.map_err(|error| workspace(&error))?,
         };
         let resumed = self.resumed();
@@ -873,7 +878,7 @@ impl Talk<'_> {
             self.engine.output.until(ends);
             tokio::select! {
                 biased;
-                _ = stop.wait_for(|is_set| *is_set) => return Err(Ends::Stopped),
+                () = is_set(&mut stop) => return Err(Ends::Stopped),
                 () = &mut held => return Err(Ends::Failed(Why::Model)),
                 heard = hears(&mut self.reads, &mut self.model_said, &mut self.waits) => {
                     self.hear(heard).await?;
@@ -936,7 +941,7 @@ impl Talk<'_> {
         let said = loop {
             tokio::select! {
                 biased;
-                _ = stop.wait_for(|is_set| *is_set) => return Err(Ends::Stopped),
+                () = is_set(&mut stop) => return Err(Ends::Stopped),
                 () = &mut held => return Err(Ends::Failed(Why::Model)),
                 heard = hears(&mut self.reads, &mut self.model_said, &mut self.waits) => {
                     if let Some(said) = self.hear(heard).await? {

@@ -121,7 +121,8 @@ static ROADS: LazyLock<Roads> = LazyLock::new(|| {
 });
 
 /// The addresses and posts that allowed searches listed, by the chat's record of links.
-pub fn known(web_state: &str) -> HashSet<String> {
+#[cfg(test)]
+fn known(web_state: &str) -> HashSet<String> {
     let state: Value = serde_json::from_str(web_state).unwrap_or_default();
     let rows = ["results", "posts"].map(|name| state[name].as_array().cloned());
     let rows = rows.into_iter().flatten().flatten();

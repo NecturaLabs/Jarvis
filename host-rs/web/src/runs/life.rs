@@ -26,6 +26,7 @@ use tokio::{
 
 use super::{
     early,
+    engine::Engines,
     feed::Page,
     inbox::Steer,
     line::{self, Line, Manner, Refused, Ticket, Told},
@@ -203,6 +204,7 @@ pub struct Life {
     pub(super) titles: Titles,
     /// How long the parts of each account's last answer took.
     last: Mutex<HashMap<String, Map<String, Value>>>,
+    pub engines: Engines,
     /// The requests that are not done with, for the end.
     under_way: watch::Sender<usize>,
 }
@@ -252,10 +254,11 @@ pub fn first_title(words: &str) -> String {
 }
 
 impl Life {
-    pub fn new(link: Arc<Link>, stores: Stores, slots: usize) -> Arc<Self> {
+    pub fn new(link: Arc<Link>, stores: Stores, slots: usize, engines: Engines) -> Arc<Self> {
         let root = stores.chats.profiles.parent().unwrap_or(Path::new("/"));
         Arc::new(Self {
             line: Line::new(slots),
+            engines,
             queues: Queues::new(root.to_owned()),
             link,
             root: root.to_owned(),
@@ -645,7 +648,7 @@ impl Life {
             Asked::Reply(message)
         };
         let mut work = self.work(&asked).await.map_err(|_| Ends::Broken)?;
-        let over = work.run(ticket, &run.inbox, hear).await;
+        let over = work.run(ticket, &run.inbox, hear, &self.engines).await;
         let over = over.map_err(|_| Ends::Broken)?;
         Ok(Done { over, work, waited })
     }

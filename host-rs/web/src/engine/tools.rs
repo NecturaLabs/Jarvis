@@ -256,6 +256,7 @@ impl Tools {
         self.acting.iter()
     }
 
+    #[cfg(test)]
     pub fn is_running(&self) -> bool {
         self.host.is_some()
     }

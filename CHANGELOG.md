@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
+  as before. A download that is stopped is told as it ended: saved, not saved or unknown.
 - `jarvisctl` notices when its Rust program was damaged on the drive. It then starts nothing, names the command that
   repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
   programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.

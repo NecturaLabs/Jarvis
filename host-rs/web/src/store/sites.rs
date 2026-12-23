@@ -11,6 +11,7 @@ use std::{
 
 use jarvis_contracts::Json;
 use rusqlite::{OptionalExtension as _, Row, Transaction, params};
+use serde_json::Value;
 
 use super::{Db, base64url, clock, now, random};
 use crate::release::{Files, PAGE};
@@ -23,6 +24,8 @@ pub const HOURS: f64 = jarvis_contracts::LIMITS
     .number();
 const HOUR: f64 = 3600.0;
 const DAY: i64 = 86_400;
+/// How long is kept what a request began with.
+const KEEPS_TURNS: f64 = 7.0 * 24.0 * HOUR;
 /// What Python calls 1 January 1970, counted from the first day of year 1.
 const FIRST_DAY: i64 = 719_163;
 /// What the releases of one account may take together.
@@ -246,15 +249,52 @@ impl Sites {
     }
 
     /// Forgets a site with its releases and how often it was opened.
-    pub fn delete(&self, id: &str, revision: i64) -> anyhow::Result<Result<(), Refused>> {
-        self.db.change(|db| {
+    pub fn delete(
+        &self,
+        id: &str,
+        revision: i64,
+        is_stopped: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Result<(), Refused>> {
+        self.db.change_unless(|db| {
             if get(db, id)?.is_none_or(|site| site.revision != revision) {
                 let words = TEXTS.at("changed_stop").words();
                 return Ok(Err(Refused::Conflict(words.into())));
             }
             db.execute("DELETE FROM site WHERE site_id = ?", [id])?;
+            if is_stopped() {
+                return Ok(Err(Refused::Conflict(TEXTS.at("cancelled").words().into())));
+            }
             Ok(Ok(()))
         })
+    }
+
+    /// Keeps the sites that a request begins with, and returns those that it began with first.
+    pub fn keep(&self, profile: &str, request: &str, sites: &Value) -> anyhow::Result<Value> {
+        self.db.change(|db| {
+            forget(db)?;
+            db.execute(
+                "INSERT OR IGNORE INTO site_turn (profile, run, started, snapshot, claimed) \
+                 VALUES (?, ?, ?, ?, 0)",
+                params![profile, request, clock(), sites.to_string()],
+            )?;
+            begun(db, profile, request)
+        })
+    }
+
+    /// The sites that a request began with. None are left of one that nobody kept.
+    pub fn kept(&self, profile: &str, request: &str) -> anyhow::Result<Value> {
+        self.db.change(|db| {
+            forget(db)?;
+            begun(db, profile, request)
+        })
+    }
+
+    /// Whether a request may change a site: once, and only if it is known what it began with.
+    pub fn claim(&self, profile: &str, request: &str) -> anyhow::Result<bool> {
+        const CLAIM: &str =
+            "UPDATE site_turn SET claimed = 1 WHERE profile = ? AND run = ? AND claimed = 0";
+        let claimed = self.db.change(|db| db.execute(CLAIM, [profile, request]))?;
+        Ok(claimed == 1)
     }
 
     /// Counts that someone opened a page of it today.
@@ -450,8 +490,26 @@ fn today() -> i64 {
     now().div_euclid(DAY) + FIRST_DAY
 }
 
+/// Forgets what requests began with that nobody goes on with any more.
+fn forget(db: &Transaction<'_>) -> rusqlite::Result<()> {
+    let old = clock() - KEEPS_TURNS;
+    db.execute("DELETE FROM site_turn WHERE started < ?", [old])?;
+    Ok(())
+}
+
+fn begun(db: &Transaction<'_>, profile: &str, request: &str) -> rusqlite::Result<Value> {
+    let kept = db
+        .prepare_cached("SELECT snapshot FROM site_turn WHERE profile = ? AND run = ?")?
+        .query_row([profile, request], |row| row.get::<_, String>(0))
+        .optional()?;
+    let kept = kept.and_then(|kept| serde_json::from_str(&kept).ok());
+    Ok(kept.unwrap_or_else(|| Value::Array(Vec::new())))
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::store::tests::Kept;
 
@@ -465,6 +523,37 @@ mod tests {
 
     fn files(page: &str) -> Files {
         Files::from([(PAGE.to_owned(), page.as_bytes().to_vec())])
+    }
+
+    #[test]
+    fn a_request_changes_a_site_once_and_as_it_was_when_it_began() {
+        let turns = "CREATE TABLE site_turn (profile TEXT NOT NULL, run TEXT NOT NULL, started REAL NOT NULL, \
+             snapshot TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(profile, run))";
+        let kept = Kept::new(turns);
+        let sites = Sites::new(kept.db());
+        let (first, later) = (json!([{"id": "a", "revision": 1}]), json!([]));
+        assert_eq!(sites.keep("me", "r", &first).unwrap(), first);
+        assert_eq!(sites.keep("me", "r", &later).unwrap(), first);
+        assert_eq!(sites.kept("me", "r").unwrap(), first);
+        // Of another account, or one that nobody kept.
+        for (profile, request) in [("you", "r"), ("me", "other")] {
+            assert_eq!(sites.kept(profile, request).unwrap(), json!([]));
+            assert!(!sites.claim(profile, request).unwrap());
+        }
+        assert!(sites.claim("me", "r").unwrap());
+        assert!(!sites.claim("me", "r").unwrap());
+        assert_eq!(sites.keep("me", "r", &later).unwrap(), first);
+        assert!(!sites.claim("me", "r").unwrap());
+
+        let age = |days: f64| {
+            let started = clock() - days * 24.0 * HOUR;
+            let set = "UPDATE site_turn SET started = ?";
+            sites.db.change(|db| db.execute(set, [started])).unwrap();
+        };
+        age(6.9);
+        assert_eq!(sites.kept("me", "r").unwrap(), first);
+        age(7.1);
+        assert_eq!(sites.kept("me", "r").unwrap(), json!([]));
     }
 
     /// A stop comes after everything was written, and still leaves nothing of it.
