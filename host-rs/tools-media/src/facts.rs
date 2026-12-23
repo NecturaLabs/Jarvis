@@ -41,6 +41,7 @@ pub struct Limits {
     pub frames: u32,
     pub most_frames: u32,
     pub frame_side: u32,
+    pub frame_bytes: u64,
     pub sound_hz: usize,
     pub piece_s: usize,
     pub search_s: usize,

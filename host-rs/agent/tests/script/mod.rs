@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 
 pub type Acts = Box<dyn Fn(&tool::Asked<'_>) -> Result<Done, Failed> + Send + Sync>;
 
+/// What the script's `open_url` finds, which no log may hold.
+pub const FOUND: &str = "https://a.example/?key=made-up";
+
 /// Has every tool, each done by one function.
 pub struct Script(pub Acts);
 
@@ -28,7 +31,16 @@ impl Group for Script {
     }
 
     fn prepare(&self, asked: &tool::Asked<'_>) -> Result<Args, Failed> {
-        Ok(asked.args.clone())
+        let mut args = asked.args.clone();
+        if asked.tool.name == "open_url" {
+            args.insert("url".into(), FOUND.into());
+        }
+        Ok(args)
+    }
+
+    fn withheld(&self, _: &str, args: &Args) -> Vec<String> {
+        let is_kept = args.get("url").is_none_or(|url| url != FOUND);
+        (!is_kept).then(|| "url".into()).into_iter().collect()
     }
 
     fn run(&self, asked: &tool::Asked<'_>) -> Result<Done, Failed> {

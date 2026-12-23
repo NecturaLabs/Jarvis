@@ -17,7 +17,7 @@ use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCa
 
 use crate::{
     FACTS, SAID,
-    address::{decoded, holds_address},
+    address::{decoded, exposes, holds_address},
     alike::with_alike,
     cut,
     public::is_public,
@@ -114,6 +114,17 @@ pub fn why(query: &str, known: &Known<'_>) -> Option<&'static str> {
     let own = plain(known.said);
     let quoted = |kept: &String| any(&|form| quotes(form, kept, &own));
     known.kept.iter().any(quoted).then(|| said("quote"))
+}
+
+/// Whether the audit log keeps `text` as a digest: it `is_address` and holds a secret, or it is words
+/// that hold one, or an address with one.
+pub fn hides(text: &str, is_address: bool) -> bool {
+    if is_address {
+        return exposes(text);
+    }
+    with_alike(&forms(text))
+        .iter()
+        .any(|form| holds_secret(form))
 }
 
 /// Whether words hold a secret, also one cut over several of them or in an address there.

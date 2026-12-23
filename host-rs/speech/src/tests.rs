@@ -124,6 +124,36 @@ async fn names_have_no_sounds_without_a_process_that_makes_sense() {
     }
 }
 
+#[tokio::test]
+async fn the_sound_of_a_video_is_heard_whole() {
+    let process = Process::new();
+    let _runs = process.runs(|talk| {
+        let came = std::sync::Mutex::new(0);
+        answers(talk, move |said, sound| {
+            let mut came = came.lock().unwrap();
+            *came += sound.len();
+            assert!(said.get("do").is_none() || said["video_s"] == 30.5);
+            match said.get("end") {
+                Some(_) => done(json!({"words": format!("{came} bytes")})),
+                None => Vec::new(),
+            }
+        })
+    });
+    let client = process.client();
+    let sound = vec![1; MOST_BYTES + 2];
+    let words = client.hear_video(&sound, 30.5).await;
+    assert_eq!(words, Ok(format!("{} bytes", MOST_BYTES + 2)));
+
+    let _runs = process.runs(|talk| {
+        answers(talk, |said, _| match said.get("end") {
+            Some(_) => vec![(json!({"error": "hearing"}), Vec::new())],
+            None => Vec::new(),
+        })
+    });
+    let failed = process.client().hear_video(&sound, 1.0).await;
+    assert_eq!(failed, Err(Failed::Hearing));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_process_that_says_nothing_is_given_up() {
     let process = Process::new();

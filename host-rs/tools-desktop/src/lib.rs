@@ -13,7 +13,7 @@ mod going;
 pub mod hyprland;
 mod names;
 mod open;
-mod page;
+pub mod page;
 pub mod picture;
 pub mod players;
 mod power;

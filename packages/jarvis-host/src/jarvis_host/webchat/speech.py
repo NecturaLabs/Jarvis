@@ -60,8 +60,9 @@ MAX_SPOKEN_CHARS: int = contract.LIMITS["speech"]["request_characters"]
 PENDING = "pending"
 PENDING_AGE_S: float = contract.LIMITS["speech"]["unsent_s"]
 MAX_PENDING_CLIPS: int = contract.LIMITS["speech"]["unsent"]
-MAX_DICTATIONS = 8  # at once, over all profiles
-MAX_WAKE_SESSIONS = 16  # active server-side wake-listen sockets over all profiles
+MAX_DICTATIONS: int = contract.LIMITS["listen"]["in_all"]  # at once, over all profiles
+# Active server-side wake-listen sockets over all profiles.
+MAX_WAKE_SESSIONS: int = contract.LIMITS["wake_listen"]["in_all"]
 MAX_REPLY_BYTES = 64 * 1024 * 1024  # a kept spoken reply larger than this is not ours
 VAD_SETTINGS: dict[str, float] = contract.LIMITS["speech_burst"]
 MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already shared process-wide

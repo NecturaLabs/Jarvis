@@ -121,6 +121,7 @@ on:
       - "tests/rust_*.py"
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
+      - "tests/test_reader_questions.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
@@ -262,6 +263,7 @@ on:
       - "tests/rust_*.py"
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
+      - "tests/test_reader_questions.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
@@ -379,6 +381,17 @@ jobs:
             | grep -vE 'test_webchat_(front.*|http3)\.py')
           printf '%s\n' "${servers[@]}"
           uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
+
+      - name: Both ways to start the web server
+        env:
+          JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+          JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
+          JARVIS_HELLO_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/hello
+        run: |
+          set -euo pipefail
+          # Where Omarchy has the certificate authorities.
+          sudo ln -sfn certs/ca-certificates.crt /etc/ssl/cert.pem
+          uv run --no-sync pytest -q tests/test_webchat_serve.py
 
       - name: jarvisctl's program beside Python's commands
         env:
@@ -657,7 +670,11 @@ jobs:
         run: |
           set -euo pipefail
           echo "Server = $PACKAGES/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist
-          pacman -Syyuu --noconfirm --needed bubblewrap git python rustup uv
+          # The archive is slow at times. What came before stays, so each try goes on from there.
+          for try in 1 2 3 4 5; do
+            pacman -Syyuu --noconfirm --needed --disable-download-timeout bubblewrap git python rustup uv && break
+            [ "$try" -lt 5 ] && sleep 15
+          done
           sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           useradd --create-home me
 
@@ -694,7 +711,7 @@ jobs:
             tests/test_webchat_turn_program.py tests/test_web_turn.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
-          uv run --no-sync pytest -q tests/test_reader.py
+          uv run --no-sync pytest -q tests/test_reader.py tests/test_reader_questions.py
           PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
             tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
           wait "$coding" || { cat coding.txt; exit 1; }

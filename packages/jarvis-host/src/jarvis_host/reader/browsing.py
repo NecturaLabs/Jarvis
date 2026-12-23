@@ -27,11 +27,31 @@ class Browsing:
     root: Path  # where a browser keeps its files until it closes
     pages: Pages
 
-    def reads(self, sites: Sites | None, stopped: Callable[[], bool]) -> Callable[[str], Page]:
+    def maker(
+        self, stopped: Callable[[], bool], left: Callable[[], float] | None = None
+    ) -> Callable[..., Browser]:
+        """Return what makes a browser that `stopped` ends, its pages looked at in the sandbox.
+
+        `left` says how many seconds its request still has.
+        """
+        return functools.partial(
+            Browser,
+            run=functools.partial(_run, stopped),
+            hidden=functools.partial(self._hidden, stopped),
+            time_left=left,
+        )
+
+    def reads(
+        self,
+        sites: Sites | None,
+        stopped: Callable[[], bool],
+        left: Callable[[], float] | None = None,
+    ) -> Callable[[str], Page]:
         """Return what reads a page for one look-up in a browser of its own.
 
         Before the browser reaches a site other than the page's, `sites` asks. Without it nobody
-        judges this look-up. The browser closes once `stopped` says that nobody waits.
+        judges this look-up. The browser closes once `stopped` says that nobody waits. `left` is
+        as in `maker`.
         """
 
         def read(url: str) -> Page:
@@ -41,14 +61,12 @@ class Browsing:
                 refuse = sites.refuse
 
             def made() -> Browser:
-                return Browser(
+                return self.maker(stopped, left)(
                     self.program,
                     self.root,
                     idle_close_s=CLOSE_LIMIT_S,
-                    run=functools.partial(_run, stopped),
                     proxy=lambda: EgressProxy(refuse=refuse),
                     actions=("evaluate",),
-                    hidden=functools.partial(self._hidden, stopped),
                 )
 
             return PageBrowser(self.program, self.root, make=made).read(url)

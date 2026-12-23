@@ -205,6 +205,14 @@ impl Client {
         said.is_ok_and(|said| said.get("hearing") == Some(&"available".into()))
     }
 
+    /// The words of a piece of a video's sound, in any language, where making them may take `limit`
+    /// seconds.
+    pub async fn hear_video(self: &Arc<Self>, sound: &[u8], limit: f64) -> Result<String, Failed> {
+        let mut request = self.begin("hear", json!({"video_s": limit}), true).await?;
+        request.give(sound).await?;
+        words(&request.answer().await?.0)
+    }
+
     /// How each name sounds, as phonemes, and nothing for one of which that is not known: the names are
     /// then told apart by their spelling alone. Of a long name the beginning counts.
     pub async fn sounds(self: &Arc<Self>, names: &[String]) -> Vec<Option<String>> {

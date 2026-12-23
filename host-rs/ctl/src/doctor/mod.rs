@@ -9,7 +9,7 @@ mod around;
 mod children;
 mod digests;
 mod models;
-mod programs;
+pub mod programs;
 mod python;
 mod server;
 mod sound;

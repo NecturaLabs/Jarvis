@@ -73,11 +73,14 @@ MAX_STDOUT = 8_000_000  # bytes of one answer read at all (a page's text and its
 MAX_NAME = 80  # characters of an element's name kept
 MAX_SCREENSHOT_BYTES = 8_000_000
 SCREEN_STEP_PX = 640  # how far one screenshot part is below the last (the window is 1280x720)
-MAX_PARTS = 20
+_ALIKE: Final[dict[str, Any]] = contract.WEB["browser"]
+MAX_PARTS: Final[int] = _ALIKE["parts"]
 # The roles text may be typed into; anything else (a button, a link) is refused.
-TYPABLE = frozenset({"textbox", "searchbox", "combobox"})
-UNTYPABLE = frozenset({"hidden", "file"})  # input types never typed into
-UNSEEN = "password"  # the type of a field that takes only a password (`BrowserOps.bind`)
+TYPABLE = frozenset[str](_ALIKE["typable"])
+UNTYPABLE = frozenset[str](_ALIKE["untypable"])  # input types never typed into
+UNSEEN: Final[str] = _ALIKE[
+    "unseen"
+]  # the type of a field that takes only a password (`BrowserOps.bind`)
 # A snapshot row starts with a role and an optional quoted name. Only metadata after the name
 # can supply a ref. A link's address is the browser's own (`this.href`).
 _REF_LINE = re.compile(
@@ -295,7 +298,7 @@ def _read_capped(
         while True:
             left = deadline - time.monotonic()
             if left <= 0 or stopped():
-                msg = "the browser took too long"
+                msg = contract.WEB["said"]["browser"]["slow"]
                 raise BrowserTimeoutError(msg)
             if not selector.select(min(left, CHECK_S)):
                 continue
@@ -405,15 +408,18 @@ class Browser:
         actions: tuple[str, ...] = (),
         preview_build: Callable[[], str] | None = None,
         hidden: Callable[[str, int], Hidden] = hidden_parts,
+        time_left: Callable[[], float] | None = None,
     ) -> None:
         """Drive `program` (agent-browser's full path), keeping its throwaway files under `root`.
 
         With `origin` (`http://127.0.0.1:<port>`, a preview's), only addresses there are opened.
         `on_close` runs once `close` has closed the browser (a preview's server stops then).
         `actions` are the ones its policy allows beyond `ALLOWED_ACTIONS` (`PageBrowser`'s).
-        `hidden` finds what a page's HTML hides (`jarvis_host.reader` does it in a process).
+        `hidden` finds what a page's HTML hides (`jarvis_host.reader` does it in a process), and
+        `time_left` says how many seconds the request has, where that is not the one at hand.
         """
         super().__init__()
+        self._time_left = time_left
         self._hidden = hidden
         self.preview_build = preview_build if origin else None
         self._actions = (
@@ -562,7 +568,7 @@ class Browser:
             BrowserError: the request has no time left for it, or it could not start (nothing
                 was sent either way).
         """
-        limit = _time_for_batch()
+        limit = _time_for_batch(None if self._time_left is None else self._time_left())
         if limit < MIN_BATCH_S:
             msg = "there's no time left in this request to use the browser"
             raise BrowserError(msg)
@@ -761,7 +767,7 @@ class Browser:
                 rows = self._batch(batch)
             except (BrowserTimeoutError, BrowserAnswerError) as exc:
                 if acting:
-                    msg = f"the action may have gone through, but its reply was lost ({exc})"
+                    msg = contract.WEB["said"]["browser"]["lost"].format(why=exc)
                     raise UncertainActionError(msg) from exc
                 raise
             acted = any(row.get("success") is True for row in rows[: len(commands)])
@@ -1118,10 +1124,14 @@ def _links(
     return tuple(link for link in found if link[0] not in invalid), invalid
 
 
-def _time_for_batch() -> float:
-    """Return the seconds one batch may take: `BATCH_LIMIT_S`, within the request's time."""
-    request = current_request()
-    left = request.time_left() if request is not None else BATCH_LIMIT_S + RESERVE_S
+def _time_for_batch(left: float | None = None) -> float:
+    """Return the seconds one batch may take: `BATCH_LIMIT_S`, within the request's time.
+
+    That is `left`, or what the request at hand has.
+    """
+    if left is None:
+        request = current_request()
+        left = request.time_left() if request is not None else BATCH_LIMIT_S + RESERVE_S
     return min(BATCH_LIMIT_S, left - RESERVE_S)
 
 

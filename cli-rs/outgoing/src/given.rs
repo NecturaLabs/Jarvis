@@ -15,7 +15,7 @@ const LIMITS: jarvis_contracts::Json = FACTS.at("given");
 /// The addresses that are remembered, the newest.
 const KEPT: usize = LIMITS.at("kept").whole();
 /// The characters of the longest one.
-const LONGEST: usize = LIMITS.at("characters").whole();
+pub(crate) const LONGEST: usize = LIMITS.at("characters").whole();
 /// The characters of a text whose addresses are.
 const READ: usize = LIMITS.at("text").whole();
 /// The characters of a digest.
