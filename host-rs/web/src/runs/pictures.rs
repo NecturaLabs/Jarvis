@@ -7,11 +7,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use jarvis_pictures::{PICTURE, Picture};
+
 use super::files;
-use crate::{
-    pictures::{PICTURE, Picture},
-    store::{hex, random},
-};
+use crate::store::{hex, random};
 
 /// How long one waits.
 const LONGEST: Duration = Duration::from_secs(PICTURE.at("waiting_seconds").whole() as u64);

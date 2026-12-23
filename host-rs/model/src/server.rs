@@ -29,7 +29,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::trust::Trust;
+use crate::trust::Trust;
 
 /// A connection that nothing used for longer is not used again.
 const IDLE: Duration = Duration::from_secs(5);

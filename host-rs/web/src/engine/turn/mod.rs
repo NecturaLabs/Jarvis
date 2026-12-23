@@ -4,7 +4,6 @@
 //! The caller owns the line for the model, keeps what is told and saves the end. This owns the engine,
 //! its tools, the transcript, the audit log and the files of the workspace, and leaves nothing running.
 
-mod actions;
 mod allowed;
 mod beside;
 mod checks;
@@ -30,6 +29,7 @@ use std::{
 use anyhow::Context as _;
 use jarvis_gate::web::check::Message;
 use jarvis_program::log::{Event as Log, Level};
+use jarvis_records::actions;
 use jarvis_tools_web::wire::{Later, Wire};
 use serde_json::{Map, Value, json};
 use tokio::{
