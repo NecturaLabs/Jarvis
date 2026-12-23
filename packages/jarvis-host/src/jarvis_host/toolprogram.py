@@ -448,6 +448,8 @@ def _id_of(line: bytes) -> str:
             depth += 1
         elif text in {b"}", b"]"}:
             depth -= 1
+            if depth < 0:
+                break
         elif depth != 1:
             continue
         elif text in {b":", b","}:

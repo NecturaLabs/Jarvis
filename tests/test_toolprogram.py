@@ -435,7 +435,15 @@ def test_a_call_the_program_could_not_read_is_as_one_it_does_not_take(
 
 @pytest.mark.parametrize(
     "said",
-    ["what", "[]", '["id", "1"]', '{"id": 1}', '{"result": {"id": "1"}, NaN}', '{"id": "1'],
+    [
+        "what",
+        "[]",
+        '["id", "1"]',
+        '{"id": 1}',
+        '{"result": {"x": "y", "id": "1"}, NaN}',
+        '}{{"id": "1"',
+        '{"id": "1',
+    ],
 )
 def test_an_unreadable_answer_to_nobody_ends_the_program(program: Make, said: str) -> None:
     script = program(f"hear()\nlink.sendall({said.encode()!r} + b'\\n')\nhear()\n")
@@ -445,7 +453,7 @@ def test_an_unreadable_answer_to_nobody_ends_the_program(program: Make, said: st
 
 
 # Of the call 1, with what a page can hold: another call's number.
-_OTHER = r'"a \", \"id\": \"2", "b": {"id": "2"}'
+_OTHER = r'"a \", \"id\": \"2", "b": {"x": "y", "id": "2"}'
 
 
 @pytest.mark.parametrize(
@@ -495,9 +503,10 @@ def test_an_unreadable_answer_ends_only_its_call(
     assert "cut off" not in str(unread)
 
 
-def test_a_long_line_without_its_end_is_looked_through_quickly(program: Make) -> None:
-    line = r"""b'{"a": "' + b'\\"' * 500_000 + b"\\" + b"\n" """
-    script = program(f"hear()\nlink.sendall({line})\nhear()\n")
+@pytest.mark.parametrize("then", [r"link.sendall(b'\n'); hear()", "sys.exit()"])
+def test_a_long_line_without_its_end_is_looked_through_quickly(program: Make, then: str) -> None:
+    line = r"""b'{"a": "' + b'\\"' * 500_000 + b"\\" """
+    script = program(f"hear()\nlink.sendall({line})\n{then}\n")
     started = time.monotonic()
 
     assert _ask(script.link, within=60.0) == {}
