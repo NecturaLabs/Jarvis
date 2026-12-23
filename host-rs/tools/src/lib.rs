@@ -290,6 +290,7 @@ async fn run(
         stop.set();
         work.abort();
     }
+    lock(&program.asked).clear();
     tokio::join!(
         program.spotify.finish(),
         program.media.finish(),
@@ -451,11 +452,12 @@ impl Program {
                 }
             }
             Said::Cancel { id } => {
-                lock(&self.asked).retain(|(call, _), _| *call != id);
                 if let Some((work, stop)) = lock(&self.running).remove(&id) {
                     stop.set();
                     work.abort();
                 }
+                // After that: `ask` looks whether the call runs once its question is in here.
+                lock(&self.asked).retain(|(call, _), _| *call != id);
             }
             Said::Forget { session } => {
                 lock(&self.sessions).remove(&session);
@@ -916,9 +918,16 @@ struct Asks<'a> {
 }
 
 impl Asks<'_> {
+    /// `None` when Python has no answer, also as it gave the call up or is gone. What cannot be ended,
+    /// as it runs in a thread of its own, goes on then and would wait for ever.
     async fn ask(&self, kind: &'static str, mut asked: Value) -> Option<Back> {
         let (answer, waiting) = oneshot::channel();
-        lock(&self.program.asked).insert((self.id.to_owned(), kind), answer);
+        let question = (self.id.to_owned(), kind);
+        lock(&self.program.asked).insert(question.clone(), answer);
+        if !lock(&self.program.running).contains_key(self.id) {
+            lock(&self.program.asked).remove(&question);
+            return None;
+        }
         asked["type"] = kind.into();
         self.tell(asked)?;
         waiting.await.ok()

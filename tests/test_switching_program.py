@@ -12,6 +12,7 @@ import random
 import re
 import shutil
 import subprocess
+import time
 from typing import TYPE_CHECKING, Any, Never
 
 import pytest
@@ -281,6 +282,40 @@ def test_a_program_that_hangs_leaves_one_mode(both: Both, monkeypatch: pytest.Mo
     assert not error  # the server had answered: the mode is the new one, and the load goes on
     assert modes.current() == "coding"
     assert both.machine.requests == ["/v1/load"]
+
+
+def test_a_call_that_is_given_up_lets_go_of_the_lock(both: Both) -> None:
+    both.make(Setup())
+
+    def breaks(_line: str) -> None:
+        msg = "nobody hears it"
+        raise RuntimeError(msg)
+
+    with handling(_request()), pytest.raises(RuntimeError, match="nobody hears it"):
+        both.switcher("rust").switch("coding", "model", breaks)
+
+    until = time.monotonic() + 10
+    while True:
+        with modes.locked_if_free() as free:
+            if free:
+                break
+        assert time.monotonic() < until, "the program holds the lock for good"
+        time.sleep(0.05)
+    assert in_step(both.machine)
+
+
+@pytest.mark.parametrize("by", ["owner", "model", "idle"])
+def test_a_killed_switch_is_mended_whoever_had_set_the_mode(both: Both, by: str) -> None:
+    """The voice service looks each minute, and no request asks for that."""
+    state = {"version": 1, "mode": "coding", "by": by, "used": 5, "pending": "normal"}
+    both.make(Setup(unit="coding", mode=json.dumps(state)))
+
+    done = both.switcher("rust").mend()
+
+    assert done is not None
+    assert not done.error
+    assert in_step(both.machine)
+    assert modes.current() == "coding"
 
 
 def test_without_the_program_python_switches(both: Both, tmp_path: Path) -> None:
