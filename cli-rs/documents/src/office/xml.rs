@@ -55,7 +55,12 @@ impl Node {
             .to_owned();
         let mut attrs = Vec::new();
         let mut bindings = 0;
-        for n in src.namespaces() {
+        // Most elements bind no name of their own. Asking for each would take the square of their number.
+        let head = src
+            .first_child()
+            .map_or(src.range().end, |n| n.range().start);
+        let binds = depth == 0 || xml[src.range().start..head].contains("xmlns");
+        for n in src.namespaces().filter(|_| binds) {
             bindings += 1;
             require(bindings <= 128)?;
             if src
@@ -103,6 +108,29 @@ impl Node {
     }
     pub fn is(&self, ns: Ns, name: &str) -> bool {
         self.ns == ns && self.name() == name
+    }
+    /// The attributes, without the names of namespaces.
+    pub fn values(&mut self) -> impl Iterator<Item = (&str, &mut String)> {
+        let bound = |key: &str| key == "xmlns" || key.starts_with("xmlns:");
+        self.attrs
+            .iter_mut()
+            .filter(move |(key, _)| !bound(key))
+            .map(|(key, value)| (key.as_str(), value))
+    }
+    /// What its namespaces are called, which any text can be.
+    pub fn namespaces(&self) -> impl Iterator<Item = &str> {
+        let bound = |key: &str| key == "xmlns" || key.starts_with("xmlns:");
+        self.attrs
+            .iter()
+            .filter(move |(k, _)| bound(k))
+            .map(|(_, v)| v.as_str())
+    }
+    /// Do something with this node and every one below it.
+    pub fn each(&mut self, act: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<()> {
+        act(self)?;
+        self.children
+            .iter_mut()
+            .try_for_each(|child| child.each(act))
     }
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
