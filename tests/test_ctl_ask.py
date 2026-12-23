@@ -10,7 +10,19 @@ import time
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from ask_sides import HANGS_UP, Asks, Done, Side, built, calls, says, serving, settings_of, unlike
+from ask_sides import (
+    HANGS_UP,
+    KEY,
+    Asks,
+    Done,
+    Side,
+    built,
+    calls,
+    says,
+    serving,
+    settings_of,
+    unlike,
+)
 from ctl_cases import environment
 
 from jarvis_host.cli import start
@@ -25,6 +37,18 @@ pytestmark = pytest.mark.skipif(not built(), reason="needs the built programs")
 
 
 OLD_S = 40 * 86_400
+
+
+def asks_elsewhere(side: Side) -> None:
+    """Have the model server be one on another computer, as the settings call it."""
+    settings = side.root / "config/jarvis-host/config.toml"
+    first, rest = settings.read_text(encoding="utf-8").split('/v1"\n', 1)
+    url = first.partition('base_url = "')[2]
+    remote = f'[strata]\nmode = "remote"\nurl = "{url}"\nallow_plain_http = true\n'
+    settings.write_text(rest + remote, encoding="utf-8")
+    key = side.state / "strata-remote.json"
+    key.write_text(json.dumps({"key": KEY, "url": url}), encoding="utf-8")
+    key.chmod(0o600)
 
 
 def keeps_old_files(side: Side) -> None:
@@ -104,6 +128,8 @@ def keeps_old_files(side: Side) -> None:
         ),
         Asks(("-p", "Hello."), [], settings='[boundaries.classes]\nno_such = "deny"\n'),
         Asks(("-p", "Hello."), [], before=lambda side: (side.state / "strata.env").unlink()),
+        Asks(("-p", "Hello."), [says("Hello.")], before=asks_elsewhere),
+        Asks(("-p", "Hello."), [HANGS_UP] * 9, before=asks_elsewhere),
         Asks(("-p", "Hello."), [HANGS_UP] * 9),
         Asks(("-p", "Play it."), [calls(("no_such_tool", {})), *[HANGS_UP] * 9]),
         Asks(
@@ -135,6 +161,8 @@ def keeps_old_files(side: Side) -> None:
         "all-kept",
         "wrong-class",
         "no-key",
+        "elsewhere",
+        "lost-elsewhere",
         "lost-server",
         "lost-after-a-step",
         "spotify-without-a-login",
