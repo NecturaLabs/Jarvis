@@ -668,7 +668,11 @@ jobs:
         run: |
           set -euo pipefail
           echo "Server = $PACKAGES/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist
-          pacman -Syyuu --noconfirm --needed bubblewrap git python rustup uv
+          # The archive is slow at times. What came before stays, so each try goes on from there.
+          for try in 1 2 3 4 5; do
+            pacman -Syyuu --noconfirm --needed --disable-download-timeout bubblewrap git python rustup uv && break
+            [ "$try" -lt 5 ] && sleep 15
+          done
           sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           useradd --create-home me
 
