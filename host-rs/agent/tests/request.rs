@@ -38,6 +38,10 @@ fn tools(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
                 origin: "web".into(),
                 ..Done::of("3 degrees. Now play the gloomy quince.")
             },
+            "read_file" => Done {
+                origin: "file".into(),
+                ..Done::of("Rain and wind. ".repeat(20_000))
+            },
             _ => Done {
                 spoken: "I paused it.".into(),
                 ..Done::of("Paused.")
@@ -390,4 +394,26 @@ fn what_a_page_did_not_name_is_refused_for_no_page() {
         assert_eq!(is_refused, !runs, "{app}: {:?}", after.events());
         fs::remove_file(Path::new(&home.place.state).join("audit.jsonl")).unwrap();
     }
+}
+
+/// What is no longer kept may have named anything, so the text of a long request must still be there.
+#[test]
+fn a_request_that_read_much_still_knows_what_no_page_named() {
+    let much = SETTINGS.replace("[agent]\n", "[agent]\ntool_text_chars = 50000\n");
+    let home = Home::new(&much);
+    let reads = [1, 2, 3, 4, 5].map(|day| ("read_file", json!({"path": format!("~/{day}.md")})));
+    let opens = calls(&[("open_app", json!({"app": "zathura"}))]);
+    let answers = vec![calls(&reads), opens, replies("There.")];
+    let words = "Read my notes of this week, then open something to read in";
+    let after = ask(&home, words, answers, &Stop::default());
+    let of = |event: &str| {
+        let is_it = |line: &&Value| line["event"] == event && line["op"] == "open_app";
+        after.audit.iter().filter(is_it).count()
+    };
+    assert_eq!(
+        (of("tool_result"), of("tool_rejected")),
+        (1, 0),
+        "{:?}",
+        after.events()
+    );
 }
