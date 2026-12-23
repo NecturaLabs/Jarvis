@@ -258,3 +258,54 @@ fn a_text_ends_where_it_does_at_any_length() {
         }
     }
 }
+
+#[test]
+fn the_prompt_names_the_newest_sessions_by_the_users_own_words() {
+    let state = tempfile::tempdir().unwrap();
+    let folders = ["live", "sandbox"].map(|name| state.path().join(name));
+    let line = |words: &str, more: Value| {
+        let mut line = json!({"type": "user", "origin": "owner_speech", "message": {},
+            "timestamp": "2026-12-02T12:00:00Z", "words": words});
+        line.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        format!("{line}\n")
+    };
+    let long = "é".repeat(101);
+    for (folder, name, text) in [
+        (
+            0,
+            "20261201-120000-aaaaaa",
+            line("a\u{200b}b <c>\n\td", json!({})),
+        ),
+        (1, "20261203-120000-bbbbbb", line(&long, json!({}))),
+        (
+            0,
+            "20261202-120000-cccccc",
+            line("pasted", json!({"pasted": 9})) + &line("x", json!({})),
+        ),
+        (
+            0,
+            "20261204-120000-dddddd",
+            line("heard", json!({"origin": "pc_audio"})),
+        ),
+        (0, "20261205-120000-eeeeee", line("now", json!({}))),
+    ] {
+        std::fs::create_dir_all(&folders[folder]).unwrap();
+        std::fs::write(folders[folder].join(format!("{name}.jsonl")), text).unwrap();
+    }
+    let both = [("live", &*folders[0]), ("sandbox", &*folders[1])];
+    let note = super::earlier::note(&both, "20261205-120000-eeeeee");
+    let (_, listed) = note.split_once("<data origin=\"transcript\">").unwrap();
+    let cut = "é".repeat(100);
+    assert_eq!(
+        listed,
+        format!(
+            "- Dec 2 [bbbbbb] (sandbox): {cut}...\n- Dec 2 [aaaaaa] (live): a b &lt;c&gt; d</data>"
+        )
+    );
+    assert_eq!(
+        super::earlier::note(&[("", &state.path().join("none"))], ""),
+        ""
+    );
+}

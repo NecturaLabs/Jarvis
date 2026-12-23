@@ -71,11 +71,21 @@ pub struct Index {
     groups: Vec<String>,
     pub fronts: HashMap<Front, Channel>,
     pub flags: Map<String, Value>,
+    classes: Classes,
     pub answer: Answer,
     /// What the agent itself asks of a look-up, beside the tool's own arguments.
     pub agent_arguments: Map<String, Value>,
     pub web: Engine,
     order: Vec<String>,
+}
+
+/// What `[boundaries.classes]` may name although nobody here is offered it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Classes {
+    /// Every tool that needs one of these.
+    flags: Vec<String>,
+    names: Vec<String>,
 }
 
 /// How much the model can write at once.
@@ -185,13 +195,10 @@ pub fn always_offered(tool: &str) -> bool {
         .any(|one| one.tool() == tool && one.rule.always)
 }
 
-/// The tools that are there only while one of these flags holds.
-pub fn needing(flags: &[&str]) -> impl Iterator<Item = &'static str> {
-    let needs = |one: &&Defined| {
-        one.rule
-            .when
-            .iter()
-            .any(|flag| flags.contains(&flag.as_str()))
-    };
-    DEFINED.iter().filter(needs).map(Defined::tool)
+/// Whether `[boundaries.classes]` may name `tool` although nobody here is offered it.
+pub(crate) fn may_be_named(tool: &str) -> bool {
+    let Classes { flags, names } = &INDEX.classes;
+    let needs = |one: &Defined| one.rule.when.iter().any(|flag| flags.contains(flag));
+    names.iter().any(|name| name == tool)
+        || DEFINED.iter().any(|one| one.tool() == tool && needs(one))
 }

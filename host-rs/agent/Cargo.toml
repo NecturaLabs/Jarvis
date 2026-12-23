@@ -1,0 +1,29 @@
+[package]
+name = "jarvis-agent"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "A whole request of the user of this PC: the engine, its model, its tools and all that is kept of it"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+jarvis-contracts = { path = "../../cli-rs/contracts" }
+jarvis-engine = { path = "../../cli-rs/engine" }
+jarvis-operations = { path = "../operations" }
+jarvis-program = { path = "../program" }
+jarvis-services = { path = "../services" }
+jarvis-settings = { path = "../settings" }
+jarvis-tools-guides = { path = "../tools-guides" }
+jarvis-tools-memory = { path = "../tools-memory" }
+jarvis-tools-pc = { path = "../tools-pc" }
+jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+regex = "=1.13.2"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

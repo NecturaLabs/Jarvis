@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File, Permissions},
     io::{self, Write as _},
-    os::unix::fs::{MetadataExt as _, PermissionsExt as _},
+    os::unix::fs::PermissionsExt as _,
     path::Path,
 };
 
@@ -11,6 +11,8 @@ use rustix::{
     fs::{CWD, Mode, OFlags, fchmod, fstat, openat},
     process::geteuid,
 };
+
+pub use jarvis_system::folder::private_folder;
 
 /// The rights of a file that only its owner may read.
 pub const PRIVATE: u32 = 0o600;
@@ -53,17 +55,6 @@ pub fn write_if_changed(path: &str, text: &str, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Makes a folder that only the user may enter, with those above it, and takes the rights of others
-/// away from one that is there. Somebody else's stays as it is.
-pub fn private_folder(folder: &Path) -> io::Result<()> {
-    jarvis_system::folder::make(folder)?;
-    let found = fs::metadata(folder)?;
-    if found.uid() == geteuid().as_raw() && found.mode() & 0o077 != 0 {
-        fs::set_permissions(folder, Permissions::from_mode(0o700))?;
-    }
-    Ok(())
-}
-
 /// Writes a file that only the user can read, in folders that only the user can enter.
 pub fn write_private(path: &str, text: &str) -> io::Result<()> {
     if let Some(folder) = Path::new(path).parent() {
@@ -101,7 +92,7 @@ pub fn private_file(path: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::{
-        os::unix::fs::symlink,
+        os::unix::fs::{MetadataExt as _, symlink},
         time::{Duration, SystemTime},
     };
 
