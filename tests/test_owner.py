@@ -1,13 +1,19 @@
 """`set_owner_details`: the owner's details as settings in their own config file."""
 
+import json
+import operator
 import os
+import re
 import stat
-from typing import TYPE_CHECKING
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import MAX_ABOUT, MAX_OWNER_NAME, OwnerConfig
@@ -15,16 +21,18 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationRefusedError,
     Registry,
     Result,
+    handling,
     request_scope,
     validate_args,
 )
 from jarvis.policy import Origin
-from jarvis_host.owner import OwnerDetails, owner_note
+from jarvis.wording import owner_only
+from jarvis_host.owner import NAME, OwnerDetails, owner_note
 
-if TYPE_CHECKING:
-    from pathlib import Path
+CASES = json.loads(Path("contracts/cases/persona.json").read_text(encoding="utf-8"))[NAME]
 
 CONFIG = """\
 schema_version = {version}
@@ -240,3 +248,76 @@ def test_the_details_reach_the_agents_instructions(tmp_path: Path) -> None:
     agent.handle("hello", Hooks())
 
     assert "name: Sam." in str(model.seen[0][0]["content"])
+
+
+@pytest.mark.parametrize("unusable", [b"\xff\xfe", None])
+def test_a_config_file_that_is_no_text_saves_nothing_and_ends_no_request(
+    tmp_path: Path, unusable: bytes | None
+) -> None:
+    path = tmp_path / "config.toml"
+    if unusable is None:
+        path.mkdir()
+    else:
+        path.write_bytes(unusable)
+    owner = OwnerDetails(path)
+
+    assert not owner.note()
+    with pytest.raises(OperationError, match="jarvisctl doctor"):
+        _run(owner, {"name": "Sam"})
+    assert unusable is None or path.read_bytes() == unusable
+
+
+def test_a_change_that_the_settings_cannot_take_says_so_and_saves_nothing(tmp_path: Path) -> None:
+    """The TOML library cannot take a key out beside one that is written `owner.<field> = ...`."""
+    path = tmp_path / "config.toml"
+    path.write_text('owner.name = "Sam"\nowner.about = "Works nights."\n', encoding="utf-8")
+    before = path.read_bytes()
+
+    with pytest.raises(OperationError, match="could not be saved"):
+        _run(OwnerDetails(path), {"name": "", "about": ""})
+
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("person", ["owner", "user"])
+def test_the_words_of_a_refusal_are_those_of_every_other_one(person: str) -> None:
+    refused = contract.MEMORY_TOOLS["details"]["refused"].format(person=person)
+    assert refused == owner_only(f"change the {person}'s details")
+
+
+@pytest.mark.parametrize("case", CASES, ids=operator.itemgetter("about"))
+def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
+    """The Rust program is held to the same ones (`host-rs/tools-memory`)."""
+    path = tmp_path / "config.toml"
+    newest = config.SCHEMA_VERSION
+    before = case["before"]
+    if before is not None:
+        before = before.replace("{version}", str(newest)).replace("{newer}", str(newest + 1))
+        path.write_text(before, encoding="utf-8")
+    known = {"owner_asked": True, "foreign": False, "scheduled": False} | case.get("request", {})
+    request: Any = SimpleNamespace(
+        outside=set(),
+        told=set(),
+        cancelled=lambda: False,
+        pc_overlap=known.pop("overlap", False),
+        **known,
+    )
+    web = case.get("whose") == "account"
+    op = OwnerDetails(path, person="user" if web else "owner", web=web).operation()
+    with handling(request):
+        try:
+            done = op.run(dict(case["args"]))
+            said = {"text": done.text, "ok": done.ok}
+        except OperationRefusedError as exc:
+            said = {"refused": str(exc)}
+        except OperationError as exc:
+            said = {"failed": str(exc)}
+    assert said == case["said"]
+    after = path.read_text(encoding="utf-8") if path.exists() else None
+    if case["after"] is None:
+        assert after == before
+    else:  # each side writes TOML in its own way
+        assert after is not None
+        assert tomllib.loads(after) == {"schema_version": newest, **case["after"]["says"]}
+        assert re.findall(r"# .*", after) == case["after"]["comments"]
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600

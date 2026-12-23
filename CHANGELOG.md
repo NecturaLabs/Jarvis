@@ -63,6 +63,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   answers only the user's own request and gives up after 20 seconds.
 - `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
   `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
+- With the same setting, `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
+  same answers. A style and a language set at the same moment are now both kept, in Python too.
 - `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
   `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
@@ -1424,6 +1426,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.

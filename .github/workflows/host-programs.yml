@@ -31,6 +31,8 @@ on:
       - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
+      - "packages/jarvis-host/src/jarvis_host/*persona.py"
+      - "packages/jarvis-host/src/jarvis_host/owner.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
@@ -77,6 +79,7 @@ on:
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/notes.json"
+      - "contracts/cases/persona.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
@@ -117,6 +120,8 @@ on:
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
+      - "tests/*persona*.py"
+      - "tests/test_owner.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
       - "tests/session_search_cases.py"
@@ -146,6 +151,8 @@ on:
       - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
+      - "packages/jarvis-host/src/jarvis_host/*persona.py"
+      - "packages/jarvis-host/src/jarvis_host/owner.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
@@ -192,6 +199,7 @@ on:
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/notes.json"
+      - "contracts/cases/persona.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
@@ -227,6 +235,8 @@ on:
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
+      - "tests/*persona*.py"
+      - "tests/test_owner.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
       - "tests/session_search_cases.py"
@@ -453,6 +463,15 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q -p rust_notes_plugin -m "not local" tests/test_notes.py
           uv run --no-sync pytest -q tests/test_notes_program.py
+
+      - name: The style and the user's details, with the program at work and beside Python
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_persona_plugin -m "not local" tests/test_persona.py tests/test_owner.py
+          uv run --no-sync pytest -q tests/test_persona_program.py
 
       - name: The search of earlier sessions, with the program at work
         env:
