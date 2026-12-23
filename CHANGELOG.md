@@ -264,6 +264,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
+  others they keep the length.
 - Jarvis opens an address that holds a key, a token, a password or a card number only when the conversation gave it, exactly
   so: you wrote it, also in an earlier message, a search returned it, or a page showed it. A preview, a file or a command
   counts too while no text of the web is in the conversation. Links with a signature or a token open as before, and so do

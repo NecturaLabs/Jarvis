@@ -10,18 +10,21 @@ use std::{
     io::{self, Read as _, Write as _},
     os::unix::fs::FileExt as _,
     path::Path,
+    sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context as _, bail, ensure};
-use jarvis_contracts::TEXTS;
-use jarvis_secrets::{masked, masked_value};
+use jarvis_contracts::{LIMITS, TEXTS};
+use jarvis_secrets::{masked, masked_value, typed::TYPED};
+use jarvis_tools_web::service::json as read_json;
 use jiff::Timestamp;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat};
 use ruzstd::decoding::StreamingDecoder;
 use serde_json::{Map, Value, json};
 
+use super::typed;
 use crate::store::{
     chats::{COLD, TRANSCRIPT, TRANSCRIPTS, is_session},
     hex,
@@ -34,6 +37,11 @@ type Object = Map<String, Value>;
 /// Letters of one text. A longer one is cut and says so.
 const LONGEST: usize = 1_000_000;
 const CUT: &str = TEXTS.at("transcript").at("cut").words();
+/// In place of a call's arguments that cannot be read: nobody can tell a password among them.
+const UNREAD: &str = TEXTS.at("transcript").at("unread").words();
+/// How many lists and objects of a call's arguments may lie in one another. With more, a line could not
+/// be read again.
+const DEEPEST: usize = LIMITS.at("call_arguments").at("nested").whole();
 /// Bytes of a compressed transcript, and of what comes out of it. One with more is not ours.
 const MOST_RESTORED: u64 = 256 * 1024 * 1024;
 /// How much is read at once, back from the end, to find the last line.
@@ -57,6 +65,9 @@ pub struct Picture {
 pub struct Transcript {
     folder: Inside,
     session: String,
+    /// An answer that types into a page, and the line for it. It is written before what comes next,
+    /// once it is known whether that is a password.
+    waiting: Mutex<Option<(Value, Value)>>,
 }
 
 /// The folder with the transcripts of a profile, made when it is missing. No part of it is a link.
@@ -71,6 +82,7 @@ impl Transcript {
         Ok(Self {
             folder: folder(profile)?,
             session: session.to_owned(),
+            waiting: Mutex::default(),
         })
     }
 
@@ -102,7 +114,7 @@ impl Transcript {
     /// Keeps an answer of the model whole: what it thought, its words and the tools it called.
     pub fn answer(&self, answer: &Value, step: u64, took: Duration) -> anyhow::Result<()> {
         let why = answer["finish_reason"].as_str().unwrap_or_default();
-        self.write(json!({
+        let line = json!({
             "type": "assistant",
             "mode": "normal",
             "step": step,
@@ -117,7 +129,11 @@ impl Transcript {
                     "cache_read_input_tokens": answer["timings"]["cache_n"],
                 },
             },
-        }))
+        });
+        if typed::has_typed(answer) {
+            return self.file_waiting(Some((line, answer.clone())));
+        }
+        self.write(line)
     }
 
     /// Keeps what a tool gave back, and from where that came.
@@ -183,13 +199,30 @@ impl Transcript {
             let file = folder.file(name, OFlags::RDONLY)?;
             file.set_modified(SystemTime::now())?;
         } else {
-            put(&folder, name, &mut data)?;
+            put(&folder, name, &mut data, MOST_RESTORED)?;
         }
         Ok(())
     }
 
     fn write(&self, record: Value) -> anyhow::Result<()> {
-        let Value::Object(record) = masked_value(&record, &|text| masked(text)) else {
+        let before = self.file_waiting(None);
+        self.file(&record).and(before)
+    }
+
+    /// Writes the answer that waits, and has the one after it wait.
+    fn file_waiting(&self, next: Option<(Value, Value)>) -> anyhow::Result<()> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = std::mem::replace(&mut *waiting, next);
+        drop(waiting);
+        let Some((mut line, answer)) = before else {
+            return Ok(());
+        };
+        line["message"]["content"] = blocks(&answer).into();
+        self.file(&line)
+    }
+
+    fn file(&self, record: &Value) -> anyhow::Result<()> {
+        let Value::Object(record) = masked_value(record, &|text| masked(text)) else {
             bail!("a line that is no object");
         };
         let session = &self.session;
@@ -198,7 +231,7 @@ impl Transcript {
         let lock = format!(".{session}.lock");
         let lock = self.folder.file_with(&lock, access, PRIVATE)?;
         hold(&lock)?;
-        self.restore()?;
+        self.restore(MOST_RESTORED)?;
         let name = format!("{session}.{TRANSCRIPT}");
         let access = access | OFlags::APPEND;
         let mut file = self.folder.file_with(&name, access, PRIVATE)?;
@@ -225,18 +258,18 @@ impl Transcript {
     }
 
     /// Puts a compressed transcript back as it was.
-    fn restore(&self) -> anyhow::Result<()> {
+    fn restore(&self, most: u64) -> anyhow::Result<()> {
         let name = format!("{}.{TRANSCRIPT}", self.session);
         let cold = format!("{}.{COLD}", self.session);
         if self.folder.has(&name) || !self.folder.has_file(&cold) {
             return Ok(());
         }
         let packed = self.folder.file(&cold, OFlags::RDONLY)?;
-        ensure!(packed.metadata()?.len() <= MOST_RESTORED, "too long");
+        ensure!(packed.metadata()?.len() <= most, "too long");
         let whole = StreamingDecoder::new(packed).map_err(|error| anyhow::anyhow!("{error}"))?;
-        let mut whole = whole.take(MOST_RESTORED + 1);
-        let new = put(&self.folder, &name, &mut whole)?;
-        ensure!(new <= MOST_RESTORED, "too long");
+        let mut whole = whole.take(most + 1);
+        let new = put(&self.folder, &name, &mut whole, most)?;
+        ensure!(new <= most, "too long");
         self.folder.remove(&cold)?;
         Ok(())
     }
@@ -250,20 +283,20 @@ pub struct Shown<'a> {
     pub origin: &'a str,
 }
 
-/// Writes a file whole before it gets its name. Says how long it is; one that is too long for a
-/// transcript gets no name.
-fn put(folder: &Inside, name: &str, from: &mut impl io::Read) -> anyhow::Result<u64> {
+/// Writes a file whole before it gets its name. Says how long it is; one that is longer than `most`
+/// gets no name.
+fn put(folder: &Inside, name: &str, from: &mut impl io::Read, most: u64) -> anyhow::Result<u64> {
     let new = format!(".{}.new", token()?);
     let access = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
     let mut file = folder.file_with(&new, access, PRIVATE)?;
     let done = io::copy(from, &mut file).and_then(|size| {
-        if size <= MOST_RESTORED {
+        if size <= most {
             file.sync_all()?;
             folder.rename(&new, name)?;
         }
         Ok(size)
     });
-    if !matches!(done, Ok(..=MOST_RESTORED)) {
+    if !done.as_ref().is_ok_and(|size| *size <= most) {
         folder.remove_with(new.as_str(), AtFlags::empty())?;
     }
     Ok(done?)
@@ -328,16 +361,35 @@ fn blocks(answer: &Value) -> Vec<Value> {
             "type": "tool_use",
             "id": word(&call["id"]),
             "name": word(&function["name"]),
-            "input": match &function["arguments"] {
-                // As text when it is no JSON.
-                Value::String(given) => {
-                    serde_json::from_str(given).unwrap_or_else(|_| cut(given).into())
-                }
-                other => other.clone(),
-            },
+            "input": input(typed::arguments(function)),
         })
     });
     thought.into_iter().chain(text).chain(calls).collect()
+}
+
+/// The arguments of a call as the object the model wrote. Text that is none is not kept: a password in it
+/// has no name by which it would be masked.
+fn input(given: Value) -> Value {
+    let Value::String(text) = given else {
+        return given;
+    };
+    if text.is_empty() || text == TYPED {
+        return text.into();
+    }
+    let read = read_json(text.as_bytes()).filter(|read| is_flat(read, DEEPEST));
+    read.unwrap_or_else(|| {
+        let length = text.chars().count().to_string();
+        UNREAD.replace("{length}", &length).into()
+    })
+}
+
+fn is_flat(value: &Value, depth: usize) -> bool {
+    let inner: Vec<&Value> = match value {
+        Value::Array(inner) => inner.iter().collect(),
+        Value::Object(inner) => inner.values().collect(),
+        _ => return true,
+    };
+    depth > 0 && inner.into_iter().all(|inner| is_flat(inner, depth - 1))
 }
 
 fn cut(text: &str) -> String {
@@ -369,15 +421,22 @@ fn uuid() -> anyhow::Result<String> {
 
 #[cfg(test)]
 pub mod tests {
-    use std::{fs, os::unix::fs::symlink};
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt as _, symlink},
+    };
 
+    use jarvis_secrets::typed::typed;
     use jarvis_system::folder::Private;
+    use rustix::fs::{CWD, mknodat};
     use serde::Deserialize;
 
     use super::*;
 
     const CASES: &str = include_str!("../../../../contracts/cases/web_engine.json");
     const SESSION: &str = "20260102-030405-0a1b2c";
+    /// A hundred lines with the word `herons`, compressed.
+    const COLD_WORDS: &[u8] = b"\x28\xb5\x2f\xfd\x60\xbc\x01\x75\x00\x00\x38\x68\x65\x72\x6f\x6e\x73\x0a\x01\x00\xb2\x54\x15\x23";
 
     #[derive(Deserialize)]
     struct Case {
@@ -445,6 +504,11 @@ pub mod tests {
                 to.result(word("key"), &shown)
             }
             "reply" => to.reply(word("text"), took),
+            "typed" => {
+                let call = what["args"].as_object().context("no arguments")?;
+                typed(word("name"), call, what["password"] == true);
+                Ok(())
+            }
             _ => bail!("no such write"),
         }
     }
@@ -482,8 +546,9 @@ pub mod tests {
             if !case.cold.is_empty() {
                 fs::write(place.file(COLD), unhex(&case.cold)?)?;
             }
+            let transcript = place.transcript()?;
             for (how, what) in &case.writes {
-                write(&place.transcript()?, how, what)?;
+                write(&transcript, how, what)?;
             }
             let kept = fs::read_to_string(place.file(TRANSCRIPT))?;
             assert_eq!(plain(&kept), case.after);
@@ -534,6 +599,111 @@ pub mod tests {
         let text = first["content"].as_str().unwrap_or_default();
         assert_eq!(text.chars().count(), LONGEST + 1 + CUT.len());
         assert_eq!(first["uuid"].as_str().map(str::len), Some(36));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_session_has_a_transcript_and_only_the_user_may_read_it() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        for name in [
+            "../away",
+            "",
+            "20260102-030405-0a1b2c/x",
+            "20260102-030405-0a1b2",
+        ] {
+            assert!(
+                Transcript::of(place.profile.path(), name).is_err(),
+                "{name}"
+            );
+        }
+        fs::write(place.file(COLD), COLD_WORDS)?;
+        let picture = Picture {
+            name: "a.png".into(),
+            mime: "image/png".into(),
+            data: b"a picture".to_vec(),
+        };
+        place.transcript()?.request("look", &[picture])?;
+        let folder = place.profile.path().join(TRANSCRIPTS);
+        let mut files = 0;
+        for at in [folder.join(PICTURES), folder] {
+            for file in fs::read_dir(at)? {
+                let file = file?;
+                if file.file_type()?.is_file() {
+                    let mode = file.metadata()?.permissions().mode();
+                    assert_eq!(mode & 0o777, 0o600, "{:?}", file.file_name());
+                    files += 1;
+                }
+            }
+        }
+        assert_eq!(files, 3, "the picture, the lock and the transcript");
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_but_a_file_is_a_transcript() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        let transcript = place.transcript()?;
+        let at = place.file(TRANSCRIPT);
+        mknodat(CWD, &at, FileType::Fifo, PRIVATE, 0)?;
+        let written = transcript.reply("words", Duration::ZERO);
+        assert_eq!(
+            written.unwrap_err().to_string(),
+            "no transcript at its name"
+        );
+        fs::remove_file(&at)?;
+        transcript.reply("words", Duration::ZERO)
+    }
+
+    #[test]
+    fn what_is_too_long_to_be_a_transcript_is_not_restored() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        fs::write(place.file(COLD), COLD_WORDS)?;
+        let transcript = place.transcript()?;
+        let whole = "herons\n".repeat(100);
+        for most in [10, whole.len() as u64 - 1] {
+            assert!(transcript.restore(most).is_err());
+            assert!(!place.file(TRANSCRIPT).exists());
+            assert!(place.file(COLD).exists());
+        }
+        let folder = place.profile.path().join(TRANSCRIPTS);
+        assert_eq!(fs::read_dir(folder)?.count(), 1, "a part of it was left");
+        transcript.restore(whole.len() as u64)?;
+        assert_eq!(fs::read_to_string(place.file(TRANSCRIPT))?, whole);
+        assert!(!place.file(COLD).exists());
+        Ok(())
+    }
+
+    /// The Python server takes both locks too: one while it puts another file in place of the
+    /// transcript, the other while it writes in it.
+    #[test]
+    fn nothing_is_written_while_another_program_holds_either_lock() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        place.transcript()?.reply("words", Duration::ZERO)?;
+        let folder = place.profile.path().join(TRANSCRIPTS);
+        let lines = || fs::read_to_string(place.file(TRANSCRIPT)).map(|it| it.lines().count());
+        for (at, name) in [
+            format!(".{SESSION}.lock"),
+            format!("{SESSION}.{TRANSCRIPT}"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let held = File::open(folder.join(name))?;
+            held.lock()?;
+            thread::scope(|scope| {
+                let writes = scope.spawn(|| place.transcript()?.reply("words", Duration::ZERO));
+                thread::sleep(Duration::from_millis(200));
+                assert_eq!(lines()?, at + 1, "{name}");
+                held.unlock()?;
+                writes.join().map_err(|_| anyhow::anyhow!("panicked"))?
+            })?;
+            assert_eq!(lines()?, at + 2, "{name}");
+            // One that is held for long is given up.
+            held.lock()?;
+            let began = Instant::now();
+            assert!(hold(&File::open(folder.join(name))?).is_err());
+            assert!(began.elapsed() < PATIENCE * 3);
+        }
         Ok(())
     }
 

@@ -3,9 +3,11 @@
     "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
   },
   "transcript": {
-    "cut": "[... cut: the rest was longer than a transcript keeps]"
+    "cut": "[... cut: the rest was longer than a transcript keeps]",
+    "unread": "[no JSON that can be read, not kept: {length} characters]"
   },
   "command": {
+    "unmasked": "Not run: files.deny names more files and folders than a command can be kept from. Work with the file tools, and tell the user that commands are off until fewer match.",
     "only_outside": "Only outside text named this host, not the user.",
     "shut": "The connection to {hosts} was refused: only a web page or other outside text named it, not the user. The command's other connections stayed open. If the task needs this host, say so. The user can ask for it in their next message."
   },

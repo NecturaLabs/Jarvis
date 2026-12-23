@@ -24,6 +24,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -38,7 +39,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from jarvis import contract, paths
 from jarvis.files import write_atomic_bytes
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import obj, objs, unbroken_json
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -52,7 +53,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, flock_exclusive
-from jarvis.redact import redact_value, untyped_call, untyped_message
+from jarvis.redact import TYPED, redact_value, untyped_call, untyped_message
 from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
@@ -69,6 +70,8 @@ MAX_THAWED = 256 * 1024 * 1024  # a compressed transcript that grows past this i
 PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = f" {contract.TEXTS['transcript']['cut']}"
+UNREAD = contract.TEXTS["transcript"]["unread"]
+MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line cannot be read again
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
 SEARCH_BYTES = 64 * 1024 * 1024  # what one search reads at most, newest first
@@ -101,14 +104,44 @@ def _cut(text: str) -> str:
     return text if len(text) <= MAX_BLOCK_CHARS else f"{text[:MAX_BLOCK_CHARS]}{CUT}"
 
 
+def _finite(number: str) -> float:
+    """Return a number of JSON.
+
+    Raises:
+        ValueError: it is `NaN` or without end, which JSON does not know.
+    """
+    if not math.isfinite(value := float(number)):
+        raise ValueError(number)
+    return value
+
+
+def _deep(value: object) -> bool:
+    """Whether more lists and objects lie in one another than a transcript keeps."""
+    level = [value]
+    for _ in range(MAX_DEPTH + 1):
+        level = [one for one in level if isinstance(one, dict | list)]
+        if not level:
+            return False
+        level = [
+            inner
+            for one in level
+            for inner in (one.values() if isinstance(one, dict) else cast("list[object]", one))
+        ]
+    return True
+
+
 def _input(arguments: object) -> object:
-    """Return a tool call's arguments as the object the model wrote, or its text if not JSON."""
-    if not isinstance(arguments, str):
+    """Return a tool call's arguments as the object the model wrote.
+
+    Text that is none is not kept, only its length: nothing in it says what is a password.
+    """
+    if not isinstance(arguments, str) or arguments in {"", TYPED}:
         return arguments
-    try:
-        return json.loads(arguments)
-    except ValueError, RecursionError:  # not JSON, or nested past what a reader takes
-        return _cut(arguments)
+    with contextlib.suppress(ValueError, RecursionError):
+        read = json.loads(arguments, parse_float=_finite, parse_constant=_finite)
+        if not _deep(read):
+            return unbroken_json(read)  # half a character is readable in no other language
+    return UNREAD.format(length=len(arguments))
 
 
 def _unkept(text: str) -> str:

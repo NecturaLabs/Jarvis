@@ -124,14 +124,29 @@ impl Shut {
 }
 
 fn entries(folder: &Path) -> io::Result<Vec<(OsString, fs::FileType)>> {
-    let mut found = fs::read_dir(folder)?
-        .map(|entry| {
-            let entry = entry?;
-            Ok((entry.file_name(), entry.file_type()?))
-        })
-        .collect::<io::Result<Vec<_>>>()?;
+    let found = fs::read_dir(folder)?.map(|entry| {
+        let entry = entry?;
+        Ok((entry.file_name(), entry.file_type()))
+    });
+    let mut found = still_there(found)?;
     found.sort_by(|(one, _), (other, _)| one.cmp(other));
     Ok(found)
+}
+
+/// Leaves out what went away before its kind was known: a disk that does not tell the kinds with the
+/// names is asked for each. All else in the folder is still to be judged.
+fn still_there<T>(
+    found: impl Iterator<Item = io::Result<(OsString, io::Result<T>)>>,
+) -> io::Result<Vec<(OsString, T)>> {
+    let mut there = Vec::new();
+    for entry in found {
+        match entry? {
+            (name, Ok(kind)) => there.push((name, kind)),
+            (_, Err(error)) if error.kind() == io::ErrorKind::NotFound => {}
+            (_, Err(error)) => return Err(error),
+        }
+    }
+    Ok(there)
 }
 
 /// The rules, each pattern read once for many thousand names.
@@ -409,6 +424,20 @@ mod tests {
         fs::set_permissions(place.path(), fs::Permissions::from_mode(0o700))?;
         assert!(listed.is_err());
         assert!(led.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn what_goes_away_during_the_look_hides_nothing_beside_it() -> io::Result<()> {
+        let looks = |second| {
+            let entry = |name: &str, kind| Ok((OsString::from(name), kind));
+            let found = [entry("a", Ok(1)), entry("b", second), entry("c", Ok(3))];
+            still_there(found.into_iter())
+        };
+        let gone = looks(Err(io::ErrorKind::NotFound.into()))?;
+        assert_eq!(gone, [("a".into(), 1), ("c".into(), 3)]);
+        // Of anything else nobody knows what it is: the folder is masked whole.
+        assert!(looks(Err(io::ErrorKind::PermissionDenied.into())).is_err());
         Ok(())
     }
 

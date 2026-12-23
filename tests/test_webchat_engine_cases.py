@@ -20,12 +20,14 @@ from jarvis.jsonutil import obj, unbroken_json
 from jarvis.model import ModelError, StrataModel
 from jarvis.operations import Heard, request_scope
 from jarvis.policy import Origin
+from jarvis.redact import typed_there
 from jarvis.transcript import Transcript, index_note
 from jarvis_host.enginelink import ask_model, completion, failure
 from jarvis_host.webchat import engine_sandbox, sandbox, seccomp, usrview
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn, marks
 from jarvis_host.webchat.engine_receipts import Receipts
 from jarvis_host.webchat.engine_shut import Shut
+from jarvis_host.webchat.engine_tools import fingerprint
 from jarvis_host.webchat.engine_turn import (
     cut_short,
     how_it_ended,
@@ -232,6 +234,9 @@ def _kept(transcript: Transcript, how: str, what: dict[str, Any]) -> None:
             key, name, text = what["key"], what["name"], what["text"]
             shown = {"ok": what["ok"], "origin": what["origin"]}
             transcript.tool_result(SESSION, key, name, text, **shown)
+        case "typed":
+            how = "password" if what["password"] else "words"
+            typed_there(what["name"], what["args"], how)
         case _:
             transcript.reply(SESSION, what["text"], seconds=what["seconds"])
 
@@ -245,8 +250,9 @@ def _transcript(case: dict[str, Any]) -> str:
             file.write_text(case["before"], encoding="utf-8")
         if case["cold"]:
             cold.write_bytes(bytes.fromhex(case["cold"]))
+        transcript = Transcript(Path(folder), "web")
         for how, what in case["writes"]:
-            _kept(Transcript(Path(folder), "web"), how, what)
+            _kept(transcript, how, what)
         assert not cold.exists()
         text = file.read_text(encoding="utf-8")
     for number, line in enumerate(text.rstrip("\n").split("\n")):
@@ -326,6 +332,37 @@ def _toolbox(monkeypatch: pytest.MonkeyPatch, *, whole: bool) -> list[str]:
 def test_the_tools_sandbox_holds_what_the_shared_cases_say(monkeypatch: pytest.MonkeyPatch) -> None:
     for case in CASES["toolbox"]:
         assert _toolbox(monkeypatch, whole=case["all"]) == case["command"]
+
+
+def _marked_after(step: list[str], profile: Path, setup: dict[str, object]) -> str:
+    """Change something of a profile or its set-up, and return the mark it has then."""
+    how, *what = step
+    place = profile / (what[0] if what else "")
+    if how in {"write", "folder"}:
+        place.parent.mkdir(parents=True, exist_ok=True)
+    match how:
+        case "write":
+            place.write_text(what[1], encoding="utf-8")
+        case "folder":
+            place.mkdir()
+        case "link":
+            place.symlink_to(profile)
+        case "remove":
+            place.unlink()
+        case "setup":
+            setup[what[0]] = "changed"
+        case _:
+            pass
+    return fingerprint(profile, setup)
+
+
+def test_a_profile_is_described_again_when_the_shared_cases_say(tmp_path: Path) -> None:
+    setup: dict[str, object] = {"window": 1}
+    before = fingerprint(tmp_path, setup)
+    for step, is_new in CASES["described"]:
+        mark = _marked_after(step, tmp_path, setup)
+        assert (mark != before) is is_new, step
+        before = mark
 
 
 def _served(case: dict[str, Any], answer: Callable[[httpx.Request], httpx.Response]) -> StrataModel:

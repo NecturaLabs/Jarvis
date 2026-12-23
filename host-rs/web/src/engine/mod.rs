@@ -5,6 +5,7 @@
 mod calls;
 mod chat;
 mod childlog;
+mod described;
 mod earlier;
 mod filter;
 mod lines;
@@ -19,4 +20,5 @@ mod told;
 mod toolbox;
 mod tools;
 mod transcript;
+mod typed;
 mod usrview;

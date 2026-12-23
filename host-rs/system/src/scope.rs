@@ -206,7 +206,7 @@ impl Runner for Systemd {
 }
 
 /// A program with only what `systemd-run` needs to reach the user manager.
-fn launcher(command: &str) -> Command {
+pub fn launcher(command: &str) -> Command {
     let mut launcher = Command::new(command);
     launcher.env_clear().env("PATH", PATH);
     for name in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {

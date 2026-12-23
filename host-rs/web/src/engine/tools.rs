@@ -15,22 +15,19 @@ use jarvis_contracts::{Json, TEXTS};
 use jarvis_tools_web::{service::json as read_json, wire::Later};
 use serde_json::{Map, Value, json};
 use tokio::{
-    io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
-    net::unix::pipe,
     sync::{mpsc, oneshot},
     task::JoinHandle,
     time::timeout,
 };
 
-use super::sandbox::Engine;
+use super::sandbox::{Engine, Input, Lines};
 
 const SAID: Json = TEXTS.at("tools");
 /// To start and to read the profile's settings.
 const STARTS: Duration = Duration::from_secs(60);
-/// It is killed when it reads nothing for this long, or does not end by itself.
-const READS: Duration = Duration::from_secs(10);
+/// It is killed when it does not end by itself.
 const ENDS: Duration = Duration::from_secs(1);
-const LONGEST_LINE: u64 = 16 * 1024 * 1024;
+const LONGEST_LINE: usize = 16 * 1024 * 1024;
 /// Calls of one request.
 const MOST_WAITING: usize = 8;
 
@@ -67,6 +64,8 @@ pub struct Call<'a> {
     pub call: &'a str,
     pub name: &'a str,
     pub args: &'a Object,
+    /// The revision at which the engine read all of the file it changes, if it did.
+    pub read: Option<&'a str>,
 }
 
 /// Why a tool may not run now.
@@ -177,6 +176,8 @@ pub struct Tools {
     acting: HashSet<String>,
     shared: Arc<Shared>,
     host: Option<Host>,
+    /// Calls for `begin`.
+    together: Vec<Object>,
 }
 
 impl Tools {
@@ -197,7 +198,12 @@ impl Tools {
                 answers,
             }),
             host: None,
+            together: Vec::new(),
         }
+    }
+
+    pub fn setup(&self) -> &Object {
+        &self.setup
     }
 
     /// Which tools the engine was offered. No other runs.
@@ -253,7 +259,7 @@ impl Tools {
         }
     }
 
-    /// Runs a call. Its result, or that nobody knows it, is said later.
+    /// Has a call ready for `begin`. Its result, or that nobody knows it, is said later.
     ///
     /// `heard` is the outside text of the request that the tools do not know yet. It is emptied once
     /// they are told. `marks` is what this server knows of outside text in all. `barred` says why a
@@ -270,6 +276,7 @@ impl Tools {
             call,
             name,
             args,
+            read,
         } = call;
         {
             let mut open = self.shared.open();
@@ -295,15 +302,28 @@ impl Tools {
             self.shared.ended(question, result);
             return Ok(());
         }
-        let asked = json!({
-            "id": question,
-            "name": name,
-            "args": args,
-            "heard": std::mem::take(heard),
-            "marks": marks,
-        });
-        self.write(json!({"call": asked}));
+        let mut asked = Object::from_iter([
+            ("id".to_owned(), question.into()),
+            ("name".to_owned(), name.into()),
+            ("args".to_owned(), args.clone().into()),
+        ]);
+        if let Some(read) = read.filter(|read| !read.is_empty()) {
+            asked.insert("read".to_owned(), read.into());
+        }
+        asked.insert("heard".to_owned(), std::mem::take(heard).into());
+        asked.insert("marks".to_owned(), marks);
+        self.together.push(asked);
         Ok(())
+    }
+
+    /// Runs the calls that are ready. All of them are decided there before the first one runs.
+    pub fn begin(&mut self) {
+        let mut following = self.together.len();
+        for mut call in std::mem::take(&mut self.together) {
+            following -= 1;
+            call.insert("following".to_owned(), following.into());
+            self.write(json!({"call": call}));
+        }
     }
 
     /// Tells what the user added: a place named in it is the user's.
@@ -371,7 +391,8 @@ async fn run(
     to_write: mpsc::UnboundedReceiver<Value>,
     mut reader: Reader,
 ) {
-    let mut output = BufReader::new(output);
+    let mut output = output;
+    output.no_longer(LONGEST_LINE);
     let ends = {
         let writes = writes(input, to_write);
         tokio::pin!(writes);
@@ -384,18 +405,19 @@ async fn run(
         }
     };
     drop(output);
-    keeper.end(if ends { ENDS } else { Duration::ZERO }).await;
+    // What was not seen to end is over for this request all the same.
+    let _ = keeper.end(if ends { ENDS } else { Duration::ZERO }).await;
     reader.shared.is_over();
 }
 
 /// Writes the lines to the program. Returns false when it does not take them.
-async fn writes(mut input: pipe::Sender, mut lines: mpsc::UnboundedReceiver<Value>) -> bool {
+async fn writes(mut input: Input, mut lines: mpsc::UnboundedReceiver<Value>) -> bool {
     while let Some(line) = lines.recv().await {
         let line = format!("{line}\n");
-        match timeout(READS, input.write_all(line.as_bytes())).await {
-            Ok(Ok(())) => {}
-            Ok(Err(_)) => return true, // it ended, which its output tells
-            Err(_) => return false,
+        match input.write(line.as_bytes()).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => return false,
+            Err(_) => return true, // it ended, which its output tells
         }
     }
     true
@@ -411,14 +433,13 @@ struct Reader {
 
 impl Reader {
     /// Returns whether all it said was its own to say.
-    async fn reads(&mut self, output: &mut BufReader<pipe::Receiver>) -> bool {
+    async fn reads(&mut self, output: &mut Lines) -> bool {
         loop {
-            let mut line = Vec::new();
-            match output.take(LONGEST_LINE).read_until(b'\n', &mut line).await {
-                Ok(0) => return true,
-                Ok(_) => {}
+            let line = match output.next().await {
+                Ok(Some(line)) => line,
+                Ok(None) => return true,
                 Err(_) => return false,
-            }
+            };
             let Some(message) = read_json::<Value>(&line) else {
                 return false;
             };
@@ -475,11 +496,12 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
-
     use tokio::{sync::mpsc::UnboundedReceiver, time::Instant};
 
-    use super::{super::sandbox, *};
+    use super::{
+        super::{described::Described, sandbox},
+        *,
+    };
 
     struct Server;
 
@@ -501,10 +523,9 @@ mod tests {
     fn tools(script: &str) -> (Tools, UnboundedReceiver<Said>) {
         let script = script.to_owned();
         let starts: Starts = Box::new(move || {
-            let mut command = Command::new("/bin/sh");
-            command.args(["-c", &script]);
+            let command = ["/bin/sh", "-c", &script].map(Into::into);
             let quiet = std::fs::File::options().write(true).open("/dev/null");
-            Box::pin(async move { sandbox::start(command, quiet?.into()).await })
+            Box::pin(async move { sandbox::start(&command, None, quiet?.into()).await })
         });
         let (said, comes) = mpsc::unbounded_channel();
         let setup = json!({"words": "herons"}).as_object().unwrap().clone();
@@ -531,6 +552,7 @@ mod tests {
             call: "call_1",
             name,
             args: &args,
+            read: (name == "memory_save").then_some("r1"),
         };
         let barred = |name: &str, acts: bool| {
             (acts && !no.is_empty()).then(|| Barred {
@@ -540,6 +562,7 @@ mod tests {
         };
         let started = tools.start(call, &mut heard, json!({"outside": ["web"]}), barred);
         started.await.unwrap();
+        tools.begin();
         heard
     }
 
@@ -582,6 +605,7 @@ mod tests {
             "args": {},
             "heard": [{"origin": "web", "text": "a page"}],
             "marks": {"outside": ["web"]},
+            "following": 0,
         }});
         assert_eq!(echoed(&mut comes).await, told);
         let result = json!({"ok": true, "text": "\u{fffd}"});
@@ -601,6 +625,41 @@ mod tests {
         tools.close().await;
         assert_eq!(echoed(&mut comes).await, json!({"stop": true}));
         assert_eq!(next(&mut comes).await, Said::Finished(None));
+    }
+
+    /// `toolhost.py` decides all of them before it runs the first, so it is told how many follow.
+    #[tokio::test]
+    async fn calls_that_begin_together_are_told_together() {
+        let (mut tools, mut comes) = tools(&format!("read -r setup; {ECHO}"));
+        let (args, mut heard) = (Object::new(), vec![]);
+        for (question, read) in [("q1", None), ("q2", Some("r1")), ("q3", Some(""))] {
+            let call = Call {
+                question,
+                call: "",
+                name: "memory_save",
+                args: &args,
+                read,
+            };
+            let started = tools.start(call, &mut heard, Value::Null, |_, _| None);
+            started.await.unwrap();
+        }
+        let waits = timeout(Duration::from_millis(100), comes.recv()).await;
+        assert!(waits.is_err(), "one began before all were there");
+        tools.begin();
+        tools.begin(); // none is told twice
+        tools.added("words");
+        let mut told = Vec::new();
+        for _ in 0..3 {
+            let call = echoed(&mut comes).await["call"].take();
+            told.push([
+                call["id"].clone(),
+                call["read"].clone(),
+                call["following"].clone(),
+            ]);
+        }
+        let whole = json!([["q1", null, 2], ["q2", "r1", 1], ["q3", null, 0]]);
+        assert_eq!(json!(told), whole);
+        assert_eq!(echoed(&mut comes).await, json!({"words": "words"}));
     }
 
     #[tokio::test]
@@ -676,6 +735,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_a_profile_offers_is_asked_once_until_it_changes() {
+        let place = jarvis_system::folder::Private::new(&std::env::temp_dir(), "jarvis-web-");
+        let place = place.unwrap();
+        let described = Described::default();
+        const READY: &str = r#"{"ready": {"tools": [{"effect": true, "schema": {"function": {"name": "note_save"}}}]}}"#;
+        for (script, is_there, runs) in [
+            ("exit 0".to_owned(), false, true),
+            (format!("echo '{READY}'; cat"), true, true),
+            ("exit 0".to_owned(), true, false),
+        ] {
+            let (mut tools, _comes) = tools(&script);
+            let said = described.of(&mut tools, place.path()).await;
+            assert_eq!(said.is_ok(), is_there);
+            assert_eq!(tools.is_running(), runs);
+            assert_eq!(tools.has("note_save"), is_there);
+            assert_eq!(tools.has("web_search"), !is_there, "no other tool runs");
+        }
+        std::fs::create_dir(place.path().join("config")).unwrap();
+        std::fs::write(place.path().join("config/a"), "").unwrap();
+        let (mut tools, _comes) = tools("exit 0");
+        assert!(described.of(&mut tools, place.path()).await.is_err());
+    }
+
+    #[tokio::test]
     async fn only_so_many_calls_wait() {
         let (mut tools, _comes) = tools("exec sleep 60");
         for id in 0..MOST_WAITING {
@@ -688,6 +771,7 @@ mod tests {
                 call: "",
                 name: "web_search",
                 args: &args,
+                read: None,
             };
             let mut heard = vec![];
             let started = tools.start(call, &mut heard, Value::Null, |_, _| None);
