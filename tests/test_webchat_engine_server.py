@@ -1435,6 +1435,35 @@ def test_a_request_cut_before_the_engine_began_starts_again_whole(line: Line) ->
     assert {part["origin"] for part in beside} <= {"own"}
 
 
+def test_what_stood_beside_the_words_stands_there_after_a_restart_too(line: Line) -> None:
+    picture = Picture("image", "image/png", b"\x89PNG", 8, 8)
+    more: dict[str, Any] = {"pictures": [picture], "vision": True}
+    line.ask({"type": "checkpoint", "state": {"at": 1}}, DONE, **more)
+    parts = line.told("start")[0]["parts"]
+    assert "attachments/" in parts[1]["text"]
+    kept = clean_checkpoint(json.loads(json.dumps(line.saved[-1])))
+    assert kept is not None
+    line.ask({"type": "checkpoint", "state": {"at": 2}}, DONE, resume=kept, **more)
+    (start,) = line.told("start")
+    assert start["resume"]["checkpoint"] == {"at": 1}
+    assert start["parts"] == parts
+    assert len(list((line.root / "workspaces" / "p1" / "attachments").iterdir())) == 1
+    # After a second restart, too.
+    assert line.saved[-1]["beside"] == [part["text"] for part in parts[1:]]
+
+
+@pytest.mark.parametrize("beside", [None, "x", [1, {}]])
+def test_a_checkpoint_that_does_not_say_what_stood_beside_goes_on(
+    line: Line, beside: object
+) -> None:
+    line.ask({"type": "checkpoint", "state": {"at": 1}}, DONE)
+    kept = clean_checkpoint({**line.saved[-1], "beside": beside})
+    assert kept is not None
+    assert line.ask(DONE, resume=kept) == "At noon."
+    (start,) = line.told("start")
+    assert [part["text"] for part in start["parts"]] == ["When is high water?"]
+
+
 def test_a_failed_command_and_a_staged_site_are_told_after_a_restart(line: Line) -> None:
     model = ListModel([called("run_command", "c1", command="make"), called("site_manage", "c2")])
     ended = {"type": "result", "id": "c1", "outcome": "failed", "text": "no", "exit_code": 2}

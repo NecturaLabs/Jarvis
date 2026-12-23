@@ -55,6 +55,8 @@ SUBPROCESS_FILES = {
     "jarvis/client/pdf.py": "Poppler's readers in an offline bwrap namespace, for a PDF copy",
     "jarvis_host/hostprogram.py": "Jarvis's own Rust programs, `jarvis-web` at the web server's "
     "address (ADR 0070) and `jarvis-tools` (ADR 0072), with no environment and one private socket",
+    "jarvis_host/reader/pages.py": "the process that turns pages into text, only inside `bwrap` "
+    "without a network or the user's files (ADR 0087)",
     "jarvis_host/webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope "
     "and bwrap with only its profile mounted (ADR 0046), and `cat` in a scope that wants "
     "the speech process's unit while the server runs (ADR 0069)",

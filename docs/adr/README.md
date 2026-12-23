@@ -94,3 +94,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0084](0084-one-store-for-long-term-memory.md) | Keep long-term memory in one Rust store that Python asks through `jarvis-tools` (amends 0040) | accepted; amended 2026-12-23: notes, style and details follow the same setting |
 | [0085](0085-artifacts-are-filled-templates.md) | Build every report and plan from our template, and make every other page a Site (amends 0061, 0070) | proposed |
 | [0086](0086-the-gate-moves-to-rust.md) | Decide in Rust whether a tool call may run, held to the same cases as Python | proposed |
+| [0087](0087-a-small-process-reads-pages.md) | Read pages and drive the browser in a small process of Jarvis Web | proposed |
