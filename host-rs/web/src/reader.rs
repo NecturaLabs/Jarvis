@@ -1,0 +1,370 @@
+//! `jarvis-reader`, the small Python process that makes text of a page and drives a browser (ADR 0087).
+//!
+//! It starts with the first question, as a child of this program, with one end of an unnamed pair of
+//! sockets. Each question goes to it with a socket of its own, on which both then talk (`link::Talk`).
+//! It ends when its end of the pair closes: after a minute that nobody used it, or with this program.
+//! One that ends by itself is started anew with the next question, unless that came too often, and one
+//! that says nothing any more is left to end.
+
+use std::{
+    collections::HashMap,
+    io::{self, Write as _},
+    os::unix::net::UnixStream as StdUnixStream,
+    process::Stdio,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use anyhow::Context as _;
+use jarvis_program::log::{Event, Level};
+use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tokio::{
+    net::UnixStream,
+    process::{Child, Command},
+    sync::Notify,
+    time::{Instant, sleep_until, timeout},
+};
+
+use crate::link::{Talk, send};
+
+/// How long it stays without a question.
+const IDLE: Duration = Duration::from_secs(60);
+/// How long it may take to end once its socket closed: a browser may still have to close.
+const LAST: Duration = Duration::from_secs(30);
+/// So many times within `CRASH_WINDOW` it may end by itself. Then nobody gets it for as long.
+const CRASHES: usize = 5;
+const CRASH_WINDOW: Duration = Duration::from_secs(60);
+
+/// How it is started. The Python server says so while there is one.
+#[derive(Deserialize)]
+pub struct Told {
+    command: Vec<String>,
+    /// All of it: it gets nothing of this program's own.
+    environment: HashMap<String, String>,
+    /// The first thing it hears: what the owner set.
+    first: Value,
+}
+
+/// What it is asked. What a request's tools, previews and pictures of pages need comes here, too.
+#[derive(Serialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Question<'a> {
+    /// A look-up for a computer. What it sends was judged here, and so is each site that it leads to
+    /// when it is `judged`.
+    LookUp {
+        request: &'a str,
+        profile: &'a str,
+        name: &'a str,
+        args: &'a Map<String, Value>,
+        judged: bool,
+    },
+}
+
+pub struct Reader {
+    told: Told,
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    running: Option<Arc<Running>>,
+    /// When it last ended by itself.
+    crashes: Vec<Instant>,
+}
+
+impl State {
+    fn forget(&mut self, running: &Arc<Running>) {
+        self.running.take_if(|it| Arc::ptr_eq(it, running));
+    }
+}
+
+struct Running {
+    /// Any connected Unix socket fits the type: this one keeps packets apart.
+    socket: UnixStream,
+    used: Mutex<Used>,
+    /// That somebody let go of it.
+    left: Notify,
+}
+
+struct Used {
+    by: usize,
+    last: Instant,
+}
+
+/// While this is there, the process is in use.
+pub struct Lease(Arc<Running>);
+
+impl Lease {
+    fn new(running: &Arc<Running>) -> Self {
+        lock(&running.used).by += 1;
+        Self(Arc::clone(running))
+    }
+
+    #[cfg(test)]
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut used = lock(&self.0.used);
+        used.by -= 1;
+        used.last = Instant::now();
+        self.0.left.notify_one();
+    }
+}
+
+impl Reader {
+    pub fn new(told: Told) -> Self {
+        Self {
+            told,
+            state: Arc::default(),
+        }
+    }
+
+    /// Asks it something, and starts it when it does not run. The talk ends when it does.
+    pub async fn ask(&self, question: &Question<'_>) -> anyhow::Result<(Talk, Lease)> {
+        let words = serde_json::to_vec(question)?;
+        let (ours, theirs) = StdUnixStream::pair()?;
+        let mut lease = self.running()?;
+        if send(&lease.0.socket, &words, Some(&theirs)).await.is_err() {
+            // It has ended, and its watcher has not said so yet. It heard nothing of this.
+            lock(&self.state).forget(&lease.0);
+            lease = self.running()?;
+            send(&lease.0.socket, &words, Some(&theirs)).await?;
+        }
+        Ok((Talk::new(ours)?, lease))
+    }
+
+    /// Has the next question start another one: this one says nothing any more. Whoever still waits
+    /// for it may go on, and it ends once nobody does.
+    pub fn leave(&self, used: &Lease) {
+        lock(&self.state).forget(&used.0);
+        let words = "The reader of pages says nothing any more. The next look-up starts another";
+        Event::new(Level::Error, "program.refused", words)
+            .code("program", "jarvis-reader")
+            .write();
+    }
+
+    fn running(&self) -> anyhow::Result<Lease> {
+        let mut state = lock(&self.state);
+        if let Some(running) = &state.running {
+            return Ok(Lease::new(running));
+        }
+        let now = Instant::now();
+        state.crashes.retain(|at| now - *at < CRASH_WINDOW);
+        anyhow::ensure!(state.crashes.len() < CRASHES, "it ended too often");
+        let started = self.start();
+        if started.is_err() {
+            state.crashes.push(now);
+        }
+        let (child, running) = started.context("it did not start")?;
+        let lease = Lease::new(&running);
+        state.running = Some(Arc::clone(&running));
+        drop(state);
+        tokio::spawn(watch(Arc::clone(&self.state), child, running));
+        Ok(lease)
+    }
+
+    fn start(&self) -> io::Result<(Child, Arc<Running>)> {
+        let kind = SocketType::SEQPACKET;
+        let (ours, theirs) = socketpair(AddressFamily::UNIX, kind, SocketFlags::CLOEXEC, None)?;
+        let ours = StdUnixStream::from(ours);
+        ours.set_nonblocking(true)?;
+        let (program, args) = self
+            .told
+            .command
+            .split_first()
+            .ok_or(io::ErrorKind::NotFound)?;
+        // It is the first packet, so there is room for it.
+        (&ours).write_all(&serde_json::to_vec(&self.told.first)?)?;
+        let started = Command::new(program)
+            .args(args)
+            .env_clear()
+            .envs(&self.told.environment)
+            .current_dir("/")
+            .stdin(theirs)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit()) // the Python server reads the log lines of both there
+            .kill_on_drop(true)
+            .spawn()?;
+        let running = Running {
+            socket: UnixStream::from_std(ours)?,
+            used: Mutex::new(Used {
+                by: 0,
+                last: Instant::now(),
+            }),
+            left: Notify::new(),
+        };
+        Ok((started, Arc::new(running)))
+    }
+}
+
+/// Ends the process once nobody used it for a while, and notes when it ends by itself.
+async fn watch(state: Arc<Mutex<State>>, mut child: Child, running: Arc<Running>) {
+    loop {
+        let until = {
+            let used = lock(&running.used);
+            (used.by == 0).then(|| used.last + IDLE)
+        };
+        let idle = async {
+            match until {
+                Some(until) => sleep_until(until).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            ended = child.wait() => {
+                let mut state = lock(&state);
+                state.forget(&running);
+                state.crashes.push(Instant::now());
+                drop(state);
+                let ended = ended.ok().and_then(|ended| ended.code());
+                Event::new(Level::Error, "program.ended", "The reader of pages ended by itself")
+                    .code("program", "jarvis-reader")
+                    .whole("exit", ended.unwrap_or(-1).into())
+                    .write();
+                return;
+            }
+            () = running.left.notified() => {}
+            () = idle => {
+                let mut state = lock(&state);
+                // Whoever asked just now holds it already.
+                if lock(&running.used).by == 0 {
+                    state.forget(&running);
+                    break;
+                }
+            }
+        }
+    }
+    let _ = rustix::net::shutdown(&running.socket, rustix::net::Shutdown::Both);
+    let _ = timeout(LAST, child.wait()).await;
+}
+
+fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn reader(script: &str) -> Reader {
+        Reader::new(Told {
+            command: ["/bin/sh", "-c", script].map(str::to_owned).to_vec(),
+            environment: HashMap::new(),
+            first: serde_json::json!({}),
+        })
+    }
+
+    pub fn question(args: &Map<String, Value>) -> Question<'_> {
+        Question::LookUp {
+            request: "1",
+            profile: "2",
+            name: "web_read",
+            args,
+            judged: true,
+        }
+    }
+
+    fn runs(reader: &Reader) -> bool {
+        lock(&reader.state).running.is_some()
+    }
+
+    #[tokio::test]
+    async fn one_process_answers_all_and_a_dead_one_is_replaced() {
+        let reader = reader("cat > /dev/null");
+        let args = Map::new();
+        let (_talk, one) = reader.ask(&question(&args)).await.unwrap();
+        let (_other, two) = reader.ask(&question(&args)).await.unwrap();
+        assert!(Arc::ptr_eq(&one.0, &two.0));
+        let _ = rustix::net::shutdown(&one.0.socket, rustix::net::Shutdown::Both);
+        while runs(&reader) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (_talk, three) = reader.ask(&question(&args)).await.unwrap();
+        assert!(!Arc::ptr_eq(&one.0, &three.0));
+        assert_eq!(lock(&reader.state).crashes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_that_ends_too_often_is_not_started_for_a_minute() {
+        // It ends once it has heard its first packet and the question.
+        let ends = "dd bs=64k count=2 of=/dev/null 2>/dev/null; exit 3";
+        for script in [ends, ""] {
+            let mut reader = reader(script);
+            if script.is_empty() {
+                reader.told.command = vec!["/nonexistent".into()];
+            }
+            let args = Map::new();
+            for _ in 0..CRASHES {
+                if let Ok((mut talk, _lease)) = reader.ask(&question(&args)).await {
+                    assert!(talk.answer().await.is_err());
+                }
+                while runs(&reader) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+            let refused = reader.ask(&question(&args)).await.err().unwrap();
+            assert_eq!(refused.to_string(), "it ended too often");
+            let earlier = Instant::now().checked_sub(CRASH_WINDOW).unwrap();
+            lock(&reader.state).crashes.fill(earlier);
+            let again = reader.ask(&question(&args)).await;
+            assert_eq!(again.is_ok(), !script.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn it_ends_after_a_minute_without_use_and_not_while_it_is_used() {
+        let reader = reader("cat > /dev/null");
+        let args = Map::new();
+        let (_talk, lease) = reader.ask(&question(&args)).await.unwrap();
+        let process = Arc::clone(&lease.0);
+        // Time is only stopped once the process runs: a clock that jumps must not outrun it.
+        tokio::time::pause();
+        tokio::time::advance(IDLE * 3).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await; // its watcher has its turn
+        }
+        assert!(runs(&reader));
+        drop(lease);
+        tokio::time::advance(IDLE - Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert!(runs(&reader));
+        assert_eq!(Arc::strong_count(&process), 3); // here, in the state and with its watcher
+        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::resume();
+        while runs(&reader) || Arc::strong_count(&process) > 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(lock(&reader.state).crashes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_that_does_not_end_is_killed() {
+        let reader = reader("echo $$ >&0; exec sleep 600");
+        let args = Map::new();
+        let (_talk, lease) = reader.ask(&question(&args)).await.unwrap();
+        lease.0.socket.readable().await.unwrap();
+        let mut pid = [0; 16];
+        let read = lease.0.socket.try_read(&mut pid).unwrap();
+        let pid = String::from_utf8_lossy(&pid[..read]).trim().to_owned();
+        let runs = || std::path::Path::new("/proc").join(&pid).exists();
+        tokio::time::pause();
+        drop(lease);
+        tokio::task::yield_now().await;
+        tokio::time::advance(IDLE + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert!(runs());
+        tokio::time::advance(LAST + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        let until = Instant::now() + Duration::from_secs(20);
+        while runs() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!runs());
+    }
+}
