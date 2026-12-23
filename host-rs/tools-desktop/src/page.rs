@@ -78,7 +78,13 @@ pub fn open(
     }
 }
 
-/// Refuses again what Python refused before it asked the user: all but a plain web address whose site can
+/// The site of an address that may be opened in the user's browser, or why it may not be.
+pub fn site_to_open(url: &str) -> Result<String, String> {
+    may_open(url).map_err(|failed| failed.text)?;
+    Ok(Site::of(url).map(|site| site.name).unwrap_or_default())
+}
+
+/// Refuses again what was refused before the user was asked: all but a plain web address whose site can
 /// be named letter for letter. They are asked by that name, and a browser may read any other character as
 /// another site. The launcher (systemd, behind
 /// `uwsm-app`) would put a variable's value in the place of a `$`.

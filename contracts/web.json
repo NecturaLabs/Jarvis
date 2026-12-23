@@ -56,7 +56,9 @@
     "full_size_pictures": 2,
     "picture_bytes": 8000000,
     "page_bytes": 2000000,
-    "zone_times": 6
+    "zone_times": 6,
+    "headroom": 200,
+    "repeated": 60
   },
   "verification_screens": [
     {"titles": ["client challenge"], "says": [["couldn't load"], ["disable any ad blockers"]]},
@@ -74,6 +76,16 @@
     "parts": 9,
     "shown_characters": 4000,
     "given": {"kept": 500, "characters": 2000, "text": 200000},
+    "arguments": {
+      "browser_act": ["text", "page", "goes_to"],
+      "browser_open": ["url"],
+      "media_download": ["url"],
+      "open_url": ["url"],
+      "see_pictures": ["url"],
+      "watch_video": ["source"],
+      "web_read": ["url"]
+    },
+    "mixed_arguments": ["text", "source"],
     "said": {
       "secret": "it holds what looks like a key, a token, a password or a card number",
       "long": "it is too long to be checked",
@@ -84,6 +96,7 @@
       "quote": "it quotes a kept memory",
       "place": "the place was not looked up, because {why} and it would go to a public weather service. Use the name of a place alone",
       "search": "the search was not sent, because {why} and it would go to the public search engines. Search again without it",
+      "withheld": "[an address with a secret in it]",
       "opened": "the address was not opened, because {why} and nothing in this conversation gave it exactly so"
     },
     "unseen": [
@@ -275,7 +288,68 @@
       "AU": "Australian state"
     }
   },
+  "browser": {
+    "parts": 20,
+    "element_share": 3,
+    "short_password": 4,
+    "bound": 8,
+    "said_name": 60,
+    "said_address": 80,
+    "typable": ["textbox", "searchbox", "combobox"],
+    "untypable": ["hidden", "file"],
+    "unseen": "password",
+    "hidden": "[password]"
+  },
   "said": {
+    "browser": {
+      "no_ref": "an element is named by its ref from the page, like e12",
+      "both": "give a url or a link from the page, not both",
+      "nothing_on": "no page is open in the browser, so there is nothing to read on. Give a url.",
+      "nothing_open": "no page is open in the browser. Open one first.",
+      "slow": "the browser took too long",
+      "away": "the browser couldn't be started",
+      "unopened": "the page could not be opened: {why}",
+      "unpreviewed": "the preview could not be opened: {why}",
+      "titled": "Page {title} ({host}): {address}",
+      "page": "Page {address}",
+      "part": "Text, part {number} of {count}:",
+      "more": "Read on with browser_open and part {number}.",
+      "withheld": "(Nothing of this page is shown.)",
+      "too_big": "The page is too big to check for hidden text, so none of it is shown. Use another page, or web_read.",
+      "no_text": "(no text)",
+      "elements": "Elements:",
+      "elements_some": "Elements, the first {count} of {total}:",
+      "untaken": "the picture could not be taken: {why}",
+      "unshown": "the picture could not be shown: {why}",
+      "unkept": "the picture could not be kept to show: {why}",
+      "screen": "Screen {number} of {host}.",
+      "look": "screen {number}",
+      "caption": "{title} · {host}",
+      "shown": "That picture is now shown to the owner in the chat.",
+      "no_element": "the page shows no such element now. Open the page again.",
+      "long_host": "the page's host is too long to name",
+      "long_link": "the link's destination host is too long to name",
+      "placeholder": "that only stands where typed words were left out. Give the words themselves",
+      "no_typing": "element {ref} takes no typing. Pick a text box.",
+      "unread_link": "the link could not be read: {why}",
+      "unread_field": "the field could not be read: {why}",
+      "no_field": "typing into a hidden or file field is not allowed",
+      "not_the_owners": "outside a preview, a password is typed only when the owner wrote it, exactly so, in this conversation",
+      "closed": "the page was closed since; open it again",
+      "lost": "the action may have gone through, but its reply was lost ({why})",
+      "uncertain": "Not known whether that happened: {why}.",
+      "undone": "that could not be done on the page: {why}"
+    },
+    "browser_does": {
+      "types": "type into the page",
+      "clicks": "click {where}{goes}",
+      "writes": "type \"{words}\" into {where}",
+      "enters": " and press Enter",
+      "where": "the {role}{name} on {host}",
+      "the_page": "the page",
+      "goes": ", which goes to {to}",
+      "goes_nowhere": ", which goes to no web address"
+    },
     "proxy": {
       "scheme": "only http addresses and CONNECT tunnels are passed on",
       "folded": "a header is folded or has a stray line break",
@@ -332,6 +406,14 @@
     },
     "time": {
       "note": "That clock is {offset} ({utc} UTC). To compare it with a time given in another zone, convert that time first. Say only the time."
+    },
+    "does": {
+      "web_search": "search the web for {query}",
+      "reddit_search": "search Reddit for {query}",
+      "image_search": "search for pictures of {query}",
+      "web_read": "read {site}",
+      "unnamed": "read a page",
+      "unknown_site": "that page"
     },
     "step": {
       "no_retry": "Don't try it again in this request."

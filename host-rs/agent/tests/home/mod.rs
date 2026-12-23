@@ -89,12 +89,12 @@ impl Home {
         setup.start(&before, asked)
     }
 
-    pub fn desk(&self, wire: Arc<Nowhere>) -> Desk {
+    pub fn desk(&self, wire: Arc<dyn Wire>) -> Desk {
         self.desk_with(wire, Arc::new(Systemd))
     }
 
     /// The same with what runs commands in the place of systemd.
-    pub fn desk_with(&self, wire: Arc<Nowhere>, runner: Arc<dyn Runner>) -> Desk {
+    pub fn desk_with(&self, wire: Arc<dyn Wire>, runner: Arc<dyn Runner>) -> Desk {
         let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
         let here = jarvis_toolbox::Place { runner, ..here };
         let setup = self.setup(Mode::Normal, false).unwrap();
@@ -103,6 +103,8 @@ impl Home {
             place: self.place.clone(),
             values: setup.values,
             limits: setup.limits,
+            channel: Front::Ask.channel(),
+            offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
             request: "a".into(),
             stop: Stop::default(),
         }

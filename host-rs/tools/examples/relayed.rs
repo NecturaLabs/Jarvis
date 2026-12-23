@@ -4,15 +4,7 @@
 //! server's port and a folder with this PC's networks. Names, connections and certificates are the
 //! server's to answer; every check is the program's own.
 
-use std::{
-    io,
-    net::{IpAddr, SocketAddr},
-    os::fd::AsRawFd,
-    path::Path,
-    process::ExitCode,
-    sync::Arc,
-    time::Duration,
-};
+use std::{io, os::fd::AsRawFd, path::Path, process::ExitCode, sync::Arc, time::Duration};
 
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Systemd, Trouble};
 use jarvis_tools::Place;
@@ -21,58 +13,11 @@ use jarvis_tools_processes::{
     drives::{Drive, Unknown},
 };
 use jarvis_tools_spotify::world::{Computer, World};
-use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
+use jarvis_tools_web::wire::Later;
+use relay::Relay;
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
-    net::TcpStream,
-};
 
-/// Where the server listens. With a clock, time and chance are the server's to answer as well.
-#[derive(Clone, Copy)]
-struct Relay(u16);
-
-impl Relay {
-    async fn ask(&self, line: String) -> io::Result<(BufReader<TcpStream>, String)> {
-        let mut stream = BufReader::new(TcpStream::connect(("127.0.0.1", self.0)).await?);
-        stream.write_all(format!("{line}\n").as_bytes()).await?;
-        let mut answer = String::new();
-        stream.read_line(&mut answer).await?;
-        Ok((stream, answer.trim_end().to_owned()))
-    }
-}
-
-impl Wire for Relay {
-    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
-        Box::pin(async move {
-            let (_, found) = self.ask(format!("resolve {port} {host}")).await?;
-            let found: Vec<IpAddr> = found.split(' ').filter_map(|ip| ip.parse().ok()).collect();
-            Ok(found)
-        })
-    }
-
-    fn open<'a>(
-        &'a self,
-        address: SocketAddr,
-        secure: Option<Secure<'a>>,
-    ) -> Later<'a, io::Result<Opened>> {
-        Box::pin(async move {
-            let (name, offered) = match &secure {
-                Some(to) => (to.name, if to.http2 { "h2" } else { "http/1.1" }),
-                None => ("-", "-"),
-            };
-            let (ip, port) = (address.ip(), address.port());
-            let line = format!("open {ip} {port} {name} {offered}");
-            match self.ask(line).await? {
-                (stream, ok) if ok == "ok" => Ok(Opened {
-                    stream: Box::new(stream),
-                    http2: false,
-                }),
-                _ => Err(io::ErrorKind::ConnectionRefused.into()),
-            }
-        })
-    }
-}
+mod relay;
 
 impl Relay {
     /// A clock that does not answer has the program fail inside, which the test then sees.
