@@ -164,6 +164,20 @@ pub fn shown(page: &str) -> Result<String> {
     page::written(&read(page)?)
 }
 
+/// Any page without what a report in it was made from. One that somebody edited since keeps the edits.
+pub fn without_source(page: String) -> String {
+    let Some((before, kept)) = page.rsplit_once(COMMENT) else {
+        return page;
+    };
+    match shown(&page) {
+        Ok(page) => page,
+        Err(_) => match kept.split_once(COMMENT_END.trim_end()) {
+            Some((_, after)) => format!("{before}{after}"),
+            None => before.to_owned(), // a browser shows nothing after it either
+        },
+    }
+}
+
 /// Writes a page of `create` again with `changes` in it.
 pub fn update(page: &str, changes: Changes) -> Result<String> {
     let mut report = read(page)?;

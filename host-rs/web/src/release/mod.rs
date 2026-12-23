@@ -266,6 +266,14 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
         }
         let mut leads = Ok(());
         let data = download::unchanged(root, &whole, left.min(LARGEST_FILE)).ok();
+        let data = match data.map(String::from_utf8) {
+            Some(Ok(page)) if is_page(&ending(&path)) => {
+                Some(jarvis_reports::without_source(page).into_bytes())
+            }
+            Some(Ok(text)) => Some(text.into_bytes()),
+            Some(Err(bytes)) => Some(bytes.into_bytes()),
+            None => None,
+        };
         let data = data.filter(|data| {
             let needs = &mut |address: &str| {
                 if leads.is_err() {
@@ -288,7 +296,11 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
             return Err(with_path("unreadable").into());
         };
         leads?;
-        left -= data.len();
+        // A report is written anew, so it may be longer than its file.
+        left = match left.checked_sub(data.len()) {
+            Some(left) => left,
+            None => return unfit("large"),
+        };
         files.insert(path, data);
         if files.len() + wanted.len() > MOST_FILES {
             return unfit("unsupported");
@@ -556,6 +568,34 @@ mod tests {
         assert_eq!(all, 3);
         let page = &whole.unwrap()[PAGE];
         assert_eq!(**page, *b"<img src=\"data:image/png;base64,YQ==\">");
+    }
+
+    #[test]
+    fn a_report_in_a_site_does_not_tell_what_it_was_made_from() {
+        let report = serde_json::json!({
+            "kind": "report", "title": "Tides",
+            "sections": [{"name": "High water", "icon": "summary", "content": "At noon."}],
+        });
+        let made = jarvis_reports::create(serde_json::from_value(report).unwrap()).unwrap();
+        let edited = made.replacen("At noon.", "At six.", 1);
+        assert!(made.contains("jarvis-report"));
+        let folder = std::env::temp_dir().join(format!("jarvis-web-{}", token().unwrap()));
+        fs::create_dir_all(folder.join("web")).unwrap();
+        fs::write(
+            folder.join("web").join(PAGE),
+            "<a href=tides.html><a href=mine.html>",
+        )
+        .unwrap();
+        fs::write(folder.join("web/tides.html"), &made).unwrap();
+        fs::write(folder.join("web/mine.html"), &edited).unwrap();
+        let root = Inside::root(&folder).unwrap();
+        let built = collect(&root, "web", &|| false).unwrap();
+        fs::remove_dir_all(folder).unwrap();
+        for (name, says) in [("tides.html", "At noon."), ("mine.html", "At six.")] {
+            let page = String::from_utf8(built[name].clone()).unwrap();
+            assert!(page.contains(says), "{name}");
+            assert!(!page.contains("jarvis-report"), "{name}");
+        }
     }
 
     /// A page may name millions of files. All of them are never held, nor any read of too many.
