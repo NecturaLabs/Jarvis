@@ -11,7 +11,7 @@ use std::{
 
 use jarvis_settings::words::strip;
 use serde_json::{Map, Value, json};
-use toml_edit::{DocumentMut, Item};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Value as Written};
 
 use crate::{
     contract::{CONTRACT, said},
@@ -172,26 +172,36 @@ fn seed(live: &str, sandbox: &str) -> Result<(), String> {
     files::write_private(&target, &text).map_err(|why| trouble(&why, &target))
 }
 
-/// The settings alone. What the user wrote beside them in live's file stays there.
+/// The settings alone. What the user wrote beside them in live's file stays there, also in a list.
 fn plain(settings: &DocumentMut) -> String {
-    fn clean(item: &mut Item) {
-        item.make_value();
-    }
     let mut new = DocumentMut::new();
     for (name, item) in settings.iter() {
-        let mut item = item.clone();
-        clean(&mut item);
-        let value = item.into_value().ok();
-        let Some(value) = value else { continue };
-        let inner = value
-            .as_inline_table()
-            .map(|table| table.clone().into_table());
-        new[name] = match inner {
-            Some(table) => Item::Table(table),
-            None => toml_edit::value(value.decorated("", "")),
+        let Ok(value) = item.clone().into_value() else {
+            continue;
+        };
+        new[name] = match bare(value) {
+            Written::InlineTable(table) => Item::Table(table.into_table()),
+            value => toml_edit::value(value),
         };
     }
     new.to_string()
+}
+
+/// A value without how it was written and without a comment.
+fn bare(value: Written) -> Written {
+    match value {
+        Written::Array(list) => list.into_iter().map(bare).collect::<Array>().into(),
+        Written::InlineTable(table) => table
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), bare(value)))
+            .collect::<InlineTable>()
+            .into(),
+        Written::String(text) => text.into_value().into(),
+        Written::Integer(number) => number.into_value().into(),
+        Written::Float(number) => number.into_value().into(),
+        Written::Boolean(is) => is.into_value().into(),
+        Written::Datetime(time) => time.into_value().into(),
+    }
 }
 
 /// What an agent is told of the profiles: where Jarvis runs, and where it is moving to.

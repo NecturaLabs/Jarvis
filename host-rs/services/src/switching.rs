@@ -203,7 +203,7 @@ impl<'a> Switcher<'a> {
     /// The mode or a lock's file cannot be written.
     pub fn switch(&mut self, to: Mode, by: By) -> io::Result<Switched> {
         if self.strata(to).mode == Role::Backend {
-            let mode = mode::current(self.place);
+            let mode = Saved::read(self.place).mode;
             return Ok(Switched::refused(mode, said("switch_backend", &[])));
         }
         let asker = &*self.asker;

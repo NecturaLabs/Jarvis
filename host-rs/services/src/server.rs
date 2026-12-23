@@ -174,7 +174,8 @@ impl Server {
         }
     }
 
-    /// Sends a request with the key. The wait is for all of the answer, and ends with `enough`.
+    /// Sends a request with the key. The wait is for all of the answer, and ends with `enough` once it
+    /// is sent.
     fn send(
         &self,
         mut request: Request<Full<Bytes>>,
@@ -196,11 +197,15 @@ impl Server {
             request.headers_mut().insert(name, value);
         }
         let spoke = Arc::new(AtomicBool::new(false));
-        let reached = AtomicBool::new(false);
+        let sent = Arc::new(AtomicBool::new(false));
         let answer = async {
             let stream = TcpStream::connect(self.address).await.ok()?;
-            reached.store(true, Ordering::Relaxed);
-            let stream = Heard(stream, spoke.clone());
+            let stream = Heard {
+                stream,
+                spoke: spoke.clone(),
+                wrote: false,
+                sent: sent.clone(),
+            };
             let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await.ok()?;
             tokio::spawn(connection);
             let answer = sender.send_request(request).await.ok()?;
@@ -214,12 +219,15 @@ impl Server {
         let Ok(runtime) = runtime else {
             return Came::Broken;
         };
-        let until = Instant::now() + wait;
+        let began = Instant::now();
+        let until = began + wait;
         let came = runtime.block_on(async {
             let mut answer = pin!(answer);
             loop {
                 let left = until.saturating_duration_since(Instant::now());
-                if left.is_zero() || enough() {
+                // What is not sent is not asked for, however little time there is.
+                let may_end = sent.load(Ordering::Relaxed) || began.elapsed() > LISTED;
+                if left.is_zero() || (may_end && enough()) {
                     return None;
                 }
                 if let Ok(came) = timeout(left.min(LOOK), &mut answer).await {
@@ -230,14 +238,19 @@ impl Server {
         match came {
             Some(Some(came)) => came,
             _ if spoke.load(Ordering::Relaxed) => Came::Broken,
-            None if reached.load(Ordering::Relaxed) => Came::Late,
+            None if sent.load(Ordering::Relaxed) => Came::Late,
             _ => Came::Nothing,
         }
     }
 }
 
-/// A connection that notes whether anything came.
-struct Heard(TcpStream, Arc<AtomicBool>);
+/// A connection that notes whether anything came, and whether what it had to say went out.
+struct Heard {
+    stream: TcpStream,
+    spoke: Arc<AtomicBool>,
+    wrote: bool,
+    sent: Arc<AtomicBool>,
+}
 
 impl AsyncRead for Heard {
     fn poll_read(
@@ -246,9 +259,9 @@ impl AsyncRead for Heard {
         into: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let before = into.filled().len();
-        let read = ready!(Pin::new(&mut self.0).poll_read(context, into));
+        let read = ready!(Pin::new(&mut self.stream).poll_read(context, into));
         if into.filled().len() > before {
-            self.1.store(true, Ordering::Relaxed);
+            self.spoke.store(true, Ordering::Relaxed);
         }
         Poll::Ready(read)
     }
@@ -260,15 +273,21 @@ impl AsyncWrite for Heard {
         context: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.0).poll_write(context, bytes)
+        let wrote = ready!(Pin::new(&mut self.stream).poll_write(context, bytes));
+        self.wrote |= wrote.is_ok();
+        Poll::Ready(wrote)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_flush(context)
+        let flushed = ready!(Pin::new(&mut self.stream).poll_flush(context));
+        if self.wrote && flushed.is_ok() {
+            self.sent.store(true, Ordering::Relaxed);
+        }
+        Poll::Ready(flushed)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_shutdown(context)
+        Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }
 
@@ -351,9 +370,12 @@ mod tests {
         let began = Instant::now();
         assert!(server(b"").load(&|| began.elapsed() > Duration::from_millis(200)));
         assert!(began.elapsed() < Duration::from_secs(20));
+        // It is asked for also when nobody waited from the start.
+        assert!(server(b"").load(&|| true));
         // One that is not there takes nothing on.
         let mut gone = server(b"");
         gone.address = SocketAddr::from(([127, 0, 0, 1], 1));
         assert!(!gone.load(&|| false));
+        assert!(!gone.load(&|| true));
     }
 }

@@ -600,7 +600,7 @@ def test_the_tools_that_can_be_switched_by_name_are_there_whatever_is_set(
     assert {tool.name for tool in all_tool_settings(whole)} <= everywhere | {"search_transcripts"}
 
 
-def _made_up(chance: random.Random) -> tuple[str, list[str]]:
+def made_up_file(chance: random.Random) -> tuple[str, list[str]]:
     """A file as somebody might have written it, and a change to make in it."""
     audio = [
         'voice = "kokoro:bf_emma"',
@@ -661,7 +661,7 @@ def test_a_made_up_file_becomes_what_it_does_in_python(
     two: Two, capfd: pytest.CaptureFixture[str], seed: int
 ) -> None:
     """The program may leave more of a file as it was; what the file says is the same."""
-    text, words = _made_up(random.Random(seed))  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up files, the same each time
+    text, words = made_up_file(random.Random(seed))  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up files, the same each time
     paths.config_file().write_bytes(text.encode())
     paths.config_file().chmod(0o600)
     two.keep()

@@ -65,12 +65,16 @@ class _Units:
     takes: bool = True
     restarts: int = 0
     off: bool = False  # somebody turned it off
+    says_nothing: bool = False
 
     def active(self) -> bool:
         return self.running
 
     def turned_off(self) -> bool:
         return self.off
+
+    def silent(self) -> bool:
+        return self.says_nothing
 
     def restart(self) -> bool:
         self.restarts += 1
@@ -1310,3 +1314,16 @@ def test_the_mode_lock_is_taken_only_when_free(tmp_path: Path) -> None:
             assert not second
     with modes.locked_if_free() as again:
         assert again
+
+
+def test_a_server_that_systemd_does_not_tell_of_keeps_its_model(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    before = _served_model()
+    units = _Units(running=False, says_nothing=True)
+
+    done = _switcher(cfg, units, _Server(), _Audit()).switch("coding", "owner")
+
+    assert done.error == services.said("switch_unknown", mode="normal")
+    assert (modes.current(), _served_model(), units.restarts) == ("normal", before, 0)
+    assert modes.read_state().pending is None

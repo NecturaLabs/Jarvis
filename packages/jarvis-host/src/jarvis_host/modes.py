@@ -451,6 +451,10 @@ class Units(Protocol):
         """Return whether somebody turned the model server off, so that it stays off."""
         ...
 
+    def silent(self) -> bool:
+        """Return whether systemd does not say how the model server is."""
+        ...
+
 
 class Server(Protocol):
     """The model server's client, as the switch needs it (`StrataModel`)."""
@@ -682,18 +686,8 @@ class Switcher:
         try:
             served = effective(self.config, to)
             profile = services.strata_profile(served)  # refused before anything changes
-            if (
-                before[1] is not None
-                and (state.pending is not None or self._changes_files(profile, served, before))
-                and self._units.active()
-                and (why := self._ram_reason(served))
-            ):
-                # Refused before a file is written: the server keeps its files, so nothing they
-                # say is newer than it, and nothing reloads its model for no reason later.
-                return Switched(
-                    state.mode,
-                    error=services.said("switch_no_room", to=to, mode=state.mode, why=why),
-                )
+            if why := self._why_not(to, state, served, before, profile):
+                return Switched(state.mode, error=why)
             # Noted before the files change: a switch killed from here on is seen and made whole.
             _write_state(dataclasses.replace(state, pending=to))
             # After a killed switch the server may run either mode's files: it is restarted.
@@ -705,7 +699,8 @@ class Switcher:
             if self._write_back(state.mode, restart=False):
                 self._settle(state)  # a note an earlier killed switch left stays
             return Switched(state.mode, error=services.said("switch_unserved", to=to, why=exc))
-        running = restart and self._units.active()
+        # One that says nothing now is asked to restart, which starts no server that is off.
+        running = restart and (self._units.active() or self._units.silent())
         off = restart and not running
         if running:
             say(announcement(self.config, to, restart=True))
@@ -721,6 +716,29 @@ class Switcher:
         elif not restart:
             say(announcement(self.config, to, restart=False))
         return self._remember(to, by, state, began, restarted=running, off=off)
+
+    def _why_not(
+        self,
+        to: Mode,
+        state: State,
+        served: Config,
+        before: tuple[str | None, str | None],
+        profile: dict[str, object],
+    ) -> str:
+        """Return why the server may not be restarted for this switch; "" when it may.
+
+        Asked before a file is written: the server keeps its files, so nothing they say is newer
+        than it, and nothing reloads its model for no reason later.
+        """
+        if before[1] is None or not (
+            state.pending is not None or self._changes_files(profile, served, before)
+        ):
+            return ""
+        if self._units.silent():
+            # One that runs unseen would go on with the other mode's model.
+            return services.said("switch_unknown", mode=state.mode)
+        why = self._ram_reason(served) if self._units.active() else ""
+        return services.said("switch_no_room", to=to, mode=state.mode, why=why) if why else ""
 
     @staticmethod
     def _changes_files(

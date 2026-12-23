@@ -524,6 +524,10 @@ class _Units:
     def turned_off() -> bool:
         return False
 
+    @staticmethod
+    def silent() -> bool:
+        return False
+
     def restart(self) -> bool:
         self.restarts += 1
         return True

@@ -26,6 +26,11 @@ class StrataUnits:
         return state is not None and state.turned_off
 
     @staticmethod
+    def silent() -> bool:
+        """Return whether systemd does not say how the model server is."""
+        return unit_state(STRATA_UNIT) == "unknown"
+
+    @staticmethod
     def restart() -> bool:
         """Reload the units and restart the model server; return whether systemd took it.
 
