@@ -107,6 +107,8 @@ pub struct Setting {
     pub outside: bool,
     /// The user's own words of the request, and their details as they set them.
     pub words: String,
+    /// Whether those words are the user's at all: a scheduled request has the model's.
+    pub hears: bool,
     pub mine: Vec<String>,
 }
 
@@ -352,6 +354,9 @@ impl Conversation {
     pub fn admit(&self, address: &str, setting: &Setting) -> Result<String, Failure> {
         let mut found = self.found();
         let address = if setting.knows_given {
+            if setting.hears {
+                found.hear(&setting.words);
+            }
             found.checked(address).map_err(Failure::refused)?
         } else {
             address.to_owned()

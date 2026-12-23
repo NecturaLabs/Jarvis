@@ -33,7 +33,7 @@ from jarvis.web.page import NoTextError, Page, PageError, PageReader, fetched
 from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
 from jarvis_host.web.found import ChallengeError, Found, NotSentError
 from jarvis_host.web.ops import Clients, WebOps
-from jarvis_host.web.outgoing import after_outside
+from jarvis_host.web.outgoing import after_outside, own_words
 from jarvis_host.web.rustclients import AGAIN_S, RustTools
 from jarvis_host.web.searxng import SearchUnavailableError, Searxng
 from jarvis_host.web.seeing import MANY_PICTURES_SIDE
@@ -55,6 +55,8 @@ WITHIN_S: Final = 90.0
 PART: Final = 250_000
 SEARCHES: Final = "jarvis-web-search"  # a search's thread, which goes on for what it reads ahead
 _HALF = re.compile(r"[\ud800-\udfff]")  # half a character, which no line can hold
+# The calls that may name an address, for which the user's words are read for those they gave.
+_ADDRESSED: Final = frozenset({"web_read", "see_pictures", "web_address"})
 _DOWN: Final = {
     "web_read": _SAID["answers"]["unread"].format(why=_SAID["page"]["slow"]),
     "reddit_read": _SAID["reddit"]["down"],
@@ -299,7 +301,8 @@ class RustWebOps(WebOps):
         Raises:
             OperationError: the call failed or was refused, for the reason the program gives.
         """
-        self.addresses.listen()
+        if self.knows_given and name in _ADDRESSED:
+            self._found.given.keep(own_words())
         began = time.monotonic()
         try:
             said = self._links.ask(
@@ -343,6 +346,7 @@ class RustWebOps(WebOps):
                 "asks": self._found.leaves is not None,
                 "outside": after_outside(),
                 "words": request.words if request is not None else "",
+                "hears": bool(own_words()),
                 "mine": [owner.name, owner.birthday, owner.about],
             }
         )

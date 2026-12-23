@@ -66,7 +66,8 @@ and serves alone.
 ## `tools`: `jarvis-tools`
 
 Runs tools for the Python side ([ADR 0072](../docs/adr/0072-the-web-tools-move-to-rust.md)): the time and the
-weather whole, every request of web search, page reading and Reddit, everything on Spotify
+weather whole, every request of web search, page reading and Reddit (their whole answers with `web_answers`),
+everything on Spotify
 ([ADR 0075](../docs/adr/0075-spotify-moves-to-rust.md)), and downloading and watching videos
 ([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call when `[tools] web`,
 `spotify` or `media` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
@@ -83,6 +84,10 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-web/src/body.rs` | A body up to its limit, decompressed |
 | `tools-web/src/page.rs` | One page, picture or file, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
+| `tools-web/src/answers/` | Whole look-ups (`[tools] web_answers`): a search, a page, a Reddit thread and pictures in the words the model gets, and `World`, what they ask of their caller |
+| `tools-web/src/reading.rs`, `passages.rs` | A page read once for a conversation, now or ahead, and the parts of a long one that best match what is looked for |
+| `tools-web/src/found.rs`, `zonetimes.rs` | The links of a conversation and their numbers, and the times of a page on the user's clock |
+| `host-rs/tools/src/lookups.rs` | Those look-ups with Python as their caller |
 | `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
 | `tools-spotify/src/lib.rs` | `Spotify::call`, one step of one operation, and what an account's calls share |
 | `tools-spotify/src/ops.rs`, `play.rs`, `queue.rs`, `player.rs`, `library.rs` | The operations |
@@ -295,6 +300,9 @@ cd .. && uv run pytest tests/test_webchat_front*.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
+uv run pytest -p rust_web_plugin -p rust_web_answers_plugin tests/test_web_ops.py tests/test_web_leaves.py \
+  tests/test_web_addresses.py tests/test_webchat_web_state.py
+uv run pytest tests/test_web_answers_program.py
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
@@ -317,7 +325,8 @@ uv run python tools/engine_tests.py
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
 the media tools, the file tools, the shell command, the memory tools, the search of earlier sessions, the notes, the style, the user's details and the calculator with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
-moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
+moments. `test_web_answers_program.py` compares the look-ups of both languages over a made-up web.
+`test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
 request. `test_notes_program.py` has six processes of both languages change one file of notes at once, and also ends the
 program meanwhile; `test_persona_program.py` does the same with the style and the settings file. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,

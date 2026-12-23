@@ -285,6 +285,8 @@ class ToolProgram:
             answered = False
             try:
                 answered = self._replied(running, name, said, None, back)
+            except Exception:
+                LOG.exception("A question of the tool program could not be answered.")
             finally:
                 waiting.ends()
                 if not answered:

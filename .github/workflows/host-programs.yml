@@ -53,6 +53,7 @@ on:
       - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "contracts/operations/*.json"
       - "contracts/filters/*.json"
       - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
@@ -134,6 +135,7 @@ on:
       - "tests/test_session_search*.py"
       - "tests/test_transcript.py"
       - "tests/test_web*.py"
+      - "tests/web_answers_world.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
@@ -179,6 +181,7 @@ on:
       - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "contracts/operations/*.json"
       - "contracts/filters/*.json"
       - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
@@ -255,6 +258,7 @@ on:
       - "tests/test_session_search*.py"
       - "tests/test_transcript.py"
       - "tests/test_web*.py"
+      - "tests/web_answers_world.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
@@ -353,6 +357,10 @@ jobs:
           host-rs/dist/jarvis-tools --version
           uv run --no-sync pytest -q -p rust_web_plugin -m "not local" \
             tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
+          uv run --no-sync pytest -q -p rust_web_plugin -p rust_web_answers_plugin -m "not local" \
+            tests/test_web_ops.py tests/test_web_leaves.py tests/test_web_addresses.py \
+            tests/test_webchat_web_state.py
+          uv run --no-sync pytest -q tests/test_web_answers_program.py
 
       - name: Spotify's tests, with the program at work
         env:

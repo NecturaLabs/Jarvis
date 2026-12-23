@@ -464,6 +464,10 @@ class Given:
     def heard(self, words: str) -> None:
         """Remember the user's own words, and the addresses in them."""
         self.read(words)
+        self.keep(words)
+
+    def keep(self, words: str) -> None:
+        """Remember the user's own words alone, where the Rust program reads the addresses."""
         with self._lock:
             if words and words not in self._words:
                 self._words = f"{self._words}\n{words}"[-MAX_KEPT:]
@@ -730,6 +734,12 @@ def address_refusal(address: str) -> str:
     return _KEY_LIKE if any(map(_secret, carried)) else ""
 
 
+def own_words() -> str:
+    """Return the user's own words of the request at hand: a scheduled one has the model's."""
+    request = current_request()
+    return request.words if request is not None and not request.scheduled else ""
+
+
 class Addresses:
     """Checks the addresses the model names in one conversation, whose look-ups `found` keeps."""
 
@@ -748,9 +758,8 @@ class Addresses:
 
     def listen(self) -> None:
         """Remember the user's own words of the request at hand."""
-        request = current_request()
-        if request is not None and not request.scheduled:  # those words the model wrote
-            self.heard(request.words)
+        if words := own_words():
+            self.heard(words)
 
     def says(self, text: str) -> bool:
         """Whether the user wrote exactly `text` in this conversation."""

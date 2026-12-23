@@ -240,6 +240,12 @@ impl Found {
         }
     }
 
+    /// Remembers the addresses in the user's own words.
+    pub fn hear(&mut self, words: &str) {
+        self.given.read(words);
+        self.revision += 1;
+    }
+
     fn was_given(&self, address: &str) -> bool {
         self.given.has(address) || self.record.listed.holds(address)
     }
