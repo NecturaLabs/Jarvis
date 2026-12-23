@@ -68,8 +68,8 @@ and serves alone.
 Runs tools for the Python side ([ADR 0072](../docs/adr/0072-the-web-tools-move-to-rust.md)): the time and the
 weather whole, every request of web search, page reading and Reddit, everything on Spotify
 ([ADR 0075](../docs/adr/0075-spotify-moves-to-rust.md)), and downloading and watching videos
-([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call when `[tools] web`,
-`spotify` or `media` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
+([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call for a group
+that `[tools]` gives to Rust, as it does by default ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
 
 | File | Holds |
 |---|---|
@@ -135,7 +135,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-memory/src/details.rs` | `set_owner_details`: changes `[owner]` in the settings file |
 | `tools-memory/src/request.rs` | Whose request may use them, and whose files it may see |
 | `tools-memory/src/sessions.rs`, `sessions/words.rs` | `search_transcripts`: whose sessions, the places with the words, one session's exchanges; its words and limits |
-| `tools-memory/src/sessions/kept.rs`, `line.rs`, `matching.rs` | The transcripts' files, also compressed ones; a line and a word as Python reads and finds them |
+| `tools-memory/src/sessions/kept.rs`, `matching.rs` | The transcripts' files, also compressed ones; a word as Python finds it |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
@@ -179,6 +179,24 @@ than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
+
+## `acp`
+
+The protocol of `jarvisctl acp` ([ADR 0023](../docs/adr/0023-acp-front-end.md#amendment-2026-12-23-the-protocol-in-rust)):
+what an app such as T3 Code asks, and what it is told. Who answers a prompt is behind the traits in `lib.rs`. No
+program uses it yet but `jarvis-ctl`, which asks it for the providers of T3 Code that run Jarvis.
+
+| File | Holds |
+|---|---|
+| `acp/src/lib.rs` | What the protocol needs of others: agents, announcements, and a way into T3 Code |
+| `acp/src/server.rs` | One connection: its requests, its sessions with their modes, and the announcements |
+| `acp/src/prompt.rs` | A prompt from its first line to its answer: one at a time, `/clear`, stops, and what is kept |
+| `acp/src/reply.rs`, `steps.rs` | What is shown of a reply, and of the work beside it |
+| `acp/src/session.rs`, `store.rs` | One session, and the folder that keeps them, which Python shares |
+| `acp/src/blocks.rs` | A prompt's words and pictures, or why it is refused |
+| `acp/src/wire.rs`, `stdio.rs` | Lines of JSON with their limit, on standard input and output that nothing else can use |
+| `acp/src/feed.rs`, `t3.rs` | The announcements of the running voice service, and T3 Code's own command with the tag that proves a message |
+| `acp/examples/served.rs` | The server for `tests/rust_acp_plugin.py`, which plays everybody behind it. Never installed. |
 
 ## `ctl`: `jarvisctl`
 

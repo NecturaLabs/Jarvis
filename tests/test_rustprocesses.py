@@ -146,7 +146,7 @@ def test_the_settings_choose_who_lists_them(tmp_path: Path, side: Any, kind: typ
     settings = ToolsConfig(processes=side, program=str(tmp_path / "jarvis-tools"))
 
     assert type(process_ops(settings)) is kind
-    assert type(process_ops(ToolsConfig())) is ProcessOps
+    assert type(process_ops(ToolsConfig())) is RustProcesses
 
 
 def _stopped(ops: RustProcesses, *, force: bool = False, foreign: bool = False) -> Result:

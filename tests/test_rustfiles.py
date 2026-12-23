@@ -122,11 +122,11 @@ def test_a_refusal_is_an_answer_and_python_does_not_try(
         assert refused.value.note == "but"
 
 
-def test_python_is_the_default(tmp_path: Path) -> None:
+def test_the_program_is_the_default(tmp_path: Path) -> None:
     config = FilesConfig(read_roots=[str(tmp_path)])
     boundary = Boundary.of(config, tmp_path, workspace=False)
 
-    made = file_ops(ToolsConfig(), boundary, max_chars=4000, part_chars=1000)
+    made = file_ops(ToolsConfig(pc="python"), boundary, max_chars=4000, part_chars=1000)
     assert type(made) is FileOps
-    made = file_ops(ToolsConfig(pc="rust"), boundary, max_chars=4000, part_chars=1000)
+    made = file_ops(ToolsConfig(), boundary, max_chars=4000, part_chars=1000)
     assert type(made) is RustFiles

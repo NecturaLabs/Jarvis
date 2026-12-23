@@ -1022,6 +1022,8 @@ def test_the_push_queue_is_bounded_and_drops_the_oldest() -> None:
         gate.set()
         until(lambda: len(seen) > 1 and seen[-1] == f"line {acp.MAX_PUSHES + 19}", "the newest ran")
 
+        newest = [f"line {number}" for number in range(20, acp.MAX_PUSHES + 20)]
+        assert seen[-acp.MAX_PUSHES :] == newest
         assert len(seen) <= acp.MAX_PUSHES + 1
 
 
@@ -1958,6 +1960,7 @@ def test_a_prompt_waiting_for_a_clear_does_not_run_on_a_session_reopened_meanwhi
     with Client(agent, store=tmp_path / "acp") as client:
         session = client.start()
         first = client.prompt(session, text("close notes"))
+        until(lambda: bool(agent.calls), "the request began")
         client.notify("session/cancel", {"sessionId": session})
         clear = client.prompt(session, text("/clear"))
         waiting = client.prompt(session, text("a request meant for the old session"))
@@ -1998,6 +2001,58 @@ def test_only_a_few_prompts_wait_for_a_stopped_request_and_the_rest_are_busy(
         client.response(first)
         for request in waiting:
             client.response(request)
+
+
+def test_clears_that_wait_for_a_stopped_request_are_counted_too(tmp_path: Path) -> None:
+    release = threading.Event()
+
+    def slow(_text: str, _hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        release.wait(WAIT_S)
+        return "done"
+
+    agent = ClearableAgent()
+    agent.script = slow
+    with Client(agent, store=tmp_path / "acp") as client:
+        session = client.start()
+        for began in (1, 2):  # the second time there is room again
+            release.clear()
+            first = client.prompt(session, text("work"))
+            until(lambda began=began: len(agent.calls) == began, "the request began")
+            client.notify("session/cancel", {"sessionId": session})
+            clears = [client.prompt(session, text("/clear")) for _ in range(acp.MAX_DEFERRED)]
+            extra = [client.prompt(session, text(words)) for words in ("/clear", "one too many")]
+            try:
+                for request in extra:
+                    assert client.response(request)["error"]["code"] == acp.BUSY
+            finally:
+                release.set()
+            client.response(first)
+            for request in clears:
+                assert client.response(request)["result"]["stopReason"] == "end_turn"
+    assert agent.forgotten == 2 * acp.MAX_DEFERRED
+
+
+def test_a_clear_that_waited_and_failed_is_answered(tmp_path: Path) -> None:
+    release = threading.Event()
+
+    def slow(_text: str, _hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        release.wait(WAIT_S)
+        return "done"
+
+    agent = ClearableAgent()
+    agent.script = slow
+    store = tmp_path / "acp"
+    with Client(agent, store=store) as client:
+        session = client.start()
+        (store / f"{session}.other.memory.json").mkdir(parents=True)  # it cannot be deleted
+        first = client.prompt(session, text("work"))
+        until(lambda: bool(agent.calls), "the request began")
+        client.notify("session/cancel", {"sessionId": session})
+        clear = client.prompt(session, text("/clear"))
+        client.ask("initialize", {"protocolVersion": 1})  # the cancel was read: release now
+        release.set()
+        client.response(first)
+        assert client.response(clear)["error"]["code"] == acp.INTERNAL_ERROR
 
 
 def test_closing_waits_one_deadline_for_every_thread_not_one_each(

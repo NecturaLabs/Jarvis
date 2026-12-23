@@ -56,14 +56,14 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Protocol, TextIO, runtime_checkable
 
 from jarvis import contract
 from jarvis.agent import Hooks, Progress
 from jarvis.config import EFFORTS
 from jarvis.jsonutil import obj, objs
 from jarvis.model import short_model_name
-from jarvis.pictures import MAX_FILE_BYTES, Picture, PictureError, prepare
+from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.statefile import StateFile
 from jarvis_host.acpstore import SESSION_ID, forget_session, forgotten_at, locked, prune
 from jarvis_host.activity import call_target, describe, progress_label
@@ -79,14 +79,20 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SUPPORTED_VERSIONS = (1,)  # the ACP protocol versions this speaks, oldest first
-MAX_LINE = 2 * MAX_FILE_BYTES  # one message: a picture's base64 and the JSON round it
-MAX_BASE64 = MAX_FILE_BYTES * 4 // 3 + 4  # characters of one picture
-MAX_IMAGES = 4
+_LIMITS: Final[dict[str, int]] = contract.ACP["limits"]
+_WAITS: Final[dict[str, float]] = contract.ACP["waits"]
+_SAID: Final[dict[str, str]] = contract.ACP["said"]
+_REFUSED: Final[dict[str, str]] = contract.ACP["refused"]
+_ERRORS: Final[dict[str, str]] = contract.ACP["errors"]
+MAX_LINE = _LIMITS["line_characters"]  # one message: a picture's base64 and the JSON round it
+MAX_PICTURE_BYTES = _LIMITS["picture_bytes"]
+MAX_BASE64 = MAX_PICTURE_BYTES * 4 // 3 + 4  # characters of one picture
+MAX_IMAGES = _LIMITS["pictures"]
 MAX_TEXT: int = contract.LIMITS["editor"]["prompt_characters"]  # characters of one prompt
 MAX_SESSIONS: int = contract.LIMITS["editor"]["sessions"]
 META_VERSION = 1  # a kept session's meta file: {"version", "model", "effort", "at"}
-MAX_FOLDER = 4096  # characters of a session's project folder (PATH_MAX)
-MAX_STEP = 200  # characters of one call or result line shown as a thought
+MAX_FOLDER = _LIMITS["folder_characters"]  # characters of a session's project folder (PATH_MAX)
+MAX_STEP = _LIMITS["step_characters"]  # characters of one call or result line shown as a thought
 # The audit events shown as the calls made and how they ended (`_step`).
 STEP_EVENTS = frozenset(
     {"tool_call", "tool_result", "tool_failed", "tool_denied", "tool_rejected", "tool_uncertain"}
@@ -94,21 +100,20 @@ STEP_EVENTS = frozenset(
 # The work of writing the reply: the reply call carries the words the client already shows,
 # so it is neither a step done (`_step`) nor a working line (`Pace`).
 REPLY_WORK = frozenset({"reply", "no_action"})
-MAX_PUSHES = 8  # announcements waiting to be pushed; a hung `t3` loses the oldest
-MAX_PENDING = 50  # announcements a session keeps for its next prompt
-FEED_RETRY_S = 10.0  # how long to wait before looking again for the running Jarvis
-CANCEL_WAIT_S = 10.0  # how long a new prompt waits for a cancelled request to end
-CLOSE_WAIT_S = 10.0  # the one deadline for every thread to end once the connection closes
-MAX_DEFERRED = 3  # prompts of one session waiting for a stopped request; more are busy
-IMAGE_TYPES = {
-    "image/png": ".png",
-    "image/jpeg": ".jpg",
-    "image/gif": ".gif",
-    "image/webp": ".webp",
-}
-NO_REPLY = "(Jarvis had nothing to say.)"
-FORGED = "That looks like one of my announcements but its tag is not valid, so I ignored it."
-NO_WORDS = "(a picture, no words)"
+MAX_PUSHES = _LIMITS["pushes"]  # announcements waiting to be pushed; a hung `t3` loses the oldest
+MAX_PENDING = _LIMITS["announcements"]  # announcements a session keeps for its next prompt
+FEED_RETRY_S = _WAITS["feed_s"]  # how long to wait before looking again for the running Jarvis
+CANCEL_WAIT_S = _WAITS["stopped_s"]  # how long a new prompt waits for a cancelled request to end
+CLOSE_WAIT_S = _WAITS[
+    "close_s"
+]  # the one deadline for every thread to end once the connection closes
+MAX_DEFERRED = _LIMITS[
+    "waiting_prompts"
+]  # prompts of one session waiting for a stopped request; more are busy
+IMAGE_TYPES: Final[dict[str, str]] = contract.ACP["picture_types"]
+NO_REPLY = _SAID["no_reply"]
+FORGED = _SAID["forged"]
+NO_WORDS = _SAID["no_words"]
 SEPARATOR = "\n\n"
 MODEL_OPTION = "model"
 EFFORT_OPTION = "effort"
@@ -188,8 +193,8 @@ class Forgets(Protocol):
 
 
 CLEAR = "/clear"
-COMMANDS = [{"name": "clear", "description": "Forget this conversation and start afresh"}]
-CLEARED = "Started afresh: I've forgotten this conversation."
+COMMANDS = [{"name": "clear", "description": _SAID["clear"]}]
+CLEARED = _SAID["cleared"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +266,7 @@ class _Run:
     error: str = ""  # the kind of failure, when it failed
 
 
-PACE_EVERY_S = 15.0  # how often a long answer in progress says so in the client
+PACE_EVERY_S = _WAITS["still_at_it_s"]  # how often a long answer in progress says so in the client
 
 
 class Pace:
@@ -311,7 +316,7 @@ class _Session:
     agents: dict[str, AgentSession] = field(default_factory=dict[str, AgentSession])
     synced: float = field(default_factory=time.time)  # when its memory last matched the store
     clearing: threading.Event | None = None  # the latest `/clear` waiting for a stopped request
-    deferred: int = 0  # prompts waiting for a stopped request or a `/clear` (`MAX_DEFERRED`)
+    deferred: int = 0  # prompts, `/clear` too, waiting for a stopped request (`MAX_DEFERRED`)
 
     def keep(self, note: Announcement | Delivery) -> None:
         """Keep this copy of the announcement for the next reply."""
@@ -482,7 +487,9 @@ class AcpServer:
             if note is None:
                 continue  # a push took care of this one
             if not self._write(
-                session, run, f"{SEPARATOR if run.total else ''}Jarvis: {_shown(note)}"
+                session,
+                run,
+                (SEPARATOR if run.total else "") + _SAID["announced"].format(words=_shown(note)),
             ):
                 return
             with session.lock:
@@ -495,7 +502,7 @@ class AcpServer:
             return line
         while (rest := source.readline(MAX_LINE)) and not rest.endswith("\n"):
             pass
-        self._error(None, INVALID_REQUEST, "message too long")
+        self._error(None, INVALID_REQUEST, _ERRORS["line"])
         return "\n"
 
     def _send(
@@ -544,11 +551,11 @@ class AcpServer:
         try:
             message: object = json.loads(line)
         except ValueError, RecursionError:  # not JSON, or nested past what the parser reads
-            self._error(None, PARSE_ERROR, "not JSON")
+            self._error(None, PARSE_ERROR, _ERRORS["json"])
             return
         body = obj(message)
         if not isinstance(message, dict):
-            self._error(None, INVALID_REQUEST, "one request or notification per line")
+            self._error(None, INVALID_REQUEST, _ERRORS["message"])
             return
         method = body.get("method")
         if not isinstance(method, str):
@@ -560,7 +567,7 @@ class AcpServer:
             return  # a notification gets no answer, known or not
         request_id = body["id"]
         if not isinstance(request_id, str | int) or isinstance(request_id, bool):
-            self._error(None, INVALID_REQUEST, "id is a string or a number")
+            self._error(None, INVALID_REQUEST, _ERRORS["id"])
             return
         try:
             self._dispatch(request_id, method, params)
@@ -568,7 +575,7 @@ class AcpServer:
             self._error(request_id, exc.code, exc.message)
         except Exception:
             log.exception("a request failed: %s", method)
-            self._error(request_id, INTERNAL_ERROR, "Jarvis failed on that request")
+            self._error(request_id, INTERNAL_ERROR, _ERRORS["failed"])
 
     def _dispatch(self, request_id: str | int, method: str, params: dict[str, Any]) -> None:
         match method:
@@ -588,12 +595,12 @@ class AcpServer:
             case "session/set_config_option":
                 self._result(request_id, self._set_option(params))
             case _:
-                raise _Rpc(METHOD_NOT_FOUND, f"method not found: {method}")
+                raise _Rpc(METHOD_NOT_FOUND, _ERRORS["method"].format(method=method))
 
     def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
         asked = params.get("protocolVersion")
         if not isinstance(asked, int) or isinstance(asked, bool):
-            raise _Rpc(INVALID_PARAMS, "protocolVersion is a number")
+            raise _Rpc(INVALID_PARAMS, _ERRORS["version"])
         version = asked if asked in SUPPORTED_VERSIONS else SUPPORTED_VERSIONS[-1]
         return {
             "protocolVersion": version,
@@ -610,7 +617,7 @@ class AcpServer:
     def _new_session(self, params: dict[str, Any]) -> dict[str, Any]:
         full = len(self._sessions) >= MAX_SESSIONS
         if full and all(session.run is not None for session in self._sessions.values()):
-            raise _Rpc(INTERNAL_ERROR, f"at most {MAX_SESSIONS} sessions at once, all busy")
+            raise _Rpc(INTERNAL_ERROR, _ERRORS["sessions"].format(most=MAX_SESSIONS))
         session_id = f"jarvis-{secrets.token_hex(6)}"
         opened = time.time()
         first = self._models[0] if self._models else None
@@ -778,13 +785,13 @@ class AcpServer:
         """
         session_id = params.get("sessionId")
         if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
-            raise _Rpc(INVALID_PARAMS, "unknown session")
+            raise _Rpc(INVALID_PARAMS, _ERRORS["session"])
         open_one = self._sessions.get(session_id)
         if open_one is not None:
             return self._offered(open_one) if self._models else {}
         full = len(self._sessions) >= MAX_SESSIONS
         if full and all(session.run is not None for session in self._sessions.values()):
-            raise _Rpc(INTERNAL_ERROR, f"at most {MAX_SESSIONS} sessions at once, all busy")
+            raise _Rpc(INTERNAL_ERROR, _ERRORS["sessions"].format(most=MAX_SESSIONS))
         with self._kept_locked():  # a `/forget all` is wholly before or wholly after this read
             opened = time.time()  # before the kept files are read: a forget after it is seen
             meta = self._kept_meta(self._store, session_id) if self._store is not None else {}
@@ -833,7 +840,7 @@ class AcpServer:
                 {
                     "id": EFFORT_OPTION,
                     "name": "Effort",
-                    "description": "How hard the model thinks before it answers.",
+                    "description": _SAID["thinks"],
                     "category": "thought_level",
                     "type": "select",
                     "currentValue": session.effort,
@@ -892,7 +899,7 @@ class AcpServer:
                 session.agent.set_effort(str(value))
                 session.effort = str(value)
                 return self._offered(session)
-        raise _Rpc(INVALID_PARAMS, f"no option {option} with the value {value}")
+        raise _Rpc(INVALID_PARAMS, _ERRORS["option"].format(option=option, value=value))
 
     @staticmethod
     def _idle(session: _Session) -> None:
@@ -902,9 +909,9 @@ class AcpServer:
             _Rpc: the session is closed or a request is in flight.
         """
         if session.closed:
-            raise _Rpc(INVALID_PARAMS, "unknown session")
+            raise _Rpc(INVALID_PARAMS, _ERRORS["session"])
         if session.run is not None:
-            raise _Rpc(BUSY, "a request is still being answered")
+            raise _Rpc(BUSY, _ERRORS["busy"])
 
     def _evict_idle(self) -> None:
         """Make room for a new session after its agent has been built.
@@ -919,7 +926,7 @@ class AcpServer:
                         session.closed = True
                     del self._sessions[session.id]
                     return
-        raise _Rpc(INTERNAL_ERROR, f"at most {MAX_SESSIONS} sessions at once, all busy")
+        raise _Rpc(INTERNAL_ERROR, _ERRORS["sessions"].format(most=MAX_SESSIONS))
 
     def _close_session(self, params: dict[str, Any]) -> dict[str, Any]:
         session = self._session(params)
@@ -930,7 +937,7 @@ class AcpServer:
     def _session(self, params: dict[str, Any]) -> _Session:
         found = self._sessions.get(str(params.get("sessionId")))
         if found is None:
-            raise _Rpc(INVALID_PARAMS, "unknown session")
+            raise _Rpc(INVALID_PARAMS, _ERRORS["session"])
         return found
 
     # A prompt
@@ -955,12 +962,12 @@ class AcpServer:
         session = session or self._session(params)
         blocks = objs(params.get("prompt"))
         if not isinstance(params.get("prompt"), list):
-            raise _Rpc(INVALID_PARAMS, "prompt is a list of content blocks")
+            raise _Rpc(INVALID_PARAMS, _ERRORS["prompt"])
         if self._answered_here(request_id, session, blocks):
             return
         with session.lock:
             if session.closed:
-                raise _Rpc(INVALID_PARAMS, "unknown session")
+                raise _Rpc(INVALID_PARAMS, _ERRORS["session"])
             if self._closing.is_set() or (stops is not None and stops != session.stops):
                 self._result(request_id, {"stopReason": "cancelled"})
                 return
@@ -997,18 +1004,18 @@ class AcpServer:
                 )
                 return
             else:
-                raise _Rpc(BUSY, "a request is still being answered")
+                raise _Rpc(BUSY, _ERRORS["busy"])
         self._spawn(self._begin, request_id, session, run, blocks, name="acp-prompt")
 
     @staticmethod
     def _defer(session: _Session) -> None:
-        """Count a prompt that will wait for a stopped request; the caller holds `session.lock`.
+        """Count a prompt or `/clear` that will wait for a stopped request (`session.lock` held).
 
         Raises:
             _Rpc: `MAX_DEFERRED` prompts of this session already wait.
         """
         if session.deferred >= MAX_DEFERRED:
-            raise _Rpc(BUSY, "a request is still being answered")
+            raise _Rpc(BUSY, _ERRORS["busy"])
         session.deferred += 1
 
     def _answered_here(
@@ -1017,7 +1024,7 @@ class AcpServer:
         """Answer a prompt the model never sees: Jarvis's own pushed message, or `/clear`.
 
         Raises:
-            _Rpc: `/clear` while a request runs that is not stopped.
+            _Rpc: `/clear` while a request runs that is not stopped, or `MAX_DEFERRED` wait.
         """
         if (note := self._announced(blocks)) is not None:
             # Jarvis's own message, pushed into the thread: shown, never given to the model, and
@@ -1037,7 +1044,8 @@ class AcpServer:
             run = session.run
             if run is not None:
                 if not run.cancel.is_set():
-                    raise _Rpc(BUSY, "a request is still being answered")
+                    raise _Rpc(BUSY, _ERRORS["busy"])
+                self._defer(session)
                 previous, done = session.clearing, threading.Event()
                 session.clearing = done  # a prompt that comes now waits for this clear
         if run is None or done is None:
@@ -1060,13 +1068,18 @@ class AcpServer:
 
         A `/clear` before this one goes first, and a prompt sent after it waits for `done`.
         """
+        run.finished.wait(CANCEL_WAIT_S)
+        if previous is not None:
+            previous.wait(CANCEL_WAIT_S)
+        with session.lock:
+            session.deferred -= 1  # as in `_prompt_later`
         try:
-            run.finished.wait(CANCEL_WAIT_S)
-            if previous is not None:
-                previous.wait(CANCEL_WAIT_S)
             self._clear(request_id, session)
         except _Rpc as exc:
             self._error(request_id, exc.code, exc.message)
+        except Exception:
+            log.exception("a clear failed")
+            self._error(request_id, INTERNAL_ERROR, _ERRORS["failed"])
         finally:
             done.set()
 
@@ -1097,7 +1110,7 @@ class AcpServer:
             self._error(request_id, exc.code, exc.message)
         except Exception:
             log.exception("a prompt failed")
-            self._error(request_id, INTERNAL_ERROR, "Jarvis failed on that request")
+            self._error(request_id, INTERNAL_ERROR, _ERRORS["failed"])
 
     def _audit(self, event: str, **fields: object) -> None:
         """Record an event in the audit log, when there is one; a failure only logs."""
@@ -1131,7 +1144,7 @@ class AcpServer:
         """
         with session.lock:
             if session.closed:
-                self._error(request_id, INVALID_PARAMS, "unknown session")
+                self._error(request_id, INVALID_PARAMS, _ERRORS["session"])
                 return
             if session.stops != stops or self._closing.is_set():
                 self._result(request_id, {"stopReason": "cancelled"})
@@ -1146,7 +1159,7 @@ class AcpServer:
                             note.id, note.at, note.text if waiting is None else _shown(waiting)
                         )
                     )
-                self._error(request_id, BUSY, "a request is still being answered")
+                self._error(request_id, BUSY, _ERRORS["busy"])
                 return
             if isinstance(note, str):
                 self._say(session, note)
@@ -1170,7 +1183,7 @@ class AcpServer:
         except Exception:
             log.exception("a prompt could not be read")
             self._release(session, run)
-            self._error(request_id, INTERNAL_ERROR, "Jarvis could not read that prompt")
+            self._error(request_id, INTERNAL_ERROR, _ERRORS["unread"])
             return
         if run.cancel.is_set():
             self._release(session, run)
@@ -1184,7 +1197,7 @@ class AcpServer:
         """Answer the prompt when its request ends."""
         run.events.get()  # "done"
         if run.finished.is_set() and run.error and not run.cancel.is_set():
-            self._error(request_id, INTERNAL_ERROR, f"Jarvis failed: {run.error}")
+            self._error(request_id, INTERNAL_ERROR, _ERRORS["broken"].format(kind=run.error))
             return
         stopped = run.finished.is_set() and run.cancel.is_set()
         self._result(request_id, {"stopReason": "cancelled" if stopped else "end_turn"})
@@ -1199,10 +1212,8 @@ class AcpServer:
     def _work(self, session: _Session, run: _Run, text: str, pictures: list[Picture]) -> None:
         """Run the agent's `handle` for one request, on its own thread."""
         hooks = Hooks(
-            waking=lambda: self._note(
-                session, run, "Waking the model; the first answer takes longer"
-            ),
-            still_waiting=lambda: self._note(session, run, "Still loading the model"),
+            waking=lambda: self._note(session, run, _SAID["waking"]),
+            still_waiting=lambda: self._note(session, run, _SAID["loading"]),
             cancelled=lambda: run.cancel.is_set() or self._closing.is_set(),
             draft=lambda draft: self._draft(session, run, draft),
             condensed=lambda note: self._note(session, run, note),
@@ -1237,9 +1248,15 @@ class AcpServer:
             return
         if shown.kind == "step":
             target = call_target(entry.get("args"))
-            line = f"{shown.text}: {target}" if target else shown.text
+            line = (
+                contract.ACP["steps"]["call"].format(action=shown.text, target=target)
+                if target
+                else shown.text
+            )
         else:
-            line = f"→ {shown.text.splitlines()[0] if shown.text else ''}"
+            line = contract.ACP["steps"]["end"].format(
+                words=shown.text.splitlines()[0] if shown.text else ""
+            )
         if len(line) > MAX_STEP:
             line = line[: MAX_STEP - 1] + "…"
         self._note(session, run, line + "\n")
@@ -1340,18 +1357,18 @@ def _read_prompt(blocks: list[dict[str, Any]]) -> tuple[str, list[Picture]]:
             parts.append(str(block.get("text", "")))
         elif kind == "image":
             if len(pictures) >= MAX_IMAGES:
-                msg = f"I take at most {MAX_IMAGES} pictures in one request."
+                msg = _REFUSED["pictures"].format(most=MAX_IMAGES)
                 raise _Refused(msg)
             pictures.append(_picture(block, len(pictures) + 1))
         else:
-            msg = f"I read text and pictures here; a {kind} block is not something I can read."
+            msg = _REFUSED["block"].format(kind=kind)
             raise _Refused(msg)
     text = "\n".join(parts).strip()
     if len(text) > MAX_TEXT:
-        msg = f"That is too long to read in one go (over {MAX_TEXT:,} characters)."
+        msg = _REFUSED["too_long"].format(most=f"{MAX_TEXT:,}")
         raise _Refused(msg)
     if not text and not pictures:
-        msg = "There was nothing in that request to answer."
+        msg = _REFUSED["empty"]
         raise _Refused(msg)
     return text or NO_WORDS, pictures
 
@@ -1365,25 +1382,25 @@ def _picture(block: dict[str, Any], number: int) -> Picture:
     mime = block.get("mimeType")
     data = block.get("data")
     if not isinstance(mime, str) or mime.casefold() not in IMAGE_TYPES:
-        msg = "I read PNG, JPEG, GIF and WebP pictures here."
+        msg = _REFUSED["picture_type"]
         raise _Refused(msg)
     if not isinstance(data, str):
-        msg = "That picture had no data."
+        msg = _REFUSED["picture_missing"]
         raise _Refused(msg)
     if len(data) > MAX_BASE64:
-        msg = f"That picture is too big to send (over {MAX_FILE_BYTES // (1024 * 1024)} MB)."
+        msg = _REFUSED["picture_size"].format(most=MAX_PICTURE_BYTES >> 20)
         raise _Refused(msg)
     try:
         raw = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError) as exc:
-        msg = "That picture's data is not valid."
+        msg = _REFUSED["picture_data"]
         raise _Refused(msg) from exc
     try:
         return prepare(raw, f"picture-{number}{IMAGE_TYPES[mime.casefold()]}")
     except PictureError as exc:
         raise _Refused(str(exc)) from exc
     except (OSError, ValueError, SyntaxError) as exc:  # a decoder's own failure
-        msg = f"picture-{number} could not be read."
+        msg = _REFUSED["picture_unread"].format(name=f"picture-{number}")
         raise _Refused(msg) from exc
 
 

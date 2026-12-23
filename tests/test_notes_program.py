@@ -97,8 +97,8 @@ def _run(store: NotesStore, args: dict[str, Any]) -> Result:
 
 def test_the_setting_chooses_who_does_it(tmp_path: Path) -> None:
     path = tmp_path / "notes.json"
-    assert type(notes_store(ToolsConfig(), path)) is NotesStore
-    assert type(notes_store(ToolsConfig(memory="rust"), path)) is RustNotesStore
+    assert type(notes_store(ToolsConfig(memory="python"), path)) is NotesStore
+    assert type(notes_store(ToolsConfig(), path)) is RustNotesStore
 
 
 def test_a_refusal_has_the_words_of_every_other_one() -> None:

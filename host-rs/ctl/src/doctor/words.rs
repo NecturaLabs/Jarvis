@@ -20,7 +20,6 @@ pub struct Knows {
     /// The voice that sings when the one that speaks is not Kokoro's.
     pub singing_voice: String,
     pub azure_python: String,
-    pub t3: T3,
     /// So many files that were left out are named.
     pub most_skipped: usize,
     /// The first Control that samples as the model's card says while its engine drafts.
@@ -48,13 +47,6 @@ pub struct Browser {
     pub on_path: Vec<String>,
     /// Where one lies in the user's folder; `*` is any part of a name.
     pub in_home: Vec<String>,
-}
-
-#[derive(Deserialize)]
-pub struct T3 {
-    /// What T3 Code starts Jarvis with.
-    pub arguments: Vec<Vec<String>>,
-    pub settings_bytes: u64,
 }
 
 #[derive(Deserialize)]
