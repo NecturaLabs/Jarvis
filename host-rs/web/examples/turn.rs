@@ -57,6 +57,7 @@ use std::{
     ffi::OsString,
     io::{self, BufRead as _, Write as _},
     net::{IpAddr, SocketAddr},
+    os::fd::OwnedFd,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -69,7 +70,7 @@ use engine::{
     sandbox::{self, Lent, Prepared},
     tools::Starts,
     transcript::Picture,
-    turn::{Limits, Programs, Server, TurnAsked, TurnEnd, TurnEvent, Turns, turn},
+    turn::{How, Limits, Programs, Server, TurnAsked, TurnEnd, TurnEvent, Turns, Videos, turn},
     usrview::Computer,
 };
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
@@ -127,8 +128,11 @@ struct Sent {
 struct Has {
     is_usable: bool,
     engine: Starting,
-    /// The command that starts the tools.
+    /// The command that starts the tools, and where their modules are.
     tools: Vec<String>,
+    modules: PathBuf,
+    /// Whether the other side watches videos.
+    watches: bool,
     model: api::gateway::model::Told,
     served: Serves,
     shown: shown::Told,
@@ -165,6 +169,7 @@ struct Here {
     is_usable: bool,
     engine: Result<Arc<Lent>, (Vec<OsString>, bool)>,
     tools: Vec<OsString>,
+    modules: PathBuf,
 }
 
 impl Programs for Here {
@@ -194,15 +199,13 @@ impl Programs for Here {
         })
     }
 
-    fn tools(&self, _asked: &TurnAsked) -> Starts {
+    fn tools(&self, _asked: &TurnAsked, said: OwnedFd) -> Starts {
         let command = self.tools.clone();
-        Box::new(move || {
-            let command = command.clone();
-            Box::pin(async move {
-                let nowhere = std::fs::File::options().write(true).open("/dev/null")?;
-                sandbox::start(&command, None, nowhere.into()).await
-            })
-        })
+        Box::new(move || Box::pin(async move { sandbox::start(&command, None, said).await }))
+    }
+
+    fn modules(&self) -> Option<PathBuf> {
+        Some(self.modules.clone())
     }
 }
 
@@ -250,6 +253,23 @@ impl Turns for Line {
     }
 }
 
+/// Has the other side watch videos.
+struct Page;
+
+/// Who waits for an answer about a video. There is one at a time.
+static WATCHES: Mutex<Option<oneshot::Sender<Object>>> = Mutex::new(None);
+
+impl Videos for Page {
+    fn watch(&self, call: Value, _workspace: PathBuf) -> Later<'static, Object> {
+        let (answers, answer) = oneshot::channel();
+        if let Ok(mut watches) = WATCHES.lock() {
+            *watches = Some(answers);
+        }
+        say(&json!({"say": "watch", "call": call}));
+        Box::pin(async { answer.await.unwrap_or_default() })
+    }
+}
+
 type Kept = Arc<Mutex<Option<oneshot::Sender<()>>>>;
 
 /// Does what the other side says until it is gone, which is a stop, too.
@@ -268,6 +288,11 @@ fn hears(line: &Line, kept: &Kept, stop: &watch::Sender<bool>) {
             Some("kept") => {
                 let waits = kept.lock().ok().and_then(|mut kept| kept.take());
                 let _ = waits.map(|waits| waits.send(()));
+            }
+            Some("watched") => {
+                let answers = WATCHES.lock().ok().and_then(|mut it| it.take());
+                let answer = said["answer"].as_object().cloned().unwrap_or_default();
+                let _ = answers.map(|answers| answers.send(answer));
             }
             _ => break,
         }
@@ -293,26 +318,33 @@ fn tell(event: TurnEvent, kept: &Kept) {
             let counts = [spent.prompt, spent.completion, spent.cached];
             ("spent", json!(counts))
         }
+        TurnEvent::Picture(picture) => {
+            let data = BASE64_STANDARD.encode(picture.data);
+            ("picture", json!([data, picture.caption]))
+        }
     };
     say(&json!({"say": "event", "kind": kind, "value": value}));
 }
 
 fn end(end: TurnEnd) -> Value {
-    match end {
-        TurnEnd::Reply(reply) => json!({
+    let mut said = match end.how {
+        How::Reply(reply) => json!({
             "say": "end",
             "end": "reply",
             "text": reply.text,
             "memory": reply.memory,
             "summary": reply.summary,
             "stats": reply.stats,
+            "site_change": reply.site_change,
         }),
-        TurnEnd::Stopped { memory } => json!({"say": "end", "end": "stopped", "memory": memory}),
-        TurnEnd::Failed { why, memory } => {
+        How::Stopped { memory } => json!({"say": "end", "end": "stopped", "memory": memory}),
+        How::Failed { why, memory } => {
             let why = format!("{why:?}").to_lowercase();
             json!({"say": "end", "end": why, "memory": memory})
         }
-    }
+    };
+    said["web_state"] = end.web_state.into();
+    said
 }
 
 fn asked(asked: Asked) -> anyhow::Result<TurnAsked> {
@@ -405,6 +437,7 @@ fn server(has: Has) -> anyhow::Result<Server> {
             is_usable: has.is_usable,
             engine,
             tools: parts(has.tools),
+            modules: has.modules,
         }),
         model: Arc::new(Client::new(Arc::new(model), served, Box::new(|_| false))),
         described: Default::default(),
@@ -421,6 +454,7 @@ fn server(has: Has) -> anyhow::Result<Server> {
             data,
         },
         setup: has.setup,
+        videos: has.watches.then(|| Arc::new(Page) as Arc<dyn Videos>),
         log_level: has.log_level,
         wire: Arc::new(Nowhere),
         networks: "/proc/net".into(),
