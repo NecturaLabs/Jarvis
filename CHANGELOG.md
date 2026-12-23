@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Without a usable `jarvis-web` Jarvis Web says that it is under maintenance, and a request that was cut goes on once the program
+  runs again. `jarvisctl doctor` then fails and names the cause and the repair, also for `server = "python"` under `[webchat]`.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.

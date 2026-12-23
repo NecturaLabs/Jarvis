@@ -726,13 +726,17 @@ def own_program_check() -> _Checks:
 
 
 def web_program_check(cfg: config.Config) -> _Checks:
-    """Say whether the program that is to hold Jarvis Web's address can (ADR 0070), if one is."""
+    """Say whether the program behind Jarvis Web can hold its address (ADR 0070).
+
+    It alone has the engine answer, so without it no message gets an answer.
+    """
     if cfg.webchat.server != "rust":
-        return [], []
+        return [(False, _say("program_web_python"), _say("program_web_python_fix"))], []
     from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
 
     path = front.program(cfg.webchat)
-    return _program_check(_say("program_web"), path, front.problem(path))
+    what, why = _say("program_web"), front.problem(path)
+    return _program_check(what, path, why, needed="program_web_needed")
 
 
 def engine_program_check(cfg: config.Config) -> _Checks:

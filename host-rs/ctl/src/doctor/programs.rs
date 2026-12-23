@@ -43,20 +43,30 @@ pub fn all(known: &Known) -> Part {
     let values = &known.values;
     let mut digests = Digests::new();
     let mut part = own(known, &mut digests);
-    let mut look = |what: &str, name, set: &str, needed| {
+    let mut look = |part: &mut Part, what: &str, name, set: &str, needed| {
         let path = place(known, name, set);
         let why = problem(&path, name, &mut digests);
         part.add(said(known, &say(what, &[]), &path, why, needed));
     };
     if values["agent"]["engine"] == "rust" {
         let set = text(&values["agent"]["engine_program"]);
-        look("program_engine", ENGINE, set, "program_needed");
+        look(&mut part, "program_engine", ENGINE, set, "program_needed");
     }
     if values["webchat"]["server"] == "rust" {
-        look("program_web", WEB, text(&values["webchat"]["program"]), "");
+        let set = text(&values["webchat"]["program"]);
+        look(&mut part, "program_web", WEB, set, "program_web_needed");
+    } else {
+        let what = say("program_web_python", &[]);
+        part.add(Check::new(false, what, say("program_web_python_fix", &[])).into());
     }
     let set = text(&values["webchat"]["engine_program"]);
-    look("program_web_engine", ENGINE, set, "program_needed");
+    look(
+        &mut part,
+        "program_web_engine",
+        ENGINE,
+        set,
+        "program_needed",
+    );
 
     let path = place(known, TOOLS, text(&values["tools"]["program"]));
     let why = problem(&path, TOOLS, &mut digests);

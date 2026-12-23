@@ -25,7 +25,7 @@ from webchat_engine import Videos, called, engine_sandbox, said
 from jarvis import contract
 from jarvis.agent.constants import MAINTENANCE
 from jarvis_host.personaprompt import browser_audience
-from jarvis_host.webchat import turn_front
+from jarvis_host.webchat import front, turn_front
 from jarvis_host.webchat.turn_front import FrontTurn
 from jarvis_host.webchat.usage import Spent
 
@@ -465,6 +465,26 @@ def test_without_an_engine_a_page_hears_of_maintenance(server: _Serves) -> None:
     chat.sandbox = replace(chat.sandbox, program=server.workspace / "nothing")
     assert server.asks()["error"] == MAINTENANCE
     assert not server.model.asked
+
+
+def test_without_the_program_nothing_is_answered_and_what_was_cut_waits_for_it(
+    server: _Serves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(front, "CRASHES", 1)
+    assert server.side.front is not None
+    server.model.answers = [_runs("echo begun > begun.txt; sleep 30")]
+    with server.page() as page:
+        page.until("step", kind="tool")
+        assert wait_until((server.workspace / "begun.txt").exists)
+        os.kill(server.side.front.pid, signal.SIGKILL)
+    assert wait_until(lambda: server.side.site.chat.keeper is None)
+    asked = len(server.model.asked)
+    assert server.asks("When was it?")["error"] == MAINTENANCE
+    assert len(server.model.asked) == asked
+    # It goes on once the program runs again.
+    kept = server.side.site.root / "runs" / server.profile
+    assert [file.stem.split(".")[1] for file in kept.glob("*.json")] == [page.request]
+    assert not server.keeps(page.request)
 
 
 # Nobody has such a host, and no server is asked for one.

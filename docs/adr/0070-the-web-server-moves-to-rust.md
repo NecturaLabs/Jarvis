@@ -438,6 +438,19 @@ both programs use.
   owner. The command takes back the one approval it names, an owner's too; what else was approved of that person stays.
 - Making the tables, a tier for all profiles of a person and a reset are one transaction each.
 
+## Amendment (2026-12-23): only the Rust program has a request answered
+
+The engine's part of a reply was in Python and in Rust. The Python one is removed: two versions of the same checks have to be
+changed and tested together, and only the Rust one was in use.
+
+- **Without a usable `jarvis-web`** the Python server still holds the address, so people can sign in and read their chats. A
+  message is told that Jarvis is under maintenance.
+- **A request that was cut** waits on disk until the program runs again. Python takes up none of the engine's.
+- **`jarvisctl doctor` fails** without the program, and for `[webchat] server = "python"`, and names the repair.
+- **The tools beside the engine stay in Python,** in their own sandbox (`toolhost.py`).
+- **The shared cases stay** (`contracts/cases/web_engine.json`, `gate_web.json`). Rust is held to all of them, Python to those of
+  what it still does.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

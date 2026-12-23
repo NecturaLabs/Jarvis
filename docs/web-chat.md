@@ -44,8 +44,8 @@ for the terminal client, whose model calls it passes to the model server and who
 makes them. It keeps saved artifacts, who may
 see them, and the pages others see of them. It listens to the page and to the terminal client and reads replies aloud;
 the speech models that it asks are in the Python server or in the speech service. It takes messages in, keeps their line for the model, what waits in each
-chat and the events of a request, and passes those to every page that follows it. The Python server still does the
-work of a request: history, the engine, titles and compacting. Every other request goes to the Python server,
+chat and the events of a request, and passes those to every page that follows it. It has the engine answer a request; the
+Python server still prepares one, saves its reply, names chats and compacts them. Every other request goes to the Python server,
 and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
@@ -58,8 +58,10 @@ it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-r
 `jarvisctl update --apply` brings a new one, also after a `git pull`, or you run the command above. Then restart the
 server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
-serves the address alone. The log names each of these. To have it serve alone always, set `server = "python"` under
-`[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and restart the server.
+holds the address alone: people can sign in and read their chats, and every message is told that Jarvis is
+under maintenance. The log and `jarvisctl doctor` name the cause, the doctor also the repair. A request that was cut then goes on
+once the program runs again. `server = "python"` under
+`[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) has the same effect, and the doctor fails on it.
 
 ### The Rust engine
 

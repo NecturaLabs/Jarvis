@@ -303,7 +303,7 @@ def listener(
             )
         except front.FrontError as exc:
             LOG.error(  # ruff: ignore[logging-error-instead-of-exception] - its words say it all
-                "The Python server holds the address, not the Rust one: %s",
+                "The Python server holds the address and answers no message: %s",
                 exc,
                 extra={"event": "program.refused", "fields": {"program": front.NAME}},
             )
