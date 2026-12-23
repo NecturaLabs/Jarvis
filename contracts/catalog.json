@@ -1597,7 +1597,7 @@
         "type": "function",
         "function": {
           "name": "artifact_create",
-          "description": "Create a remote document on explicit request.",
+          "description": "Create a remote document on explicit request: a report or plan, whose page Jarvis designs from your sections, or Markdown or code in content. Any other web page is a Site (site_change).",
           "parameters": {
             "type": "object",
             "properties": {
@@ -1612,25 +1612,108 @@
                   "research",
                   "plans",
                   "code",
-                  "html",
                   "notes"
                 ]
               },
               "kind": {
                 "type": "string",
                 "enum": [
+                  "report",
+                  "plan",
                   "markdown",
-                  "html",
                   "code"
                 ]
               },
               "content": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 262144
               },
               "language": {
                 "type": "string",
                 "pattern": "[a-z0-9_+-]{1,24}"
+              },
+              "status": {
+                "type": "string",
+                "description": "How sure a report is, or how far a plan is."
+              },
+              "facts": {
+                "type": "array",
+                "description": "Shown at the top, such as date and scope.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value"
+                  ]
+                }
+              },
+              "sections": {
+                "type": "array",
+                "description": "Of a report or plan, in Markdown without HTML. A quote that opens the first section is the main point. ```figures with label: value lines shows large numbers. ```chart draws chart JSON as in chat, and Mermaid stays text. [1] links to source 1. In a plan, a heading above - [x] tasks is a phase.",
+                "maxItems": 24,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "icon": {
+                      "type": "string",
+                      "enum": [
+                        "summary",
+                        "goal",
+                        "findings",
+                        "comparison",
+                        "design",
+                        "steps",
+                        "phases",
+                        "files",
+                        "risks",
+                        "checks",
+                        "questions",
+                        "sources"
+                      ]
+                    },
+                    "content": {
+                      "type": "string",
+                      "maxLength": 40000
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "icon",
+                    "content"
+                  ]
+                }
+              },
+              "sources": {
+                "type": "array",
+                "maxItems": 60,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 600
+                    },
+                    "url": {
+                      "type": "string",
+                      "maxLength": 600
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ]
+                }
               },
               "overwrite": {
                 "type": "boolean"
@@ -1639,8 +1722,7 @@
             "required": [
               "title",
               "category",
-              "kind",
-              "content"
+              "kind"
             ],
             "additionalProperties": false
           }
@@ -1660,7 +1742,7 @@
         "type": "function",
         "function": {
           "name": "artifact_update",
-          "description": "Update a remote document after a complete workspace_read.",
+          "description": "Update a remote document after a complete workspace_read. Of a report or plan give only what changes, and of any other its whole content.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -1670,12 +1752,81 @@
               },
               "content": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 262144
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "status": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value"
+                  ]
+                }
+              },
+              "sections": {
+                "type": "array",
+                "description": "Only those to replace by name or add. Empty content removes one.",
+                "maxItems": 24,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "icon": {
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string",
+                      "maxLength": 40000
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "content"
+                  ]
+                }
+              },
+              "sources": {
+                "type": "array",
+                "maxItems": 60,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 600
+                    },
+                    "url": {
+                      "type": "string",
+                      "maxLength": 600
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ]
+                }
               }
             },
             "required": [
-              "path",
-              "content"
+              "path"
             ],
             "additionalProperties": false
           }

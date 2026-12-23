@@ -48,7 +48,8 @@ CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
 # As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which reads no longer one.
-LONGEST_LINE = 256 * 1024
+# A page of 256 KiB, of which each byte may be six in JSON, with the largest change fits.
+LONGEST_LINE = 1792 * 1024
 # How many lists and objects of a line may lie in each other, the line itself among them. The
 # program reads no more, and its tests hold it to this number.
 DEEPEST: Final = 127

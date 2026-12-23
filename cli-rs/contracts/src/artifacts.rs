@@ -5,6 +5,8 @@ use crate::{CHOICES, Json, LIMITS};
 
 pub const CATEGORIES: [&str; 5] = CHOICES.at("artifact_category").names();
 pub const KINDS: [&str; 3] = CHOICES.at("artifact_kind").names();
+/// What can be made anew: a kind of file, or a report or plan, whose page our code writes.
+pub const MADE: [&str; 4] = CHOICES.at("artifact_made").names();
 const ARTIFACT: Json = LIMITS.at("artifact");
 /// The most bytes of an artifact.
 pub const LARGEST: usize = ARTIFACT.at("bytes").whole();
@@ -56,7 +58,7 @@ pub fn slug(decomposed: impl Iterator<Item = char>) -> String {
 pub fn extension(kind: &str, language: &str) -> Option<&'static str> {
     match kind {
         "markdown" => Some(MARKDOWN[0]),
-        "html" => Some(HTML[0]),
+        "html" | "report" | "plan" => Some(HTML[0]), // our code writes the page of the last two
         "code" => {
             let language = language.trim().to_lowercase();
             let known = CODE.iter().find(|(name, _)| *name == language);

@@ -80,6 +80,8 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/api.rs`, `net.rs` | Requests to Spotify: what is sent again and what never is, limits, the library |
 | `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+| `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
+| `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
 | `tools-desktop/src/hyprland.rs`, `windows.rs` | Hyprland's socket, and the list of open windows |
 | `tools-desktop/src/screenshot.rs`, `picture.rs` | What is taken, saved and copied, and pixels scaled as Pillow does |
@@ -107,7 +109,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `schedule/src/times.rs`, `job.rs`, `words.rs` | When a reminder or scheduled request is due, whether it came too late, and how that is said. Nothing asks it yet. Before a second program may hold jobs: it must follow the rules of ADR 0011's amendment of 2026-12-23 (a job is known by all of its fields, and what cannot be told is not run); only the first look of the voice service, not of a program that is started again beside it, may take a started job for one that was left; and the caller must set `foreign` and `outside`, which the crate leaves empty. |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
-| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). No tool uses it yet. |
+| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |

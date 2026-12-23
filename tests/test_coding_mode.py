@@ -1052,10 +1052,12 @@ def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
-    built = build(cfg, via="acp", units=_Unit())
+    built = build(cfg, via="acp", units=_Unit(), model_off=lambda: True)
 
     assert built.modes is not None
     assert built.switcher is not None
+    assert built.model.server_off is not None
+    assert built.model.server_off()  # a request can say that the model server is off
 
 
 def test_a_whole_switch_call_in_a_reply_the_length_limit_ended_is_not_made() -> None:

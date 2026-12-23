@@ -1,0 +1,180 @@
+[
+  {
+    "about": "notes and code are saved, listed, replaced and deleted",
+    "steps": [
+      {"tool": "artifact_list", "args": {}, "says": {"text": "No saved artifacts."}},
+      {"tool": "artifact_list", "args": {"category": "notes"}, "says": {"text": "No saved artifacts under artifacts/notes/."}},
+      {"tool": "artifact_create", "args": {"title": "Tide  Table!", "category": "notes", "kind": "markdown", "content": "High at noon.\n"}, "says": {"text": "Saved artifact artifacts/notes/tide-table.md (14 bytes)."}},
+      {"tool": "artifact_create", "args": {"title": "Tide  Table!", "category": "notes", "kind": "markdown", "content": "High at noon.\n"}, "says": {"fails": "artifacts/notes/tide-table.md already exists. Use artifact_update to replace it, or call artifact_create with overwrite=true."}},
+      {"tool": "artifact_create", "args": {"title": "Tide  Table!", "category": "notes", "kind": "markdown", "content": "Low.", "overwrite": true}, "says": {"text": "Saved artifact artifacts/notes/tide-table.md (4 bytes)."}},
+      {"tool": "artifact_create", "args": {"title": "Ünïcode Tool", "category": "code", "kind": "code", "language": " Python", "content": "x = 1\n"}, "says": {"text": "Saved artifact artifacts/code/unicode-tool.py (6 bytes)."}},
+      {"tool": "artifact_list", "args": {}, "says": {"text": "- artifacts/code/unicode-tool.py (code, 6 bytes)\n- artifacts/notes/tide-table.md (markdown, 4 bytes)"}},
+      {"tool": "artifact_list", "args": {"category": "code"}, "says": {"text": "- artifacts/code/unicode-tool.py (code, 6 bytes)"}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/notes/tide-table.md", "content": "High.\n"}, "says": {"text": "Updated artifact artifacts/notes/tide-table.md (6 bytes)."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/tide-table.md"}, "says": {"text": "High.\n"}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/notes/tide-table.md"}, "says": {"text": "Deleted artifact artifacts/notes/tide-table.md."}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/notes/tide-table.md"}, "says": {"fails": "artifacts/notes/tide-table.md was not found."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/tide-table.md"}, "says": {"fails": "artifacts/notes/tide-table.md was not found. Call artifact_list to see saved artifacts."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/notes/tide-table.md", "content": "x"}, "says": {"fails": "artifacts/notes/tide-table.md was not found. Call artifact_list to see saved artifacts."}}
+    ],
+    "after": {"artifacts/notes/tide-table.md": null, "artifacts/code/unicode-tool.py": "x = 1\n"}
+  },
+  {
+    "about": "what one kind needs is not taken for another",
+    "steps": [
+      {"tool": "artifact_create", "args": {"title": "A", "category": "notes", "kind": "markdown"}, "says": {"fails": "Give markdown its text in content, and nothing of a report."}},
+      {"tool": "artifact_create", "args": {"title": "A", "category": "notes", "kind": "markdown", "content": "x", "status": "y"}, "says": {"fails": "Give markdown its text in content, and nothing of a report."}},
+      {"tool": "artifact_create", "args": {"title": "A", "category": "notes", "kind": "report", "content": "x"}, "says": {"fails": "Give a report its text in sections, not in content."}},
+      {"tool": "artifact_create", "args": {"title": "A", "category": "notes", "kind": "report", "sections": []}, "says": {"fails": "Give a report its text in sections, not in content."}},
+      {"tool": "artifact_create", "args": {"title": "Two databases", "category": "research", "kind": "report", "status": "Checked", "facts": [{"label": "Scope", "value": "Reads <all>"}], "sections": [{"name": "Answer", "icon": "summary", "content": "> The \"first\" is faster é."}, {"name": "Limits", "icon": "risks", "content": "One machine."}], "sources": [{"text": "A page", "url": "https://example.com/a"}], "content": "x"}, "says": {"fails": "Give a report its text in sections, not in content."}},
+      {"tool": "artifact_create", "args": {"title": "Two databases", "category": "research", "kind": "report", "status": "Checked", "facts": [{"label": "Scope", "value": "Reads <all>"}], "sections": [{"name": "Answer", "icon": "summary", "content": "> The \"first\" is faster é."}, {"name": "Limits", "icon": "risks", "content": "One machine."}], "sources": [{"text": "A page", "url": "https://example.com/a"}], "part": 1}, "says": {"fails": "Send a report or plan whole. Add more sections later with artifact_update."}},
+      {"tool": "artifact_create", "args": {"title": "A", "category": "notes", "kind": "code", "content": "a\u0000b"}, "says": {"fails": "Artifact content cannot hold null bytes."}},
+      {"tool": "artifact_create", "args": {"title": "A", "category": "notes", "kind": "report", "sections": [{"name": "N", "icon": "none", "content": "x"}]}, "says": {"fails": "The icon of \"N\" must be one of: summary, goal, findings, comparison, design, steps, phases, files, risks, checks, questions, sources."}},
+      {"tool": "artifact_list", "args": {}, "says": {"text": "No saved artifacts."}}
+    ]
+  },
+  {
+    "about": "a report is changed once it was shown",
+    "page": "artifacts/research/two-databases.html",
+    "steps": [
+      {"tool": "artifact_create", "args": {"title": "Two databases", "category": "research", "kind": "report", "status": "Checked", "facts": [{"label": "Scope", "value": "Reads <all>"}], "sections": [{"name": "Answer", "icon": "summary", "content": "> The \"first\" is faster é."}, {"name": "Limits", "icon": "risks", "content": "One machine."}], "sources": [{"text": "A page", "url": "https://example.com/a"}]}, "says": {"text": "Saved artifact artifacts/research/two-databases.html ({size} bytes)."}},
+      {"tool": "artifact_list", "args": {}, "says": {"text": "- artifacts/research/two-databases.html (html, {size} bytes)"}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/research/two-databases.html"}, "says": {"text": "{\"kind\": \"report\", \"title\": \"Two databases\", \"status\": \"Checked\", \"facts\": [{\"label\": \"Scope\", \"value\": \"Reads <all>\"}], \"sections\": [{\"name\": \"Answer\", \"icon\": \"summary\", \"content\": \"> The \\\"first\\\" is faster é.\"}, {\"name\": \"Limits\", \"icon\": \"risks\", \"content\": \"One machine.\"}], \"sources\": [{\"text\": \"A page\", \"url\": \"https://example.com/a\"}]}"}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/research/two-databases.html", "status": "Checked again", "sections": [{"name": "Limits", "content": ""}, {"name": "Next", "icon": "steps", "content": "Measure."}]}, "says": {"text": "Updated artifact artifacts/research/two-databases.html ({size} bytes)."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/research/two-databases.html"}, "says": {"text": "{\"kind\": \"report\", \"title\": \"Two databases\", \"status\": \"Checked again\", \"facts\": [{\"label\": \"Scope\", \"value\": \"Reads <all>\"}], \"sections\": [{\"name\": \"Answer\", \"icon\": \"summary\", \"content\": \"> The \\\"first\\\" is faster é.\"}, {\"name\": \"Next\", \"icon\": \"steps\", \"content\": \"Measure.\"}], \"sources\": [{\"text\": \"A page\", \"url\": \"https://example.com/a\"}]}"}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/research/two-databases.html"}, "says": {"fails": "Give what changes in title, status, facts, sections or sources, not in content."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/research/two-databases.html", "content": "x", "status": "y"}, "says": {"fails": "Give what changes in title, status, facts, sections or sources, not in content."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/research/two-databases.html", "sections": [{"name": "None", "content": ""}]}, "says": {"fails": "There is no section named \"None\"."}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/research/two-databases.html"}, "says": {"text": "Deleted artifact artifacts/research/two-databases.html."}},
+      {"tool": "artifact_list", "args": {}, "says": {"text": "No saved artifacts."}}
+    ]
+  },
+  {
+    "about": "only a section that was shown whole is changed",
+    "page": "artifacts/plans/long.html",
+    "room": 500,
+    "steps": [
+      {"tool": "artifact_create", "args": {"title": "Long", "category": "plans", "kind": "plan", "sections": [{"name": "One", "icon": "findings", "content": "Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One. Words <of> One."}, {"name": "Two", "icon": "findings", "content": "Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two."}]}, "says": {"text": "Saved artifact artifacts/plans/long.html ({size} bytes)."}},
+      {"again": true},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/long.html", "status": "x"}, "says": {"fails": "Not changed. Show what it holds with artifact_list and its path first, then change it.", "again": true}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html"}, "says": {"text": "{\"kind\": \"plan\", \"title\": \"Long\", \"sections\": [{\"name\": \"One\", \"icon\": \"findings\", \"characters\": 639}, {\"name\": \"Two\", \"icon\": \"findings\", \"characters\": 639}]}", "note": "Part 1 of 1. Too long to show whole: show each section you need with section and part."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/long.html", "sections": [{"name": "Two", "content": "Short."}]}, "says": {"fails": "Not changed. Show the whole section with artifact_list and section first, then change it.", "again": true}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html", "section": "Two", "part": 1}, "says": {"text": "Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of", "note": "Part 1 of 3."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/long.html", "sections": [{"name": "Two", "content": "Short."}]}, "says": {"fails": "Not changed. Show the whole section with artifact_list and section first, then change it.", "again": true}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/long.html", "sections": [{"name": "Two\u0001", "content": "Short."}]}, "says": {"fails": "Not changed. Show the whole section with artifact_list and section first, then change it.", "again": true}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html", "section": "Two", "part": 2}, "lost": true, "says": {"text": "> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Word", "note": "Part 2 of 3."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/long.html", "sections": [{"name": "Two", "content": "Short."}]}, "says": {"fails": "Not changed. Show the whole section with artifact_list and section first, then change it.", "again": true}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html", "section": "Two", "part": 2}, "says": {"text": "> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Word", "note": "Part 2 of 3."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html", "section": "Two", "part": 3}, "says": {"text": "s <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two. Words <of> Two.", "note": "Part 3 of 3."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html", "section": "Two", "part": 4}, "says": {"fails": "That has 3 parts."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html", "section": "Three"}, "says": {"fails": "It has no such section."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/long.html", "sections": [{"name": " Two ", "content": "Short."}]}, "says": {"text": "Updated artifact artifacts/plans/long.html ({size} bytes)."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/long.html", "section": "Two"}, "says": {"text": "Short.", "note": "Part 1 of 1."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/long.html", "sections": [{"name": "Two", "content": "Short."}, {"name": "One", "content": ""}]}, "says": {"fails": "Not changed. Show the whole section with artifact_list and section first, then change it.", "again": true}}
+    ]
+  },
+  {
+    "about": "what was lost on its way was not shown",
+    "page": "artifacts/research/two-databases.html",
+    "steps": [
+      {"tool": "artifact_create", "args": {"title": "Two databases", "category": "research", "kind": "report", "status": "Checked", "facts": [{"label": "Scope", "value": "Reads <all>"}], "sections": [{"name": "Answer", "icon": "summary", "content": "> The \"first\" is faster é."}, {"name": "Limits", "icon": "risks", "content": "One machine."}], "sources": [{"text": "A page", "url": "https://example.com/a"}]}, "says": {"text": "Saved artifact artifacts/research/two-databases.html ({size} bytes)."}},
+      {"again": true},
+      {"tool": "artifact_list", "args": {"path": "artifacts/research/two-databases.html"}, "lost": true, "says": {"text": "{\"kind\": \"report\", \"title\": \"Two databases\", \"status\": \"Checked\", \"facts\": [{\"label\": \"Scope\", \"value\": \"Reads <all>\"}], \"sections\": [{\"name\": \"Answer\", \"icon\": \"summary\", \"content\": \"> The \\\"first\\\" is faster é.\"}, {\"name\": \"Limits\", \"icon\": \"risks\", \"content\": \"One machine.\"}], \"sources\": [{\"text\": \"A page\", \"url\": \"https://example.com/a\"}]}"}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/research/two-databases.html", "status": "x"}, "says": {"fails": "Not changed. Show what it holds with artifact_list and its path first, then change it.", "again": true}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/research/two-databases.html"}, "says": {"text": "{\"kind\": \"report\", \"title\": \"Two databases\", \"status\": \"Checked\", \"facts\": [{\"label\": \"Scope\", \"value\": \"Reads <all>\"}], \"sections\": [{\"name\": \"Answer\", \"icon\": \"summary\", \"content\": \"> The \\\"first\\\" is faster é.\"}, {\"name\": \"Limits\", \"icon\": \"risks\", \"content\": \"One machine.\"}], \"sources\": [{\"text\": \"A page\", \"url\": \"https://example.com/a\"}]}"}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/research/two-databases.html", "status": "x"}, "says": {"text": "Updated artifact artifacts/research/two-databases.html ({size} bytes)."}}
+    ]
+  },
+  {
+    "about": "a page that is not ours is code",
+    "before": [
+      ["file", "artifacts/research/two-databases.html", "<p>Mine</p>"],
+      ["bytes", "artifacts/html/b.html", "fffe00"],
+      ["file", "artifacts/html/big.html", "x", "262145"]
+    ],
+    "steps": [
+      {"tool": "artifact_list", "args": {}, "says": {"text": "- artifacts/research/two-databases.html (code, 11 bytes)\n- artifacts/html/b.html (code, 3 bytes)\n- artifacts/html/big.html (code, 262,145 bytes)"}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/research/two-databases.html"}, "says": {"text": "<p>Mine</p>"}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/research/two-databases.html", "status": "x"}, "says": {"fails": "This page is not a report or plan as Jarvis built it, so it cannot be changed here. Make a report or plan with artifact_create, or host the page as a Site."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/html/b.html"}, "says": {"fails": "artifacts/html/b.html is not text."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/html/big.html"}, "says": {"fails": "artifacts/html/big.html is too large to change."}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/research/two-databases.html"}, "says": {"text": "Deleted artifact artifacts/research/two-databases.html."}}
+    ],
+    "after": {"artifacts/research/two-databases.html": null}
+  },
+  {
+    "about": "no link is followed",
+    "before": [
+      ["file", "away/a.md", "secret"],
+      ["file", "artifacts/notes/b.md", "b"],
+      ["link", "artifacts/notes/a.md", "../../away/a.md"],
+      ["link", "artifacts/code", "../away"],
+      ["same", "artifacts/plans/c.md", "away/a.md"],
+      ["folder", "artifacts/plans/d.md"]
+    ],
+    "steps": [
+      {"tool": "artifact_list", "args": {}, "says": {"text": "- artifacts/plans/c.md (markdown, 6 bytes)\n- artifacts/notes/b.md (markdown, 1 bytes)"}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/a.md"}, "says": {"fails": "artifacts/notes/a.md was not found. Call artifact_list to see saved artifacts."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/code/a.md"}, "says": {"fails": "Refused to follow a symbolic link inside artifacts/."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/plans/c.md"}, "says": {"fails": "artifacts/plans/c.md has another name on disk (a hard link), so it was not used."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/notes/a.md", "content": "x"}, "says": {"fails": "artifacts/notes/a.md was not found. Call artifact_list to see saved artifacts."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/code/a.md", "content": "x"}, "says": {"fails": "Refused to follow a symbolic link inside artifacts/."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/c.md", "content": "x"}, "says": {"fails": "artifacts/plans/c.md has another name on disk (a hard link), so it was not used."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/plans/d.md", "content": "x"}, "says": {"fails": "artifacts/plans/d.md was not found. Call artifact_list to see saved artifacts."}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/notes/a.md"}, "says": {"fails": "artifacts/notes/a.md was not found."}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/code/a.md"}, "says": {"fails": "Refused to follow a symbolic link inside artifacts/."}},
+      {"tool": "artifact_create", "args": {"title": "a", "category": "notes", "kind": "markdown", "content": "x", "overwrite": true}, "says": {"fails": "Refused to overwrite a symbolic link."}},
+      {"tool": "artifact_create", "args": {"title": "a", "category": "code", "kind": "markdown", "content": "x"}, "says": {"fails": "Refused to follow a symbolic link inside artifacts/."}},
+      {"tool": "artifact_create", "args": {"title": "c", "category": "plans", "kind": "markdown", "content": "x", "overwrite": true}, "says": {"fails": "artifacts/plans/c.md has another name on disk (a hard link), so it was not used."}},
+      {"tool": "artifact_create", "args": {"title": "d", "category": "plans", "kind": "markdown", "content": "x", "overwrite": true}, "says": {"fails": "artifacts/plans/d.md is a folder, not an artifact file."}}
+    ],
+    "after": {"away/a.md": "secret", "artifacts/plans/c.md": "secret", "away/c.md": null}
+  },
+  {
+    "about": "only names an artifact may have are listed or used",
+    "before": [
+      ["file", "artifacts/notes/.hidden.md", "x"],
+      ["file", "artifacts/notes/a b.md", "x"],
+      ["file", "artifacts/notes/B.md", "x"],
+      ["file", "artifacts/notes/a.md", "x"],
+      ["file", "artifacts/notes/é.md", "x"],
+      ["file", "artifacts/other/a.md", "x"],
+      ["file", "notes.md", "x"]
+    ],
+    "steps": [
+      {"tool": "artifact_list", "args": {}, "says": {"text": "- artifacts/notes/a.md (markdown, 1 bytes)\n- artifacts/notes/B.md (markdown, 1 bytes)"}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/../notes/a.md"}, "says": {"fails": "Use an artifact path under artifacts/<category>/<filename>."}},
+      {"tool": "artifact_list", "args": {"path": "notes.md"}, "says": {"fails": "Use an artifact path under artifacts/<category>/<filename>."}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/other/a.md"}, "says": {"fails": "Use an artifact path under artifacts/<category>/<filename>."}},
+      {"tool": "artifact_update", "args": {"path": "artifacts/notes/a.md\n", "content": "x"}, "says": {"fails": "Use an artifact path under artifacts/<category>/<filename>."}}
+    ]
+  },
+  {
+    "about": "a file stands where a folder belongs",
+    "before": [
+      ["file", "artifacts/notes", "x"]
+    ],
+    "steps": [
+      {"tool": "artifact_list", "args": {}, "says": {"text": "No saved artifacts."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/tide-table.md"}, "says": {"fails": "artifacts/notes/tide-table.md was not found. Call artifact_list to see saved artifacts."}},
+      {"tool": "artifact_create", "args": {"title": "Tide  Table!", "category": "notes", "kind": "markdown", "content": "High at noon.\n"}, "says": {"fails": "The disk refused it: File exists."}},
+      {"tool": "artifact_delete", "args": {"path": "artifacts/notes/tide-table.md"}, "says": {"fails": "artifacts/notes/tide-table.md was not found."}}
+    ]
+  },
+  {
+    "about": "an empty file and one in parts",
+    "room": 420,
+    "before": [
+      ["file", "artifacts/notes/e.md", ""],
+      ["file", "artifacts/notes/l.md", "ab<c>é\n", "50"]
+    ],
+    "steps": [
+      {"tool": "artifact_list", "args": {}, "says": {"text": "- artifacts/notes/e.md (markdown, 0 bytes)\n- artifacts/notes/l.md (markdown, 400 bytes)"}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/e.md"}, "says": {"text": ""}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/l.md"}, "says": {"text": "ab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é", "note": "Part 1 of 3."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/l.md", "part": 2}, "says": {"text": "\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>é\nab<c>", "note": "Part 2 of 3."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/l.md", "part": 4}, "says": {"fails": "That has 3 parts."}},
+      {"tool": "artifact_list", "args": {"path": "artifacts/notes/l.md", "section": "x"}, "says": {"fails": "It has no such section."}}
+    ]
+  }
+]

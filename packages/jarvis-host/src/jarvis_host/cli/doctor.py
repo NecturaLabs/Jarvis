@@ -499,7 +499,7 @@ def speech_process_checks(cfg: config.Config, *, no_service: bool) -> list[tuple
 
         client = SpeechClient(cfg, "tool")
         with contextlib.closing(client):
-            fix = f"systemctl --user restart {JARVIS_UNIT}, then jarvisctl logs"
+            fix = f"systemctl --user restart {SPEECH_UNIT}, then jarvisctl logs"
             checks.append((client.ready(), "speech process", fix))
     return checks
 
@@ -779,6 +779,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "windows and programs": cfg.tools.desktop,
         "long-term memory": cfg.tools.memory,
         "commands": cfg.tools.commands,
+        "artifacts": cfg.tools.artifacts,
     }
     which = [name for name, side in chosen.items() if side == "rust"]
     if not which:

@@ -5,26 +5,9 @@ import { defineConfig, type Plugin } from "vite";
 import { wordlessName } from "./wordless-names";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { renderArtifact } from "./src/artifacts/render";
 
 const OUT_DIR = path.resolve(__dirname, "../packages/jarvis-host/src/jarvis_host/webchat/ui");
 const API_PROXY = process.env.JARVIS_API_PROXY || "http://127.0.0.1:8765";
-
-// Ship static starters in the Python package. Jarvis edits a copy without a JS toolchain.
-function artifactTemplates(): Plugin {
-  return {
-    name: "jarvis-artifact-templates",
-    apply: "build",
-    writeBundle() {
-      const dir = path.resolve(__dirname, "../packages/jarvis/src/jarvis/prompts/templates");
-      const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "src/artifacts", file), "utf8");
-      fs.mkdirSync(dir, { recursive: true });
-      for (const kind of ["report", "plan"] as const) {
-        fs.writeFileSync(path.join(dir, `artifact-${kind}.html`), renderArtifact(kind, read));
-      }
-    },
-  };
-}
 
 function normalizeOutputPlugin(): Plugin {
   return {
@@ -73,7 +56,7 @@ function wakeEnginePlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [katexWoff2OnlyPlugin(), react(), tailwindcss(), wakeEnginePlugin(), normalizeOutputPlugin(), artifactTemplates()],
+  plugins: [katexWoff2OnlyPlugin(), react(), tailwindcss(), wakeEnginePlugin(), normalizeOutputPlugin()],
   worker: {
     format: "es",
     // Without `minify: false` Rolldown prints the file anew after terser, a third larger.

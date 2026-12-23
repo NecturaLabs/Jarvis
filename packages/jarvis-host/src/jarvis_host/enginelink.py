@@ -21,6 +21,7 @@ from jarvis.model import (
     ModelError,
     ModelMemoryError,
     ModelMissingError,
+    ModelOffError,
     Thinking,
 )
 from jarvis.policy import Origin
@@ -164,7 +165,7 @@ def failure(exc: ModelError) -> dict[str, object]:
     if isinstance(exc, ModelContextError):
         text = "This request is too long for the model."
         return {"text": text, "code": "context"}
-    lasting = isinstance(exc, ModelMemoryError | ModelMissingError)
+    lasting = isinstance(exc, ModelMemoryError | ModelMissingError | ModelOffError)
     return {"text": "The model did not answer.", "code": "model", "passing": not lasting}
 
 

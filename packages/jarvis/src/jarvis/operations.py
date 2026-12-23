@@ -49,6 +49,12 @@ def inert(text: str) -> str:
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
+def reached(result: Result, body: str) -> bool:
+    """Return whether the model got all of a result: never when only its start is in `body`."""
+    data = inert(result.text)
+    return body == data or body.startswith(f'<data origin="{result.origin.value}">{data}</data>')
+
+
 def one_line(text: str) -> str:
     """Return model-written text for a window: one line, each control character a space.
 
@@ -590,7 +596,7 @@ class Result:
     groups: tuple[str, ...] = ()
     look: Picture | None = None
     looks: tuple[Picture, ...] = ()
-    delivered: Callable[[str], None] | None = None
+    delivered: Callable[[str], object] | None = None
     note: str = ""
     uncertain: bool = False
     entries: tuple[FileReference, ...] = ()
