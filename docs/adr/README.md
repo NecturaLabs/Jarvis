@@ -92,3 +92,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |
 | [0084](0084-one-store-for-long-term-memory.md) | Keep long-term memory in one Rust store that Python asks through `jarvis-tools` (amends 0040) | accepted |
 | [0085](0085-artifacts-are-filled-templates.md) | Build every report and plan from our template, and make every other page a Site (amends 0061, 0070) | proposed |
+| [0086](0086-the-gate-moves-to-rust.md) | Decide in Rust whether a tool call may run, held to the same cases as Python | proposed |

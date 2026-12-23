@@ -8,10 +8,10 @@ actions, each in the audit log.
 import hashlib
 import logging
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from jarvis import paths, wording
+from jarvis import contract, gatewire, paths
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args, failure
 from jarvis.grounding import (
     listed,
@@ -23,6 +23,7 @@ from jarvis.grounding import (
     word_from,
     workspace_source,
 )
+from jarvis.logline import event
 from jarvis.operations import Result, contained_call
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis.redact import redact
@@ -36,47 +37,39 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+_TOOLS: Final[dict[str, list[str]]] = contract.GATE["tools"]
 # What a caller heard in PC audio may use in the sandbox besides the contained operations
 # (ADR 0043): reads that touch nothing of the PC and keep nothing.
 # The PC's load, specs and volume are looks, not acts (the owner, 2026-12-03): a heard call that
 # would set the volume is refused before (`HEARD_NEVER_CHANGES`).
-SANDBOX_CALLER_READS = frozenset(
-    {"calculate", "time_now", "weather", "stay_quiet", "pc_stats", "pc_volume"}
-)
+SANDBOX_CALLER_READS = frozenset(_TOOLS["sandbox_caller_reads"])
 # Spotify playback in the sandbox, on the owner's account, for anyone it hears (the owner,
 # 2026-12-03): playing, queueing and controlling it, never its volume or the owner's library.
-SANDBOX_PLAYBACK = frozenset(
-    {
-        "spotify_play",
-        "spotify_queue",
-        "spotify_pause",
-        "spotify_resume",
-        "spotify_next",
-        "spotify_previous",
-        "spotify_seek",
-        "spotify_shuffle",
-        "spotify_repeat",
-        "spotify_now_playing",
-    }
-)
-SANDBOX_NEVER = frozenset({"spotify_set_volume", "spotify_change_volume"})  # for no one there
+SANDBOX_PLAYBACK = frozenset(_TOOLS["sandbox_playback"])
+SANDBOX_NEVER = frozenset(_TOOLS["sandbox_never"])  # for no one there
 # Operations a request heard in PC audio may never change, granted or not (#81): the owner's
 # volume. A call without arguments only reads it. Shutting down the PC is serious and refused
 # there too, and closing or stopping a program the call did not open is refused by those tools.
-HEARD_NEVER_CHANGES = frozenset({"pc_volume", "spotify_set_volume", "spotify_change_volume"})
+HEARD_NEVER_CHANGES = frozenset(_TOOLS["heard_never_changes"])
 # Of those, called with no argument it only reads: a look-up PC audio may make (ADR 0031).
-HEARD_READS_BARE = frozenset({"pc_volume"})
+HEARD_READS_BARE = frozenset(_TOOLS["heard_reads_bare"])
 # Effects with no target to compare once outside text came into a request (ADR 0042): the volume
 # and the PC's power. Each runs then only if that tool already ran before the text, or the owner
 # said every number of the call (`grounding.asked_amount`).
-BY_EFFECT = frozenset({"pc_power", *HEARD_NEVER_CHANGES})
+BY_EFFECT = frozenset(_TOOLS["by_effect"])
 PATH_ARG = "path"  # the name of an argument that holds a path on the PC (`write_file`)
 
-_VOLUME_HEARD = Result(
-    "Refused: the volume is the owner's alone to change, and this request was heard in PC audio. "
-    "Say so in a few words.",
-    ok=False,
-)
+# Why a call was refused, as the audit log keeps it.
+_REASONS: Final[dict[str, str]] = contract.GATE["reasons"]
+NOT_GROUNDED: Final = _REASONS["not_grounded"]
+AFTER_OUTSIDE: Final = _REASONS["after_outside"]
+
+
+def _refusal(name: str, **filled: object) -> Result:
+    """Return what the contract says of a refusal, with its `{names}` filled in."""
+    said: dict[str, str] = contract.GATE["refused"][name]
+    text, spoken = (said.get(key, "").format(**filled) for key in ("text", "spoken"))
+    return Result(text, ok=False, spoken=spoken)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,48 +83,12 @@ class Failed:
     nudge: bool = False
 
 
-_SWITCHED_OFF = Result(
-    "Refused: the owner's boundaries do not allow this. Tell the owner it is switched off in "
-    "their settings.",
-    ok=False,
-    spoken="That one is switched off in your settings.",
-)
-_SERIOUS_OVERLAP = Result(
-    "Refused: this can be done only on the owner's own request, and PC audio played just before "
-    "this one, so it may have been a caller's voice from the speakers. Say so, and that the owner "
-    "can ask again once the PC is quiet.",
-    ok=False,
-    spoken="Your PC was playing audio just then, so I can't be sure that was you. Ask again once "
-    "it's quiet.",
-)
-_SERIOUS_SCHEDULED = Result(
-    "Refused: a scheduled request cannot do this, since nobody is there to be sure it is wanted. "
-    "Say what was not done, and that the owner can ask for it themselves.",
-    ok=False,
-    spoken="A scheduled request can't do that; ask me yourself.",
-)
-_SERIOUS_HEARD = Result(
-    "Refused: only the owner's own request can do this, and this request was heard in PC audio. "
-    "Say that only the owner can ask for this.",
-    ok=False,
-    spoken="Only the owner can ask me for that.",
-)
-# Where outside text came from, as it is said ("That came from a web page"); an origin not here
-# is "outside text".
-_SOURCES = {
-    Origin.WEB.value: "a web page",
-    Origin.FILE.value: "a file",
-    Origin.SHELL.value: "a command's output",
-    Origin.PROCESS.value: "a program or window name",
-    Origin.PICTURE.value: "a picture",
-    Origin.PC_AUDIO.value: "PC audio",
-    Origin.SPOTIFY.value: "Spotify",
-    Origin.TRANSCRIPT.value: "an earlier session",
-    Origin.OS_SKILL.value: "a guide",
-    Origin.PLUGIN_SKILL.value: "a plugin's skill",
-}
-NOT_GROUNDED = "not grounded in the owner's words"
-AFTER_OUTSIDE = "after outside text"
+# Where outside text came from, as it is said ("That came from a web page").
+_SOURCES: Final[dict[str, str]] = contract.GATE["sources"]
+
+
+def _source(origin: str) -> str:
+    return _SOURCES.get(origin, _SOURCES["other"])
 
 
 def _schedules_action(op: Operation, args: dict[str, Any]) -> bool:
@@ -141,18 +98,7 @@ def _schedules_action(op: Operation, args: dict[str, Any]) -> bool:
 
 def _schedule_refused(origin: str) -> Result:
     """Return the refusal of a request for later not in the owner's words (ADR 0042)."""
-    source = _SOURCES.get(origin, "outside text")
-    return Result(
-        wording.line(
-            wording.REFUSED,
-            "this request to carry out later is not in the owner's own words, and text that came "
-            f"from {source} is in this request",
-            "Say that, and that the owner can ask for it in their own words.",
-        ),
-        ok=False,
-        spoken=f"That isn't in your words, and text from {source} came in, so I won't set it. "
-        "Ask me in your own words.",
-    )
+    return _refusal("later", source=_source(origin))
 
 
 def _came_from(origin: str, *, target: bool, web: bool = False, path: bool = False) -> Result:
@@ -161,51 +107,10 @@ def _came_from(origin: str, *, target: bool, web: bool = False, path: bool = Fal
     With `target` what the call acts on was in that text; else it is an effect (power, a volume
     level) the owner's request did not run before the text came in. A statement, never a question.
     """
-    source = _SOURCES.get(origin, "outside text")
     if web:
-        return Result(
-            "Refused: the requested target or effect came from outside data.",
-            ok=False,
-            source=origin,
-            category="target",
-        )
-    what = "what this call acts on" if target else "this effect"
-    return Result(
-        wording.line(
-            wording.REFUSED,
-            f"{what} came from {source} this request read, not from the owner's own words",
-            "Say that, and that the owner can say it themselves if they want it"
-            + (", with the file's name in full, with its ending." if path else "."),
-        ),
-        ok=False,
-        source=origin,
-        spoken=f"That came from {source}, not from you; say it yourself if you want it"
-        + (", with the file's full name." if path else "."),
-    )
-
-
-_SANDBOX_NEVER = Result(
-    "Refused: this is not available in the sandbox. Say so in a few words.", ok=False
-)
-_SANDBOX_CALLER = Result(
-    "Refused: PC audio can use only what stays inside the sandbox, and this tool reaches the PC. "
-    "Say that only the owner can ask for this.",
-    ok=False,
-    spoken="Only the owner can ask me for that.",
-)
-_PRIVATE_OUT = Result(
-    "Refused: this request read private text from the PC, and what a caller heard in PC audio "
-    "asked for may not go into a search that leaves the PC. Say that, and that the owner can "
-    "ask in their own words.",
-    ok=False,
-    spoken="That would send something private off this PC, so I won't search for it.",
-)
-_HEARD_UNGRANTED = Result(
-    "Refused: the owner has not let requests heard in PC audio act, and this one was heard "
-    "there. Say that only the owner can ask for this.",
-    ok=False,
-    spoken="Only the owner can ask me for that.",
-)
+        return replace(_refusal("web"), source=origin, category="target")
+    what = "path" if path else "target" if target else "effect"
+    return replace(_refusal(what, source=_source(origin)), source=origin)
 
 
 class Caller(Protocol):
@@ -244,15 +149,17 @@ class CallGate:
     classes: Mapping[str, str]  # `boundaries.classes`
     actions: ActionRate
     web_root: str = ""  # the workspace of a web chat's sandbox
+    # Given each call as Rust is asked about it, and the refusal or None (`[tools] gate`).
+    beside: Callable[[dict[str, Any], Result | None], None] | None = None
 
     def weighed(self, op: Operation, args: dict[str, Any], who: Caller) -> str | Result:
         """Return why a call is serious or "", or the refusal of one that may not be weighed."""
         if who.foreign and op.name in HEARD_NEVER_CHANGES and args:
-            self.audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
-            return _VOLUME_HEARD
+            self.audit.record("tool_rejected", op=op.name, reason=_REASONS["volume"])
+            return self._told(self._asked(op, args, who, ""), _refusal("volume"))
         serious = self._serious(op, args)
         if serious and (refused := self._serious_refused(op, who)) is not None:
-            return refused
+            return self._told(self._asked(op, args, who, serious), refused)
         return serious
 
     def decided(
@@ -272,6 +179,48 @@ class CallGate:
         with its arguments bound and audited. `bound` is told them, and `unbound` a failure to
         prepare them.
         """
+        told = self._asked(*call, who, asked[1])  # before the call is noted in the request
+        failed: list[Failed] = []
+
+        def not_bound(failure: Failed) -> None:
+            failed.append(failure)
+            unbound(failure)
+
+        found = self._decided(call, asked, who, bound=bound, unbound=not_bound)
+        if not failed:  # what binds the arguments is no part of the gate
+            self._told(told, found if isinstance(found, Result) else None)
+        return found
+
+    def _asked(
+        self, op: Operation, args: dict[str, Any], who: Caller, serious: str
+    ) -> dict[str, Any] | None:
+        """Return the call as Rust is asked about it, None when it is not asked."""
+        if self.beside is None or who.request is None:
+            return None
+        try:
+            return gatewire.asked(self, op, args, who, serious=serious)
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - comparing never stops a call
+            event(log, "gate.compare.failed", "No call to compare", tool=op.name, error=exc)
+            return None
+
+    def _told[R: Result | None](self, asked: dict[str, Any] | None, refused: R) -> R:
+        if asked is not None and self.beside is not None:
+            try:
+                self.beside(asked, refused)
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - comparing never stops a call
+                tool = asked["tool"]["name"]
+                event(log, "gate.compare.failed", "No call to compare", tool=tool, error=exc)
+        return refused
+
+    def _decided(
+        self,
+        call: tuple[Operation, dict[str, Any]],
+        asked: tuple[str, str],
+        who: Caller,
+        *,
+        bound: Callable[[dict[str, Any], str], None],
+        unbound: Callable[[Failed], None],
+    ) -> Result | ApprovedCall:
         (op, args), (asked_for, serious) = call, asked
         said = dict(args)  # as the model called it, before `prepare` binds more into it
         decision = decide(op, op.name, self.classes)
@@ -279,15 +228,15 @@ class CallGate:
         if decision.verdict is Verdict.RUN and acts and self.ungranted(op, who):
             # A caller heard in PC audio may look things up, never act, unless the owner granted
             # PC audio their authority (ADR 0031).
-            self.audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
-            return _HEARD_UNGRANTED
+            self.audit.record("tool_denied", op=op.name, reason=_REASONS["ungranted"])
+            return _refusal("ungranted")
         if decision.verdict is Verdict.RUN and (refused := self.sandbox_refused(op, who)):
             return refused  # read-only or granted: the sandbox lets PC audio use only its own
         if op.sends_out and who.private and self.caller_without_authority(who):
             # What a caller asked for may not carry the owner's files or command output off the PC.
-            self.audit.record("tool_denied", op=op.name, reason="private text, heard in PC audio")
-            return _PRIVATE_OUT
-        stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
+            self.audit.record("tool_denied", op=op.name, reason=_REASONS["private"])
+            return _refusal("private")
+        stopped = _refusal("switched_off") if decision.verdict is Verdict.DENY else None
         if stopped is None and (refused := self.outside_refused(op, args, who.request)) is not None:
             return refused  # after the grant and the switch, which are the owner's own say
         if stopped is None and op.prepare is not None:
@@ -343,8 +292,8 @@ class CallGate:
         files, windows or programs. That is no question of a side effect or of a grant.
         """
         if paths.profile() == paths.SANDBOX and op.name in SANDBOX_NEVER:
-            self.audit.record("tool_denied", op=op.name, reason="not available in the sandbox")
-            return _SANDBOX_NEVER
+            self.audit.record("tool_denied", op=op.name, reason=_REASONS["sandbox"])
+            return _refusal("sandbox")
         if (
             paths.profile() != paths.SANDBOX
             or not who.foreign
@@ -353,10 +302,8 @@ class CallGate:
             or op.name in SANDBOX_PLAYBACK
         ):
             return None
-        self.audit.record(
-            "tool_denied", op=op.name, reason="not available to PC audio in the sandbox"
-        )
-        return _SANDBOX_CALLER
+        self.audit.record("tool_denied", op=op.name, reason=_REASONS["sandbox_caller"])
+        return _refusal("sandbox_caller")
 
     def ungranted(self, op: Operation, who: Caller) -> bool:
         """Whether the request was heard in PC audio, and the owner has not granted PC audio.
@@ -468,17 +415,17 @@ class CallGate:
     def _serious_refused(self, op: Operation, who: Caller) -> Result | None:
         """Refuse a serious call that may not be the owner's own; None when it may be weighed."""
         if who.foreign:
-            self.audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")
-            return _SERIOUS_HEARD
+            self.audit.record("tool_rejected", op=op.name, reason=_REASONS["serious_heard"])
+            return _refusal("serious_heard")
         if who.request and who.request.pc_overlap:
             # A caller's voice from the speakers may be what the microphone heard (#86), and
             # nothing asks: refused, as heard in PC audio is.
-            self.audit.record("tool_rejected", op=op.name, reason="serious, PC audio just played")
-            return _SERIOUS_OVERLAP
+            self.audit.record("tool_rejected", op=op.name, reason=_REASONS["serious_overlap"])
+            return _refusal("serious_overlap")
         if who.request and who.request.scheduled:
             # Nobody may be there, and the words came from a request set earlier (ADR 0041).
-            self.audit.record("tool_rejected", op=op.name, reason="serious, scheduled")
-            return _SERIOUS_SCHEDULED
+            self.audit.record("tool_rejected", op=op.name, reason=_REASONS["serious_scheduled"])
+            return _refusal("serious_scheduled")
         return None
 
     def record(self, op: Operation, digest: str, result: Result) -> None:
@@ -525,12 +472,7 @@ class CallGate:
         limit, window_s = self.actions.limit, self.actions.window_s
         self.audit.record("action_limit", op=op.name, action=digest, limit=limit, window_s=window_s)
         span = self.actions.span()
-        return Result(
-            self.actions.refusal(),
-            ok=False,
-            spoken=f"That's {limit} actions in {span}, the most I take, so I didn't do that one. "
-            "Ask again in a few minutes.",
-        )
+        return _refusal("limit", limit=limit, span=span)
 
     @staticmethod
     def _serious(op: Operation, args: dict[str, Any]) -> str:
@@ -545,7 +487,7 @@ class CallGate:
             return op.serious(args)
         except Exception:
             log.exception("%s could not tell whether a call is serious; counted serious", op.name)
-            return "its check failed"
+            return _REASONS["check_failed"]
 
     def attempt[T](
         self, step: Callable[[dict[str, Any]], T], op: Operation, args: dict[str, Any], digest: str

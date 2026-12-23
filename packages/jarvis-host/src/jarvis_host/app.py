@@ -46,6 +46,7 @@ from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
 from jarvis_host import (
+    besidegate,
     enginechoice,
     osskills,
     plugins,
@@ -1034,6 +1035,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
         heard=(online.addresses.heard,),
         gave=(online.addresses.gave,),
+        beside=besidegate.beside(config.tools),
     )
 
 
