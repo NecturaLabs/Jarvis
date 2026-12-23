@@ -243,9 +243,9 @@ With `[tools] gate = "compare"` each decision is also told to `besidegate.py`, w
 
 **Must not.** Trust a commit's own date, or a record that is not the owner's alone.
 
-### `operationdata.py`, `toolgroups.py`, `router.py`
+### `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py`
 
-**Owns.** The tool router ([ADR 0022](../adr/0022-tool-router.md)): every operation belongs to the group whose file in `contracts/operations/` defines it (`operationdata.py` reads them, `Operation.of` builds an operation from its definition, and `toolgroups.py` the groups), with a one-line summary (where a group's tools differ by channel, a lead and a phrase per tool, so `ToolGroup.offering` names only what the offered tools do), and the core tools every request is offered. `Registry.groups()` and `tool_schemas(loaded)` give the groups present and the tools of the core plus the loaded groups in one fixed order. `router.py` has `use_tools`, which names the groups a request needs and changes nothing itself, and the toolbox of the system prompt (each group, its summary and tool names, and that skills are read with the core `read_skill` while Omarchy's guides need the guides group) that a routed agent has.
+**Owns.** The tool router ([ADR 0022](../adr/0022-tool-router.md)): every operation belongs to the group whose file in `contracts/operations/` defines it (`operationdata.py` reads them, `Operation.of` builds an operation from its definition, `offers.py` has which front end is offered it and in which order, and `toolgroups.py` the groups), with a one-line summary (where a group's tools differ by channel, a lead and a phrase per tool, so `ToolGroup.offering` names only what the offered tools do), and the core tools every request is offered. `Registry.groups()` and `tool_schemas(loaded)` give the groups present and the tools of the core plus the loaded groups in one fixed order. `router.py` has `use_tools`, which names the groups a request needs and changes nothing itself, and the toolbox of the system prompt (each group, its summary and tool names, and that skills are read with the core `read_skill` while Omarchy's guides need the guides group) that a routed agent has.
 
 **Must not.** Match the owner's words against a group, or run a tool.
 

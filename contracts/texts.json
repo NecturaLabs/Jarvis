@@ -1,7 +1,10 @@
 {
   "pc_audio": {
     "speakers": "the PC speakers",
-    "apps": "one of the monitored apps ({apps})"
+    "apps": "one of the monitored apps ({apps})",
+    "heard_all": "everything the PC plays",
+    "heard_one": "what {apps} plays",
+    "heard_some": "what {apps} play"
   },
   "prompt": {
     "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
