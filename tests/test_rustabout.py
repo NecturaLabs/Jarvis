@@ -94,6 +94,26 @@ def test_a_refusal_is_the_programs_and_python_does_not_read_after_it(
         _ops(Said(said), monkeypatch).read({"file": "config"})
 
 
+def test_a_refusal_with_words_of_the_file_is_marked_as_such(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said = {"failed": {"kind": "operation", "text": "it has: x", "is_data": True}}
+
+    with pytest.raises(OperationError, match="it has: x") as refused:
+        _ops(Said(said), monkeypatch).read({"file": "config", "section": "y"})
+
+    assert refused.value.origin is Origin.FILE
+
+
+def test_for_the_web_the_program_is_asked_for_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    program = Said({"done": "[audio]"})
+
+    with pytest.raises(OperationError, match="config is not set up"):
+        _ops(program, monkeypatch, web=True).read({"file": "config"})
+
+    assert program.asked == []
+
+
 @pytest.mark.parametrize("said", [None, {}, {"done": 5}, {"other": "x"}, TimeoutError()])
 @pytest.mark.parametrize("web", [False, True])
 def test_python_answers_when_the_program_does_not(
@@ -108,7 +128,8 @@ def test_python_answers_when_the_program_does_not(
     monkeypatch.setattr(python, "readable", ops.readable)
 
     assert ops.about({}).text == python.about({}).text
-    assert ops.read({"file": "config"}).text.endswith("[audio]\n")
+    if not web:  # which reads no file
+        assert ops.read({"file": "config"}).text.endswith("[audio]\n")
 
 
 def test_for_the_web_the_program_is_sent_what_diagnostics_shows_and_no_more(

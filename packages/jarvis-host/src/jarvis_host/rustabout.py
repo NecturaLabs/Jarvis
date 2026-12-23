@@ -73,6 +73,8 @@ class RustAboutOps(AboutOps):
 
     @override
     def read(self, args: dict[str, Any]) -> Result:
+        if self._web:
+            return super().read(args)  # which has no file for it
         said = self._ask("read_jarvis_file", args, self._folders())
         return super().read(args) if said is None else Result(said, Origin.FILE)
 
@@ -89,8 +91,9 @@ class RustAboutOps(AboutOps):
         except TimeoutError:
             return None
         match said:
-            case {"failed": {"text": str(why)}}:
-                raise OperationError(why)
+            case {"failed": {"text": str(why), **more}}:
+                origin = Origin.FILE if more.get("is_data") is True else Origin.TOOL_STATUS
+                raise OperationError(why, origin=origin)
             case {"done": str(text)}:
                 return text
             case _:

@@ -50,6 +50,23 @@ pub struct Files {
     pub letters: usize,
 }
 
+/// Why a file is not read, for the model.
+#[derive(Debug, PartialEq)]
+pub struct Unread {
+    pub why: String,
+    /// Whether words of the file are in it, which are data.
+    pub is_data: bool,
+}
+
+impl From<String> for Unread {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            is_data: false,
+        }
+    }
+}
+
 impl Files {
     /// Every file by its name.
     fn all(&self) -> Vec<(&'static str, PathBuf)> {
@@ -88,15 +105,15 @@ impl Files {
     }
 
     /// One file, or one section of it, with what is secret left out; or why not, for the model.
-    pub fn read(&self, name: &str, section: &str) -> Result<String, String> {
+    pub fn read(&self, name: &str, section: &str) -> Result<String, Unread> {
         let found = self.all().into_iter().find(|(known, _)| *known == name);
         let Some((_, path)) = found.filter(|(_, path)| is_set(path)) else {
-            return Err(of_file("not_set_up", &[("name", name)]));
+            return Err(of_file("not_set_up", &[("name", name)]).into());
         };
         let shown = path.display().to_string();
         let resolved = real(&path);
         if self.is_shut(&resolved) {
-            return Err(of_file("private", &[("path", &shown)]));
+            return Err(of_file("private", &[("path", &shown)]).into());
         }
         let data = content(&resolved)?;
         let text = String::from_utf8_lossy(&data[..data.len().min(TOLD.file_bytes)]);
@@ -112,7 +129,10 @@ impl Files {
                 let have = Some(names(&text).join(", ")).filter(|have| !have.is_empty());
                 let have = have.as_deref().unwrap_or("none");
                 let about = [("path", &*shown), ("section", bare), ("have", have)];
-                of_file("no_section", &about)
+                Unread {
+                    why: of_file("no_section", &about),
+                    is_data: true,
+                }
             })?;
         }
         let beside = shown.chars().count() + TOLD.beside_file;
@@ -244,8 +264,10 @@ mod tests {
             "strata_run_config",
         ] {
             let said = files.read(other, "").unwrap_err();
-            assert_eq!(said, format!("{other} is not set up"));
+            assert_eq!(said, format!("{other} is not set up").into());
         }
+        let no_section = files.read("config", "none").unwrap_err();
+        assert!(no_section.is_data && no_section.why.ends_with("(it has: audio)"));
     }
 
     #[test]
@@ -260,6 +282,7 @@ mod tests {
             files
                 .read("config", "")
                 .unwrap_err()
+                .why
                 .ends_with("is kept private")
         );
         assert!(!files.readable().contains(&"config"));
@@ -304,6 +327,7 @@ mod tests {
             files
                 .read("config", "")
                 .unwrap_err()
+                .why
                 .ends_with("is kept private")
         );
     }

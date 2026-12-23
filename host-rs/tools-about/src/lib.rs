@@ -14,7 +14,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 pub use about::{Here, Web};
-pub use files::Files;
+pub use files::{Files, Unread};
 
 /// Who asks `about_jarvis`.
 #[derive(Deserialize)]
@@ -51,7 +51,9 @@ pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
             let files: Files = from(setting)?;
             Some(match files.read(&file, &section.unwrap_or_default()) {
                 Ok(text) => json!({"done": text}),
-                Err(why) => json!({"failed": {"kind": "operation", "text": why}}),
+                Err(Unread { why, is_data }) => {
+                    json!({"failed": {"kind": "operation", "text": why, "is_data": is_data}})
+                }
             })
         }
         _ => None,

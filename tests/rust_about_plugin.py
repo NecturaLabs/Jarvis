@@ -140,8 +140,9 @@ def _rust_about(
         made.folder = folder
         if files is not None:
             made.named = named
-            # What is offered is Python's: it goes by the same names and refusals.
-            made.__dict__["_files"] = files
+            if not more.get("web"):  # which has none
+                # What is offered is Python's: it goes by the same names and refusals.
+                made.__dict__["_files"] = files
         made.__dict__["_refused"] = refused or profiles.own_files_refused(boundary)
         return made
 

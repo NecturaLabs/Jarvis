@@ -5,7 +5,8 @@
   "secret_names": {
     "words": [
       "key", "keys", "apikey", "token", "secret", "secrets", "password", "passwords", "passwd", "passphrase",
-      "passphrases", "credential", "credentials", "auth", "authorization", "bearer"
+      "passphrases", "pass", "pwd", "passcode", "credential", "credentials", "auth", "authorization", "bearer", "cookie",
+      "cookies"
     ],
     "endings": ["key", "token", "secret", "password", "passwd", "passphrase", "credential"],
     "beginnings": [

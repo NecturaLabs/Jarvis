@@ -29,7 +29,7 @@ SPACES = (" ", "\t", "\u00a0", "\x1c", "\u2003", "")
 NAMES = (
     *("api_key", "apiKey", "--api-key", "refresh-token", "client.secret", "PASSWORD", "sshkey"),
     *("\u212aEY", "author", "max_tokens", "name", "--host", "tokenizer", "mein_schlüssel"),
-    *("schlüssel.token", "x.--auth", "a--key", "--", "---token"),
+    *("schlüssel.token", "x.--auth", "a--key", "--", "---token", "db_pass", "password2", "key1"),
 )
 
 
@@ -127,11 +127,22 @@ class Homes:
         rng = self.rng
         name = rng.choice(NAMES)
         value = rng.choice(
-            (f'"{SECRET} x"', f"'{SECRET}'", SECRET, f"[1, '{SECRET}',", f'"""{SECRET}', "")
+            (
+                *(f'"{SECRET} x"', f"'{SECRET}'", SECRET, f"[1, '{SECRET}',", f'"""{SECRET}', ""),
+                *(
+                    f"one {SECRET}",
+                    f'\\"one {SECRET}\\"',
+                    f"[ # ]\n '{SECRET}']",
+                    f'"a" "{SECRET}"',
+                ),
+                f'\n  "{SECRET}"',
+            )
         )
         sign = rng.choice((" = ", "=", ": ", " ", ", ", "= ", f"{rng.choice(SPACES)}=\\"))
         quote = rng.choice(("", '"', "'"))
-        before = rng.choice(("", "  ", "Environment=", "{ a = 1, ", "x.", "é", "# "))
+        before = rng.choice(
+            ("", "  ", "Environment=", "{ a = 1, ", "x.", "é", "# ", 'Environment="A=1 ', "it's ")
+        )
         after = rng.choice(("", " # why", " }", "]", '"""', " \\", ", --token", ' "b"'))
         return f"{before}{quote}{name}{quote}{sign}{value}{after}"
 
@@ -141,7 +152,20 @@ class Homes:
         kinds: tuple[Callable[[], str], ...] = (
             self.assignment,
             self.assignment,
-            lambda: rng.choice(("[Service]", " [unit] ", "[a.b]", "[[x]]", "[Unit] # c", "[]")),
+            lambda: rng.choice(
+                (
+                    "[Service]",
+                    " [unit] ",
+                    "[a.b]",
+                    "[[x]]",
+                    "[Unit] # c",
+                    "[]",
+                    "[auth]",
+                    "[[x.keys]] # y",
+                    '["api key"]',
+                    "['x']",
+                )
+            ),
             lambda: rng.choice(("", " ", "\t", "\x1c", "\r", "]", '"""', "}", "\\")),
             lambda: "".join(rng.choices(string.punctuation + " abkey-é\u2003", k=12)),
         )

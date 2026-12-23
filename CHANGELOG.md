@@ -302,7 +302,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
-  folder in the place of such a file is said to be no file.
+  secret in quotes is left out to its last word, and so is all under a heading such as `[credentials]`, a value on the
+  line after its key, and what is called `pass`, `cookie` or `password2`. A folder in the place of such a file is said
+  to be no file.
 - `jarvisctl doctor` looks at every part at the same time, and reads a model file whole only when it is new or changed
   since the last look; before, it read all of them each time. A service, a program or a drive that hangs costs a
   limited time, and is named. The doctor also works when the Python part of Jarvis does not run, which it then says.

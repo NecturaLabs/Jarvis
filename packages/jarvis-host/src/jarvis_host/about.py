@@ -13,6 +13,7 @@ Both operations are read-only.
 import os
 import re
 import stat
+import string
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -48,6 +49,11 @@ _SECRET_WORDS = frozenset(_NAMES["words"])
 _SECRET_ENDINGS = tuple(_NAMES["endings"])
 _SECRET_BEGINNINGS = frozenset(_NAMES["beginnings"])
 _SECTION = re.compile(r"^\s*\[([^\]\n]+)\]\s*$", re.MULTILINE)
+# A heading as it may stand in a line, with a comment after it: `[name]` or `[[name]]`.
+_HEADING = re.compile(r"\s*\[\[?([^\[\]]+)\]\]?\s*(?:#.*)?")
+_NAME = re.compile(r"[\w.-]+")
+_QUOTE = re.compile(r"[\"']")
+_PLAIN = re.compile(r"[^\s,}\]\"']*")
 
 
 def _say(name: str, /, **about: object) -> str:
@@ -92,7 +98,10 @@ def jarvis_files(config: Config) -> dict[str, Path]:
 def _secret_name(name: str) -> bool:
     """Whether a setting's name says it holds a secret (`api_key`, `refresh-token`, `secretkey`)."""
     words = re.split(r"[_.-]|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", name)
-    for word in (w.casefold() for w in words):
+    for full in words:
+        # `password2` is one more password. A `key1` alone is one of the keyboard's.
+        bare = full.rstrip(string.digits)
+        word = (full if full == name and bare.casefold() == "key" else bare).casefold()
         if word in _SECRET_WORDS:
             return True
         for ending in _SECRET_ENDINGS:
@@ -108,9 +117,10 @@ class _Open:
     triple: str = ""  # the quotes that close a long string
     depth: int = 0  # brackets not yet closed
     joined: bool = False  # the line ended in a backslash
+    awaited: bool = False  # the value did not begin yet
 
     def __bool__(self) -> bool:
-        return bool(self.triple or self.depth or self.joined)
+        return bool(self.triple or self.depth or self.joined or self.awaited)
 
 
 def _quote_end(text: str, at: int) -> int:
@@ -126,47 +136,88 @@ def _quote_end(text: str, at: int) -> int:
     return len(text)
 
 
+def _around(text: str, start: int, at: int) -> tuple[int, int]:
+    """Return where the quoted string ends that `start` is in, or 0 when it is in none.
+
+    It is looked for from `at` on. The second number is where to look on from for a later `start`,
+    so that a long line is read once.
+    """
+    while quote := _QUOTE.search(text, at, start):
+        end = _quote_end(text, quote.start())
+        if end > start:
+            return end - (text[end - 1] == quote.group()), quote.start()
+        at = end
+    return 0, max(at, start)
+
+
 def _value_end(text: str, at: int, held: _Open, *, to_end: bool) -> tuple[int, _Open]:
     """Return where the value that starts at `at` ends, and what it leaves open.
 
     A value is a quoted string, a long string, a list or table (over as many lines as it takes),
     or plain text: up to a space, comma or closing bracket, or with `to_end` to the line's end.
+    With `to_end` words that follow a quoted string belong to it too, but no comment does.
     With `held` the value goes on from a line before, and `at` is 0.
     """
-    end, triple, depth = at, held.triple, held.depth
     if held.joined:
         return len(text), _Open(joined=text.rstrip().endswith("\\"))
-    if not triple and not depth:
-        if text.startswith(('"""', "'''"), at):
-            triple, end = text[at : at + 3], at + 3
-        elif text[at : at + 1] in {'"', "'"}:
-            return _quote_end(text, at), _Open()
-        elif text[at : at + 1] not in {"{", "["}:
-            stop = re.compile(r"[^\s,}\]\"']*").match(text, at)
-            end = len(text) if to_end or stop is None else stop.end()
-            return end, _Open(joined=end == len(text) and text.rstrip().endswith("\\"))
+    if held.awaited:
+        at = len(text) - len(text.lstrip())
+        if at == len(text):
+            return at, held
+        held, to_end = _Open(), True
+    if not held and text.startswith(('"""', "'''"), at):
+        held, at = _Open(triple=text[at : at + 3]), at + 3
+    begins = text[at : at + 1]
+    if held or begins in {"{", "["}:
+        return _open_end(text, at, held)
+    if begins in {'"', "'"}:
+        end = _quote_end(text, at)
+        after = text[end:].strip()
+        if not to_end or not after or after[0] in "#,;)}]":
+            return end, _Open()
+    else:
+        stop = _PLAIN.match(text, at)
+        end = len(text) if to_end or stop is None else stop.end()
+        if end < len(text):
+            return end, _Open()
+    return len(text), _Open(joined=text.rstrip().endswith("\\"))
+
+
+def _open_end(text: str, at: int, held: _Open) -> tuple[int, _Open]:
+    """Return where a long string, a list or a table ends that goes on at `at`, as `_value_end`."""
+    if held.triple:
+        close = text.find(held.triple, at)
+        return (len(text), held) if close < 0 else (close + 3, _Open())
+    end, depth = at, held.depth
     while end < len(text):
-        if triple:
-            close = text.find(triple, end)
-            return (len(text), _Open(triple=triple)) if close < 0 else (close + 3, _Open())
         char = text[end]
         if char in {'"', "'"}:
             end = _quote_end(text, end)
             continue
+        if char == "#" and not _NAME.match(text[end - 1 : end]):
+            break  # a comment, whose brackets close nothing
         depth += (char in "{[") - (char in "}]")
         end += 1
         if char in "}]" and depth <= 0:
             return end, _Open()
-    return end, _Open(triple=triple, depth=depth)
+    return len(text), _Open(depth=depth)
 
 
-def _hide_line(line: str) -> tuple[str, _Open]:
-    """Return the line with every secret's value hidden, and what is still open at its end."""
+def _hide_line(line: str, *, every: bool = False) -> tuple[str, _Open]:
+    """Return the line with every secret's value hidden, and what is still open at its end.
+
+    With `every` each value is one: it stands under a heading that says so.
+    """
     kept: list[str] = []
-    at = 0
+    at = quotes = 0
     for item in _ITEM.finditer(line):
         name = item.group("name") or item.group("flag")
-        if item.start() < at or not _secret_name(name) or item.end() >= len(line):
+        if item.start() < at or not (every or _secret_name(name)):
+            continue
+        if item.end() >= len(line):
+            quoted = line[item.end("name") :][:1] in {'"', "'"}
+            if item.group("name") and quoted and line.rstrip().endswith(":"):
+                return "".join([*kept, line[at:], HIDDEN]), _Open(awaited=True)
             continue
         if item.group("flag") and (
             line[item.end() : item.end() + 2] == "--" or line[item.end() :].strip() == "\\"
@@ -175,6 +226,13 @@ def _hide_line(line: str) -> tuple[str, _Open]:
         # A value that starts the line may hold spaces: it is hidden to the line's end.
         first = not item.group("flag") and not line[: item.start()].strip("\"' \t")
         end, held = _value_end(line, item.end(), _Open(), to_end=first)
+        # In a string (`"NAME=two words"`) the value goes on to the string's end. That of a flag is
+        # one word of a command, unless it has quotes of its own.
+        if not held and (item.group("name") or line[item.end()] in "\\\"'"):
+            closed, quotes = _around(line, item.start(), quotes)
+            end = max(end, closed)
+            if end == len(line):
+                held = _Open(joined=line.rstrip().endswith("\\"))
         kept += [line[at : item.end()], HIDDEN]
         at = end
         if held:
@@ -188,8 +246,11 @@ def hide_secrets(text: str) -> str:
     lines: list[str] = []
     held = _Open()
     after_flag = False  # the line before ended with a secret's flag: its value is on this one
+    below = False  # the heading's name is a secret's, and so is all below it
     for line in text.split("\n"):
         rest = line
+        if not held and (heading := _HEADING.fullmatch(line)):
+            below = any(_secret_name(name) for name in _NAME.findall(heading.group(1)))
         if held:
             end, held = _value_end(line, 0, held, to_end=True)
             rest = line[end:]
@@ -198,7 +259,7 @@ def hide_secrets(text: str) -> str:
         if after_flag and rest.strip():
             shown = rest[: len(rest) - len(rest.lstrip())] + HIDDEN
         else:
-            shown, held = _hide_line(rest)
+            shown, held = _hide_line(rest, every=below)
         flag = _FLAG_LAST.search(line)
         after_flag = flag is not None and _secret_name(flag.group("name")) and not held
         lines.append(shown)
@@ -490,7 +551,8 @@ class AboutOps:
         self._channel = channel
         self._limits = limits
         self._refused = refused
-        self._files = files or (lambda: jarvis_files(self._config()))
+        # Nobody in Jarvis Web reads one, also if a call came that was never offered.
+        self._files = dict[str, Path] if web else files or (lambda: jarvis_files(self._config()))
         self._session_file = session_file
         self._reported_model = reported_model
         self._web = web
@@ -540,7 +602,7 @@ class AboutOps:
             if found is None:
                 have = ", ".join(section_names(text)) or _say("none")
                 msg = _of_file("no_section", path=path, section=section.strip("[]"), have=have)
-                raise OperationError(msg)
+                raise OperationError(msg, origin=Origin.FILE)  # the names are the file's words
             text = found
         room = max(self._limits.tool_text_chars - len(str(path)) - _FACTS["beside_file"], 0)
         if len(text) > room:

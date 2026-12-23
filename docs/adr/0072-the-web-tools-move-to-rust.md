@@ -103,8 +103,8 @@ reach the program's address check. That sandbox holds the program read-only and 
   written in `host-rs/tools-about`. It opens every folder on the way without following a link.
 - For Jarvis Web it is sent the name, the version and the context window, which Diagnostics shows. It takes no other
   field, so the model and what serves it cannot reach that answer.
-- The value of a key in `config.toml` that no setting has is left out. A misspelt name would otherwise show what the
-  right one hides.
+- The value of a key in `config.toml` that no setting has is left out, also in a comment. A misspelt name would
+  otherwise show what the right one hides.
 
 ## Related
 
