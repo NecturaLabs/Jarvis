@@ -8,18 +8,21 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from turn_program import python_answers, require_turn
 from web_turn import web_turn
-from webchat_engine import PROGRAM, FilterProgram, require_sandbox
+from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis import paths
 from jarvis.contract import TEXTS
-from jarvis.model import StrataModel
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from turn_line import Asks
+
+    from jarvis.model import StrataModel
     from jarvis_host.webchat.store import Message
 
 BROWSER = Path(__file__).with_name("webchat_browser.py")
@@ -57,6 +60,7 @@ def answer(  # ruff: ignore[too-many-parameters] - what a request of the web has
     tool that is not there.
     """
     require_sandbox()
+    require_turn()
     turn = turn or WebTurn(run_id=run_id, sites=sites or [], web_owner=True)
     if not isinstance(steers, Steering):
         words_to_add, steers = steers, Steering()
@@ -64,29 +68,27 @@ def answer(  # ruff: ignore[too-many-parameters] - what a request of the web has
             steers.add(text)
     for key in ("checkpoint", "todos", "context", "compacted"):
         more.setdefault(key, lambda said, key=key: report({key: said}))
-    chat = StrataModel.chat
 
-    def asked(asks: StrataModel, messages: list[dict[str, Any]], *args: Any, **how: Any) -> Any:  # ruff: ignore[any-type] - whatever is asked
+    def through(ask: Asks, messages: list[dict[str, Any]], tools: list[Any], **how: Any) -> Any:  # ruff: ignore[any-type] - passed on
         if not unknown:
             _no_unknown_tool(messages)
-        return chat(asks, messages, *args, **how)
+        return ask(messages, tools, **how)
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(StrataModel, "chat", asked)
-        reply = web_turn(
-            model,
-            history,
-            words,
-            program=PROGRAM,
-            profile=Path.home() / "profiles" / "p1",
-            kept=paths.state_dir(),
-            turn=turn,
-            draft=draft,
-            steering=steers,
-            browser=BROWSER if browser else None,
-            filters=FilterProgram(),
-            **more,
-        )
+    reply = web_turn(
+        model,
+        history,
+        words,
+        program=PROGRAM,
+        profile=Path.home() / "profiles" / "p1",
+        kept=paths.state_dir(),
+        turn=turn,
+        draft=draft,
+        steering=steers,
+        browser=BROWSER if browser else None,
+        through=through,
+        chat=python_answers(model),
+        **more,
+    )
     if remembered is not None:
         kept = {"memory": turn.memory, "summary": turn.summary, "site_change": turn.site_change}
         remembered.update({key: value for key, value in kept.items() if value})

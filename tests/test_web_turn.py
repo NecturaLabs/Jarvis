@@ -9,7 +9,7 @@ import turn_line
 from turn_line import Relay, Written
 from turn_program import PROGRAM as TURN
 from turn_program import require_turn
-from web_turn import web_turn
+from web_turn import Beside, web_turn
 from webchat_engine import PROGRAM, called, require_sandbox, said
 
 from jarvis.config import ModelConfig
@@ -101,12 +101,26 @@ def test_an_answer_is_put_together_wherever_it_was_cut(size: int) -> None:
     assert message["timings"] == {"cache_n": 3}
 
 
+def test_calls_that_begin_together_are_told_together_without_those_answered_for() -> None:
+    # The tools begin none of them before the one that says that no other follows.
+    beside = Beside([], frozenset(), lambda name, _: Result("x") if name == "stood" else None)
+    told: list[dict[str, Any]] = []
+    names = ("runs", "stood", "runs", "stood")
+    calls = [
+        {"call": {"id": str(at), "name": name, "args": {}, "following": 3 - at}}
+        for at, name in enumerate(names)
+    ]
+    sent = [one["call"] for call in calls for one in beside.asked(call, told.append)]
+    assert [(call["id"], call["following"]) for call in sent] == [("0", 1), ("2", 0)]
+    assert [said["result"]["id"] for said in told] == ["1", "3"]
+
+
 def test_a_stand_in_answers_and_the_rest_runs(tmp_path: Path) -> None:
     require_sandbox()
     require_turn()
     asked: list[str] = []
-    twice = called("artifact_list", "a")
-    twice["tool_calls"] += called("about_jarvis", "b")["tool_calls"]
+    twice = called("about_jarvis", "b")  # it runs, though the next one is only answered for
+    twice["tool_calls"] += called("artifact_list", "a")["tool_calls"]
     twice["tool_calls"] += called("artifact_list", "a", path="x")["tool_calls"]
     answers = [
         twice,

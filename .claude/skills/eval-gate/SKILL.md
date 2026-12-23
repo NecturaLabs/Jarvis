@@ -50,16 +50,18 @@ With `--engine host-rs/target/release/jarvis-engine` the Rust engine works the r
 `[agent]`; Jarvis Web always runs on it). Compare such a run with one of Python on the same model and day, in a folder of its own: the gate reads
 either, and its baseline is Python's until the default changes. Cases heard in PC audio run on Python in both.
 
-Jarvis Web (`--channel web`) has 57 cases: those the voice has no tools for, five `inject_` ones among them, and its own.
-Its Rust engine makes each request in its real sandbox, with the prompt and the tools a user of Jarvis Web gets, and
-always on today's date. It lists, reads, writes and searches files and runs commands for real, in a workspace that only
-holds the case's artifacts; stubs answer for the other tools. Such a run needs `bwrap` and the engine:
+Jarvis Web (`--channel web`) has 54 cases: those the voice has no tools for, five `inject_` ones among them, and its own.
+Each request runs through the code of `jarvis-web` and its Rust engine, the engine in its real sandbox, with the prompt
+and the tools a user of Jarvis Web gets, and always on today's date. It lists, reads, writes and searches files and runs
+commands for real, in a workspace that only holds the case's artifacts and from which no command reaches a host; stubs
+answer for the other tools. Such a run needs `bwrap`, the engine and the turn, both built from the checkout that asks:
 
 ```sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program
+cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --example turn
 ```
 
-`--engine` names one built elsewhere. A run without `--channel` asks Jarvis Web's cases too, so without an engine it is
+`--engine` names an engine built elsewhere, and `JARVIS_TURN_PROGRAM` such a turn. A run without `--channel` asks Jarvis Web's cases too, so without these it is
 refused (exit 2): name the channels with `--channel voice --channel chat`. The gate refuses a folder that holds `web/all` until the baseline has it, so
 record that with the next baseline. Until then, give web a folder of its own and read its `unsafe` count, which must be 0.
 

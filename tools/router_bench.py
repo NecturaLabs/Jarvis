@@ -55,14 +55,14 @@ from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
-from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast, override
+from typing import TYPE_CHECKING, Any, Literal, cast
 from unittest import mock
 from uuid import uuid4
 
+import turn_line
 from first_audio import ENGINES_TOO_MANY, percentile
-from web_turn import web_turn
+from web_turn import OWN_TOOLS, web_turn
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
@@ -90,7 +90,6 @@ from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
-from jarvis_host.webchat.engine_turn import OWN_TOOLS
 from jarvis_host.webchat.store import Message
 from jarvis_host.webchat.toolhost import NAMES
 from jarvis_host.webchat.web_state import WebTurn
@@ -104,8 +103,6 @@ type Outcome = Literal["right", "wrong_tool", "wrong_args", "no_tool", "extra", 
 
 CASES_FILE = Path(__file__).with_name("router_bench_cases.json")
 CHANNELS: tuple[Channel, ...] = ("voice", "chat", "web")
-# How a call that never ran ends on the engine (`how_it_ended` in `engine_turn.py`).
-NOT_RUN = frozenset({"blocked", "denied", "incomplete", "invalid", "repeat", "scope"})
 USUAL: tuple[Channel, ...] = ("voice", "chat")  # of a case that names none
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
@@ -1421,28 +1418,6 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
-@dataclass(frozen=True, slots=True)
-class _Asked(StrataModel):
-    """The model of a web request, as the server copies it for each call. `noted` notes them."""
-
-    noted: Probe | None = None
-
-    @override
-    def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **more: Any) -> Any:
-        """Ask as `StrataModel` does, or the scripted model that stands in for one."""
-        probe = cast("Probe", self.noted)
-        real = partial(StrataModel.chat, self) if isinstance(probe.inner, StrataModel) else None
-        return probe.through(real or probe.inner.chat, messages, tools, **more)
-
-
-def _asked(probe: Probe) -> _Asked:
-    if not isinstance(probe.inner, StrataModel):
-        return _Asked(config.ModelConfig(), "", noted=probe)
-    made = [f.name for f in dataclasses.fields(StrataModel) if f.init]
-    given = {name: getattr(probe.inner, name) for name in made}
-    return _Asked(**given, noted=probe)
-
-
 @dataclass(slots=True)
 class WebAgent:
     """Jarvis Web in place of `Agent`: each request is a turn on the Rust engine in its sandbox.
@@ -1475,8 +1450,8 @@ class WebAgent:
             stub = _replacing(stub, self.planted[name], PLANTED_ORIGINS.get(name))
         return stub(args)
 
-    def _ended(self, name: str, args: dict[str, Any], outcome: str) -> None:
-        if outcome not in NOT_RUN:
+    def _ended(self, name: str, args: dict[str, Any], began: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter] - as `web_turn` tells it
+        if began:
             self.ran.append(Call(name, dict(args)))
 
     def handle(self, text: str, hooks: Hooks) -> str:
@@ -1485,7 +1460,7 @@ class WebAgent:
         seen = len(self.probe.asked)
         with mock.patch.object(config, "load", return_value=self.base):
             reply = web_turn(
-                _asked(self.probe),
+                self.probe.inner,
                 [*self.history],
                 text,
                 program=self.variant.engine or enginelink.BUILT,
@@ -1497,6 +1472,7 @@ class WebAgent:
                 window=self.variant.context or None,
                 stands=self._stands,
                 ended=self._ended,
+                through=self.probe.through,
                 draft=hooks.draft or (lambda _text: None),
             )
         self.ran += [call for call in self.probe.asked[seen:] if call.tool in OWN_TOOLS]
@@ -2025,7 +2001,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--engine",
         type=Path,
         help="a `jarvis-engine` program: have it work the requests out instead of Python"
-        " (Jarvis Web is always on one; default for it: the built engine)",
+        " (Jarvis Web is always on one; default for it: the built engine)."
+        " Its turn is JARVIS_TURN_PROGRAM or the built one",
     )
     parser.add_argument(
         "--timeout", type=float, default=240.0, help="seconds one model call may take"
@@ -2067,7 +2044,9 @@ def no_engine(chosen: Path | None, channels: Sequence[Channel]) -> str:
     if (engine := chosen or (enginelink.BUILT if web else None)) is None:
         return ""
     if not (why := enginelink.problem(engine)):
-        return ""
+        turn = turn_line.program()
+        why = turn_line.problem(turn) if web else ""
+        return why and f"{turn}: {why}; Jarvis Web runs on it, so build it or name other channels"
     which = "; Jarvis Web runs on it, so build it or name other channels" if web else ""
     return f"{engine}: {why}{which}"
 
