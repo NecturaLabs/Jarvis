@@ -58,6 +58,17 @@ def filters() -> dict[str, dict[str, Any]]:
     return {said["name"]: said for said in found}
 
 
+def operations(name: str) -> dict[str, Any]:
+    """What the operations of one tool group are (`jarvis.operationdata`)."""
+    return _read(f"operations/{name}")
+
+
+@functools.cache
+def named(name: str) -> dict[str, Any]:
+    """Return a contract by its file's name, for one that takes a value from another."""
+    return globals().get(name.upper()) or _read(name)
+
+
 # What Git and the names of hosts are inside the sandbox of a web chat's command, as files to show.
 GITCONFIG: Final = _LINKS / "gitconfig"
 HOSTS: Final = _LINKS / "hosts"

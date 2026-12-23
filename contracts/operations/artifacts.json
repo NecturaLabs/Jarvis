@@ -1,0 +1,199 @@
+{
+  "summary": "Saved documents sorted under artifacts/ in the workspace: create, update, list and delete reports, plans, notes and reusable code. Also web pages and apps to host.",
+  "operations": {
+    "artifact_create": {
+      "description": "Save a new artifact: a report or plan, whose page Jarvis designs from your sections, or Markdown notes or code in content. Findings or a comparison to keep or pass on is a report. Any other page is a Site (site_manage).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": "{limits.artifact.title_characters}"
+          },
+          "category": {"type": "string", "enum": "{categories}"},
+          "kind": {"type": "string", "enum": "{choices.artifact_made}"},
+          "content": {"type": "string", "maxLength": "{limits.artifact.bytes}", "minLength": 1},
+          "language": {"type": "string", "pattern": "[a-z0-9_+-]{1,24}"},
+          "status": {"type": "string", "description": "How sure a report is, or how far a plan is."},
+          "facts": {
+            "type": "array",
+            "description": "Shown at the top, such as date and scope.",
+            "items": {
+              "type": "object",
+              "properties": {"label": {"type": "string"}, "value": {"type": "string"}},
+              "required": ["label", "value"]
+            }
+          },
+          "sections": {
+            "type": "array",
+            "description": "Of a report or plan, in Markdown without HTML. A quote that opens the first section is the main point. ```figures with label: value lines shows large numbers. ```chart draws chart JSON as in chat, and Mermaid stays text. [1] links to source 1. In a plan, a heading above - [x] tasks is a phase.",
+            "maxItems": "{limits.report.sections}",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string"},
+                "icon": {"type": "string", "enum": "{choices.section_icon}"},
+                "content": {"type": "string", "maxLength": "{limits.report.section_characters}"}
+              },
+              "required": ["name", "icon", "content"]
+            }
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": "{limits.report.sources}",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {"type": "string", "maxLength": "{limits.report.source_characters}"},
+                "url": {"type": "string", "maxLength": "{limits.report.source_characters}"}
+              },
+              "required": ["text"]
+            }
+          },
+          "overwrite": {"type": "boolean"}
+        },
+        "required": ["title", "category", "kind"],
+        "additionalProperties": false
+      },
+      "summary": "save artifact {title}",
+      "prepares": true,
+      "audit_text": false,
+      "contained": true,
+      "targets": ["title"]
+    },
+    "artifact_update": {
+      "description": "Change an artifact by its path. Of a report or plan give only what changes, and of any other file its whole new content.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "pattern": "{path}"},
+          "content": {"type": "string", "maxLength": "{limits.artifact.bytes}", "minLength": 1},
+          "title": {"type": "string", "maxLength": "{limits.artifact.title_characters}"},
+          "status": {"type": "string"},
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"label": {"type": "string"}, "value": {"type": "string"}},
+              "required": ["label", "value"]
+            }
+          },
+          "sections": {
+            "type": "array",
+            "description": "Only those to replace by name or add. Empty content removes one.",
+            "maxItems": "{limits.report.sections}",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string"},
+                "icon": {"type": "string"},
+                "content": {"type": "string", "maxLength": "{limits.report.section_characters}"}
+              },
+              "required": ["name", "content"]
+            }
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": "{limits.report.sources}",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {"type": "string", "maxLength": "{limits.report.source_characters}"},
+                "url": {"type": "string", "maxLength": "{limits.report.source_characters}"}
+              },
+              "required": ["text"]
+            }
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "summary": "update artifact {path}",
+      "prepares": true,
+      "audit_text": false,
+      "contained": true,
+      "targets": ["path"]
+    },
+    "artifact_list": {
+      "description": "List saved artifacts, or show the one at path, or its section or part.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "category": {"type": "string", "enum": "{choices.artifact_category}"},
+          "path": {"type": "string", "pattern": "{path}"},
+          "section": {"type": "string"},
+          "part": {"type": "integer", "minimum": 1}
+        },
+        "additionalProperties": false
+      },
+      "side_effect": false,
+      "contained": true
+    },
+    "artifact_delete": {
+      "description": "Delete one saved artifact under artifacts/ by its workspace path.",
+      "parameters": {
+        "type": "object",
+        "properties": {"path": {"type": "string", "pattern": "{path}"}},
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "summary": "delete artifact {path}",
+      "audit_text": false,
+      "contained": true,
+      "targets": ["path"]
+    },
+    "site_manage": {
+      "description": "Build and host a web app, or a page that needs its own design, as a Site: list, inspect, stage the final build after checks, or resume an expired one ({limits.site.hours_default}h default, {limits.site.hours_max}h max).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "inspect",
+              "build",
+              "resume",
+              "rename",
+              "private",
+              "public",
+              "rollback",
+              "stop"
+            ]
+          },
+          "id": {"type": "string", "pattern": "[A-Za-z0-9_-]{16,48}"},
+          "path": {"type": "string", "maxLength": 512, "minLength": 1},
+          "title": {"type": "string", "maxLength": 200, "minLength": 1},
+          "ttl_hours": {
+            "type": "number",
+            "minimum": "{limits.site.hours_min}",
+            "maximum": "{limits.site.hours_max}"
+          }
+        },
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "summary": "manage site {id}",
+      "hashed": ["path", "title", "ttl_hours"],
+      "audit_text": false,
+      "targets": []
+    },
+    "workspace_download": {
+      "description": "Download a user URL or search result to a new file, even after research.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {"type": "string", "maxLength": 2048},
+          "result": {"type": "integer", "minimum": 1, "maximum": 1000000},
+          "path": {"type": "string", "minLength": 1, "maxLength": 512}
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "hashed": ["url"],
+      "audit_text": false,
+      "targets": ["path"]
+    }
+  }
+}

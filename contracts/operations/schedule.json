@@ -1,0 +1,60 @@
+{
+  "summary": "Reminders and requests for later: set one, list them, cancel one.",
+  "operations": {
+    "schedule_add": {
+      "description": "Set a reminder (remind: said then) or a request (do: done then). When: in_seconds or in_minutes, or at HH:MM with day; repeat, every_minutes for every.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": "{schedule.limits.text}",
+            "description": "remind: the words to say to the owner then; do: the owner's request, in their own words"
+          },
+          "action": {"type": "string", "enum": "{schedule.actions}"},
+          "in_seconds": {"type": "integer", "minimum": 1, "maximum": "{schedule.limits.in_seconds}"},
+          "in_minutes": {"type": "integer", "minimum": 1, "maximum": "{schedule.limits.in_minutes}"},
+          "at": {
+            "type": "string",
+            "maxLength": 5,
+            "description": "The time of day on a 24-hour clock as HH:MM, like 07:30 or 18:05; no 12-hour times and no dates"
+          },
+          "day": {
+            "type": "string",
+            "maxLength": 9,
+            "description": "today, tomorrow or a weekday name like friday; for a one-off job or a weekly repeat"
+          },
+          "repeat": {"type": "string", "enum": "{schedule.repeats}"},
+          "every_minutes": {
+            "type": "integer",
+            "minimum": "{schedule.limits.every_minutes_min}",
+            "maximum": "{schedule.limits.every_minutes_max}"
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "clamped": ["every_minutes", "in_minutes", "in_seconds"],
+      "contained": true,
+      "targets": ["text"]
+    },
+    "schedule_list": {
+      "description": "List reminders and scheduled requests by number, and how each last ran.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "side_effect": false,
+      "contained": true
+    },
+    "schedule_cancel": {
+      "description": "Cancel a reminder or request: its number, or all.",
+      "parameters": {
+        "type": "object",
+        "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 6}},
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "contained": true,
+      "targets": []
+    }
+  }
+}
