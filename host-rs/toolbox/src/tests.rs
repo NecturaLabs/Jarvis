@@ -368,6 +368,10 @@ fn a_call_that_is_stopped_ends_what_it_started_and_answers() {
 fn a_call_that_nobody_waits_for_is_cancelled() {
     let made = made();
     drop(made.toolbox.asked(shell()));
+    let reads = made.toolbox.asked(measure());
+    let its = reads.canceller().stop;
+    drop(reads);
+    assert!(its.is_set()); // nothing else ends work that waits for the disk
     let running = made.toolbox.asked(shell());
     let hangs = made.toolbox.asked(page("hangs.example"));
     until(|| !lock(&made.sites.0).is_empty());
@@ -379,6 +383,7 @@ fn a_call_that_nobody_waits_for_is_cancelled() {
     until(|| lock(&made.toolbox.held.under_way).calls.is_empty());
     until(|| !lock(&made.runs.begun).iter().any(|one| is_there(*one)));
     assert!(made.toolbox.answer(sum()).is_ok());
+    made.pc.let_go();
 }
 
 #[test]
