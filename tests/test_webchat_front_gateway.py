@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import ssl
 import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -41,6 +42,7 @@ from waiting import settle, wait_until
 
 from jarvis import contract, logfiles
 from jarvis.config import ModelConfig
+from jarvis.files import alone_in, write_atomic_bytes
 from jarvis.model import StrataModel
 from jarvis_host.reports import BuiltReports
 from jarvis_host.toolprogram import CRASHES, ToolProgram
@@ -495,6 +497,30 @@ def _downloaded(side: Side) -> int:
             "SELECT download_used FROM account WHERE profile = ?", (side.kept["tester profile"],)
         ).fetchone()
     return int(found[0]) if found else 0
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("update", {"content": "mine"}),
+        ("rename", {"name": "moved.txt"}),
+        ("delete-if-current", {}),
+    ],
+)
+def test_a_change_waits_for_the_one_before(
+    sides: tuple[Side, Side], path: str, body: dict[str, object]
+) -> None:
+    change = _change(path, {"path": "edit.txt", "revision": "NOW", **body})
+    for side in sides:
+        file = files_of(side) / "edit.txt"
+        with ThreadPoolExecutor(1) as pool:
+            with alone_in(file.parent):  # as a tool that is at work there
+                late = pool.submit(words, side, change)
+                assert not wait([late], 0.5).done
+                write_atomic_bytes(file, b"the first change")
+            assert " 409 " in late.result(10).splitlines()[0]
+        assert file.read_bytes() == b"the first change"
+        assert not (file.parent / "moved.txt").exists()
 
 
 @needs_reports

@@ -40,6 +40,14 @@ pub struct Files<'a> {
     pub stop: &'a Stop,
 }
 
+/// What is at the name of a category's folder.
+enum Place {
+    Open(OwnedFd),
+    Missing,
+    /// A link, and the sentence for whoever wants to go through it.
+    Link(&'static str),
+}
+
 /// A place for a file: the folder of its category, and its name there.
 struct Spot<'a> {
     path: &'a str,
@@ -112,26 +120,25 @@ impl Files<'_> {
     pub fn update(&self, args: &Asked) -> Result<Value, Failed> {
         let content = content(args)?;
         let path = words(args, "path");
-        let spot = self.spot(path, "missing")?;
+        let (spot, found) = self.spot(path, "missing")?;
         let old = match args.get("built") {
-            None => spot.found()?.as_ref().map(State::from),
+            None => found,
             Some(built) => {
                 let (text, state) = spot.read()?;
                 if *built != stamp(&text) {
                     return Err(Failed::new(say("changed", &[])));
                 }
-                Some(state)
+                state
             }
         };
-        self.write(spot, old, content)?;
+        self.write(spot, Some(old), content)?;
         Ok(said("updated", path, content))
     }
 
     pub fn delete(&self, path: &str) -> Result<Value, Failed> {
-        let spot = self.spot(path, "gone")?;
-        let old = spot.found()?.as_ref().map(State::from);
+        let (spot, old) = self.spot(path, "gone")?;
         self.going(path)?;
-        let target = self.target(spot, old, false);
+        let target = self.target(spot, Some(old), false);
         target.delete().map_err(|why| told(why, path))?;
         Ok(json!({"text": say("deleted", &[("path", path)])}))
     }
@@ -168,7 +175,7 @@ impl Files<'_> {
     }
 
     pub fn read(&self, path: &str) -> Result<String, Failed> {
-        Ok(self.spot(path, "missing")?.read()?.0)
+        Ok(self.spot(path, "missing")?.0.read()?.0)
     }
 
     /// The artifacts of each category, or of one, by their names.
@@ -188,10 +195,7 @@ impl Files<'_> {
                 if !is_path(&path) {
                     continue;
                 }
-                let Ok(spot) = self.spot(&path, "missing") else {
-                    continue;
-                };
-                let Ok(Some(found)) = spot.found() else {
+                let Ok((spot, found)) = self.spot(&path, "missing") else {
                     continue;
                 };
                 // A report is HTML to the model, as it can change it. Any other HTML is code.
@@ -203,7 +207,7 @@ impl Files<'_> {
                     "html" if !is_ours() => "code",
                     kind => kind,
                 };
-                let bytes = size(u64::try_from(found.st_size).unwrap_or_default());
+                let bytes = size(u64::try_from(found.size).unwrap_or_default());
                 rows.push(say(
                     "row",
                     &[("path", &path), ("kind", kind), ("size", &bytes)],
@@ -219,7 +223,7 @@ impl Files<'_> {
     }
 
     fn names(&self, category: &str) -> Result<Vec<String>, Failed> {
-        let Ok(Some(folder)) = self.folder(category, "", false) else {
+        let Place::Open(folder) = self.place(category, "", false)? else {
             return Ok(Vec::new());
         };
         let mut names = Vec::new();
@@ -231,8 +235,8 @@ impl Files<'_> {
         Ok(names)
     }
 
-    /// The place of a file that is there. `none` is what to say when it is not.
-    fn spot<'a>(&self, path: &'a str, none: &str) -> Result<Spot<'a>, Failed> {
+    /// The place of a file that is there, and which file it is. `none` is what to say when it is not.
+    fn spot<'a>(&self, path: &'a str, none: &str) -> Result<(Spot<'a>, State), Failed> {
         let (category, name) = split(path)?;
         let folder = self.folder(category, "", false)?;
         let spot = Spot {
@@ -240,21 +244,30 @@ impl Files<'_> {
             folder: folder.ok_or_else(|| no(none, path))?,
             name,
         };
-        match spot.found()?.as_ref().map(kind) {
-            Some(FileType::RegularFile) => Ok(spot),
+        match spot.found()? {
+            Some(found) if kind(&found) == FileType::RegularFile => Ok((spot, State::from(&found))),
             _ => Err(no(none, path)),
         }
     }
 
-    /// Opens the folder of a category. With `make` what is missing is made, for the file at `path`.
+    /// Opens the folder of a category, none when it is missing.
     fn folder(&self, category: &str, path: &str, make: bool) -> Result<Option<OwnedFd>, Failed> {
+        match self.place(category, path, make)? {
+            Place::Open(folder) => Ok(Some(folder)),
+            Place::Missing => Ok(None),
+            Place::Link(what) => Err(Failed::new(say(what, &[]))),
+        }
+    }
+
+    /// Looks for the folder of a category. With `make` what is missing is made, for the file at `path`.
+    fn place(&self, category: &str, path: &str, make: bool) -> Result<Place, Failed> {
         if make {
             self.going(path)?;
             fs::create_dir_all(&self.workspace)?;
         }
         let mut folder = match open_folder(&self.workspace) {
-            Err(Errno::NOENT) => return Ok(None),
-            Err(error) if is_swapped(error) => return Err(Failed::new(say("root_link", &[]))),
+            Err(Errno::NOENT) => return Ok(Place::Missing),
+            Err(error) if is_swapped(error) => return Ok(Place::Link("root_link")),
             folder => folder?,
         };
         for name in ["artifacts", category] {
@@ -262,12 +275,12 @@ impl Files<'_> {
             folder = match enter(&folder, name, make.then_some(self.until)) {
                 Ok(inside) => inside,
                 Err(No::System(error)) => match Errno::from_io_error(&error) {
-                    Some(Errno::NOENT) if !make => return Ok(None),
+                    Some(Errno::NOENT) if !make => return Ok(Place::Missing),
                     Some(errno) if is_swapped(errno) => {
                         return match kind(&itself(&folder, name)?) {
-                            FileType::Symlink => Err(Failed::new(say("folder_link", &[]))),
+                            FileType::Symlink => Ok(Place::Link("folder_link")),
                             _ if make => Err(Errno::EXIST.into()),
-                            _ => Ok(None),
+                            _ => Ok(Place::Missing),
                         };
                     }
                     _ => return Err(error.into()),
@@ -275,7 +288,7 @@ impl Files<'_> {
                 Err(why) => return Err(told(why, path)),
             };
         }
-        Ok(Some(folder))
+        Ok(Place::Open(folder))
     }
 }
 

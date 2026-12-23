@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from jarvis import contract
 from jarvis.artifacts import ARTIFACTS_DIR
+from jarvis.files import alone_in
 from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
@@ -347,17 +348,18 @@ def _rename_link(parent_fd: int, source: str, name: str, revision: str) -> None:
     if name == source:
         return
     _check_rename_siblings(parent_fd, source, name)
-    current = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
-    if file_revision(current) != revision:
-        raise WorkspaceStaleError
-    os.link(source, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
-    try:
-        _unlink_renamed(parent_fd, source, name, before)
-    except OSError:
-        with contextlib.suppress(OSError):
-            if _same_entry(parent_fd, source, before) and _same_entry(parent_fd, name, before):
-                os.unlink(name, dir_fd=parent_fd)
-        raise
+    with alone_in(parent_fd):
+        current = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
+        if file_revision(current) != revision:
+            raise WorkspaceStaleError
+        os.link(source, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
+        try:
+            _unlink_renamed(parent_fd, source, name, before)
+        except OSError:
+            with contextlib.suppress(OSError):
+                if _same_entry(parent_fd, source, before) and _same_entry(parent_fd, name, before):
+                    os.unlink(name, dir_fd=parent_fd)
+            raise
 
 
 def renamed_path(rel: str, raw_name: str) -> str:
@@ -570,7 +572,8 @@ def _replace_regular(parent_fd: int, leaf: str, data: bytes, revision: str | Non
     revision = file_revision(before)  # legacy writes must also preserve a concurrent change
     if not before.st_mode & stat.S_IWUSR:
         raise PermissionError
-    with _staged(parent_fd, stat.S_IMODE(before.st_mode), data) as temporary:
+    rights = stat.S_IMODE(before.st_mode)
+    with _staged(parent_fd, rights, data) as temporary, alone_in(parent_fd):
         _expect_regular_file(parent_fd, leaf, revision)
         os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
 
@@ -605,7 +608,8 @@ def _delete_entry(parent_fd: int, leaf: str, *, recursive: bool) -> None:
     """
     info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
     if stat.S_ISREG(info.st_mode):
-        os.unlink(leaf, dir_fd=parent_fd)
+        with alone_in(parent_fd):
+            os.unlink(leaf, dir_fd=parent_fd)
     elif stat.S_ISDIR(info.st_mode):
         if recursive:
             if not _remove(parent_fd, leaf):
@@ -621,16 +625,12 @@ def _delete_checked(parent_fd: int, leaf: str, revision: str, *, recursive: bool
 
     Raises:
         ValueError: the request was for a directory or an invalid revision.
-        WorkspaceStaleError: another writer replaced the entry before the final check.
     """
     if recursive or not re.fullmatch(r"[0-9a-f]{64}", revision):
         raise ValueError
-    _expect_regular_file(parent_fd, leaf, revision)
-    # Every supported writer holds the same profile lock. Check the actual directory
-    # entry again under that lock rather than handing off to an unbound tree walk.
-    if file_revision(os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)) != revision:
-        raise WorkspaceStaleError
-    os.unlink(leaf, dir_fd=parent_fd)
+    with alone_in(parent_fd):
+        _expect_regular_file(parent_fd, leaf, revision)
+        os.unlink(leaf, dir_fd=parent_fd)
 
 
 def delete_file(

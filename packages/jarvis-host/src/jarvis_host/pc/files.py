@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import contract
+from jarvis.files import alone_in
 from jarvis.operations import (
     DATA_WRAP_CHARS,
     FileReference,
@@ -183,7 +184,8 @@ def _open_inner(fd: int, name: str, *, make: bool) -> int:
     except FileNotFoundError:
         if not make:
             raise
-    os.mkdir(name, FOLDER_MODE, dir_fd=fd)
+    with contextlib.suppress(FileExistsError):  # another write made it in between
+        os.mkdir(name, FOLDER_MODE, dir_fd=fd)
     return os.open(name, _FOLDER_FLAGS, dir_fd=fd)
 
 
@@ -1062,6 +1064,8 @@ class FileOps:
         except FileExistsError as exc:
             msg = _say("written", "exists", shown)
             raise FileRefusalError(msg, note=_say("written", "exists_note")) from exc
+        except TimeoutError as exc:  # others held the folder
+            raise FileRefusalError(_say("written", "late", shown)) from exc
         except FileRefusalError:
             raise
         except OSError as exc:
@@ -1292,8 +1296,9 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
         fd = os.open(temp, flags, FILE_MODE if carried is None else 0o600, dir_fd=folder)
         try:
             _fill(fd, data, mode=carried)
-            _check_replaced(target)
-            os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+            with alone_in(folder):
+                _check_replaced(target)
+                os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(temp, dir_fd=folder)
@@ -1301,9 +1306,12 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
         return
     flags = os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     flags |= os.O_WRONLY | os.O_EXCL if mode == "create" else os.O_RDWR | os.O_APPEND
-    fd = os.open(name, flags, FILE_MODE, dir_fd=folder)
     try:
-        write_text_fd(fd, data, append=mode == "append", single=target.single, limit=MAX_READ_BYTES)
+        with alone_in(folder):
+            fd = os.open(name, flags, FILE_MODE, dir_fd=folder)
+            write_text_fd(
+                fd, data, append=mode == "append", single=target.single, limit=MAX_READ_BYTES
+            )
     except TextWriteError as exc:
         raise FileRefusalError(f"{target.shown} {exc}") from exc
 

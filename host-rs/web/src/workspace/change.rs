@@ -130,6 +130,7 @@ fn replace(folder: &Inside, name: &str, data: &[u8], expected: Option<&str>) -> 
         return Err(Wrong::Io);
     }
     let staged = Staged::new(folder, mode, data)?;
+    let _alone = folder.alone()?;
     only_file(folder, name, Some(&expected))?;
     folder.rename(&staged.name, name)?;
     Ok(())
@@ -252,6 +253,7 @@ fn relink(folder: &Inside, old: &str, new: &str, expected: &str) -> Done<()> {
             return Err(Wrong::Exists);
         }
     }
+    let _alone = folder.alone()?;
     if revision(&folder.info(old)?) != expected {
         return Err(Wrong::Stale);
     }
@@ -284,11 +286,15 @@ pub fn delete(
         if recursive || !is_revision(expected) {
             return Err(Wrong::Value);
         }
+        let _alone = folder.alone()?;
         only_file(&folder, name, Some(expected))?;
         folder.remove(name)?;
     } else {
         match kind(&folder.info(name)?) {
-            FileType::RegularFile => folder.remove(name)?,
+            FileType::RegularFile => {
+                let _alone = folder.alone()?;
+                folder.remove(name)?;
+            }
             FileType::Directory if recursive => {
                 if is_too_deep(&folder, name.as_bytes(), DEEPEST)? {
                     return Err(Wrong::Unsure);

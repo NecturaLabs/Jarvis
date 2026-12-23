@@ -1,11 +1,72 @@
 """Writing a file so that readers see the old content or the new, never a part of either."""
 
+import errno
 import os
 import stat
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
-from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, fchmod_if_supported
+from jarvis.posixutil import (
+    O_CLOEXEC,
+    O_DIRECTORY,
+    O_NOFOLLOW,
+    O_NONBLOCK,
+    fchmod_if_supported,
+    flock_exclusive,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+# How long a change waits for others in the folder. They take milliseconds, but a command in an
+# account's sandbox could hold the lock for good. `jarvis_system::alone` waits as long.
+FOLDER_WAIT_S: Final = 5.0
+_AGAIN_S: Final = 0.002
+
+
+@contextmanager
+def alone_in(folder: Path | int) -> Generator[None]:
+    """Hold a folder while a file in it is looked at once more and replaced, added to or deleted.
+
+    Each program of Jarvis takes this lock for that, those in Rust too, so of two changes the second
+    sees the first. One that ends lets go of it. A folder without locks, such as on some drives of
+    the network, is worked in as before. Never hold one folder twice: the second would wait.
+    When others hold it all the time, a `TimeoutError` says so.
+    """
+    where, within = (".", folder) if isinstance(folder, int) else (folder, None)
+    try:
+        held = os.open(where, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, dir_fd=within)
+    except OSError:  # whoever changes something there says why it cannot
+        yield
+        return
+    try:
+        _take(held)
+        yield
+    finally:
+        os.close(held)
+
+
+def _take(held: int) -> None:
+    """Wait for the lock.
+
+    Raises:
+        TimeoutError: others held it all the time.
+    """
+    until = time.monotonic() + FOLDER_WAIT_S
+    while True:
+        try:
+            flock_exclusive(held, nonblocking=True)
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise TimeoutError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT)) from None
+            time.sleep(_AGAIN_S)
+        except OSError:
+            return
+        else:
+            return
 
 
 def _fill(fd: int, data: bytes, mode: int) -> None:

@@ -7,6 +7,7 @@
 
 use std::{fs::File, io, os::fd::OwnedFd, path::Path};
 
+use jarvis_system::alone::{Alone, WAIT, alone};
 use rustix::{
     fs::{
         AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, linkat, mkdirat, open, openat2,
@@ -90,6 +91,11 @@ impl Inside {
     /// What is at `name`, a link itself and not what it leads to.
     pub fn info(&self, name: impl Arg) -> io::Result<Stat> {
         Ok(statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?)
+    }
+
+    /// Keeps others out of this folder, from the last look at a file until it is changed.
+    pub fn alone(&self) -> io::Result<Alone> {
+        alone(&self.0, WAIT).ok_or_else(|| io::ErrorKind::TimedOut.into())
     }
 
     fn at(&self, name: &str) -> Option<FileType> {
