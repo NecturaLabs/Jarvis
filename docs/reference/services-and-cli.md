@@ -30,7 +30,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/units.py`
 
-**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs.
+**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs, which leaves a model server that is off alone. `StrataUnits.turned_off` tells a request why nothing answers.
 
 **Must not.** Decide when a unit starts or stops; the commands do.
 
@@ -177,7 +177,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `strataguard.py`
 
-**Owns.** `Keeper`, which the voice service asks every minute while idle whether the local model server stopped by itself: a `failed` unit (killed for memory, stopped by its start limit, crashed) is started again after 1, 2, 4 and 8 minutes and left, with one spoken and published notice (`VoiceLoop` `notices`), after five failed tries in a row (ten minutes running in a row starts the count again); only for a local Strata, and a unit that is not there is left alone; a start the memory check skipped is tried again every minute; a unit stopped on purpose (inactive, its condition met) stays stopped; nothing starts while a switch holds the mode lock. Audits `model_server_restarted` and `model_server_left`.
+**Owns.** `Keeper`, which the voice service asks every minute while idle whether the local model server stopped by itself: a `failed` unit (killed for memory, stopped by its start limit, crashed) is started again after 1, 2, 4 and 8 minutes and left, with one spoken and published notice (`VoiceLoop` `notices`), after five failed tries in a row (ten minutes running in a row starts the count again); only for a local Strata, and a unit that is not there is left alone; a start the memory check skipped is tried again every minute; a unit stopped on purpose (inactive, its condition met) or not started since login (its condition never checked) stays off; nothing starts while a switch holds the mode lock. Audits `model_server_restarted` and `model_server_left`.
 
 **Must not.** Run `systemctl` itself (the CLI hands it the unit), or decide whether the model fits: the unit's own memory check does.
 

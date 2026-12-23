@@ -34,6 +34,8 @@ Amendment (2026-12-23): an update never starts what was stopped, the model above
 wants the model server, so with the server off the voice service and its speech process are started
 together with `--job-mode=ignore-requirements`: systemd then keeps their order and leaves the server
 off. The update waits only for the services that ran before, and a rollback follows the same rule.
+A restart of the voice service for a changed setting does the same (`services.voice_job`). `jarvisctl
+start` and `jarvisctl restart` do start the model server: that is what they are asked for.
 
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
 and restores generated service files and prior running services. A failed sync of the old

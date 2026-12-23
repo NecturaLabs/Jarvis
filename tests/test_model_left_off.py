@@ -1,0 +1,207 @@
+# SPDX-FileCopyrightText: 2026 Jarvis contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A model server that was turned off stays off, whatever restarts the voice service."""
+
+from __future__ import annotations
+
+import contextlib
+import subprocess
+import threading
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from jarvis import config, paths
+from jarvis.agent import Agent, Hooks
+from jarvis.audit import AuditLog
+from jarvis.config import Config, ModelConfig
+from jarvis.model import StrataModel
+from jarvis.operations import Registry
+from jarvis_host import services
+from jarvis_host.app import no_action_operation
+from jarvis_host.cli import main
+from jarvis_host.cli import run as cli_run
+from jarvis_host.cli.units import KeptUnit, StrataUnits
+from jarvis_host.strataguard import Keeper, UnitState
+
+VOICE, MODEL, SPEECH = services.JARVIS_UNIT, services.STRATA_UNIT, services.SPEECH_UNIT
+TRIED = "378055126592"  # when systemd last checked the unit's conditions
+
+
+class _Systemd:
+    """Stands for systemd as a trial showed it: a restart brings up what the voice unit wants."""
+
+    def __init__(self, *running: str) -> None:
+        super().__init__()
+        self.running = set(running)
+        self.shown = {"LoadState": "loaded", "ActiveState": "inactive", "Result": "success"}
+        self.asked: list[tuple[str, ...]] = []
+
+    def __call__(self, args: list[str], **_how: object) -> subprocess.CompletedProcess[str]:
+        """Answer one `systemctl --user` command."""
+        assert args[:2] == ["systemctl", "--user"]
+        self.asked.append(tuple(args[2:]))
+        out = ""
+        units = [arg for arg in args[2:] if arg.endswith(".service")]
+        if "is-active" in args:
+            out = "active" if units[0] in self.running else "inactive"
+        elif "show" in args:
+            out = "\n".join(f"{name}={value}" for name, value in self.shown.items())
+        elif "restart" in args or "start" in args:
+            alone = "--job-mode=ignore-requirements" in args
+            self.running |= {*units, *([] if alone or VOICE not in units else [MODEL, SPEECH])}
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+
+@pytest.fixture
+def systemd(monkeypatch: pytest.MonkeyPatch) -> _Systemd:
+    stand_in = _Systemd(VOICE, SPEECH)
+    monkeypatch.setattr(subprocess, "run", stand_in)
+    config.save(Config())
+    return stand_in
+
+
+def _restarts(systemd: _Systemd) -> list[tuple[str, ...]]:
+    return [args for args in systemd.asked if "restart" in args]
+
+
+CHANGES = [
+    ["tools", "web_search", "off"],
+    ["pc-audio", "--authority", "on"],
+    ["pc-audio", "--apps", "firefox"],
+    ["wake", "--words", "hey_jarvis"],
+    ["language", "add", "fr"],
+    ["profile", "sandbox"],
+]
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=" ".join)
+def test_a_changed_setting_leaves_a_model_that_was_off_alone(
+    systemd: _Systemd, change: list[str]
+) -> None:
+    assert main(change) == 0
+
+    assert _restarts(systemd) == [("restart", VOICE, "--job-mode=ignore-requirements")]
+    assert systemd.running == {VOICE, SPEECH}
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=" ".join)
+def test_a_changed_setting_restarts_as_before_while_the_model_runs(
+    systemd: _Systemd, change: list[str]
+) -> None:
+    systemd.running.add(MODEL)
+
+    assert main(change) == 0
+
+    assert _restarts(systemd) == [("restart", VOICE)]
+
+
+def test_a_changed_setting_starts_nothing_while_the_voice_service_is_off(systemd: _Systemd) -> None:
+    systemd.running.clear()
+
+    assert main(["wake", "--words", "hey_jarvis"]) == 0
+
+    assert systemd.running == set()
+
+
+def test_a_setting_changed_in_the_chat_leaves_a_model_that_was_off_alone(
+    systemd: _Systemd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_run, "PENDING_CHECK_S", 0.01)
+    monkeypatch.setattr(cli_run, "RESTART_WAIT_S", 0.0)
+    note = paths.restart_pending_file()
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("x", encoding="utf-8")
+    stop = threading.Event()
+    watch = threading.Thread(
+        target=cli_run.restart_when_pending, args=(SimpleNamespace(state="idle"), stop), daemon=True
+    )
+    watch.start()
+    for _ in range(500):
+        if not note.exists():
+            break
+        threading.Event().wait(0.01)
+    stop.set()
+    watch.join(5)
+
+    job = ("--no-block", "restart", VOICE, "--job-mode=ignore-requirements")
+    assert _restarts(systemd) == [job]
+    assert systemd.running == {VOICE, SPEECH}
+
+
+# --- the voice service's own look at the model server ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("checked", "met", "starts"),
+    [
+        ("0", "no", False),  # nobody started it, or systemd forgot it while nothing needed it
+        (TRIED, "yes", False),  # somebody stopped it
+        (TRIED, "no", True),  # its memory check skipped the start
+    ],
+)
+def test_the_voice_service_starts_only_a_model_server_whose_start_was_skipped(
+    systemd: _Systemd, checked: str, met: str, starts: bool
+) -> None:
+    systemd.shown |= {"ConditionTimestampMonotonic": checked, "ConditionResult": met}
+    unit = KeptUnit(MODEL)
+    keeper = Keeper(
+        unit,
+        tell=pytest.fail,
+        audit=AuditLog(None),
+        lock=lambda: contextlib.nullcontext(True),
+        clock=lambda: 1.0,
+    )
+
+    keeper.check()
+
+    assert (MODEL in systemd.running) is starts
+    assert unit.state() == UnitState("inactive", "success", condition=not starts)
+
+
+# --- what is said ----------------------------------------------------------------------------
+
+
+def _reply(naps: list[float]) -> str:
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    moments = iter(range(1000))
+    model = StrataModel(
+        ModelConfig(base_url=Config().model_base_url()),
+        "key",
+        transport=httpx.MockTransport(refused),
+        sleep=naps.append,
+        clock=lambda: float(next(moments)),
+        server_off=StrataUnits.turned_off,
+    )
+    agent = Agent(model, Registry([no_action_operation()]), "system", AuditLog(None), {})
+    spoken: list[str] = []
+    reply = agent.handle("hi", Hooks(speak=spoken.append))
+    assert spoken == [reply]
+    return reply
+
+
+def test_a_request_with_the_model_off_is_told_so_at_once_and_starts_nothing(
+    systemd: _Systemd,
+) -> None:
+    systemd.shown |= {"ConditionTimestampMonotonic": TRIED, "ConditionResult": "yes"}
+    naps: list[float] = []
+
+    reply = _reply(naps)
+
+    assert reply == "My model is turned off, so I can't answer. Run jarvisctl start to turn it on."
+    assert naps == []
+    assert systemd.running == {VOICE, SPEECH}
+
+
+@pytest.mark.parametrize("state", ["activating", "failed"])
+def test_a_model_server_that_comes_back_by_itself_is_not_called_off(
+    systemd: _Systemd, state: str
+) -> None:
+    systemd.shown["ActiveState"] = state
+    naps: list[float] = []
+
+    assert _reply(naps) == "My model isn't answering right now."
+    assert naps

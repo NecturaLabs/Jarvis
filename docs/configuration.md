@@ -590,8 +590,10 @@ Both units are written by `jarvisctl setup`; their text is `jarvis_unit` and `st
   is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
   running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
   the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
-  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
-  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped, or
+  that nobody started since login, stays off, and nothing starts while a switch of modes holds the mode lock.
+- With Strata off, a changed setting or an update restarts the voice service without it. Jarvis then says
+  that its model is turned off when you ask it something; `jarvisctl start` turns it on.
 - Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
   leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units (`systemd-run --user`). For optional checks with the model
