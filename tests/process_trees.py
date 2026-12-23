@@ -1,15 +1,19 @@
-"""A PC written down: its processes as Linux shows them, and what Python lists of them.
+"""A PC written down: its processes as Linux shows them, and what Python says of them.
 
 The Rust side reads the same form in `host-rs/tools-processes/tests/cases.rs`.
 """
 
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
+from unittest import mock
 
-from jarvis_host.pc.processes import NoNameError, ProcessOps, Window, WindowsUnreadableError
+from jarvis.operations import OperationError, OperationRefusedError
+from jarvis_host.pc import hyprland
+from jarvis_host.pc.processes import NoNameError, ProcessOps, hyprland_windows
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from jarvis_host.pc.processes import Window
 
 USER: Final = 1000
 OWN: Final = 900  # Jarvis's own process
@@ -46,9 +50,13 @@ def write(pc: dict[str, Any], root: Path) -> None:
 
 
 def _windows(pc: dict[str, Any]) -> list[Window]:
-    if pc["windows"] is None:
-        raise WindowsUnreadableError
-    return [Window(one["pid"], one["title"], one["class"]) for one in pc["windows"]]
+    """Return the windows as they are read of Hyprland's answer, which is none for `None`."""
+
+    def listing(_request: bytes, _timeout_s: float) -> list[dict[str, object]] | None:
+        return pc["windows"]
+
+    with mock.patch.multiple(hyprland, socket_path=lambda: Path("/x"), listing=listing):
+        return hyprland_windows()
 
 
 def answer(pc: dict[str, Any], root: Path) -> dict[str, Any]:
@@ -59,7 +67,31 @@ def answer(pc: dict[str, Any], root: Path) -> dict[str, Any]:
 
 def listed(pc: dict[str, Any], root: Path, args: dict[str, Any]) -> dict[str, Any]:
     """Return what Python lists on `pc`, which is below `root` already."""
-    ops = ProcessOps(
+    try:
+        found = _ops(pc, root).look(args)
+    except NoNameError as exc:
+        return {"failed": str(exc)}
+    shown = [[one.pid, one.program, one.started, one.title, one.row] for one in found.shown]
+    return {"text": found.text, "note": found.note, "shown": shown}
+
+
+def checked(pc: dict[str, Any], root: Path, listed: list[Any]) -> list[str] | None:
+    """Return why Python does not stop the process `listed`, or None when it may.
+
+    `listed` is its PID, program and start time. The answer is the kind, the text, the note and
+    whose words they are.
+    """
+    pid, program, started = listed
+    try:
+        _ops(pc, root).check(pid, program, started)
+    except OperationError as exc:
+        kind = "refused" if isinstance(exc, OperationRefusedError) else "operation"
+        return [kind, str(exc), exc.note, exc.origin.value]
+    return None
+
+
+def _ops(pc: dict[str, Any], root: Path) -> ProcessOps:
+    return ProcessOps(
         proc=root,
         uid=USER,
         self_pid=OWN,
@@ -70,9 +102,3 @@ def listed(pc: dict[str, Any], root: Path, args: dict[str, Any]) -> dict[str, An
         page_size=PAGE,
         cpus=4,
     )
-    try:
-        found = ops.look(args)
-    except NoNameError as exc:
-        return {"failed": str(exc)}
-    shown = [[one.pid, one.program, one.started, one.title, one.row] for one in found.shown]
-    return {"text": found.text, "note": found.note, "shown": shown}

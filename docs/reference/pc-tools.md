@@ -107,9 +107,9 @@ program may not make it (`until`).
 
 ### `pc/rustprocesses.py`
 
-**Owns.** `RustProcesses`: `find_processes` with `jarvis-tools` reading the processes and Hyprland's windows and writing the list, when `[tools] processes` is `rust` (`process_ops` chooses). Each call says where the processes are, whose they are, which one is Jarvis, the time and Hyprland's socket, and the program keeps nothing. It counts itself as Jarvis too. Which PIDs a request was shown, stopping, watching and `usage` stay in `ProcessOps`. The call only reads: when the program is missing, ends, hangs or answers in another form, Python lists them. What is never stopped, the words and the limits are in `contracts/processes.json`; `contracts/cases/processes.json` holds both sides to the same lists.
+**Owns.** `RustProcesses`: `find_processes` and `stop_process` through `jarvis-tools`, when `[tools] processes` is `rust` (`process_ops` chooses). The program reads the processes and Hyprland's windows, writes the list, checks that a listed process may be stopped (`check`), and ends it (`end`). Each call says where the processes are, whose they are, which one is Jarvis, the time, Hyprland's socket and where desktop entries are, and the program keeps nothing. It counts itself as Jarvis too. Whose request it is, which PIDs it was shown, watching and `usage` stay in `ProcessOps`. Lists and checks only read: when the program is missing, ends, hangs or answers in another form, Python makes them. What is never stopped, the words and the limits are in `contracts/processes.json`; `contracts/cases/processes.json` and `stops.json` hold both sides to the same answers.
 
-**Must not.** Take a PID the program did not list as shown, or stop anything.
+**Must not.** Take a PID the program did not list as shown, or tell a process to stop again when the program had the stop and gave no answer: `end` then looks whether it is gone, or raises `UncertainOutcomeError`.
 
 ### `pc/shell.py`
 

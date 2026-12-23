@@ -31,6 +31,10 @@ pub struct Limits {
     /// The kernel cuts a command name to this many characters.
     pub command: usize,
     pub sample_s: f64,
+    /// How long a process that was told to end is waited for.
+    pub stop_wait_s: f64,
+    /// Of the name of a game that another program is not stopped for.
+    pub game: usize,
 }
 
 /// What is never stopped, each with why.

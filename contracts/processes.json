@@ -9,7 +9,9 @@
     "title": 80,
     "program": 60,
     "command": 15,
-    "sample_s": 0.5
+    "sample_s": 0.5,
+    "stop_wait_s": 3,
+    "game": 40
   },
   "sorts": ["memory", "cpu", "newest"],
   "filler": ["app", "application", "game", "process", "processes", "program", "the"],
@@ -75,6 +77,19 @@
     }
   },
   "said": {
+    "stop": {
+      "another": "PID {pid} is no longer the {program} that was listed.",
+      "never": "PID {pid} is never stopped: {why}.",
+      "no_windows": "the window list could not be read, so nothing was stopped.",
+      "beside_game": "{program} has a window beside the fullscreen {game}, which can crash when the windows around it change.",
+      "window": "window",
+      "ended_before": "{program} (PID {pid}) has already ended.",
+      "unreached": "{program} (PID {pid}) could not be reached.",
+      "late": "{program} (PID {pid}) was not stopped: looking at it took too long.",
+      "uncertain": "{program} may or may not have been told to stop. List it again before you try once more.",
+      "nothing": "Nothing was stopped.",
+      "tell": "Tell the owner in a few words."
+    },
     "find": {
       "no_name": "that is not a program name",
       "heading": "The owner's programs matching \"{name}\":",

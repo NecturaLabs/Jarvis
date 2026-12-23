@@ -1,4 +1,4 @@
-//! What Jarvis does with the user's running programs. For now it only lists them.
+//! What Jarvis does with the user's running programs: it lists them, and stops one.
 //!
 //! A process is chosen by its number and never by a name or a pattern. Python keeps which numbers a
 //! request was shown, and asks whose request it is.
@@ -8,12 +8,13 @@ mod find;
 mod names;
 mod programs;
 mod protected;
+mod stop;
 mod table;
 mod windows;
 
 use std::path::PathBuf;
 
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 /// What the caller knows of this PC. Each call says it, so none here can be old.
@@ -33,6 +34,10 @@ struct Place {
     processors: f64,
     /// Hyprland's socket, or nothing outside of it.
     socket: Option<PathBuf>,
+    /// Folders of desktop entries, the user's own first. Without them any fullscreen window may be a
+    /// game's.
+    #[serde(default)]
+    entries: Vec<PathBuf>,
 }
 
 impl Place {
@@ -42,22 +47,32 @@ impl Place {
 }
 
 pub fn knows(name: &str) -> bool {
-    name == "find_processes"
+    ["find_processes", "check_process", "stop_process"].contains(&name)
 }
 
-/// Does one call, and nothing when Python must. It waits for the disk, Hyprland and, for a listing of
-/// every program, half a second.
+/// Does one call, and nothing when Python must. It waits for the disk, Hyprland, half a second for a
+/// listing of every program, and some seconds for one that was told to stop.
 pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
     let place: Place = read(setting)?;
-    if !knows(name) {
-        return None;
+    match name {
+        "find_processes" if args.get("name").is_none() => {
+            answer(Ok::<_, ()>(programs::list(&read(args)?, &place)))
+        }
+        "find_processes" => answer(
+            find::find(&read(args)?, &place)
+                .map_err(|why| json!({"kind": "operation", "text": why})),
+        ),
+        "check_process" => answer(stop::check(&read(args)?, &place)),
+        "stop_process" => answer(stop::stop(&read(args)?, &place)),
+        _ => None,
     }
-    if args.get("name").is_none() {
-        return Some(json!({"done": programs::list(&read(args)?, &place)}));
-    }
-    Some(match find::find(&read(args)?, &place) {
-        Ok(found) => json!({"done": found}),
-        Err(why) => json!({"failed": {"kind": "operation", "text": why}}),
+}
+
+/// What was done, or why it was not, in words for the model.
+fn answer(done: Result<impl Serialize, impl Serialize>) -> Option<Value> {
+    Some(match done {
+        Ok(done) => json!({"done": done}),
+        Err(failed) => json!({"failed": failed}),
     })
 }
 

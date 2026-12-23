@@ -1,27 +1,31 @@
-"""Runs the tests of the process tools with the Rust program making the lists (ADR 0080).
+"""Runs the tests of the process tools with the Rust program behind them (ADR 0080).
 
 `JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/relayed uv run pytest -p
 rust_processes_plugin tests/test_pc_processes.py`. A test's own processes are files in a folder, and
 its windows are served on a private socket, as Hyprland serves its own: the program never meets the
-processes or the desktop of the PC. A list it has no answer for fails the test, where Jarvis would
-go on in Python.
+processes or the desktop of the PC. A list or a check it has no answer for fails the test, where
+Jarvis would go on in Python.
+
+The program is never told to stop anything here. A test's PIDs are made up, and one of them may be
+that of a real process. `host-rs/tools-processes/tests/cases.rs` stops what it started itself.
 """
 
+import contextlib
 import json
 import socket
 import threading
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, NoReturn, override
 
 import pytest
 import test_pc_processes
-from rust_desktop_plugin import Nowhere
+from rust_desktop_plugin import EDITOR, Nowhere
 from rust_relay import Relay
 
 from jarvis_host.pc import processes, rustprocesses
 from jarvis_host.pc.rustprocesses import RustProcesses
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
     from jarvis_host.pc.processes import Listing, ProcessOps, Window
@@ -93,30 +97,51 @@ def _rust_processes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path_factory.mktemp("hyprland") / "socket"
+    entries = tmp_path_factory.mktemp("applications")
+    (entries / "editor.desktop").write_text(EDITOR, encoding="utf-8")
 
     class Processes(RustProcesses):
-        """The process tools of one test. Python lists nothing."""
+        """The process tools of one test. Python lists and checks nothing."""
 
         def __init__(self, **given: Any) -> None:  # ruff: ignore[any-type] - as `ProcessOps` takes them
             super().__init__(processes_program, **given)
 
         @override
         def look(self, args: dict[str, Any]) -> Listing:
-            served = _Hyprland(self._windows, path)
             change = threading.Timer(_READ_FIRST_S, self._sleep, [processes.CPU_SAMPLE_S])
             if "name" not in args:
                 change.start()
             try:
-                with pytest.MonkeyPatch.context() as patch:
-                    patch.setattr(rustprocesses.hyprland, "socket_path", lambda: path)
-                    patch.setattr(processes.ProcessOps, "look", _python)
+                with self._served():
                     return super().look(args)
             finally:
                 change.cancel()
+
+        @override
+        def check(self, pid: int, program: str, start: int) -> None:
+            with self._served():
+                super().check(pid, program, start)
+
+        @override
+        def end(self, pid: int, program: str, start: int, *, force: bool) -> bool:
+            return processes.ProcessOps.end(self, pid, program, start, force=force)
+
+        @contextlib.contextmanager
+        def _served(self) -> Generator[None]:
+            """Serve the test's windows, and let Python answer nothing itself."""
+            served = _Hyprland(self._windows, path)
+            try:
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(rustprocesses.hyprland, "socket_path", lambda: path)
+                    patch.setattr(rustprocesses, "application_dirs", lambda: [entries])
+                    patch.setattr(processes.ProcessOps, "look", _python)
+                    patch.setattr(processes.ProcessOps, "check", _python)
+                    yield
+            finally:
                 served.close()
 
     monkeypatch.setattr(test_pc_processes, "ProcessOps", Processes)
 
 
-def _python(_ops: ProcessOps, args: dict[str, Any]) -> Listing:
-    pytest.fail(f"the program did not list the processes of {args}")
+def _python(_ops: ProcessOps, *asked: object) -> NoReturn:
+    pytest.fail(f"the program did not answer for {asked}")

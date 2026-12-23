@@ -12,7 +12,7 @@ class ToolsConfig(BaseModel):
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
-    windows and installed programs, `commands` shell commands, and `processes` the list of running
+    windows and installed programs, `commands` shell commands, and `processes` running
     programs. Empty `program`: the one built in the checkout's `host-rs/`.
     """
 

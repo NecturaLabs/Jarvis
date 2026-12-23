@@ -92,6 +92,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
 | `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
 | `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
+| `tools-processes/src/stop.rs` | One process checked, told to end and waited for |
 | `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |

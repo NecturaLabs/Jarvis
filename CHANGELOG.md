@@ -31,8 +31,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - `jarvis-tools` can also list, change and close the open windows, take screenshots, and find and open your programs,
   Steam games and web pages. It is off by default: set `desktop = "rust"` under `[tools]`.
-- `jarvis-tools` can also list your running programs. Python still stops and watches them. It is off by default: set
-  `processes = "rust"` under `[tools]`.
+- `jarvis-tools` can also list your running programs and stop the one you mean. Python still watches them. It is off by
+  default: set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public

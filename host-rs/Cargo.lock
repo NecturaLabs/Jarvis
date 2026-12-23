@@ -1020,8 +1020,10 @@ dependencies = [
 name = "jarvis-tools-processes"
 version = "0.1.0"
 dependencies = [
+ "jarvis-system",
  "jarvis-tools-desktop",
  "jarvis-tools-web",
+ "rustix",
  "serde",
  "serde_json",
  "unicode-properties",

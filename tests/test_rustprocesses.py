@@ -1,15 +1,25 @@
-"""What Python does with the list of processes `jarvis-tools` makes, and without one."""
+"""What Python does with what `jarvis-tools` says of processes, and without the program."""
 
+import signal
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from scripted_program import scripts
-from test_pc_processes import NOW, OWNER, PAGE, SELF, TICKS, FakeProc
+from test_pc_processes import NOW, OWNER, PAGE, SELF, TICKS, FakeProc, FakeStopper
 
 from jarvis.config_tools import ToolsConfig
-from jarvis.operations import request_scope
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    Result,
+    UncertainOutcomeError,
+    request_scope,
+)
+from jarvis.policy import Origin
+from jarvis_host.pc.desktopapps import application_dirs
 from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.rustprocesses import RustProcesses, process_ops
+from jarvis_host.pc.rustprocesses import WITHIN_S, RustProcesses, process_ops
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -32,13 +42,14 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
         yield make
 
 
-def _ops(script: Scripted, proc: FakeProc) -> RustProcesses:
+def _ops(script: Scripted, proc: FakeProc, stopper: FakeStopper | None = None) -> RustProcesses:
     return RustProcesses(
         script.link,
         proc=proc.root,
         uid=OWNER,
         self_pid=SELF,
         windows=list,
+        stopper=stopper or FakeStopper(),
         clock=lambda: NOW,
         ticks_per_s=TICKS,
         page_size=PAGE,
@@ -56,7 +67,7 @@ def proc(tmp_path: Path) -> FakeProc:
 def test_the_program_is_told_where_to_look_and_its_list_may_be_stopped_from(
     program: Make, proc: FakeProc
 ) -> None:
-    script = program(f"answer(hear(), done={_DONE!r})\nhear()\n")
+    script = program(f"answer(hear(), done={_DONE!r})\nanswer(hear(), done=None)\nhear()\n")
     ops = _ops(script, proc)
 
     with request_scope(foreign=False) as request:
@@ -68,7 +79,7 @@ def test_the_program_is_told_where_to_look_and_its_list_may_be_stopped_from(
 
     assert (found.text, found.note) == (_DONE["text"], "Take one.")
     assert (bound["program"], bound["started"]) == ("orbit", 500_000)
-    call = script.told[1]
+    call, check = script.told[1:]
     assert (call["name"], call["args"]) == ("find_processes", {"name": "orbit"})
     assert call["setting"] == {
         "processes": str(proc.root),
@@ -79,7 +90,10 @@ def test_the_program_is_told_where_to_look_and_its_list_may_be_stopped_from(
         "page": PAGE,
         "processors": 4,
         "socket": None,
+        "entries": [str(folder) for folder in application_dirs()],
     }
+    assert check["args"] == {"pid": 4242, "program": "orbit", "started": 500_000}
+    assert (check["name"], check["setting"]) == ("check_process", call["setting"])
 
 
 def test_a_name_that_is_none_is_said_in_the_one_shape(program: Make, proc: FakeProc) -> None:
@@ -116,3 +130,96 @@ def test_the_settings_choose_who_lists_them(tmp_path: Path, side: Any, kind: typ
 
     assert type(process_ops(settings)) is kind
     assert type(process_ops(ToolsConfig())) is ProcessOps
+
+
+def _stopped(ops: RustProcesses, *, force: bool = False) -> Result:
+    """Stop the process that a request was shown, from its listing on."""
+    with request_scope(foreign=False) as request:
+        ops.find({"name": "orbit"})
+        request.next_message()
+        return ops.stop(ops.prepare({"pid": 4242, "force": force}))
+
+
+_FOUND = f"answer(hear(), done={_DONE!r})\n"  # the listing, then what is made of the check
+_MAY = f"{_FOUND}answer(hear(), done=None)\n"
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("ended", [False, True])
+def test_the_program_stops_the_process_it_is_told_and_only_it(
+    program: Make, proc: FakeProc, *, force: bool, ended: bool
+) -> None:
+    script, stopper = (
+        program(f"{_MAY}answer(hear(), done={{'ended': {ended}}})\nhear()\n"),
+        FakeStopper(),
+    )
+
+    said = _stopped(_ops(script, proc, stopper), force=force)
+
+    assert said.ok is ended
+    assert ("orbit has ended." in said.text) is ended
+    assert (stopper.opened, stopper.sent) == ([], [])
+    call = script.told[3]
+    until = call["args"].pop("until")
+    assert 0 < until - time.clock_gettime(time.CLOCK_BOOTTIME) <= WITHIN_S / 2
+    listed = {"pid": 4242, "program": "orbit", "started": 500_000}
+    assert (call["name"], call["args"]) == ("stop_process", {**listed, "force": force})
+
+
+@pytest.mark.parametrize("before", [_FOUND, _MAY], ids=["check", "stop"])
+@pytest.mark.parametrize("kind", ["refused", "operation"])
+def test_what_the_program_does_not_stop_is_not_stopped_by_python(
+    program: Make, proc: FakeProc, before: str, kind: str
+) -> None:
+    failed = {"kind": kind, "text": "that one stays", "note": "Say so.", "origin": "process"}
+    stopper = FakeStopper()
+    ops = _ops(program(f"{before}answer(hear(), failed={failed!r})\nhear()\n"), proc, stopper)
+
+    with pytest.raises(OperationError, match="that one stays") as raised:
+        _stopped(ops)
+
+    assert isinstance(raised.value, OperationRefusedError) is (kind == "refused")
+    assert (raised.value.note, raised.value.origin) == ("Say so.", Origin.PROCESS)
+    assert (stopper.opened, stopper.sent) == ([], [])
+
+
+def test_a_process_is_not_told_to_stop_again_when_the_program_ended_with_the_call(
+    program: Make, proc: FakeProc
+) -> None:
+    stopper = FakeStopper()
+
+    with pytest.raises(UncertainOutcomeError, match="orbit may or may not have been told"):
+        _stopped(_ops(program(f"{_MAY}hear()\n"), proc, stopper))
+
+    assert (stopper.opened, stopper.sent) == ([], [])
+
+
+@pytest.mark.parametrize("left", [None, "Z", "R"], ids=["nothing", "its number", "another"])
+def test_a_process_that_is_gone_has_ended_though_the_program_did_not_say_so(
+    program: Make, proc: FakeProc, monkeypatch: pytest.MonkeyPatch, left: str | None
+) -> None:
+    stopper = FakeStopper()
+    script = program(f"{_MAY}hear()\n")
+    ops = _ops(script, proc, stopper)
+    call = script.link.call
+
+    def asked(name: str, args: dict[str, Any], **how: Any) -> dict[str, Any] | None:  # ruff: ignore[any-type] - as `ToolProgram.call`
+        said = call(name, args, **how)
+        if name == "stop_process":
+            proc.remove(4242)
+            if left is not None:
+                start = 500_000 if left == "Z" else 600_000
+                proc.add(4242, "orbit", state=left, start=start)
+        return said
+
+    monkeypatch.setattr(script.link, "call", asked)
+
+    assert _stopped(ops).text == "orbit has ended."
+    assert stopper.sent == []
+
+
+def test_python_stops_it_when_there_is_no_program(program: Make, proc: FakeProc) -> None:
+    stopper = FakeStopper()
+
+    assert _stopped(_ops(_absent(program), proc, stopper)).text == "orbit has ended."
+    assert stopper.sent == [(4242, signal.SIGTERM)]

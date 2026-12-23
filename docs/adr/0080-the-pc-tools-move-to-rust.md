@@ -62,10 +62,15 @@ could say what had changed.
   past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
   command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.
 - **The list of running programs has a setting of its own**, `[tools] processes`, `python` by default. It covers
-  `find_processes`. The program reads the processes and Hyprland's windows and says which of them are never stopped.
-  Python still decides whose request may stop one, remembers which PIDs a request was shown, and stops and watches them.
+  `find_processes` and `stop_process`. The program reads the processes and Hyprland's windows, says which of them are
+  never stopped, and stops one. Python still decides whose request may stop one, remembers which PIDs a request was
+  shown, and watches them.
   The program is not Jarvis's own process, so it is told that one and counts itself as Jarvis, too. The words, the limits
   and the names of what is never stopped are in `contracts/processes.json`.
+- **A process is stopped only as it was listed**, by its PID, its program and when it started. The program holds it by a
+  pidfd first, checks it while it is held and signals only what it holds, so a PID that another process got is never
+  signalled. It signals nothing later than 5 seconds after Python asked. A stop that got no answer is not made again:
+  Jarvis looks whether the process is gone, and else says that it may or may not have been told to stop.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences

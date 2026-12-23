@@ -67,7 +67,8 @@ MAX_TITLE: Final[int] = _LIMITS["title"]
 MAX_PROGRAM: Final[int] = _LIMITS["program"]
 MIN_SPOKEN: Final[int] = _LIMITS["spoken_least"]  # one letter is no name
 MAX_PID = 4_194_304  # PID_MAX_LIMIT on 64-bit Linux
-STOP_WAIT_S = 3.0
+STOP_WAIT_S: Final[float] = _LIMITS["stop_wait_s"]
+MAX_GAME: Final[int] = _LIMITS["game"]  # characters shown of a fullscreen game's name
 COMM_MAX: Final[int] = _LIMITS["command"]  # a command name is cut to this many characters
 PF_KTHREAD = 0x00200000
 KTHREADD = 2
@@ -856,7 +857,7 @@ class ProcessOps:
             raise OperationError(msg)
         return target
 
-    def _check(self, pid: int, program: str, start: int) -> None:
+    def check(self, pid: int, program: str, start: int) -> None:
         """Refuse unless `pid` is still the listed process and still not protected.
 
         Raises:
@@ -866,11 +867,11 @@ class ProcessOps:
         table = self._table()
         proc = table.get(pid)
         if proc is None or proc.start != start or self._program(proc) != program:
-            msg = f"PID {pid} is no longer the {program} that was listed."
-            raise OperationError(msg, origin=Origin.PROCESS, note="Nothing was stopped.")
+            msg = _said("stop", "another", pid=pid, program=program)
+            raise OperationError(msg, origin=Origin.PROCESS, note=_said("stop", "nothing"))
         reason = self._protection(proc, table, self._guarded(table))
         if reason is not None:
-            msg = f"PID {pid} is never stopped: {reason}."
+            msg = _said("stop", "never", pid=pid, why=reason)
             raise OperationRefusedError(msg)
         self._spare_fullscreen(pid, program, table)
 
@@ -890,8 +891,8 @@ class ProcessOps:
         try:
             windows = self._windows()
         except Exception as exc:
-            msg = "the window list could not be read, so nothing was stopped."
-            raise OperationError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER) from exc
+            msg = _said("stop", "no_windows")
+            raise OperationError(msg, origin=Origin.PROCESS, note=_said("stop", "tell")) from exc
         tree = {pid}
         for child in sorted(table):
             if pid in self._chain(child, table):
@@ -903,12 +904,9 @@ class ProcessOps:
             # A workspace that is not named could be any: it is never taken to be another one.
             game = next((g for g in games if _may_share(g, window)), None)
             if game is not None:
-                msg = (
-                    f"{program} has a window beside the fullscreen "
-                    f"{_printable(game.klass, 40) or 'window'}, "
-                    "which can crash when the windows around it change."
-                )
-                raise OperationRefusedError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER)
+                name = _printable(game.klass, MAX_GAME) or _said("stop", "window")
+                msg = _said("stop", "beside_game", program=program, game=name)
+                raise OperationRefusedError(msg, origin=Origin.PROCESS, note=_said("stop", "tell"))
 
     def watched(self, pid: int) -> tuple[str, int]:
         """Return the program and start time of a PID `find_processes` listed in this request.
@@ -997,7 +995,7 @@ class ProcessOps:
                 "audio, and this one was not."
             )
             raise OperationRefusedError(msg)
-        self._check(pid, program, start)
+        self.check(pid, program, start)
         return {
             "pid": pid,
             "force": bool(args["force"]),
@@ -1009,33 +1007,12 @@ class ProcessOps:
     def stop(self, args: dict[str, Any]) -> Result:
         """Stop the bound process, if it is still that process, and say whether it ended.
 
-        Raises:
-            OperationError: what `prepare` refuses, checked again with the process held, or the
-                process ended or could not be reached before the signal.
+        What `prepare` refuses is refused here too: it is checked again with the process held.
         """
         bound = args if "started" in args else self.prepare(args)
         pid, program, start = int(bound["pid"]), str(bound["program"]), int(bound["started"])
         self._listed(self._owner_request(), pid)
-        try:
-            handle = self._stopper.open(pid)
-        except ProcessLookupError as exc:
-            msg = f"{program} (PID {pid}) has already ended."
-            raise OperationError(msg, origin=Origin.PROCESS) from exc
-        except OSError as exc:
-            log.warning("%s (PID %s) could not be reached: %s", program, pid, exc)
-            msg = f"{program} (PID {pid}) could not be reached."
-            raise OperationError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER) from exc
-        try:
-            self._check(pid, program, start)
-            signum = signal.SIGKILL if bound["force"] else signal.SIGTERM
-            try:
-                self._stopper.send(handle, signum)
-            except ProcessLookupError as exc:
-                msg = f"{program} (PID {pid}) has already ended."
-                raise OperationError(msg, origin=Origin.PROCESS) from exc
-            ended = self._stopper.wait(handle, STOP_WAIT_S)
-        finally:
-            self._stopper.close(handle)
+        ended = self.end(pid, program, start, force=bool(bound["force"]))
         if ended:
             return Result(f"{program} has ended.", Origin.PROCESS)
         return Result(
@@ -1049,6 +1026,32 @@ class ProcessOps:
             acted=True,
             note="Only if the owner asks, stop it again with force=true.",
         )
+
+    def end(self, pid: int, program: str, start: int, *, force: bool) -> bool:
+        """Tell the listed process to end, and return whether it did in `STOP_WAIT_S`.
+
+        Raises:
+            OperationError: it ended before, could not be reached, or `check` refuses it.
+        """
+        gone = _said("stop", "ended_before", program=program, pid=pid)
+        unreached = _said("stop", "unreached", program=program, pid=pid)
+        try:
+            handle = self._stopper.open(pid)
+        except ProcessLookupError as exc:
+            raise OperationError(gone, origin=Origin.PROCESS) from exc
+        except OSError as exc:
+            log.warning("%s (PID %s) could not be reached: %s", program, pid, exc)
+            note = _said("stop", "tell")
+            raise OperationError(unreached, origin=Origin.PROCESS, note=note) from exc
+        try:
+            self.check(pid, program, start)
+            try:
+                self._stopper.send(handle, signal.SIGKILL if force else signal.SIGTERM)
+            except ProcessLookupError as exc:
+                raise OperationError(gone, origin=Origin.PROCESS) from exc
+            return self._stopper.wait(handle, STOP_WAIT_S)
+        finally:
+            self._stopper.close(handle)
 
     def operations(self) -> list[Operation]:
         """Return `find_processes` and `stop_process`."""
