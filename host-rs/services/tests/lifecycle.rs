@@ -217,34 +217,31 @@ fn a_start_on_a_terminal_waits_for_the_model() {
 }
 
 #[test]
-fn a_changed_setting_restarts_a_running_voice_and_never_the_model() {
-    let restarted = |state: &str, fails: bool, wait: bool| {
+fn a_changed_setting_restarts_a_running_voice_and_leaves_the_model_as_it_is() {
+    let cases = include_str!("../../../contracts/cases/voice-restarts.json");
+    let cases: Value = serde_json::from_str(cases).unwrap();
+    let cases = cases["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 10);
+    for case in cases {
         let home = tempfile::tempdir().unwrap();
         let home = home.path().to_str().unwrap();
-        laid_out::write(home, "units/jarvis.service", &format!("{state}\n").into());
         laid_out::write(home, "bin/", &"".into());
-        if fails {
-            laid_out::write(home, "units/try-restart.fails", &"".into());
+        for (unit, state) in case["units"].as_object().unwrap() {
+            let state = format!("{}\n", state.as_str().unwrap());
+            laid_out::write(home, &format!("units/{unit}"), &state.into());
+        }
+        if case["fails"] == true {
+            laid_out::write(home, "units/restart.fails", &"".into());
         }
         fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
         let place = laid_out::place(home, false, &Value::Null);
         let mut said = Said::default();
-        let done = restart_running_voice(&place, &mut said, wait);
+        let restarted = restart_running_voice(&place, &mut said, case["at_once"] != true);
         let calls = fs::read_to_string(format!("{home}/calls")).unwrap();
-        (done, said.err, calls)
-    };
-    let asked = "--user is-active jarvis.service\n";
-    let restart = "--user reset-failed jarvis.service\n\
-                   --user try-restart jarvis.service --job-mode=ignore-requirements";
-    for state in ["inactive", "failed"] {
-        let left = (true, String::new(), asked.to_owned());
-        assert_eq!(restarted(state, false, true), left);
+        let calls: Vec<_> = calls.lines().map(|call| &call["--user ".len()..]).collect();
+        assert_eq!(serde_json::json!(calls), case["calls"], "{}", case["about"]);
+        assert_eq!(restarted, case["restarted"] == true, "{}", case["about"]);
+        let told = said.err.contains("still runs on the old settings");
+        assert_eq!(told, !restarted, "{}", case["about"]);
     }
-    let (done, said, calls) = restarted("active", false, true);
-    assert_eq!((done, said), (true, String::new()));
-    assert_eq!(calls, format!("{asked}{restart}\n"));
-    let (_, _, calls) = restarted("active", false, false);
-    assert_eq!(calls, format!("{asked}{restart} --no-block\n"));
-    let (done, said, _) = restarted("active", true, true);
-    assert!(!done && said.contains("still runs on the old settings"));
 }

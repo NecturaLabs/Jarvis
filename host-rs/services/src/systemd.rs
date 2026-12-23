@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, Read as _},
+    path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant, SystemTime},
@@ -10,7 +11,12 @@ use std::{
 use jiff::{civil::DateTime, tz::TimeZone};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-use crate::{contract::said, lifecycle::Talk, place::Place};
+use crate::{
+    contract::said,
+    lifecycle::Talk,
+    place::Place,
+    units::{JARVIS, SPEECH},
+};
 
 /// For a start or a stop. The model server takes up to 45 seconds to stop.
 const CHANGE: Duration = Duration::from_secs(120);
@@ -23,6 +29,24 @@ const NO_TIME: Timespec = Timespec {
 
 pub struct Systemd<'a> {
     pub place: &'a Place,
+}
+
+pub(crate) fn has_speech(place: &Place) -> bool {
+    Path::new(&format!("{}/{SPEECH}", place.unit_folder())).is_file()
+}
+
+/// What `systemctl` is told to `start` or `restart` the voice service and nothing more.
+///
+/// Its unit wants the model server, so a plain start or restart would load a model that is off.
+/// Without what the unit wants, a start has to name its speech process: in the same call, for it
+/// stops at once while nobody needs it. A restart finds that process running and leaves it.
+pub(crate) fn voice_job(place: &Place, verb: &'static str, model_runs: bool) -> Vec<&'static str> {
+    let mut args = vec![verb, JARVIS];
+    if !model_runs {
+        args.extend((verb == "start" && has_speech(place)).then_some(SPEECH));
+        args.push("--job-mode=ignore-requirements");
+    }
+    args
 }
 
 impl Systemd<'_> {

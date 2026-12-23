@@ -16,10 +16,9 @@ use crate::{
     files,
     lifecycle::changed_since,
     memory, mode,
-    place::Place,
     steps::{State, Steps, Trouble, failed},
     strata::{Role, Strata},
-    systemd::moment,
+    systemd::{has_speech, moment, voice_job},
     units::{JARVIS, SPEECH, STRATA},
 };
 
@@ -80,17 +79,8 @@ impl Ran {
     }
 
     /// Starts the voice service as it ran.
-    ///
-    /// Its unit wants the model server, so a plain start would load a model that was off. Without
-    /// what the unit wants, its speech process has to be named: in the same call, for it stops at
-    /// once while nobody needs it.
     pub fn start_voice(self, steps: &mut Steps<'_>, within: &Path) -> Result<(), Trouble> {
-        let mut args = vec!["start", JARVIS];
-        if !self.server {
-            args.extend(has_speech(steps.place).then_some(SPEECH));
-            args.push("--job-mode=ignore-requirements");
-        }
-        steps.systemctl(within, &args)
+        steps.systemctl(within, &voice_job(steps.place, "start", self.server))
     }
 
     /// Waits until those that ran answer. `far` is a model server on another computer, which is not
@@ -104,10 +94,6 @@ impl Ran {
             _ => steps.updated(root, &args),
         }
     }
-}
-
-fn has_speech(place: &Place) -> bool {
-    Path::new(&format!("{}/{SPEECH}", place.unit_folder())).is_file()
 }
 
 /// One update, with all it takes to undo it.

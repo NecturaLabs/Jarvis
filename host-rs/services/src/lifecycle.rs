@@ -23,7 +23,7 @@ use crate::{
     place::Place,
     profile::write_strata_profile,
     strata::{Role, Strata, set},
-    systemd::Systemd,
+    systemd::{Systemd, voice_job},
     units::{self, JARVIS, SPEECH, STRATA},
 };
 
@@ -121,9 +121,8 @@ impl Action {
 /// Restarts the voice service if it runs, for a setting that changed. Returns `false`, and says so,
 /// when it runs on the old settings.
 ///
-/// It never starts the model server: the unit of the voice service wants it, so a plain restart
-/// would load a model that was off. With `wait` off it returns once systemd took the restart, as the
-/// voice service itself needs, which would be ended while it waits.
+/// A model server that is off stays off. With `wait` off it returns once systemd took the restart, as
+/// the voice service itself needs, which would be ended while it waits.
 pub fn restart_running_voice(place: &Place, talk: &mut dyn Talk, wait: bool) -> bool {
     let systemd = Systemd { place };
     if systemd.state(JARVIS) != "active" {
@@ -131,8 +130,8 @@ pub fn restart_running_voice(place: &Place, talk: &mut dyn Talk, wait: bool) -> 
     }
     // Each restart counts for the limit of starts, and a few settings changed in a row reach it.
     systemd.run(&["reset-failed", JARVIS], talk);
-    let mut args = vec!["try-restart", JARVIS, "--job-mode=ignore-requirements"];
-    args.extend((!wait).then_some("--no-block"));
+    let mut args = Vec::from_iter((!wait).then_some("--no-block"));
+    args.extend(voice_job(place, "restart", systemd.runs(STRATA)));
     let done = systemd.run(&args, talk) == 0;
     if !done {
         talk.warn(&said("voice_on_old_settings", &[]));

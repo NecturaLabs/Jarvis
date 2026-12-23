@@ -1,10 +1,10 @@
 #!/bin/sh
-# Stands in for `systemctl` in the cases of lifecycle.json, setup.json and own-updates.json. It keeps
-# each unit's state in a file of its name in ../units and writes down every call. A unit with a file
-# `<name>.skips` does not start, though the call succeeds, as when a condition fails; one with
-# `<name>.fails` fails the call, and so does a verb of that name. One with `<name>.breaks` fails as
-# many starts as that file has lines, and is `failed` then. A start also starts what `<name>.wants`
-# names, unless it is told to ignore that.
+# Stands in for `systemctl` in the cases of lifecycle.json, setup.json, voice-restarts.json and own-
+# updates.json. It keeps each unit's state in a file of its name in ../units and writes down every
+# call. A unit with a file `<name>.skips` does not start, though the call succeeds, as when a
+# condition fails; one with `<name>.fails` fails the call, and so does a verb of that name. One with
+# `<name>.breaks` fails as many starts as that file has lines, and is `failed` then. A start also
+# starts what `<name>.wants` names, unless it is told to ignore that.
 here=${0%/*}/..
 printf '%s\n' "$*" >>"${here}/calls"
 [ "$1" = --user ] || exit 9
