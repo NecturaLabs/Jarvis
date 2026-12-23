@@ -56,7 +56,9 @@ could say what had changed.
   write) and whether Python has hung up. So a command that runs always has its scope, and whoever ends the scope ends the
   command. When the program is killed first, the line of bash hears the end of the socket and never starts the command.
   Killed later, the program takes the command with it (`setpriv --pdeathsig`), and Python ends the scope by its name, says
-  that what the command did is not known, and does not run it again. Before, a command that was stopped in its first
+  that what the command did is not known, and does not run it again. A command in the background that is stopped while it
+  starts ends, too, and is never said to run. One case is left, in Python as well: when Jarvis and the program are killed
+  together, nobody ends the scope of a `pc_shell` command. What it had started goes on until its time limit. Before, a command that was stopped in its first
   moments could go on in a scope that was made only after it had been "ended".
 - **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
   past its limit ends the program it was given to, so with one program for all a file or a web call could end a running

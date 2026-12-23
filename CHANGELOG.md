@@ -1300,6 +1300,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
   When a stopped command was not seen to end, Jarvis says that something of it may still be running.
+- A command in the background that you stop while it starts ends at once. It went on before, and Jarvis said seconds later
+  that it was running.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.

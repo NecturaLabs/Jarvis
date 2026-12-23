@@ -24,8 +24,9 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final
 
 import certifi
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.logline import event
+from jarvis.operations import OperationStoppedError
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import START_S, end, hang_up, log_level
 
@@ -43,6 +44,7 @@ SEND_S = 5.0  # for the program to take a line
 # For the program to end once its socket is closed. It may be renewing a Spotify login first, and a
 # new token it could not save would be lost.
 LAST_S = 30.0
+_STOPPED: Final[str] = contract.MEDIA["said"]["watch"]["stopped"]
 CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
@@ -98,17 +100,22 @@ class _Waiting:
     answers: queue.SimpleQueue[dict[str, Any] | None]
     until: float
     stopped: Callable[[], bool] | None
+    only_reads: bool = False
 
     def next(self, stop: Callable[[], None]) -> dict[str, Any] | None:
         """Return the next line, or None when the program has ended.
 
-        `stop` tells the program, once, that the call is not wanted; it then has `LAST_S`.
+        `stop` tells the program, once, that the call is not wanted; it then has `LAST_S`. What
+        only reads is not waited for then.
 
         Raises:
+            OperationStoppedError: the call only reads, and is not wanted any more.
             TimeoutError: none came in time.
         """
         while (left := self.until - time.monotonic()) > 0:
             if self.stopped is not None and self.stopped():
+                if self.only_reads:
+                    raise OperationStoppedError(_STOPPED)
                 stop()
                 self.until, self.stopped = min(self.until, time.monotonic() + LAST_S), None
                 continue
@@ -153,6 +160,7 @@ class ToolProgram:
         redirect: Callable[[str], bool] | None = None,
         back: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
         stopped: Callable[[], bool] | None = None,
+        only_reads: bool = False,
     ) -> dict[str, Any] | None:
         """Return the result of one call, None when the program does not take it, or an empty one.
 
@@ -160,7 +168,9 @@ class ToolProgram:
         `redirect` is asked before the program follows a redirect to an address; without it none is
         followed. `back` is given what else the program says while the call runs, and returns the
         fields to answer with, or None for something that needs no answer. Once `stopped` turns
-        true the program is asked to end what the call started, and to answer then.
+        true the program is asked to end what the call started, and to answer then. A call that
+        `only_reads` is left at once instead, by an `OperationStoppedError`. The program is not
+        taken to hang then: another call may have something running in it.
 
         Raises:
             TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
@@ -187,7 +197,7 @@ class ToolProgram:
         if running is None:
             return None
         hung = False
-        waiting = _Waiting(answers, until, stopped)
+        waiting = _Waiting(answers, until, stopped, only_reads)
         stop = functools.partial(self._tell, running, type="stop", id=ident)
         try:
             while (said := waiting.next(stop)) is not None and said["type"] != "tool_result":

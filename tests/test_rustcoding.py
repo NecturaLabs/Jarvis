@@ -112,6 +112,18 @@ def test_the_program_is_given_the_boundary_and_the_limits(project: Path) -> None
     assert ran == []
 
 
+def test_looking_up_the_folder_ends_with_the_request(project: Path) -> None:
+    ops, program, _ = _made(project, bind_project={"done": str(project)})
+
+    with request_scope(foreign=False, cancelled=lambda: True) as request:
+        ops.folder(str(project))
+    ops.stop({"id": "abc"})
+
+    looked, stopped = (given for _, _, given in program.calls)
+    assert (looked["stopped"], looked["only_reads"]) == (request.cancelled, True)
+    assert (stopped["stopped"], stopped["only_reads"]) == (None, False)
+
+
 def test_python_does_all_of_it_when_there_is_no_program(project: Path) -> None:
     ops, _, ran = _made(project)
 
