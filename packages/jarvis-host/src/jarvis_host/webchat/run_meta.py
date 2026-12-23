@@ -12,6 +12,7 @@ from jarvis.transcript import SESSION_ID
 from jarvis_host.webchat.chaterrors import ChatBusyError, ChatStoppedError
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
 from jarvis_host.webchat.runs import ProfileLease, Run
+from jarvis_host.webchat.stopped_turns import keep_waiting
 from jarvis_host.webchat.store import chat_id
 from jarvis_host.webchat.wire import CHECKPOINT_VERSION, ENGINE_CHECKPOINT, clean_checkpoint
 
@@ -251,15 +252,10 @@ def cut_meta(file: Path, chats: Chats) -> dict[str, object] | str | None:
 
 def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resume] | str | None:
     """Under the profile lease, restore a cut run or return its already committed chat ID."""
-    stopped = file.with_suffix(".stopped")  # `host-rs/web/src/runs/run.rs` notes a stop there
-    meta = None if stopped.exists() else cut_meta(file, chats)
+    meta = cut_meta(file, chats)
     events = file.with_suffix(".ndjson")
     if not isinstance(meta, dict):
-        events.unlink(missing_ok=True)
-        events.with_suffix(".cursor").unlink(missing_ok=True)
-        discard_pictures(file)
-        file.unlink(missing_ok=True)
-        stopped.unlink(missing_ok=True)
+        _forget(file)
         return meta
     run = Run.restore(
         events,
@@ -271,4 +267,25 @@ def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resum
         started_at=float(str(meta["started_at"])),
     )
     resume = Resume.from_meta(meta)
-    return run, meta, resume
+    how = _noted_stop(file)
+    if how is None:
+        return run, meta, resume
+    is_kept = keep_waiting(chats, run, meta, resume, replaced=how == b"replaced")
+    _forget(file)
+    return run.chat if is_kept else None
+
+
+def _noted_stop(file: Path) -> bytes | None:
+    """Return how the Rust program was asked to stop this run (`host-rs/web/src/runs/run.rs`)."""
+    try:
+        return file.with_suffix(".stopped").read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _forget(file: Path) -> None:
+    file.with_suffix(".ndjson").unlink(missing_ok=True)
+    file.with_suffix(".cursor").unlink(missing_ok=True)
+    discard_pictures(file)
+    file.unlink(missing_ok=True)
+    file.with_suffix(".stopped").unlink(missing_ok=True)

@@ -117,10 +117,17 @@ struct Hear {
 impl Hears for Hear {
     fn event(&mut self, kind: &str, values: Map<String, Value>) {
         self.run.make(kind, values);
+        if kind == "steered" {
+            // The reply may be saved with them before there is another checkpoint.
+            self.meta.took = self.run.inbox.taken();
+            block_in_place(|| self.run.save(&self.meta));
+        }
     }
 
     async fn checkpoint(&mut self, state: Box<RawValue>) {
         self.meta.checkpoint = Some(state);
+        self.meta.took = self.run.inbox.taken();
+        self.meta.in_checkpoint = self.meta.took.len();
         block_in_place(|| {
             if !self.run.save(&self.meta) {
                 return;
@@ -615,7 +622,7 @@ impl Life {
         if seated.is_err() {
             // Before its place in the line is another's.
             let how = ticket.told();
-            let is_kept = how.asked && is_kept && self.keep(message, how.replaced).await;
+            let is_kept = how.asked && is_kept && self.keep(message, how.replaced).await?;
             return Err(Ends::Stopped { is_kept });
         }
         let line = "An answer to a message begins";
@@ -644,12 +651,12 @@ impl Life {
     }
 
     /// Saves a message that was stopped in the line, and says whether there was a reason to.
-    async fn keep(&self, message: Message<'_>, replaced: bool) -> bool {
-        let Ok(work) = self.work(&Asked::Keep { message, replaced }).await else {
-            return false;
-        };
-        let answer = work.answer(std::future::pending()).await;
-        answer.is_ok_and(|kept| kept == true)
+    /// Without the Python server the next start does it.
+    async fn keep(&self, message: Message<'_>, replaced: bool) -> Result<bool, Ends> {
+        let work = self.work(&Asked::Keep { message, replaced }).await;
+        let answer = async { work?.answer(std::future::pending()).await };
+        let answer = answer.await.map_err(|_| Ends::Broken)?;
+        Ok(answer == true)
     }
 
     /// Why a message that waited may not be sent now: it was checked when it was queued, not since.
@@ -900,8 +907,13 @@ impl Life {
             files.sort();
             // A crash between its two files leaves a message in both.
             for file in &files {
-                if let (Some((chat, _)), Some(item)) = (run::names_of(file), queued(file)) {
-                    self.queues.remove(&profile, chat, &item.id);
+                let Some(mut meta) = meta_of(file) else {
+                    continue;
+                };
+                meta.took.truncate(meta.in_checkpoint);
+                meta.took.extend(queued(&meta).map(|item| item.id));
+                for id in &meta.took {
+                    self.queues.remove(&profile, &meta.chat, id);
                 }
             }
             found.push((profile, files));
@@ -966,7 +978,8 @@ impl Life {
         file: &Path,
     ) -> Result<bool, NotYet> {
         let lease = block_in_place(|| lease(&run::folder(&self.root, profile)))?;
-        let queued = block_in_place(|| queued(file));
+        let before = block_in_place(|| meta_of(file));
+        let queued = before.as_ref().and_then(queued);
         let asked = Asked::Recover { profile, file };
         let work = self.work(&asked).await?;
         // Whoever stops it meanwhile stops it in the line: what it did before the cut is kept.
@@ -977,7 +990,15 @@ impl Life {
         }
         let left = left?;
         if !left.is_object() {
-            block_in_place(|| run::forget(file));
+            block_in_place(|| {
+                // The saved reply has all that the agent took.
+                for meta in before.iter().filter(|_| left.is_string()) {
+                    for id in &meta.took {
+                        self.queues.remove(profile, &meta.chat, id);
+                    }
+                }
+                run::forget(file);
+            });
             drop((lease, ticket));
             if let Some(chat) = left.as_str() {
                 self.start_next(profile, Some(chat)).await; // its reply was saved before the cut
@@ -1093,9 +1114,13 @@ fn lease(folder: &Path) -> io::Result<File> {
 }
 
 /// The entry of the queue that a cut request was.
-fn queued(file: &Path) -> Option<Queued> {
-    let meta: Meta = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    Queued::read(&meta.queued?)
+fn queued(meta: &Meta) -> Option<Queued> {
+    Queued::read(meta.queued.as_ref()?)
+}
+
+/// What a cut request was kept with.
+fn meta_of(file: &Path) -> Option<Meta> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
 }
 
 fn log_lost(profile: &str) {

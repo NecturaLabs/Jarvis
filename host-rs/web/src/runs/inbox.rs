@@ -107,6 +107,13 @@ impl Inbox {
         state.taken = count.clamp(state.taken, state.sent);
     }
 
+    /// The IDs of the words that the agent took by now.
+    pub fn taken(&self) -> Vec<String> {
+        let state = self.lock();
+        let taken = state.steers[..state.taken].iter();
+        taken.map(|steer| steer.id.clone()).collect()
+    }
+
     /// The request's file has what the agent took by now. Returns the IDs of those that are new in it.
     pub fn saved(&self) -> Vec<String> {
         let mut state = self.lock();

@@ -47,6 +47,16 @@ pub struct Meta {
     /// The entry of the queue that it was. The Python server reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<Value>,
+    /// The IDs of the added words that the agent took, and how many of them the checkpoint has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub took: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub in_checkpoint: usize,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde asks for it")]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// What a new request is kept with.
@@ -89,6 +99,8 @@ impl Meta {
             images: new.images,
             reconcile: false,
             queued: new.queued,
+            took: Vec::new(),
+            in_checkpoint: 0,
         }
     }
 
@@ -137,11 +149,6 @@ pub struct Owner {
 /// The folder of an account's runs.
 pub fn folder(root: &Path, profile: &str) -> PathBuf {
     root.join("runs").join(profile)
-}
-
-/// The account that a request's file is of.
-pub fn account_of(file: &Path) -> Option<&str> {
-    file.parent()?.file_name()?.to_str()
 }
 
 /// The chat and the request that a file is of. Once a file was only named by its chat.

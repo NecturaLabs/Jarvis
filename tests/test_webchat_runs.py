@@ -1220,6 +1220,26 @@ def test_invalid_recovery_timestamp_never_interrupts_startup(tmp_path: Path, bad
     assert not again.words
 
 
+@pytest.mark.parametrize("how", ["", "replaced"])
+def test_a_request_the_program_noted_as_stopped_does_not_go_on(tmp_path: Path, how: str) -> None:
+    first, worker = _open()
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Long.", request="e" * 32)
+    assert worker.started.wait(5)
+    first.drain(wait_s=10)
+    assert run.file
+    run.file.with_suffix(".stopped").write_text(how)
+    second, again = _open()
+    again.gate.set()
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 0
+    assert not again.words
+    assert not list(run.file.parent.iterdir())
+    _, messages = chats.get(run.chat) or ("", [])
+    # The page gives back the words of a stopped one, but nobody those of a replaced one.
+    assert [message["content"] for message in messages] == (["Long.", ""] if how else [])
+
+
 @pytest.mark.parametrize("resumes", [0, 3])
 def test_restart_after_a_committed_turn_advances_its_queue(tmp_path: Path, resumes: int) -> None:
     first, worker = _open()

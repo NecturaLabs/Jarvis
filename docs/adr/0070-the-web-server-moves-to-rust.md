@@ -292,8 +292,18 @@ sending, following, stopping, steering, queueing and compacting are answered the
 - **One place.** While the program runs, the Python server starts no request. Where it still answers someone itself, it
   asks the program on a socket of its own (`webchat/program_line.py`, `runs/asked.rs`). An account counts as busy while
   the program cannot be asked.
-- **After a restart** the program takes the account's place in the line first, and asks what is left of the request
-  then, so no new message comes between. Accounts do not wait for each other.
+- **After a restart** the program takes a place in the line for each cut request before it answers anybody, so no new
+  message comes between. It then asks what is left of each, and asks again while the Python server cannot say. Accounts
+  do not wait for each other.
+- **Each message is in a file** at any moment. A message that leaves the queue, and words added to a request, stay in the
+  queue's file until the request's own file has them. A request that fails gives them back before its file goes. The
+  request's file names the message of the queue it came from and the added words it has, so what a crash leaves in both
+  files is sent once.
+- **What the work said counts**, also when it ends while the program still tells it something: its last words are read.
+- **A stop** of a request is noted beside its file (`.stopped`) before the page gets its answer. Either server then
+  finishes that stop after a crash. A request that a restart cuts is not told as stopped, because it goes on.
+- **What a finished request left** in its folder is deleted at the next start.
+- **An account follows** with at most 24 pages at once, so it cannot take all the places that pages have.
 - **A stop that came before its message** is also kept as a file beside the runs, for a minute. Both servers read it.
 - **The way back** stays: both servers read the same files. After five crashes the Python server waits for the work under
   way to end, and goes on with what is left.
