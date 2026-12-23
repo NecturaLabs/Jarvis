@@ -134,7 +134,8 @@ class OwnerDetails:
             return Result(_SAID["not_one_line"], ok=False)
         try:
             config.save(base.model_copy(update={"owner": owner}), self._path, base=base)
-        except (OSError, TimeoutError, config.ConfigError) as exc:
+        # A `LookupError` is the TOML library's, for keys written as `owner.name = …`.
+        except (OSError, TimeoutError, config.ConfigError, LookupError) as exc:
             raise OperationError(_SAID["not_saved"].format(person=self._person)) from exc
         self._seen = None  # read the saved file at the next request
         now = {field: getattr(owner, field) for field in given}

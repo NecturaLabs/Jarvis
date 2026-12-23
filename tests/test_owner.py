@@ -267,6 +267,18 @@ def test_a_config_file_that_is_no_text_saves_nothing_and_ends_no_request(
     assert unusable is None or path.read_bytes() == unusable
 
 
+def test_a_change_that_the_settings_cannot_take_says_so_and_saves_nothing(tmp_path: Path) -> None:
+    """The TOML library cannot take a key out beside one that is written `owner.<field> = ...`."""
+    path = tmp_path / "config.toml"
+    path.write_text('owner.name = "Sam"\nowner.about = "Works nights."\n', encoding="utf-8")
+    before = path.read_bytes()
+
+    with pytest.raises(OperationError, match="could not be saved"):
+        _run(OwnerDetails(path), {"name": "", "about": ""})
+
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("person", ["owner", "user"])
 def test_the_words_of_a_refusal_are_those_of_every_other_one(person: str) -> None:
     refused = contract.MEMORY_TOOLS["details"]["refused"].format(person=person)
