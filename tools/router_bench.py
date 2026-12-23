@@ -80,8 +80,9 @@ from jarvis.transcript import Transcript, TranscriptSearch
 from jarvis_host import app, enginelink, osskills, services
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
+from jarvis_host.pc.rustprocesses import process_ops
+from jarvis_host.pc.rustwatch import screen_watch
 from jarvis_host.pc.screenshot import ScreenshotOps
-from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.spotify.api import SpotifyApi
@@ -1131,9 +1132,13 @@ STUBS: dict[str, Stub] = {
     "open_app": _of(lambda a: f"Opened {a.get('app')} on workspace {a.get('where', '1')}."),
     "find_processes": _of(_process_listing, Origin.PROCESS),
     "stop_process": _of(lambda a: f"Stopped PID {a.get('pid')} (discord)."),
-    "pc_stats": _say(
-        "CPU 12% at 48 °C; RAM 21 of 60 GiB; GPU 31% load at 54 °C, VRAM 9.6 of 20 GiB;"
-        " disk / 61% full."
+    "pc_stats": _of(
+        lambda a: (
+            "System disk (Orbit SSD, 1.0 TB): reports no problem, 74% of its life used, 41 °C."
+            if a.get("about") == "disk_health"
+            else "CPU 12% at 48 °C; RAM 21 of 60 GiB; GPU 31% load at 54 °C, VRAM 9.6 of 20 GiB;"
+            " disk / 61% full."
+        )
     ),
     "pc_shell": _say("6.12.0-arch1-1", Origin.SHELL),
     "run_command": _say("Exit status 0.\n12 pass, 0 fail", Origin.SHELL),
@@ -1529,7 +1534,8 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     plant_memories(root)
     spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
     windows = WindowOps()
-    watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
+    shots = ScreenshotOps(windows, root / "screenshots")
+    watch = screen_watch(windows, shots, process_ops(cfg.tools))
     built = app.channel_registry(
         cfg,
         spotify.operations(),

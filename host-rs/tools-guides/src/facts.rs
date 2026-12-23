@@ -1,6 +1,6 @@
 //! What Python and Rust must agree on about guides, from `contracts/skills.json`.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
 
 use jarvis_tools_web::facts::fill;
 use serde::Deserialize;
@@ -95,6 +95,7 @@ pub struct Shipped {
 
 #[derive(Deserialize)]
 pub struct Omarchy {
+    pub root: PathBuf,
     pub file: String,
     pub not_by_voice: Vec<String>,
     pub coding_only: Vec<String>,

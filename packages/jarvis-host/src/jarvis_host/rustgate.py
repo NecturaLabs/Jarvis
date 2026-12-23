@@ -171,13 +171,12 @@ def _answer(line: bytes, ident: str) -> object:
 
 def _known() -> dict[str, Any]:
     """Return a call that may be made, with a text in it for each way to read one."""
-    request = Request(foreign=False, typed="Write notes.txt")
+    request = Request(foreign=False, typed="Remember tea at 5")
     request.saw("web", "\u05d3\u05dc\u05ea \u00c9 http://localhost/a 12")
-    op = Operation.of("write_file", lambda _args: Result("Done."), {"path": "", "part": 1000})
+    op = Operation.of("remember", lambda _args: Result("Done."))
     gate = CallGate(AuditLog(None), {}, ActionRate(None))
     who = SimpleNamespace(foreign=False, private=False, request=request)
-    args = {"path": "notes.txt", "content": "A line"}
-    return gatewire.asked(gate, op, args, who, serious="")
+    return gatewire.asked(gate, op, {"note": "tea at 5"}, who, serious="")
 
 
 class RustGate:

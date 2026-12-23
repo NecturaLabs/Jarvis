@@ -39,6 +39,8 @@ The remaining host registration steps apply only to host operations.
   `SpotifyOps.operations()` in `packages/jarvis-host/src/jarvis_host/spotify/ops.py`. The names in braces of the definition go
   in the dict; `prepare`, `serious` and what else is code are keyword arguments. A limit the code needs too is read with
   `operationdata.limit`. The definition holds:
+  - `offered` when not everyone has it: a channel, front ends, or a flag of `index.json` that must hold; the code that
+    builds it stays free of such rules. Its place in the list goes in the `order` of `index.json`;
   - a name with its area prefix (`spotify_…`); never a name that delegates to another agent (one agent only);
   - a `description` the model reads: what it does and when to pick it, in one or two sentences;
   - `parameters`: a JSON schema object with `"additionalProperties": false`, an `enum` for every closed set

@@ -59,6 +59,8 @@ FREE = re.compile(r"\d+(\.\d+)? GiB (is )?available")
 # Python's log repeats on the error stream what a check of its own says as well.
 LOGGED = re.compile(
     r"could not (ask Voxtype for its models|(ask|read) whether the screen is locked): "
+    # A library that only Python loads says this of some virtual computers.
+    r"|\S* ?\S+ \[W:onnxruntime:"
 )
 # What a parser calls a fault in a file is its own.
 FAULT = re.compile(r"(cannot read the Strata run config \S+: )[^\"]*")
