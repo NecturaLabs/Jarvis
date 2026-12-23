@@ -839,6 +839,11 @@ impl Life {
         }
     }
 
+    /// Whether this program lets nobody in any more: what it set aside goes on after the restart.
+    pub fn is_stopping(&self) -> bool {
+        self.line.is_draining()
+    }
+
     /// Lets nobody in any more and sets aside what runs, for the next start to go on with. Returns
     /// how many that are, once their work has ended.
     pub async fn drain(&self) -> usize {
