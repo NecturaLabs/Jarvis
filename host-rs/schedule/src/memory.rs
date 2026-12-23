@@ -55,11 +55,4 @@ impl Memory {
         let mut looked = self.looked_at.iter();
         looked.find(|(known, _)| known == job).map(|(_, at)| *at)
     }
-
-    /// Takes that job from those that are left, and says whether it was this one.
-    pub(crate) fn end_left(&mut self, job: &Job) -> bool {
-        let was_left = self.left.iter().any(|left| left == job);
-        self.left.retain(|left| left.id != job.id);
-        was_left
-    }
 }

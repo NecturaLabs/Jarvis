@@ -155,9 +155,10 @@ So both must decide the same, and what one side decided the other never decides 
 - **A lost answer.** When a look's answer does not arrive, jobs may have been given out without a word. The next look
   gives again all that came due and has not begun; `begin` lets each run once. It does not go by when the answer went
   missing, as the clock may have been set since.
-- **A file that another program holds** is waited for at most five seconds, and half a second by a look of the voice
-  service, which hears nothing meanwhile. Then the call changes nothing and says so, and the voice service asks again
-  after ten seconds. This holds for Python too.
+- **A file that another program holds** is waited for at most five seconds, and half a second as the voice service
+  looks for jobs or begins one, as it hears nothing meanwhile. Then the call changes nothing and says so, and the voice
+  service asks again after ten seconds. A job that could not begin is kept until then, and the late rules apply to
+  the wait. This holds for Python too.
 - **When to look** (`may_be_due`) stays in Python: it runs between two frames of sound, where a call to a program costs
   too much.
 - **What counts as an entry.** Both sides leave out the same entries of a file that a hand changed: a number in

@@ -1,7 +1,11 @@
 //! The tools `schedule_add`, `schedule_list` and `schedule_cancel`, and what the voice service asks of the
 //! jobs.
 
-use std::{collections::HashMap, path::PathBuf, time::SystemTime};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 use jarvis_system::until::Until;
 use jarvis_tools_web::text::{one_line, strip};
@@ -35,6 +39,9 @@ const TOOLS: [&str; 8] = [
 struct Setting {
     /// The file of jobs.
     file: PathBuf,
+    /// How many seconds to wait for the file's lock.
+    #[serde(default)]
+    wait: f64,
     /// Until when the call may still change something. One that does not say may not.
     #[serde(default)]
     until: Until,
@@ -112,6 +119,7 @@ pub fn call(name: &str, args: Value, setting: Value, zone: &TimeZone) -> Option<
     let clock = || setting.now.unwrap_or_else(now);
     let mut store = Store {
         path: &setting.file,
+        wait: Duration::try_from_secs_f64(setting.wait).unwrap_or_default(),
         until: setting.until,
         clock: &clock,
         steady: setting.steady.unwrap_or_else(steady),

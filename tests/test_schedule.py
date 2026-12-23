@@ -1,5 +1,6 @@
 """Reminders and scheduled requests: when they fall due, the jobs file, and the operations."""
 
+import fcntl
 import json
 import os
 import re
@@ -28,6 +29,7 @@ from jarvis_host.schedule import (
     PAUSE_DUE_S,
     POLL_S,
     RESULT_KEEP_S,
+    BusyError,
     Due,
     Job,
     JobStore,
@@ -2073,6 +2075,35 @@ fcntl.flock(file, fcntl.LOCK_EX)
 print("held", flush=True)
 sys.stdin.read()
 """
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_job_that_a_busy_file_keeps_from_beginning_is_still_to_be_done(
+    tmp_path: Path, *, restarted: bool
+) -> None:
+    _unused, _also, clock = _ops_and_clock(tmp_path)
+    path = tmp_path / "state" / "schedule.json"
+    store = JobStore(path, clock, clock)
+    job = store.add({"text": "pause the music", "action": "do", "in_minutes": 5})
+    clock.now += 300
+    assert [due.job for due in store.take_due()] == [job]
+    if restarted:  # it began then, and nobody knows whether it was done
+        assert store.begin(job) is True
+        store = JobStore(path, clock, clock)
+        assert [due.job for due in store.take_due()] == [job]
+    known = store.memory()
+
+    with path.with_name(f"{path.name}.lock").open() as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        began = time.monotonic()
+        with pytest.raises(BusyError):
+            store.begin(job)
+        assert store.memory() == known
+        with pytest.raises(BusyError):
+            store.look(clock.now, clock.now)
+        assert time.monotonic() - began < 4  # the voice hears nothing meanwhile
+
+    assert store.begin(job) is (None if restarted else True)
 
 
 def test_a_program_stopped_with_the_lock_holds_nobody_up(

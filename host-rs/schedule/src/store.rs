@@ -3,7 +3,7 @@
 //! Every look at it holds its lock, and what is decided is written before the lock is let go. So a job
 //! that came due is given out once, whoever asks and in whichever language.
 
-use std::{collections::HashSet, fs, os::unix::fs::MetadataExt as _, path::Path};
+use std::{collections::HashSet, fs, os::unix::fs::MetadataExt as _, path::Path, time::Duration};
 
 use jarvis_program::{log::Level, request};
 use jarvis_system::{
@@ -115,7 +115,9 @@ pub struct Taken {
 
 pub struct Store<'a> {
     pub path: &'a Path,
-    /// Until when it may wait for the lock, and still change something.
+    /// How long it waits for the lock.
+    pub wait: Duration,
+    /// Until when it may still change something.
     pub until: Until,
     /// The time in seconds since 1970. It is asked for with the lock held.
     pub clock: &'a dyn Fn() -> f64,
@@ -147,7 +149,8 @@ impl Store<'_> {
             path: self.path,
             version: VERSION,
         };
-        let lock = match file.lock(self.until) {
+        let wait = self.wait.min(self.until.left());
+        let lock = match file.lock(Until::after(wait)) {
             Ok(Some(lock)) => lock,
             Ok(None) => return Err(No::Busy),
             Err(_) => return no("unreadable"),
@@ -341,9 +344,14 @@ impl Store<'_> {
     /// # Errors
     ///
     /// The file cannot be read or not be written. The job is told of then, too, and the next write notes it.
+    /// But a file that is busy was not changed, and the job is still to be done.
     pub fn begin(&mut self, job: &Job) -> Result<Option<bool>, No> {
-        let was_left = self.memory.end_left(job);
+        let was_left = self.memory.left.contains(job);
         let begun = self.begin_now(job, was_left);
+        if begun == Err(No::Busy) {
+            return begun;
+        }
+        self.memory.left.retain(|left| left.id != job.id);
         if begun.is_err() {
             self.memory.unnoted.push(job.clone());
         }

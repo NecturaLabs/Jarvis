@@ -11,7 +11,13 @@ import pytest
 from jarvis.config import ToolsConfig
 from jarvis.operations import OperationError, UncertainOutcomeError, request_scope
 from jarvis.policy import Origin
-from jarvis_host.rustschedule import RustJobStore, RustScheduleOps, job_store, schedule_ops
+from jarvis_host.rustschedule import (
+    WITHIN_S,
+    RustJobStore,
+    RustScheduleOps,
+    job_store,
+    schedule_ops,
+)
 from jarvis_host.schedule import PAUSE_DUE_S, BusyError, JobStore, ScheduleOps
 
 if TYPE_CHECKING:
@@ -131,9 +137,10 @@ def test_the_program_is_told_whose_request_it_is_and_how_long_it_has(path: Path)
     ((_name, args, setting),) = link.calls
     assert args == {"text": "tea", "in_minutes": 5}
     left = setting.pop("until") - time.clock_gettime(time.CLOCK_BOOTTIME)
-    assert 0 < left <= 5
+    assert 0 < left < WITHIN_S  # so that it answers in time
     assert setting == {
         "file": str(path),
+        "wait": 5,
         "now": None,
         "steady": None,
         "memory": JobStore(path).memory(),
@@ -204,6 +211,22 @@ def test_an_answer_without_what_is_known_is_none(path: Path, wrong: dict[str, An
 
     with pytest.raises(UncertainOutcomeError):
         RustScheduleOps(link.program, path).add({"text": "tea", "in_minutes": 5})
+
+
+def test_the_lock_is_waited_for_from_when_the_program_reads_the_call(path: Path) -> None:
+    link = Link(lambda _name, _args: None)
+    store = RustJobStore(link.program, path)
+    store.add({"text": "tea", "in_minutes": 5})
+    now = time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    store.take_due()
+    RustScheduleOps(link.program, path).list_jobs({})
+
+    (_name, _args, take), (_name, _args, listing) = link.calls
+    assert (take["wait"], listing["wait"]) == (0.5, 5)
+    # So a program that has to start first is not told that another one holds the file.
+    assert take["until"] - now > 1.5
+    assert listing["until"] - now > 5
 
 
 @pytest.mark.parametrize("lost", LOST)

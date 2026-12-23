@@ -8,11 +8,11 @@ use std::{
     fs::{self, Permissions},
     os::unix::fs::{MetadataExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use jarvis_schedule::tools::call;
-use jarvis_system::{folder::Private, until::Until};
+use jarvis_system::{folder::Private, state::State, until::Until};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
@@ -54,6 +54,7 @@ impl Story {
         let now = epoch(&step["at"]);
         let setting = json!({
             "file": self.file,
+            "wait": 5,
             "until": Until::after(Duration::from_secs(5)),
             "now": now,
             "steady": now - step["ahead"].as_f64().unwrap_or(0.0),
@@ -195,6 +196,7 @@ fn a_story_goes_as_told() {
 fn setting(file: &Path, seconds: u64) -> Value {
     json!({
         "file": file,
+        "wait": 5,
         "until": Until::after(Duration::from_secs(seconds)),
         "now": 1_800_000_000.0,
         "caller": owner(),
@@ -230,6 +232,16 @@ fn a_request_to_act_later_is_set_only_by_the_user() {
         assert!(refused(act.clone(), from(more.clone())), "{more}");
         assert!(!refused(say.clone(), from(more.clone())), "{more}");
     }
+    // Whose words they are counts again when the job is due.
+    let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let jobs = kept["jobs"].as_array().unwrap().iter();
+    let whose: Vec<_> = jobs
+        .map(|job| json!([job["foreign"], job["outside"]]))
+        .collect();
+    assert_eq!(
+        json!(whose),
+        json!([[true, []], [false, ["web"]], [false, ["web"]]])
+    );
     let mut nobodys = setting(&file, 5);
     nobodys["caller"] = Value::Null;
     assert!(refused(act.clone(), nobodys));
@@ -254,6 +266,43 @@ fn nothing_is_changed_once_it_is_too_late_or_where_there_is_no_room() {
     let full = fs::read(&file).unwrap();
     assert!(refused(args, setting(&file, 5)));
     assert_eq!(fs::read(&file).unwrap(), full);
+}
+
+#[test]
+fn a_job_that_a_busy_file_keeps_from_beginning_is_still_to_be_done() {
+    let folder = Private::new(&std::env::temp_dir(), "jarvis-schedule-").unwrap();
+    let file = folder.path().join("schedule.json");
+    let zone = TimeZone::UTC;
+    let ask = |name: &str, args: Value, setting: &Value| {
+        call(name, args, setting.clone(), &zone).unwrap()
+    };
+    let mut now = setting(&file, 60);
+    let args = json!({"text": "pay", "action": "do", "in_seconds": 1});
+    ask("schedule_add", args, &now);
+    now["now"] = json!(1_800_000_001.0);
+    let job = json!({"job": ask("schedule_take", json!({}), &now)["done"]["due"][0]["job"]});
+    let begun = ask("schedule_begin", job.clone(), &now);
+    assert_eq!(begun["done"]["begun"], true);
+    // The next service: the job began, and nobody knows whether it was done.
+    now["memory"] = ask("schedule_take", json!({}), &now)["memory"].clone();
+    assert_eq!(now["memory"]["left"], json!([job["job"]]));
+
+    let state = State {
+        path: &file,
+        version: 1,
+    };
+    let held = state.lock(Until::after(Duration::ZERO)).unwrap().unwrap();
+    now["wait"] = json!(0.05);
+    let began = Instant::now();
+    let said = ask("schedule_begin", job.clone(), &now);
+    assert!(began.elapsed() < Duration::from_secs(20), "it had a minute");
+    assert_eq!(said["is_busy"], true, "{said}");
+    assert_eq!(said["memory"], now["memory"]);
+    drop(held);
+
+    let said = ask("schedule_begin", job, &now);
+    assert_eq!(said["done"], json!({"begun": null}));
+    assert_eq!(said["memory"]["left"], json!([]));
 }
 
 #[test]

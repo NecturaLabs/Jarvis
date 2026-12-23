@@ -721,17 +721,24 @@ class JobStore:
         next write notes it.
         All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
+
+        Raises:
+            BusyError: another program holds the file. Nothing changed: the job is still to be done.
         """
-        left = self._left.pop(job.id, None) == job
         self._seen = None  # look again: another time of it may be due, or a note may not be kept
         try:
-            return self._begin(job, left=left)
+            begun = self._begin(job, left=self._left.get(job.id) == job)
+        except BusyError:
+            raise
         except Exception:
+            self._left.pop(job.id, None)
             self._unnoted.append(job)
             raise
+        self._left.pop(job.id, None)
+        return begun
 
     def _begin(self, job: Job, *, left: bool) -> bool | None:
-        with self._locked() as (free, jobs):
+        with self._locked(WAIT_DUE_S) as (free, jobs):
             latest = self._latest().get(job.id)
             if latest is not None and latest.job != job:
                 return False if same_job(latest.job, job) else None

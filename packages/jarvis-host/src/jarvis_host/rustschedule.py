@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 SESSION: Final = "schedule"  # the program keeps nothing between two calls
+ANSWER_S: Final = 1.0  # for the program to write the file and answer
 WITHIN_S: Final = 2 * WAIT_S  # how long a program that hangs is waited for
 WITHIN_DUE_S: Final = 3.0  # and by the voice, which hears nothing meanwhile
 LOST: Final[str] = contract.SCHEDULE["unread"]["lost"]
@@ -74,15 +75,17 @@ class _Jobs:
     ) -> dict[str, Any] | None:
         """Return what the program did, or None when it did not take the call.
 
-        When it did nothing and says why, that is an `OperationError`, and a `BusyError` when
-        another program holds the file.
+        It waits for the file's lock for `wait` seconds from when it reads the call, as it may
+        have to start first. When it did nothing and says why, that is an `OperationError`, and a
+        `BusyError` when another program holds the file.
 
         Raises:
             UncertainOutcomeError: it had the call and gave no answer that can be read.
         """
         where = {
             "file": str(self._path),
-            "until": _until(wait),
+            "wait": wait,
+            "until": _until(within - ANSWER_S),
             "now": None if self._clock is None else self._clock(),
             "steady": None if self._steady is None else self._steady(),
             "memory": self._store.memory(),
@@ -154,7 +157,7 @@ class RustJobStore(JobStore):
     def begin(self, job: Job) -> bool | None:
         self._seen = None  # look again, as `JobStore.begin` says
         try:
-            done = self._jobs.ask("schedule_begin", {"job": asdict(job)})
+            done = self._jobs.ask("schedule_begin", {"job": asdict(job)}, wait=WAIT_DUE_S)
         except UncertainOutcomeError:
             # It may have begun, and is told of all the same. The next write notes that.
             self._left.pop(job.id, None)
