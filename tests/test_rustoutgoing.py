@@ -1,4 +1,4 @@
-"""A search is checked by the Rust program before it leaves, and by Python when it has no answer."""
+"""A search and a place are checked in Python first, whatever the Rust program says of them."""
 
 from typing import TYPE_CHECKING
 
@@ -7,7 +7,7 @@ import pytest
 from scripted_program import scripts
 
 from jarvis.config import Config, OwnerConfig
-from jarvis.operations import OperationRefusedError, request_scope
+from jarvis.operations import OperationRefusedError
 from jarvis.web.page import PageReader
 from jarvis_host.web.arctic import ArcticShift
 from jarvis_host.web.openmeteo import OpenMeteo
@@ -47,50 +47,34 @@ def _web(script: Scripted, sent: list[str]) -> WebOps:
     return WebOps(config, clients, memories=lambda _query: [_KEPT])
 
 
-def test_the_program_is_told_what_a_query_is_measured_by_and_its_word_counts(
-    program: Make,
+# Answers of a program that is older, broken or wrong about what it was asked.
+_NONSENSE = (
+    {"ok": True, "text": 0},
+    {"ok": True, "text": []},
+    {"ok": False, "text": ""},
+    {"ok": True, "text": "", "spoken": None, "note": None},
+    {},
+)
+
+
+@pytest.mark.parametrize("said", _NONSENSE)
+def test_python_checks_first_whatever_the_program_says(
+    program: Make, said: dict[str, object]
 ) -> None:
     script = program(
-        "answer(hear(), ok=True, text='it holds a bird', origin='tool')\n"
-        "answer(hear(), ok=True, text='', origin='tool')\nhear()\n"
+        f"while True:\n    call = hear()\n    if 'id' in call: answer(call, **{said})\n"
     )
     sent: list[str] = []
     web = _web(script, sent)
-
-    with pytest.raises(OperationRefusedError, match="because it holds a bird and it would go"):
-        web.web_search({"query": "owl"})
-    assert sent == []
-    with request_scope(foreign=False, words="find owls"):
-        web.image_search({"query": "owl"})
-
-    assert sent == ["owl"]
-    _, first, second = script.told
-    assert (first["name"], second["name"]) == ("may_search", "may_search")
-    assert first["args"] == {  # outside any request counts as after outside text
-        "query": "owl",
-        "outside": True,
-        "mine": ["Avery Quinlan", "12 March", ""],
-        "kept": [_KEPT],
-        "said": "",
-    }
-    assert second["args"] == first["args"] | {"outside": False, "kept": [], "said": "find owls"}
-
-
-@pytest.mark.parametrize("body", ["hear()\n", "while True: hear()\n", None])
-def test_python_checks_a_query_the_program_has_no_answer_to(
-    program: Make, monkeypatch: pytest.MonkeyPatch, body: str | None
-) -> None:
-    monkeypatch.setattr("jarvis_host.web.rustclients._CHECK_S", 0.2)
-    script = program(body or "")
-    if body is None:
-        script.path.unlink()
-    sent: list[str] = []
-    web = _web(script, sent)
+    searches = (web.web_search, web.image_search, web.reddit_search)
 
     for query in (_CARD, "avery quinlan", "bike lock code is kept"):
-        with pytest.raises(OperationRefusedError, match="the search was not sent"):
-            web.reddit_search({"query": query})
-    assert sent == []
-    web.web_search({"query": "owl"})
+        for search in searches:
+            with pytest.raises(OperationRefusedError, match="the search was not sent"):
+                search({"query": query})
+    for look_up in (web.time, web.weather):
+        with pytest.raises(OperationRefusedError, match="not looked up"):
+            look_up({"place": _CARD})
 
-    assert sent == ["owl"]
+    assert sent == []
+    assert [call for call in script.told if "id" in call] == []  # and the program had none of it

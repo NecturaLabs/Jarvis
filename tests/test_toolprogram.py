@@ -592,20 +592,16 @@ def test_cookies_go_with_the_conversation(program: Make) -> None:
 
 
 @pytest.mark.parametrize("name", ["time_now", "weather"])
-@pytest.mark.parametrize(
-    "script",
-    ["answer(hear(), ok=False, refused=True, text='it holds an e-mail address')\n", _CRASH],
-)
-def test_a_place_is_refused_by_the_program_and_without_it(
-    program: Make, name: str, script: str
-) -> None:
+def test_the_program_can_refuse_a_place_that_python_lets_through(program: Make, name: str) -> None:
     nothing: Any = None
-    tools = RustTools(program(script).link)
-    ops = WebOps(Config(), Clients(nothing, nothing, nothing, nothing, tools=tools))
+    script = program("answer(hear(), ok=False, refused=True, text='it holds a bird')\n")
+    ops = WebOps(
+        Config(), Clients(nothing, nothing, nothing, nothing, tools=RustTools(script.link))
+    )
     run = next(op.run for op in ops.operations() if op.name == name)
 
-    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="e-mail address"):
-        run({"place": "someone@mail.example"})
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="holds a bird"):
+        run({"place": "Berlin"})
 
 
 def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:

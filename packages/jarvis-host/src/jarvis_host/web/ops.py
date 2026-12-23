@@ -515,12 +515,13 @@ class WebOps:
                 self._found.blocked.append(host)
 
     def _answered(self, name: str, args: dict[str, Any]) -> Result | None:
-        """Return what the Rust program answers `time_now` or `weather`, or None to answer here."""
-        tools, here = self._tools, self._here()
-        said = None if tools is None else tools.answer(name, args, self._config, here)
-        if said is None:  # the program checks the place itself
-            check_place(str(args.get("place", "")))
-        return said
+        """Return what the Rust program answers `time_now` or `weather`, or None to answer here.
+
+        The place is checked first (`check_place`), and by the program once more.
+        """
+        check_place(str(args.get("place", "")))
+        tools = self._tools
+        return None if tools is None else tools.answer(name, args, self._config, self._here())
 
     def _here(self) -> datetime:
         """Return the time now on this PC's clock."""
@@ -712,8 +713,6 @@ class WebOps:
     def _may_send(self, query: str) -> None:
         """Refuse a query the search engines may not be sent (`jarvis_host.web.outgoing`).
 
-        The Rust program checks it when it runs the web tools, and this side when it has no answer.
-
         Raises:
             OperationRefusedError: the query holds a secret, or private details or a quote of a
                 kept memory after outside text.
@@ -726,9 +725,7 @@ class WebOps:
             kept=tuple(self._memories(query)) if outside else (),
             said=request.words if request is not None else "",
         )
-        answered = self._tools.refusal(query, by) if self._tools is not None else None
-        why = refusal(query, by) if answered is None else answered
-        if why:
+        if why := refusal(query, by):
             msg = NOT_SENT.format(why=why)
             raise OperationRefusedError(msg)
 

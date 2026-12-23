@@ -104,7 +104,8 @@ Three gaps of the check above are closed, in `jarvis_host.web.outgoing`:
   address. It is not compared with the owner's details and memories: the town they live in stands in
   both, and asking for its weather is an ordinary request.
 
-The check also moves to Rust. With `[tools] web = "rust"`, `jarvis-tools` checks the query and the place
-(`host-rs/tools-web/src/outgoing.rs`), and Python only when the program has no answer. A check sends nothing, so
-Python can always make it again. Both are held to `contracts/cases/outgoing.json`, and what is a secret comes from
+The check is written in Rust as well (`host-rs/tools-web/src/outgoing.rs`), for when the web tools' own code is. Until
+then Python checks first, always: what a program answers can never let a query or a place through. With
+`[tools] web = "rust"`, `jarvis-tools` checks a place once more before it looks it up, and takes a caller that does not
+say whether outside text is there for one that has it. Both are held to `contracts/cases/outgoing.json`, and what is a secret comes from
 the rule for memories (`cli-rs/secrets`).
