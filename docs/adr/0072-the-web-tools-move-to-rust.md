@@ -42,7 +42,8 @@ put two large changes in one step. The web server's program faces the internet a
 - A refusal is an answer. Python tries nothing again that the program refused. When the program is missing, has
   another protocol or is an old build
   ([ADR 0070](0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), Python makes the
-  call. A call that fails inside the program is handled as after a crash. After a crash, a page read goes on from
+  call. A call that fails inside the program is handled as after a crash, and so is one whose answer
+  cannot be read; the other calls go on. After a crash, a page read goes on from
   the last redirect, with the redirects and time that are left, and asks only the unfinished address again. A
   search, weather or Reddit call starts over if the program had it for at most five seconds, and has failed
   otherwise. The archive's pauses still hold, and a crash counts as the longest wait it may just have asked for
