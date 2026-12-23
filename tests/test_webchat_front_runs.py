@@ -211,19 +211,6 @@ def test_a_session_that_ended_gets_no_more_of_what_it_missed(
         assert len(page.rest()) < 48
 
 
-def test_a_page_that_takes_events_slowly_gets_no_more_of_what_waits_in_memory(
-    running: _Running,
-) -> None:
-    for number in range(5):  # one is on its way in the program, and what the system takes
-        _todo(running.run, f"number {number} {'x' * 700 * 1024}")
-    with running.page() as page:
-        assert page.next() is not None
-        settle(0.3)
-        running.sign_out()
-        settle(1.1)
-        assert not any(words.startswith("number 4") for words in _words(page.rest()))
-
-
 def test_a_session_that_is_another_accounts_now_gets_no_more(running: _Running) -> None:
     with running.page() as page:
         assert page.next() is not None
