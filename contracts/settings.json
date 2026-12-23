@@ -396,7 +396,7 @@
       "desktop": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side does windows, screenshots, opening programs and pages, volume, media players and power."},
       "memory": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side keeps and finds long-term memories, searches earlier sessions, and changes your notes."},
       "commands": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side runs shell commands."},
-      "processes": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the running programs and stops one."},
+      "processes": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the running programs and stops one, reads how the PC is doing and looks at what is watched."},
       "artifacts": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side makes, changes and shows what Jarvis saves as artifacts."},
       "calculate": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side works out sums."},
       "schedule": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side keeps reminders and scheduled requests and gives out those that are due."},

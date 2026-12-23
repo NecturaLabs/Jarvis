@@ -126,9 +126,24 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
   The programs and screens it is judged with are read before that list, so that no time is lost between it and the
   step.
 
+## Added 2026-12-23: how the PC is doing, and the looks of a watch
+
+- **`pc_stats` and the looks of `pc_watch` go under `[tools] processes`.** Both need the table of processes: `pc_stats` for the
+  programs that use the most, a watch for a process and for a window that may be frozen. `host-rs/tools-processes`
+  has it and uses `tools-desktop` already, for windows and for the picture. The other way round would be a circle, and a
+  setting of their own would be one more to turn on.
+- **A watch is cut between the look and the voice.** The program makes one whole look: at the process, the window and the
+  picture, compared with the look before. The voice service keeps the list, asks the model about a picture it has not judged and
+  chooses when to speak. What the next look goes on from is told with each call, so the program can be started again
+  between two looks.
+- **What can hang in Linux itself is waited for once.** A read of a graphics driver, a disk on another computer or a process
+  can wait where nothing can end it. Python would end the whole program for a call that takes too long, and with it the
+  other calls. So each part is read on a thread of its own, for 2 to 15 seconds. A thread that does not come back is
+  left behind, and until it does, the same part is not begun again and counts as unknown at once.
+
 ## Related
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
 - `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`
-- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/processes.py`
+- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/ruststats.py`, `pc/rustwatch.py`, `pc/processes.py`

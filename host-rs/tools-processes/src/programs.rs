@@ -3,7 +3,6 @@
 use std::{
     cmp::Reverse,
     collections::HashMap,
-    thread::sleep,
     time::{Duration, Instant},
 };
 
@@ -11,7 +10,7 @@ use jarvis_tools_web::text::number;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Place, age,
+    Pc, Place, age,
     facts::{FACTS, say},
     find::titled,
     protected::Protection,
@@ -59,10 +58,35 @@ struct Program {
     stoppable: bool,
 }
 
-pub fn list(asked: &Asked, place: &Place) -> Listed {
+/// What a program uses of the PC.
+pub struct Use {
+    pub name: String,
+    /// Bytes.
+    pub memory: u64,
+    /// Its share of the whole processor, all threads counted.
+    pub percent: f64,
+}
+
+pub fn uses(place: &Place, pc: &dyn Pc) -> Vec<Use> {
+    let (programs, measured) = running(place, pc);
+    let share = share(measured, place);
+    let uses = programs.into_iter().map(|one| Use {
+        name: one.name,
+        memory: one.memory,
+        percent: one.used as f64 * share,
+    });
+    uses.collect()
+}
+
+/// What one tick of that time is of the whole processor, in percent.
+fn share(measured: f64, place: &Place) -> f64 {
+    100.0 / place.ticks / measured / place.processors
+}
+
+pub fn list(asked: &Asked, place: &Place, pc: &dyn Pc) -> Listed {
     let limits = &FACTS.limits;
-    let (mut programs, measured) = running(place);
-    let share = 100.0 / place.ticks / measured / place.processors;
+    let (mut programs, measured) = running(place, pc);
+    let share = share(measured, place);
     let (by, order): (_, fn(&Program) -> u64) = match asked.sort {
         Sort::Memory => ("memory", |one| one.memory),
         Sort::Cpu => ("cpu", |one| one.used),
@@ -132,11 +156,11 @@ fn row(one: &Program, window: Option<String>, share: f64, place: &Place) -> Stri
 
 /// The user's programs and the seconds that their use of the processor was measured over: those that
 /// passed between two readings, and never less than the wait between them.
-fn running(place: &Place) -> (Vec<Program>, f64) {
+fn running(place: &Place, pc: &dyn Pc) -> (Vec<Program>, f64) {
     let wait = FACTS.limits.sample_s;
     let before = Table::read(&place.processes);
     let began = Instant::now();
-    sleep(Duration::from_secs_f64(wait));
+    pc.pause(Duration::from_secs_f64(wait));
     let table = Table::read(&place.processes);
     let measured = began.elapsed().as_secs_f64().max(wait);
     let protection = Protection::new(&table, place.user, &place.own());

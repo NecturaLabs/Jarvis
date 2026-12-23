@@ -25,6 +25,7 @@ fn main() -> ExitCode {
         networks: "/proc/net".into(),
         world: Arc::new(Computer::default()),
         runner: Arc::new(Systemd),
+        pc: Arc::new(jarvis_tools_processes::Computer),
         program: "/proc/self/exe".into(),
     };
     let served = serve(place, |certificates| {

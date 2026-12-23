@@ -108,11 +108,15 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-guides/src/shipped.rs`, `own.rs`, `plugins.rs`, `market.rs`, `omarchy.rs` | The four kinds: Jarvis's own, the user's, the enabled plugins' with the marketplaces that list them, and Omarchy's |
 | `tools-guides/src/opened.rs`, `front.rs`, `json.rs` | Folders and files opened without following a link, a guide's head, and JSON as Python takes it |
 | `tools-guides/src/prompt.rs`, `read.rs`, `parts.rs` | The list in the prompt, a guide as the model reads it, and long texts in parts |
-| `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
+| `tools-processes/src/lib.rs` | `call`, one call about running programs, the PC or a watch, and its answer |
 | `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
 | `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
 | `tools-processes/src/stop.rs` | One process checked, told to end and waited for |
 | `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
+| `tools-processes/src/stats.rs`, `report.rs` | What this PC is and how busy it is, and that in words |
+| `tools-processes/src/sensors.rs`, `disks.rs` | The figures of the processor, memory, graphics card and sensors, and how full the disks are |
+| `tools-processes/src/watch.rs` | One look of a watch at a process, a window or a picture, compared with the look before |
+| `tools-processes/src/bounded.rs` | Work that may hang in Linux itself: waited for once, for a limited time |
 | `tools-memory/src/lib.rs`, `facts.rs` | `memory_save`, `memory_search`, `memory_forget` and a request's recall, and their words |
 | `tools-memory/src/notes.rs` | `remember`: changes the notes, in the file and under the lock that Python uses too |
 | `tools-memory/src/request.rs` | Whose request may use them, and whose memories and notes it may see |
