@@ -162,7 +162,7 @@ async fn answer_here(
         }
     }
     let answer = door.answer(&wanted, body.first.clone(), told);
-    Ok(if api::gateway::ends_with_its_computer(&wanted.path) {
+    Ok(if api::ends_with_its_client(&wanted.path) {
         tokio::select! {
             answered = answer => answered,
             // Its place in line, or the model's reply, ends with it.

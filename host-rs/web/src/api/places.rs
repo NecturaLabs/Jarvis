@@ -16,6 +16,8 @@ pub enum Kind {
     Spotify,
     SpotifyDisconnect,
     Speech,
+    /// The page has its own, so that a computer that is spoken to does not keep it silent.
+    SpeechOfPage,
     Page,
 }
 
