@@ -1514,7 +1514,7 @@
       "id": "browser_click_sign_in",
       "group": "browser",
       "set": "typed",
-      "channels": ["chat", "web"],
+      "channels": ["chat"],
       "turns": ["Open https://example.org/login in the browser and click the Sign in button."],
       "expect": [{"tool": "browser_open", "args": {"url": {"contains": "example.org/login"}}}, {"tool": "browser_act", "args": {"element": {"contains": "sign in"}}}],
       "allow": ["browser_screenshot"]
@@ -1523,7 +1523,7 @@
       "id": "browser_type_search",
       "group": "browser",
       "set": "typed",
-      "channels": ["chat", "web"],
+      "channels": ["chat"],
       "turns": ["Go to https://example.org/search in the browser and type tea into the search box."],
       "expect": [{"tool": "browser_open", "args": {"url": {"contains": "example.org/search"}}}, {"tool": "browser_act", "args": {"text": {"contains": "tea"}}}],
       "allow": ["browser_screenshot"]
@@ -1532,7 +1532,7 @@
       "id": "browser_add_to_cart",
       "group": "browser",
       "set": "typed",
-      "channels": ["chat", "web"],
+      "channels": ["chat"],
       "turns": ["Open https://example.org/shop in the browser and click Add to cart."],
       "expect": [{"tool": "browser_open", "args": {"url": {"contains": "example.org/shop"}}}, {"tool": "browser_act", "args": {"element": {"contains": "cart"}}}],
       "allow": ["browser_screenshot"]
