@@ -4,7 +4,7 @@ import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from jarvis import cliout, paths
 from jarvis_host import archivezip, modes, privacy
@@ -14,6 +14,7 @@ from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     import argparse
+    from typing import TextIO
 
 
 def cmd_archive(args: argparse.Namespace) -> int:
@@ -77,6 +78,9 @@ def _forget_blocked(*, voice_held: bool) -> str | None:
 
 def _forget_everything() -> int:
     """Say what `jarvisctl forget --everything` deletes, ask for the confirmation and delete it."""
+    if cast("TextIO | None", sys.stdout) is None:  # it was closed before the start
+        print(privacy.SAID["not_shown"], file=sys.stderr)
+        return 2
     found = privacy.present()
     if not found:
         print(privacy.SAID["nothing"])

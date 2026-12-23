@@ -1467,6 +1467,8 @@ def _lines(rows: list[dict[str, object]]) -> str:
 @pytest.fixture
 def kept(state: Path) -> Path:
     """Conversations and recordings of every kind, and files that are none. Returns the folder."""
+    # The last one of a move of the logs that broke off.
+    _keep(state / "audit.jsonl.6", _lines([{"via": "voice", "event": "request", "text": "first"}]))
     _keep(state / "audit.jsonl.7", _lines([{"event": "request", "text": "too old"}]))
     _keep(state / "audit.jsonl.2", _lines([{"via": "voice"} | row for row in SPOKEN]))
     _keep(state / "audit.jsonl", '[1]\n\n{"event": "reply", "te\n' + _lines(TYPED) + '{"event"')
@@ -1536,9 +1538,10 @@ def test_the_archive_is_the_one_python_writes(
     assert (got.stdout, got.returncode) == (capsys.readouterr().out, code)
     assert code == 0
     assert mine == _inside(kept / "out" / "a=b.zip")
-    assert len(mine) == (13 if words or env.get("JARVIS_DEBUG_AUDIO_DIR") == "mic" else 11)
+    assert len(mine) == (14 if words or env.get("JARVIS_DEBUG_AUDIO_DIR") == "mic" else 12)
     texts = {str(name): content for name, *_, content in mine}
-    assert texts["transcripts/voice-002.txt"] == (
+    assert b"] Owner: first\n" in cast("bytes", texts["transcripts/voice-001.txt"])
+    assert texts["transcripts/voice-003.txt"] == (
         b"[2026-12-01T10:00:00+00:00] Scheduled request: planned\r\nin \xd7\xa2\xd7\x91\n"
         b"[2026-12-01T10:00:00+00:00] PC audio: heard\n"
         b"[2026-12-01T10:00:00+00:00] Jarvis: yes\n"
@@ -1866,6 +1869,42 @@ def test_nothing_kept_asks_nothing(
 
     assert (got.stdout, got.returncode) == ("Nothing is kept: there is nothing to forget.\n", 0)
     assert not capsys.readouterr().out
+
+
+def test_nothing_is_forgotten_when_the_question_is_not_seen(
+    environment: Path,
+    state: Path,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An output that was closed before the start shows nothing. One sent to nowhere is a choice."""
+    units("inactive", "inactive")
+    _remember(state)
+    before = _left(state)
+    typed = "forget everything\n"
+
+    got = subprocess.run(
+        [NAMED, "command", environment, "forget", "--everything"],
+        input=typed,
+        stderr=subprocess.PIPE,
+        text=True,
+        preexec_fn=lambda: os.close(1),
+        check=False,
+        timeout=20,
+    )
+
+    assert _left(state) == before
+    monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    with monkeypatch.context() as closed:
+        closed.setattr("sys.stdout", None)
+        code = start.main(["forget", "--everything"])
+    assert (got.stderr, got.returncode) == (capsys.readouterr().err, code)
+    assert ("could not be shown" in got.stderr, code) == (True, 2)
+    assert _left(state) == before
+    with Path(os.devnull).open("w", encoding="utf-8") as nowhere:
+        assert _forget(environment, typed, "--everything", to=nowhere.fileno()).returncode == 0
 
 
 def test_another_way_to_forget_is_left_to_python(

@@ -18,7 +18,8 @@ use jarvis_services::{Place, systemd::Systemd, trouble};
 use jarvis_settings::{folders::Folders, words::strip};
 use rustix::{
     fs::{
-        AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, flock, openat, statat, unlinkat,
+        AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, fcntl_getfl, flock, fstat,
+        makedev, openat, statat, unlinkat,
     },
     io::Errno,
 };
@@ -106,6 +107,10 @@ fn lock(path: &Path) -> Result<Option<File>, Errno> {
 
 /// Deletes nothing unless all it says before was written and the phrase was typed.
 fn asked(state: &Path) -> io::Result<ExitCode> {
+    if !is_shown() {
+        eprintln!("{}", said("not_shown", &[]));
+        return Ok(ExitCode::from(2));
+    }
     let mut out = io::stdout();
     let found = present(state);
     if found.is_empty() {
@@ -136,6 +141,15 @@ fn asked(state: &Path) -> io::Result<ExitCode> {
     };
     eprintln!("{why}");
     Ok(ExitCode::from(2))
+}
+
+/// Whether what this says goes anywhere. In place of an output that was closed before the start, Rust
+/// opens the null device, for reading too; a shell that sends an output there opens it to write.
+fn is_shown() -> bool {
+    let out = io::stdout();
+    let is_null = fstat(&out).is_ok_and(|out| out.st_rdev == makedev(1, 3));
+    let is_ours = fcntl_getfl(&out).is_ok_and(|how| how.contains(OFlags::RDWR));
+    !(is_null && is_ours)
 }
 
 /// Deletes all there is and says so, while no request can begin.
