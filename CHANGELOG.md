@@ -1357,7 +1357,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A reminder that is more than six hours late is said once to be perhaps missed. When the saved reminders were damaged,
   Jarvis says once that they are lost, and keeps a copy of the file.
 - Reminders come again as soon as you have made their file private, as Jarvis asks. A restart was needed.
-- Repeating reminders and requests come again at once after the PC's clock was ahead and is set right.
+- Repeating reminders and requests come again at once after the PC's clock was ahead and is set right. A clock that is
+  wrong for a moment brings none back and loses none.
+- When the PC was off or asleep for several times of a repeating reminder or request, the latest of them counts.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.

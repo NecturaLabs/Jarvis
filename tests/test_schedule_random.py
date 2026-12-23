@@ -23,18 +23,23 @@ if TYPE_CHECKING:
 
 START = 1_795_168_800.0  # 2026-11-20 10:00 UTC
 MINUTE, HOUR, DAY = 60.0, 3600.0, 86400.0
-WRONG_BY = (3 * MINUTE, 9 * MINUTE, 20 * MINUTE, 3 * HOUR, 5 * HOUR, 23 * HOUR, DAY, 400 * DAY)
+# Some are whole days, and some fit no job's interval, so that another of its times comes back.
+WRONG_BY = (
+    *(minutes * MINUTE for minutes in (3, 9, 20, 50, 100, 200)),
+    *(5 * HOUR, 23 * HOUR, DAY, 400 * DAY),
+)
 STORIES = 60  # for each parameter below
 
 
 @dataclass(frozen=True)
 class Look:
-    """One look for due jobs: whether the clock was right, and whether the look worked."""
+    """One look for due jobs: how far the clock was ahead, and whether the look worked."""
 
     at: float
-    right: bool
+    ahead: float
     worked: bool
     new: bool  # the first of a service that cannot know what a wrong clock left in the file
+    held: frozenset[int]  # the jobs that an earlier look gave and that still wait
 
 
 @dataclass(frozen=True)
@@ -81,17 +86,23 @@ class Story:
 
     def look(self, *, private: bool = True) -> None:
         """Take the jobs that are due, as the voice does between two requests."""
-        self.path.chmod(0o600 if private else 0o644)
+        # A change of the file's mode makes the store read it again, so it is changed only then.
+        if not private:
+            self.path.chmod(0o644)
         worked = private
         due: list[Due] = []
         try:
             due = self.store.take_due()
         except OSError:
             worked = False
-        self.path.chmod(0o600)
+        if not private:
+            self.path.chmod(0o600)
         self.unnoted = self.unnoted and not worked
         self.was_wrong = self.was_wrong or bool(self.ahead)
-        self.looks.append(Look(self.now, not self.ahead, worked, self.new and self.was_wrong))
+        # A look at which the clock was just set does not count, unless the service is new.
+        stands = self.new or self.looks[-1].ahead == self.ahead
+        held = frozenset(one.due.job.id for one in self.held)
+        self.looks.append(Look(self.now, self.ahead, worked, self.new and self.was_wrong, held))
         self.new = self.new and not worked
         for item in due:
             heard = self.heard[item.job.id]
@@ -99,7 +110,7 @@ class Story:
             self.held = [one for one in self.held if not same_job(one.due.job, item.job)]
             right = not self.ahead and item.job.next <= self.now
             self.held.append(Held(item, self.now, right))
-            if self.ahead < 0:  # by such a clock it is that time again, and its next one too
+            if self.ahead < 0 and stands:  # it is that time again, and its next one too
                 heard.done.clear()
 
     def serve(self, *, crash: str) -> None:
@@ -146,17 +157,37 @@ class Story:
         lost: list[float] = []
         at = job.next
         while at < self.now - HOUR:
-            before = [look for look in self.looks if look.at < at and look.worked][-1:]
-            after = [look for look in self.looks if look.at >= at]
-            worked = [index for index, look in enumerate(after) if look.worked][:4]  # it may wait
-            around = [*before, *after[: worked[-1] + 1]]
-            # One time stands for those that passed with it.
-            given = any(at <= when <= around[-1].at and time <= at for when, time in heard.given)
-            known = all(look.right for look in around) and not any(look.new for look in around[1:])
-            if known and at not in times and not given:
+            if at not in times and self.is_lost(job, at):
                 lost.append(at)
             at = earliest(job, at)
         return lost
+
+    def is_lost(self, job: Job, at: float) -> bool:
+        """Whether the first look that could give `at` gave neither that time nor a later one.
+
+        The latest time stands for those that passed with it. While an earlier one of the job is
+        still held, or given again to be told of, it waits. Around a wrong clock nothing is known.
+        """
+        for look in reversed([look for look in self.looks if look.at < at]):
+            if look.ahead:
+                return False
+            if look.worked:
+                break
+        for look in self.looks:
+            if look.at < at:
+                continue
+            if look.ahead or look.new:
+                return False
+            if not look.worked:
+                continue
+            given = self.heard[job.id].given
+            now = {time for when, time in given if when == look.at}
+            before = {time for when, time in given if when < look.at}
+            if any(time >= at for time in now):
+                return False
+            if job.id not in look.held and not now & before:
+                return True
+        return False
 
 
 def _jobs(story: Story, rng: random.Random) -> list[Job]:
@@ -196,9 +227,10 @@ def test_no_job_is_lost_without_a_word_or_done_twice(
             wrong_for -= 1
             if wrong_for <= 0:
                 story.ahead = 0.0
-                if clock == "wrong" and not calm and rng.random() < 0.05:
+                if clock == "wrong" and not calm and rng.random() < 0.1:
+                    story.now += rng.choice([0, rng.uniform(0, HOUR)])  # often as the PC wakes
                     story.ahead = rng.choice(WRONG_BY) * rng.choice([-1, 1])
-                    wrong_for = rng.randint(1, 3)
+                    wrong_for = rng.choice([1, 1, 2, 3])
             if clock == "right" and not calm and rng.random() < 0.02:
                 story.now += rng.uniform(0, DAY)  # the service was off, or the PC asleep
                 if rng.random() < 0.5 and not story.unnoted:

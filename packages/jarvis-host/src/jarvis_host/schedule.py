@@ -29,6 +29,7 @@ cancelled, since without it the job would not be run.
 import contextlib
 import fcntl
 import logging
+import math
 import os
 import re
 import time
@@ -438,6 +439,7 @@ class JobStore:
         self._left: dict[int, Job] = {}
         # Up to when, by the steady clock, the times of each listed job were dealt with.
         self._looked_at: dict[Job, float] = {}
+        self._apart: float | None = None  # the wall clock less the steady one, at the last look
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[tuple[int, list[Job]]]:
@@ -711,9 +713,11 @@ class JobStore:
             return False
         if self._lost or self._changed() or (self._soonest is not None and now >= self._soonest):
             return True
+        steady = self._steady()
+        if self._was_set(now - steady):
+            return True
         self._looked = now
         if self._hands_off is None:
-            steady = self._steady()
             for job in self._looked_at:
                 if job.id not in self._left:
                     self._looked_at[job] = steady
@@ -725,13 +729,20 @@ class JobStore:
         The first look also gives what an earlier service took and did not end. What it held is
         still to be done. What it began is only to be told of, as `begin` says, and until then the
         job is not given again.
-        It reads the file at most every `POLL_S` and only when it changed or the clock was set
-        back, so it is cheap to call between every two frames of sound.
+        A look at which somebody has just set the clock takes nothing: the clock may be wrong for
+        that one look, and the time since the look before cannot be laid onto it. The next goes by
+        it.
+        It reads the file at most every `POLL_S` and only when it changed or the clock was set, so
+        it is cheap to call between every two frames of sound.
         """
         if not self.may_be_due():
             return []
         now, steady = self._clock(), self._steady()
         self._looked = now
+        self._seen = None  # until this look is done, so that one that fails is made again
+        was_set, self._apart = self._was_set(now - steady), now - steady
+        if was_set:
+            return []
         with self._locked() as (free, jobs):
             latest = self._latest()
             unended: list[Job] = []
@@ -745,7 +756,7 @@ class JobStore:
                 if at > now or job.id in self._left:
                     kept[job] = at
                     continue
-                due.append(replace(job, next=at))
+                due.append(replace(job, next=_latest_of(job, at, now)))
                 if (later := following(due[-1], now)) is not None:
                     kept[replace(job, next=later)] = later
             if due:
@@ -787,6 +798,10 @@ class JobStore:
         """
         return _next_of(job, now - (steady - self._looked_at.get(job, steady)), last)
 
+    def _was_set(self, apart: float) -> bool:
+        """Whether somebody set the wall clock since the last look."""
+        return self._apart is not None and abs(apart - self._apart) >= POLL_S
+
     def _stamp(self) -> tuple[int, ...] | None:
         try:
             info = self._path.stat()
@@ -801,6 +816,16 @@ class JobStore:
             return False
         self._seen = None
         return True
+
+
+def _latest_of(job: Job, at: float, now: float) -> float:
+    """Return the last time of a job up to `now`, of those from `at` on: it stands for them all."""
+    if job.repeat == "every":
+        step = job.every * 60.0
+        return at + (now - at) // step * step
+    while job.repeat != "none" and (later := earliest(job, at)) <= now:
+        at = later
+    return at
 
 
 def _next_of(job: Job, after: float, last: Ran | None) -> float:
@@ -847,7 +872,7 @@ def _job(item: dict[str, Any]) -> Job:
         at,
         days,
         every,
-        float(item["next"]),
+        _time_of(item["next"]),
         # A file from before jobs kept these reads as the owner's own request, as it ran then.
         foreign=item.get("foreign") is True,
         outside=_origins(item.get("outside")),
@@ -863,7 +888,19 @@ def _ran(item: dict[str, Any]) -> Ran:
     outcome = str(item["outcome"])
     if outcome not in OUTCOMES:
         raise ValueError(outcome)
-    return Ran(_job(obj(item["job"])), outcome, float(item["at"]))
+    return Ran(_job(obj(item["job"])), outcome, _time_of(item["at"]))
+
+
+def _time_of(value: str | float) -> float:
+    """Return a time read back from the file.
+
+    Raises:
+        ValueError: it is no number, or none that a clock can show.
+    """
+    at = float(value)
+    if not math.isfinite(at):
+        raise ValueError(value)
+    return at
 
 
 def _ran_entry(ran: Ran) -> dict[str, object]:

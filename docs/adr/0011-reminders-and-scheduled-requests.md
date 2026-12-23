@@ -129,3 +129,9 @@ A job whose time came is done once, or Jarvis says that it may not have been.
   `every` job is judged so only once it came, as its first time may rightly be far off. The file keeps the later time
   until the job comes, because the clock of the moment may be the wrong one. Taking a job is always written, also when
   its next time stays the same, as it does after a clock that was ahead by a day or less.
+- **A clock that was just set.** A look at which the wall clock and that steady clock have moved apart by a second or more
+  takes nothing and does not count. The clock may be wrong for that one look, and the time since the last look cannot be
+  laid onto it. The next look, a second later, goes by the new time. A clock that stays wrong for longer is believed.
+- **Several times that passed.** When more than one time of a repeating job passed since the last look, the latest one is
+  judged and stands for the others.
+- **A look that failed is made again.** After a look that could not read or write the file, the next one reads it again.
