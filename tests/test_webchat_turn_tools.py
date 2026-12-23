@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, override
 import pytest
 from PIL import Image
 from test_webchat_turn_program import NOTES, RUN, Asks, allows, asks_it, written
+from web_turn import AskedTurn
 from webchat_engine import called, said
 
 from jarvis import contract
@@ -122,9 +123,9 @@ def uses(name: str, *more: dict[str, Any], **args: Any) -> dict[str, Any]:  # ru
     return made
 
 
-def owner(**more: Any) -> Callable[[], WebTurn]:  # ruff: ignore[any-type] - a field of it
+def owner(**more: Any) -> Callable[[], AskedTurn]:  # ruff: ignore[any-type] - a field of it
     """A turn of the owner, which no filter judges."""
-    return lambda: WebTurn(run_id=RUN, web_owner=True, **more)
+    return lambda: AskedTurn(run_id=RUN, web_owner=True, **more)
 
 
 def test_a_tool_beside_the_engine_gives_its_result(beside: Asks) -> None:
