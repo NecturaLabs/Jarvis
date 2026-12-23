@@ -31,6 +31,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
         "accounts": {
             "profiles": folder, "access": file("a"), "consent": file("c"), "devices": file("d"),
             "usage": file("u"), "maintenance": file("m"), "artifacts": file("s"), "terms": "",
+            "sites": {"file": file("h"), "origin": "", "policy": "", "releases": true},
             "shown": {"private": [], "receipt_label": "", "receipt": ""},
             "limits": {
                 "t1": tier, "t2": tier, "t3": tier, "upload_bytes_per_hour": 1,
@@ -41,6 +42,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
             "patterns": {"email": "", "discord_id": ""}, "discord": null, "google": null,
             "discord_pictures": "", "google_issuers": [], "google_pictures": "",
             "certificates": file("authorities"), "user_agent": "", "model": null,
+            "spotify": null, "spotify_in_python": false,
         },
     });
     python.write_all(hello.to_string().as_bytes()).unwrap();

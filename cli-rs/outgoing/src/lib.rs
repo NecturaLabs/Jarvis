@@ -1,0 +1,78 @@
+//! Which web addresses may leave this PC (ADR 0009).
+//!
+//! The model writes them, so text from a page could have it put a secret into one. An address that
+//! the conversation gave tells a site only what it knows, so it is opened as it is, and so is one on
+//! this PC. `contracts/cases/addresses.json` holds this and `web/outgoing.py` to the same answers.
+#![forbid(unsafe_code)]
+
+mod address;
+mod given;
+pub mod text;
+pub mod url;
+
+pub use address::refusal;
+pub use given::{Given, spelled};
+
+use std::sync::LazyLock;
+
+use jarvis_contracts::{Json, WEB};
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
+
+const FACTS: Json = WEB.at("outgoing");
+const SAID: Json = FACTS.at("said");
+
+/// What shows nothing though its category does not say so: a blank letter, a variation selector.
+static UNSEEN: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| {
+    let spans: [&str; 14] = const { FACTS.at("unseen").list() };
+    let code =
+        |digits| u32::from_str_radix(digits, 16).expect("a code point in contracts/web.json");
+    spans
+        .iter()
+        .map(|span| span.split_once('-').unwrap_or((span, span)))
+        .map(|(first, last)| (code(first), code(last)))
+        .collect()
+});
+
+fn is_unseen(c: char) -> bool {
+    matches!(
+        c.general_category(),
+        GeneralCategory::Format | GeneralCategory::Control
+    ) || UNSEEN
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&c.into()))
+}
+
+/// `text` as a reader sees it: look-alike forms are made one, so a full-width digit is a digit, and
+/// marks on a character are dropped.
+///
+/// What does not show is dropped in one form and a space in the other: dropped it splits no number,
+/// and as a space it glues none to a word. There a run of them and of blanks is one space, however
+/// wide. One form comes back where they are the same.
+fn shown(text: &str) -> Vec<String> {
+    let (mut dropped, mut spaced) = (String::new(), String::new());
+    for c in text.nfkc() {
+        let is_line = matches!(c, '\t' | '\n' | '\r');
+        let unseen = !is_line && is_unseen(c);
+        let blank = text::is_space(c);
+        if !unseen {
+            if matches!(
+                c.general_category(),
+                GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+            ) {
+                continue;
+            }
+            dropped.push(if blank && !is_line { ' ' } else { c });
+        }
+        if !unseen && !blank {
+            spaced.push(c);
+        } else if !spaced.ends_with(' ') {
+            spaced.push(' ');
+        }
+    }
+    if dropped == spaced {
+        vec![dropped]
+    } else {
+        vec![dropped, spaced]
+    }
+}

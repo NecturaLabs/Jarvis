@@ -579,9 +579,9 @@ def _blocked_on(inode: int) -> bool:
     return False
 
 
-def test_a_login_waits_for_the_token_file_lock_before_it_writes(tmp_path: Path) -> None:
+def test_a_login_waits_for_the_token_file_lock_before_its_exchange(tmp_path: Path) -> None:
     # A running service refreshing the old grant holds this lock; the fresh login must not be
-    # overwritten by it, so the login writes only once the lock is free.
+    # overwritten by it, so the login sends its code only once the lock is free.
     path = tmp_path / "token.json"
     _write(path, access_token="old-access", refresh_token="old-refresh", authorized_at=START - DAY)
     port = _free_port()
@@ -606,8 +606,8 @@ def test_a_login_waits_for_the_token_file_lock_before_it_writes(tmp_path: Path) 
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         worker.start()
-        assert posted.wait(5)
         assert _eventually(lambda: _blocked_on(os.fstat(lock_fd).st_ino))
+        assert not posted.is_set()
         assert worker.is_alive()
         assert _saved(path)["access_token"] == "old-access"
     finally:

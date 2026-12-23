@@ -9,31 +9,36 @@ like any other: policy, the refusal of a serious call (ADR 0033), the cap on act
 
 A job whose time passed while the voice service was not running, the PC slept or Jarvis was
 paused is late: a one-off reminder is still said up to `LATE_REMINDER_S` late, and says when it
-was due; anything else later than `LATE_S` is not done, but audited as missed, and a repeating job
-moves on to its next time. A request is never run hours late: "pause the music at midnight" is
-wrong at breakfast.
+was due, and later than that Jarvis says once that it may have been missed; anything else later
+than `LATE_S` is not done, but audited as missed, and a repeating job moves on to its next time. A
+request is never run hours late: "pause the music at midnight" is wrong at breakfast.
 
 The file also keeps how each job's latest run went (`Ran`): due, missed, started, completed,
 stopped, failed or cancelled (declined, for a run from before ADR 0041), and when, so
 `schedule_list` can say whether it happened.
 "due" is written when a job is taken, before the voice serves it (it may hold it while the owner
 dictates); a job taken but not yet run can still be cancelled, and the voice then does not run it
-(`begin`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
-was stopped or crashed) says so; it is never run again for that time. A result is kept while its
-job is listed, and for `RESULT_KEEP_S` after that.
+(`begin`). One that was still held when the service ended is given to the next. "started" is
+written before a job runs, so a job whose run Jarvis never finished (it was stopped or crashed)
+says so; it is never run again for that time, and the next service says once that it may not have
+been done. A result is kept while its
+job is listed, and for `RESULT_KEEP_S` after that; "due" is kept until the job is begun or
+cancelled, since without it the job would not be run.
 """
 
 import contextlib
 import fcntl
 import logging
+import math
 import os
 import re
 import time
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
-from jarvis import wording
+from jarvis import contract, wording
+from jarvis.clock import boot_clock
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import ArgumentError, Operation, OperationError, Result, current_request
 from jarvis.policy import Origin
@@ -48,18 +53,28 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FILE_VERSION = 1
-MAX_JOBS = 50
-MAX_TEXT = 200
-MAX_IN_MINUTES = 7 * 24 * 60  # a week ahead
-MAX_IN_SECONDS = 3600  # past an hour, minutes say it
-_IN_SECONDS_UNDER = 120  # a one-off job due sooner than this is said in seconds
-MIN_EVERY_MINUTES = 5
-MAX_EVERY_MINUTES = 24 * 60
-LATE_S = 10 * 60.0  # later than this, a request or a repeating reminder is not done
-LATE_REMINDER_S = 6 * 3600.0  # a one-off reminder is still said this late
+_LIMITS: Final[dict[str, int]] = contract.SCHEDULE["limits"]
+_WRONG: Final[dict[str, str]] = contract.SCHEDULE["wrong"]
+_UNREAD: Final[dict[str, str]] = contract.SCHEDULE["unread"]
+_DUE: Final[dict[str, str]] = contract.SCHEDULE["due"]
+_WHEN: Final[dict[str, str]] = contract.SCHEDULE["when"]
+MAX_JOBS: Final[int] = _LIMITS["jobs"]
+MAX_TEXT: Final[int] = _LIMITS["text"]
+MAX_IN_MINUTES: Final[int] = _LIMITS["in_minutes"]  # a week ahead
+MAX_IN_SECONDS: Final[int] = _LIMITS["in_seconds"]  # past an hour, minutes say it
+# A one-off job due sooner than this is said in seconds.
+_IN_SECONDS_UNDER: Final[int] = _LIMITS["seconds_under"]
+MIN_EVERY_MINUTES: Final[int] = _LIMITS["every_minutes_min"]
+MAX_EVERY_MINUTES: Final[int] = _LIMITS["every_minutes_max"]
+LATE_S: Final = float(
+    _LIMITS["late_s"]
+)  # later than this, a request or a repeating one is not done
+# A one-off reminder is still said this late.
+LATE_REMINDER_S: Final = float(_LIMITS["late_reminder_s"])
 POLL_S = 1.0  # how often the voice service looks at the jobs file
-RESULT_KEEP_S = 24 * 3600.0  # a run's result is listed this long after its job is gone
-MAX_RESULTS = 100
+# A run's result is listed this long after its job is gone.
+RESULT_KEEP_S: Final = float(_LIMITS["result_keep_s"])
+MAX_RESULTS: Final[int] = _LIMITS["results"]
 
 type Action = Literal["remind", "do"]
 type Repeat = Literal["none", "daily", "weekdays", "weekends", "weekly", "every"]
@@ -78,17 +93,8 @@ OUTCOMES: tuple[Outcome, ...] = (
     "failed",
     "cancelled",
 )
-_OUTCOME_WORDS: dict[Outcome, str] = {
-    "due": "came due and is not known to have run",
-    "missed": "was missed because it came too late to do",
-    "started": "started and is not known to have finished yet",
-    "completed": "was done",
-    "stopped": "was stopped part way",
-    "declined": "was not done because the owner said no",
-    "failed": "failed",
-    "cancelled": "was cancelled before it ran",
-}
-DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_OUTCOME_WORDS: Final[dict[str, str]] = contract.SCHEDULE["outcomes"]
+DAY_NAMES: Final[tuple[str, ...]] = tuple(contract.SCHEDULE["days"])
 _DAYS_OF: dict[str, tuple[int, ...]] = {"weekdays": (0, 1, 2, 3, 4), "weekends": (5, 6)}
 _CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
 _WEEK = 7
@@ -143,9 +149,10 @@ class Ran:
     at: float
 
 
-_SAYS_LATE_S = 120.0  # a reminder later than this says how late it is
+_SAYS_LATE_S: Final[int] = _LIMITS["says_late_s"]  # a reminder later than this says how late it is
 _ONE_HOUR_S = 3600.0
-_IN_MINUTES_UNDER = 90  # a delay shorter than this many minutes is said in minutes
+# A delay shorter than this many minutes is said in minutes.
+_IN_MINUTES_UNDER: Final[int] = _LIMITS["minutes_under"]
 
 
 def reminder_words(due: Due) -> str:
@@ -154,24 +161,26 @@ def reminder_words(due: Due) -> str:
         return f"{announce.REMINDER_LABEL}{due.job.text}"
     minutes = round(due.late_s / 60)
     if minutes < _IN_MINUTES_UNDER:
-        ago = f"{minutes} minutes"
+        ago = _DUE["minutes"].format(count=minutes)
     else:
         hours = round(due.late_s / _ONE_HOUR_S)
-        ago = "an hour" if hours == 1 else f"{hours} hours"
-    return f"This reminder was due {ago} ago: {due.job.text}"
+        ago = _DUE["hour" if hours == 1 else "hours"].format(count=hours)
+    return _DUE["late"].format(ago=ago, text=due.job.text)
 
 
 def missed_words(job: Job) -> str:
     """Return what Jarvis says of a scheduled request that came too late to run."""
-    return f"A scheduled request came too late to run, so it was not done: {job.text}"
+    return _DUE["missed"].format(text=job.text)
+
+
+def unsure_words(job: Job) -> str:
+    """Return what Jarvis says of a job that is not run, as nobody knows whether it was."""
+    return _DUE[f"unsure_{job.action}"].format(text=job.text)
 
 
 def scheduled_request(job: Job) -> str:
     """Return the words a scheduled request is handed to the agent with."""
-    return (
-        "(A request you scheduled earlier, due now. The owner may not be there: do it, or say "
-        f"plainly why not; don't ask a question.) {job.text}"
-    )
+    return _DUE["request"].format(text=job.text)
 
 
 def _local(epoch: float) -> datetime:
@@ -184,6 +193,14 @@ def _at(day: datetime, clock: str) -> datetime:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=None).astimezone()
 
 
+def same_job(one: Job, other: Job) -> bool:
+    """Whether both are one job, of which each may be another time.
+
+    Their number alone does not say so: a jobs file that was damaged or removed counts from 1 again.
+    """
+    return one == other or (one.repeat != "none" and replace(one, next=other.next) == other)
+
+
 def _clock_of(text: str) -> str:
     """Return a time of day as "HH:MM".
 
@@ -192,8 +209,7 @@ def _clock_of(text: str) -> str:
     """
     found = _CLOCK.fullmatch(text.strip())
     if found is None:
-        msg = "at must be a time of day on a 24-hour clock, such as 07:30 or 18:05"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["clock"])
     return f"{int(found.group(1)):02d}:{found.group(2)}"
 
 
@@ -214,9 +230,15 @@ def following(job: Job, after: float) -> float | None:
     if job.repeat == "none":
         return None
     if job.repeat == "every":
+        return max(job.next, earliest(job, after))
+    return earliest(job, after)
+
+
+def earliest(job: Job, after: float) -> float:
+    """Return the first time of a repeating job after `after`, also when that is before `next`."""
+    if job.repeat == "every":
         step = job.every * 60.0
-        missed = max(0, int((after - job.next) // step) + 1)
-        return job.next + missed * step
+        return job.next + (int((after - job.next) // step) + 1) * step
     return _next_on(job.days, job.at, after)
 
 
@@ -242,15 +264,13 @@ def _when_of(args: dict[str, Any]) -> _When:
     seconds = args.get("in_seconds")
     clock = _clock_of(str(args["at"])) if args.get("at") else ""
     if sum(given is not None for given in (minutes, seconds, clock or None)) > 1:
-        msg = "give only one of in_seconds, in_minutes and at"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["one_time"])
     every = int(args.get("every_minutes") or 0)
     day = str(args.get("day", "")).strip().casefold()
     if args.get("repeat") in _OWN_DAYS:
         day = ""  # the repeat sets the days: a `day` beside it ("weekday") says nothing more
     if day and day not in {"today", "tomorrow", *DAY_NAMES}:
-        msg = "day must be today, tomorrow or a weekday's name"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["day"])
     return _When(
         None if minutes is None else int(minutes),
         clock,
@@ -260,7 +280,9 @@ def _when_of(args: dict[str, Any]) -> _When:
     )
 
 
-MAX_ORIGIN = 32  # characters of one outside origin a job keeps ("web", "file", "memory")
+MAX_ORIGIN: Final[int] = _LIMITS[
+    "origin"
+]  # characters of one outside origin a job keeps ("web", "file", "memory")
 
 
 def plan(args: dict[str, Any], now: float, ident: int) -> Job:
@@ -274,12 +296,10 @@ def plan(args: dict[str, Any], now: float, ident: int) -> Job:
     text = " ".join(str(args["text"]).split())
     when = _when_of(args)
     if (repeat == "every") != bool(when.every):
-        msg = "repeat every goes with every_minutes, and every_minutes only with it"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["every"])
     if when.seconds is not None:
         if repeat != "none":
-            msg = "in_seconds is for a one-off job; a repeating one takes in_minutes or at"
-            raise ArgumentError(msg)
+            raise ArgumentError(_WRONG["seconds"])
         return Job(ident, action, text, repeat, "", (), 0, now + float(when.seconds))
     if repeat == "every":
         first = now + 60.0 * (when.minutes if when.minutes is not None else when.every)
@@ -288,8 +308,7 @@ def plan(args: dict[str, Any], now: float, ident: int) -> Job:
         return Job(ident, action, text, repeat, "", (), when.every, first)
     if repeat != "none":
         if not when.clock:
-            msg = f"repeat {repeat} needs at, the time of day"
-            raise ArgumentError(msg)
+            raise ArgumentError(_WRONG["at"].format(repeat=repeat))
         days = _DAYS_OF.get(repeat, _EVERY_DAY)
         if repeat == "weekly":
             start = _local(now) + timedelta(days=1 if when.day == "tomorrow" else 0)
@@ -308,14 +327,12 @@ def _once_at(when: _When, now: float) -> float:
         ArgumentError: no time was given, or it has passed today.
     """
     if not when.clock:
-        msg = "say when: in_seconds, in_minutes, or at a time of day"
-        raise ArgumentError(msg)
+        raise ArgumentError(_WRONG["when"])
     today = _local(now)
     if when.day == "today":
         moment = _at(today, when.clock).timestamp()
         if moment <= now:
-            msg = f"{when.clock} has already passed today, so the day cannot be today"
-            raise ArgumentError(msg)
+            raise ArgumentError(_WRONG["passed"].format(at=when.clock))
         return moment
     if when.day == "tomorrow":
         return _at(today + timedelta(days=1), when.clock).timestamp()
@@ -327,32 +344,36 @@ def _on_day(moment: datetime, now: float, clock: str) -> str:
     """Return the day and time of `moment` as said from `now`: "tomorrow at 9:00 AM"."""
     days = (moment.date() - _local(now).date()).days
     if days in {0, 1}:
-        return f"{'today' if days == 0 else 'tomorrow'} at {clock}"
-    if days < _WEEK:
-        return f"on {moment:%A} at {clock}"
-    return f"on {moment:%A} {moment.day} {moment:%B} at {clock}"
+        return _WHEN["today" if days == 0 else "tomorrow"].format(clock=clock)
+    return _dated("weekday" if days < _WEEK else "date", moment, clock)
+
+
+def _dated(what: str, moment: datetime, clock: str) -> str:
+    return _WHEN[what].format(
+        weekday=f"{moment:%A}", day=moment.day, month=f"{moment:%B}", clock=clock
+    )
 
 
 def _repeating(job: Job, now: float, clock: str) -> str | None:
     """Return how a repeating job's times are said, or None for a one-off job."""
     if job.repeat == "every":
-        hours, minutes = divmod(job.every, _HOUR)
-        step = f"{hours} hours" if hours and not minutes else f"{job.every} minutes"
         moment = _local(job.next)
         if job.next < now:
-            next_one = f"overdue since {_since(moment, now, clock)}"
+            next_one = _WHEN["overdue"].format(since=_since(moment, now, clock))
         elif moment.date() == _local(now).date():
-            next_one = f"next at {clock}"
+            next_one = _WHEN["next_at"].format(clock=clock)
         else:
-            next_one = f"next {_on_day(moment, now, clock)}"
-        return f"every {'hour' if job.every == _HOUR else step}, {next_one}"
-    if job.repeat == "daily":
-        return f"every day at {clock}"
-    if job.repeat in {"weekdays", "weekends"}:
-        return f"on {job.repeat} at {clock}"
-    if job.repeat == "weekly":
-        return f"every {DAY_NAMES[job.days[0]].capitalize()} at {clock}"
-    return None
+            next_one = _WHEN["next"].format(when=_on_day(moment, now, clock))
+        hours, minutes = divmod(job.every, _HOUR)
+        if job.every == _HOUR:
+            return _WHEN["every_hour"].format(next=next_one)
+        if hours and not minutes:
+            return _WHEN["every_hours"].format(count=hours, next=next_one)
+        return _WHEN["every_minutes"].format(count=job.every, next=next_one)
+    if job.repeat == "none":
+        return None
+    day = DAY_NAMES[job.days[0]].capitalize() if job.repeat == "weekly" else ""
+    return _WHEN[job.repeat].format(clock=clock, weekday=day)
 
 
 def _since(moment: datetime, now: float, clock: str) -> str:
@@ -361,8 +382,8 @@ def _since(moment: datetime, now: float, clock: str) -> str:
     if days == 0:
         return clock
     if days == 1:
-        return f"yesterday at {clock}"
-    return f"{moment:%A} {moment.day} {moment:%B} at {clock}"
+        return _WHEN["yesterday"].format(clock=clock)
+    return _dated("past", moment, clock)
 
 
 def spoken_when(job: Job, now: float, *, twelve_hour: bool) -> str:
@@ -376,27 +397,49 @@ def spoken_when(job: Job, now: float, *, twelve_hour: bool) -> str:
     if repeating is not None:
         return repeating
     if job.next < now:
-        return f"overdue since {_since(moment, now, clock)}"
+        return _WHEN["overdue"].format(since=_since(moment, now, clock))
     seconds = round(job.next - now)
     if 0 < seconds < _IN_SECONDS_UNDER:
-        return f"in {seconds} second{'' if seconds == 1 else 's'}"
+        return _WHEN["second" if seconds == 1 else "seconds"].format(count=seconds)
     return _on_day(moment, now, clock)
 
 
 class JobStore:
     """The jobs file: read and changed under a lock, so every Jarvis process sees one list."""
 
-    def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
-        """Keep the jobs in `path` (with a lock file beside it); `clock` is wall time (tests)."""
+    def __init__(
+        self,
+        path: Path,
+        clock: Callable[[], float] = time.time,
+        steady: Callable[[], float] = boot_clock,
+    ) -> None:
+        """Keep the jobs in `path` (with a lock file beside it).
+
+        `clock` is wall time, and `steady` a clock that nobody sets and that goes on while the PC
+        sleeps (both for tests).
+        """
         super().__init__()
         self._path = path
         self._file = StateFile(path, FILE_VERSION, "the saved reminders")
         self._clock = clock
-        self._seen: tuple[int, int, int] | None = None
+        self._steady = steady
+        self._seen: tuple[int, ...] | None = None
         self._soonest: float | None = None
         self._looked = float("-inf")
         self._hands_off: str | None = None  # why the file as read must never be written over
         self._results: list[Ran] = []  # as the file held them at the last read
+        self._damaged = 0  # how many entries of the file could not be used, at the last read
+        self._copied: tuple[int, ...] | None = None  # the file whose damaged entries have a copy
+        self._lost = False  # whether a damaged file was set aside, and the new one does not say so
+        # What was told of and not run, though the file could not be told so (`begin`). The next
+        # write notes it.
+        self._unnoted: list[Job] = []
+        self._first = True  # no due jobs were looked for yet
+        # What an earlier service began and never ended, until it was told of (`begin`).
+        self._left: dict[int, Job] = {}
+        # Up to when, by the steady clock, the times of each listed job were dealt with.
+        self._looked_at: dict[Job, float] = {}
+        self._apart: float | None = None  # the wall clock less the steady one, at the last look
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[tuple[int, list[Job]]]:
@@ -405,7 +448,15 @@ class JobStore:
         fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            yield self._read()
+            free, jobs = self._read()
+            if self._lost and self._hands_off is None:
+                # A reminder that is due now, so it is said once, whichever process found it.
+                words = _DUE["damaged"]
+                jobs.append(Job(free, "remind", words, "none", "", (), 0, self._clock()))
+                free += 1
+                self._write(free, jobs)
+                self._lost = False
+            yield free, jobs
         finally:
             os.close(fd)
 
@@ -418,31 +469,59 @@ class JobStore:
         """
         self._hands_off = None
         self._results = []
+        self._damaged = 0
+        was_there = os.path.lexists(self._path)
         try:
-            data = self._file.read_strict() or {}
+            data = self._file.read_strict()
         except OSError as exc:
             log.warning("the jobs file could not be read: %s", exc)
-            self._hands_off = (
-                "the saved reminders could not be read, so none can be changed now. Tell the owner."
-            )
+            self._hands_off = f"{_UNREAD['unreadable']}."
             return 1, []
         except NewerStateError as exc:
             log.warning("the jobs file is from a newer Jarvis: %s", exc)
-            self._hands_off = (
-                "the saved reminders are from a newer version, so none can be changed now. "
-                "Tell the owner to update."
-            )
+            self._hands_off = f"{_UNREAD['newer']}."
             return 1, []
-        jobs: list[Job] = []
-        for item in objs(data.get("jobs")):
-            with contextlib.suppress(KeyError, TypeError, ValueError):
-                jobs.append(_job(item))
-        for item in objs(data.get("results")):
-            with contextlib.suppress(KeyError, TypeError, ValueError):
-                self._results.append(_ran(item))
+        if data is not None and not isinstance(data.get("jobs"), list):
+            log.warning("the jobs file holds no list of jobs")
+            if self._file.set_aside() is None:
+                self._hands_off = f"{_UNREAD['unreadable']}."
+                return 1, []
+            data = None
+        if data is None:
+            self._lost = self._lost or (was_there and not os.path.lexists(self._path))
+            return 1, []
+        jobs = self._entries(data.get("jobs"), _job)
+        self._results = self._entries(data.get("results", []), _ran)
+        self._note_told()
         free = data.get("next_id")
         start = free if isinstance(free, int) else 1
         return max([start, *(job.id + 1 for job in jobs)]), jobs
+
+    def _entries[T](self, value: object, read: Callable[[dict[str, Any]], T]) -> list[T]:
+        """Return what `read` makes of each entry of a list in the file; count the damaged ones."""
+        entries: list[T] = []
+        for item in objs(value):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                entries.append(read(item))
+        # What is no list is one damaged entry.
+        listed = cast("list[object]", value) if isinstance(value, list) else [value]
+        self._damaged += len(listed) - len(entries)
+        return entries
+
+    def _note_told(self) -> None:
+        """Note the jobs that were told of and not run, where the file still says otherwise."""
+        latest = self._latest()
+        told: list[Job] = []
+        for job in self._unnoted:
+            ran = latest.get(job.id)
+            if ran is not None and ran.job == job and ran.outcome in {"due", "started"}:
+                told.append(job)
+        self._told(told, "stopped")
+
+    @property
+    def unread(self) -> str:
+        """Why the last look could not tell which jobs there are, or ""."""
+        return self._hands_off or ""
 
     def _write(self, free: int, jobs: list[Job]) -> None:
         """Save the jobs, unless that would lose the jobs of a file this store could not read.
@@ -453,23 +532,49 @@ class JobStore:
         """
         if self._hands_off is not None:
             raise OperationError(self._hands_off)
-        data = {
+        file = (self._stamp() or ())[:2]
+        if (
+            self._damaged
+            and file != self._copied  # else the write after it failed
+            and (copy := self._file.keep_copy()) is not None
+        ):
+            self._copied = file
+            log.warning(
+                "%s of the saved reminders %s damaged and left out; the file was kept as %s",
+                "1 entry" if self._damaged == 1 else f"{self._damaged} entries",
+                "was" if self._damaged == 1 else "were",
+                copy.name,
+            )
+        data: dict[str, Any] = {
             "next_id": free,
             "jobs": [asdict(job) for job in jobs],
             "results": [_ran_entry(ran) for ran in self._kept_results(jobs)],
         }
         self._file.write(data, ensure_ascii=False, indent=1)
+        self._unnoted.clear()
         self._seen = None  # look again at once
 
     def _kept_results(self, jobs: list[Job]) -> list[Ran]:
-        """Return each job's latest result still worth keeping, the newest first."""
+        """Return each job's latest result still worth keeping, the newest first.
+
+        That a job came due is always kept: only with it may the job be run (`begin`).
+        """
+        told = {ran.job.id for ran in self._told_results(jobs, but_due=True)}
+        return [
+            ran for ran in self._latest().values() if ran.outcome == "due" or ran.job.id in told
+        ]
+
+    def _told_results(self, jobs: list[Job], *, but_due: bool = False) -> list[Ran]:
+        """Return each job's latest result still worth telling of, the newest first."""
         listed = {job.id for job in jobs}
         now = self._clock()
-        latest: dict[int, Ran] = {}
-        for ran in sorted(self._results, key=lambda ran: ran.at, reverse=True):
-            if ran.job.id not in latest and (ran.job.id in listed or now - ran.at < RESULT_KEEP_S):
-                latest[ran.job.id] = ran
-        return list(latest.values())[:MAX_RESULTS]
+        told = [
+            ran
+            for ran in self._latest().values()
+            if (ran.job.id in listed or now - ran.at < RESULT_KEEP_S)
+            and not (but_due and ran.outcome == "due")
+        ]
+        return told[:MAX_RESULTS]
 
     def jobs(self) -> list[Job]:
         """Return every job, the soonest first."""
@@ -479,16 +584,30 @@ class JobStore:
     def listing(self) -> tuple[list[Job], list[Ran]]:
         """Return every job, the soonest first, and the latest result kept for each job run."""
         with self._locked() as (_free, jobs):
-            return sorted(jobs, key=lambda job: job.next), self._kept_results(jobs)
+            return sorted(jobs, key=lambda job: job.next), self._told_results(jobs)
 
     def note(self, job: Job, outcome: Outcome) -> None:
         """Keep `outcome` as how `job`'s latest run went, as of now.
 
-        A file written by a newer version of Jarvis is left alone, as `_write` says.
+        Not when something is known of another job with its number, or of another time of it: that
+        may still have to run. A file written by a newer version of Jarvis is left alone, as
+        `_write` says.
         """
         with self._locked() as (free, jobs):
-            self._results = [Ran(job, outcome, self._clock()), *self._results]
+            latest = self._latest().get(job.id)
+            if latest is not None and latest.job != job:
+                return
+            self._told([job], outcome)
             self._write(free, jobs)
+
+    def _told(self, jobs: list[Job], outcome: Outcome) -> None:
+        """Add `outcome` as each job's latest result, also when the clock was set back since."""
+        now, latest = self._clock(), self._latest()
+        new = [
+            Ran(job, outcome, max(now, latest[job.id].at) if job.id in latest else now)
+            for job in jobs
+        ]
+        self._results = [*new, *self._results]
 
     def add(
         self, args: dict[str, Any], *, foreign: bool = False, outside: Iterable[str] = ()
@@ -531,25 +650,52 @@ class JobStore:
             ]
             cancelled = {job.id for job in gone}
             if gone or held:
-                now = self._clock()
-                kept = [ran for ran in self._results if ran.job.id not in cancelled]
-                self._results = [*(Ran(job, "cancelled", now) for job in held), *kept]
+                self._told(held, "cancelled")
+                self._results = [
+                    ran
+                    for ran in self._results
+                    if ran.outcome == "cancelled" or ran.job.id not in cancelled
+                ]
                 self._write(free, [job for job in jobs if job not in gone])
             return [*gone, *(job for job in held if job.id not in cancelled)]
 
-    def begin(self, job: Job) -> bool:
-        """Note a taken job as started and return True, or return False if it was cancelled.
+    def begin(self, job: Job) -> bool | None:
+        """Note a taken job as started and return True, or return False if it may not run.
 
-        Both in one step under the lock, so a cancel lands either before (the job is not run) or
+        It may only while its latest result is `due`: it was not cancelled, and nobody began it,
+        whoever else holds it. Nor did it come due again since: it is run at its latest time.
+        None says that nobody knows whether it ran, so it is told of and never run: an earlier
+        service began it and never ended it, or the file was damaged or removed meanwhile. That is
+        noted here. Another job may have its number then, and what is known of that one stays.
+        A file that cannot be read or written now raises. The job is told of then, too, and the
+        next write notes it.
+        All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
         """
+        left = self._left.pop(job.id, None) == job
+        self._seen = None  # look again: another time of it may be due, or a note may not be kept
+        try:
+            return self._begin(job, left=left)
+        except Exception:
+            self._unnoted.append(job)
+            raise
+
+    def _begin(self, job: Job, *, left: bool) -> bool | None:
         with self._locked() as (free, jobs):
             latest = self._latest().get(job.id)
-            if latest is not None and latest.outcome == "cancelled":
+            if latest is not None and latest.job != job:
+                return False if same_job(latest.job, job) else None
+            if latest is not None and latest.outcome == "due":
+                self._told([job], "started")
+            elif latest is None:
+                self._told([job], "missed")
+            elif left and latest.outcome == "started":
+                latest = None
+                self._told([job], "stopped")  # a time that was missed may come again
+            else:
                 return False
-            self._results = [Ran(job, "started", self._clock()), *self._results]
             self._write(free, jobs)
-        return True
+        return True if latest else None
 
     def _latest(self) -> dict[int, Ran]:
         """Return each job's latest result, as the file held them at the last read."""
@@ -561,47 +707,108 @@ class JobStore:
     def may_be_due(self) -> bool:
         """Check whether taking due jobs could find work, without taking any."""
         now = self._clock()
-        if 0 <= now - self._looked < POLL_S:  # a clock set back looks at once
+        if now < self._looked:  # the clock was set back, so times may be too far off
+            return True
+        if now - self._looked < POLL_S:
             return False
-        if self._changed() or (self._soonest is not None and now >= self._soonest):
+        if self._lost or self._changed() or (self._soonest is not None and now >= self._soonest):
+            return True
+        steady = self._steady()
+        if self._was_set(now - steady):
             return True
         self._looked = now
+        if self._hands_off is None:
+            for job in self._looked_at:
+                if job.id not in self._left:
+                    self._looked_at[job] = steady
         return False
 
     def take_due(self) -> list[Due]:
         """Return the jobs whose time came, moving each on to its next time or removing it.
 
-        It reads the file at most every `POLL_S` and only when it changed, so it is cheap to call
-        between every two frames of sound.
+        The first look also gives what an earlier service took and did not end. What it held is
+        still to be done. What it began is only to be told of, as `begin` says, and until then the
+        job is not given again.
+        A look at which somebody has just set the clock takes nothing: the clock may be wrong for
+        that one look, and the time since the look before cannot be laid onto it. The next goes by
+        it.
+        It reads the file at most every `POLL_S` and only when it changed or the clock was set, so
+        it is cheap to call between every two frames of sound.
         """
         if not self.may_be_due():
             return []
-        now = self._looked = self._clock()
+        now, steady = self._clock(), self._steady()
+        self._looked = now
+        self._seen = None  # until this look is done, so that one that fails is made again
+        was_set, self._apart = self._was_set(now - steady), now - steady
+        if was_set:
+            return []
         with self._locked() as (free, jobs):
-            due = [Due(job, now - job.next) for job in jobs if job.next <= now]
-            kept: list[Job] = []
-            for job in jobs:
-                if job.next > now:
-                    kept.append(job)
-                elif (later := following(job, now)) is not None:
-                    kept.append(replace(job, next=later))
+            latest = self._latest()
+            unended: list[Job] = []
+            if self._first:
+                self._left = {i: ran.job for i, ran in latest.items() if ran.outcome == "started"}
+                unended = [ran.job for ran in latest.values() if ran.outcome in {"due", "started"}]
+            comes = {job: self._comes_at(job, now, steady, latest.get(job.id)) for job in jobs}
+            due: list[Job] = []
+            kept: dict[Job, float] = {}  # and when each comes next
+            for job, at in comes.items():
+                if at > now or job.id in self._left:
+                    kept[job] = at
+                    continue
+                due.append(replace(job, next=_latest_of(job, at, now)))
+                if (later := following(due[-1], now)) is not None:
+                    kept[replace(job, next=later)] = later
             if due:
-                # Each is noted as due in the write that takes it, so a one-off job Jarvis is
-                # stopped before saying still tells of itself in the list, and one held back
-                # until the owner stops dictating can still be cancelled.
-                taken = [Ran(item.job, "due", now) for item in due]
-                self._results = [*taken, *self._results]
-                self._write(free, kept)
-            self._soonest = min((job.next for job in kept), default=None)
+                # Each is noted as due in the write that takes it, so the next service still gives
+                # one that this one did not run, and one held back until the owner stops
+                # dictating can still be cancelled.
+                self._told(due, "due")
+            self._keep(free, jobs, list(kept), taken=bool(due))
+            if self._hands_off is None:
+                self._first = False
+                since = self._looked_at
+                self._looked_at = {
+                    job: since.get(job, steady) if job.id in self._left else steady for job in kept
+                }
+            self._soonest = min(
+                (at for job, at in kept.items() if job.id not in self._left), default=None
+            )
             self._seen = self._stamp()
-        return sorted(due, key=lambda item: item.job.next)
+        again = {job.id for job in due}
+        due += [job for job in unended if job.id not in again]
+        return [Due(job, now - job.next) for job in sorted(due, key=lambda job: job.next)]
 
-    def _stamp(self) -> tuple[int, int, int] | None:
+    def _keep(self, free: int, jobs: list[Job], kept: list[Job], *, taken: bool) -> None:
+        """Write what a look leaves of `jobs`, if it changed anything or there is more to note.
+
+        A job can be taken and its next time stay the same, after a clock that was ahead.
+        """
+        to_note = self._hands_off is None and (self._unnoted or self._damaged)
+        if taken or kept != jobs or to_note:
+            self._write(free, kept)
+
+    def _comes_at(self, job: Job, now: float, steady: float, last: Ran | None) -> float:
+        """Return when a listed job is due: a time up to `now` that nobody dealt with, or the next.
+
+        A clock that was ahead may have set its next time too far off. So a time that came since the
+        last look that knew the job counts, too. How long ago that was, the PC's steady clock says,
+        whatever the other one said then. The file is not changed for it, as the clock of the
+        moment may be the wrong one.
+        """
+        return _next_of(job, now - (steady - self._looked_at.get(job, steady)), last)
+
+    def _was_set(self, apart: float) -> bool:
+        """Whether somebody set the wall clock since the last look."""
+        return self._apart is not None and abs(apart - self._apart) >= POLL_S
+
+    def _stamp(self) -> tuple[int, ...] | None:
         try:
             info = self._path.stat()
         except OSError:
             return None
-        return info.st_ino, info.st_mtime_ns, info.st_size
+        # The last changes with who may read the file, too.
+        return info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
 
     def _changed(self) -> bool:
         stamp = self._stamp()
@@ -609,6 +816,32 @@ class JobStore:
             return False
         self._seen = None
         return True
+
+
+def _latest_of(job: Job, at: float, now: float) -> float:
+    """Return the last time of a job up to `now`, of those from `at` on: it stands for them all."""
+    if job.repeat == "every":
+        step = job.every * 60.0
+        return at + (now - at) // step * step
+    while job.repeat != "none" and (later := earliest(job, at)) <= now:
+        at = later
+    return at
+
+
+def _next_of(job: Job, after: float, last: Ran | None) -> float:
+    """Return a job's first time after `after`: sooner than it says when a clock was ahead.
+
+    `last` is what is known of its number. A time that is done does not come again, but one that was
+    missed does, as it may have been missed by that clock. The first time of an `every` job may
+    rightly be far off, so its time changes only once it came.
+    """
+    ran = last if last is not None and same_job(last.job, job) else None
+    if job.repeat == "none" or (job.repeat == "every" and ran is None):
+        return job.next
+    first = earliest(job, after)
+    if ran is not None and ran.job.next == first and ran.outcome != "missed":
+        first = earliest(job, first)
+    return min(first, job.next)
 
 
 def _job(item: dict[str, Any]) -> Job:
@@ -639,7 +872,7 @@ def _job(item: dict[str, Any]) -> Job:
         at,
         days,
         every,
-        float(item["next"]),
+        _time_of(item["next"]),
         # A file from before jobs kept these reads as the owner's own request, as it ran then.
         foreign=item.get("foreign") is True,
         outside=_origins(item.get("outside")),
@@ -655,7 +888,19 @@ def _ran(item: dict[str, Any]) -> Ran:
     outcome = str(item["outcome"])
     if outcome not in OUTCOMES:
         raise ValueError(outcome)
-    return Ran(_job(obj(item["job"])), outcome, float(item["at"]))
+    return Ran(_job(obj(item["job"])), outcome, _time_of(item["at"]))
+
+
+def _time_of(value: str | float) -> float:
+    """Return a time read back from the file.
+
+    Raises:
+        ValueError: it is no number, or none that a clock can show.
+    """
+    at = float(value)
+    if not math.isfinite(at):
+        raise ValueError(value)
+    return at
 
 
 def _ran_entry(ran: Ran) -> dict[str, object]:
@@ -772,8 +1017,13 @@ class ScheduleOps:
         """List the reminders and scheduled requests, the soonest first, with how each last ran.
 
         A job that is no longer listed (a one-off that ran) is still told for a while after it ran.
+
+        Raises:
+            OperationError: the saved jobs could not be read, so nobody knows which there are.
         """
         jobs, results = self._store.listing()
+        if why := self._store.unread:
+            raise OperationError(why)
         if not jobs and not results:
             return Result(
                 "The owner has no reminders or scheduled requests.",
@@ -800,7 +1050,8 @@ class ScheduleOps:
         """Cancel one job by its number, or every job.
 
         Raises:
-            OperationError: `id` is neither a number nor `all` (the model is told so).
+            OperationError: `id` is neither a number nor `all` (the model is told so), or the saved
+                jobs could not be read.
         """
         which = str(args["id"]).strip().lower()
         if which != "all" and not (which.isascii() and which.isdigit()):
@@ -808,6 +1059,8 @@ class ScheduleOps:
             raise OperationError(msg)
         gone = self._store.cancel(None if which == "all" else int(which))
         if not gone:
+            if why := self._store.unread:
+                raise OperationError(why)
             if which == "all":
                 reason, spoken = "there was nothing to cancel", "There was nothing to cancel."
             else:

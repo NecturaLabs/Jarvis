@@ -581,6 +581,23 @@ def test_a_given_address_is_sent_in_its_one_spelling() -> None:
     assert net.sent == [SIGNED.replace("report", "report/"), "https://birds.example/a/b/?x=~"]
 
 
+@pytest.mark.parametrize(
+    ("written", "sent"),
+    [
+        ("https://BIRDS.example:443/a/b//?x=~", "https://birds.example/a/b/?x=~"),
+        ("https://birds.example/%72ep%6frt/?a=%2f", "https://birds.example/report/?a=%2F"),
+        ("https://birds.example", "https://birds.example/"),
+        ("https://birds.example/a#b", "https://birds.example/a#b"),
+        ("https://me@birds.example/%72", "https://me@birds.example/%72"),
+        # Not to be told apart, so nothing opens it. It stays as it is.
+        ("http://127.0.0.1:80\N{ACCOUNT OF}", "http://127.0.0.1:80\N{ACCOUNT OF}"),
+    ],
+)
+def test_the_one_spelling_is_the_one_of_cli_rs_too(written: str, sent: str) -> None:
+    # `cli-rs/outgoing/tests/cases.rs` has the same list.
+    assert outgoing.spelled(written) == sent
+
+
 # --- what gives an address --------------------------------------------------------------------
 
 

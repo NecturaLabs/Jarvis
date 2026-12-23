@@ -39,6 +39,10 @@ operation would cross between the processes.
   sends with each call the time after which the program must send none, 90 seconds on, by a clock that also runs while the
   program is stopped. The program looks at it right before a command or a login's code leaves. A renewal is not
   bound by it, because its new token would be lost.
+- **A new login is saved only while it may be** (2026-12-23). Both languages hold the login's lock from before the
+  exchange of the code until after the save, so whoever takes the login away meanwhile does it after that. Right before
+  the save the program asks Python (`save`) whether the account may still have one: it may use Jarvis, is not paused and
+  was not disconnected since the sign-in came back. A folder that was deleted meanwhile is not made again.
 - **What holds requests back holds after a crash.** The program tells Python at once when Spotify sets a limit, and
   before it sends a song to the queue. Python passes both on to the next program and goes by them itself.
 - Each account has a session of its own with its login, connections and memory. Nothing is shared between two.

@@ -124,11 +124,14 @@ fn search(name: &str, route: &str, args: Value, ok: bool, text: &str) {
         args.clone(),
         json!({"ok":ok,"text":text}),
     );
-    assert_eq!(
-        result,
-        json!({"ok":ok,"text":text,"origin":"web","acted":false,
-        "dispatched":true,"reason":if ok {""} else {"failed"}})
-    );
+    let mut expected = json!({"ok":ok,"text":text,"origin":"web","acted":false,
+        "dispatched":true,"reason":if ok {""} else {"failed"}});
+    if ok {
+        // Without the line that repeats the words of the search.
+        let (_, hits) = text.split_once(":\n").unwrap();
+        expected["gives"] = json!([hits]);
+    }
+    assert_eq!(result, expected);
 }
 
 #[test]
@@ -148,7 +151,7 @@ fn web_search_preserves_only_returned_sources_and_refusal() {
         route,
         json!({"query":"snow & ice","count":8}),
         true,
-        "1. Snow\n   https://example.org/snow\n   Flakes\n2. Ice\n   https://example.org/ice\n   Crystals",
+        "Results for 'snow & ice':\n1. Snow\n   https://example.org/snow\n   Flakes\n2. Ice\n   https://example.org/ice\n   Crystals",
     );
     search(
         "web_search",

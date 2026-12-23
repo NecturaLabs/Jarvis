@@ -24,6 +24,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said, gateway};
 use crate::{
+    door::Call,
     link::{Held, Question},
     query::Query,
     store::{clock, inside::Inside, usage::Way},
@@ -312,8 +313,7 @@ impl Api {
             let mut extra = Vec::new();
             if let Some(resets) = resets {
                 body["resets_at"] = resets.into();
-                let wait = (resets - clock()).ceil().max(1.0);
-                extra.push(("Retry-After", format!("{wait}")));
+                extra.push(retry_after(resets));
             }
             Said {
                 extra,
@@ -664,6 +664,12 @@ impl Api {
     }
 }
 
+/// When to ask again for a transfer that is too much for the hour that ends at `resets`.
+pub(super) fn retry_after(resets: f64) -> (&'static str, String) {
+    let wait = (resets - clock()).ceil().max(1.0);
+    ("Retry-After", format!("{wait}"))
+}
+
 /// Where a workspace is, as the Python server says it.
 fn access(told: &Value, held: Option<Held>) -> anyhow::Result<Access> {
     Ok(match (told["folder"].as_str(), told["why"].as_str()) {
@@ -685,11 +691,33 @@ pub(super) fn changed(asked: &Asked<'_>, done: Result<Map<String, Value>, Said>)
 /// What a browser gets that asked for a page of its own: a refusal must not take the place of the
 /// page, and with it what is being written there.
 pub(super) fn shown(asked: &Asked<'_>, said: Said) -> Said {
-    if asked.call.navigates && said.status != StatusCode::OK {
+    shown_to(asked.call, said)
+}
+
+pub(super) fn shown_to(call: &Call, said: Said) -> Said {
+    if call.navigates && said.status != StatusCode::OK {
         Said::empty(StatusCode::NO_CONTENT, Vec::new())
     } else {
         said
     }
+}
+
+/// The header that names a file to save, whatever script its name is in.
+pub(super) fn attachment(name: &str) -> (&'static str, String) {
+    let plain: String = name
+        .chars()
+        .map(|letter| if letter.is_ascii() { letter } else { '_' })
+        .collect();
+    let mut quoted = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii() {
+            quoted.push(char::from(byte));
+        } else {
+            quoted.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let both = format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}");
+    ("Content-Disposition", both)
 }
 
 /// Begins to send a download, read on a thread of its own as fast as the client takes it.
@@ -703,18 +731,6 @@ fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePerm
         "" => "file",
         name => name,
     };
-    let plain: String = name
-        .chars()
-        .map(|letter| if letter.is_ascii() { letter } else { '_' })
-        .collect();
-    let mut quoted = String::new();
-    for byte in name.bytes() {
-        if byte.is_ascii() {
-            quoted.push(char::from(byte));
-        } else {
-            quoted.push_str(&format!("%{byte:02X}"));
-        }
-    }
     let size = (!is_zip).then(|| found.size.try_into().unwrap_or_default());
     let (pieces, taken) = mpsc::channel(1);
     spawn_blocking(move || {
@@ -736,11 +752,15 @@ fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePerm
             "application/octet-stream"
         }
         .to_owned(),
-        body: Content::Pieces { size, taken },
-        extra: vec![(
-            "Content-Disposition",
-            format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}"),
-        )],
+        body: Content::Pieces(
+            super::Pieces {
+                size,
+                taken,
+                until: None,
+            }
+            .into(),
+        ),
+        extra: vec![attachment(name)],
         sign_in: None,
     }
 }

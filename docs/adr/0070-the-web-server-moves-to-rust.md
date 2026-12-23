@@ -110,6 +110,42 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     reads, and between two words. The socket is ready for the next call at once.
   - WebSocket frames are read and written in `socket.rs`, without a library. The ones there are hand over a message
     when all of it has come, and here its bytes must count before that. No extension is offered.
+- The program also answers for hosted sites (ADR 0061): `/api/sites`, `/gateway/v1/sites` and the pages below `/sites/`.
+  - Making a release, `create` and the action `release`, stays with the Python server for now: it reads the HTML of
+    the build. So does what a chat does with a site.
+  - It looks at everything that can be refused before it changes the file, so nothing has to be taken back.
+  - Everyone who opens a file at the same time shares one copy of it. A visitor who asks for a large file many times
+    and takes nothing costs its bytes once.
+- The program also answers the terminal client's voice: dictation, listening for the wake word, and speech. It
+  holds the WebSockets, keeps their times, cuts sound into frames and checks the sign-in every second.
+  - The speech models stay in Python. The program asks for one dictation, one wake word detector or one spoken text
+    with a socket, and talks over it in the format of the speech process (ADR 0069), so that it can later ask
+    that process itself.
+  - The Python server still gives each account one dictation and one detector, because the page's own go through it.
+    They are free again before the client hears that a dictation is over.
+  - The sound of a dictation waits in the client's socket while earlier sound is worked on, as before.
+  - Each answer of the speech models has a limit (`contracts/limits.json`, `listen.answer_s` and `speech.speaking_s`), and
+    so has opening them. While the program waits it also hears the client leave and checks the sign-in, and it checks
+    once more before it passes on words, the wake word or a reply. The Python server sees the closed socket and ends the
+    work. A model that hangs keeps the account's place for up to 30 seconds more. Its work is then left behind, and until
+    it ends the account can begin no other of its kind (dictation, wake word, speech), nor can anyone once four are left.
+    A recording whose client is gone is not transcribed any more.
+  - A spoken reply is passed on in pieces, within `speech.sending_s`. The account's place to speak is free when the
+    last piece is out or the client has left.
+- The program also has everything about an account's Spotify but the tools of a chat: the client's
+  `/gateway/v1/spotify/*`, and the sign-in at Spotify that the page or the client begins.
+  - It does the operations itself with the crate `tools-spotify` (ADR 0075) and starts no `jarvis-tools` for them.
+    Both, and Python, renew a saved login under the same lock. The program ends only when a login being renewed is
+    saved, or after the time its last answers have.
+  - What a computer may ask is in `contracts/spotify.json` (`operations`), which a test holds to Python's operations.
+  - Python is asked how names sound, because the phonemizer is there, and to stop what an account runs when it
+    disconnects Spotify.
+  - An account has at most three calls and sign-ins under way at once, and the client hears of a further one that it was
+    not done. Disconnecting has places of its own. A call ends after 180 seconds and sends no command after 90. A renewal
+    of the login that began goes on to its end.
+  - A call that is not plainly the account's own (`callers` is there and not `false`) is for the Python server, which
+    has the short list for the people in a call (ADR 0078).
+  - A sign-in that a computer began is refused in a browser that is signed in to another account.
 - The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
   makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
   is private again. What is shared is the exact content that was approved, by its SHA-256. The names and

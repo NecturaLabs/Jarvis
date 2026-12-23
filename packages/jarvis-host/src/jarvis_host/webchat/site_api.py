@@ -22,6 +22,7 @@ from jarvis_host.webchat.artifact_api import ViewReply
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import (
     DEFAULT_TTL_HOURS,
+    SAID,
     SITE_ID,
     VISIBILITY,
     Site,
@@ -49,7 +50,7 @@ _SITE_ID: Final = re.compile(SITE_ID)
 _TITLE_MAX: Final[int] = contract.LIMITS["site"]["title_characters"]
 _TEXT: Final = "text/plain; charset=utf-8"
 _HTML: Final = "text/html; charset=utf-8"
-_CONTENT_TYPES: Final[dict[str, str]] = {
+CONTENT_TYPES: Final[dict[str, str]] = {
     ".html": "text/html; charset=utf-8",
     ".htm": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -84,7 +85,12 @@ def store_for(site: ServerSite) -> SiteStore:
     return site.site_store()
 
 
-def _site_csp(site: ServerSite, site_id: str) -> str:
+def releases() -> bool:
+    """Whether a site may be put online now."""
+    return not os.getenv("JARVIS_DISABLE_SITE_RELEASES")
+
+
+def policy(site: ServerSite, site_id: str) -> str:
     """Sandboxed CSP for a hosted site: opaque origin, assets scoped to this site only."""
     origin = (site.origin or "").rstrip("/")
     source = f"{origin}{PUBLIC_PREFIX}{site_id}/" if origin else "'none'"
@@ -165,7 +171,7 @@ def _visibility(body: dict[str, object]) -> str | workspace_api.Answer:
     """The requested visibility, or the error reply when it is not a known one."""
     visibility = body.get("visibility", "private")
     if not isinstance(visibility, str) or visibility not in VISIBILITY:
-        return _error(HTTPStatus.BAD_REQUEST, f"Visibility must be one of {sorted(VISIBILITY)}.")
+        return _error(HTTPStatus.BAD_REQUEST, SAID["visibility"])
     return visibility
 
 
@@ -203,7 +209,7 @@ def _releases(site: ServerSite) -> SiteStore:
         # back both the pointer and all writes before a concurrent reader can see them.
         remaining = site.usage_store().usage(record.profile).download
         if remaining.limit is not None and remaining.limit - remaining.used < len(data):
-            raise TransferLimitError("This page exceeds the remaining hourly transfer allowance.")
+            raise TransferLimitError(SAID["transfer"])
         probe = replace(site, sites=replace(store_for(site), probe=db))
         path = f"{PUBLIC_PREFIX}{record.site_id}/"
         owner = Identity("", "", linked_profile=record.profile)
@@ -216,7 +222,7 @@ def _releases(site: ServerSite) -> SiteStore:
             or response.mime != _HTML
             or response.data != data
         ):
-            raise SiteError("The hosted page failed verification.")
+            raise SiteError(SAID["not_shown"])
         if not guest or guest.status != audience:
             raise SiteError("The hosted audience could not be verified.")
 
@@ -226,8 +232,8 @@ def _releases(site: ServerSite) -> SiteStore:
 def _candidate(
     site: ServerSite, profile: str, rel: str, body: dict[str, object]
 ) -> dict[str, bytes]:
-    if os.getenv("JARVIS_DISABLE_SITE_RELEASES") or site.chat.sandbox is None:
-        raise SiteError("New releases are disabled.")
+    if not releases() or site.chat.sandbox is None:
+        raise SiteError(SAID["disabled"])
     root = site.chat.sandbox.workspaces.mount(profile)
     files = collect(root, rel)
     if "build" in body and body["build"] != fingerprint(files):
@@ -309,25 +315,23 @@ def update_site(
     visibility = owned.visibility
     if "title" in body:
         if not isinstance(body["title"], str) or not body["title"].strip():
-            return _error(HTTPStatus.BAD_REQUEST, "Title cannot be blank.")
+            return _error(HTTPStatus.BAD_REQUEST, SAID["title"])
         title = body["title"].strip()[:_TITLE_MAX]
     if "visibility" in body:
         if not isinstance(body["visibility"], str) or body["visibility"] not in VISIBILITY:
             return _error(
                 HTTPStatus.BAD_REQUEST,
-                f"Visibility must be one of {sorted(VISIBILITY)}.",
+                SAID["visibility"],
             )
         visibility = body["visibility"]
     if (
         visibility == "public"
         and visibility != owned.visibility
-        and (os.getenv("JARVIS_DISABLE_SITE_RELEASES") or not owned.version or owned.expired())
+        and (not releases() or not owned.version or owned.expired())
     ):
         return _error(
             HTTPStatus.BAD_REQUEST,
-            "Put the site online again before you make it public."
-            if owned.expired()
-            else "Public sharing requires an enabled, verified release.",
+            SAID["expired"] if owned.expired() else SAID["unreleased"],
         )
     return _apply(site, owned, body, title, visibility, cancelled=cancelled)
 
@@ -337,16 +341,16 @@ def _parse_apply(
 ) -> tuple[str, float | None] | workspace_api.Answer:
     action = body.get("action", "edit")
     if not isinstance(action, str) or action not in {"edit", "release", "rollback", "resume"}:
-        return _error(HTTPStatus.BAD_REQUEST, "Unknown action.")
+        return _error(HTTPStatus.BAD_REQUEST, SAID["action"])
     if body.get("revision", owned.revision) != owned.revision:
-        return _error(HTTPStatus.CONFLICT, "This site changed. Refresh before updating.")
+        return _error(HTTPStatus.CONFLICT, SAID["changed"])
     if action != "edit" and (visibility != owned.visibility or title != owned.title):
-        return _error(HTTPStatus.BAD_REQUEST, "Change visibility or title separately.")
+        return _error(HTTPStatus.BAD_REQUEST, SAID["apart"])
     ttl = _ttl_hours(body, default=DEFAULT_TTL_HOURS if action == "resume" else None)
     if isinstance(ttl, workspace_api.Answer):
         return ttl
-    if action == "resume" and os.getenv("JARVIS_DISABLE_SITE_RELEASES"):
-        return _error(HTTPStatus.BAD_REQUEST, "New releases are disabled.")
+    if action == "resume" and not releases():
+        return _error(HTTPStatus.BAD_REQUEST, SAID["disabled"])
     return action, ttl
 
 
@@ -403,7 +407,7 @@ def delete_site(
     if isinstance(owned, workspace_api.Answer):
         return owned
     if body.get("revision", owned.revision) != owned.revision:
-        return _error(HTTPStatus.CONFLICT, "This site changed. Refresh before stopping.")
+        return _error(HTTPStatus.CONFLICT, SAID["changed_stop"])
     try:
         store_for(site).delete(owned.site_id, expected=owned.revision, cancelled=cancelled)
     except SiteConflictError as exc:
@@ -414,11 +418,11 @@ def delete_site(
 def _owned(site: ServerSite, profile: str, site_id: object) -> Site | workspace_api.Answer:
     """The caller's own site record, or a 400/404 reply."""
     if not isinstance(site_id, str) or not _SITE_ID.fullmatch(site_id):
-        return _error(HTTPStatus.BAD_REQUEST, "An id is required.")
+        return _error(HTTPStatus.BAD_REQUEST, SAID["id"])
     try:
         return store_for(site).owner(profile, site_id)
     except SiteError:
-        return _error(HTTPStatus.NOT_FOUND, "Site not found.")
+        return _error(HTTPStatus.NOT_FOUND, SAID["missing"])
 
 
 def owner_read(site: ServerSite, profile: str, path: str) -> workspace_api.Answer:
@@ -448,12 +452,12 @@ def public_get(site: ServerSite, path: str, *, web_user: Identity | None) -> Vie
     remainder = path[len(PUBLIC_PREFIX) :]
     site_id, sep, rest = remainder.partition("/")
     if not _SITE_ID.fullmatch(site_id):
-        return _view(HTTPStatus.NOT_FOUND, "Site not found.")
+        return _view(HTTPStatus.NOT_FOUND, SAID["missing"])
     record = store_for(site).get(site_id)
     if record is None or not record.version or record.expired() or not site.shows(record.profile):
-        return _view(HTTPStatus.NOT_FOUND, "Site not found.")
+        return _view(HTTPStatus.NOT_FOUND, SAID["missing"])
     if record.visibility == "private" and (web_user is None or web_user.profile != record.profile):
-        return _view(HTTPStatus.NOT_FOUND, "Site not found.")
+        return _view(HTTPStatus.NOT_FOUND, SAID["missing"])
     if not sep:
         return _redirect(f"{PUBLIC_PREFIX}{site_id}/")
     reply = _serve_file(site, record, site_id, rest)
@@ -468,7 +472,7 @@ def _view(status: HTTPStatus, message: str) -> ViewReply:
 
 def _mime_for(name: str) -> str:
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    return _CONTENT_TYPES.get(f".{ext}", "application/octet-stream")
+    return CONTENT_TYPES.get(f".{ext}", "application/octet-stream")
 
 
 def _charge(site: ServerSite, profile: str, size: int) -> ViewReply | None:
@@ -488,7 +492,7 @@ def _page(
     """Use the same path, MIME and serving policy for the transaction probe and the live URL."""
     if not probe and (refused := _charge(site, record.profile, len(data))):
         return refused
-    csp = _site_csp(site, record.site_id)
+    csp = policy(site, record.site_id)
     return ViewReply(
         HTTPStatus.OK, _mime_for(path), data, extra=(("Content-Security-Policy", csp),)
     )
@@ -503,7 +507,7 @@ def _serve_file(site: ServerSite, record: Site, site_id: str, rest: str) -> View
     if data is None:
         if store.asset(record, path + "/index.html") is not None:
             return _redirect(f"{PUBLIC_PREFIX}{site_id}/{quote(path)}/")
-        return _view(HTTPStatus.NOT_FOUND, "File not found.")
+        return _view(HTTPStatus.NOT_FOUND, SAID["no_file"])
     return _page(site, record, path, data, probe=store.probe is not None)
 
 

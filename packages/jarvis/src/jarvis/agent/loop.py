@@ -39,6 +39,7 @@ from jarvis.agent.turn import (
     kept_work,
 )
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args
+from jarvis.grounding import MAX_HEARD, MAX_KEPT
 from jarvis.jsonutil import objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import NOTED, STEERED, Turn
@@ -248,6 +249,7 @@ class Agent(AgentSteps):
                 making_sound=hooks.making_sound,
                 tell=self._told,
                 pc_overlap=bool(hooks.pc_overlap) and not foreign,
+                keeps=MAX_KEPT if self._registry.web_root else MAX_HEARD,
             ) as request,
             self._audit.watching(hooks.recorded),
         ):

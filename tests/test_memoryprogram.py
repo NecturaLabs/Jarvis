@@ -50,10 +50,20 @@ class Program:
         self.answer = answer
         self.asked: list[dict[str, Any]] = []
         self.requests: list[object] = []
+        self.stopped: Callable[[], bool] | None = None
 
     def call(
-        self, name: str, args: dict[str, Any], *, session: str, within: float
+        self,
+        name: str,
+        args: dict[str, Any],
+        *,
+        session: str,
+        within: float,
+        stopped: Callable[[], bool] | None = None,
+        only_reads: bool = False,
     ) -> dict[str, Any] | None:
+        assert only_reads == (args["do"] == "recall") == (stopped is not None)
+        self.stopped = stopped
         assert name == session == "memory"
         assert within > 1  # one that hangs is ended, and with it every download it has
         self.asked.append(args)
@@ -186,6 +196,8 @@ def test_a_request_goes_on_without_memories_that_take_too_long(
     assert time.monotonic() - before < 5
     assert "goes on without it" in caplog.text
     assert "bike" not in caplog.text
+    assert program.stopped is not None
+    assert program.stopped()  # so the program is told
     later.set()
     assert ended.wait(5)
     assert len(program.asked) == 1  # and Python did not look for itself
@@ -193,6 +205,7 @@ def test_a_request_goes_on_without_memories_that_take_too_long(
 
 def test_a_recall_is_given_at_most_a_quarter_of_a_second() -> None:
     assert pytest.approx(250) == memoryprogram.RECALL_S * 1000
+    assert contract.MEMORY_TOOLS["recall_s"] == memoryprogram.RECALL_S  # the program's own limit
 
 
 def test_a_recall_is_logged_under_its_request(tmp_path: Path) -> None:

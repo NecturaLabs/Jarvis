@@ -9,19 +9,31 @@ mod messages;
 pub mod model;
 mod reports;
 mod trust;
+pub mod voice;
 mod words;
 
-use std::{sync::atomic::AtomicBool, time::Duration};
+use std::{
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
 
 use bytes::Bytes;
 use http::{Method, StatusCode};
 use jarvis_contracts::Json;
 use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Map, Value, json};
-use tokio::runtime::Handle;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    runtime::Handle,
+    sync::Semaphore,
+    task::spawn_blocking,
+};
 
-use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience};
-use crate::{store::devices::Holder, told};
+use super::{
+    Answer, Api, Asked, Halt, LARGEST_BODY as LARGEST_SMALL, MAINTENANCE, Route, Said, files,
+    room::Patience, spotify,
+};
+use crate::{door::Wanted, socket::Socket, store::devices::Holder, told};
 
 pub(super) use reports::whole as with_report;
 
@@ -38,6 +50,9 @@ pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
     .at("model_call")
     .at("bytes")
     .whole();
+const SITES_UPDATE: &str = "/gateway/v1/sites/update";
+const SITES_DELETE: &str = "/gateway/v1/sites/delete";
+const SPOTIFY_ACTION: &str = "/gateway/v1/spotify/action";
 const NO_CALL: &str = "invalid_request";
 const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
@@ -63,17 +78,29 @@ pub fn is_bare(path: &str) -> bool {
     matches!(path, USAGE | MODELS | COMPLETIONS)
 }
 
+/// Whether it is asked for a WebSocket.
+pub fn is_socket(path: &str) -> bool {
+    matches!(path, CHAT | voice::LISTEN | voice::WAKE_LISTEN)
+}
+
 /// Whether it is a model call, which ends when its computer leaves.
 pub fn is_call(path: &str) -> bool {
     path == COMPLETIONS
 }
 
+/// Whether its work ends when its computer leaves.
+pub fn ends_with_its_computer(path: &str) -> bool {
+    is_call(path) || path == voice::SPEECH
+}
+
 /// The most bytes a request for `path` may send.
 pub fn largest_body(path: &str) -> usize {
-    if is_call(path) {
-        LARGEST_CALL
-    } else {
-        LARGEST_BODY
+    match path {
+        COMPLETIONS => LARGEST_CALL,
+        voice::SPEECH => voice::LARGEST_BODY,
+        SITES_UPDATE | SITES_DELETE => LARGEST_SMALL,
+        SPOTIFY_ACTION => spotify::LARGEST_BODY,
+        _ => LARGEST_BODY,
     }
 }
 
@@ -114,7 +141,18 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "usage") => Api::own_usage,
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
-        (true, "chat/completions") | (false, "chat/ws") => |_, _, _| Err(Halt::HandOn),
+        (true, "chat/completions" | "speech") | (false, "chat/ws" | "listen" | "wake-listen") => {
+            |_, _, _| Err(Halt::HandOn)
+        }
+        (false, "spotify/status") => Api::spotify_status,
+        (true, "spotify/connect") => Api::spotify_connect,
+        (true, "spotify/disconnect") => Api::spotify_disconnect,
+        (true, "spotify/action") => Api::spotify_action,
+        (false, "wake") => Api::wake_info,
+        (false, "vad/model") => Api::vad_model,
+        (false, "sites") => Api::sites,
+        (true, "sites/update") => Api::change_site,
+        (true, "sites/delete") => Api::delete_site,
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
         (false, "workspace/file") => Api::file_with_report,
         (false, "workspace/download") => Api::download,
@@ -126,7 +164,78 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
     }))
 }
 
+/// A computer's socket that is let in.
+pub enum Opened {
+    Chat(chat::Chat),
+    Voice(voice::Voice),
+}
+
+impl Opened {
+    /// Serves it until it is over. `requests` counts each model call.
+    pub async fn serve<S>(self, client: Socket<S>, requests: &Semaphore)
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send,
+    {
+        match self {
+            Self::Chat(chat) => chat.serve(client, requests).await,
+            Self::Voice(voice) => voice.serve(client).await,
+        }
+    }
+}
+
+/// Whose socket it is.
+struct Guest {
+    api: Arc<Api>,
+    bearer: String,
+    request: String,
+    account: String,
+    is_owner: bool,
+}
+
 impl Api {
+    /// Lets a computer have a socket, or says why not, or leaves it to the Python server. With the
+    /// account.
+    pub async fn open(
+        self: &Arc<Self>,
+        wanted: &Wanted,
+        request: String,
+    ) -> (Result<Opened, Result<Said, Halt>>, String) {
+        let is_chat = wanted.path == CHAT;
+        let call = wanted.call.as_ref();
+        let Some(call) = call.filter(|_| !is_chat || self.model.is_some()) else {
+            return (Err(Err(Halt::HandOn)), String::new());
+        };
+        let (api, bearer) = (Arc::clone(self), call.bearer.clone());
+        let named = request.clone();
+        let known = spawn_blocking(move || {
+            let known = api.known(&bearer, &named)?;
+            let is_owner = match &known {
+                Ok(computer) => api.access.is_owner(&computer.profile)?,
+                Err(_) => false,
+            };
+            anyhow::Ok(known.map(|computer| (computer.profile, is_owner)))
+        });
+        let (account, is_owner) = match known.await {
+            Ok(Ok(Ok(known))) => known,
+            Ok(Ok(Err((said, account)))) => return (Err(Ok(said)), account),
+            _ => return (Err(Err(Halt::HandOn)), String::new()),
+        };
+        let guest = Guest {
+            api: Arc::clone(self),
+            bearer: call.bearer.clone(),
+            request,
+            account: account.clone(),
+            is_owner,
+        };
+        let opened = if is_chat {
+            guest.chat(call.abilities).map(Opened::Chat).map_err(Ok)
+        } else {
+            let voice = guest.voice(&wanted.path, &call.query).await;
+            voice.map(Opened::Voice)
+        };
+        (opened, account)
+    }
+
     /// How an account stands, in the order the reasons are told.
     pub(super) fn standing(&self, profile: &str) -> anyhow::Result<Standing> {
         Ok(if !self.access.approved(profile)? {
@@ -169,7 +278,11 @@ impl Api {
     }
 
     /// The computer with an access token, or why it gets nothing and which account it is of.
-    fn known(&self, bearer: &str, request: &str) -> anyhow::Result<Result<Holder, (Said, String)>> {
+    pub(super) fn known(
+        &self,
+        bearer: &str,
+        request: &str,
+    ) -> anyhow::Result<Result<Holder, (Said, String)>> {
         let refused = |account: Option<&String>, status, kind, words| {
             told::refused(request, account, "gateway-call", kind);
             Said::json(status, &json!({"error": {"message": words, "type": kind}}))

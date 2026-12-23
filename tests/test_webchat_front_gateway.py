@@ -171,7 +171,7 @@ LOOKS: list[tuple[str, Step]] = [
     (HANDED_ON + "send to what is read", ask(USAGE, {})),
     (HANDED_ON + "read what is sent to", ask(WORKSPACE + "create")),
     (HANDED_ON + "no such address", ask("/gateway/v1/nothing")),
-    (HANDED_ON + "sites", ask("/gateway/v1/sites")),
+    ("its sites", ask("/gateway/v1/sites")),
 ]
 CHANGES: list[tuple[str, Step]] = [
     *(
@@ -784,7 +784,7 @@ def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
 
 
 @contextlib.contextmanager
-def _streams(side: Side, tls: Path) -> Generator[tuple[H2Connection, ssl.SSLSocket, int]]:
+def streams(side: Side, tls: Path) -> Generator[tuple[H2Connection, ssl.SSLSocket, int]]:
     """Serve what `side` keeps over HTTPS, and connect to it with HTTP/2."""
     cert, key = ensure_self_signed_cert(tls)
     context = ssl.create_default_context(cafile=str(cert))
@@ -824,7 +824,7 @@ def kept(tmp_path: Path) -> Side:
 def test_the_streams_of_a_connection_hold_one_large_call(
     tmp_path: Path, kept: Side, handed_on: list[bytes]
 ) -> None:
-    with _streams(kept, tmp_path / "tls") as (connection, client, port):
+    with streams(kept, tmp_path / "tls") as (connection, client, port):
         for stream in (1, 3):
             connection.send_headers(stream, _call_head(kept, port, 24 * MIB))
             connection.send_data(stream, b"{")
@@ -847,7 +847,7 @@ def test_a_stream_that_is_reset_leaves_the_line(
     body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "x"}]}).encode()
     before = kept.site.usage_store().calls()
     with (
-        _streams(kept, tmp_path / "tls") as (connection, client, port),
+        streams(kept, tmp_path / "tls") as (connection, client, port),
         chat.claim("another", "0" * 32, threading.Event()),
     ):
         connection.send_headers(1, _call_head(kept, port, len(body)))

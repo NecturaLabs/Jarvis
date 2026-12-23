@@ -347,6 +347,10 @@ def test_what_became_of_a_call_that_broke_off_is_not_known(
     run = _plays(tmp_path, [*_calls("send"), _ends()], ops=[_op("send", side_effect=True)])
     monkeypatch.setattr(CallGate, "run_counted", breaks)
     run.agent.handle("send it", Hooks())
+    # The call answers before its thread has ended; its error belongs to this test, not the next.
+    for thread in threading.enumerate():
+        if thread.name == "jarvis-tool":
+            thread.join(10)
     [result] = run.results()
     assert "not known" in result["text"]
 

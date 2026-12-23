@@ -475,11 +475,22 @@ def test_a_call_that_nests_too_deep_is_refused(pairs: tuple[Pair, Pair]) -> None
     assert len(pairs[1].strata.heard) == 1
 
 
-def peak(side: Side) -> int:
-    """Return the most memory the program has held, in MiB."""
+def memory(side: Side, what: str = "VmRSS") -> int:
+    """Return how much memory the program holds now, in MiB."""
     assert side.front is not None
     status = Path(f"/proc/{side.front.pid}/status").read_text(encoding="ascii")
-    return int(re.findall(r"VmHWM:\s+(\d+) kB", status)[0]) // 1024
+    return int(re.findall(rf"{what}:\s+(\d+) kB", status)[0]) // 1024
+
+
+def peak(side: Side) -> int:
+    """Return the most memory the program has held, in MiB."""
+    return memory(side, "VmHWM")
+
+
+def forget_peak(side: Side) -> None:
+    """Begin to measure the most memory anew, from what the program holds now."""
+    assert side.front is not None
+    Path(f"/proc/{side.front.pid}/clear_refs").write_text("5", encoding="ascii")
 
 
 @pytest.mark.parametrize("ends", ["]}", "}"])  # and one that is no JSON at its very end

@@ -1127,6 +1127,7 @@ class MemoryStore:
         chars: int = RECALL_CHARS,
         *,
         include_outside: bool = True,
+        until: float = math.inf,
     ) -> list[Memory]:
         """Return the few memories that clearly bear on `words`, and note they were used today.
 
@@ -1136,11 +1137,15 @@ class MemoryStore:
         looked up (`RECALL_WORDS`), and a memory must still share three in ten of all of them.
         What comes back is what one reading of the file found and ranked. With outside recall
         disabled, outside-derived rows are neither returned nor marked as used.
+
+        `until`, by `time.monotonic`, is when the request goes on without them: the file is not
+        waited for any longer, and no use is noted after it.
         """
         words = words[:RECALL_READ]
         if not words.strip():
             return []
-        with self._open(write=False) as db:
+        wait = min(LOCK_WAIT_S, max(0.0, until - time.monotonic()))
+        with self._open(write=False, wait=wait) as db:
             if db is None:
                 return []
             said = self._content_words(db, words)
@@ -1183,16 +1188,21 @@ class MemoryStore:
             # The request does not wait for the other process just to note a day.
             with self._open(write=True, wait=0.0) as db:
                 assert db is not None  # ruff: ignore[assert] - a write always has the file
-                self._note(db, given, today)
-        except StoreError:  # busy: what was found still stands, its day goes unnoted
+                self._note(db, given, today, until)
+        except StoreError:  # busy or late: what was found still stands, its day goes unnoted
             log.info("a recalled memory's day could not be noted", exc_info=True)
         return given
 
-    def _note(self, db: sqlite3.Connection, ranked: Sequence[Memory], today: str) -> None:
+    def _note(
+        self, db: sqlite3.Connection, ranked: Sequence[Memory], today: str, until: float
+    ) -> None:
         """Note `today` as a day of use on each of `ranked` that is still the memory ranked.
 
         One corrected or forgotten since it was read is passed over: the words it has now are
         not the ones the request recalled.
+
+        Raises:
+            StoreError: it is later than `until`, so nothing is noted.
         """
         now = {memory.id: memory for memory in self._by_ids(db, [m.id for m in ranked])}
         for memory in ranked:
@@ -1201,6 +1211,9 @@ class MemoryStore:
                 continue
             days = sorted({*kept.recalled, today})[-HISTORY:]
             db.execute("UPDATE memories SET recalled = ? WHERE id = ?", (" ".join(days), memory.id))
+        if time.monotonic() >= until:
+            msg = "the request went on without its memories"
+            raise StoreError(msg)
 
     def unused(self, days: int) -> list[Memory]:
         """Return the memories neither saved, corrected nor recalled in `days`, oldest use first."""
