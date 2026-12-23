@@ -167,6 +167,7 @@
     "program_gate": "the Rust program that decides about tool calls",
     "program_absent": "note {what}: {why}, so Python does this",
     "program_wrong": "{what}: {why}, so Python does this",
+    "program_starts": "{what}: {why}, so Jarvis Web does not start",
     "program_needed": "{what}: {why}, so Jarvis answers none of them",
     "program_refuses": "{what}: {why}, so Jarvis makes no tool call",
     "program_fix": "run jarvisctl update --apply. To build it yourself, run cargo build --release --locked --manifest-path {manifest} --target-dir {target}",

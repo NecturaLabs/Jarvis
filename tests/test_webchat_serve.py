@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON = ROOT / ".venv" / "bin" / "python"
 WEB = os.environ.get("JARVIS_WEB_PROGRAM", "")
+CTL = os.environ.get("JARVIS_CTL_PROGRAM", "")
 HELLO = os.environ.get("JARVIS_HELLO_PROGRAM", "")
 KEY = "a-made-up-key-of-the-model-server-0123456789"
 CLIENT = "0123-abc.apps.googleusercontent.com"
@@ -254,6 +255,7 @@ searxng_url = "http://127.0.0.1:1"
 [webchat]
 server = "rust"
 """
+WRONG = "jarvisctl webchat: error: "
 SCRIPT_KEY = "dGhlIHNhbXBsZSBub25jZQ=="
 
 
@@ -615,3 +617,83 @@ def test_a_certificate_is_kept_whoever_made_it(site: Path) -> None:
     options[1] = "--origin=https://other.example.org"
     start()
     assert (tls / "cert.pem").read_bytes() != ours[0]
+
+
+needs_ctl = pytest.mark.skipif(not (WEB and CTL), reason="needs both built programs")
+
+
+def _by_jarvisctl(*options: str) -> list[str]:
+    return [CTL, "command", str(ROOT / ".venv"), "webchat", "serve", *options]
+
+
+def _starts_with(first: str, program: str) -> None:
+    more = f"start = {json.dumps(first)}\nprogram = {json.dumps(program)}\n"
+    _set(APART + more, "https://127.0.0.1:1/v1")
+
+
+@needs_ctl
+@pytest.mark.parametrize(("first", "expected"), [("python", "python"), ("rust", "jarvis-web")])
+def test_the_settings_say_which_program_is_first(site: Path, first: str, expected: str) -> None:
+    _starts_with(first, WEB)
+    with _running(_by_jarvisctl(*_options(site, port=_free())), "listening") as server:
+        # The process that was started is the server, so a unit's signals reach it.
+        words = Path(f"/proc/{server.pid}/cmdline").read_bytes().split(b"\0")
+        assert Path(words[0].decode()).name == expected
+        assert len(_children(server.pid)) == 1
+
+
+@needs_ctl
+def test_without_a_usable_program_nothing_is_served_and_the_repair_is_said(
+    site: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "jarvis-web"
+    other.write_text("#!/bin/sh\necho jarvis-web 0 protocol 1 sources none\n", encoding="utf-8")
+    for mode in (None, 0o700):
+        program = tmp_path / "nothing" if mode is None else other
+        other.chmod(mode or 0o600)
+        _starts_with("rust", str(program))
+        done = subprocess.run(
+            _by_jarvisctl(*_options(site, port=_free())),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert (done.returncode, done.stdout) == (127, "")
+        assert str(program) in done.stderr
+        assert "jarvisctl update --apply" in done.stderr
+        assert done.stderr.count("\n") == 1
+    assert _rights(site) == {".": "700"}
+
+
+@needs_ctl
+def test_python_says_what_is_wrong_with_a_line_or_the_settings(site: Path) -> None:
+    _starts_with("rust", WEB)
+    short = _by_jarvisctl("--port=8765")
+    done = subprocess.run(short, capture_output=True, text=True, check=False, timeout=60)
+    assert done.returncode == 2
+    assert "--state-dir" in done.stderr
+    _set(APART + "stat = 1\n")
+    wrong = _by_jarvisctl(*_options(site, port=_free()))
+    done = subprocess.run(wrong, capture_output=True, text=True, check=False, timeout=60)
+    assert done.returncode == 2
+    assert "webchat.stat" in done.stderr
+    ours = subprocess.run(
+        [WEB, "serve", "/usr/bin/false", *_options(site, port=_free())],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert (ours.returncode, ours.stderr) == (2, done.stderr[done.stderr.index(WRONG) :])
+
+
+@needs_web
+def test_a_key_at_the_terminal_stops_the_program_which_stops_python(site: Path) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    with _running(_by_itself(*_options(site, port=_free())), "listening") as server:
+        (python,) = _children(server.pid)
+        assert os.getpgid(python) != os.getpgid(server.pid)
+        server.send_signal(signal.SIGINT)
+        assert server.wait(40) == 0
+        assert not Path(f"/proc/{python}/cmdline").exists()

@@ -231,7 +231,10 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
         "acp": {"push_to_t3": often(0.3), "t3_provider": any_of.choice(("", "jarvis", "x'y"))},
         "persona": {"tone": any_of.choice(("", "", "dry"))},
         "update": {"auto": often(0.3)},
-        "webchat": {"server": any_of.choice(("rust", "python"))},
+        "webchat": {
+            "server": any_of.choice(("rust", "python")),
+            "start": any_of.choice(("rust", "python")),
+        },
         "agent": {"engine": any_of.choice(("rust", "python"))},
         "tools": {
             name: any_of.choice(("rust", "python"))

@@ -71,6 +71,8 @@ class Behind(front.Relay):
     def serve_forever(self) -> None:
         """Answer what the program hands on until it ends, or until `shutdown`."""
         self.relay(self._link)
+        if self.site.chat.keeper is None:  # else the program keeps the requests
+            self.site.chat.drain()
 
     def shutdown(self) -> None:
         """End the socket: the program then lets the replies under way reach their readers."""

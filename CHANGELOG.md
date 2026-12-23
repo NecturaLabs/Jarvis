@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis Web can start with its Rust program instead of Python: set `start = "rust"` under `[webchat]`. The program then
+  reads the settings, makes the files of accounts and trusts the certificate authorities of your system. It is off by
+  default.
 - `jarvisctl` notices when its Rust program was damaged on the drive. It then starts nothing, names the command that
   repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
   programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.
@@ -1482,6 +1485,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, and ends with 2.
+- One unreadable certificate among those your system trusts no longer keeps Jarvis from making secure connections.
 - `jarvisctl plugins review` shows a plugin repository that waits when none was downloaded before. It said that Git was
   not installed.
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl

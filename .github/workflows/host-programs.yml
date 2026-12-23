@@ -363,6 +363,17 @@ jobs:
           printf '%s\n' "${servers[@]}"
           uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
 
+      - name: Both ways to start the web server
+        env:
+          JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+          JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
+          JARVIS_HELLO_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/hello
+        run: |
+          set -euo pipefail
+          # Where Omarchy has the certificate authorities.
+          sudo ln -sfn certs/ca-certificates.crt /etc/ssl/cert.pem
+          uv run --no-sync pytest -q tests/test_webchat_serve.py
+
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl

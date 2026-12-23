@@ -61,6 +61,10 @@ meanwhile wait. After five crashes in a minute, or without a usable program, the
 serves the address alone. The log names each of these. To have it serve alone always, set `server = "python"` under
 `[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and restart the server.
 
+With `start = "rust"` there, `jarvis-web` starts first and the Python server behind it. When one of the two ends, so does the
+other, and whatever keeps the server running starts both again. Without a usable program Jarvis Web then does not
+start, and says what to do.
+
 ### The Rust engine
 
 The Rust engine, the agent of the terminal client, answers the requests

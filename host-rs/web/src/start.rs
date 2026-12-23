@@ -77,6 +77,8 @@ async fn run(site: Site, python: &Path, words: &[String]) -> anyhow::Result<bool
     let mut command = Command::new(python);
     command.args(["-P", "-m", "jarvis_host.webchat", "--behind"]);
     command.args(words);
+    // A key at the terminal stops this program, which then tells the other.
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let (link, child) = Link::before(&mut command)
         .await
         .map_err(|_| anyhow::Error::msg("the Python server behind it did not start"))?;

@@ -426,6 +426,35 @@ both programs use.
   owner. The command takes back the one approval it names, an owner's too; what else was approved of that person stays.
 - Making the tables, a tier for all profiles of a person and a reset are one transaction each.
 
+## Amendment (2026-12-23): `jarvis-web` can be the first of the two programs
+
+With `start = "rust"` under `[webchat]`, `jarvisctl webchat serve` becomes `jarvis-web serve`. That program reads the
+options, the settings, the key of the model server and the credentials of Google and Discord, makes the tables of
+accounts and the certificate of `--https`, binds the address and says that it serves. It starts the Python server
+behind it, over the same socket and with the same messages, for what only that one does yet. The default stays
+`"python"`.
+
+- **A setting, and not a choice of the script.** The setting can be changed back without a new build, `jarvisctl doctor`
+  knows it, and it stands beside `server`, which chooses the program that holds the address.
+- **Nothing serves in its place.** With `start = "rust"` and no usable program, `jarvisctl` says why and what mends it, and ends
+  with 127, after which systemd does not start it again. A line or settings that are wrong are still Python's to explain.
+- **The two live and die together.** When one ends, the other reads the end of the socket and ends, too, and systemd
+  starts both again. With Python first, a crashed `jarvis-web` was started again beside it.
+- **A stop reaches the Python server from the program,** which goes on until the running requests are set aside and
+  their pages know. A key at the terminal goes to the program alone.
+- **What is wrong ends the start.** The program makes every table before it serves, and one that cannot be made ends the
+  start with a line that names the file. The Python server made some of them at the first request for them and failed
+  that request. Files that others could read are for the user alone from then on.
+- **The certificate authorities are the system's** (`/etc/ssl/cert.pem`), not those of Python's `certifi`. They come with the
+  system's updates, and what the user trusts counts here, too. There is no setting for the file: a made-up one would
+  vouch for whoever signs people in.
+- **`rcgen` makes the certificate of `--https`.** It was in the lock for tests already and brings no other library. The
+  certificate has the same names, dates and key as Python's, and each of the two keeps what the other made.
+- **An address of the site** must be written as a browser writes it, in small letters without a name or path. Python took
+  a few more spellings, which no browser sends and which so matched no request.
+- `tests/test_webchat_serve.py` holds the two starts together: every value that the program knows of a site, and the
+  answers, headers, cookies and files of two servers started with the same options.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

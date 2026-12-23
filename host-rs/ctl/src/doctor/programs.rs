@@ -14,6 +14,7 @@ use jarvis_program::build::{HOST, digest};
 use jarvis_services::{builds::is_intact, setup::quoted};
 use jarvis_settings::folders::expanded;
 use jarvis_system::ran::Ran;
+use serde_json::{Map, Value};
 
 use crate::{
     doctor::{
@@ -39,12 +40,12 @@ const OTHERS_WRITE: u32 = 0o022;
 type Digests = HashMap<PathBuf, Option<String>>;
 
 /// The checks of every program that the settings choose.
-pub fn all(known: &Known) -> Part {
+pub(super) fn all(known: &Known) -> Part {
     let values = &known.values;
     let mut digests = Digests::new();
     let mut part = own(known, &mut digests);
     let mut look = |what: &str, name, set: &str, needed| {
-        let path = place(known, name, set);
+        let path = place(&known.checkout, &known.home, name, set);
         let why = problem(&path, name, &mut digests);
         part.add(said(known, &say(what, &[]), &path, why, needed));
     };
@@ -53,12 +54,26 @@ pub fn all(known: &Known) -> Part {
         look("program_engine", ENGINE, set, "program_needed");
     }
     if values["webchat"]["server"] == "rust" {
-        look("program_web", WEB, text(&values["webchat"]["program"]), "");
+        let needed = match starts_the_web(values) {
+            true => "program_starts",
+            false => "",
+        };
+        look(
+            "program_web",
+            WEB,
+            text(&values["webchat"]["program"]),
+            needed,
+        );
     }
     let set = text(&values["webchat"]["engine_program"]);
     look("program_web_engine", ENGINE, set, "program_needed");
 
-    let path = place(known, TOOLS, text(&values["tools"]["program"]));
+    let path = place(
+        &known.checkout,
+        &known.home,
+        TOOLS,
+        text(&values["tools"]["program"]),
+    );
     let why = problem(&path, TOOLS, &mut digests);
     let of = KNOWS.tools_of.iter();
     let of = of.filter(|(key, _)| values["tools"][key] == "rust");
@@ -91,17 +106,39 @@ fn filters(known: &Known, why: Option<&str>, part: &mut Part) {
 }
 
 /// The program that is started: the one the settings name, or the checkout's own.
-fn place(known: &Known, name: &str, set: &str) -> PathBuf {
+fn place(checkout: &Path, home: &Path, name: &str, set: &str) -> PathBuf {
     match set {
-        "" => known.checkout.join(BUILT).join(name),
-        set => expanded(set, &known.home).unwrap_or_else(|| set.into()),
+        "" => checkout.join(BUILT).join(name),
+        set => expanded(set, home).unwrap_or_else(|| set.into()),
+    }
+}
+
+/// Whether `jarvis-web` is the first program of Jarvis Web, and not Python.
+pub fn starts_the_web(values: &Map<String, Value>) -> bool {
+    let of = &values["webchat"];
+    of["server"] == "rust" && of["start"] == "rust"
+}
+
+/// The `jarvis-web` that the settings choose, or why it cannot be used and what mends that.
+pub fn of_the_web(
+    values: &Map<String, Value>,
+    checkout: &Path,
+    home: &Path,
+) -> Result<PathBuf, (String, String)> {
+    let path = place(checkout, home, WEB, text(&values["webchat"]["program"]));
+    match problem(&path, WEB, &mut Digests::new()) {
+        None => Ok(path),
+        Some(why) => {
+            let fix = mended(&path, checkout);
+            Err((why, fix))
+        }
     }
 }
 
 /// The program behind `jarvisctl`, which its script starts only when nobody else can have written
 /// it.
 fn own(known: &Known, digests: &mut Digests) -> Part {
-    let path = place(known, CTL, "");
+    let path = place(&known.checkout, &known.home, CTL, "");
     let what = say("program_ctl", &[]);
     if path.exists()
         && let Some((why, fix)) = never_started(&known.environment)
@@ -172,29 +209,40 @@ fn said(known: &Known, what: &str, path: &Path, why: Option<String>, needed: &st
         part.note("program_absent", &about);
         return part;
     }
+    let what = match needed {
+        "" if is_damaged(path) && path.ends_with(CTL) => "program_stopped",
+        "" => "program_wrong",
+        needed => needed,
+    };
+    Check::new(false, say(what, &about), mended(path, &known.checkout)).into()
+}
+
+fn is_damaged(path: &Path) -> bool {
+    path.is_file() && !is_intact(path)
+}
+
+/// What mends a program that cannot be used.
+fn mended(path: &Path, checkout: &Path) -> String {
     let checkouts = checkouts_of(path);
-    let folder = checkouts.first().unwrap_or(&known.checkout).join("host-rs");
+    let folder = checkouts.first().map_or(checkout, PathBuf::as_path);
+    let folder = folder.join("host-rs");
     let in_folder = |name| quoted(&folder.join(name).display().to_string());
     let build = [
         ("manifest", &*in_folder("Cargo.toml")),
         ("target", &in_folder("target")),
     ];
-    let mut fix = say("program_fix", &build);
+    let fix = say("program_fix", &build);
     if checkouts.is_empty() {
         let path = path.display().to_string();
-        fix = say("program_fix_place", &[("fix", &fix), ("path", &path)]);
+        return say("program_fix_place", &[("fix", &fix), ("path", &path)]);
     }
-    let is_damaged = path.is_file() && !is_intact(path);
-    if is_damaged && let Some(checkout) = checkouts.first() {
+    if is_damaged(path)
+        && let Some(checkout) = checkouts.first()
+    {
         let installer = quoted(&checkout.join("install.sh").display().to_string());
-        fix = say("program_damaged_fix", &[("installer", &installer)]);
+        return say("program_damaged_fix", &[("installer", &installer)]);
     }
-    let what = match needed {
-        "" if is_damaged && path.ends_with(CTL) => "program_stopped",
-        "" => "program_wrong",
-        needed => needed,
-    };
-    Check::new(false, say(what, &about), fix).into()
+    fix
 }
 
 /// Why the program at `path` cannot be used as `name`.

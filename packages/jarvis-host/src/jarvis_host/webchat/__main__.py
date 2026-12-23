@@ -377,7 +377,10 @@ def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Auth
     if bool(args.workspaces) != bool(args.fuse2fs):
         parser.error(_SAID["both_disks"])
     disks = Workspaces(args.workspaces, args.fuse2fs) if args.workspaces and args.fuse2fs else None
-    cfg = config.load()
+    try:
+        cfg = config.load()
+    except config.ConfigError as exc:
+        parser.error(str(exc))
     spotify = cfg.spotify.client_id if args.spotify else ""
     if args.spotify and (not spotify or not (discord or google) or disks is None):
         parser.error(_SAID["spotify"])

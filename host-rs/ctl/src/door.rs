@@ -27,7 +27,7 @@ use jarvis_services::Place;
 use crate::{
     agent, archive, change, control, doctor, forget, help, journal,
     line::{Asked, LINE, is_agent},
-    logs, memory, overview, profile, shown, spotify,
+    logs, memory, overview, shown, spotify,
     status::{self, Settings},
     tools, webchat,
 };
@@ -140,7 +140,13 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
         || (agent && LINE.interactive.has(asked.command));
     let is_right =
         || current(environment) || (asked.command == "doctor" && !doctor::has_python(python));
-    (knows && is_right()).then(|| command(&asked, agent, python))?
+    if !(knows && is_right()) {
+        return None;
+    }
+    match &*words {
+        ["webchat", "serve", options @ ..] => webchat::serve(&asked, options, environment),
+        _ => command(&asked, agent, python),
+    }
 }
 
 /// The overview, which is the answer without a command.
