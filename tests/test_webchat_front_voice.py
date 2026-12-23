@@ -124,7 +124,7 @@ def computer(pair: Pair, who: str = "tester") -> Computer:
 type Act = dict[str, str] | bytes | str
 
 
-def _do(ws: WebSocket, act: Act) -> None:
+def act_out(ws: WebSocket, act: Act) -> None:
     if isinstance(act, bytes):
         ws.send_bytes(act)
     elif isinstance(act, str):
@@ -133,7 +133,7 @@ def _do(ws: WebSocket, act: Act) -> None:
         ws.send_json(act)
 
 
-def _until_it_ends(ws: WebSocket) -> list[object]:
+def until_it_ends(ws: WebSocket) -> list[object]:
     """Return all that is still said, and how the server ends it.
 
     Not the words on the way: there are none when the end is there before the sound is heard.
@@ -171,8 +171,8 @@ def test_what_is_said_becomes_the_same_words(pairs: tuple[Pair, Pair], tmp_path:
             with computer(pair).socket(LISTEN + query) as ws:
                 assert ws.receive() == {"type": "ready"}
                 for act in acts:
-                    _do(ws, act)
-                told.append(_until_it_ends(ws))
+                    act_out(ws, act)
+                told.append(until_it_ends(ws))
             settle_down(pair)
         assert told[1] == told[0], name
         assert told[1][-1] == (1000, ""), name
@@ -225,7 +225,7 @@ def test_a_recording_nobody_can_make_out_is_told_the_same(pairs: tuple[Pair, Pai
                 ws.send_bytes(LOUD * 2 * SECOND)
                 if live is works:
                     ws.send_json(STOP)
-                told.append(_until_it_ends(ws))
+                told.append(until_it_ends(ws))
             settle_down(pair)
         assert told[1] == told[0]
         assert cast("dict[str, str]", told[1][0])["type"] == "error"
@@ -292,7 +292,7 @@ def test_the_wake_word_and_the_request_after_it_are_heard_the_same(
             for acts in WAKES.values():
                 all_of_it.append(ws.receive())
                 for act, answers in acts:
-                    _do(ws, act)
+                    act_out(ws, act)
                     all_of_it.extend(ws.receive() for _ in range(answers))
                 while (said := cast("dict[str, str]", all_of_it[-1]))["type"] not in OVER:
                     if said["type"] == "words":
@@ -300,11 +300,11 @@ def test_the_wake_word_and_the_request_after_it_are_heard_the_same(
                     all_of_it.append(ws.receive())
             all_of_it.append(ws.receive())
             for act in (LOUD, END, PING):  # sound of no burst is not listened to
-                _do(ws, act)
+                act_out(ws, act)
             all_of_it.append(ws.receive())
             for act in (BEGIN, LOUD * 3, END, NAME, BEGIN, LOUD + b"\x01", PING, STOP):
-                _do(ws, act)
-            all_of_it.extend(_until_it_ends(ws))
+                act_out(ws, act)
+            all_of_it.extend(until_it_ends(ws))
     assert told[1] == told[0]
     assert told[1][-1] == (1000, "stopped")
     kinds = [cast("dict[str, str]", said)["type"] for said in told[1][:-1]]
@@ -340,7 +340,7 @@ def test_wake_listening_that_breaks_off_says_so(pairs: tuple[Pair, Pair]) -> Non
             ws.receive()
             ws.send_json(BEGIN)
             ws.send_bytes(LOUD)
-            assert _until_it_ends(ws) == [
+            assert until_it_ends(ws) == [
                 {"type": "error", "error": "Jarvis stopped listening for its wake word."},
                 (1000, "stopped listening"),
             ]

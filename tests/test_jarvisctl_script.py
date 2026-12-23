@@ -130,7 +130,7 @@ def test_a_process_the_program_leaves_behind_holds_nothing_up(
     assert time.monotonic() - began < 8
 
 
-@pytest.mark.parametrize("word", ["update", "doctor", "restart"])
+@pytest.mark.parametrize("word", ["update", "restart"])
 def test_what_mends_an_install_never_starts_the_rust_program(command: Path, word: str) -> None:
     """It may start and yet fail in the middle of the command."""
     pid, code, said = _run(command, word, "--apply")

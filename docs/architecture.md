@@ -62,7 +62,7 @@ See [Voice and audio](reference/voice-and-audio.md).
 | `levels.py` | One capture's sound levels, logged before transcribing. | Keep or log the sound. |
 | `sentences.py` | Where a reply's sentences and first clause end, so speech starts early. | Decide what may be spoken. |
 | `replyguard.py` | `trimmed`: drops stock openers and closing offers from a reply. | Decide what a request means; change a reply's middle. |
-| `models.py` | The pinned sha256 of each model file, for `jarvisctl doctor`. | Download, or fail a request over a digest. |
+| `models.py`, `doctorfacts.py` | Model digests; Python's part of `doctor`. | Download, or fail a request over a digest. |
 
 ### Singing
 
@@ -93,7 +93,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands, each one call without the model. | Guess; take a new phrasing (ADR 0013). |
-| `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked. | Fail or stall the caller on a write. |
+| `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated. | Fail or stall the caller on a write. |
 | `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
@@ -234,7 +234,7 @@ See [PC operations](reference/pc-tools.md).
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_speech.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `taskcheck.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py`, `webfilter.py` | ADR 0073 | |
-| `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
+| `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes, text decoding. | |

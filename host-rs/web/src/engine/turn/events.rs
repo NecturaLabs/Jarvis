@@ -3,7 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use base64::{Engine as _, prelude::BASE64_STANDARD};
 use jarvis_contracts::{CHOICES, Json, LIMITS, TEXTS};
+use jarvis_outgoing::text::is_printable;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -31,6 +33,16 @@ const COMPACTING: &str = TEXTS.at("compaction").at("running").words();
 const MOST_OF_A_KIND: u64 = 1_000_000;
 /// All the steps and ticks of a request.
 const MOST_BYTES: usize = 48 * 1024 * 1024;
+const LONGEST_PICTURE: usize = LIMITS.at("reply_picture").at("bytes").whole();
+const LONGEST_CAPTION: usize = 300;
+const NO_CAPTION: &str = "Image from the web";
+/// Pictures of one reply.
+const MOST_PICTURES: usize = LIMITS.at("picture").at("per_message").whole();
+/// How each kind of picture begins.
+const PICTURES: [(&[u8], &str); 2] = [
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+];
 const MOST_RATE: f64 = 100_000.0;
 const THOUSAND: usize = 1000;
 
@@ -48,6 +60,38 @@ pub enum TurnEvent {
     /// From where a restart goes on. The request goes on once it is kept.
     Checkpoint(Object, oneshot::Sender<()>),
     Spent(Spent),
+    /// A picture that a tool shows in the reply. Whoever keeps it has yet to open it.
+    Picture(Picture),
+}
+
+/// A picture as a tool gave it: no longer than one may be, and begun as its kind begins.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub caption: String,
+    pub mime: &'static str,
+    pub data: Vec<u8>,
+}
+
+fn picture(data: &Value, caption: Option<&Value>) -> Option<Picture> {
+    let data = data.as_str()?;
+    if data.len() > LONGEST_PICTURE.div_ceil(3) * 4 {
+        return None;
+    }
+    let data = BASE64_STANDARD.decode(data).ok()?;
+    let mut kinds = PICTURES.into_iter();
+    let (_, mime) = kinds.find(|(start, _)| data.starts_with(start))?;
+    let caption = caption.and_then(Value::as_str).unwrap_or_default();
+    let caption: String = caption.chars().take(LONGEST_CAPTION).collect();
+    let caption: String = caption.chars().filter(|c| is_printable(*c)).collect();
+    (data.len() <= LONGEST_PICTURE).then(|| Picture {
+        caption: if caption.is_empty() {
+            NO_CAPTION.to_owned()
+        } else {
+            caption
+        },
+        mime,
+        data,
+    })
 }
 
 /// The receiver is gone: nobody follows the request any more, and it ends.
@@ -63,6 +107,7 @@ pub struct Events {
     steps: u64,
     ticks: u64,
     bytes: usize,
+    pictures: usize,
     /// The number of the last step.
     pub(super) count: u64,
     pub(super) open: Steps,
@@ -128,6 +173,7 @@ impl Events {
             steps: 0,
             ticks: 0,
             bytes: 0,
+            pictures: 0,
             count: 0,
             open: Steps::default(),
         }
@@ -142,6 +188,18 @@ impl Events {
         let (kept, is_kept) = oneshot::channel();
         self.tell(TurnEvent::Checkpoint(state, kept)).await?;
         is_kept.await.map_err(|_| Unheard)
+    }
+
+    /// Tells of a picture for the reply, unless it is none or there were enough.
+    pub async fn picture(&mut self, data: &Value, caption: Option<&Value>) -> Result<(), Unheard> {
+        if self.pictures >= MOST_PICTURES {
+            return Ok(());
+        }
+        self.pictures += 1;
+        match picture(data, caption) {
+            Some(picture) => self.tell(TurnEvent::Picture(picture)).await,
+            None => Ok(()),
+        }
     }
 
     /// Tells a step, unless there were too many.
@@ -353,6 +411,31 @@ mod tests {
 
     fn object(value: Value) -> Object {
         value.as_object().cloned().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_reply_shows_a_few_pictures_that_are_some() {
+        let (mut events, mut told) = events();
+        let jpeg = [b"\xff\xd8\xff".as_slice(), b"a tide"].concat();
+        let good = json!(BASE64_STANDARD.encode(&jpeg));
+        let caption = json!(format!("High\u{202e} water{}", "!".repeat(400)));
+        events.picture(&good, Some(&caption)).await.unwrap();
+        for bad in [
+            json!("%"),
+            json!(5),
+            json!(BASE64_STANDARD.encode("GIF89a")),
+        ] {
+            events.picture(&bad, None).await.unwrap();
+        }
+        events.picture(&good, None).await.unwrap(); // one too many
+        drop(events);
+        let Some(TurnEvent::Picture(picture)) = told.recv().await else {
+            panic!("no picture was told");
+        };
+        assert_eq!((picture.mime, picture.data), ("image/jpeg", jpeg));
+        assert!(picture.caption.starts_with("High water!"));
+        assert_eq!(picture.caption.chars().count(), LONGEST_CAPTION - 1);
+        assert!(told.recv().await.is_none());
     }
 
     #[tokio::test]

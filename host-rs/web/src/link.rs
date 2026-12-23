@@ -29,7 +29,7 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
     net::UnixStream,
@@ -49,8 +49,8 @@ use crate::{
     words::Written,
 };
 
-/// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 17;
+/// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
+pub const PROTOCOL: u32 = 18;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -206,7 +206,7 @@ pub enum Question<'a> {
     /// Whether there is speech here and works now, and whether the model takes pictures. `hears` asks
     /// for the word of a speech server, too.
     Speech { hears: bool },
-    /// The model that finds speech, asked with a socket as the three below are (`Link::talk`).
+    /// The model that finds speech, asked with a socket as all but the last below are (`Link::talk`).
     VadModel { request: &'a str, profile: &'a str },
     /// A text spoken in the voice the account chose.
     Speak {
@@ -215,12 +215,32 @@ pub enum Question<'a> {
         text: &'a str,
         opus: bool,
     },
+    /// The words of a recording, which comes over the talk and is kept until its request is sent.
+    Hear { request: &'a str, profile: &'a str },
+    /// A few words in one of the owner's own voices.
+    Sample {
+        request: &'a str,
+        profile: &'a str,
+        voice: &'a str,
+    },
+    /// A saved reply read aloud, whose text comes over the talk.
+    Reply {
+        request: &'a str,
+        profile: &'a str,
+        /// The transcript of its chat, beside which the recording is kept.
+        session: &'a str,
+        /// It comes as the page's events, and not as one recording.
+        streams: bool,
+        opus: bool,
+    },
     /// The one dictation of an account.
     Dictation {
         request: &'a str,
         profile: &'a str,
         /// It is over when its speaker stops.
         ends_by_itself: bool,
+        /// The recording is kept until its request is sent.
+        keeps: bool,
     },
     /// What listens for the wake word for an account.
     WakeEar { request: &'a str, profile: &'a str },
@@ -276,6 +296,14 @@ impl Talk {
     pub fn pair() -> (Self, Self) {
         let (one, other) = StdUnixStream::pair().unwrap();
         (Self::new(one).unwrap(), Self::new(other).unwrap())
+    }
+
+    /// Sends all of `whole`, and that this is all.
+    pub async fn give(&mut self, whole: &[u8]) -> anyhow::Result<()> {
+        for piece in whole.chunks(PIECE) {
+            self.say(json!({}), piece).await?;
+        }
+        self.say(json!({"end": true}), &[]).await
     }
 
     pub async fn say(&mut self, mut words: Value, sound: &[u8]) -> anyhow::Result<()> {

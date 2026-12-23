@@ -15,7 +15,7 @@ import httpx
 import pytest
 from scripted_program import VERSION, scripts
 
-from jarvis import logfiles, logline, paths
+from jarvis import contract, logfiles, logline, paths
 from jarvis.config import Config, OwnerConfig, ToolsConfig, WeatherConfig
 from jarvis.operations import (
     OperationError,
@@ -1057,3 +1057,11 @@ def test_a_program_that_was_never_built_is_no_error_unless_the_settings_name_it(
 
     (said,) = (record for record in caplog.records if "is not used until" in record.message)
     assert said.levelname == level
+
+
+def test_the_doctor_knows_every_tool_that_can_run_in_the_program() -> None:
+    """A new one belongs in `tools_of` of `contracts/doctor.json`."""
+    named = [key for key, _ in contract.doctor()["tools_of"]]
+
+    # `gate` judges the tools and is none; `program` is where the program lies.
+    assert set(named) == ToolsConfig.model_fields.keys() - {"gate", "program"}

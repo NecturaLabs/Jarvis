@@ -90,6 +90,7 @@ async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<
         head: 0,
         length: None,
         kind: String::new(),
+        is_ours: true,
         upgrade: None,
         abilities: Default::default(),
     };

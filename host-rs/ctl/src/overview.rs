@@ -19,11 +19,11 @@ use crate::{
     strata::Server,
 };
 
-const DAY: f64 = 86_400.0;
+pub const DAY: f64 = 86_400.0;
 /// The version of the saved authority over what is heard on the PC.
 const GRANT: u64 = 1;
 /// How many days Spotify honours a login.
-static LOGIN_DAYS: LazyLock<Option<f64>> = LazyLock::new(|| {
+pub static LOGIN_DAYS: LazyLock<Option<f64>> = LazyLock::new(|| {
     let spotify = include_str!("../../../contracts/spotify.json");
     let spotify: Value = serde_json::from_str(spotify).ok()?;
     spotify["limits"]["login_days"].as_f64()

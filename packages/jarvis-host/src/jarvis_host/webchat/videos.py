@@ -241,7 +241,7 @@ class TurnVideos:
             self._calls += 1
             if self._calls > MAX_TURN_VIDEOS:
                 number = call.get("id") if isinstance(call, dict) else None
-                msg = f"one reply watches at most {MAX_TURN_VIDEOS} videos; answer from those."
+                msg = watch.say("watch", "many", most=MAX_TURN_VIDEOS)
                 self._send({"id": number, "error": msg})
                 return
             self._began = time.monotonic()

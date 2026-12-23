@@ -2,8 +2,10 @@
 
 import logging
 import os
-from typing import TYPE_CHECKING
+import shlex
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.operations import OperationError
 from jarvis_host.sing import handover
 from jarvis_host.sing.ops import PLAYS_FROM_CHAT, SingOps
@@ -21,7 +23,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 KOKORO_PREFIX = "kokoro:"
-DEFAULT_KOKORO_VOICE = "af_heart"
+_KNOWS: Final[dict[str, Any]] = contract.doctor()
+_SAID: Final[dict[str, str]] = _KNOWS["said"]
+DEFAULT_KOKORO_VOICE: Final[str] = _KNOWS["singing_voice"]
 
 
 def kokoro_voice(cfg: Config) -> str:
@@ -117,38 +121,39 @@ def doctor_checks(cfg: Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
     from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     if cfg.boundaries.classes.get("sing") == "deny":
-        return [], ['note: singing is off (sing = "deny" in [boundaries.classes])']
+        return [], [_SAID["sing_off"]]
     from jarvis_host.sing import soulx  # ruff: ignore[import-outside-top-level] - as above
 
     model, voices = voice_files(cfg.data_dir, KOKORO_PREFIX + kokoro_voice(cfg))
-    fix = "see docs/models.md (Singing)"
+    fix = _SAID["sing_fix"]
+    voice = _SAID["sing_voice"].format(voice=kokoro_voice(cfg))
     checks = [
-        (model.is_file() and voices.is_file(), f"singing voice kokoro:{kokoro_voice(cfg)}", fix),
+        (model.is_file() and voices.is_file(), voice, fix),
     ]
     found = soulx.files(cfg.data_dir)
     notes: list[str] = []
     if cfg.sing.engine == "soulx":
-        checks += [(f.is_file(), f"file {f}", fix) for f in (found.binary, found.model)]
+        checks += [
+            (f.is_file(), _SAID["file"].format(path=f), fix) for f in (found.binary, found.model)
+        ]
     if cfg.sing.engine != "speech" and found.binary.is_file():
         problem = soulx.runner_problem(found.binary.parent)
         checks += [
             (
                 os.access(found.binary, os.X_OK),
-                f"executable {found.binary}",
-                f"chmod +x {found.binary}",
+                _SAID["sing_executable"].format(path=found.binary),
+                _SAID["sing_executable_fix"].format(path=shlex.quote(str(found.binary))),
             ),
             (
                 problem is None,
-                f"runner files in {found.binary.parent} are the pinned audio.cpp release"
-                + ("" if problem is None else f" ({problem})"),
-                "run tools/get_singer.py again",
+                _SAID["sing_runner"].format(
+                    folder=found.binary.parent, why="" if problem is None else f" ({problem})"
+                ),
+                _SAID["sing_runner_fix"],
             ),
         ]
     elif cfg.sing.engine == "auto" and not found.installed:
-        notes.append(
-            "note: Jarvis sings with its speaking voice; SoulX-Singer, a singing voice on the GPU, "
-            f"is not installed in {found.model.parent} (docs/models.md, Singing)"
-        )
+        notes.append(_SAID["sing_speaks"].format(folder=found.model.parent))
     return checks, notes
 
 

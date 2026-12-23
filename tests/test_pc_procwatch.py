@@ -331,7 +331,10 @@ def test_checks_that_fail_now_and_then_do_not_end_a_process_watch(rig: Rig) -> N
         assert rig.tick() == []
 
     with rig.proc.unreadable(GAME):
-        assert [len(rig.tick()) for _ in range(3)] == [0, 0, 1]
+        told = [rig.tick() for _ in range(3)]
+    assert told[:2] == [[], []]
+    [line] = told[2]
+    assert line == "I can't check on somegame any more, so I've stopped."
     assert rig.audit.events[-1]["reason"] == "failed"
 
 

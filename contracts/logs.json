@@ -108,6 +108,8 @@
     "web.actions.uncounted": "The count of actions could not be used, so only the request's own holds: what kind of error",
     "web.actions.damaged": "The count of actions was damaged and starts again",
     "web.goal.unwritten": "What a request left to do could not be kept for the next one of its chat",
+    "web.tools.unknown": "The tools beside the engine did not say how their work for a request went",
+    "web.video.ended": "A request no longer watches a video, which it did or could not",
     "web.audit.overrun": "The engine of a request told of more decisions than the audit log keeps for one: no more of them are kept",
     "web.audit.unwritten": "The audit log of a request was not written: what kind of error stopped it",
     "web.transcript.unwritten": "The transcript of a request was not written: what kind of error stopped it",

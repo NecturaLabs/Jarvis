@@ -24,7 +24,7 @@ const COMMAND_REFUSED: &str = SAYS.at("command_refused").words();
 const NO_COMMANDS: &str = SAYS.at("no_commands").words();
 const NOTHING_MORE: &str = SAYS.at("nothing_more").words();
 
-const WRITERS: [&str; 10] = CHOICES.at("web_writers").list();
+pub const WRITERS: [&str; 10] = CHOICES.at("web_writers").list();
 /// The reasons a note names. Any other refusal is told as one, with its reason in the steps.
 const NAMED: [&str; 6] = [
     "failed",
@@ -72,6 +72,11 @@ impl Receipts {
             acting: acting.into_iter().collect(),
             ..Self::default()
         }
+    }
+
+    /// Which of the tools beside the engine change something.
+    pub fn acts(&mut self, acting: impl IntoIterator<Item = String>) {
+        self.acting = acting.into_iter().collect();
     }
 
     /// Notes how one call ended. `code` is one of the chat's own words for it.
