@@ -428,7 +428,10 @@ pub mod tests {
 
     use jarvis_secrets::typed::typed;
     use jarvis_system::folder::Private;
-    use rustix::fs::{CWD, mknodat};
+    use rustix::{
+        fs::{CWD, mknodat},
+        process::umask,
+    };
     use serde::Deserialize;
 
     use super::*;
@@ -616,26 +619,33 @@ pub mod tests {
                 "{name}"
             );
         }
-        fs::write(place.file(COLD), COLD_WORDS)?;
-        let picture = Picture {
-            name: "a.png".into(),
-            mime: "image/png".into(),
-            data: b"a picture".to_vec(),
-        };
-        place.transcript()?.request("look", &[picture])?;
-        let folder = place.profile.path().join(TRANSCRIPTS);
-        let mut files = 0;
-        for at in [folder.join(PICTURES), folder] {
-            for file in fs::read_dir(at)? {
-                let file = file?;
-                if file.file_type()?.is_file() {
-                    let mode = file.metadata()?.permissions().mode();
-                    assert_eq!(mode & 0o777, 0o600, "{:?}", file.file_name());
-                    files += 1;
+        // As it mostly is, not as strict as whoever runs this test may have it.
+        umask(Mode::WGRP | Mode::WOTH);
+        for is_restored in [false, true] {
+            let place = Place::new()?;
+            if is_restored {
+                fs::write(place.file(COLD), COLD_WORDS)?;
+            }
+            let picture = Picture {
+                name: "a.png".into(),
+                mime: "image/png".into(),
+                data: b"a picture".to_vec(),
+            };
+            place.transcript()?.request("look", &[picture])?;
+            let folder = place.profile.path().join(TRANSCRIPTS);
+            let mut files = 0;
+            for at in [folder.join(PICTURES), folder] {
+                for file in fs::read_dir(at)? {
+                    let file = file?;
+                    if file.file_type()?.is_file() {
+                        let mode = file.metadata()?.permissions().mode();
+                        assert_eq!(mode & 0o777, 0o600, "{:?}", file.file_name());
+                        files += 1;
+                    }
                 }
             }
+            assert_eq!(files, 3, "the picture, the lock and the transcript");
         }
-        assert_eq!(files, 3, "the picture, the lock and the transcript");
         Ok(())
     }
 

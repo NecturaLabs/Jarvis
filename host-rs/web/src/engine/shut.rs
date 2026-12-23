@@ -210,7 +210,9 @@ impl Found {
         self.masked += 1;
         self.mask(Path::new(WORKSPACE).join(path), is_folder);
         if let Ok(below) = path.strip_prefix(TMP) {
-            self.mask(Path::new(SCRATCH).join(below), is_folder);
+            // Without the slash that joining nothing leaves at the end.
+            let seen = Path::new(SCRATCH).join(below).components().collect();
+            self.mask(seen, is_folder);
         }
     }
 
@@ -418,6 +420,14 @@ mod tests {
         set(0o700)?;
         assert_eq!(unlisted?, whole);
         assert_eq!(hidden?, whole);
+
+        let tmp = place.path().join(TMP);
+        fs::create_dir(&tmp)?;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o311))?;
+        let both = by("*.key");
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700))?;
+        let both: Vec<_> = both?.into_keys().collect();
+        assert_eq!(both, [SCRATCH, "/workspace/.tmp", "/workspace/keys/door.key"]);
 
         fs::set_permissions(place.path(), fs::Permissions::from_mode(0o000))?;
         let (listed, led) = (deny("*.key")?.masks(place.path()), deny("/workspace/a"));

@@ -806,6 +806,12 @@ mod tests {
         assert_eq!(line(&mut engine.output).await, "1234");
         assert_eq!(engine.output.next().await, Err(Cut::TooLong));
 
+        // Also when there is more to read.
+        let mut engine = shell("printf 'a\\nb\\n'; exec sleep 60").await?;
+        assert_eq!(line(&mut engine.output).await, "a");
+        engine.output.until(Instant::now());
+        assert_eq!(engine.output.next().await, Err(Cut::Late));
+
         // One that says nothing, and one that never stops saying something.
         for script in ["exec sleep 60", "while :; do echo again; done"] {
             let mut engine = shell(script).await?;
