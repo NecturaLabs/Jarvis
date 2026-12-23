@@ -1255,7 +1255,11 @@ mod tests {
         let (say, mut lines) = mpsc::unbounded_channel();
         let (_python, ours) = StdUnixStream::pair().unwrap();
         let program = program(say, ours, Arc::new(Goes::default()));
-        program.take(serde_json::from_value(shell_call()).unwrap());
+        for id in ["1", "2"] {
+            let mut call = shell_call();
+            call["id"] = id.into();
+            program.take(serde_json::from_value(call).unwrap());
+        }
         let asked = |id: &'static str| {
             let program = program.clone();
             tokio::spawn(async move {
@@ -1278,6 +1282,32 @@ mod tests {
         assert!(!other.is_finished());
         assert!(lock(&program.running).contains_key("1"));
         assert!(lines.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_call_that_is_given_up_waits_for_no_answer() {
+        let (say, mut lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, Arc::new(Goes::default()));
+        program.take(serde_json::from_value(shell_call()).unwrap());
+        let ask = || async {
+            let asks = Asks {
+                program: &program,
+                request: "",
+                id: "1",
+            };
+            let asked = asks.ask("own", json!({}));
+            tokio::time::timeout(Duration::from_secs(5), asked).await
+        };
+        let gives_up = async {
+            assert_eq!(lines.recv().await.unwrap().said["type"], "own");
+            program.take(Said::Cancel { id: "1".into() });
+        };
+        // Given up while it waits, and before it asks.
+        let (asked, ()) = tokio::join!(ask(), gives_up);
+        assert!(asked.unwrap().is_none());
+        assert!(ask().await.unwrap().is_none());
+        assert!(lock(&program.asked).is_empty());
     }
 
     async fn result_of(name: &str, args: Value) -> Value {
