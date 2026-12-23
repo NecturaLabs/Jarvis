@@ -110,10 +110,10 @@ def _run(op: Operation, args: dict[str, str]) -> Result:
 
 
 def test_the_setting_chooses_who_does_it() -> None:
-    chosen = ToolsConfig(memory="rust")
-    assert type(persona_store(ToolsConfig())) is PersonaStore
+    python, chosen = ToolsConfig(memory="python"), ToolsConfig()
+    assert type(persona_store(python)) is PersonaStore
     assert type(persona_store(chosen)) is RustPersonaStore
-    assert type(owner_details(ToolsConfig())) is OwnerDetails
+    assert type(owner_details(python)) is OwnerDetails
     assert type(owner_details(chosen)) is RustOwnerDetails
 
 

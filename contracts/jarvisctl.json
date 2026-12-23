@@ -98,16 +98,7 @@
   "shown": {
     "wake_folder": "wake",
     "wake_suffix": ".onnx",
-    "tools": [
-      "about_jarvis", "artifact_create", "artifact_delete", "artifact_list", "artifact_update", "calculate",
-      "find_processes", "forget_conversation", "image_search", "list_dir", "media_download", "memory_forget",
-      "memory_save", "memory_search", "open_app", "open_url", "pc_media", "pc_power", "pc_screenshot",
-      "pc_stats", "pc_volume", "pc_window", "pc_window_close", "pc_windows", "read_file", "read_jarvis_file",
-      "read_skill", "reddit_read", "reddit_search", "remember", "schedule_add", "schedule_cancel",
-      "schedule_list", "search_files", "see_pictures", "set_owner_details", "set_persona", "set_voice",
-      "show_image", "sing", "stop_process", "switch_profile", "time_now", "todo_write", "watch_video",
-      "weather", "web_read", "web_search", "write_file"
-    ],
+    "tool_characters": 70,
     "said": {
       "error": "jarvis: {why}",
       "speed": "speech speed: {speed}",
@@ -134,6 +125,11 @@
       "azure_no_file": "no Azure keyword model file found: Jarvis listens with LiveKit's until `jarvisctl wake azure --model FILE` names one",
       "tool_how": "say how to set it: on, off or default",
       "tool_set": "{name}: {label}",
+      "tool_listed": "{name}  {label}  {summary}",
+      "tool_changed": "{label} *",
+      "tools_note": "* set in your config; `jarvisctl tools NAME default` puts it back",
+      "workspace_unused": "files.workspace is not used until it is fixed; jarvisctl doctor says why",
+      "tool_unknown": "no tool is called {name}; `jarvisctl tools` lists them",
       "language_which": "name the language to {action}, such as es",
       "heard": "heard (speech to text, {engine}):",
       "heard_one": "  {code:<4} {name}",

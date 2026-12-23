@@ -225,8 +225,8 @@ def test_a_recall_that_fails_gives_nothing(tmp_path: Path) -> None:
 
 def test_the_setting_chooses_the_store(tmp_path: Path) -> None:
     path = tmp_path / "memory.sqlite"
-    assert type(memoryprogram.store(path, ToolsConfig())) is MemoryStore
-    assert type(memoryprogram.store(path, ToolsConfig(memory="rust"))) is ProgramStore
+    assert type(memoryprogram.store(path, ToolsConfig(memory="python"))) is MemoryStore
+    assert type(memoryprogram.store(path, ToolsConfig())) is ProgramStore
     assert type(memoryprogram.store(path, ToolsConfig.without_program())) is MemoryStore
 
 
@@ -246,6 +246,7 @@ def _run(store: MemoryStore, name: str, args: dict[str, Any]) -> Result:
         return op.run(args)
 
 
+PYTHON = ToolsConfig(memory="python")  # the program is the default
 UNREADABLE = "a copy from before is still in {name}, which could not be deleted"
 FOREIGN = "{name} is not a copy that Jarvis made, so it was left alone and may still hold this"
 
@@ -367,7 +368,7 @@ def test_no_link_in_a_web_profile_leads_to_the_memories_of_another(
 ) -> None:
     """The user's own folders may be reached by a link; those of an account may not (ADR 0084)."""
     mine, other = tmp_path / "mine", tmp_path / "other"
-    memories.memory_store(other, ToolsConfig()).save("The bike of Ann is red.")
+    memories.memory_store(other, PYTHON).save("The bike of Ann is red.")
     link = mine / linked
     link.parent.mkdir(parents=True)
     link.symlink_to(other / linked)
@@ -379,17 +380,17 @@ def test_no_link_in_a_web_profile_leads_to_the_memories_of_another(
         with pytest.raises(LinkError):
             memories.recalled(mine, "What colour is the bike of Ann?", ToolsConfig(memory=kind))
     assert not program.asked
-    assert memories.memory_store(other, ToolsConfig()).count() == 1
+    assert memories.memory_store(other, PYTHON).count() == 1
 
 
 def test_the_memories_page_asks_the_store_the_setting_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    memory = memories.memory_store(tmp_path, ToolsConfig()).save("The bike is red.").memory
+    memory = memories.memory_store(tmp_path, PYTHON).save("The bike is red.").memory
     assert memory is not None
     program = Program(lambda: {"memories": [ROW], "count": 1})
     monkeypatch.setattr(toolprogram, "shared", lambda _path: program)
-    rust = ToolsConfig(memory="rust")
+    rust = ToolsConfig()
 
     assert memories.list_reply(tmp_path, "", rust).data["count"] == 1
     assert [asked["do"] for asked in program.asked] == ["newest", "count"]
@@ -402,7 +403,7 @@ def test_the_memories_page_asks_the_store_the_setting_names(
         500,
         "Jarvis doesn't know if those memories are forgotten. Open the list again.",
     )
-    assert memories.memory_store(tmp_path, ToolsConfig()).count() == 1
+    assert memories.memory_store(tmp_path, PYTHON).count() == 1
 
 
 @pytest.mark.parametrize(

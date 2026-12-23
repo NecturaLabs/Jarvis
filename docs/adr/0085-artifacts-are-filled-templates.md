@@ -85,7 +85,7 @@ design of today. It treats what a page was made from as text from outside, like 
 ### The tools in Rust
 
 `host-rs/tools-artifacts` does what the four `artifact_*` tools do, and `jarvis-tools` serves it. `[tools] artifacts` is
-`python` or `rust`, with `python` as the default until Rust has been in use.
+`python` or `rust` (the default since 2026-12-23).
 
 - **The program keeps nothing between two calls.** Python says with each what the model was shown of the file, and by
   which version. The program compares that with the file it opens itself. What has another form or another version

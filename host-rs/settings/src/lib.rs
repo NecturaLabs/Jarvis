@@ -25,6 +25,7 @@ use toml_edit::{DocumentMut, TomlError};
 pub use address::{is_private_address, is_this_computer};
 use folders::Folders;
 pub use migrate::{Migration, newest};
+pub use rules::workspace;
 
 /// The settings of a file, with the default of every key it does not name.
 #[derive(Debug)]

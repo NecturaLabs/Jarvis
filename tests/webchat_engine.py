@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from jarvis import contract
 from jarvis.config import ModelConfig, ToolsConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis_host import toolprogram
@@ -24,7 +25,8 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.workspaces import Workspaces
 
-REFUSED = "This web request was refused, and nothing was sent."
+REFUSED: str = next(iter(contract.filters().values()))["says"]
+LOOK_TOKENS = 64  # for a verdict; a second look has more
 PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
 TOOLS = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", toolprogram.BUILT))
 
@@ -86,6 +88,24 @@ def called(name: str, key: str = "", **args: object) -> dict[str, Any]:
         "finish_reason": "tool_calls",
         "usage": {"prompt_tokens": 900, "completion_tokens": 20},
     }
+
+
+def judged(ask: Callable[..., dict[str, Any]], asked: dict[str, Any]) -> dict[str, Any]:
+    """The answer of `ask` to the question of the filters in Rust.
+
+    A test's model knows the question of `FilterProgram` only, and answers in one word.
+    """
+    about = json.loads(asked["messages"][1]["content"])
+    about["again"] = asked["max_tokens"] > LOOK_TOKENS
+    word = ask(
+        [{"role": "user", "content": json.dumps(about)}],
+        asked.get("tools", []),
+        require_tool="judge",
+        max_tokens=asked["max_tokens"],
+        cancelled=lambda: False,
+    )["content"]
+    verdict = next(iter(contract.filters())) if word == "refuse" else word
+    return called("verdict", "v", verdict=verdict) | {"content": None}
 
 
 @dataclass

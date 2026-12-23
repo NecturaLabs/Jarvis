@@ -94,6 +94,20 @@ impl Place {
         format!("{}/{APP}", self.state_home)
     }
 
+    /// The first profile's folder for settings, which holds the second one's.
+    pub fn live_config(&self) -> String {
+        format!("{}/{APP}", self.config_home)
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.folders.home
+    }
+
+    /// Jarvis's own folders, which no file operation may reach.
+    pub fn protected(&self) -> Vec<PathBuf> {
+        self.folders.protected()
+    }
+
     pub fn settings_file(&self) -> String {
         format!("{}/config.toml", self.config)
     }

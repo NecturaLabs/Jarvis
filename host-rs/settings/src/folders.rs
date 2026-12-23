@@ -12,6 +12,9 @@ use std::{
 /// The names of Jarvis's folders: the terminal client's and the host's.
 const APPS: [&str; 2] = ["jarvis", "jarvis-host"];
 
+/// The system's own, which no file operation may reach.
+pub const SYSTEM: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
+
 /// The folders the settings depend on.
 #[derive(Clone, Debug)]
 pub struct Folders {

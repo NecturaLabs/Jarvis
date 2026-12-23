@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import (
     __version__,
+    contract,
     efforts,
     offers,
     operationdata,
@@ -575,7 +576,7 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     files = files_in_use(config.files)  # the sandbox's: none of the owner's files (ADR 0043)
     problem = workspace_problem(workspace_path(files, base), create=True)
     if problem:
-        log.warning("files.workspace is not used until it is fixed; jarvisctl doctor says why")
+        log.warning(contract.jarvisctl()["shown"]["said"]["workspace_unused"])
     return Boundary.of(files, base, protected=protected, workspace=not problem)
 
 
