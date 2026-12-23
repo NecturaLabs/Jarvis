@@ -503,6 +503,10 @@ class SavedFile:
         """Whether another operation has written different contents."""
         return self.contents != self.read(self.path).contents
 
+    def is_new(self) -> bool:
+        """Whether it was absent and is there now."""
+        return self.contents is None and self.changed()
+
     def restore(self) -> None:
         """Put the original contents back if the file changed, for no more eyes than before."""
         if self.changed():
@@ -679,6 +683,9 @@ class Apply:
             # The web chat may keep it running with the code of before.
             try:
                 _systemctl(self.root, "try-restart", services.SPEECH_UNIT)
+                # The voice service brings it along, but not every web chat that runs did so yet.
+                if not self.ran.voice and _settled(self.root, services.WEBCHAT_UNIT) == "active":
+                    _systemctl(self.root, "start", services.SPEECH_UNIT)
             except UpdateError as exc:
                 failed = exc  # the voice service starts all the same
         if self.ran.voice:
@@ -770,6 +777,12 @@ class Apply:
         """
         units_changed = self._units_changed()
         strata_changed = self.profile.changed() or self.strata_unit.changed()
+        if self.speech_unit.is_new():
+            # Before its file goes, which names the units that want it. A link that stays leads
+            # nowhere and does no harm.
+            disable = ("systemctl", "--user", "disable", "--now", services.SPEECH_UNIT)
+            with contextlib.suppress(UpdateError):
+                _run(disable, cwd=self.root, timeout=SYSTEMCTL_S)
         for saved in (self.profile, self.strata_unit, self.voice_unit, self.speech_unit):
             saved.restore()
         if units_changed:

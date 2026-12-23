@@ -25,6 +25,7 @@
     "host-rs/schedule",
     "host-rs/services",
     "host-rs/settings",
+    "host-rs/speech",
     "host-rs/system",
     "host-rs/toolbox",
     "host-rs/tools",

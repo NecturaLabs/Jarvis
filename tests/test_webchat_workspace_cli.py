@@ -725,7 +725,7 @@ def test_gateway_voice_uses_the_signed_in_profile(
 
         @staticmethod
         @contextmanager
-        def spoken(root: Path, text: str, _worker: object) -> Generator[bytes]:
+        def spoken(root: Path, text: str) -> Generator[bytes]:
             assert root == ws_server.site.root / "profiles" / ws_server.tester_a_profile
             assert text == "hello"
             yield b"wave"

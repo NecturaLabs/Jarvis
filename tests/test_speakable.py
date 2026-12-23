@@ -1,3 +1,6 @@
+import itertools
+import time
+
 import pytest
 
 from jarvis.sentences import MAX_SPOKEN_CHARS
@@ -23,6 +26,20 @@ def test_markdown_is_not_read_aloud(reply: str, spoken: str) -> None:
 
 def test_a_runaway_reply_is_cut_before_it_is_cleaned() -> None:
     assert len(speakable("word " * 5000)) <= MAX_SPOKEN_CHARS
+
+
+@pytest.mark.parametrize("gap", ["\n", " ", "\t", " \n", ", ", " ,", "\n-", " \u2013"])
+def test_a_text_of_gaps_is_made_sayable_at_once(gap: str) -> None:
+    """Everyone who is spoken to waits meanwhile: a pattern lets no other thread work."""
+    text = f"a{gap * MAX_SPOKEN_CHARS}"[: MAX_SPOKEN_CHARS - 1] + "b"
+    began = time.thread_time()
+    speakable(text)
+    assert time.thread_time() - began < 1
+
+
+def test_white_space_around_a_dash_is_part_of_its_pause() -> None:
+    for before, comma, after in itertools.product(["", " ", " \n "], ["", ",", ", "], ["", "  "]):
+        assert speakable(f"one{before}{comma}\u2014{after}two") == "one, two"
 
 
 @pytest.mark.parametrize(

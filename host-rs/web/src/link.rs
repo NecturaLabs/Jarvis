@@ -23,42 +23,39 @@ use std::{
 };
 
 use anyhow::Context as _;
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use jarvis_model::server;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
+    io::Interest,
     net::UnixStream,
     runtime::Handle,
     sync::{oneshot, watch},
     time::timeout,
 };
 
+pub use jarvis_speech::Talk;
+
 use crate::{
     api::{Checked, Settled, gateway::research, sites, spotify},
     shown::Told,
+    speech,
     store::{settings::Choices, usage::Limits},
     words::Written,
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 19;
+pub const PROTOCOL: u32 = 20;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
 const LONGEST_ANSWER: Duration = Duration::from_secs(30);
-const RELEASE: Duration = Duration::from_secs(1);
 const LARGEST_PACKET: usize = 256 * 1024;
-/// What is read of a talk at once.
-const PIECE: usize = 64 * 1024;
-/// `MAX_LINE` and `MAX_BYTES` in `speechproc/wire.py`: what one answer of a talk may have.
-const LONGEST_LINE: usize = 128 * 1024;
-const MOST_BYTES: usize = 1024 * 1024;
 
 /// What the Python server says once, before anything else.
 #[derive(Deserialize)]
@@ -128,6 +125,8 @@ pub struct Accounts {
     pub spotify: Option<spotify::Told>,
     /// The owner's setting leaves Spotify to the Python server.
     pub spotify_in_python: bool,
+    /// Without it nothing is spoken or heard here.
+    pub speech: Option<speech::Told>,
 }
 
 /// A provider people sign in with. It has no `Debug`, which would show the secret.
@@ -172,8 +171,6 @@ pub enum Question<'a> {
         profile: Option<&'a str>,
         opens: bool,
     },
-    /// How names sound, as phonemes.
-    Sounds { names: &'a [String] },
     /// Restores a chat's transcript for its next request, which the log tells of `request`.
     Thaw {
         request: &'a str,
@@ -196,51 +193,13 @@ pub enum Question<'a> {
     LargeDownload { profile: &'a str },
     /// A piece of a request's work: asked with a socket, which `runs::turn` explains.
     Work,
-    /// Whether a wake word can be listened for, and how the client finds speech.
-    WakeInfo,
-    /// Why nothing can be spoken here, or nothing.
-    Voice,
-    /// Whether there is speech here and works now, and whether the model takes pictures. `hears` asks
-    /// for the word of a speech server, too.
-    Speech { hears: bool },
-    /// The model that finds speech, asked with a socket as all but the last below are (`Link::talk`).
-    VadModel { request: &'a str, profile: &'a str },
-    /// A text spoken in the voice the account chose.
-    Speak {
-        request: &'a str,
+    /// A reply that is spoken while it is written: its text comes over the talk (`Link::talk`), then the
+    /// Python server sends each piece as it `streams`, or only says when that is over.
+    Spoken {
         profile: &'a str,
-        text: &'a str,
-        opus: bool,
-    },
-    /// The words of a recording, which comes over the talk and is kept until its request is sent.
-    Hear { request: &'a str, profile: &'a str },
-    /// A few words in one of the owner's own voices.
-    Sample {
-        request: &'a str,
-        profile: &'a str,
-        voice: &'a str,
-    },
-    /// A saved reply read aloud, whose text comes over the talk.
-    Reply {
-        request: &'a str,
-        profile: &'a str,
-        /// The transcript of its chat, beside which the recording is kept.
         session: &'a str,
-        /// It comes as the page's events, and not as one recording.
         streams: bool,
-        opus: bool,
     },
-    /// The one dictation of an account.
-    Dictation {
-        request: &'a str,
-        profile: &'a str,
-        /// It is over when its speaker stops.
-        ends_by_itself: bool,
-        /// The recording is kept until its request is sent.
-        keeps: bool,
-    },
-    /// What listens for the wake word for an account.
-    WakeEar { request: &'a str, profile: &'a str },
 }
 
 #[derive(Serialize)]
@@ -271,84 +230,6 @@ impl Drop for Held {
 
 /// A question of the Python server, and the socket it is answered on.
 pub type FromPython = (Bytes, UnixStream);
-
-/// A talk with the Python server about sound, or with `jarvis-reader`, in the format of the speech process: lines
-/// of JSON, each with raw bytes (`speechproc/wire.py`). Dropped, it ends there too.
-pub struct Talk {
-    socket: UnixStream,
-    read: BytesMut,
-}
-
-impl Talk {
-    pub fn new(socket: StdUnixStream) -> io::Result<Self> {
-        socket.set_nonblocking(true)?;
-        Ok(Self {
-            socket: UnixStream::from_std(socket)?,
-            read: BytesMut::new(),
-        })
-    }
-
-    /// Both ends of one.
-    #[cfg(test)]
-    pub fn pair() -> (Self, Self) {
-        let (one, other) = StdUnixStream::pair().unwrap();
-        (Self::new(one).unwrap(), Self::new(other).unwrap())
-    }
-
-    /// Sends all of `whole`, and that this is all.
-    pub async fn give(&mut self, whole: &[u8]) -> anyhow::Result<()> {
-        for piece in whole.chunks(PIECE) {
-            self.say(json!({}), piece).await?;
-        }
-        self.say(json!({"end": true}), &[]).await
-    }
-
-    pub async fn say(&mut self, mut words: Value, sound: &[u8]) -> anyhow::Result<()> {
-        if !sound.is_empty() {
-            words["bytes"] = sound.len().into();
-        }
-        self.socket
-            .write_all(format!("{words}\n").as_bytes())
-            .await?;
-        Ok(self.socket.write_all(sound).await?)
-    }
-
-    /// The next answer, for as long as it takes, with its bytes. Whoever stops waiting loses none of it.
-    pub async fn answer(&mut self) -> anyhow::Result<(Value, Bytes)> {
-        let mut seen = 0;
-        let end = loop {
-            if let Some(end) = self.read[seen..].iter().position(|byte| *byte == b'\n') {
-                break seen + end + 1;
-            }
-            seen = self.read.len();
-            anyhow::ensure!(seen < LONGEST_LINE, "a line that is too long");
-            self.more().await?;
-        };
-        let words: Value = serde_json::from_slice(&self.read[..end])?;
-        let size = words.get("bytes").and_then(Value::as_u64).unwrap_or(0);
-        let size = usize::try_from(size)?;
-        anyhow::ensure!(size <= MOST_BYTES, "more bytes than one answer has");
-        while self.read.len() < end + size {
-            self.more().await?;
-        }
-        let _ = self.read.split_to(end);
-        Ok((words, self.read.split_to(size).freeze()))
-    }
-
-    async fn more(&mut self) -> anyhow::Result<()> {
-        self.read.reserve(PIECE);
-        let read = self.socket.read_buf(&mut self.read).await?;
-        anyhow::ensure!(read > 0, "the other side ended the talk");
-        Ok(())
-    }
-
-    /// Ends it, and waits a moment until the Python server has let go of what was kept for it.
-    pub async fn over(mut self) {
-        if self.socket.shutdown().await.is_ok() {
-            let _ = timeout(RELEASE, self.socket.read(&mut [0])).await;
-        }
-    }
-}
 
 pub struct Link {
     /// Any connected Unix socket fits the type: this one keeps packets apart.
@@ -592,30 +473,4 @@ pub async fn send(to: &UnixStream, words: &[u8], socket: Option<&StdUnixStream>)
 
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
     kept.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn an_answer_has_an_end() {
-        let bytes = |size: usize| format!("{{\"bytes\":{size}}}\n").into_bytes();
-        let whole = [bytes(MOST_BYTES), vec![b'a'; MOST_BYTES]].concat();
-        for (said, is_heard) in [
-            (whole, true),
-            (bytes(MOST_BYTES + 1), false),
-            (vec![b' '; LONGEST_LINE + PIECE], false),
-        ] {
-            let (mut ours, mut theirs) = Talk::pair();
-            let says = tokio::spawn(async move {
-                let _ = theirs.socket.write_all(&said).await;
-                theirs // still open: only its size ends the wait
-            });
-            let heard = timeout(Duration::from_secs(5), ours.answer()).await;
-            assert_eq!(heard.expect("it is no wait").is_ok(), is_heard);
-            drop(ours);
-            says.await.unwrap();
-        }
-    }
 }
