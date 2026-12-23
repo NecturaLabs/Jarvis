@@ -42,6 +42,7 @@ MIN_SAVINGS = 256
 MAX_FOCUS_CHARS: int = contract.LIMITS["compaction"]["focus_characters"]
 SUMMARY_TIMEOUT_S = 90.0
 DEFAULT_WINDOW = 24576
+BUSY = "Wait for the current reply to finish before compacting."
 CANCELLED: tuple[dict[str, object], HTTPStatus] = (
     {"error": "Compaction was cancelled."},
     HTTPStatus.CONFLICT,
@@ -349,7 +350,7 @@ def _acquire_slot(
         ticket = service.admit(profile, uuid4().hex, stop, session=session, chat=key)
     except ChatBusyError, ChatElsewhereError:
         return {
-            "error": "Wait for the current reply to finish before compacting.",
+            "error": BUSY,
         }, HTTPStatus.CONFLICT
     except ChatDrainingError:
         return {
@@ -363,7 +364,7 @@ def _acquire_slot(
     except BlockingIOError:
         service._leave(ticket)  # ruff: ignore[private-member-access] - matching ChatService cleanup path
         return {
-            "error": "Wait for the current reply to finish before compacting.",
+            "error": BUSY,
         }, HTTPStatus.CONFLICT
     except BaseException:
         service._leave(ticket)  # ruff: ignore[private-member-access] - never strand ticket in queue

@@ -3,22 +3,41 @@
 import contextlib
 import json
 import math
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jarvis import config, contract
 from jarvis.transcript import SESSION_ID
+from jarvis_host.webchat.chaterrors import ChatBusyError, ChatStoppedError
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
 from jarvis_host.webchat.runs import ProfileLease, Run
 from jarvis_host.webchat.store import chat_id
 from jarvis_host.webchat.wire import CHECKPOINT_VERSION, ENGINE_CHECKPOINT, clean_checkpoint
 
 if TYPE_CHECKING:
+    import threading
+    from collections.abc import Callable
     from pathlib import Path
 
     from jarvis_host.webchat.store import Chats
 
 MAX_INPUT: int = contract.LIMITS["message"]["characters"]
+
+
+def wait_ended(ended: Callable[[float], bool], stop: threading.Event, wait_s: float) -> None:
+    """Wait until the work before this one `ended`, which itself waits as long as it is told.
+
+    Raises:
+        ChatStoppedError: `stop` was set meanwhile.
+        ChatBusyError: it did not end in `wait_s` seconds.
+    """
+    latest = time.monotonic() + wait_s
+    while not ended(0.2):
+        if stop.is_set():
+            raise ChatStoppedError
+        if time.monotonic() > latest:
+            raise ChatBusyError
 
 
 def read_meta(file: Path) -> dict[str, object] | None:

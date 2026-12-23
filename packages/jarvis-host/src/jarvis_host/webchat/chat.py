@@ -8,6 +8,7 @@ import time
 from collections import deque
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -348,20 +349,16 @@ class ChatService:
         return ticket.keeper or _TicketTurns(self, ticket)
 
     @contextmanager
-    def lent(self, ticket: _Ticket, job: _Job | None = None) -> Generator[None]:
+    def lent(self, ticket: _Ticket, job: _Job | None, wait_s: float) -> Generator[None]:
         """Let a request run here that the Rust program keeps in its line (`turn_worker.py`).
 
-        One of the profile that a crash of the program cut may still be ending: it is waited for,
-        so that two never write to one chat.
-
-        Raises:
-            ChatStoppedError: the request was stopped while it waited.
+        One of the profile that a crash of the program cut may still be ending: it is waited for
+        (`run_meta.wait_ended`), so that two never write to one chat.
         """
         profile = ticket.profile
         with self._turn:
-            while not self._turn.wait_for(lambda: profile not in self._active, timeout=0.2):
-                if ticket.stop.is_set():
-                    raise ChatStoppedError
+            ended = partial(self._turn.wait_for, lambda: profile not in self._active)
+            run_meta.wait_ended(ended, ticket.stop, wait_s)
             self._active[profile] = ticket
             if job is not None:
                 self._runs[profile] = job

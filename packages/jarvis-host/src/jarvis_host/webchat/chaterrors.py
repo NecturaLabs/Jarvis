@@ -14,6 +14,9 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.runs import Run
 
 
+BUSY = "You already have a request in line, or the line is full. Try again shortly."
+
+
 class ChatBusyError(Exception):
     """This profile already has a request in line or running, or the line is full."""
 
@@ -42,6 +45,9 @@ def end_told(run: Run, ticket: _Ticket) -> Generator[None]:
         yield
     except ChatStoppedError:
         run.emit("stopped", **({"saved": True} if ticket.kept else {}))
+    except ChatBusyError as exc:
+        run_failed(run, exc)
+        run.emit("error", error=BUSY)
     except sqlite3.Error as exc:
         run_failed(run, exc)
         run.emit("error", error="Could not save this reply. Try again.")

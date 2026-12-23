@@ -216,6 +216,11 @@ request's socket closes. The Python server stops that work and saves nothing of 
 each request. The answer comes only after the old work has ended and says whether its reply was saved in the last moment.
 So no request runs twice, and none is lost.
 
+The Python server takes anything that ends the reading as that end: a closed socket, half a line, or a line it cannot
+read. Cut work ends within seconds, because its sandbox is ended. If it does not, a new message or command of the account
+waits a minute for it and then hears that the account has a request already. What a restart left goes on only once the
+old work has ended.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

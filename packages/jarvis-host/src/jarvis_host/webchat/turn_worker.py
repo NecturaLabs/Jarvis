@@ -18,6 +18,8 @@ program will do again.
 
 import contextlib
 import json
+import logging
+import math
 import queue
 import socket
 import sqlite3
@@ -25,15 +27,17 @@ import threading
 import time
 from dataclasses import dataclass
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, override
 
+from jarvis.logline import event
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host import stratalog
 from jarvis_host.webchat import run_meta
-from jarvis_host.webchat.chat import ChatStoppedError, _Job, _Request, _Ticket
+from jarvis_host.webchat.chat import ChatBusyError, ChatStoppedError, _Job, _Request, _Ticket
 from jarvis_host.webchat.chaterrors import end_told
-from jarvis_host.webchat.compact import CANCELLED, compact_held, compact_run
+from jarvis_host.webchat.compact import BUSY, CANCELLED, compact_held, compact_run
 from jarvis_host.webchat.runs import Run, event_line
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.stopped_turns import keep_waiting
@@ -49,6 +53,11 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.server import Site
 
 type Asked = dict[str, Any]
+
+LOG = logging.getLogger(__name__)
+# How long a message waits for work of its profile that a crash of the program cut. A stopped
+# sandbox is ended within seconds. What outlives that keeps the profile, and the page hears "busy".
+ENDS_WITHIN_S = 60.0
 
 
 @dataclass(slots=True)
@@ -112,15 +121,28 @@ class _Program:
             pass
 
     def _listen(self, lines: BinaryIO) -> None:
-        with contextlib.suppress(OSError):
+        try:
             for line in lines:
+                if not line.endswith(b"\n"):
+                    break  # the program ended as it wrote this
                 self._hear(json.loads(line))
-        ticket = self.ticket
-        ticket.cut = True  # what is still under way goes on in the next program
-        ticket.stop.set()
-        with self._changed:
-            self._gone = True
-            self._changed.notify_all()
+        except OSError:
+            pass
+        except (ValueError, TypeError, LookupError) as exc:
+            event(
+                LOG,
+                "web.work.unreadable",
+                "A line of Jarvis Web's front program could not be read",
+                level=logging.ERROR,
+                error=type(exc).__name__,
+            )
+        finally:  # whatever it was, nobody may wait for this end any more
+            ticket = self.ticket
+            ticket.cut = True  # what is still under way goes on in the next program
+            ticket.stop.set()
+            with self._changed:
+                self._gone = True
+                self._changed.notify_all()
 
     def _hear(self, said: Asked) -> None:
         ticket = self.ticket
@@ -207,7 +229,7 @@ class _Run(Run):
 def work(site: Site, _question: dict[str, object], held: socket.socket) -> None:
     """Do what the first line on `held` asks for. The last line says that it is over."""
     with held, held.makefile("rb") as lines:
-        if not (first := lines.readline()):
+        if not (first := lines.readline()).endswith(b"\n"):
             return  # the program ended
         asked: Asked = json.loads(first)
         program = _Program(held, asked["profile"])
@@ -244,7 +266,7 @@ def _reply(service: ChatService, program: _Program, chats: Chats, asked: Asked) 
     speaking: threading.Thread | None = None
     before = service.last_timings(run.profile)
     with run_labels(run, str(meta["session"])):
-        with end_told(run, job.ticket), service.lent(job.ticket, job):
+        with end_told(run, job.ticket), service.lent(job.ticket, job, ENDS_WITHIN_S):
             speaking = service.reply(
                 chats,
                 request.key,
@@ -274,7 +296,7 @@ def _reply(service: ChatService, program: _Program, chats: Chats, asked: Asked) 
 def _command(service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:
     job, request = _job(program, chats, asked)
     with run_labels(job.run, str(job.meta["session"])):
-        with end_told(job.run, job.ticket), service.lent(job.ticket, job):
+        with end_told(job.run, job.ticket), service.lent(job.ticket, job, ENDS_WITHIN_S):
             compact_run(service, job, request, job.ticket.stop.is_set)
         program.say("over", timings=None, failed=job.run.failure)
 
@@ -282,11 +304,13 @@ def _command(service: ChatService, program: _Program, chats: Chats, asked: Asked
 def _compact(service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:
     ticket = program.ticket
     try:
-        with service.lent(ticket):
+        with service.lent(ticket, None, ENDS_WITHIN_S):
             stopped = ticket.stop.is_set
             body, status = compact_held(service, chats, asked["chat"], asked["focus"], stopped)
     except ChatStoppedError:
         body, status = CANCELLED
+    except ChatBusyError:
+        body, status = {"error": BUSY}, HTTPStatus.CONFLICT
     program.say("answer", value={"status": status, "body": body})
 
 
@@ -324,7 +348,7 @@ def _recover(service: ChatService, program: _Program, chats: Chats, asked: Asked
 
     That is what to go on with, the chat that has its reply already, or null for nothing.
     """
-    with service.lent(program.ticket):
+    with service.lent(program.ticket, None, math.inf):
         program.say("answer", value=run_meta.cut_meta(Path(asked["file"]), chats))
 
 
