@@ -48,7 +48,8 @@ const REMEMBERED_PRIVATE: &str = "memory-private";
 const LISTING: &str = "process";
 const ON_THE_PC: [&str; 5] = ["file", "shell", LISTING, "os_skill", "plugin_skill"];
 const CHANNELS: [&str; 3] = ["voice", "chat", "scheduled"];
-const PRIVATE: [&str; 4] = ["file", "shell", "pc_audio", "transcript"];
+/// Where the text came from that is the user's own.
+pub const PRIVATE: [&str; 4] = ["file", "shell", "pc_audio", "transcript"];
 
 const UNRECORDED: &str = "stopped by the user before it finished; what it did was not recorded";
 
@@ -168,8 +169,16 @@ pub fn kept_turn(told: &Value) -> Option<Object> {
 }
 
 /// Whether a turn is short enough to be kept.
-pub fn fits(turn: &Object) -> bool {
+fn fits(turn: &Object) -> bool {
     size(turn) <= MOST_KEPT
+}
+
+/// Whether the chat can read the turn again. Python reads none whose time is no number.
+pub fn is_readable(turn: &Object) -> bool {
+    fits(turn)
+        && turn
+            .get("at")
+            .is_none_or(|at| at.is_number() || at.is_boolean())
 }
 
 /// The summary of a `finish` when it now covers turns that the chat still sends. `sent` is what
@@ -677,5 +686,22 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_turn_whose_time_is_none_cannot_be_read_again() {
+        let turn = |at: Value| {
+            json!({"request": "a", "at": at})
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        assert!(is_readable(&turn(json!(1.5))));
+        assert!(is_readable(
+            &json!({"request": "a"}).as_object().cloned().unwrap()
+        ));
+        for at in [json!("x"), json!(null), json!([1])] {
+            assert!(!is_readable(&turn(at)));
+        }
     }
 }
