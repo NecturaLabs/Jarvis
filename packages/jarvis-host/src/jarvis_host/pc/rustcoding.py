@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis import contract, wording
-from jarvis.operations import Result, current_request
+from jarvis.operations import (
+    OperationStoppedError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
 from jarvis.policy import Origin
 from jarvis_host.pc import shell
 from jarvis_host.pc.background import START_WAIT_S
@@ -119,6 +124,9 @@ class RustCodingShell(CodingShell):
             return super().run(args)
         if job and done["ok"]:
             self._kept[job] = (unit, str(args["command"]))
+            request = current_request()
+            if request is not None and request.cancelled():
+                self._end_unheard(job)
         return Result(
             done["text"],
             Origin.SHELL,
@@ -126,6 +134,23 @@ class RustCodingShell(CodingShell):
             spoken=done["spoken"],
             acted=done["acted"],
         )
+
+    def _end_unheard(self, job: str) -> None:
+        """End a command that the program let run just before it was told of the stop.
+
+        Raises:
+            OperationStoppedError: it ended.
+            UncertainOutcomeError: it was not seen to end.
+        """
+        said = self._ask("stop_command", {"id": job, "whose": self._whose})
+        unit, _ = self._kept.pop(job)
+        if has(done := said.get("done"), DONE):
+            ended = done["ok"] or not done["acted"]  # neither: it had ended by itself
+        else:  # the program ended, and the command with it, or hung
+            ended = shell.end_scope(unit)
+        if not ended:
+            raise UncertainOutcomeError(contract.SHELL["said"]["left"])
+        raise OperationStoppedError(shell.STOPPED)
 
     @override
     def stop(self, args: dict[str, Any]) -> Result:

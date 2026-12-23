@@ -422,25 +422,34 @@ class CodingShell:
                 ),
                 ok=False,
             )
+        request = current_request()
+        cancelled = request.cancelled if request is not None else lambda: False
+        if cancelled():
+            raise OperationStoppedError(STOPPED)
         port = free_port()
         try:
             with self.command_line(command, folder, unit, port=port) as (argv, files):
-                process = self._starter(argv, files)
+                job = self.background.start(
+                    lambda: self._starter(argv, files), unit, command, folder, port
+                )
         except OSError as exc:
             log.warning("the background command could not be started: %s", exc)
             raise OperationError(NOT_STARTED) from exc
-        job = self.background.start(process, unit, command, folder, port)
-        request = current_request()
-        cancelled = request.cancelled if request is not None else lambda: False
-        if self.background.settle(job, stopped=cancelled):
+        self.background.settle(job, stopped=cancelled)
+        ports = self.background.ports(job)
+        # Last of all: nobody would be told that it goes on.
+        if cancelled() and self.background.stop(job.id) is not None:
             if job.left:
                 raise UncertainOutcomeError(_ENDS["left"])
             raise OperationStoppedError(STOPPED)
         output = cut_inert(self.background.output(job), self._max_chars // 2)
         if job.ended:
+            job.over.wait()  # the thread that watches it may be ending it now
+            if job.left:
+                left = wording.line(wording.UNCERTAIN, _ENDS["left"])
+                return Result(f"{left}\n{output}", Origin.SHELL, ok=False, acted=True)
             head = wording.line(wording.FAILED, _KEPT["failed"].format(why=job.ended))
             return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
-        ports = self.background.ports(job)
         where = (
             ", ".join(f"http://127.0.0.1:{port}/" for port in ports)
             if ports

@@ -7,7 +7,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -39,6 +39,9 @@ from jarvis_host.pc.shell import (
     launcher_environment,
     run_in_scope,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 HOME = Path("/home/owner")
 ON = ShellConfig(enabled=True, timeout_s=20, memory_max_mib=512, cpu_percent=150, tasks_max=64)
@@ -688,6 +691,48 @@ def test_a_command_that_is_stopped_before_it_has_a_scope_never_starts(
         run_in_scope(["/bin/sh", "-c", waits], "jarvis-shell-s", 30, 4000)
 
     assert not began.exists()
+
+
+@pytest.mark.parametrize(
+    "start",
+    ["run_in_scope({command}, 'jarvis-shell-t', 60, 9)", "start_in_scope({command}, ())"],
+    ids=["waited for", "in the background"],
+)
+def test_a_command_ends_with_a_jarvis_that_is_killed(start: str, tmp_path: Path) -> None:
+    pid = tmp_path / "pid"
+    command = ["/bin/sh", "-c", f"echo $$ > {pid}.new; mv {pid}.new {pid}; exec sleep 60"]
+    script = (
+        "import time\nfrom jarvis_host.pc import shell\n"
+        f"shell.{start.format(command=command)}\ntime.sleep(60)\n"
+    )
+    with subprocess.Popen([sys.executable, "-c", script]) as jarvis:
+        try:
+            _until(pid.exists)
+            started = Path("/proc") / pid.read_text(encoding="ascii").strip()
+            assert started.exists()
+        finally:
+            jarvis.kill()
+
+    _until(lambda: not started.exists())
+
+
+def test_a_command_never_starts_when_jarvis_ended_before_it_was_tied(tmp_path: Path) -> None:
+    ran = tmp_path / "ran"
+    # Its parent is this shell and not the Jarvis that asked, as when that one is gone.
+    other = ["/bin/sh", "-c", '"$@"; exit 0', "other", *shell.tied(["touch", str(ran)])]
+
+    subprocess.run(other, check=True, timeout=20)
+    assert not ran.exists()
+
+    subprocess.run(shell.tied(["touch", str(ran)]), check=True, timeout=20)
+    assert ran.exists()
+
+
+def _until(done: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 20
+    while not done():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
 
 
 @dataclass

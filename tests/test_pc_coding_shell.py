@@ -5,8 +5,11 @@
 import errno
 import io
 import os
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -20,10 +23,11 @@ from jarvis.operations import (
     OperationRefusedError,
     OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc.background import Background, Process
+from jarvis_host.pc.background import Background, Job, Process
 from jarvis_host.pc.coding_shell import (
     FENCE,
     FENCED,
@@ -34,7 +38,10 @@ from jarvis_host.pc.coding_shell import (
     CodingShell,
 )
 from jarvis_host.pc.files import Boundary
-from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran, run_in_scope
+from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran, run_in_scope, start_in_scope
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @dataclass
@@ -625,17 +632,23 @@ class FakeScopes:
 
     listening: set[tuple[str, int]] = field(default_factory=lambda: {("127.0.0.1", 5173)})
     ended: list[str] = field(default_factory=list[str])
+    gone: bool = True  # whether a scope is seen to be gone once it was ended
+    takes_s: float = 0
 
     def end(self, unit: str) -> bool:
+        time.sleep(self.takes_s)
         self.ended.append(unit)
-        return True
+        return self.gone
 
     def listeners(self, _unit: str) -> set[tuple[str, int]]:
         return set(self.listening)
 
 
 def _background_shell(
-    home: Path, scopes: FakeScopes, **config: object
+    home: Path,
+    scopes: FakeScopes,
+    starter: Callable[[], Process] = FakeProcess,
+    **config: object,
 ) -> tuple[CodingShell, list[list[str]]]:
     files = FilesConfig(read_roots=[str(home)], write_roots=[str(home / "Projects")])
     settings = CodingShellConfig.model_validate(
@@ -648,7 +661,7 @@ def _background_shell(
     def start(argv: list[str], given: tuple[int, ...]) -> Process:
         _mounted(argv, given)
         started.append(argv)
-        return FakeProcess()
+        return starter()
 
     shell = CodingShell(
         settings,
@@ -661,9 +674,11 @@ def _background_shell(
     return shell, started
 
 
-def _start_background(shell: CodingShell, home: Path) -> Result:
+def _start_background(
+    shell: CodingShell, home: Path, stopped: Callable[[], bool] = lambda: False
+) -> Result:
     op = shell.operations()[0]
-    with request_scope(foreign=False, words="serve it"):
+    with request_scope(foreign=False, words="serve it", cancelled=stopped):
         assert op.prepare is not None
         bound = op.prepare(
             {
@@ -712,6 +727,105 @@ def test_a_background_command_stopped_while_it_starts_ends_and_is_not_said_to_ru
             op.run(op.prepare(args))
 
     assert len(started) == len(scopes.ended) == 1
+    assert shell.background.running() == []
+
+
+def test_a_request_that_was_stopped_starts_nothing_in_the_background(home: Path) -> None:
+    shell, started = _background_shell(home, FakeScopes())
+
+    with pytest.raises(OperationStoppedError):
+        _start_background(shell, home, lambda: True)
+
+    assert started == []
+
+
+def test_a_stop_while_the_ports_are_asked_for_still_ends_the_command(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scopes = FakeScopes()
+    shell, started = _background_shell(home, scopes)
+    stopped = threading.Event()
+
+    def ports(_job: Job) -> list[int]:
+        stopped.set()
+        return [5173]
+
+    monkeypatch.setattr(shell.background, "ports", ports)
+
+    with pytest.raises(OperationStoppedError):
+        _start_background(shell, home, stopped.is_set)
+
+    assert len(started) == len(scopes.ended) == 1
+    assert shell.background.running() == []
+
+
+def test_a_stopped_background_command_that_was_not_seen_to_end_is_said_so(home: Path) -> None:
+    shell, _ = _background_shell(home, FakeScopes(listening=set(), gone=False))
+    looks = iter([False, False])
+
+    with pytest.raises(UncertainOutcomeError, match="may still be running"):
+        _start_background(shell, home, lambda: next(looks, True))
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_wide_background_command_is_said_to_be_ended_only_when_that_was_seen(
+    home: Path, monkeypatch: pytest.MonkeyPatch, *, gone: bool
+) -> None:
+    # The thread that watches it finds it first, and is still ending it when the start looks.
+    wide = ("0.0.0.0", 5173)  # ruff: ignore[hardcoded-bind-all-interfaces] - what a server must not do
+    scopes = FakeScopes(listening={wide}, gone=gone, takes_s=0.5)
+    shell, _ = _background_shell(home, scopes)
+
+    def settle(job: Job, **_given: object) -> None:
+        while not job.ended:
+            time.sleep(0.01)
+
+    monkeypatch.setattr(shell.background, "settle", settle)
+
+    result = _start_background(shell, home)
+
+    assert len(scopes.ended) == 1
+    assert (result.ok, result.acted) == (False, True)
+    assert ("it was ended" in result.text) is gone
+    left = "Uncertain: the command ran, but something it started may still be running."
+    assert result.text.startswith(left) is not gone
+
+
+def test_a_background_command_outlives_the_thread_of_its_request(home: Path) -> None:
+    # `bwrap --die-with-parent` ends it with the thread that started it.
+    starters: list[threading.Thread] = []
+
+    def start() -> Process:
+        starters.append(threading.current_thread())
+        return start_in_scope(["/usr/bin/sleep", "60"], ())
+
+    scopes = FakeScopes()
+    shell, _ = _background_shell(home, scopes, start)
+    request = threading.Thread(target=_start_background, args=(shell, home))
+    request.start()
+    request.join(20)
+    (job,) = shell.background.running()
+    assert job.process is not None
+    time.sleep(0.3)
+
+    assert job.process.poll() is None
+    assert starters[0].is_alive()
+
+    assert shell.background.stop(job.id) is not None
+    assert job.process.poll() is not None
+    starters[0].join(5)
+    assert not starters[0].is_alive()
+
+
+def test_a_background_command_that_cannot_start_leaves_none_running(home: Path) -> None:
+    def start() -> Process:
+        raise OSError("no such program")
+
+    shell, _ = _background_shell(home, FakeScopes(), start)
+
+    with pytest.raises(OperationError, match="could not be started"):
+        _start_background(shell, home)
+
     assert shell.background.running() == []
 
 
