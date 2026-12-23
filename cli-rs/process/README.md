@@ -282,6 +282,12 @@ If the checkpoint cannot be used, `finish` has the code `invalid_checkpoint` and
 
 An action that was running, and of which neither says anything, is reported to the model as unknown and not repeated.
 
+## Inside a program in Rust
+
+[`memory.rs`](src/memory.rs) has the same engine without a process and without lines: `Engine::run` takes the `start` and
+returns the `finish`, what the engine asks and tells goes to a function, and `Engine::tell` hands it the answers. The messages
+are the same, and so are the rules for them. The bounds on the length of a line do not hold there, but for the model call's own.
+
 ## Tests
 
 [`process.rs`](tests/process.rs) plays the other side. [`confined.rs`](tests/confined.rs) runs commands in

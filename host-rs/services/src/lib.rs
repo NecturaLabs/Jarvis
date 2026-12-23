@@ -58,6 +58,11 @@ pub fn said(name: &str) -> String {
     contract::said(name, &[])
 }
 
+/// The same about something, each value in place of its `{name}`.
+pub fn said_of(name: &str, about: &[(&str, String)]) -> String {
+    contract::said(name, about)
+}
+
 /// Why something cannot be served or written, in the words people see.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused(pub String);

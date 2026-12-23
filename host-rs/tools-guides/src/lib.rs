@@ -100,6 +100,52 @@ fn desktop(own: Vec<Guide>, plugins: &[Guide]) -> Vec<Guide> {
     guides
 }
 
+/// The guides of a desktop, for its system prompt.
+pub struct Library {
+    guides: Vec<Guide>,
+    plugins: plugins::Loaded,
+    omarchy: Vec<omarchy::Guide>,
+}
+
+/// Which system prompt a list of guides is for.
+pub struct Listed<'a> {
+    /// `voice` or `chat`.
+    pub channel: &'a str,
+    pub coding: bool,
+    /// The tools the model has.
+    pub offered: Vec<String>,
+}
+
+impl Library {
+    /// Reads the user's own guides in the folder `own`, those of the plugins that `settings`
+    /// (`[plugins]`) enables below `plugins`, and Omarchy's. It waits for the disk.
+    pub fn of_desktop(own: &Path, plugins: &Path, settings: Value) -> Option<Self> {
+        let plugins = plugins::load(&from(settings)?, plugins);
+        Some(Self {
+            guides: desktop(own::read(own).0, &plugins.listed),
+            plugins,
+            omarchy: omarchy::installed(&omarchy::Place::of_system()).guides,
+        })
+    }
+
+    /// The list in the prompt, and the whole text of the guides that are always on there.
+    pub fn prompt(&self, of: Listed<'_>) -> (String, String) {
+        let slot = if of.coding { "coding" } else { of.channel };
+        let reads = of.offered.iter().any(|tool| tool == "read_skill");
+        let listed = prompt::section(&prompt::Args {
+            guides: self.guides.iter().map(prompt::Listed::of).collect(),
+            omarchy: self.omarchy.clone(),
+            web: false,
+            channel: of.channel.to_owned(),
+            coding: of.coding,
+            offered: Some(of.offered),
+            reads,
+            always_on: self.plugins.always_on(slot).to_vec(),
+        });
+        (listed, self.plugins.text(slot))
+    }
+}
+
 /// How many guides of their own the user has in `folder`, and why any file was left out.
 pub fn own_guides(folder: &Path) -> (usize, Vec<String>) {
     let (guides, left_out) = own::read(folder);
