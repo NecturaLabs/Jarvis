@@ -271,6 +271,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   counts too while no text of the web is in the conversation. Links with a signature or a token open as before, and so do
   links to a commit and the addresses of a preview. The audit log keeps
   an address with a secret, and a key typed into a form, only as a length and a SHA-256.
+- The terminal client holds the pages it reads to the same rule, also in an editor, with `jarvis -p` and for the people in a call.
+  It decides on your computer, and a resumed or compacted chat still knows the addresses it was given.
 - Jarvis is told to enter your personal details, sign-ins and payment data into a page only when the conversation calls for it,
   such as signing in to a site you build together. It leaves other forms alone, and writes no personal details into an
   address itself.

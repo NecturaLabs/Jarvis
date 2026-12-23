@@ -48,6 +48,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/log/src/lib.rs",
         "cli-rs/process/a",
         "cli-rs/memory/a",
+        "cli-rs/outgoing/a",
         "cli-rs/secrets/a",
         "contracts/a.json",
     ):

@@ -33,6 +33,7 @@
     "cli-rs/local",
     "cli-rs/log",
     "cli-rs/memory",
+    "cli-rs/outgoing",
     "cli-rs/process",
     "cli-rs/secrets",
     "contracts"
