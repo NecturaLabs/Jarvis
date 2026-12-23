@@ -604,6 +604,11 @@ pub trait Group: Send + Sync {
         text
     }
 
+    /// The arguments, as they are bound, of which the audit log keeps a digest. It is asked for each line.
+    fn withheld(&self, _tool: &str, _args: &Args) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Whether what a call brought stays true, so that a later request need not make it again.
     fn stays(&self, _tool: &str, _args: &Args) -> bool {
         false
