@@ -2,6 +2,7 @@
 
 import re
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,10 @@ if TYPE_CHECKING:
 
 # What is said of a setting, by name.
 _SHOWN: dict[str, str] = contract.jarvisctl()["shown"]["said"]
+
+
+def _wrong(why: object) -> None:
+    print(_SHOWN["error"].format(why=why), file=sys.stderr)
 
 
 def pc_audio_summary(audio: config.AudioConfig) -> str:
@@ -57,34 +62,45 @@ def cmd_voice(args: argparse.Namespace) -> int:
     if args.name is not None:
         chosen = voices.find(args.name, cfg.audio.rvc, cfg.audio.bluetts, cfg.audio.pockettts)
         if chosen is None:
-            print(
-                f"jarvis: no voice is called {args.name!r}; `jarvisctl voice` lists them",
-                file=sys.stderr,
-            )
+            _wrong(_SHOWN["voice_unknown"].format(name=repr(args.name)))
             return 2
         config.save(voices.with_voice(cfg, chosen.setting), base=cfg)
-        print(f"voice: {chosen.choice} ({chosen.summary})")
+        print(_SHOWN["voice_chosen"].format(name=chosen.choice, summary=chosen.summary))
         return _applied_speech()
     current = cfg.audio.voice
-    print(f"voice: {current.removeprefix(voices.KOKORO)}")
+    print(_SHOWN["voice"].format(name=current.removeprefix(voices.KOKORO)))
+    default = {
+        voices.DEFAULT_FEMALE: _SHOWN["voice_female"],
+        voices.DEFAULT_MALE: _SHOWN["voice_male"],
+    }
     for v in voices.VOICES:
-        mark = "*" if v.setting == current else " "
-        default = {voices.DEFAULT_FEMALE: "; female default", voices.DEFAULT_MALE: "; male default"}
-        about = v.about + default.get(v.id, "")
-        print(f"{mark} {v.id:<12} {v.accent:<8} {v.gender:<6} {v.grade:<3} {about}")
-    for v in (*voices.BLUETTS_VOICES, *voices.custom_bluetts_voices(cfg.audio.bluetts)):
-        mark = "*" if v.setting == current else " "
-        print(f"{mark} {v.choice:<16} {v.accent:<8} {v.gender:<6} {v.grade:<3} {v.about}")
-    for v in voices.custom_pockettts_voices(cfg.audio.pockettts):
-        mark = "*" if v.setting == current else " "
-        print(f"{mark} {v.choice:<16} {v.accent:<8} {v.gender:<6} {v.grade:<3} {v.about}")
+        print(_voice_line("voice_listed", v, current, about=v.about + default.get(v.id, "")))
+    for v in (
+        *voices.BLUETTS_VOICES,
+        *voices.custom_bluetts_voices(cfg.audio.bluetts),
+        *voices.custom_pockettts_voices(cfg.audio.pockettts),
+    ):
+        print(_voice_line("voice_of_engine", v, current, about=v.about))
     for v in voices.rvc_voices(cfg.audio.rvc):
-        mark = "*" if v.setting == current else " "
         base = cfg.audio.rvc.voices[v.id].base.removeprefix(voices.KOKORO)
-        about = f"{v.about}; " if v.about else ""
-        print(f"{mark} {v.choice:<12} {'RVC':<8} {'':<6} {'':<3} {about}converts {base}")
-    print("Grades are Kokoro's own; `jarvisctl voice <name>`, `female` or `male` switches.")
+        about = _SHOWN["voice_rvc_about"].format(about=v.about) if v.about else ""
+        about = _SHOWN["voice_converts"].format(about=about, base=base)
+        bare = replace(v, accent=_SHOWN["voice_rvc"], gender="", grade="")
+        print(_voice_line("voice_listed", bare, current, about=about))
+    print(_SHOWN["voice_grades"])
     return 0
+
+
+def _voice_line(line: str, voice: voices.Voice, current: str, *, about: str) -> str:
+    """Return a voice as the list shows it, with a mark on the one in use."""
+    return _SHOWN[line].format(
+        mark="*" if voice.setting == current else " ",
+        name=voice.choice,
+        accent=voice.accent,
+        gender=voice.gender,
+        grade=voice.grade,
+        about=about,
+    )
 
 
 def _apply_saved(command: str, setting: str, *, timeout: float = 10.0) -> None:
@@ -95,20 +111,20 @@ def _apply_saved(command: str, setting: str, *, timeout: float = 10.0) -> None:
     """
     reply = control.send(command, timeout=timeout)
     if reply is not None and reply.get("ok") is not True:
-        msg = f"{setting} saved, but the voice service could not apply it: {reply.get('error')}"
+        msg = _SHOWN["not_applied"].format(setting=setting, why=reply.get("error"))
         raise config.ConfigError(msg)
 
 
 def apply_speech() -> None:
     """Apply the saved voice and speech speed, allowing for a cold voice model load."""
-    _apply_saved(control.RELOAD_SPEECH, "Speech setting", timeout=180.0)
+    _apply_saved(control.RELOAD_SPEECH, _SHOWN["speech_changed"], timeout=180.0)
 
 
 def _applied_speech() -> int:
     try:
         apply_speech()
     except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
+        _wrong(exc)
         return 1
     return 0
 
@@ -163,7 +179,7 @@ def cmd_tools(args: argparse.Namespace) -> int:
     """List the tools and their settings, or set one."""
     cfg = load_config()
     if args.name is not None and args.setting is None:
-        print("say how to set it: on, ask, key, off or default", file=sys.stderr)
+        print(_SHOWN["tool_how"], file=sys.stderr)
         return 2
     if args.name is not None:
         try:
@@ -171,10 +187,10 @@ def cmd_tools(args: argparse.Namespace) -> int:
                 args.name, None if args.setting == "default" else TOOL_WORDS[args.setting]
             )
         except config.ConfigError as exc:
-            print(f"jarvis: {exc}", file=sys.stderr)
+            _wrong(exc)
             return 2
         restarted = restart_if_running()
-        print(f"{now.name}: {now.label}")
+        print(_SHOWN["tool_set"].format(name=now.name, label=now.label))
         return 0 if restarted else 1
     rows = all_tool_settings(cfg)
     width = max(len(s.name) for s in rows)
@@ -188,7 +204,7 @@ def cmd_tools(args: argparse.Namespace) -> int:
 
 def apply_pc_audio() -> None:
     """Ask the voice service to take the saved listening switch."""
-    _apply_saved(control.RELOAD_PC_AUDIO, "PC audio setting")
+    _apply_saved(control.RELOAD_PC_AUDIO, _SHOWN["pc_audio_changed"])
 
 
 def _unmute_pc() -> None:
@@ -203,7 +219,7 @@ def _unmute_pc() -> None:
         if kept.pc:
             mutes.save(mutes.Saved(mic=kept.mic))
     elif reply.get("ok") is not True:
-        msg = str(reply.get("error") or "voice service refused the unmute")
+        msg = str(reply.get("error") or _SHOWN["mute_refused"])
         raise OSError(msg)
 
 
@@ -212,7 +228,7 @@ def _lift_pc_mute() -> bool:
     try:
         _unmute_pc()
     except OSError as exc:
-        print(f"jarvis: could not lift PC audio's mute: {exc}", file=sys.stderr)
+        _wrong(_SHOWN["mute_stays"].format(why=exc))
         return False
     return True
 
@@ -243,7 +259,7 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
     try:
         apply_pc_audio()
     except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
+        _wrong(exc)
         return 1
     return 0
 
@@ -254,7 +270,7 @@ def _set_authority(new: config.Config, authority: str) -> bool:
     try:
         save_authority(new.audio, paths.audio_authority_file(), granted=granted)
     except OSError as exc:
-        print(f"jarvis: could not save PC audio authority: {exc}", file=sys.stderr)
+        _wrong(_SHOWN["authority_not_saved"].format(why=exc))
         return False
     AuditLog(paths.audit_file(), privacy=new.privacy).record(
         "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
@@ -286,10 +302,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
     print(_SHOWN["wake"].format(summary=_wake_summary(new.audio)))
     _print_wake_models(new)
     if new.audio.wake_engine == "azure" and not Path(new.audio.azure_keyword_model).is_file():
-        print(
-            "no Azure keyword model file found: Jarvis listens with LiveKit's until "
-            "`jarvisctl wake azure --model FILE` names one"
-        )
+        print(_SHOWN["azure_no_file"])
     return 0 if restart_if_running() else 1
 
 
@@ -326,7 +339,7 @@ def cmd_language(args: argparse.Namespace) -> int:
     """List the languages Jarvis hears and speaks, or add or remove one it hears."""
     cfg = load_config()
     if args.action != "list" and not args.code:
-        print(f"jarvis: name the language to {args.action}, such as es", file=sys.stderr)
+        _wrong(_SHOWN["language_which"].format(action=args.action))
         return 2
     code = languages.heard_code(args.code or "")
     if args.action == "list":
@@ -340,7 +353,7 @@ def cmd_language(args: argparse.Namespace) -> int:
             else languages.removed(cfg.audio, code)
         )
     except languages.LanguageError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
+        _wrong(exc)
         return 2
     changed = heard != cfg.audio.transcribe_languages
     new = cfg
@@ -381,37 +394,28 @@ def _language_answer(audio: config.AudioConfig) -> dict[str, object]:
 
 def _print_languages(audio: config.AudioConfig) -> None:
     found = languages.engine(audio)
-    print(f"heard (speech to text, {found.shown}):")
+    print(_SHOWN["heard"].format(engine=found.shown))
     for code in audio.transcribe_languages:
-        hears = found.hears(code)
-        line = f"  {code:<4} {languages.name_of(code)}"
-        if hears is False:
-            line += f"  (not heard: {found.why})"
+        line = _SHOWN["heard_one"].format(code=code, name=languages.name_of(code))
+        if found.hears(code) is False:
+            line += _SHOWN["heard_not"].format(why=found.why)
         print(line)
     if found.codes is None:
-        print(cliout.note(f"cannot tell which languages it hears: {found.why}"))
-    else:
-        more = len(found.codes - set(audio.transcribe_languages))
-        if more:
-            print(f"  it hears {more} more; `jarvisctl language add CODE` adds one")
+        print(cliout.note(_SHOWN["heard_unknown"].format(why=found.why)))
+    elif more := len(found.codes - set(audio.transcribe_languages)):
+        print(_SHOWN["heard_more"].format(more=more))
     spoken = languages.spoken(audio)
-    print(f"spoken: {', '.join(spoken.values())}")
-    if len(spoken) > 1:
-        print("  Jarvis replies in one of them when you ask it to; they need no setting.")
-    else:
-        print("  a Piper voice speaks English only; a Kokoro voice speaks the others too.")
+    print(_SHOWN["spoken"].format(names=", ".join(spoken.values())))
+    print(_SHOWN["spoken_asked" if len(spoken) > 1 else "spoken_piper"])
 
 
 def _print_change(action: str, code: str, audio: config.AudioConfig, *, changed: bool) -> None:
-    name = f"{languages.name_of(code)} ({code})"
+    name = languages.name_of(code)
     heard = ", ".join(audio.transcribe_languages)
-    if not changed:
-        state = "already heard" if action == "add" else "not heard"
-        print(f"heard: {name} is {state}; nothing changed ({heard})")
-    else:
-        print(f"heard: {'added' if action == 'add' else 'removed'} {name}; now {heard}")
+    said = _SHOWN[f"language_{action}" if changed else f"language_{action}_same"]
+    print(said.format(name=name, code=code, heard=heard))
     spoken = languages.spoken_code(code, audio)
     if spoken is None:
-        print(f"spoken: no change; Jarvis has no voice for {languages.name_of(code)}")
+        print(_SHOWN["language_no_voice"].format(name=name))
     else:
-        print(f"spoken: no change; Jarvis speaks {languages.spoken(audio)[spoken]} when asked to")
+        print(_SHOWN["language_voice"].format(name=languages.spoken(audio)[spoken]))

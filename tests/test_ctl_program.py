@@ -119,7 +119,7 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
         ["pause", "--json"],
         ["pause", "--json", "--agent"],
         ["statu"],
-        ["speed", "1.2"],
+        ["speed", "9"],
         ["wake", "on", "hey_jarvis"],
         ["statu", "--help"],
         ["webchat", "nothing", "--help"],
@@ -1101,7 +1101,7 @@ def test_the_wake_words_and_their_models_are_told(
 
 @pytest.mark.usefixtures("state")
 @pytest.mark.parametrize("command", ["speed", "pc-audio", "wake"])
-def test_a_setting_is_shown_and_never_changed_here(
+def test_a_setting_is_shown_and_not_changed(
     environment: Path, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
     _set_audio("speech_speed = 1\nlisten_to_pc = true\n")
@@ -1110,8 +1110,6 @@ def test_a_setting_is_shown_and_never_changed_here(
     assert same_answer(environment, capsys, command).returncode == 0
     assert json.loads(same_answer(environment, capsys, "--agent", command).stdout)["ok"] is True
 
-    given = {"speed": "1.5", "pc-audio": "off", "wake": "azure"}[command]
-    assert ask_program(environment, command, given).returncode == 7
     assert (paths.config_dir() / "config.toml").read_bytes() == before
     (paths.config_dir() / "config.toml").write_text("[audio]\nspeech_speed = 9\n")
     assert ask_program(environment, command).returncode == 7  # Python says what is wrong with it

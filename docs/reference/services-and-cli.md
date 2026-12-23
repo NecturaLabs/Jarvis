@@ -66,7 +66,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/settings.py`
 
-**Owns.** `jarvisctl speed`, `voice`, `tools`, `pc-audio` and `wake`. The PC-audio listening switch applies
+**Owns.** `jarvisctl speed`, `voice`, `language`, `tools`, `pc-audio` and `wake`, with what each says in
+`contracts/jarvisctl.json` (`shown`). `host-rs/ctl` answers them (`shown.rs`, `change.rs`) and leaves to this file the list of
+tools, a tool that is only there with some setting or program, an agent's `tools`, and a value it refuses. The PC-audio listening switch applies
 over the control socket as `reload_pc_audio`. Voice and speed changes update the running speaker through
 `reload_speech`. Changes to tools, the wake word, or the PC-audio sources or authority restart the service.
 
@@ -225,7 +227,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `voices.py`
 
-**Owns.** The voice catalogue `jarvisctl voice` lists: the 28 English Kokoro voices (`a*` American, `b*` British, the only ones `kokoro.py` reads with the right sounds), each with a plain name ("Heart", the one the owner hears in the list and the result), its accent, gender, Kokoro's own grade (shown only by `jarvisctl voice`), a few words on how it sounds and the gain in dB that brings its speech to the median level (`tools/voice_loudness.py` measures it; `kokoro.py` applies it to speech and to the singer's timed speech), plus locally configured RVC voices. `female` and `male` name the default of each. `set_voice` and `VoiceControl`: the voice service's operation that switches to a listed voice, or changes how fast it speaks (`speed`, clamped to 0.5 to 3, saved in `audio.speech_speed` by `run.set_speech_speed`, which reloads the voice in use; a later voice switch keeps the saved speed) on an owner-authorized request (scheduled requests are refused; with outside text in the conversation it waits for the owner's yes), loads it, saves `audio.voice`, and has the speaker use it from the next sentence.
+**Owns.** The voice catalogue `jarvisctl voice` lists, from `contracts/voices.json`: the 28 English Kokoro voices (`a*` American, `b*` British, the only ones `kokoro.py` reads with the right sounds), each with a plain name ("Heart", the one the owner hears in the list and the result), its accent, gender, Kokoro's own grade (shown only by `jarvisctl voice`), a few words on how it sounds and the gain in dB that brings its speech to the median level (`tools/voice_loudness.py` measures it; `kokoro.py` applies it to speech and to the singer's timed speech), plus locally configured RVC voices. `female` and `male` name the default of each. `set_voice` and `VoiceControl`: the voice service's operation that switches to a listed voice, or changes how fast it speaks (`speed`, clamped to 0.5 to 3, saved in `audio.speech_speed` by `run.set_speech_speed`, which reloads the voice in use; a later voice switch keeps the saved speed) on an owner-authorized request (scheduled requests are refused; with outside text in the conversation it waits for the owner's yes), loads it, saves `audio.voice`, and has the speaker use it from the next sentence.
 
 **Must not.** List a voice of another language, or a voice the voice file does not have.
 
