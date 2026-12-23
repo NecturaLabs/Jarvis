@@ -79,7 +79,8 @@ def _happens(request: Request, one: Json) -> None:
             prose = grounding.unprinted(tool, text)
             request.saw(Origin.FILE.value, text, printed=printed, prose=prose)
         case {"file": path}:
-            itself = FileReference(path, "", "read_file", "", path)
+            space = one.get("space", "")  # Jarvis's own folder, when the file is in it
+            itself = FileReference(one.get("at", path), "", "read_file", space, path)
             printed = grounding.read_path(path)
             shown = "\n".join(filter(None, (one.get("heading"), text)))
             request.saw(Origin.FILE.value, shown, printed=printed, entries=(itself,), prose=text)
