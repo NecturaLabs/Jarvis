@@ -133,7 +133,7 @@ def test_the_global_git_identity_is_private_unless_its_address_is_public(
     settings.write_text(f"[user]\n\tname = Mira Vale\n\temail = {address}\n", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
 
-    rules = cp._machine_rules()
+    rules = cp.machine_rules()
     signed = "fix: a thing\n\nSigned-off-by: Mira Vale\n"
 
     assert len([rule for rule in rules if "global git identity" in rule.problem]) == problems
