@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
+  "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
+  everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
+  apps to hear ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)).
 - `jarvisctl webchat maintenance --state-dir DIR on` closes Jarvis Web to everyone but its owners while you work on it.
   The page and the terminal client say that Jarvis is under maintenance; `off` opens it again.
 - Every program of Jarvis now logs in one format, with a name for each event and one ID for a request in all of
@@ -262,11 +266,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - **Terminal client: run `jarvis update` to save reports and plans.** Your server now builds their pages, so they look the
   same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
   Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.
-- `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume` and `hush`, and `speed`,
+- `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
-  Settings that nothing reads any more are named as before, and no longer send every command to Python.
+  Settings that nothing reads any more are named as before, and no longer send every command to Python. The same program
+  writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
+  follows a linked `sandbox` folder to the transcripts there.
 - A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
   told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
 - Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
@@ -1315,6 +1321,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - A call that `jarvis-tools` cannot read ends by itself: Python does it, and the other calls the program has go on.
+- A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
+  before.
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
   Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), some IPv6 addresses, and one that a
   word or a colon touches ("ip:fe80::1"). A question about `::` in C++ is no longer refused.
@@ -1323,6 +1331,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   after Jarvis has read a page also an e-mail address, a phone number or a private address.
 - A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
   When a stopped command was not seen to end, Jarvis says that something of it may still be running.
+- A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
+  it had been frozen.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
@@ -1334,11 +1344,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - A screenshot of a web page that has moved on to another site is named after the site it shows, not the one that was
   opened.
+- What you ruled out in a request to Jarvis Web ("change nothing", "run no commands") stays ruled out when you add
+  words.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
   could send the page back to the start.
+- A name in `files.deny` now also shuts a file whose name stores an accent apart from its letter, as some systems do.
+- Jarvis Web's instructions no longer name `browser_preview` when you have switched it off.
 - A signed-in computer can no longer get an answer almost for free, with the model's real name in it, by asking for a
   stream in a way the server did not count as one. Each field of a model call must now be of its own type. A call that
   the model server never answers counts against the account's limits, too. A line of a streamed answer that the

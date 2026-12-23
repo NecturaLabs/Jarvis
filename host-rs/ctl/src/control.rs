@@ -1,4 +1,5 @@
-//! `jarvisctl pause`, `resume` and `hush`: one word to the running voice service.
+//! `jarvisctl pause`, `resume` and `hush`: one word to the running voice service. And `unload`: one
+//! request to the model server.
 //!
 //! They act, so the word goes out once at most: from then on nothing is left to Python, which would
 //! say it again.
@@ -6,18 +7,21 @@
 use std::{
     io::{self, ErrorKind, Write as _},
     os::unix::net::UnixStream,
+    path::Path,
     process::ExitCode,
     time::{Duration, Instant},
 };
 
-use jarvis_services::{holds, text_of};
+use jarvis_services::{Mode, Place, Strata, holds, text_of};
+use jarvis_settings::folders::Folders;
 use serde_json::{Map, Value};
 
 use crate::{
     agent,
     door::Answer,
     line::{LINE, filled},
-    status,
+    status::{self, Settings},
+    strata::Server,
 };
 
 /// How long the service may take for its whole answer. `control.py` waits as long for each part.
@@ -35,16 +39,38 @@ pub fn answer(command: &str, agent: bool) -> Answer {
             },
         );
         let text = filled(said("line"), &[("said", &text)]);
-        let shown = if agent {
-            agent::lines(&command, &text, code)
-        } else {
-            text + "\n"
-        };
-        match io::stdout().write_all(shown.as_bytes()) {
-            Ok(()) => ExitCode::from(code),
-            Err(_) => ExitCode::FAILURE,
-        }
+        print(&command, &text, &[], code, agent)
     }))
+}
+
+/// Asks the model server of this computer to free the model, when the answer is asked for. `None`
+/// for Python.
+pub fn unload(agent: bool, settings: &Settings, python: &Path) -> Option<Answer> {
+    let Settings { values, notes } = settings;
+    if values["strata"]["mode"] != "local" {
+        return None;
+    }
+    let strata = Strata::of(values, Mode::Normal);
+    let place = Place::new(&Folders::of_user()?, false, python)?;
+    let server = Server::of(values, &strata, &place)?;
+    let notes = notes.clone();
+    Some(Answer::Goes(Box::new(move || {
+        let freed = server.unload();
+        let text = &LINE.unload[if freed { "done" } else { "failed" }];
+        print("unload", text, &notes, u8::from(!freed), agent)
+    })))
+}
+
+/// Says what came of a command. An agent also gets the notes, which people read before it.
+fn print(command: &str, text: &str, notes: &[String], code: u8, agent: bool) -> ExitCode {
+    let shown = match agent {
+        true => agent::lines(command, text, notes, code),
+        false => format!("{text}\n"),
+    };
+    match io::stdout().write_all(shown.as_bytes()) {
+        Ok(()) => ExitCode::from(code),
+        Err(_) => ExitCode::FAILURE,
+    }
 }
 
 /// The line the service answers.

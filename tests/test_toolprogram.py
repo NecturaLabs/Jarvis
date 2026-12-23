@@ -101,8 +101,9 @@ def _ask(
     *,
     within: float = 5.0,
     setting: dict[str, Any] | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> dict[str, Any] | None:
-    return link.call(name, {"a": 1}, session="s", within=within, setting=setting)
+    return link.call(name, {"a": 1}, session="s", within=within, setting=setting, stopped=stopped)
 
 
 # --- the program ----------------------------------------------------------------------------------
@@ -124,6 +125,19 @@ def test_a_call_is_answered_and_the_program_starts_once(program: Make) -> None:
     assert Path(hello["certificates"]).is_file()
     assert second["args"] == {"a": 1}
     assert (second["session"], second["setting"]) == ("s", {"b": 2})
+
+
+def test_a_call_says_that_its_request_has_ended_already(program: Make) -> None:
+    # A `stop` that follows the call can come after a fast program has closed the window.
+    script = program(
+        "while True:\n    call = hear()\n    if 'name' in call: answer(call, ok=True)\n"
+    )
+
+    for stopped in (None, lambda: False, lambda: True):
+        assert _ask(script.link, stopped=stopped) == {"ok": True}
+
+    calls = [said for said in script.told if said["type"] == "tool_call"]
+    assert [call["stopped"] for call in calls] == [False, False, True]
 
 
 def test_the_program_gets_nothing_of_this_process_but_the_way_to_systemd(
