@@ -424,8 +424,8 @@ class ArtifactOps:
                 name="artifact_create",
                 description=(
                     "Save a new artifact: a report or plan, whose page Jarvis designs from your "
-                    "sections, or Markdown notes or code in content. Findings or a comparison for "
-                    "anyone to read is a report. Any other page is a Site (site_manage)."
+                    "sections, or Markdown notes or code in content. Findings or a comparison to "
+                    "keep or pass on is a report. Any other page is a Site (site_manage)."
                 ),
                 parameters={
                     "type": "object",
