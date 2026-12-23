@@ -31,6 +31,10 @@ use crate::{
 
 /// Its options, as the profile Jarvis serves has them.
 const LEARNED: &str = "--expert-profile-save";
+/// The results in the audit log of an update that waits for the next one: for free memory, or for a
+/// model server that was off.
+pub const WAITING: &str = "waiting";
+pub const SERVER_OFF: &str = "server off";
 
 /// Why Strata was not updated.
 #[derive(Debug, PartialEq, Eq)]
@@ -218,15 +222,16 @@ impl<'a> Installed<'a> {
         Ok(Versions::of(&answer(&done, "update --check")?))
     }
 
-    /// Says for `jarvisctl doctor` whether Strata is current. `waited` is whether the last update
-    /// waited for free memory.
-    pub fn note(&mut self, waited: bool) -> String {
+    /// Says for `jarvisctl doctor` whether Strata is current. `last` is what the audit log has as
+    /// the result of the last update.
+    pub fn note(&mut self, last: &str) -> String {
         match self.check() {
             Err(why) => of_updates("strata_unread", &[("why", &why.to_string())]),
             Ok(versions) if versions.behind() => {
-                let waited = match waited {
-                    true => of_updates("strata_waited", &[]),
-                    false => String::new(),
+                let waited = match last {
+                    WAITING => of_updates("strata_waited", &[]),
+                    SERVER_OFF => of_updates("strata_server_off", &[]),
+                    _ => String::new(),
                 };
                 let about = [("versions", &*versions.to_string()), ("waited", &waited)];
                 of_updates("strata_behind", &about)

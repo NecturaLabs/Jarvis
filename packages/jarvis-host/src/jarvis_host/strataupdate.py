@@ -183,6 +183,12 @@ def check(cfg: Config, launch: Launch) -> Versions:
     return parse_check(_answer(code, out, err, "update --check"))
 
 
+_WAITED: Final = {  # by the audited result of the last update
+    "waiting": "strata_waited",
+    "server off": "strata_server_off",
+}
+
+
 def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
     """Say whether Strata is current, for `jarvisctl doctor`; a check that fails is a note.
 
@@ -195,9 +201,9 @@ def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
     except (StrataUpdateError, OSError) as exc:
         return [_said("strata_unread", why=exc)]
     if versions.behind:
-        waiting = last_event(paths.audit_file(), "strata-update")
-        waited = waiting is not None and waiting.get("result") == "waiting"
-        why = _said("strata_waited") if waited else ""
+        last = last_event(paths.audit_file(), "strata-update") or {}
+        waited = _WAITED.get(str(last.get("result")))
+        why = _said(waited) if waited else ""
         return [_said("strata_behind", versions=versions.describe(), waited=why)]
     return [_said("strata_current", versions=versions.describe())]
 

@@ -129,8 +129,8 @@ def _lay_out(home: Path, patch: pytest.MonkeyPatch, case: Case) -> None:
     user = f"user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
     held = f"cgroup/{user}/{services.STRATA_UNIT}/memory.stat"
     services_cases.write(home, held, f"anon {case.get('held', 0)}\n")
-    if case.get("waited"):
-        AuditLog(paths.audit_file()).record("strata-update", result="waiting")
+    if last := case.get("last"):
+        AuditLog(paths.audit_file()).record("strata-update", result=last)
 
 
 def answer(

@@ -418,17 +418,10 @@ impl Local {
 /// Mask credential-shaped path components when displaying the trust list.
 /// Approval always shows the exact target, separately from this display label.
 pub fn display_folder(raw: &str) -> String {
-    use regex::Regex;
-    use std::sync::LazyLock;
-    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"(?ix)(?:\b(?:[\w-]*token|api[_-]?key|password|secret)=)[^/\\]+|(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-)[a-z0-9_-]{10,}|A[KS]IA[0-9A-Z]{16}|eyJ[a-z0-9_-]{8,}\.eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}|\bbearer\s+[a-z0-9._~+/-]{16,}=*|[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s/@]+@|(?s:-----BEGIN[A-Z0-9 ]*PRIVATE\ KEY-----.*)"
-    ).unwrap()
-    });
-    let masked = SECRET.replace_all(raw, "[redacted]");
+    let masked = jarvis_secrets::masked_path(raw);
     if masked.chars().any(char::is_control) {
         format!("{masked:?}")
     } else {
-        masked.into_owned()
+        masked
     }
 }

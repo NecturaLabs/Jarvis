@@ -153,7 +153,7 @@ The output omits prompts, answers and tool arguments.
 
 **Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
-**Must not.** Cut a request, overwrite checkout edits, start stopped services, or change anything before the new version's Rust programs are ready.
+**Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), or change anything before the new version's Rust programs are ready.
 
 ### `programbuilds.py`
 
@@ -163,7 +163,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `strataupdate.py`
 
-**Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays, as does one with a model file in it that did not come with Strata. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.
+**Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only while the model server runs and when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays, as does one with a model file in it that did not come with Strata. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.
 
 **Must not.** Touch a Strata on another machine, remove the engine or Control in use, a running, pinned or newest engine, or edit Strata's own run configs.
 

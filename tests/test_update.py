@@ -103,18 +103,19 @@ def called(monkeypatch: pytest.MonkeyPatch, site: Site) -> list[tuple[str, ...]]
         if args[0] == "nice" or args[0].endswith(("/curl", "/gh")):
             return site.answer(args)
         calls.append(args)
-        return subprocess.CompletedProcess(args, 0, "", "")
+        code = site.other(args) if site.other else 0
+        return subprocess.CompletedProcess(args, code, "", "")
 
     monkeypatch.setattr(update, "_run", fake)
 
     def which(command: str) -> str:
         return f"/usr/bin/{command}"
 
-    def inactive(_folder: Path, _unit: str) -> str:
-        return "inactive"
+    def state(_folder: Path, unit: str) -> str:
+        return "active" if unit in site.running else "inactive"
 
     monkeypatch.setattr(update.shutil, "which", which)
-    monkeypatch.setattr(update, "_unit_state", inactive)
+    monkeypatch.setattr(update, "_unit_state", state)
     return calls
 
 
@@ -281,6 +282,89 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _git(local, "rev-parse", "HEAD") == previous
     assert sum(args[1:3] == ("sync", "--locked") for args in called) == 2
     assert _results() == ["rolled back"]
+
+
+class _Systemd:
+    """Stands for systemd: starting the voice service brings up what its unit wants."""
+
+    def __init__(self, site: Site, *running: str) -> None:
+        super().__init__()
+        self.running = site.running = set(running)
+        site.other = self.run
+        self.started: list[str] = []
+        self.waited_for: list[str] = []
+        self.fails = ""  # the phase of the update that fails, once
+
+    def run(self, args: tuple[str, ...]) -> int:
+        """Do what one program of the update does to the services, and return its exit code."""
+        if args[0] == "systemctl":
+            self._systemctl(args[2], [arg for arg in args[3:] if not arg.startswith("-")], args)
+        if args[3:4] == ("ready",):
+            self.waited_for = [*args[4:]]
+        if self.fails and self.fails in args:
+            self.fails = ""
+            return 1
+        return 0
+
+    def _systemctl(self, what: str, units: list[str], args: tuple[str, ...]) -> None:
+        if what == "stop":
+            self.running.difference_update(units)
+        if what not in {"start", "restart"}:
+            return
+        if services.JARVIS_UNIT in units and "--job-mode=ignore-requirements" not in args:
+            speech = (services.unit_dir() / services.SPEECH_UNIT).is_file()
+            units = [*units, services.STRATA_UNIT, *([services.SPEECH_UNIT] if speech else [])]
+        self.started += [unit for unit in units if unit not in self.running]
+        self.running.update(units)
+
+
+_VOICE, _MODEL = services.JARVIS_UNIT, services.STRATA_UNIT
+
+
+@pytest.mark.parametrize("fails", ["", "health", "ready"])
+@pytest.mark.parametrize("ran", [{_VOICE}, set(), {_MODEL}, {_VOICE, _MODEL}])
+def test_an_update_starts_nothing_that_was_stopped(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    site: Site,
+    ran: set[str],
+    fails: str,
+) -> None:
+    remote, local, previous = checkout
+    _commit(remote, "new upstream")
+    del called
+    systemd = _Systemd(site, *ran)
+    systemd.fails = fails
+
+    code = cli.main(["update", "--apply"])
+
+    undone = bool(fails) and (fails != "ready" or bool(ran))  # nothing ran: nothing to wait for
+    assert bool(code) is undone
+    assert (_git(local, "rev-parse", "HEAD") == previous) is undone
+    assert systemd.running == ran
+    assert set(systemd.started) <= ran
+    names = {_MODEL: "strata", _VOICE: "voice"}
+    assert set(systemd.waited_for) == {names[unit] for unit in ran}
+
+
+@pytest.mark.parametrize("ran", [{_VOICE}, {_VOICE, services.SPEECH_UNIT}])
+def test_the_voice_service_comes_back_with_its_speech_process_and_without_the_model(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    site: Site,
+    ran: set[str],
+) -> None:
+    remote, _local, _previous = checkout
+    _commit(remote, "new upstream")
+    services.write_speech_unit()
+    systemd = _Systemd(site, *ran)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    # In one call: alone, the speech process would stop at once, for nobody needs it yet.
+    start = ("start", _VOICE, services.SPEECH_UNIT, "--job-mode=ignore-requirements")
+    assert [args[2:] for args in called if "start" in args] == [start]
+    assert _MODEL not in systemd.running
 
 
 @pytest.mark.parametrize("broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.worker"])
@@ -593,6 +677,40 @@ def test_apply_updates_strata_with_its_services_stopped_then_starts_them_again(
     profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
     assert "4096" in profile["args"]
     assert "Strata updated (engine 0.1.66 → 0.1.69" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("checkout", "called")
+@pytest.mark.parametrize("ran", [{_VOICE}, set()])
+def test_a_strata_update_does_not_load_a_model_that_was_off(
+    monkeypatch: pytest.MonkeyPatch,
+    site: Site,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    ran: set[str],
+) -> None:
+    """`strata update` starts the model for its test."""
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, *ran)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert not [args for args in strata_calls if "--yes" in args]
+    assert systemd.running == ran
+    assert not systemd.started
+    assert "Strata update waits until the model server runs" in capsys.readouterr().err
+    assert _events("strata-update")[-1]["result"] == "server off"
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_update_leaves_a_stopped_voice_service_alone(
+    called: list[tuple[str, ...]], monkeypatch: pytest.MonkeyPatch, site: Site, tmp_path: Path
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _MODEL)
+    assert cli.main(["update", "--apply"]) == 0
+    assert called
+    assert systemd.running == {_MODEL}
+    assert systemd.waited_for == ["strata"]
 
 
 @pytest.mark.usefixtures("checkout")

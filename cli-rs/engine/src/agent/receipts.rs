@@ -67,7 +67,7 @@ pub(super) fn tool_event(
         _ => format!("{action} · {outcome}"),
     };
     let target = target.map(|v| {
-        redacted(&clean(v))
+        redacted(v)
             .replace(['\n', '\t'], " ")
             .chars()
             .take(80)
@@ -77,7 +77,7 @@ pub(super) fn tool_event(
         text.push_str(&format!(" · {label}"));
     }
 
-    let detail = redacted(&clean(result["text"].as_str().unwrap_or_default()));
+    let detail = redacted(result["text"].as_str().unwrap_or_default());
     let mut event = json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],
            "reason":result["reason"],"text":text,"detail":detail,"ok":result["ok"]==true,
            "outcome":outcome,"action":action,"target":target});
@@ -195,21 +195,5 @@ pub(super) fn steered_first() -> Value {
 
 /// The same value with every password and key in its texts masked.
 pub(super) fn masked(value: &Value) -> Value {
-    match value {
-        Value::String(text) => json!(redacted(text)),
-        Value::Array(rows) => rows.iter().map(masked).collect(),
-        Value::Object(fields) => {
-            let fields = fields.iter().map(|(key, value)| {
-                let named = !value.is_null() && crate::redact::secret(key);
-                let shown = if named {
-                    json!("[redacted]")
-                } else {
-                    masked(value)
-                };
-                (key.clone(), shown)
-            });
-            Value::Object(fields.collect())
-        }
-        other => other.clone(),
-    }
+    jarvis_secrets::masked_value(value, &redacted)
 }

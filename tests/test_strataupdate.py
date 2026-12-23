@@ -279,6 +279,16 @@ def test_doctor_says_when_the_last_update_waited_for_memory(cfg: config.Config) 
     assert "waited for free memory" in note
 
 
+def test_doctor_says_when_the_last_update_waited_for_the_model_server(cfg: config.Config) -> None:
+    AuditLog(paths.audit_file()).record("strata-update", result="server off")
+    behind = FakeStrata({"update --check": _check(engine="available")})
+
+    (note,) = strataupdate.doctor_notes(cfg, behind)
+
+    assert "waited because the model server was off" in note
+    assert "memory" not in note
+
+
 def _served(cfg: config.Config, tmp_path: Path, *names: str, coding: bool = False) -> config.Config:
     """Return `cfg` serving a run config that names `names` as `--control-vector-scaled` files."""
     run = tmp_path / ("coding.json" if coding else "normal.json")

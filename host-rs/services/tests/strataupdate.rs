@@ -122,7 +122,7 @@ fn lay_out(home: &str, case: &Value) -> Place {
 }
 
 fn step(
-    (strata, place, waited): (&Strata, &Place, bool),
+    (strata, place, last): (&Strata, &Place, &str),
     stand: &mut Stand<'_>,
     (said, audited): (&mut Said, &RefCell<Vec<Value>>),
     step: &[&str],
@@ -135,7 +135,7 @@ fn step(
         (["check"], Some(mut here)) => here
             .check()
             .map(|versions| json!([versions.to_string(), versions.behind()])),
-        (["note"], Some(mut here)) => Ok(json!([here.note(waited)])),
+        (["note"], Some(mut here)) => Ok(json!([here.note(last)])),
         (["update"], Some(mut here)) => here
             .update()
             .map(|done| json!([done.engine, done.control, done.unproven, done.changed()])),
@@ -191,7 +191,7 @@ fn answer(home: &str, case: &Value) -> Value {
     for asked in case["does"].as_array().unwrap() {
         let asked = asked.as_array().unwrap().iter();
         let asked: Vec<_> = asked.map(|word| word.as_str().unwrap()).collect();
-        let on = (&strata, &place, case["waited"] == true);
+        let on = (&strata, &place, case["last"].as_str().unwrap_or_default());
         answers.push(step(on, &mut stand, (&mut said, &audited), &asked));
     }
     shut(0o700);
@@ -203,7 +203,7 @@ fn answer(home: &str, case: &Value) -> Value {
     for folder in ["data", "state"] {
         left(Path::new(home), &Path::new(home).join(folder), &mut found);
     }
-    if case["waited"] == true || !audited.borrow().is_empty() {
+    if case["last"].is_string() || !audited.borrow().is_empty() {
         found.push("state/jarvis-host/".into()); // where Python keeps its audit log
     }
     found.sort();

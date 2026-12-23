@@ -70,6 +70,10 @@ class WebSocket:
         """Send one WebSocket event as it is."""
         self._sock.sendall(self._ws.send(event))
 
+    def raw(self, data: bytes) -> None:
+        """Send bytes as they are, which need not be a frame."""
+        self._sock.sendall(data)
+
     def send_text(self, text: str) -> None:
         """Send a text message, which need not be JSON."""
         self.send(TextMessage(data=text))
