@@ -9,6 +9,7 @@ here matches the owner's words: the model decides, and the system only enforces 
 
 from typing import TYPE_CHECKING
 
+from jarvis.contract import PROMPT
 from jarvis.operations import Operation, Registry, Result
 
 if TYPE_CHECKING:
@@ -39,20 +40,16 @@ def toolbox_section(registry: Registry) -> str:
     groups = registry.groups()
     if not groups:
         return ""
+    said = PROMPT["toolbox"]
     lines = "\n".join(
-        f"  - {group.name}: {group.summary} Tools: {', '.join(group.tools)}." for group in groups
+        said["group"].format(name=group.name, summary=group.summary, tools=", ".join(group.tools))
+        for group in groups
     )
     names = registry.core_names()
     core = ", ".join(names)
     reading = [
-        *(["Skills are read with read_skill, always offered"] if "read_skill" in names else []),
-        *(["Omarchy's own guides need the guides group"] if registry.get("os_skill") else []),
+        *([said["skills"]] if "read_skill" in names else []),
+        *([said["guides"]] if registry.get("os_skill") else []),
     ]
     read = f" {'; '.join(reading)}." if reading else ""
-    return (
-        f"- Your toolbox: your tools come in groups. At first you are offered only {core}. "
-        "For anything else call use_tools once with every group the request needs, then call "
-        "its tools in your next reply; they stay offered for the rest of the request. A tool "
-        f"of a group you have not asked for does not run.{read}\n"
-        f"{lines}\n"
-    )
+    return said["said"].format(core=core, read=read, lines=lines)

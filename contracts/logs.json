@@ -53,6 +53,26 @@
   "header": "Jarvis-Request",
   "line_bytes": 4096,
   "traceback": "Traceback (most recent call last):",
+  "files": {
+    "folder": "logs",
+    "ending": ".jsonl",
+    "day": "[0-9]{4}-[0-9]{2}-[0-9]{2}",
+    "not_in_a_name": "[^A-Za-z0-9_-]+",
+    "no_name": "jarvis",
+    "most_in_a_second": 1000,
+    "account_share": 20,
+    "full_times": 1,
+    "over_full_times": 2,
+    "model_log": "strata.log",
+    "model_log_bytes": 20971520
+  },
+  "checked": {
+    "msg_chars": 500,
+    "exc_chars": 8000,
+    "looked_at_chars": 4096,
+    "fields": 24,
+    "clock_s": 3600
+  },
   "events": {
     "program.started": "A long-running program started: its version and log level",
     "program.stopped": "It ended as it was told to",
@@ -67,6 +87,7 @@
     "logs.dropped": "Lines were left out, because there were too many or one could not be read",
     "logs.full": "Today's files passed the size limit, so only warnings are written, or nothing",
     "logs.model_log_moved": "The model server's log was full and moved to the log folder",
+    "logs.model_log_kept": "It could not be moved: what kind of error stopped it",
     "agent.noted": "The agent noted a step in the audit log: which, without what was said",
     "tool.call.started": "A tool call was allowed and begins",
     "tool.call.refused": "A tool call was refused: why",

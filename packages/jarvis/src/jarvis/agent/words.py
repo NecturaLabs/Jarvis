@@ -3,6 +3,7 @@
 import json
 from typing import TYPE_CHECKING, Any
 
+from jarvis import contract
 from jarvis.agent.claims import (
     asks_what_was_meant,
     claimed_deeds,
@@ -197,28 +198,17 @@ class AgentWords(AgentLongRun):
         content_limit = obj(properties.get("content")).get("maxLength")
         if type(content_limit) is int:
             part = min(part, content_limit)
-        note = (
-            f"Not run: this call was cut off at the length limit of one answer (about {chars} "
-            "characters), so it was not run."
-        )
+        said = contract.PROMPT["calls"]
+        note = said["cut"].format(chars=chars)
         for key, schema in properties.items():
             if "append" in (obj(schema).get("enum") or []):
-                return (
-                    f"{note} Send long text in parts, each in its own call and at most about "
-                    f"{part} characters: the first part as usual, then each next one with "
-                    f"{key} append."
-                )
+                return said["append"].format(note=note, part=part, key=key)
         if op is not None and op.in_parts:
-            return (
-                f"{note} Send it in parts: {op.in_parts}, each call at most about {part} "
-                "characters."
-            )
+            return said["in_parts"].format(note=note, how=op.in_parts, part=part)
         whole = chars * WHOLE_SHARE // 100 // 100 * 100  # all of it must fit in the one answer
         if type(content_limit) is int:
             whole = min(whole, content_limit)  # the tool's own limit on its text, when smaller
-        return (
-            f"{note} Make it shorter, at most about {whole} characters in all, and call it again."
-        )
+        return said["shorter"].format(note=note, whole=whole)
 
     def _cut(self, stream: ReplyStream | None) -> None:
         """Stop a stream whose words turned out not to be the reply, and audit what was heard."""

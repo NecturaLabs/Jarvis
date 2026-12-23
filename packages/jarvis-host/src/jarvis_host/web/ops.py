@@ -18,7 +18,7 @@ import threading
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, tzinfo
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -58,7 +58,9 @@ from jarvis_host.web.forecast import (
     zone_note,
 )
 from jarvis_host.web.found import (
+    LIMITS,
     REMEMBERED,
+    SAID,
     Ahead,
     ChallengeError,
     Found,
@@ -93,11 +95,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-PAGES_KEPT = 8  # pages read in a conversation kept for a follow-up
-PAGE_KEPT_S = 1800.0  # and for at most this long, so a changing page is read again
-MAX_URL = 2000
-MAX_POST_BODY = 600
-MAX_COMMENT = 300
+PAGES_KEPT: Final[int] = LIMITS["pages_kept"]  # pages read in a conversation kept for a follow-up
+# And for at most this long, so a changing page is read again.
+PAGE_KEPT_S: Final[float] = LIMITS["page_kept_s"]
+MAX_URL: Final[int] = LIMITS["address"]
+MAX_POST_BODY: Final[int] = LIMITS["post"]
+MAX_COMMENT: Final[int] = LIMITS["comment"]
 _WEATHER = contract.WEB["said"]["weather"]
 NO_HOME: str = _WEATHER["no_home"]
 MAX_SAID = 60  # characters of a search or an address a question repeats
@@ -131,20 +134,17 @@ _WEATHER_TOMORROW = Shortcut(
 
 
 # What a long page's read says when only its parts that best match the search are given.
-PASSAGES_NOTE = (
-    "Only the parts of the page that best match the search are given; […] marks what was left out. "
-    "For another part, web_read it again with find naming what you need."
-)
-FOUND_NOTE = (
-    "Only the parts of the page that best match find are given; […] marks what was left out. "
-    "For another part, read it with other find words."
-)
-AHEAD_WAIT_S = 20.0  # a read waits this long at most for the same page being read ahead
-READ_WAIT_S = 2.5  # a search that reads its first results waits this long at most for them
+PASSAGES_NOTE: Final[str] = SAID["passages"]
+FOUND_NOTE: Final[str] = SAID["found"]
+# A read waits this long at most for the same page being read ahead.
+AHEAD_WAIT_S: Final[float] = LIMITS["ahead_wait_s"]
+# A search that reads its first results waits this long at most for them.
+READ_WAIT_S: Final[float] = LIMITS["read_wait_s"]
 MAX_READ = operationdata.limit(
     "web_search", "read", "maximum"
 )  # the most results a search reads with it
-MIN_READ_ROOM = 400  # the fewest characters of each page a search that reads gives
+# The fewest characters of each page a search that reads gives.
+MIN_READ_ROOM: Final[int] = LIMITS["least_room"]
 
 
 def _stays(_args: dict[str, Any]) -> bool:
@@ -188,7 +188,7 @@ def _unavailable(exc: Exception) -> str:
 def _unread(what: str, *errors: Exception) -> str:
     """Return what the model is told when `what` of a Reddit thread could not be read, and why."""
     why = "; ".join(dict.fromkeys(str(error) for error in errors))
-    return f"{what} could not be read: {why}. {wording.NO_RETRY}"
+    return SAID["thread_unread"].format(what=what, why=why, step=wording.NO_RETRY)
 
 
 def _search_failure(exc: SearchUnavailableError) -> tuple[str, dict[str, Any]]:
@@ -213,9 +213,10 @@ def written_addresses(request: Request | None) -> set[str]:
     return {*found, *(address.rstrip(_TRAILING) for address in found)}
 
 
-MAX_OFFERED = 3  # results of the same search offered when a page can't be read
-MAX_SNIPPET = 200
-MAX_TITLE = 100
+# Results of the same search offered when a page can't be read.
+MAX_OFFERED: Final[int] = LIMITS["offered"]
+MAX_SNIPPET: Final[int] = LIMITS["snippet"]
+MAX_TITLE: Final[int] = LIMITS["title"]
 
 
 def _image_source(url: str, *, specific_page: bool = False) -> str:
@@ -758,7 +759,7 @@ class WebOps:
             if answers:
                 text = f"Results for {query!r}:{answers}"
                 return Result(text, Origin.WEB, note=self._with_times("", text))
-            return Result("The search found nothing.")
+            return Result(SAID["none"])
         with self._found.lock:
             first = self._found.listed.add([hit.url for hit in hits])
             self._list(first, hits, query)
@@ -809,15 +810,15 @@ class WebOps:
                 found = self._found
                 failed = hit.url in found.unreadable or site_of(hit.url) in found.blocked
             if failed:
-                parts.append(f"Result {number} could not be read earlier in this conversation.")
+                parts.append(SAID["failed_earlier"].format(number=number))
                 continue
             try:
                 page = self._read_already(hit.url, max(until - self._uptime(), 0.0))
             except PageError as exc:
-                parts.append(f"Result {number} could not be read: {exc}.")
+                parts.append(SAID["failed"].format(number=number, why=exc))
                 continue
             if page is None:
-                parts.append(f"Result {number} is not read yet: web_read it if you need it.")
+                parts.append(SAID["not_yet"].format(number=number))
                 continue
             text = best(page.text, query, room)
             cut = cut or text is not page.text
@@ -936,14 +937,14 @@ class WebOps:
         the one that listed result `number` when the read named one, else the newest that listed
         `url`: two searches may return one address.
         """
-        msg = f"the page could not be read: {exc}"
+        msg = SAID["unread"].format(why=exc)
         if (
             self.browser_offered
             and self.browse is None
             and isinstance(exc, NoTextError)
             and not isinstance(exc, ChallengeError)
         ):
-            msg += "; it may build its text with scripts, and browser_open can show it"
+            msg += SAID["by_scripts"]
         if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
             return msg, {}
         with self._found.lock:
@@ -951,9 +952,9 @@ class WebOps:
             offered = [] if own is None else self._unread_of(own.search, url)
         lines: list[str] = []
         if own is not None and own.snippet.strip():
-            lines.append(f"Its snippet from the search: {_brief(own.snippet, MAX_SNIPPET)}")
+            lines.append(SAID["snippet"].format(snippet=_brief(own.snippet, MAX_SNIPPET)))
         if offered:
-            lines.append("Not read yet from the same search:")
+            lines.append(SAID["others"])
             lines.extend(
                 f"{item.number}. {_brief(item.title, MAX_TITLE)} ({_host(address)})"
                 + (f": {_brief(item.snippet, MAX_SNIPPET)}" if item.snippet.strip() else "")
@@ -961,8 +962,8 @@ class WebOps:
             )
         if not lines:
             return f"{msg}. {wording.NO_RETRY}", {}
-        note = f"{wording.NO_RETRY} Answer from the snippets"
-        note += ", or read one of the others by its result number." if offered else "."
+        snippets = SAID["from_snippets"].format(more=SAID["or_others"] if offered else ".")
+        note = f"{wording.NO_RETRY} {snippets}"
         return "\n".join([f"{msg}.", *lines]), {"origin": Origin.WEB, "note": note}
 
     def _listing_of(self, url: str, number: object) -> Listing | None:
@@ -1013,7 +1014,7 @@ class WebOps:
         # A picture on a site that answered 403 would be refused when shown, so it is not listed.
         found = [hit for hit in found if not self._refused(hit.image_url)]
         if not found:
-            return Result("The search found no pictures.")
+            return Result(SAID["no_pictures"])
         for hit in found:
             self._found.take(conversation, hit.title, hit.page_url, hit.image_url)
         lines: list[str] = []
@@ -1060,7 +1061,7 @@ class WebOps:
         widened = ""
         if subreddit and not SUBREDDIT.fullmatch(subreddit):
             words = " ".join(re.findall(r"[A-Za-z0-9]+", subreddit))
-            widened = f"{subreddit!r} is not a subreddit name, so all of Reddit was searched. "
+            widened = SAID["widened"].format(subreddit=repr(subreddit))
             query, subreddit = f"{query} {words}".strip(), ""
         count = int(args.get("count", self._research.results))
         conversation = self._found.conversation
@@ -1075,7 +1076,7 @@ class WebOps:
             if len(found) >= count:
                 break
         if not found:
-            return Result(f"{widened}No Reddit threads were found.")
+            return Result(widened + SAID["no_threads"])
         with self._found.lock:
             first = self._found.listed_posts.add([post_id for post_id, _sub, _hit in found])
         try:
@@ -1110,8 +1111,7 @@ class WebOps:
         """
         post_id = self._named(args, "post_id", self._found.listed_posts, "reddit_search").lower()
         if not _POST_ID.fullmatch(post_id):
-            msg = "that is not a Reddit post id"
-            raise OperationError(msg)
+            raise OperationError(SAID["no_post_id"])
         self._remember(self._found.posts, post_id)
         conversation = self._found.conversation
         refused: RedditUnavailableError | None = None
@@ -1130,8 +1130,7 @@ class WebOps:
         if post is None and not (comments and head):
             if refused is not None:
                 raise OperationError(_unread("the thread's post", refused)) from refused
-            msg = "the Reddit archive does not have that thread yet"
-            raise OperationError(msg)
+            raise OperationError(SAID["no_thread"])
         if post is not None:
             parts = [
                 f"r/{post.subreddit}: {post.title} (score {post.score}, {post.comments} comments)"
@@ -1144,7 +1143,7 @@ class WebOps:
             parts.append("Top comments:")
             parts.extend(f"- (score {c.score}) {c.body[:MAX_COMMENT]}" for c in comments)
         else:
-            parts.append("No comments archived.")
+            parts.append(SAID["no_comments"])
         self._found.take(conversation, *parts)
         return Result(cut_inert("\n".join(parts), self._research.page_chars), Origin.WEB)
 
@@ -1163,7 +1162,7 @@ class WebOps:
         """
         given, written = args.get("result"), str(args.get(key) or "").strip()
         if given is None and not written:
-            msg = f"give either result (a number from {search}) or {key}."
+            msg = SAID["neither"].format(search=search, key=key)
             raise OperationError(msg)
         if given is None:
             return written
@@ -1173,14 +1172,15 @@ class WebOps:
             kept = (min(listed.items), max(listed.items)) if listed.items else None
         same = canonical if key == "url" else str.lower  # a post id is one word, any case
         if found is not None and written and same(written) != same(found):
-            msg = f"result {number} is another {'page' if key == 'url' else 'thread'}: give one."
+            kind = "page" if key == "url" else "thread"
+            msg = SAID["another"].format(number=number, kind=kind)
             raise OperationError(msg)
         if found is not None:
             return found
         if kept is None:
-            msg = f"there is no result {number}: run {search} first."
+            msg = SAID["no_result"].format(number=number, search=search)
         else:
-            msg = f"there is no result {number}: the results kept are {kept[0]} to {kept[1]}."
+            msg = SAID["kept_results"].format(number=number, first=kept[0], last=kept[1])
         raise OperationError(msg)
 
     def _read_summary(self, args: dict[str, Any]) -> str:

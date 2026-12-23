@@ -189,7 +189,7 @@ class Searxng:
             return False
 
     @staticmethod
-    def _note_engines(answered: list[str], silent: list[str]) -> None:
+    def note_engines(answered: list[str], silent: list[str]) -> None:
         """Log which engines gave results and which did not answer, by name only."""
         log.info(
             "search engines: answered %s; did not answer %s",
@@ -226,7 +226,7 @@ class Searxng:
         except ValueError as exc:
             msg = _SAID["unreadable"]
             raise SearchUnavailableError(msg) from exc
-        self._note_engines(_answered_by(results), _engine_names(answer.get("unresponsive_engines")))
+        self.note_engines(_answered_by(results), _engine_names(answer.get("unresponsive_engines")))
         refused = _refusals(answer.get("unresponsive_engines"))
         if not results and refused:
             # Engines that refuse this PC (a CAPTCHA, a rate limit) leave an empty answer that is

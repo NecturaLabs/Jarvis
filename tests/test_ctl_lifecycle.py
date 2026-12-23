@@ -646,3 +646,18 @@ def test_what_cannot_be_copied_is_named_and_the_rest_is_copied(both: Both) -> No
         "note skipped 1 existing or user-CLI entry/entries",
     ]
     assert [path.name for path in new.iterdir()] == ["audit.jsonl"]
+
+
+def test_a_name_cannot_write_on_the_terminal(both: Both) -> None:
+    old, _ = _older_state(both)
+    (old / "transcripts" / "\x1b]0;title\a").symlink_to("nowhere")
+    os.mkfifo(old / "transcripts" / "pipe\x1b[2J")
+    (old / "\x1b[31m\nok   copied all").write_text("")
+    line = [NAMED, "command", str(both.environment), "migrate-paths"]
+
+    ran = subprocess.run(line, capture_output=True, text=True, check=False, timeout=20)
+
+    assert ran.returncode == 1
+    first, second = ran.stdout.splitlines()
+    assert first == "ok   copied state/\ufffd[31m\ufffdok   copied all"
+    assert second.endswith("pipe\ufffd[2J is neither a file nor a folder")

@@ -19,11 +19,17 @@ const STYLE: &str = "style";
 const LANGUAGE: &str = "language";
 
 /// How Jarvis talks. Nothing is its own way, in English.
-struct Kept {
-    style: String,
-    language: String,
+pub struct Kept {
+    pub style: String,
+    pub language: String,
     /// Somebody heard in PC audio wrote the style.
-    heard: bool,
+    pub heard: bool,
+}
+
+/// How Jarvis talks now. Nothing is kept of a file that cannot be read.
+pub fn kept(path: &Path) -> Kept {
+    let version = VERSION;
+    Kept::read(&State { path, version }.look().unwrap_or_default())
 }
 
 impl Kept {

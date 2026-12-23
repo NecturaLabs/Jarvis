@@ -96,7 +96,7 @@ impl Given {
 fn digest(address: &str) -> Option<String> {
     let one_word = address.chars().all(|c| is_printable(c) && !is_space(c));
     one_word.then(|| {
-        let mut digest = hex(&Sha256::digest(canonical(address)));
+        let mut digest = hex(&Sha256::digest(canonical(address, true)));
         digest.truncate(DIGEST);
         digest
     })
@@ -106,7 +106,7 @@ fn digest(address: &str) -> Option<String> {
 ///
 /// A slash at the end of the path stays: it may be another page.
 pub fn spelled(address: &str) -> String {
-    let one = canonical(address);
+    let one = canonical(address, true);
     let ended = |text: &str| split(text).is_some_and(|parts| parts.path.ends_with('/'));
     if !ended(address) || ended(&one) {
         return one;
@@ -115,12 +115,13 @@ pub fn spelled(address: &str) -> String {
     format!("{}/{}", &one[..at], &one[at..])
 }
 
-/// `address` with the spellings that name one resource written one way, its fragment kept.
+/// `address` with the spellings that name one resource written one way. Its fragment is kept only
+/// `with_fragment`: it is not sent, but the page's scripts read it.
 ///
 /// Only what cannot change which page is asked for or carry anything to it: the scheme and host in
 /// lower case, a default port and a slash at the end of a path left out, and percent-escapes in
 /// capitals with those of plain characters undone. One with a user name only equals itself.
-fn canonical(address: &str) -> String {
+pub fn canonical(address: &str, with_fragment: bool) -> String {
     let Some(parts) = split(address) else {
         return address.to_owned();
     };
@@ -144,7 +145,8 @@ fn canonical(address: &str) -> String {
     let path = unescaped(&parts.path);
     let path = Some(path.trim_end_matches('/')).filter(|path| !path.is_empty());
     let mut whole = format!("{scheme}://{host}{port}{}", path.unwrap_or("/"));
-    for (mark, part) in [('?', &parts.query), ('#', &parts.fragment)] {
+    let fragment = parts.fragment.filter(|_| with_fragment);
+    for (mark, part) in [('?', &parts.query), ('#', &fragment)] {
         if let Some(part) = part.as_deref().filter(|part| !part.is_empty()) {
             whole.push(mark);
             whole.push_str(&unescaped(part));

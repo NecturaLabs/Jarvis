@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use jarvis_operations::{Ask, Channel, There, always_offered, offered, pc};
+use jarvis_operations::{Ask, There, VIEWS, always_offered, offered, pc};
 use jarvis_services::Place;
 use serde_json::{Map, Value, json};
 
@@ -14,13 +14,6 @@ use crate::{
     shown::said,
     status::Settings,
 };
-
-/// Each way a channel's tools are offered: the voice, the chat, and the chat in coding mode.
-const VIEWS: [(Channel, bool); 3] = [
-    (Channel::Voice, false),
-    (Channel::Chat, false),
-    (Channel::Chat, true),
-];
 
 /// One tool. Every one ships switched on.
 pub struct Tool {
