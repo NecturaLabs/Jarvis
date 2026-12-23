@@ -192,7 +192,7 @@
     "answer": "120"
   },
   {
-    "expression": "2 \u00d7 3 \u00f7 4 \u2212 1",
+    "expression": "2 × 3 ÷ 4 − 1",
     "answer": "0.5"
   },
   {
@@ -808,7 +808,7 @@
     "answer": null
   },
   {
-    "expression": "\u00bd",
+    "expression": "½",
     "answer": null
   },
   {
@@ -1012,7 +1012,7 @@
     "answer": "1"
   },
   {
-    "expression": "\uff50\uff49 * 2",
+    "expression": "ｐｉ * 2",
     "answer": "6.283185307"
   },
   {
@@ -1029,7 +1029,7 @@
   },
   {
     "expression": "log(pi, 1 + 1/10**80)",
-    "answer": null
+    "answer": "1.144729886e+80"
   },
   {
     "expression": "pi / 1e-400",
@@ -1130,5 +1130,137 @@
   {
     "expression": "1 / 3 - 1 / sqrt(9.0000001)",
     "answer": "1.851851839e-9"
+  },
+  {
+    "expression": "log(pi, 1/10**400)",
+    "answer": "-0.001242874682"
+  },
+  {
+    "expression": "log(1/10**400, pi)",
+    "answer": "-804.586347"
+  },
+  {
+    "expression": "log(pi, 10**400)",
+    "answer": "0.001242874682"
+  },
+  {
+    "expression": "log(pi, 1 + 1/10**10)",
+    "answer": "1.144729886e+10"
+  },
+  {
+    "expression": "log(pi, 1 + 1/10**20)",
+    "answer": "1.144729886e+20"
+  },
+  {
+    "expression": "log(pi, 1 - 1/10**80)",
+    "answer": "-1.144729886e+80"
+  },
+  {
+    "expression": "99999999995 ** 7",
+    "answer": "9.999999997e+76"
+  },
+  {
+    "expression": "-5 / 9999999999",
+    "answer": "-5.000000001e-10"
+  },
+  {
+    "expression": "965.% -3",
+    "answer": "6.65"
+  },
+  {
+    "expression": "3 mod",
+    "answer": null
+  },
+  {
+    "expression": "cos365%",
+    "answer": null
+  },
+  {
+    "expression": "7mod-3",
+    "answer": "-2"
+  },
+  {
+    "expression": "3652mod 8",
+    "answer": "4"
+  },
+  {
+    "expression": "1_000%",
+    "answer": "10"
+  },
+  {
+    "expression": "0xff%",
+    "answer": "2.55"
+  },
+  {
+    "expression": "202 - 1e-05",
+    "answer": "201.99999"
+  },
+  {
+    "expression": "2 * 5e+03",
+    "answer": "10000"
+  },
+  {
+    "expression": "10 !",
+    "answer": "3628800"
+  },
+  {
+    "expression": "1e1!",
+    "answer": "3628800"
+  },
+  {
+    "expression": "1_0!",
+    "answer": "3628800"
+  },
+  {
+    "expression": "5! !",
+    "answer": null
+  },
+  {
+    "expression": "pi!",
+    "answer": null
+  },
+  {
+    "expression": "7 +\t3",
+    "answer": "10"
+  },
+  {
+    "expression": "1 000 * 2",
+    "answer": null
+  },
+  {
+    "expression": "1,234 * 2",
+    "answer": null
+  },
+  {
+    "expression": "5(3)",
+    "answer": null
+  },
+  {
+    "expression": "5j",
+    "answer": null
+  },
+  {
+    "expression": "True",
+    "answer": null
+  },
+  {
+    "expression": "mod 3",
+    "answer": null
+  },
+  {
+    "expression": "(2**9999)**9 * (2**9999)**9",
+    "answer": null
+  },
+  {
+    "expression": "1000! ** 9999",
+    "answer": null
+  },
+  {
+    "expression": "log(2.7, (10**10000 + 10**9996 + 1)/10**10000)",
+    "answer": "9933.014348"
+  },
+  {
+    "expression": "degrees(10**308)",
+    "answer": null
   }
 ]

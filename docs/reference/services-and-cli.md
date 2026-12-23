@@ -342,7 +342,7 @@ style and memory notes can change without shifting that boundary.
 
 ### `rustcalc.py`
 
-**Owns.** `calculator`: `calculate` as `[tools] calculate` chooses. With `rust`, `jarvis-tools` works each sum out with the calculator of the terminal client and of the engine (`cli-rs/local/src/calc.rs`). The operation, the check of the numbers and the marks between thousands stay in `calc.py`, and so does the sum itself when no answer comes. `contracts/cases/sums.json` holds both calculators to the same answers. Rust also reads some sums that Python cannot: `1e2!`, `1_000%`, `5 !`.
+**Owns.** `calculator`: `calculate` as `[tools] calculate` chooses. With `rust`, `jarvis-tools` works each sum out with the calculator of the terminal client and of the engine (`cli-rs/local/src/calc.rs`). The operation, the check of the numbers and the marks between thousands stay in `calc.py`, and so does the sum itself when no answer comes. `contracts/cases/sums.json` holds both calculators to the same answers.
 
 **Must not.** Work a sum out again that the program refused.
 

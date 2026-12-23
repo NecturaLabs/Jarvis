@@ -124,7 +124,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
-| `cli-rs/local/src/calc.rs` | The calculator, one for the terminal client, the engine and `calculate` here |
+| `cli-rs/local/src/calc.rs`, `fraction.rs` | The calculator, one for the terminal client, the engine and `calculate` here |
 | `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
 | `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/until.rs` | Until when a call may still change something |

@@ -11,6 +11,7 @@ mod encoding;
 mod files;
 mod find;
 mod folders;
+mod fraction;
 mod instructions;
 #[cfg(target_os = "linux")]
 pub mod isolated;

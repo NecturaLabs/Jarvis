@@ -272,6 +272,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
   `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
   numbers, and a sum that cannot be worked out says why in the same words.
+- Sums are read in more of the ways people and programs write them: `202 - 1e-05`, `10 !`, `1_000%`. One with a comma
+  for its thousands, as in `1,234 * 2`, says so and is written again.
 - Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
   others they keep the length.
 - What looks like a token is left out of the log lines of a sandboxed program, whichever field it is in. A session
@@ -1382,6 +1384,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Fixed
 
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
+- A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
+  an answer is rounded once, and `965.% - 3` takes the percentage. Long sums of large fractions take a moment.
 - Changes to one file come one after the other, whether a tool, the terminal client or the web page makes them: the
   second looks again and says that the file changed. When a folder stays in use, Jarvis Web says to wait for the other
   change. A folder that is deleted whole takes nothing with it that was moved out of it meanwhile, and is deleted to

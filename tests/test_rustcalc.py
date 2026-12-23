@@ -121,11 +121,13 @@ def test_a_refusal_has_the_same_words_and_the_same_next_step(program: ToolProgra
         return type(caught.value), str(caught.value)
 
     sums = [
-        "", "1 / 0", "5 mod 0", "sqrt(-1)", "log(0)", "log(5, 1)", "log(pi, 1 + 1/10**80)",
+        "", "1 / 0", "5 mod 0", "sqrt(-1)", "log(0)", "log(5, 1)", "log(5, 1 + 1/10**400)",
         "pi / 1e-400", "(-8) ** 0.5", "0 ** -0.5", "0 ** -1", "9 ** 9 ** 9", "exp(1000)", "1e400",
         "1e99999", "2.5!", "(-1)!", "1001!", "!3", "5!!", "round(1, 11)", "round(1, 0.5)", "min()",
         "sqrt(1, 2)", "foo(1)", "x + 1", "tan(pi / 2)", "7%-3", "000 + 1", "max(1,000.5)",
-        "(" * 31 + "1" + ")" * 31, "1 + " * 70 + "1", "1" * 301,
+        "(" * 31 + "1" + ")" * 31, "1 + " * 70 + "1", "1" * 301, "1 000 * 2", "1,234 * 2", "05",
+        "(1,234 + 1) * 2", "5(3)", "1 < 2", "5j", "'5'", "~5", "5 // // 2", "pi!", "5! !", "mod 3",
+        "3 mod", "cos365%", "True", "()", "$5 + 1", "5 km", "round(2, places=1)",
     ]  # fmt: skip
     python = {}
     work_out = calc.evaluate
