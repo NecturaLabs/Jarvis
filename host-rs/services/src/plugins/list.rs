@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use super::{
     Downloads, KNOWS, Settings,
     git::Git,
-    recover_alone, root, say, start_of,
+    mend, root, say, start_of,
     sync::{apart, markets},
 };
 use crate::{place::Place, python::text_of, ways::Ways};
@@ -51,12 +51,9 @@ pub struct ListedPlugin {
 
 /// The guides of the enabled plugins. `None` when the settings are not of this form.
 fn loaded(place: &Place, values: &Map<String, Value>) -> Option<Loaded> {
-    let root = root(values);
-    if Downloads::is_used(values) {
-        recover_alone(place, &root);
-    }
+    mend(place, values);
     let settings: plugins::Settings = serde_json::from_value(values["plugins"].clone()).ok()?;
-    Some(plugins::load(&settings, &root))
+    Some(plugins::load(&settings, &root(values)))
 }
 
 /// The names of the guides that a plugin gives.

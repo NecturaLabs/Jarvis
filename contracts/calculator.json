@@ -34,6 +34,9 @@
     "undefined": "undefined",
     "no_function": "there is no function {name} here",
     "takes": "{name} takes {fewest} to {most} numbers",
-    "name": "{name} is not arithmetic"
+    "name": "{name} is not arithmetic",
+    "unsourced": "the numbers in that sum are not in what the user said or wrote, in a tool result or earlier in the conversation. If the user said them in words or showed them in a picture, make the same call again; if not, don't work out numbers you made up",
+    "not_worked_out": "\"{expression}\" could not be worked out: {why}",
+    "again": "Write it again correctly and call it again."
   }
 }

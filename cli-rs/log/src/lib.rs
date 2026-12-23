@@ -359,27 +359,22 @@ pub fn ready(version: &str, level: &str) {
         .write();
 }
 
-/// Logs why a program ends that should not. The line holds the sentence `why` as one code: `no
-/// address to serve` as `no-address-to-serve`.
+/// A sentence of our own as one code: `no address to serve` as `no-address-to-serve`.
+pub fn as_code(sentence: &str) -> String {
+    let letters = sentence.chars().take(LONGEST_CODE);
+    let kept = |letter: char| letter.is_ascii_alphanumeric();
+    letters.map(|it| if kept(it) { it } else { '-' }).collect()
+}
+
+/// Logs why a program ends that should not. The line holds the sentence `why` as one code.
 pub fn failed(why: &'static str) -> ExitCode {
-    let why: String = why
-        .chars()
-        .map(|letter| {
-            if letter.is_ascii_alphanumeric() {
-                letter
-            } else {
-                '-'
-            }
-        })
-        .take(96)
-        .collect();
     Event::new(
         Level::Error,
         "program.failed",
         "The program could not start or go on",
     )
     .outcome(Outcome::Failed)
-    .code("reason", why)
+    .code("reason", as_code(why))
     .write();
     ExitCode::FAILURE
 }

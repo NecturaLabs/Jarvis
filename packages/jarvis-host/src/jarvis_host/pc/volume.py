@@ -124,12 +124,12 @@ class VolumeOps:
     def summary(args: dict[str, Any]) -> str:
         """The words of a question about the call."""
         if "mute" in args:
-            return "mute the PC's sound" if args["mute"] else "unmute the PC's sound"
+            return _SAID["asked_mute" if args["mute"] else "asked_unmute"]
         if "target" in args:
-            return f"change the PC's volume from {args['current']} to {args['target']} percent"
+            return _SAID["asked_change"].format(current=args["current"], target=args["target"])
         if "percent" in args:
-            return f"set the PC's volume to {args['percent']} percent"
-        return "read the PC's volume"
+            return _SAID["asked_set"].format(percent=args["percent"])
+        return _SAID["asked_is"]
 
     def operations(self) -> list[Operation]:
         """Return `pc_volume`."""

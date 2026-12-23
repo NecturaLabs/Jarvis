@@ -32,11 +32,7 @@ _MOST: Final[dict[str, int]] = contract.CALCULATOR["most"]
 _SAID: Final[dict[str, str]] = contract.CALCULATOR["said"]
 MAX_CHARS = _MOST["characters"]  # a spoken sum is far shorter
 # No digits in it: a refusal that repeated a number would be read as its source.
-UNSOURCED = (
-    "the numbers in that sum are not in what the user said or wrote, in a tool result or earlier"
-    " in the conversation. If the user said them in words or showed them in a picture, make the"
-    " same call again; if not, don't work out numbers you made up"
-)
+UNSOURCED = _SAID["unsourced"]
 MAX_NODES = _MOST["nodes"]  # numbers, signs and calls in one expression
 MAX_DEPTH = _MOST["brackets"]  # brackets inside brackets
 MAX_BITS = _MOST["bits"]  # the size of an exact number (about 30,000 digits)
@@ -583,12 +579,8 @@ def operations(
         try:
             value = work_out(expression)
         except CalcError as exc:
-            step = (
-                "Write it again correctly and call it again."
-                if isinstance(exc, UnreadableError)
-                else wording.TELL_OWNER
-            )
-            reason = f'"{expression}" could not be worked out: {exc}'
+            step = _SAID["again"] if isinstance(exc, UnreadableError) else wording.TELL_OWNER
+            reason = _SAID["not_worked_out"].format(expression=expression, why=exc)
             return Result(wording.line(wording.FAILED, reason, step), ok=False)
         return Result(f"{expression} = {_grouped(value, separator)}")
 

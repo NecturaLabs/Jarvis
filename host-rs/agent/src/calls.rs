@@ -16,7 +16,7 @@ use crate::{
     limits::{Limits, Thinking},
     setup::Setup,
     tool::{Asked, Desk, Done, Failed, Group, How, Moment, Reference, is_trusted, prefix},
-    turn::{Turn, found_above},
+    turn::{PICTURE, Turn, found_above, saw},
 };
 
 pub(crate) const THINKS: &str = "think_harder";
@@ -375,8 +375,8 @@ impl Calls<'_> {
         if self.setup.sees && !done.looks.is_empty() {
             self.looks_hard(turn, &mut done);
         }
+        let (result, read, note) = self.told(turn, wanted, &done, note, group);
         let kept = format!("{}{note}", done.text);
-        let (result, read) = self.told(turn, wanted, &done, note, group);
         let mut told = Told {
             result,
             read,
@@ -390,6 +390,7 @@ impl Calls<'_> {
         if let Some(tool) = tool.filter(|_| !NO_LOOK_UPS.contains(&name)) {
             turn.count(name, &wanted.args, tool.side_effect, &done);
         }
+        turn.forgets |= done.forgets;
         if self.goes_nowhere(turn, wanted, &done) {
             told.result.insert("last".into(), true.into());
         }
@@ -484,7 +485,7 @@ impl Calls<'_> {
         done: &Done,
         mut note: String,
         group: Option<&dyn Group>,
-    ) -> (Map<String, Value>, String) {
+    ) -> (Map<String, Value>, String, String) {
         let most = self.limits().tool_text_chars;
         let room = |note: &str| most.saturating_sub(note.chars().count());
         let mut text = done.text.clone();
@@ -513,6 +514,7 @@ impl Calls<'_> {
             let names = done.looks.iter().map(|(name, _)| shown(name));
             let names = names.collect::<Vec<_>>().join(", ");
             note += &format!("\n{}", fill(said("shown"), &[("names", &names)]));
+            self.pictured(turn, done);
         }
         let body = if own {
             start(&text, room(&note))
@@ -547,7 +549,18 @@ impl Calls<'_> {
         let Value::Object(result) = result else {
             unreachable!("it was made as an object")
         };
-        (result, read)
+        (result, read, note)
+    }
+
+    /// Notes that the model sees the pictures of a result, which anyone may have made.
+    fn pictured(&self, turn: &mut Turn, done: &Done) {
+        if matches!(&*turn.outside, "" | "process") || is_among("on_the_pc", &turn.outside) {
+            turn.outside = PICTURE.into();
+        }
+        saw(turn.request(), PICTURE);
+        let names: Vec<_> = done.looks.iter().map(|(name, _)| name).collect();
+        self.audit
+            .record("picture_seen", json!({"pictures": names}));
     }
 
     /// Notes a text of others in the request, as the model reads it.

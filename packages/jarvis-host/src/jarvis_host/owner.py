@@ -40,7 +40,7 @@ FIELDS = {
     "about": MAX_ABOUT,
 }
 _SAID: Final[dict[str, str]] = contract.MEMORY_TOOLS["details"]["said"]
-SERIOUS = "outside text came into this request or the conversation it remembers"
+SERIOUS: Final[str] = contract.MEMORY_TOOLS["serious"]
 log = logging.getLogger(__name__)
 
 

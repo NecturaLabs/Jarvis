@@ -277,13 +277,14 @@ impl Local {
             return Err("Unknown permission mode.".into());
         }
         let root = trust::canonical(&folder).map_err(|_| "Invalid project folder.")?;
-        let identity = Dir::open(&root, false)
-            .and_then(|d| d.identity())
+        let (identity, lasting) = Dir::open(&root, false)
+            .and_then(|d| Ok((d.identity()?, d.lasting_identity()?)))
             .map_err(|_| "Invalid project folder.")?;
         let state = trust::absolute(&state).map_err(|_| "Invalid state directory.")?;
         let protected = trust::protected_dirs(&state, &root);
-        let project = digest(format!("{}:{}:{}", root.display(), identity.0, identity.1));
-        let journal = recovery::Journal::load(&state, session, project.clone())?;
+        let named = |id: storage::Identity| digest(format!("{}:{}:{}", root.display(), id.0, id.1));
+        let (project, folder) = (named(identity), named(lasting));
+        let journal = recovery::Journal::load(&state, session, project.clone(), folder)?;
         let mut local = Self {
             #[cfg(target_os = "linux")]
             supervisor: None,

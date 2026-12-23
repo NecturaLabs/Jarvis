@@ -666,10 +666,12 @@ class RustMedia(MediaOps):
             done = _ask(self._program, "pc_media", args, _environment(SOUND), _MEDIA)
         else:
             args = args if "players" in args else self.prepare(args)
-            done = _begin(self._program, "pc_media", args, _environment(SOUND), _MEDIA)
+            # The summary of the call has the players' names.
+            whose = Origin.PROCESS
+            done = _begin(self._program, "pc_media", args, _environment(SOUND), _MEDIA, whose=whose)
         if done is None:
             return super().run(args)
-        done = _found(done)
+        done = _found(done, Origin.PROCESS)
         origin = Origin.PROCESS if done.outside else Origin.TOOL_STATUS
         spoken = done.text if done.ok else ""
         return Result(done.text, origin, ok=done.ok, spoken=spoken, acted=done.acted)
@@ -712,25 +714,30 @@ def _power() -> dict[str, Any]:
     return {"caller": _caller(), "programs": programs, **_environment(SESSION_BUS)}
 
 
-def _found[T: BaseModel](found: T | _Failed) -> T:
-    """Return what the program did. What it did not do is raised, as Python itself would have."""
+def _found[T: BaseModel](found: T | _Failed, whose: Origin = Origin.TOOL_STATUS) -> T:
+    """Return what the program did. What it did not do is raised, as Python itself would have.
+
+    `whose` words the summary of the call has.
+    """
     if isinstance(found, _Failed):
-        raise found.error()
+        raise found.error(whose)
     return found
 
 
-def _begin[T](
+def _begin[T](  # ruff: ignore[too-many-parameters] - as `_act`
     program: ToolProgram,
     name: str,
     args: dict[str, Any],
     setting: dict[str, Any],
     form: TypeAdapter[T],
+    *,
+    whose: Origin = Origin.TOOL_STATUS,
 ) -> T | _Failed | None:
     """Have the program change something with one short command, unless the request ended."""
     setting = {**setting, "until": _until(BEGIN_S)}
     request = current_request()
     stopped = None if request is None else request.cancelled
-    return _act(program, name, args, setting, form, stopped=stopped)
+    return _act(program, name, args, setting, form, stopped=stopped, whose=whose)
 
 
 def _folders() -> dict[str, list[str]]:
