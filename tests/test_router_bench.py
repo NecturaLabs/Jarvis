@@ -34,6 +34,7 @@ from router_bench import (
 )
 from rust_reports import MadeReports
 from test_agent import Clock, ScriptedModel
+from web_turn import HERE
 from webchat_engine import PROGRAM, require_engine, require_sandbox
 
 from jarvis import config
@@ -46,7 +47,6 @@ from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis_host import osskills
 from jarvis_host.webchat import toolhost
-from jarvis_host.webchat.engine_turn import HERE
 
 if TYPE_CHECKING:
     from collections.abc import Callable

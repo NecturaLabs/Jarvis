@@ -30,7 +30,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Self
 
-from jarvis import config, operationdata
+from jarvis import config, contract, operationdata
 from jarvis.agent.calls import think_harder
 from jarvis.agent.constants import MAX_SIDE_BY_SIDE, THINK_HARDER
 from jarvis.agent.limits import Limits
@@ -52,9 +52,7 @@ from jarvis.redact import typed_how
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
-from jarvis_host.webchat import childio, download, engine_tools, shell, webconfig
-from jarvis_host.webchat.engine_scope import STOPPED
-from jarvis_host.webchat.engine_tools import failed
+from jarvis_host.webchat import childio, download, shell, webconfig
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
 from jarvis_host.webchat.reply_images import ShownImages
 from jarvis_host.webchat.sandbox import TOOL_PROGRAM
@@ -95,6 +93,8 @@ ORIGINS = {name: Origin(origin) for name, origin in _WEB["origins"].items()}
 # Why a call never ran that may be made as it is once the file was read, or read again.
 _READ_FIRST = frozenset({"incomplete", "stale"})
 NO_LIMIT_S = 86_400.0
+SAID: Final = contract.TEXTS["tools"]
+STOPPED: Final[str] = contract.GATE["web"]["refused"]["cancelled"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +127,18 @@ class Clock:
     def left(self) -> float:
         """Return the seconds the call that asks still has."""
         return self._now().ends - time.monotonic()
+
+
+def failed(text: str, *, started: bool, reason: str = "denied") -> dict[str, Any]:
+    """Return the result of a call that did not run, or of which nobody knows what it did."""
+    return {
+        "ok": False,
+        "started": started,
+        "uncertain": started,
+        "reason": reason,
+        "text": text,
+        "origin": "own",
+    }
 
 
 def origin_of(op: Operation) -> str:
@@ -276,7 +288,7 @@ class ToolHost:
         """Return what runs, with its arguments, or why nothing does."""
         if op is None or decide(op, name, self.classes).verdict is not Verdict.RUN:
             self.jarvis.audit.record("tool_denied", op=name[:80], reason="not offered")
-            return Result(engine_tools.SAID["unknown"], ok=False)
+            return Result(SAID["unknown"], ok=False)
         try:
             args = validate_args(op, raw)
         except ArgumentError as exc:

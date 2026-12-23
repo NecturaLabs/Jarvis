@@ -29,7 +29,7 @@ from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.verification import with_notes
+from jarvis_host.webchat.verification import LABEL
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -173,7 +173,7 @@ def test_a_suspended_run_makes_no_more_events_and_ends_every_stream() -> None:
     ("reply", "failure"),
     [
         (MAINTENANCE, "ModelError"),
-        (with_notes(MAINTENANCE, ["One file was read."]), "ModelError"),
+        (f"{LABEL}One file was read.\n\n{MAINTENANCE}", "ModelError"),
         (f"Note saved. {MAINTENANCE}", "ModelError"),
         (MAINTENANCE + INCOMPLETE, "ModelError"),
         ("Ready.", ""),

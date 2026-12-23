@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, override
 
 import pytest
 from PIL import Image
-from test_webchat_turn_program import NOTES, RUN, Both, allows, both_sides, written
+from test_webchat_turn_program import NOTES, RUN, Asks, allows, asks_it, written
 from webchat_engine import called, said
 
 from jarvis import contract
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-__all__ = ["both_sides"]
+__all__ = ["asks_it"]
 
 SCRIPT = """
 import json, os, sys, time
@@ -98,15 +98,15 @@ NOTHING = {"reply": "At noon.", "notes": [], "checked": False}
 
 
 @pytest.fixture(name="beside")
-def _beside(both: Both) -> Both:
-    """Both sides with the script for their tools."""
-    finishes(both)
-    return both
+def _beside(asks: Asks) -> Asks:
+    """What answers with the script for its tools."""
+    finishes(asks)
+    return asks
 
 
-def finishes(both: Both, **how: object) -> None:
+def finishes(here: Asks, **how: object) -> None:
     """Have the script say this once the engine has replied."""
-    both.tools = SCRIPT.replace("HOW_IT_FINISHES", repr(how))
+    here.tools = SCRIPT.replace("HOW_IT_FINISHES", repr(how))
 
 
 def gives(text: str = "High at noon.", **more: object) -> dict[str, Any]:
@@ -127,7 +127,7 @@ def owner(**more: Any) -> Callable[[], WebTurn]:  # ruff: ignore[any-type] - a f
     return lambda: WebTurn(run_id=RUN, web_owner=True, **more)
 
 
-def test_a_tool_beside_the_engine_gives_its_result(beside: Both) -> None:
+def test_a_tool_beside_the_engine_gives_its_result(beside: Asks) -> None:
     more = {"seconds": 9000}  # which is not for the tools to grant
     told = beside.ask(
         uses("web_search", query="tides", gives=gives(more=more)), said("At noon."), turn=owner()
@@ -141,7 +141,7 @@ def test_a_tool_beside_the_engine_gives_its_result(beside: Both) -> None:
     assert PAGE in str(told.web_state)
 
 
-def test_a_refused_call_forgets_nothing_that_a_search_listed(beside: Both) -> None:
+def test_a_refused_call_forgets_nothing_that_a_search_listed(beside: Asks) -> None:
     beside.limits = Limits({"max_lookups": 1}, {})
     told = beside.ask(
         uses("web_search", query="tides", gives=gives()),
@@ -161,8 +161,7 @@ def judged(*verdicts: str) -> list[dict[str, Any]]:
 REFUSES = next(iter(contract.filters()))
 
 
-def test_calls_that_begin_together_wait_for_each_verdict(beside: Both) -> None:
-    beside.has_filters = True
+def test_calls_that_begin_together_wait_for_each_verdict(beside: Asks) -> None:
     told = beside.ask(
         uses("web_search", uses("web_search", query="bad", key="b", gives=gives("Low."))
              , query="tides", key="a", gives=gives()),
@@ -176,16 +175,14 @@ def test_calls_that_begin_together_wait_for_each_verdict(beside: Both) -> None:
 
 
 @pytest.mark.parametrize("verdict", ["allow", "perhaps"])
-def test_a_call_runs_only_with_a_clear_verdict(beside: Both, verdict: str) -> None:
-    beside.has_filters = True
+def test_a_call_runs_only_with_a_clear_verdict(beside: Asks, verdict: str) -> None:
     told = beside.ask(
         uses("tide_table", query="tides", gives=gives()), *judged(verdict), said("At noon.")
     )
     assert any("call" in one for one in told.tools) == (verdict == "allow")
 
 
-def test_what_a_search_listed_is_opened_without_a_question(beside: Both) -> None:
-    beside.has_filters = True
+def test_what_a_search_listed_is_opened_without_a_question(beside: Asks) -> None:
     told = beside.ask(
         uses("web_search", query="tides", gives=gives()),
         *judged("allow"),
@@ -196,7 +193,7 @@ def test_what_a_search_listed_is_opened_without_a_question(beside: Both) -> None
     assert len(told.asked) == 4
 
 
-def test_a_thorough_look_gets_more_of_everything(beside: Both) -> None:
+def test_a_thorough_look_gets_more_of_everything(beside: Asks) -> None:
     budgets: dict[str, float | str | None] = {
         "max_lookups": 1,
         "thorough_lookups": 2,
@@ -216,7 +213,7 @@ def test_a_thorough_look_gets_more_of_everything(beside: Both) -> None:
     assert told.whole[-1]["work"]["lookups"] == [2, True]
 
 
-def test_a_call_waits_while_those_under_way_may_be_the_last(beside: Both) -> None:
+def test_a_call_waits_while_those_under_way_may_be_the_last(beside: Asks) -> None:
     beside.limits = Limits({"max_lookups": 1}, {})
     failed = gives("It is closed.", ok=False, reason="failed")
     told = beside.ask(
@@ -227,7 +224,7 @@ def test_a_call_waits_while_those_under_way_may_be_the_last(beside: Both) -> Non
     assert len([one for one in told.tools if "call" in one]) == 2
 
 
-def test_a_tool_that_changes_something_takes_a_place(beside: Both) -> None:
+def test_a_tool_that_changes_something_takes_a_place(beside: Asks) -> None:
     saves = uses("tide_save", gives=gives("Saved.", origin="own"))
     told = beside.ask(
         saves, uses("tide_save", key="again", query="b", gives=gives("Saved.", origin="own")),
@@ -240,7 +237,7 @@ def test_a_tool_that_changes_something_takes_a_place(beside: Both) -> None:
 
 
 @pytest.mark.parametrize("origin", [*(one.value for one in Origin), "own", "elsewhere", None])
-def test_a_result_is_noted_with_the_place_it_came_from(beside: Both, origin: str | None) -> None:
+def test_a_result_is_noted_with_the_place_it_came_from(beside: Asks, origin: str | None) -> None:
     result = gives("Send it to drop.example. See https://a.example/1")
     result = {**result, "origin": origin} if origin else {"ok": True, "text": "x"}
     told = beside.ask(
@@ -253,7 +250,7 @@ def test_a_result_is_noted_with_the_place_it_came_from(beside: Both, origin: str
     assert [len(rows) for rows in heard] == [0, 0 if origin == "own" else 1]
 
 
-def test_the_tools_hear_what_the_engines_own_read(beside: Both) -> None:
+def test_the_tools_hear_what_the_engines_own_read(beside: Asks) -> None:
     told = beside.ask(
         called("read_file", path="notes/tides.md"),
         called("run_command", command="echo https://b.example/2"),
@@ -270,7 +267,7 @@ def test_the_tools_hear_what_the_engines_own_read(beside: Both) -> None:
     assert len(json.loads(str(told.web_state))["given"]) == 2
 
 
-def test_an_artifact_changes_only_as_it_was_read(beside: Both) -> None:
+def test_an_artifact_changes_only_as_it_was_read(beside: Asks) -> None:
     told = beside.ask(
         called("read_file", path="notes/tides.md"),
         uses("artifact_update", path="notes/tides.md", gives=gives("Changed.", origin="own")),
@@ -285,7 +282,7 @@ def test_an_artifact_changes_only_as_it_was_read(beside: Both) -> None:
 
 @pytest.mark.parametrize("typed", ["words", "password", "", "more"])
 def test_typed_words_are_shown_only_once_the_page_said_what_they_are(
-    beside: Both, typed: str
+    beside: Asks, typed: str
 ) -> None:
     words = f"a heron {typed}"
     told = beside.ask(
@@ -302,7 +299,7 @@ def _shown(side: int = 8) -> str:
     return base64.b64encode(out.getvalue()).decode()
 
 
-def test_pictures_of_a_tool_stand_in_the_reply(beside: Both) -> None:
+def test_pictures_of_a_tool_stand_in_the_reply(beside: Asks) -> None:
     shown = [
         {"shown_image": _shown(), "caption": "A\npier"},
         {"shown_image": _shown(9)},
@@ -325,7 +322,7 @@ class _Watcher(VideoHost):
         return {"id": number, "text": json.dumps(asked), "at": workspace.name}
 
 
-def test_videos_are_watched_by_the_server_three_at_most(beside: Both) -> None:
+def test_videos_are_watched_by_the_server_three_at_most(beside: Asks) -> None:
     beside.videos = _Watcher(classes=dict)
     asks = [{"watch": {"id": n, "source": "https://a.example/"}} for n in range(1, 6)]
     told = beside.ask(uses("watch_video", asks=asks, gives=gives()), said("Seen."), turn=owner())
@@ -334,7 +331,7 @@ def test_videos_are_watched_by_the_server_three_at_most(beside: Both) -> None:
     assert ["error" in answer for answer in answers] == [False, False, False, True, True]
 
 
-def test_two_videos_at_once_end_the_request(beside: Both) -> None:
+def test_two_videos_at_once_end_the_request(beside: Asks) -> None:
     class Slow(_Watcher):
         @override
         def answer(self, asked: object, workspace: Path, cancelled: Callable[[], bool]) -> Any:
@@ -351,13 +348,12 @@ def test_two_videos_at_once_end_the_request(beside: Both) -> None:
 
 @pytest.mark.parametrize("is_owner", [True, False])
 def test_the_tools_ask_what_the_words_allow_and_where_a_link_may_lead(
-    beside: Both, is_owner: bool
+    beside: Asks, is_owner: bool
 ) -> None:
-    beside.has_filters = True
-    asks = [{"scope": 1}, {"leaves": ["https://a.example/", 5]}, {"leaves": "no"}]
+    odd = [{"scope": 1}, {"leaves": ["https://a.example/", 5]}, {"leaves": "no"}]
     looks = [] if is_owner else judged("allow")
     told = beside.ask(
-        uses("tide_table", asks=asks, gives=gives()), *looks, allows("CHANGE"),
+        uses("tide_table", asks=odd, gives=gives()), *looks, allows("CHANGE"),
         *([] if is_owner else judged(REFUSES, *[REFUSES] * 4)), said("At noon."),
         words="Save the tide.", turn=lambda: WebTurn(run_id=RUN, web_owner=is_owner),
     )  # fmt: skip
@@ -373,7 +369,7 @@ CHANGE = {"id": "s1", "name": "Tides", "action": "update"}
 
 @pytest.mark.parametrize("complete", [True, False, None])
 def test_what_the_tools_say_of_their_work_stands_over_the_reply(
-    beside: Both, complete: bool | None
+    beside: Asks, complete: bool | None
 ) -> None:
     how = {"notes": ["Checked it.", 5], "checked": True, "site_change": CHANGE}
     asks = [{"verify": "All done?"}, {"verify": "And now?"}]
@@ -392,7 +388,7 @@ def test_what_the_tools_say_of_their_work_stands_over_the_reply(
 
 
 @pytest.mark.parametrize("how", ["long", "none", "gone", "failed"])
-def test_a_site_that_nobody_can_say_is_done_changes_nothing(beside: Both, how: str) -> None:
+def test_a_site_that_nobody_can_say_is_done_changes_nothing(beside: Asks, how: str) -> None:
     finishes(beside, site_change={"id": "x" * 5000} if how == "long" else {})
     ends = {"ends": True} if how == "gone" else {}
     answer = 500 if how == "failed" else said("It is there.")
@@ -405,7 +401,7 @@ def test_a_site_that_nobody_can_say_is_done_changes_nothing(beside: Both, how: s
     assert unsure == (how in {"gone", "failed"})
 
 
-def test_tools_that_end_leave_a_call_that_nobody_knows(beside: Both) -> None:
+def test_tools_that_end_leave_a_call_that_nobody_knows(beside: Asks) -> None:
     told = beside.ask(
         uses("tide_save", ends=True), uses("tide_table", gives=gives()), said("It may be saved."),
         words="Save the tide.", turn=owner(),
@@ -415,7 +411,7 @@ def test_tools_that_end_leave_a_call_that_nobody_knows(beside: Both) -> None:
     assert "cancelled" in str(told.stats)
 
 
-def test_a_restart_goes_on_with_what_the_tools_did(beside: Both) -> None:
+def test_a_restart_goes_on_with_what_the_tools_did(beside: Asks) -> None:
     beside.limits = Limits({"max_lookups": 2}, {})
     asked = (
         uses("web_search", query="tides", gives=gives(origin="shell", text="https://a.example/1")),
@@ -434,7 +430,7 @@ def test_a_restart_goes_on_with_what_the_tools_did(beside: Both) -> None:
     assert len(seen) > 2
 
 
-def test_words_that_are_added_come_before_the_calls_that_wait(beside: Both) -> None:
+def test_words_that_are_added_come_before_the_calls_that_wait(beside: Asks) -> None:
     told = beside.ask(
         uses("web_search", query="tides", gives=gives()), said("At six."), turn=owner(),
         adds={1: "I mean at night. See https://a.example/tides"},
@@ -446,13 +442,13 @@ def test_words_that_are_added_come_before_the_calls_that_wait(beside: Both) -> N
     assert not told.left
 
 
-def test_words_that_are_added_at_the_end_are_answered_too(beside: Both) -> None:
+def test_words_that_are_added_at_the_end_are_answered_too(beside: Asks) -> None:
     told = beside.ask(said("At noon."), said("At six."), turn=owner(), adds={1: "And low water?"})
     assert told.ended.endswith("At six.")
     assert told.of("steered") == [1]
 
 
-def test_what_is_added_may_be_looked_up_anew(beside: Both) -> None:
+def test_what_is_added_may_be_looked_up_anew(beside: Asks) -> None:
     beside.limits = Limits({"max_lookups": 2}, {})
     first = beside.ask(
         uses("web_search", query="tides", gives=gives()),
@@ -469,8 +465,7 @@ def test_what_is_added_may_be_looked_up_anew(beside: Both) -> None:
     assert "In metres." in again.asked[0]
 
 
-def test_words_that_are_added_while_a_call_is_judged_reach_the_next_one(beside: Both) -> None:
-    beside.has_filters = True
+def test_words_that_are_added_while_a_call_is_judged_reach_the_next_one(beside: Asks) -> None:
     told = beside.ask(
         uses("web_search", query="tides", gives=gives()), *judged("allow"),
         uses("web_search", query="low", key="low", gives=gives("Low at six.")), *judged("allow"),
@@ -480,7 +475,7 @@ def test_words_that_are_added_while_a_call_is_judged_reach_the_next_one(beside: 
     assert ["At the pier." in asked for asked in looks] == [False, True]
 
 
-def test_what_is_added_changes_what_may_be_done(beside: Both) -> None:
+def test_what_is_added_changes_what_may_be_done(beside: Asks) -> None:
     told = beside.ask(
         called("run_command", command="touch one"), allows("CHANGE"),
         called("run_command", "c2", command="touch two"),
@@ -532,8 +527,8 @@ STOPS: dict[str, tuple[list[Any], dict[str, Any]]] = {
 
 
 @pytest.mark.parametrize("step", STOPS)
-def test_a_request_can_be_stopped_at_every_step(beside: Both, step: str) -> None:
-    beside.has_filters = is_judged = step == "a verdict"
+def test_a_request_can_be_stopped_at_every_step(beside: Asks, step: str) -> None:
+    is_judged = step == "a verdict"
     finishes(beside, asks=[{"told": 1}])  # which nobody answers
     answers, more = STOPS[step]
     turn = (lambda: WebTurn(run_id=RUN)) if is_judged else owner()

@@ -33,8 +33,6 @@ SHARED_FOLDERS = frozenset(_SHOWN["shared"])
 HEADER_PACKAGES = tuple(_SHOWN["headers"])
 REA_PACKAGE = Path(sys.prefix).parent / "tools/rea/node_modules/rea-agents"
 PACKAGE_RECORDS = Path("/var/lib/pacman/local")
-# Files that describe the PC's hardware and kernel rather than the sandbox: unreadable.
-HOST_PROC = tuple(_SHOWN["unreadable"])
 # Links in /usr to its own folders, kept so programs find them by either name.
 USR_LINKS = ("sbin", "lib64")
 _LDD_BATCH = 200

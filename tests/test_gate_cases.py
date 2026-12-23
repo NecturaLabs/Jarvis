@@ -10,19 +10,16 @@ from __future__ import annotations
 import copy
 import json
 from collections import Counter
-from contextlib import nullcontext
 from operator import itemgetter
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, Final
 
 import pytest
 
 from jarvis import grounding, paths
 from jarvis.audit import AuditLog
 from jarvis.callgate import AFTER_OUTSIDE, NOT_GROUNDED, ApprovedCall, CallGate
-from jarvis.config import ModelConfig
-from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import (
     FileReference,
     Operation,
@@ -38,14 +35,7 @@ from jarvis.ratelimit import ActionRate
 from jarvis.redact import TYPING
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.webchat import proof, taskcheck
-from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.proof import Proof
-
-if TYPE_CHECKING:
-    from jarvis.model import StrataModel
-    from jarvis_host.webchat.engine_model import OwnCalls
-    from jarvis_host.webchat.store import Message
 
 type Json = dict[str, Any]
 FOLDER = Path(__file__).parents[1] / "contracts/cases"
@@ -246,134 +236,44 @@ def _grown(tree: dict[str, str], root: Path) -> Path:
     return root
 
 
-def _proof(case: Json, root: Path, records: Path | None = None) -> Proof:
+def _proof(case: Json, root: Path) -> Proof:
     _grown(case.get("files", {}), root)
     boundary = Boundary(root, (root,), (root,), opens_every_name=True)
-    session = SESSION if records is not None else ""
-    return Proof(
-        boundary, root=root, run=RUN, words=case.get("words", ""), session=session, records=records
-    )
+    return Proof(boundary, root=root, run=RUN, words=case.get("words", ""))
+
+
+# `jarvis-web` answers for the engine's own (`host-rs/gate/tests/web.rs` has all of them).
+ENGINES: Final = frozenset({"read_file", "run_command", "write_file"})
 
 
 def checked_words(case: Json, root: Path) -> Proof:
-    """Return what is known of a request whose words were checked."""
+    """Return what a tool beside the engine knows of a request whose words were checked."""
     held = _proof(case, root)
-    left = case.get("left", {})
-    held.prior_project = left.get("project", "")
-    held.prior_project_file = left.get("file", False)
     held.task.update(case["task"])
-    held.bind_target()  # as the check does, once it is through
     return held
 
 
 def allowed(case: Json, root: Path) -> Json:
-    """Return the server's answer to an edit or command, once the user's words were checked."""
+    """Return whether a tool beside the engine may act, once the user's words were checked."""
     held = checked_words(case, root)
     held.record.reviews.update(dict.fromkeys(case.get("reviews", ()), ""))
     held.change_check = lambda _request: case["scope"]
-    request = Request(foreign=False, typed=case.get("words", ""))
-    nobody = cast(
-        "OwnCalls", cast("object", SimpleNamespace())
-    )  # the words were checked, so no model is asked
-    limits = RequestLimits(root, "", RUN, request, [], nobody, root, _proof=held)
-    return limits.allows(case["tool"], case["args"])
+    try:
+        with handling(Request(foreign=False, typed=case.get("words", ""))):
+            held.allow(case["tool"], dict(case["args"]))
+    except OperationRefusedError as exc:
+        return {"ok": False, "text": str(exc), "reason": exc.category or "denied"}
+    return {"ok": True}
 
 
-@pytest.mark.parametrize("case", WEB["changes"], ids=itemgetter("name"))
+BESIDE = [case for case in WEB["changes"] if case["tool"] not in ENGINES]
+
+
+@pytest.mark.parametrize("case", BESIDE, ids=itemgetter("name"))
 def test_an_action_is_held_to_the_users_words_as_the_shared_case_says(
     case: Json, tmp_path: Path
 ) -> None:
     assert allowed(case, tmp_path) == case["answer"]
-
-
-class _Asked:
-    """A model that gives the answers of a case, and keeps what it was asked."""
-
-    def __init__(self, case: Json, request: Request) -> None:
-        super().__init__()
-        self.config = ModelConfig()
-        self.answers = iter(case["model"])
-        self.questions: list[tuple[Any, Any]] = []
-        self.request = request
-
-    def with_mode_settings(self, _config: object) -> _Asked:
-        return self
-
-    def chat(self, messages: Any, tools: Any, **_how: object) -> Json:  # ruff: ignore[any-type] - as sent
-        self.questions.append((messages, tools))
-        answer: Json = next(self.answers)
-        if words := answer.get("meanwhile"):
-            self.request.added(words)
-        if answer.get("fails"):
-            raise ModelError("It did not answer.")
-        if answer.get("cancelled"):
-            raise ModelCancelledError
-        return answer["says"]
-
-
-def checked(case: Json, root: Path) -> Json:
-    """Return what the check makes of the user's words, each time it is asked, and what it asks."""
-    records = root / "records"
-    records.mkdir()
-    if left := case.get("left"):
-        record = proof.Record(
-            run="b" * 32,
-            task=proof.digest(left["words"]),
-            unfinished_goal=proof.digest(left["goal"]),
-            prior_project=left.get("project", ""),
-            prior_project_file=left.get("file", False),
-        )
-        (records / f"{SESSION}.json").write_text(record.model_dump_json())
-    held = _proof(case, root / "workspace", records)
-    over = {"now": False}
-    request = Request(
-        foreign=False,
-        typed=case["words"],
-        cancelled=lambda: over["now"],
-        time_left=lambda: case.get("seconds", 600.0),
-    )
-    model = _Asked(case, request)
-    history = cast("list[Message]", case.get("history", []))
-    check = taskcheck.task_check(held, cast("StrataModel", model), nullcontext, history)
-    found: list[Json] = []
-    for step in case.get("then", ["ask"]):
-        match step:
-            case "ask":
-                label = check(request)
-                told = {k: v for k, v in held.record.intent.items() if k != "elapsed_ms"}
-                found.append({"label": label, "task": dict(held.task), "intent": told})
-            case "stop":
-                over["now"] = True
-            case {"added": words}:
-                request.added(words)
-                held.words_added()
-            case _:
-                pytest.fail(f"no such step: {step}")
-    asked = [json.loads(messages[1]["content"]) for messages, _ in model.questions]
-    return {"asked": asked, "found": found}
-
-
-@pytest.mark.parametrize("case", WEB["checks"], ids=itemgetter("name"))
-def test_what_the_words_allow_is_read_as_the_shared_case_says(case: Json, tmp_path: Path) -> None:
-    assert checked(case, tmp_path) == case["answer"]
-
-
-def question(case: Json, root: Path) -> Json:
-    """Return the whole question the model is asked of a request."""
-    (root / "workspace").mkdir()
-    request = Request(foreign=False, typed=case["words"])
-    model = _Asked({"model": [{"fails": True}]}, request)
-    held = _proof(case, root / "workspace")
-    history = cast("list[Message]", case.get("history", []))
-    taskcheck.task_check(held, cast("StrataModel", model), nullcontext, history)(request)
-    ((messages, tools),) = model.questions
-    return {"messages": messages, "tools": tools}
-
-
-def test_the_model_is_asked_the_question_of_the_shared_cases(tmp_path: Path) -> None:
-    for number, case in enumerate(WEB["questions"]):
-        (root := tmp_path / str(number)).mkdir()
-        assert question(case, root) == case["question"], case["name"]
 
 
 def instructed(case: Json, root: Path) -> Json:

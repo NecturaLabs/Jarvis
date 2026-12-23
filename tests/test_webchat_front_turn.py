@@ -20,13 +20,12 @@ from front_program import needs_program
 from front_sides import SITE, Side, post, serving
 from test_webchat_turn_program import Strata, allows
 from waiting import wait_until
-from webchat_engine import TOOLS, Videos, called, engine_sandbox, require_tools, said
+from webchat_engine import Videos, called, engine_sandbox, said
 
 from jarvis import contract
 from jarvis.agent.constants import MAINTENANCE
 from jarvis_host.personaprompt import browser_audience
-from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.webchat import engine
+from jarvis_host.webchat import turn_front
 from jarvis_host.webchat.turn_front import FrontTurn
 from jarvis_host.webchat.usage import Spent
 
@@ -156,59 +155,38 @@ def _names_chats() -> bool:
 
 @contextmanager
 def _serving(
-    root: Path, *, rust: bool, who: str = "owner", videos: VideoHost | None = None
+    root: Path, *, who: str = "owner", videos: VideoHost | None = None
 ) -> Generator[_Serves]:
-    require_tools()
     with pytest.MonkeyPatch.context() as patch, Strata() as model:
         model.scope = allows("CHANGE")
         threading.Thread(target=model.serve_forever, daemon=True).start()
-        sandbox = replace(engine_sandbox(root, patch), filters=ToolProgram(TOOLS))
+        sandbox = engine_sandbox(root)
         sandbox = replace(sandbox, setup=replace(sandbox.setup, videos=videos))
-        runs: list[str] = []
-        begins = engine.EngineSandbox.reply
-
-        def python(*args: Any, **more: Any) -> str:  # ruff: ignore[any-type] - passed on
-            runs.append("python")
-            return begins(*args, **more)
-
-        patch.setattr(engine.EngineSandbox, "reply", python)
+        patch.setattr(turn_front, "SCOPED", False)  # no systemd in a test
+        patch.delattr(type(sandbox), "reply")  # only the program answers here
         state = root / "state"
-        with serving(state, rust=rust, model=model.model, sandbox=sandbox) as side:
+        with serving(state, rust=True, model=model.model, sandbox=sandbox) as side:
             try:
                 yield _Serves(side, model, root, who)
             finally:
                 assert wait_until(lambda: not _names_chats())
         model.shutdown()
-        assert bool(runs) is not rust, "the other language answered"
 
 
-@pytest.fixture(params=["python", "rust"])
-def server(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[_Serves]:
-    with _serving(tmp_path, rust=request.param == "rust") as serves:
+@pytest.fixture
+def server(tmp_path: Path) -> Generator[_Serves]:
+    with _serving(tmp_path) as serves:
         yield serves
 
 
-def _plain(value: object) -> Any:  # ruff: ignore[any-type] - as it was
-    if isinstance(value, dict):
-        return {name: _plain(item) for name, item in value.items() if name not in CHANGES}
-    return [_plain(item) for item in value] if isinstance(value, list | tuple) else value
+def _kinds(events: list[dict[str, Any]]) -> list[str]:
+    """What kinds of events a page heard, each once for as long as no other came."""
+    kinds = [event.get("kind") or event["type"] for event in events]
+    return [kind for kind, before in zip(kinds, ["", *kinds], strict=False) if kind != before]
 
 
-def _in_both(
-    tmp_path: Path, scenario: Callable[[_Serves], Any], who: str = "owner", *, sees: bool = False
-) -> None:
-    """Do the same on both servers, and hold what pages see and what is kept to each other."""
-    seen = []
-    for name in ("python", "rust"):
-        (tmp_path / name).mkdir()
-        videos = Videos() if sees else None
-        with _serving(tmp_path / name, rust=name == "rust", who=who, videos=videos) as serves:
-            serves.side.site.chat.vision = sees
-            told = scenario(serves)
-            assert not serves.model.missing
-            assert all(spent.prompt for spent in serves.spent)
-            seen.append({"told": _plain(told), "audit": serves.audit(), "spent": serves.spent})
-    assert seen[1] == seen[0]
+# What a page hears of a call.
+RAN = ("tool", "tool_done", "tool_detail")
 
 
 def _todo(status: str) -> dict[str, Any]:
@@ -219,28 +197,35 @@ def _runs(command: str) -> dict[str, Any]:
     return called("run_command", command=command)
 
 
-def test_a_page_sees_the_same_of_a_request_that_works(tmp_path: Path) -> None:
-    def works(serves: _Serves) -> object:
-        serves.model.answers = [
-            _todo("in_progress"),
-            _runs("echo noon > tides.txt && cat tides.txt"),
-            _todo("completed"),
-            said("It is in tides.txt."),
-            said("High water"),  # the name of the chat
-            said("At noon, as the file says."),
-        ]
-        with serves.page() as page:
-            done = page.end()
-        assert done["text"] == "It is in tides.txt."
-        assert (serves.workspace / "tides.txt").read_text() == "noon\n"
-        assert wait_until(lambda: len(serves.model.answers) == 1)
-        again = serves.asks("When was it?", chat=page.chat)
-        assert again["text"] == "At noon, as the file says."
-        # The next request knows what the one before it did.
-        assert b"cat tides.txt" in serves.model.asked[-1]
-        return page.told(), again
-
-    _in_both(tmp_path, works)
+def test_a_page_sees_how_a_request_works(server: _Serves) -> None:
+    server.model.answers = [
+        _todo("in_progress"),
+        _runs("echo noon > tides.txt && cat tides.txt"),
+        _todo("completed"),
+        said("It is in tides.txt."),
+        said("High water"),  # the name of the chat
+        said("At noon, as the file says."),
+    ]
+    with server.page() as page:
+        done = page.end()
+    assert done["text"] == "It is in tides.txt."
+    assert (server.workspace / "tides.txt").read_text() == "noon\n"
+    assert wait_until(lambda: len(server.model.answers) == 1)
+    again = server.asks("When was it?", chat=page.chat)
+    assert again["text"] == "At noon, as the file says."
+    # The next request knows what the one before it did.
+    assert b"cat tides.txt" in server.model.asked[-1]
+    assert _kinds(page.told()) == [
+        *("run", "started", "thought", "context", "todos", "thought"),
+        *(*RAN, "thought", "todos", "text", "done"),
+    ]
+    assert server.audit() == [
+        *("request", "model_call", "tool_outcome"),  # the list of tasks
+        *("model_call", "tool_call", "tool_outcome"),
+        *("model_call", "tool_outcome", "model_call", "reply"),
+        *("request", "model_call", "reply"),
+    ]
+    assert all(spent.prompt for spent in server.spent)
 
 
 def _online(serves: _Serves) -> dict[str, Any]:
@@ -258,40 +243,88 @@ def _online(serves: _Serves) -> dict[str, Any]:
     return serves.asks(SITE_WORDS)
 
 
-def test_a_site_is_online_once_its_request_is_done(tmp_path: Path) -> None:
-    def makes(serves: _Serves) -> object:
-        done = _online(serves)
-        text, _, receipt = done["text"].rpartition("\n\n")
-        assert text.endswith("Your site is ready.")
-        site = done["site"]
-        assert receipt == f"[Open site]({SITE}{site['url']}) · private · revision 1"
-        assert serves.gets(site["url"], "owner").text == PAGE
-        assert serves.gets(site["url"]).status_code == 404
-        assert wait_until(lambda: not serves.model.answers)
+def _changed(
+    serves: _Serves, site: dict[str, Any], words: str, *before: dict[str, Any], **given: object
+) -> dict[str, Any]:
+    """Have a request change the site after the calls `before`, and return its last event."""
+    scope = {"public_request": words} if given["action"] == "public" else {}
+    serves.model.scope = allows("CHANGE", site=given["action"], **scope)
+    serves.model.answers = [
+        *before,
+        called("site_manage", "s", id=site["url"].split("/")[2], **given),
+        said("Done."),
+        called("site_completion", complete=True) | {"content": None},
+    ]
+    done = serves.asks(words, chat=serves.chat)
+    serves.model.answers.clear()
+    return done
 
-        def changes(words: str, **given: object) -> dict[str, Any]:
-            key = site["url"].split("/")[2]
-            scope = {"public_request": words} if given["action"] == "public" else {}
-            serves.model.scope = allows("CHANGE", site=given["action"], **scope)
-            serves.model.answers = [
-                called("site_manage", "s", id=key, **given),
-                said("Done."),
-                called("site_completion", complete=True) | {"content": None},
-            ]
-            done = serves.asks(words, chat=serves.chat)
-            serves.model.answers.clear()
-            return done
 
-        public = changes("Publish the site Tides for everybody.", action="public")
-        assert public["site"] == site | {"visibility": "public", "revision": 2}
-        assert serves.gets(site["url"]).text == PAGE
-        stopped = changes("Take the site Tides offline.", action="stop")
-        assert "site" not in stopped
-        assert stopped["text"].endswith("Done.\n\n" + SAID["stopped"])
-        assert serves.gets(site["url"]).status_code == 404
-        return [public["site"]["revision"], stopped["text"]]
+def test_a_site_is_online_once_its_request_is_done(server: _Serves) -> None:
+    done = _online(server)
+    text, _, receipt = done["text"].rpartition("\n\n")
+    assert text.endswith("Your site is ready.")
+    site = done["site"]
+    assert receipt == f"[Open site]({SITE}{site['url']}) · private · revision 1"
+    assert server.gets(site["url"], "owner").text == PAGE
+    assert server.gets(site["url"]).status_code == 404
+    assert wait_until(lambda: not server.model.answers)
 
-    _in_both(tmp_path, makes)
+    public = _changed(server, site, "Publish the site Tides for everybody.", action="public")
+    assert public["site"] == site | {"visibility": "public", "revision": 2}
+    assert server.gets(site["url"]).text == PAGE
+    stopped = _changed(server, site, "Take the site Tides offline.", action="stop")
+    assert "site" not in stopped
+    assert stopped["text"].endswith("Done.\n\n" + SAID["stopped"])
+    assert server.gets(site["url"]).status_code == 404
+    acts = ("model_call", "tool_call", "tool_result", "tool_outcome")
+    changed = ("request", *acts, "model_call", "reply")
+    assert server.audit() == ["request", *acts, *acts, "model_call", "reply", *changed, *changed]
+
+
+def test_each_change_of_a_site_is_made_as_it_was_asked(server: _Serves) -> None:
+    site = _online(server)["site"]
+    assert wait_until(lambda: not server.model.answers)
+
+    def shows(who: str = "") -> str | int:
+        page = server.gets(site["url"], who)
+        return page.text if page.status_code == 200 else page.status_code
+
+    (server.workspace / "tides" / "index.html").write_text("Low water at six.")
+    assert shows("owner") == PAGE
+    looks = called("browser_preview", path="tides/index.html")
+    built = _changed(server, site, "Update the site Tides.", looks, action="build", path="tides")
+    assert built["site"] == site | {"revision": 2}
+    assert shows("owner") == "Low water at six."
+    _changed(server, site, "Publish the site Tides for everybody.", action="public")
+    assert shows() == "Low water at six."
+    private = _changed(server, site, "Hide the site Tides from the others.", action="private")
+    assert private["site"] == site | {"revision": 4}
+    assert (shows(), shows("owner")) == (404, "Low water at six.")
+    back = _changed(server, site, "Put the last Tides back online.", action="rollback")
+    assert back["site"] == site | {"revision": 5}
+    assert shows("owner") == PAGE
+
+
+def test_a_site_gets_another_name_and_comes_back_for_as_long_as_was_asked(server: _Serves) -> None:
+    site = _online(server)["site"]
+    assert wait_until(lambda: not server.model.answers)
+    title = "High water"
+    named = _changed(server, site, "Call the site High water.", action="rename", title=title)
+    assert named["site"] == site | {"revision": 2}
+
+    with closing(sqlite3.connect(server.side.site.root / "sites.sqlite3")) as db, db:
+        db.execute("UPDATE site SET expires = ?", (time.time() - 60,))
+    assert server.gets(site["url"], "owner").status_code == 404
+    began = time.time()
+    again = _changed(
+        server, site, "Put High water online for a day.", action="resume", ttl_hours=24
+    )
+    assert again["text"].endswith(f"[Open site]({SITE}{site['url']}) · private · revision 3")
+    assert server.gets(site["url"], "owner").text == PAGE
+    (row,) = server.gets("/api/sites", "owner").json()["sites"]
+    assert (row["title"], row["revision"], row["live"]) == (title, 3, True)
+    assert 23.9 * 3600 <= row["expires_at"] - began <= 24.1 * 3600
 
 
 def test_a_site_waits_for_words_that_nobody_read(server: _Serves) -> None:
@@ -349,25 +382,25 @@ def test_a_site_that_changed_meanwhile_is_left_as_it_is(server: _Serves) -> None
     assert server.gets(site["url"], "owner").text == PAGE
 
 
-def test_words_that_are_added_are_read(tmp_path: Path) -> None:
-    def adds(serves: _Serves) -> object:
-        serves.model.answers = [
-            _runs("sleep 1.5; echo noon"),
-            said("At noon, in feet."),
-            said("Tides"),
-        ]
-        with serves.page() as page:
-            started = page.until("started")
-            page.until("step", kind="tool")
-            assert serves.posts("/api/steer", {"chat": started["id"], "message": "In feet."})
-            done = page.end()
-        assert done["steered"] == 1
-        assert b"In feet." in serves.model.asked[-2] + serves.model.asked[-1]
-        chat = serves.gets(f"/api/chat?chat={page.chat}", "owner")
-        assert "In feet." in chat.text
-        return page.told()
-
-    _in_both(tmp_path, adds)
+def test_words_that_are_added_are_read(server: _Serves) -> None:
+    server.model.answers = [
+        _runs("sleep 1.5; echo noon"),
+        said("At noon, in feet."),
+        said("Tides"),
+    ]
+    with server.page() as page:
+        started = page.until("started")
+        page.until("step", kind="tool")
+        assert server.posts("/api/steer", {"chat": started["id"], "message": "In feet."})
+        done = page.end()
+    assert done["steered"] == 1
+    assert b"In feet." in server.model.asked[-2] + server.model.asked[-1]
+    chat = server.gets(f"/api/chat?chat={page.chat}", "owner")
+    assert "In feet." in chat.text
+    assert _kinds(page.told()) == [
+        *("run", "started", "thought", "context", *RAN),
+        *("steered", "text", "done"),
+    ]
 
 
 def test_a_stop_ends_what_runs_and_the_next_request_knows(server: _Serves) -> None:
@@ -399,9 +432,9 @@ def test_a_stop_ends_what_runs_and_the_next_request_knows(server: _Serves) -> No
     ],
 )
 def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str, told: str) -> None:
-    with _serving(tmp_path, rust=True) as server:
-        front = server.side.front
-        assert front is not None
+    with _serving(tmp_path) as server:
+        running = server.side.front
+        assert running is not None
         waits = threading.Event()
 
         def comes(count: int) -> None:
@@ -418,7 +451,7 @@ def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str, told
             assert wait_until((server.workspace / "done.txt").exists)
             if step == "an answer":
                 assert waits.wait(20)
-            os.kill(front.pid, signal.SIGKILL)
+            os.kill(running.pid, signal.SIGKILL)
         assert wait_until(lambda: server.keeps(page.request), 30)
         chat = server.gets(f"/api/chat?chat={page.chat}", "owner")
         assert chat.status_code == 200, chat.text
@@ -445,16 +478,16 @@ def _judged(serves: _Serves) -> int:
 
 
 def test_an_account_has_its_own_files_filter_and_limits(tmp_path: Path) -> None:
-    def works(serves: _Serves) -> object:
-        side = serves.side
-        owners = serves.workspace.with_name(side.kept["owner profile"])
+    with _serving(tmp_path, who="tester") as server:
+        side = server.side
+        owners = server.workspace.with_name(side.kept["owner profile"])
         owners.mkdir(parents=True)
         (owners / "ledger.txt").write_text("the owner's own")
-        serves.workspace.mkdir()
-        (serves.workspace / "tides.txt").write_text("noon")
-        others = f"{owners}/ledger.txt {serves.kept.with_name(owners.name)}"
-        (serves.workspace / "where.txt").write_text(others)
-        serves.model.answers = [
+        server.workspace.mkdir()
+        (server.workspace / "tides.txt").write_text("noon")
+        others = f"{owners}/ledger.txt {server.kept.with_name(owners.name)}"
+        (server.workspace / "where.txt").write_text(others)
+        server.model.answers = [
             _runs("ls; for one in $(cat where.txt); do ls -R $one 2>/dev/null || echo no; done"),
             _runs(SENDS),
             REFUSES,
@@ -462,35 +495,36 @@ def test_an_account_has_its_own_files_filter_and_limits(tmp_path: Path) -> None:
             said("It is noon."),
             said("Tides"),
         ]
-        with serves.page("Read my tides, and look at the harbour.") as page:
+        with server.page("Read my tides, and look at the harbour.") as page:
             assert page.end()["text"].endswith("It is noon.")
-        assert _judged(serves) == 2
-        assert wait_until(lambda: not serves.model.answers)
-        asked = b"".join(serves.model.asked).decode()
+        assert _judged(server) == 2
+        assert wait_until(lambda: not server.model.answers)
+        asked = b"".join(server.model.asked).decode()
         assert "tides.txt" in asked
         assert "no\\nno" in asked
         assert browser_audience(owner=False) in asked
         assert browser_audience(owner=True) not in asked
         assert [file.name for file in owners.iterdir()] == ["ledger.txt"]
-        assert not list(serves.kept.with_name(owners.name).iterdir())
+        assert not list(server.kept.with_name(owners.name).iterdir())
         # What it used is its own, and so is the end of it.
         usage = side.site.usage_store()
-        usage.record(serves.profile, Spent(10**9, 0, 0), channel="web")
-        refused = serves.asks("And tomorrow?")
+        usage.record(server.profile, Spent(10**9, 0, 0), channel="web")
+        refused = server.asks("And tomorrow?")
         assert "limit" in refused["error"]
-        assert len(serves.model.asked) == asked.count('"model":')
-        return page.told(), refused["error"]
-
-    _in_both(tmp_path, works, "tester")
+        assert len(server.model.asked) == asked.count('"model":')
+        assert _kinds(page.told()) == [
+            *("run", "started", "thought", "context", *RAN, "thought", *RAN),
+            *("text", "done"),
+        ]
 
 
 @pytest.mark.parametrize("when", ["it begins", "it goes on"])
 def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
     tmp_path: Path, when: str
 ) -> None:
-    with _serving(tmp_path, rust=True) as server, pytest.MonkeyPatch.context() as patch:
-        front = server.side.front
-        assert front is not None
+    with _serving(tmp_path) as server, pytest.MonkeyPatch.context() as patch:
+        running = server.side.front
+        assert running is not None
         waits = threading.Event()
 
         def ends() -> None:
@@ -518,7 +552,7 @@ def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
             if when == "it goes on":
                 assert waits.wait(20)
                 ends()
-                os.kill(front.pid, signal.SIGKILL)
+                os.kill(running.pid, signal.SIGKILL)
             else:
                 assert page.end()["text"].endswith("It is noon.")
         assert wait_until(lambda: server.keeps(page.request), 30)
@@ -526,30 +560,31 @@ def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
 
 
 def test_a_video_is_watched_and_its_pictures_are_seen(tmp_path: Path) -> None:
-    def watches(serves: _Serves) -> object:
-        serves.workspace.mkdir(parents=True)
-        (serves.workspace / "harbour.mp4").write_bytes(b"\0")
-        serves.model.answers = [
+    with _serving(tmp_path, who="tester", videos=Videos()) as server:
+        server.side.site.chat.vision = True
+        server.workspace.mkdir(parents=True)
+        (server.workspace / "harbour.mp4").write_bytes(b"\0")
+        server.model.answers = [
             called("watch_video", source="/workspace/harbour.mp4", start=5),
             called("verdict", "v", verdict="allow") | {"content": None},
             said("It is full at noon."),
             said("Harbour"),
         ]
-        with serves.page("When is the harbour full in harbour.mp4?") as page:
+        with server.page("When is the harbour full in harbour.mp4?") as page:
             assert page.end()["text"] == "It is full at noon."
-        assert wait_until(lambda: not serves.model.answers)
-        assert serves.side.site.chat.sandbox is not None
-        videos = serves.side.site.chat.sandbox.setup.videos
+        assert wait_until(lambda: not server.model.answers)
+        assert server.side.site.chat.sandbox is not None
+        videos = server.side.site.chat.sandbox.setup.videos
         assert isinstance(videos, Videos)
         assert [(call["source"], call["start"]) for call in videos.asked] == [
             ("/workspace/harbour.mp4", 5)
         ]
-        assert videos.places == [serves.workspace]
-        seen = next(asked for asked in serves.model.asked if b"The harbour is full" in asked)
+        assert videos.places == [server.workspace]
+        seen = next(asked for asked in server.model.asked if b"The harbour is full" in asked)
         assert b"data:image/" in seen
-        return page.told()
-
-    _in_both(tmp_path, watches, "tester", sees=True)
+        assert _kinds(page.told()) == [
+            *("run", "started", "thought", "context", *RAN, "text", "done"),
+        ]
 
 
 def test_a_stop_ends_the_video_that_is_watched(tmp_path: Path) -> None:
@@ -565,7 +600,7 @@ def test_a_stop_ends_the_video_that_is_watched(tmp_path: Path) -> None:
             return super().answer(asked, workspace, cancelled)
 
     videos = Long()
-    with _serving(tmp_path, rust=True, videos=videos) as server:
+    with _serving(tmp_path, videos=videos) as server:
         server.model.answers = [called("watch_video", source="https://a.example/tides")]
         with server.page("Watch https://a.example/tides for me.") as page:
             page.until("started")
@@ -588,11 +623,11 @@ def test_a_change_of_a_site_that_a_restart_cut_is_not_made_again(
     tmp_path: Path, was: str, says: str
 ) -> None:
     """Whoever began the change is gone before it said how that went, and the reply says so."""
-    with _serving(tmp_path, rust=True) as server, pytest.MonkeyPatch.context() as patch:
+    with _serving(tmp_path) as server, pytest.MonkeyPatch.context() as patch:
         site = _online(server)["site"]
         assert wait_until(lambda: not server.model.answers)
-        front, key = server.side.front, site["url"].split("/")[2]
-        assert front is not None
+        running, key = server.side.front, site["url"].split("/")[2]
+        assert running is not None
         waits = threading.Event()
 
         def comes(_count: int) -> None:
@@ -615,7 +650,7 @@ def test_a_change_of_a_site_that_a_restart_cut_is_not_made_again(
             with closing(sqlite3.connect(server.side.site.root / "sites.sqlite3")) as db, db:
                 claims = "UPDATE site_turn SET claimed = ? WHERE run = ?"
                 assert db.execute(claims, [was != "ready", page.request]).rowcount == 1
-            os.kill(front.pid, signal.SIGKILL)
+            os.kill(running.pid, signal.SIGKILL)
         assert wait_until(lambda: server.keeps(page.request), 30)
         told = server.gets(f"/api/chat?chat={server.chat}", "owner").json()["messages"][-1]
         assert told["content"].endswith("It is offline.\n\n" + says)
@@ -649,7 +684,7 @@ def _memory(server: _Serves) -> dict[str, Any]:
 
 
 def test_a_reply_stays_when_nobody_knows_how_its_site_ended(tmp_path: Path) -> None:
-    with _serving(tmp_path, rust=True) as server:
+    with _serving(tmp_path) as server:
 
         def breaks() -> None:
             with closing(sqlite3.connect(server.side.site.root / "sites.sqlite3")) as db, db:
@@ -667,7 +702,7 @@ def test_a_reply_stays_when_nobody_knows_how_its_site_ended(tmp_path: Path) -> N
 
 
 def test_no_site_is_made_for_a_request_that_nobody_follows(tmp_path: Path) -> None:
-    with _serving(tmp_path, rust=True) as server:
+    with _serving(tmp_path) as server:
         keepers: list[Any] = []
         follows = FrontTurn.reply
 
@@ -697,7 +732,7 @@ def test_no_site_is_made_for_a_request_that_nobody_follows(tmp_path: Path) -> No
 
 
 def test_a_stop_after_a_site_was_made_does_not_hide_it(tmp_path: Path) -> None:
-    with _serving(tmp_path, rust=True) as server, pytest.MonkeyPatch.context() as patch:
+    with _serving(tmp_path) as server, pytest.MonkeyPatch.context() as patch:
         ends = FrontTurn.reply
 
         def reply(turn: FrontTurn, *args: Any, **more: Any) -> str:  # ruff: ignore[any-type] - passed on

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, cast, override
 import httpx
 import pytest
 
-from jarvis import config_testers, contract
+from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
@@ -36,11 +36,9 @@ from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import SITE_ID, SiteError, SiteStore
-from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import UsageStore
-from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
@@ -453,56 +451,6 @@ def test_duplicate_folder_reports_existing_audience(tmp_path: Path) -> None:
     assert store.get(original.site_id) == original
 
 
-@pytest.mark.parametrize("visibility", ["private", "public"])
-def test_chat_delivery_uses_only_verified_assets_and_stays_at_the_same_url(
-    tmp_path: Path, visibility: str
-) -> None:
-
-    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as guest:
-        user = srv.store.session(srv.owner_cookie)
-        assert user
-        root = srv.workspaces.mount(user.profile)
-        folder = root / "demo"
-        folder.mkdir()
-        index = folder / "index.html"
-        index.write_text('<script type="module" src="main.js"></script>')
-        (folder / "main.js").write_text('import "./lib.js"')
-        (folder / "lib.js").write_text('document.title="Ready"')
-        plan: dict[str, object] = {
-            "action": "build",
-            "path": "demo",
-            "build": fingerprint(collect(root, "demo")),
-            "visibility": visibility,
-        }
-        receipt = site_api.finish_chat(srv.site, user.profile, [], plan, lambda: False)
-        rows = site_api.inventory(srv.site, user.profile)
-        row = rows[0]
-        url = str(row["url"])
-        assert srv.origin + url in receipt
-        assert "data:text/javascript;base64," in owner.get(url).text
-        assert guest.get(url).status_code == (200 if visibility == "public" else 404)
-        index.write_text("intermediate")
-        assert "intermediate" not in owner.get(url).text
-        plan.update(id=row["id"])
-        plan2 = {**plan, "revision": row["revision"], "build": fingerprint(collect(root, "demo"))}
-        index.write_text("complete")
-        assert "no change" in site_api.finish_chat(
-            srv.site, user.profile, rows, plan2, lambda: False
-        )
-        plan2["build"] = fingerprint(collect(root, "demo"))
-        assert not site_api.finish_chat(srv.site, user.profile, rows, plan2, lambda: True)
-        assert "complete" not in owner.get(url).text
-        assert srv.origin + url in site_api.finish_chat(
-            srv.site, user.profile, rows, plan2, lambda: False
-        )
-        assert "no change" in site_api.finish_chat(
-            srv.site, user.profile, rows, plan2, lambda: False
-        )
-        assert owner.get(url).text == "complete"
-        assert site_api.inventory(srv.site, user.profile)[0]["visibility"] == visibility
-        assert site_api.inventory(srv.site, user.profile)[0]["revision"] == 2
-
-
 def test_inventory_never_publishes_an_unreleased_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -602,36 +550,6 @@ def test_site_release_refuses_an_inaccessible_candidate_and_keeps_last_good_vers
         )
         assert result.status_code == 429
         assert client.get(row["url"]).text == "ok"
-
-
-def test_resumed_release_uses_original_inventory_and_does_not_repeat(tmp_path: Path) -> None:
-    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as client:
-        account = srv.store.session(srv.owner_cookie)
-        assert account
-        folder = srv.workspaces.mount(account.profile) / "demo"
-        folder.mkdir()
-        (folder / "index.html").write_text("old")
-        row = client.post("/api/sites/create", json={"path": "demo"}).json()["site"]
-        relay = srv.site.chat.hosting
-        assert relay
-        turn = WebTurn(run_id="fixed")
-        turn.sites = relay.inventory(account.profile, turn)
-        turn.site_change = {
-            "id": row["id"],
-            "action": "rename",
-            "revision": row["revision"],
-            "title": "Changed",
-        }
-        assert "Open site" in relay.finish(turn, account.profile, "", lambda: False)
-        resumed = WebTurn(run_id="fixed", recovering=True)
-        resumed.sites = relay.inventory(account.profile, resumed)
-        assert resumed.sites == turn.sites
-        said = relay.finish(resumed, account.profile, "It is done.", lambda: False)
-        assert said == "It is done.\n\n" + contract.TEXTS["site_receipt"]["unconfirmed"]
-        resumed.site_change = {"id": row["id"], "action": "stop", "revision": row["revision"] + 1}
-        assert "Open site" not in relay.finish(resumed, account.profile, "", lambda: False)
-        assert client.get(row["url"]).text == "old"
-        assert site_api.inventory(srv.site, account.profile)[0]["revision"] == 2
 
 
 def test_nested_build_embeds_fonts_modules_and_styles_without_exposing_source(
@@ -751,114 +669,6 @@ def test_actual_serving_failure_rolls_back_before_readers_switch(
         assert site_api.inventory(srv.site, account.profile)[0]["revision"] == 1
 
 
-def test_waiting_steer_blocks_the_final_change(tmp_path: Path) -> None:
-    with _running(tmp_path) as srv:
-        account = srv.store.session(srv.owner_cookie)
-        assert account
-        relay = srv.site.chat.hosting
-        assert relay
-        steering = Steering()
-        turn = WebTurn(run_id="editing")
-        turn.sites = relay.inventory(account.profile, turn)
-        assert steering.add("Draft only.")
-        assert "waiting" in relay.finish(
-            turn, account.profile, "OK", lambda: False, steering=steering
-        )
-        assert steering.left() == ("Draft only.",)
-        assert not steering.add("More")
-        assert not turn.site
-
-
-def test_chat_management_preserves_url_and_checks_access_after_each_change(tmp_path: Path) -> None:
-    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as guest:
-        account = srv.store.session(srv.owner_cookie)
-        assert account
-        root = srv.workspaces.mount(account.profile)
-        folder = root / "example"
-        folder.mkdir()
-        index = folder / "index.html"
-        index.write_text("first")
-        row = owner.post("/api/sites/create", json={"path": "example"}).json()["site"]
-        url = row["url"]
-        relay = srv.site.chat.hosting
-        assert relay
-
-        def apply(action: str, **data: object) -> WebTurn:
-            turn = WebTurn(run_id=action)
-            turn.sites = relay.inventory(account.profile, turn)
-            turn.site_change = {
-                "action": action,
-                "id": row["id"],
-                "revision": turn.sites[0]["revision"],
-                **data,
-            }
-            text = relay.finish(turn, account.profile, "Done.", lambda: False)
-            if action == "stop":
-                assert "Hosting stopped" in text
-            else:
-                assert srv.origin + url in text
-                assert turn.site["url"] == url
-            return turn
-
-        assert apply("public").site["visibility"] == "public"
-        assert guest.get(url).text == "first"
-        index.write_text("second")
-        assert (
-            apply("build", path="example", build=fingerprint(collect(root, "example"))).site[
-                "revision"
-            ]
-            == 3
-        )
-        assert guest.get(url).text == "second"
-        assert apply("private").site["visibility"] == "private"
-        assert guest.get(url).status_code == 404
-        assert apply("rollback").site["visibility"] == "private"
-        assert owner.get(url).text == "first"
-        assert not apply("stop").site
-        assert owner.get(url).status_code == 404
-        assert index.read_text() == "second"
-
-
-def test_failed_or_ambiguous_relay_has_no_receipt_or_effect(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
-        account = srv.store.session(srv.owner_cookie)
-        other = srv.store.session(srv.other_cookie)
-        assert account
-        assert other
-        folder = srv.workspaces.mount(account.profile) / "site"
-        folder.mkdir()
-        (folder / "index.html").write_text("ok")
-        row = owner.post("/api/sites/create", json={"path": "site"}).json()["site"]
-        relay = srv.site.chat.hosting
-        assert relay
-        rows = relay.inventory(account.profile)
-        target = {"id": row["id"], "revision": row["revision"]}
-        for proposal in (
-            {"action": "stop"},
-            {"action": "rollback", **target},
-            {"action": "build", "path": "other", "build": "unknown", **target},
-            {"action": "private", **target, "revision": 0},
-            {"action": "unknown", **target},
-            {"action": "rename", "title": "   ", **target},
-        ):
-            turn = WebTurn(sites=rows, site_change=dict[str, object](proposal))
-            assert "Open site" not in relay.finish(turn, account.profile, "", lambda: False)
-            assert not turn.site
-        blocked = WebTurn(sites=rows, site_change={"action": "public", **target})
-        assert "no change" in relay.finish(blocked, other.profile, "", lambda: False)
-        blocked.todos = [{"status": "pending", "text": "One more check"}]
-        assert "remain open" in relay.finish(blocked, account.profile, "", lambda: False)
-        blocked.todos = []
-        monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-        assert "no change" in relay.finish(blocked, account.profile, "", lambda: False)
-        assert not blocked.site
-        assert relay.inventory(account.profile) == rows
-        assert owner.post("/api/sites/update", json={"action": "release", **target}).is_error
-        assert owner.get(row["url"]).text == "ok"
-
-
 def test_frozen_site_keeps_inventory_if_the_account_storage_limit_is_reached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -961,39 +771,6 @@ def test_site_expiration_defaults_limits_and_resume_routes(
         assert live["expired"] is False
         assert 71.9 * 3600 <= live["expires_at"] - before_resume <= 72.1 * 3600
         assert owner.get(row["url"]).text == "<h1>Report</h1>"
-
-
-def test_site_resume_via_chat_relay(tmp_path: Path) -> None:
-    """Jarvis can resume an expired hosted site through the chat relay with custom duration."""
-    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
-        account = srv.store.session(srv.owner_cookie)
-        assert account
-        folder = srv.workspaces.mount(account.profile) / "plan-site"
-        folder.mkdir()
-        (folder / "index.html").write_text("<h1>Plan</h1>", encoding="utf-8")
-        row = owner.post("/api/sites/create", json={"path": "plan-site", "title": "Plan"}).json()[
-            "site"
-        ]
-        _expire_site(srv.site.site_store().db_path, row["id"])
-        assert owner.get(row["url"]).status_code == 404
-        relay = srv.site.chat.hosting
-        assert relay
-        turn = WebTurn(run_id="resume-via-chat")
-        turn.sites = relay.inventory(account.profile, turn)
-        assert turn.sites[0]["expired"] is True
-        turn.site_change = {
-            "action": "resume",
-            "id": row["id"],
-            "revision": turn.sites[0]["revision"],
-            "ttl_hours": 24,
-        }
-        receipt = relay.finish(turn, account.profile, "Resumed.", lambda: False)
-        assert srv.origin + row["url"] in receipt
-        assert owner.get(row["url"]).text == "<h1>Plan</h1>"
-        refreshed = owner.get("/api/sites").json()["sites"][0]
-        assert refreshed["live"] is True
-        assert refreshed["expired"] is False
-        assert 23.8 * 3600 <= refreshed["expires_at"] - time.time() <= 24.1 * 3600
 
 
 def test_new_content_keeps_the_time_a_site_stays_online(tmp_path: Path) -> None:

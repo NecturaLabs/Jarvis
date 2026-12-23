@@ -1,4 +1,4 @@
-"""The engine's part of a reply, done by `jarvis-web` in place of `EngineSandbox.reply`.
+"""The engine's part of a reply, done by `jarvis-web`.
 
 The program that keeps the line and the run (`turn_worker.py`) also starts the engine and answers
 it (`host-rs/web/src/runs/engine.rs`). It says in lines of JSON what happens, and this passes each
@@ -23,7 +23,7 @@ import jarvis_host
 from jarvis import contract, logfiles, paths
 from jarvis.model import REMOTE_CONNECT_S, ModelCancelledError, ModelError
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import engine_sandbox, filterswitch, steps, usrview, verification
+from jarvis_host.webchat import filterswitch, steps, usrview, verification
 from jarvis_host.webchat.reply_images import clean_reply_image
 from jarvis_host.webchat.sandbox import SOURCE, find_agent_browser
 from jarvis_host.webchat.toolhost import GATE, GROUPS
@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.web_state import WebTurn
 
 NO_ENGINE: Final = "There is no usable engine."
+# Whether the engine's sandbox gets a systemd scope, which limits its memory.
+SCOPED: Final = True
 
 
 def can_ask(model: StrataModel) -> bool:
@@ -69,7 +71,7 @@ class FrontTurn:
     sandbox: EngineSandbox
     front: Keeper
 
-    def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
+    def reply(  # ruff: ignore[too-many-parameters] - one request and who hears of it
         self,
         profile: Path,
         model: StrataModel,
@@ -82,7 +84,7 @@ class FrontTurn:
         pictures: Sequence[Picture] = (),
         **more: Any,  # ruff: ignore[any-type] - who hears what, and what else a request has
     ) -> str:
-        """Run one request and return its reply, as `EngineSandbox.reply` does.
+        """Run one request and return its reply.
 
         The change of a site that it proposed is made by then, and the reply says so.
         """
@@ -152,7 +154,7 @@ class FrontTurn:
                     "pillow": str(Path(PIL.__file__).parent),
                     "packages": [sys.prefix],
                     "rea": str(rea) if (rea / "scripts/rea.mjs").is_file() else None,
-                    "is_scoped": bool(engine_sandbox.SCOPE),
+                    "is_scoped": SCOPED,
                 }
             },
             "tools": {

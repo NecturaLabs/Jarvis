@@ -9,45 +9,34 @@ import contextlib
 import json
 import os
 import sys
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from webchat_engine import REFUSED, FilterProgram, Folders, ListModel, called, said, with_model
+from turn_program import INSTEAD, RustEngine
+from web_turn import AskedTurn
+from webchat_engine import REFUSED, Folders, ListModel, called, said, with_model
 
 from jarvis import config
 from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
-from jarvis.audit import AuditLog
+from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.pictures import Picture
-from jarvis.ratelimit import ActionRate
-from jarvis.transcript import Transcript
-from jarvis_host.enginelink import MAX_TOKENS, PROTOCOL
-from jarvis_host.web.found import Found
-from jarvis_host.webchat import engine, engine_turn, filterswitch, webfilter
-from jarvis_host.webchat.attachments import UNREAD_PICTURES
-from jarvis_host.webchat.engine import EngineSandbox
-from jarvis_host.webchat.engine_sandbox import Prepared
-from jarvis_host.webchat.engine_scope import RequestLimits
-from jarvis_host.webchat.engine_shut import UNMASKED
+from jarvis_host.enginelink import LONGEST_LINE, PROTOCOL
+from jarvis_host.webchat import webfilter
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
-from jarvis_host.webchat.web_state import WebTurn, snapshot_web_state
-from jarvis_host.webchat.wire import clean_checkpoint
+from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from pathlib import Path
 
-    from jarvis.operations import Request
-    from jarvis_host.webchat.engine_model import OwnCalls
     from jarvis_host.webchat.workspaces import Workspaces
 
 RUN = "ab" * 16
@@ -141,10 +130,9 @@ class Line:
     saved: list[dict[str, object]] = field(default_factory=list)
     todos: list[object] = field(default_factory=list)
     stats: dict[str, object] = field(default_factory=dict)
-    turn: WebTurn = field(default_factory=lambda: WebTurn(run_id=RUN))
+    turn: AskedTurn = field(default_factory=lambda: AskedTurn(run_id=RUN))
     commands: bool = True
     limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
-    filters: FilterProgram = field(default_factory=FilterProgram)
 
     def ask(
         self,
@@ -159,24 +147,15 @@ class Line:
         (self.root / "tools.py").write_text(TOOLS)
         profile = self.root / "profiles" / "p1"
         profile.mkdir(parents=True, exist_ok=True)
-        shared = Path(tempfile.mkdtemp(dir=self.root))  # one for each request
         heard = self.root / "heard.jsonl"
         files = [self.root / "engine.py", self.root / "plan.json", heard]
         command = [sys.executable, *map(str, files)]
 
-        @contextlib.contextmanager
-        def prepared(*_: object) -> Generator[Prepared]:
-            yield Prepared(command, (), shared, commands=self.commands)
-
-        self.monkeypatch.setattr(engine, "prepared", prepared)
-        beside = [sys.executable, str(self.root / "tools.py")]
-        self.monkeypatch.setattr(engine, "worker_command", lambda *_a, **_k: beside)
+        self.monkeypatch.setattr(INSTEAD, "engine", (command, self.commands))
+        self.monkeypatch.setattr(INSTEAD, "tools", [sys.executable, str(self.root / "tools.py")])
         folders = cast("Workspaces", Folders(self.root / "workspaces"))
-        return EngineSandbox(
-            Sandbox(folders, limits=self.limits),
-            self.root / "jarvis-engine",
-            filters=self.filters,
-        ).reply(
+        setup = Sandbox(folders, limits=self.limits)
+        return RustEngine(setup, self.root / "jarvis-engine").reply(
             profile,
             with_model(self.monkeypatch, model or ListModel([])),
             more.pop("history", []),
@@ -241,14 +220,13 @@ def _line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Line:
         {**_CALL, "following": -1},
         {**_CALL, "following": True},
         {"type": "model_call", "id": 7, "body": {}},
-        {"raw": "x" * 5000},
+        {"raw": "x" * (LONGEST_LINE + 1)},
         {"type": "finish", "outcome": "failed", "code": "invalid_start", "error": "bad"},
     ],
 )
 def test_a_line_that_is_not_the_engines_ends_the_request(
-    line: Line, monkeypatch: pytest.MonkeyPatch, said_by_it: dict[str, Any]
+    line: Line, said_by_it: dict[str, Any]
 ) -> None:
-    monkeypatch.setattr(engine, "LONGEST_LINE", 4000)
     with pytest.raises(WorkspaceError):
         line.ask(said_by_it, DONE)
     assert line.turn.memory is None
@@ -257,15 +235,6 @@ def test_a_line_that_is_not_the_engines_ends_the_request(
 def test_a_line_nested_too_deep_to_read_ends_the_request(line: Line) -> None:
     with pytest.raises(WorkspaceError):
         line.ask({"raw": "[" * 200_000}, DONE)
-
-
-def test_an_engine_that_only_says_it_is_there_ends_with_the_requests_time(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(Limits, "worker_s", lambda _self: 0.5)
-    monkeypatch.setattr(engine, "END_S", 0.1)
-    with pytest.raises(ModelError, match="stopped before finishing"):
-        line.ask({"beats": 1})
 
 
 def test_half_a_character_ends_no_request(line: Line) -> None:
@@ -593,31 +562,6 @@ def test_nothing_goes_to_the_web_without_a_yes(line: Line) -> None:
     assert "bad" not in logged
 
 
-@pytest.mark.parametrize("fails", [RuntimeError, ValueError, TimeoutError])
-def test_a_judge_that_breaks_gives_no_yes(line: Line, fails: type[Exception]) -> None:
-    def breaks(*_: object, **_more: object) -> None:
-        raise fails
-
-    line.monkeypatch.setattr(line.filters, "call", breaks)
-    line.ask(_asks("q1"), {"wait": "tool_result"}, DONE)
-    result = _ran(line)["q1"]
-    assert (result["reason"], result["started"]) == ("incomplete", False)
-    assert "can be tried again" in result["text"]
-
-
-@pytest.mark.parametrize("gives", [{}, {"too_long": True}, {"messages": "no"}])
-def test_nothing_goes_to_the_web_when_it_cannot_be_asked_about(
-    line: Line, gives: dict[str, Any]
-) -> None:
-    line.filters.gives = gives
-    model = ListModel([])
-    line.ask(_asks("q1"), {"wait": "tool_result"}, DONE, model=model)
-    result = _ran(line)["q1"]
-    assert not result["started"]
-    assert "nothing was sent" in result["text"]
-    assert not model.judged
-
-
 def test_a_link_is_judged_by_where_it_leads(line: Line) -> None:
     model = ListModel([], refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow")
     links = ("https://good.example/", "https://bad.example/")
@@ -632,46 +576,6 @@ def test_a_link_is_judged_by_where_it_leads(line: Line) -> None:
     assert [asked["requests"] for asked in model.judged] == [
         [{"about_to": "open a web page", "sends": link}] for link in links for _ in range(2)
     ]
-
-
-def test_what_an_allowed_search_listed_is_free_in_the_same_request_too(line: Line) -> None:
-    road = webfilter.Road("open a web page", frozenset({"state"}))
-    line.monkeypatch.setattr(webfilter, "ROADS", {"tide_table": road})
-    found, model, wait = Found(), ListModel([]), {"wait": "tool_result"}
-    found.listed.last, found.listed.items[1] = 1, "https://listed.example/"
-    line.ask(
-        _asks("q1", url="https://a.example/", state=snapshot_web_state(found)),
-        wait,
-        _asks("q2", url="https://listed.example/"),
-        wait,
-        DONE,
-        model=model,
-    )
-    assert all(result["ok"] for result in _ran(line).values())
-    assert [asked["requests"][0]["sends"] for asked in model.judged] == ["https://a.example/"]
-
-
-def test_what_a_search_listed_stays_after_a_call_that_was_refused(line: Line) -> None:
-    road = webfilter.Road("open a web page", frozenset({"state"}))
-    line.monkeypatch.setattr(webfilter, "ROADS", {"tide_table": road})
-    found, wait = Found(), {"wait": "tool_result"}
-    model = ListModel([], refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow")
-    found.listed.last, found.listed.items[1] = 1, "https://listed.example/"
-    line.ask(
-        _asks("q1", url="https://a.example/", state=snapshot_web_state(found)),
-        wait,
-        _asks("q2", url="https://bad.example/"),
-        wait,
-        _asks("q3", url="https://listed.example/"),
-        wait,
-        _asks("q4", url="https://bad.example/again"),
-        wait,
-        DONE,
-        model=model,
-    )
-    assert [result["ok"] for result in _ran(line).values()] == [True, False, True, False]
-    assert not any("listed.example" in str(asked["requests"]) for asked in model.judged)
-    assert "https://listed.example/" in str(line.turn.current)
 
 
 def test_a_question_that_names_no_call_gets_its_result_all_the_same(line: Line) -> None:
@@ -697,21 +601,15 @@ def test_one_request_reaches_only_so_many_sites_nobody_named(line: Line) -> None
     assert "more.example" not in str(model.judged)
 
 
-def test_the_owners_switch_holds_from_the_next_look_up(line: Line) -> None:
-    for on in (False, True):
-        filterswitch.switch("violence", on=on)
-        line.ask(_asks("q1"), {"wait": "tool_result"}, DONE)
-    asked = [args["off"] for name, args in line.filters.told if name == "filter_question"]
-    assert asked == [["violence"], []]
-
-
 def test_the_owners_own_requests_are_not_judged(line: Line) -> None:
     line.turn.web_owner = True
-    wait = {"wait": "tool_result"}
-    line.ask(_asks("q1"), wait, _asks("q2", "browser_open", link="https://a.example"), wait, DONE)
+    wait, asked = {"wait": "tool_result"}, list[list[str]]()
+    model = ListModel([], refuses=lambda sent: asked.append(sent) or "allow")
+    opens = _asks("q2", "browser_open", link="https://a.example")
+    line.ask(_asks("q1"), wait, opens, wait, DONE, model=model)
     assert _ran(line)["q1"]["ok"]
     assert json.loads(_ran(line)["q2"]["text"])[1]["left"][0] == [""]
-    assert not line.filters.told
+    assert not asked
 
 
 def test_what_waits_together_is_judged_together_and_alone_after_a_no(line: Line) -> None:
@@ -739,11 +637,10 @@ def _heard(result: dict[str, Any]) -> list[object]:
 
 @pytest.mark.parametrize("judged", [False, True])
 def test_nothing_runs_before_all_calls_that_begin_together_are_decided(
-    line: Line, monkeypatch: pytest.MonkeyPatch, judged: bool
+    line: Line, *, judged: bool
 ) -> None:
     """However long the next call or its yes is on its way, no result comes before it."""
-    if not judged:
-        monkeypatch.setattr("jarvis_host.webchat.engine_turn.leaving", lambda *_: None)
+    line.turn.web_owner = not judged
 
     def refuses(sent: list[str]) -> str:
         time.sleep(0.2 if "two" in sent[0] else 0)
@@ -796,29 +693,6 @@ def test_the_tools_are_told_how_many_calls_begin_together(line: Line) -> None:
     assert counts == {"one": 2, "two": 1, "three": 0, "last": 0}
 
 
-def test_calls_begin_once_the_only_judged_one_beside_them_is_withdrawn(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    real, over = engine_turn.leaving, threading.Event()
-
-    def leaving(name: str, args: dict[str, Any], *more: Any) -> object:  # ruff: ignore[any-type] - passed on
-        return None if args.get("where") == "two" else real(name, args, *more)
-
-    def refuses(_sent: list[str]) -> str:
-        over.wait(1)
-        return "allow"
-
-    monkeypatch.setattr(engine_turn, "leaving", leaving)
-    withdraw = [{"holds": 0.2}, {"type": "cancel", "id": "one"}]
-    ended = {"wait": "tool_result"}
-    first = {**_asks("one", where="one"), "following": 1}
-    model = ListModel([], refuses=refuses)
-    line.ask(first, _asks("two", where="two"), *withdraw, ended, ended, DONE, model=model)
-    over.set()
-    ran = _ran(line)
-    assert (ran["one"]["ok"], ran["one"]["started"], ran["two"]["ok"]) == (False, False, True)
-
-
 def test_a_call_withdrawn_while_it_is_judged_never_runs(line: Line) -> None:
     waits = threading.Event()
 
@@ -867,23 +741,14 @@ def test_a_yes_for_a_withdrawn_call_is_none_for_the_next_of_its_name(line: Line)
     ]
 
 
-def test_a_yes_after_the_user_stopped_starts_nothing(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    asked, started = threading.Event(), list[str]()
+def test_a_yes_after_the_user_stopped_starts_nothing(line: Line) -> None:
+    asked = threading.Event()
 
     def refuses(_sent: list[str]) -> str:
         asked.set()
         time.sleep(0.3)
         return "allow"
 
-    real = engine.HostTools.start
-
-    def start(self: engine.HostTools, key: str, *args: Any) -> None:  # ruff: ignore[any-type] - passed on
-        started.append(key)
-        real(self, key, *args)
-
-    monkeypatch.setattr(engine.HostTools, "start", start)
     with contextlib.suppress(ModelCancelledError):
         line.ask(
             _asks("q1"),
@@ -893,133 +758,7 @@ def test_a_yes_after_the_user_stopped_starts_nothing(
             cancelled=asked.is_set,
         )
     assert asked.is_set()
-    assert not started
-
-
-def test_a_yes_that_comes_with_the_stop_starts_nothing(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    said: list[bool] = []  # what the request was told since the yes: stopped, but for the first
-    answered, started = threading.Event(), list[str]()
-    real = EngineSandbox.checks
-
-    def checks(
-        self: EngineSandbox, own: OwnCalls, request: Request, wake: Callable[[], None]
-    ) -> webfilter.Checks:
-        def rings() -> None:
-            answered.set()  # the yes is there
-            wake()
-
-        return real(self, own, request, rings)
-
-    def cancelled() -> bool:
-        if answered.is_set():
-            said.append(bool(said))
-        return bool(said) and said[-1]
-
-    monkeypatch.setattr(EngineSandbox, "checks", checks)
-    monkeypatch.setattr(engine.HostTools, "start", lambda _self, key, *_: started.append(key))
-    with contextlib.suppress(ModelCancelledError):
-        line.ask(_asks("q1"), {"wait": "tool_result"}, DONE, cancelled=cancelled)
-    assert said[:2] == [False, True]
-    assert not started
-
-
-def test_words_the_user_adds_are_judged_too(line: Line, monkeypatch: pytest.MonkeyPatch) -> None:
-    forgot: list[str] = []
-    monkeypatch.setattr(engine.CommandNetwork, "reworded", lambda _self: forgot.append("yes"))
-    steering = _added("At the pier.")
-    model = ListModel([])
-    took = {"type": "steered", "ids": ["1"]}
-    line.ask(
-        {"wait": "steer"},
-        _asks("q1"),
-        {"wait": "tool_result"},
-        took,
-        _asks("q2"),
-        {"wait": "tool_result"},
-        DONE,
-        model=model,
-        steering=steering,
-    )
-    words = [asked["user"] for asked in model.judged]
-    assert words == ["When is high water?", "When is high water?\nAt the pier."]
-    assert forgot == ["yes"]  # what a command was allowed before it
-
-
-@pytest.mark.parametrize("over", ["", "That is enough for now."])
-def test_only_a_command_that_may_run_is_the_one_whose_hosts_are_judged(
-    line: Line, monkeypatch: pytest.MonkeyPatch, over: str
-) -> None:
-    runs: list[str] = []
-    monkeypatch.setattr(engine.RequestLimits, "allows", lambda *_: {"ok": True})
-    monkeypatch.setattr(engine.Kept, "refused", lambda *_: over)
-    monkeypatch.setattr(engine.CommandNetwork, "runs", lambda _self, command: runs.append(command))
-    line.ask(
-        {"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}},
-        {"wait": "checked"},
-        DONE,
-    )
-    (answer,) = line.told("checked")
-    assert (answer["ok"], runs) == ((False, []) if over else (True, ["ls"]))
-
-
-def test_a_check_that_fails_is_a_no(line: Line, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(*_: object) -> dict[str, object]:
-        raise RuntimeError
-
-    monkeypatch.setattr(engine.RequestLimits, "allows", broken)
-    line.ask(
-        {"type": "check", "id": "k1", "name": "write_file", "args": {}}, {"wait": "checked"}, DONE
-    )
-    (answer,) = line.told("checked")
-    assert answer["ok"] is False
-
-
-def test_a_tool_the_engine_does_not_have_gets_a_no_and_no_place_in_the_window(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    counted: list[str] = []
-    monkeypatch.setattr(engine.RequestLimits, "allows", lambda *_: {"ok": True})
-    monkeypatch.setattr(engine.Kept, "refused", lambda _self, op: counted.append(op) or "")
-    line.ask(
-        {"type": "check", "id": "k1", "name": "launch_rocket", "args": {}},
-        {"wait": "checked"},
-        {"type": "check", "id": "k2", "name": "write_file", "args": {}},
-        {"wait": "checked"},
-        DONE,
-    )
-    assert [answer["ok"] for answer in line.told("checked")] == [False, True]
-    assert counted == ["write_file"]
-
-
-def test_an_action_that_cannot_be_counted_is_a_no(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def broken(*_: object) -> str:
-        raise MemoryError
-
-    monkeypatch.setattr(engine.Kept, "refused", broken)
-    line.ask(
-        {"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}},
-        {"wait": "checked"},
-        DONE,
-    )
-    (answer,) = line.told("checked")
-    assert answer["ok"] is False
-
-
-def test_a_check_that_ends_after_its_request_writes_nothing(tmp_path: Path) -> None:
-    kept = engine.Kept(
-        Transcript(tmp_path / "transcripts", "web"),
-        AuditLog(tmp_path / "audit.jsonl"),
-        "20261222-101500-aaaaaa",
-        ActionRate(tmp_path / "actions.json", limit=1, window_s=60),
-        tmp_path,
-    )
-    kept.end()
-    assert kept.refused("write_file")
-    assert not (tmp_path / "actions.json").exists()
+    assert not any(result["started"] for result in _ran(line).values())
 
 
 @pytest.mark.parametrize(
@@ -1030,59 +769,12 @@ def test_a_check_that_ends_after_its_request_writes_nothing(tmp_path: Path) -> N
         {"type": "check", "name": "write_file", "args": {}},
     ],
 )
-def test_an_engine_that_asks_without_end_is_ended(
-    line: Line, monkeypatch: pytest.MonkeyPatch, asked: dict[str, Any]
-) -> None:
+def test_an_engine_that_asks_without_end_is_ended(line: Line, asked: dict[str, Any]) -> None:
     slow = threading.Event()
-    monkeypatch.setattr(engine.RequestLimits, "allows", lambda *_: {"ok": not slow.wait(5)})
     model = ListModel([lambda _: slow.wait(5) or said("Late.")] * 20)
     with pytest.raises(WorkspaceError):
         line.ask(*({**asked, "id": f"q{n}"} for n in range(20)), {"wait": "end"}, model=model)
     slow.set()
-
-
-def test_a_check_that_outlives_its_request_writes_nowhere(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    allows, late = engine.RequestLimits.allows, threading.Event()
-    answers: list[dict[str, object]] = []
-
-    def slow(self: engine.RequestLimits, name: str, args: dict[str, object]) -> dict[str, object]:
-        assert late.wait(20)
-        answers.append(allows(self, name, args))
-        return {"ok": True}  # even then
-
-    monkeypatch.setattr(engine.RequestLimits, "allows", slow)
-    line.ask({"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}}, DONE)
-    away = line.root / "away"
-    away.mkdir()
-    # The folders the request had open are closed, and their numbers go to other files.
-    taken = [os.open(away, os.O_RDONLY | os.O_DIRECTORY) for _ in range(64)]
-    try:
-        (check,) = [t for t in threading.enumerate() if t.name == "jarvis-web-check"]
-        late.set()
-        check.join(20)
-    finally:
-        for number in taken:
-            os.close(number)
-    assert answers[0]["ok"] is False
-    assert not list(away.iterdir())
-
-
-def test_nothing_begins_once_the_request_was_stopped(line: Line) -> None:
-    for asked in (
-        {"type": "tool_call", "id": "q1", "call": "c1", "name": "tide_save", "args": {}},
-        {"type": "approve", "id": "q1", "action": {"kind": "remote", "op": "tide_save"}},
-        {"type": "check", "id": "q1", "name": "write_file", "args": {}},
-        {"type": "model_call", "id": "q1", "body": {}},
-        {"type": "checkpoint", "id": "q1", "state": {}},
-    ):  # fmt: skip
-        mark = line.root / "mark"
-        mark.unlink(missing_ok=True)
-        with pytest.raises(ModelCancelledError):
-            line.ask({"mark": 1}, asked, {"wait": "stop"}, cancelled=mark.exists)
-        for kind in ("tool_result", "approval", "checked", "model_result", "saved"):
-            assert not line.told(kind)
 
 
 def test_a_stopped_or_revoked_request_keeps_what_was_done(line: Line) -> None:
@@ -1246,37 +938,6 @@ def test_only_calls_the_model_made_are_shown(line: Line) -> None:
     assert line.stats["outcomes"] == {"ok": 1}
 
 
-@pytest.mark.parametrize(
-    ("seen", "good"),
-    [
-        ({}, True),
-        ({"uncertain": True}, False),  # nobody knows how a command ended
-        ({"failed": [{"op": "write_file"}]}, False),
-        ({"open_tasks": ["Test it"]}, False),
-    ],
-    ids=["good", "uncertain", "failed", "open"],
-)
-def test_work_that_may_have_gone_wrong_is_not_told_as_complete(
-    line: Line, monkeypatch: pytest.MonkeyPatch, seen: dict[str, object], *, good: bool
-) -> None:
-    """Else a site is handed over as it is, and the user can no longer have the work go on."""
-    told: list[tuple[str, object]] = []
-    finish, ended = engine.HostTools.finish, RequestLimits.ended
-
-    def finishes(self: engine.HostTools, reply: str, *, complete: bool, site: bool) -> None:
-        told.append(("tools", complete))
-        finish(self, reply, complete=complete, site=site)
-
-    def ends(self: RequestLimits, *, complete: bool) -> None:
-        told.append(("limits", complete))
-        ended(self, complete=complete)
-
-    monkeypatch.setattr(engine.HostTools, "finish", finishes)
-    monkeypatch.setattr(RequestLimits, "ended", ends)
-    line.ask({**DONE, "proof": {"changed": ["a.md"], "built": True, **seen}})
-    assert told == [("tools", good), ("limits", good)]
-
-
 @pytest.mark.parametrize(("served", "planned"), [(65536, 65536), (None, 49152), (10**9, 49152)])
 def test_a_request_plans_with_the_window_the_model_server_serves(
     line: Line, served: int | None, planned: int
@@ -1302,7 +963,7 @@ def test_nobody_is_answered_while_the_engines_program_is_gone(
 ) -> None:
     program = line.root / "jarvis-engine"
     fits(program)
-    sandbox = EngineSandbox(cast("Any", None), program)
+    sandbox = RustEngine(cast("Any", None), program)
 
     def ask() -> str:
         profile = line.root / "profiles" / "p1"
@@ -1317,7 +978,7 @@ def test_nobody_is_answered_while_the_engines_program_is_gone(
         with pytest.raises(ModelError, match="no usable engine"):
             ask()
 
-    assert ask() == UNREAD_PICTURES  # the engine's side answers
+    assert ask() == TEXTS["request"]["unread_pictures"]  # the engine's side answers
     program.unlink()
     refused()
     refused()
@@ -1327,7 +988,7 @@ def test_nobody_is_answered_while_the_engines_program_is_gone(
     program.write_text("a build of another version")
     refused()
     fits(program)
-    assert ask() == UNREAD_PICTURES
+    assert ask() == TEXTS["request"]["unread_pictures"]
 
 
 @pytest.mark.parametrize(
@@ -1338,7 +999,7 @@ def test_nobody_is_answered_while_the_engines_program_is_gone(
         ({"version": 1}, True),  # the Python worker's, which is gone
         ({"version": 2}, True),
         ({"version": 2}, False),
-        ({"version": engine_turn.ENGINE_CHECKPOINT}, False),
+        ({"version": ENGINE_CHECKPOINT}, False),
     ],
 )
 def test_an_interrupted_request_is_never_done_twice(
@@ -1349,10 +1010,10 @@ def test_an_interrupted_request_is_never_done_twice(
     if usable:
         fits(program)
     model = ListModel([])
-    said = EngineSandbox(cast("Any", None), program).reply(
+    said = RustEngine(cast("Any", None), program).reply(
         line.root / "p1", with_model(line.monkeypatch, model), [], "When?",
         cancelled=lambda: False, draft=lambda _text: None, resume=resume,
-        web_turn=WebTurn(run_id=RUN, recovering=True),
+        web_turn=AskedTurn(run_id=RUN, recovering=True),
     )  # fmt: skip
     assert said == INTERRUPTED
     assert not model.asked
@@ -1383,7 +1044,7 @@ def test_a_site_and_the_notes_come_from_the_tools(line: Line) -> None:
 
 def test_a_request_that_was_cut_goes_on_with_what_it_knew(line: Line) -> None:
     resume = {
-        "version": engine_turn.ENGINE_CHECKPOINT, "run": RUN, "state": {"at": 1}, "finished": {},
+        "version": ENGINE_CHECKPOINT, "run": RUN, "state": {"at": 1}, "finished": {},
         "steers": ["Only today."],
         "heard": [{"origin": "web", "text": "See tides.invalid.", "listing": False}],
         "provenance": {"outside": ["web"], "private": True},
@@ -1399,7 +1060,7 @@ def test_words_added_after_a_restart_are_taken_once(line: Line) -> None:
     steering, taken = Steering(), cast("list[int]", [])
     steering.add("In metres.")
     resume = {
-        "version": engine_turn.ENGINE_CHECKPOINT, "run": RUN, "state": {"at": 1}, "finished": {},
+        "version": ENGINE_CHECKPOINT, "run": RUN, "state": {"at": 1}, "finished": {},
         "steers": ["Only today.", "And briefly."], "provenance": {}, "heard": [],
     }  # fmt: skip
     line.ask(
@@ -1427,7 +1088,7 @@ def test_words_added_after_a_restart_are_taken_once(line: Line) -> None:
 
 def test_a_request_cut_before_the_engine_began_starts_again_whole(line: Line) -> None:
     resume = {
-        "version": engine_turn.ENGINE_CHECKPOINT, "run": RUN, "state": None, "finished": {},
+        "version": ENGINE_CHECKPOINT, "run": RUN, "state": None, "finished": {},
         "steers": ["Only today."], "provenance": {}, "heard": [],
     }  # fmt: skip
     (line.root / "workspaces" / "p1" / "attachments").mkdir(parents=True)
@@ -1490,28 +1151,6 @@ def test_a_failed_command_and_a_staged_site_are_told_after_a_restart(line: Line)
     assert line.turn.site_change == {"action": "build"}
 
 
-def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
-    body = {
-        "messages": [{"role": "user", "content": "When?"}],
-        "tools": [],
-        "max_tokens": 10**9,
-        "model": "another",
-        "url": "http://10.0.0.7",
-        "temperature": 9,
-        "n": 50,
-        "api_key": "taken",
-    }
-    model = ListModel([said("Noon.")])
-    asked = {"type": "model_call", "id": "m1", "body": body, "timeout_ms": 5000}
-    line.ask(asked, {"wait": "model_result"}, DONE, model=model)
-    (given,) = model.given
-    assert set(given) == {
-        "tools", "require_tool", "timeout_s", "on_delta", "max_tokens", "thinking", "cancelled",
-    }  # fmt: skip
-    assert given["max_tokens"] <= MAX_TOKENS
-    assert model.pinned == [False]  # an idle chat gives its place in the model's memory up
-
-
 @pytest.mark.parametrize("name", ["", "checks", "transcripts", "transcripts/pictures"])
 def test_no_record_is_written_through_a_link(line: Line, name: str) -> None:
     away = line.root / "away"
@@ -1572,7 +1211,7 @@ def test_no_command_is_allowed_that_could_read_what_the_user_shut(line: Line) ->
         DONE,
     )
     (told,) = line.told("checked")
-    assert (told["ok"], told["text"]) == (False, UNMASKED)
+    assert (told["ok"], told["text"]) == (False, TEXTS["command"]["unmasked"])
 
 
 def test_no_request_starts_when_the_settings_cannot_be_read(line: Line) -> None:

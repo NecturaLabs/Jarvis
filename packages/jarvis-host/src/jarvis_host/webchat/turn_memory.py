@@ -10,7 +10,7 @@ newest back with the next request, where `saved_turn` reads it as a saved conver
 import json
 import time
 from dataclasses import asdict, replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from jarvis import contract
 from jarvis.agent.constants import STOPPED
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.web_state import WebTurn
 
 MAX_TURN_MEMORY = 256 * 1024  # bytes of one kept turn, as JSON
-MAX_SENT_MEMORY = 384 * 1024  # bytes of kept turns one request carries, newest first
 MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversation summary
 MAX_FOLDED_TURNS = 10_000
 MAX_STOPPED_ACTIONS = 900  # characters of what a stopped request did, as the next one reads it
@@ -74,29 +73,6 @@ def snapshot_turn(turn: Turn) -> dict[str, Any] | None:
         return kept
     kept = asdict(replace(turn, work=[]))
     return kept if _size(kept) <= MAX_TURN_MEMORY else turn_marks(kept) or None
-
-
-def clean_turn_memory(raw: object) -> dict[str, Any] | None:
-    """Return a kept turn the server may store: a JSON object `saved_turn` can read, within the cap.
-
-    The worker that sent it is the chat's own, and what it kept is read again with `saved_turn`
-    when the next request starts, so only its shape and size are checked here.
-    """
-    if not isinstance(raw, dict) or not all(isinstance(key, str) for key in raw):
-        return None
-    if _size(raw) > MAX_TURN_MEMORY:
-        return None
-    try:
-        saved_turn(raw)
-    except TypeError, ValueError, OverflowError:
-        return None
-    return raw
-
-
-def clean_work(raw: object) -> list[dict[str, Any]]:
-    """Return the work a worker's checkpoint holds, or nothing when it is not a kept turn's."""
-    kept = clean_turn_memory({"request": "", "reply": "", "work": raw})
-    return kept["work"] if kept is not None and isinstance(raw, list) else []
 
 
 def as_read(history: list[Message]) -> list[Message]:
@@ -157,7 +133,7 @@ def _newest(parts: Sequence[str], limit: int) -> list[str]:
 
 
 def _looked_at(web_turn: WebTurn, unread: Sequence[Mapping[str, Any]]) -> str:
-    """Return what the steps whose results were not kept were about, with the notes on the work."""
+    """Return what the steps were about, with the notes on the work."""
     targets = [
         f"{row['label']}: {about}"
         for row in unread
@@ -165,7 +141,7 @@ def _looked_at(web_turn: WebTurn, unread: Sequence[Mapping[str, Any]]) -> str:
     ]
     looked = "; ".join(_newest(targets, MAX_STOPPED_TARGETS))
     summary = str((web_turn.checkpoint or {}).get("summary") or "").strip()
-    if summary and not web_turn.work:  # the kept work begins with it
+    if summary:
         looked += ("; " if looked else "") + f"notes on the work: {summary[:MAX_STOPPED_SUMMARY]}"
     return looked
 
@@ -180,28 +156,20 @@ def stopped_turn(
     A worker sends its own memory only with a finished reply. Here what was done is told in the
     server's fixed step labels with how each ended. Everything that may repeat outside text
     (what the steps were about, the summary of the work, the partial reply) goes where
-    `Turn.messages` puts it inside the data mark. The calls and results the last checkpoint held
-    are kept as the model read them, outside text wrapped as data; what later steps returned is
-    not known here, and the next request is told so. The Rust engine says itself what a stopped
-    request did.
+    `Turn.messages` puts it inside the data mark. What the steps returned is not known here, and
+    the next request is told so. The Rust engine says itself what a stopped request did.
     """
     how = FAILED_FIRST if failed else STOPPED_FIRST
     if (told_by_engine := web_turn.memory) is not None:
         done = str(told_by_engine.get("actions") or "")
         first = f"{how}, after: {done}" if done else how
         return {**told_by_engine, "reply": partial, "actions": first}
-    numbered = {
-        number: row
+    rows = [
+        row
         for number, row in web_turn.steps.rows.items()
         if number > 0 and row["action"] != "thought"
-    }
-    rows = list(numbered.values())
-    work = web_turn.work
-    unread = [
-        row
-        for number, row in numbered.items()
-        if row["status"] != "blocked" and (not work or number > web_turn.covered)
     ]
+    unread = [row for row in rows if row["status"] != "blocked"]
     done: dict[str, int] = {}
     for row in rows:
         status = "unconfirmed" if row["status"] == "running" else row["status"]
@@ -222,7 +190,6 @@ def stopped_turn(
             origin,
             private=private,
             looked=looked,
-            work=work,
             when=time.time(),
         )
     )
@@ -266,29 +233,6 @@ def remembered_turn(user: Message, assistant: Message) -> Turn:
         actions = f"{STOPPED_FIRST}; what it did was not recorded"
         return Turn(user["content"], assistant["content"], actions, REMEMBERED, private=True)
     return Turn(user["content"], assistant["content"])
-
-
-def sent_memory(history: list[Message]) -> list[Message]:
-    """Return `history` with the newest kept turns that fit `MAX_SENT_MEMORY`, the rest without."""
-    marks = [turn_marks(m.get("memory") or {}) for m in history]
-    room = MAX_SENT_MEMORY - sum(_size(mark) for mark in marks if mark)
-    overflowed = False
-    sent: list[Message] = []
-    for message, mark in zip(reversed(history), reversed(marks), strict=True):
-        kept = message.get("memory")
-        line = message
-        if kept is not None:
-            size = _size(kept) - (_size(mark) if mark else 0)
-            if not overflowed and size <= room:
-                room -= size
-            else:
-                overflowed = True
-                line = cast("Message", {k: v for k, v in message.items() if k != "memory"})
-                if mark:
-                    line["memory"] = mark
-        sent.append(line)
-    sent.reverse()
-    return sent
 
 
 def clean_todos(rows: object) -> list[dict[str, str]]:

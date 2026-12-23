@@ -31,7 +31,6 @@ from typing import IO, Any, cast
 from test_gate_cases import (
     CALLS,
     allowed,
-    checked,
     checked_words,
     instructed,
     operation,
@@ -337,59 +336,20 @@ class Chats(Maker):
             task["site_only"] = "yes"
         return task
 
-    def left(self) -> Json:
-        return {"project": self.random.choice(("", "shop", "blog")), "file": self.often(0.5)}
-
     def change(self) -> Json:
         pick, words = self.random.choice, self.words(3)
-        tools = ("write_file", "run_command", "artifact_create", "create_document", "fly_away")
+        # Those that the tools beside the engine judge too. Rust alone judges the others.
+        tools = ("artifact_create", "create_document", "fly_away")
         labels = ("READ", "CHANGE", "COMMAND", "FILES", "SHELL", "PREFERENCE", "UNFINISHED")
         tool, target = pick((*tools, "workspace_download")), pick(("path", "output"))
         path = pick(
-            ("artifacts/note/a.html", "artifacts/a.md", "index.html", self.name(), " shop/a ")
+            ("artifacts/note/a.html", "artifacts/a.md", "index.html", self.name(), "shop/a")
         )
         task = self.task(words)
         case = {"words": task["words"], "scope": pick(labels), "task": task, "tool": tool}
+        path = path.removeprefix("/workspace/")  # as the engine gives it
         case["args"] = {target: path} if self.often(0.9) else {"command": "make"}
-        extra: Json = {"files": self.files(), "left": self.left()}
-        return case | extra | ({"reviews": ["a"]} if self.often(0.2) else {})
-
-    def answer(self) -> Json:
-        fields: Json = {"label": self.random.choice(("READ", "CHANGE", "FILES", "SHELL", "OTHER"))}
-        fields |= {flag: self.often(0.5) for flag in FLAGS if self.often(0.3)}
-        if self.often(0.7):
-            fields["project"] = self.name()
-        if self.often(0.3):
-            fields["site"] = self.random.choice(("none", "public", "build"))
-            fields["public_request"] = self.random.choice(("Publish it", "'Publish it'", "", "in"))
-        if self.often(0.05):
-            fields[self.random.choice(("more", "project", "no_changes"))] = 3
-        args = json.dumps(fields)
-        if self.often(0.05):
-            args = args[:-1] + self.random.choice(
-                (', "label": "READ"}', "", ', "project": "\\ud83d"}')
-            )
-        call = {"type": "function", "function": {"name": "workspace_intent", "arguments": args}}
-        finish = self.random.choice((*["tool_calls"] * 8, "stop", "length"))
-        said = {"finish_reason": finish, "content": None, "tool_calls": [call]}
-        if self.often(0.05):
-            return {self.random.choice(("fails", "cancelled")): True}
-        return {"says": said, **({"meanwhile": self.words(1)} if self.often(0.1) else {})}
-
-    def check(self) -> Json:
-        history = []
-        for _ in range(self.random.randint(0, 3)):
-            reply = self.random.choice(("Done.", "Which one?", "Which?\n1. Red\n- Blue", "Hm?*"))
-            message: Json = {"role": "assistant", "content": reply}
-            if self.often(0.2):
-                message[self.random.choice(("stopped", "x"))] = True
-            history += [{"role": "user", "content": self.words(2)}, message]
-        case = {"words": self.words(3), "history": history, "files": self.files()}
-        if history and self.often(0.5):
-            last = history[-2]["content"]
-            case["left"] = {**self.left(), "words": last, "goal": history[0]["content"]}
-        then = ["ask", {"added": self.words(1)}, "ask"] if self.often(0.2) else ["ask"]
-        return case | {"then": then, "model": [self.answer() for _ in range(14)]}
+        return case | {"files": self.files()} | ({"reviews": ["a"]} if self.often(0.2) else {})
 
     def instruction(self) -> Json:
         pick = self.random.choice
@@ -420,10 +380,9 @@ def chats(program: str, calls: int, seed: int) -> tuple[Counter[str], list[str]]
     maker, found, differ = Chats(seed), Counter[str](), list[str]()
     kinds = {
         "changes": (maker.change, allowed),
-        "checks": (maker.check, checked),
         "instructions": (maker.instruction, instructed),
     }
-    cases = [(kind, kinds[kind][0]()) for _ in range(calls // 3) for kind in kinds]
+    cases = [(kind, kinds[kind][0]()) for _ in range(calls // 2) for kind in kinds]
     text = "".join(json.dumps(case) + "\n" for case in cases)
     done = subprocess.run([program], input=text, capture_output=True, text=True, check=True)
     with tempfile.TemporaryDirectory() as folder:

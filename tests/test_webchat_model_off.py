@@ -26,7 +26,6 @@ from jarvis_host.webchat import chat, gateway
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.engine_turn import without_reply
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import UsageStore
@@ -152,7 +151,6 @@ def test_a_request_worked_on_by_the_engine_says_so_too() -> None:
     told = enginelink.failure(ModelOffError("the model server is turned off"))
 
     _assert_general(json.dumps(told))
-    assert without_reply(str(told["code"]), str(told["text"])) == MAINTENANCE
 
 
 def test_jarvis_web_and_the_gateway_do_not_ask_whether_the_server_was_turned_off() -> None:

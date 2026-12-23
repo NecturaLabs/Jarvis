@@ -29,7 +29,7 @@ from jarvis.config import FilesConfig, ModelConfig, ToolsConfig
 from jarvis.jsonutil import obj, objs
 from jarvis.model import StrataModel
 from jarvis_host import enginelink
-from jarvis_host.webchat import webconfig
+from jarvis_host.webchat import turn_front, webconfig
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Limits, Sandbox, find_agent_browser, worker_command
 from jarvis_host.webchat.turn_front import FrontTurn
@@ -313,8 +313,17 @@ class _Turn(FrontTurn):
 
     @override
     def _ends(self, said: dict[str, Any], turn: WebTurn, stats: dict[str, object]) -> str:
-        turn.site_change = said.get("site_change") or {}  # nobody makes it here
+        if isinstance(turn, AskedTurn):
+            turn.site_change = said.get("site_change") or {}  # nobody makes it here
         return super(_Turn, self)._ends(said, turn, stats)
+
+
+@dataclass
+class AskedTurn(WebTurn):
+    """A request with its account's sites. `jarvis-web` has those itself, and changes them."""
+
+    sites: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    site_change: dict[str, object] = field(default_factory=dict[str, object])
 
 
 def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web has
@@ -373,14 +382,16 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
         turn_line.program(),
         more.pop("cancelled", lambda: False),
         more.get("steering"),
-        beside={"sites": turn.sites},  # `jarvis-web` has those of the account itself
+        beside={
+            "sites": turn.sites if isinstance(turn, AskedTurn) else []
+        },  # `jarvis-web` has those of the account itself
     )
     server = model if isinstance(model, StrataModel) else StrataModel(ModelConfig(), "")
     beside = Beside(
         unscoped(profile, root, agent_browser=find_agent_browser(browser)), frozenset(shut), stands
     )
     with (
-        mock.patch("jarvis_host.webchat.engine_sandbox.SCOPE", ()),
+        mock.patch.object(turn_front, "SCOPED", new=False),
         mock.patch.object(config, "load", _LOAD),  # the profile has those settings now
         tempfile.TemporaryDirectory(prefix="jv-wt-") as folder,
         socket.socket(socket.AF_UNIX) as listens,

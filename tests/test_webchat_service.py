@@ -1299,8 +1299,6 @@ def test_streaming_send_disables_proxy_buffering_and_caches_preflight(
 
 
 def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> None:
-    from jarvis_host.webchat.sandbox import clean_stats  # ruff: ignore[import-outside-top-level]
-
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(
@@ -1373,11 +1371,6 @@ def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> N
     finally:
         server.shutdown()
         server.server_close()
-
-    assert clean_stats(
-        {"tps": 42.34, "context": {"used": 500, "window": 8192, "turns": 2}, "extra": "drop"}
-    ) == {"tps": 42.3, "context": {"used": 500, "window": 8192, "turns": 2}}
-    assert clean_stats({"tps": float("nan"), "context": {"used": -1, "window": 0}}) == {}
 
 
 def test_voice_demos_are_served_as_static_mp3_assets(
@@ -3180,48 +3173,6 @@ def test_the_page_that_sends_a_request_hears_audio_spoken_before_it_reads(
     assert [e["seq"] for e in audio_events] == [0, 1]
 
 
-def test_worker_events_sanitizes_and_relays_step_events() -> None:
-    from jarvis_host.webchat.sandbox import WorkerEvents, clean_step  # ruff: ignore[import-outside-top-level]
-
-    assert clean_step({"kind": "invalid", "label": "Hi"}) is None
-    assert clean_step({"kind": "tool", "label": "   "}) is None
-    received: list[dict[str, object]] = []
-    events = WorkerEvents(lambda _d: None, {}, None, step=received.append)
-    assert (
-        events.accept(json.dumps({"step": {"kind": "tool", "label": "Reading a page"}}).encode())
-        is None
-    )
-    assert received == []
-    assert clean_step("not-a-dict") is None
-    assert clean_step(
-        {
-            "kind": "progress",
-            "label": "Thinking",
-            "ok": True,
-            "tokens": "120",
-            "rate": "60 tok/s",
-            "step": 1,
-        }
-    ) == {
-        "kind": "progress",
-        "label": "Thinking",
-        "tokens": "120",
-        "rate": "60 tok/s",
-        "step": 1,
-    }
-    assert clean_step(
-        {"kind": "progress", "label": "private text", "tokens": "private", "rate": "format"}
-    ) == {"kind": "progress", "label": "Preparing an action"}
-    assert clean_step({"kind": "status", "label": "private"}) == {
-        "kind": "status",
-        "label": "Compacting the conversation",
-    }
-    assert clean_step({"kind": "status", "label": "Compacting the run's notes"}) == {
-        "kind": "status",
-        "label": "Compacting the run's notes",
-    }
-
-
 def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
     tmp_path: Path,
 ) -> None:
@@ -3498,10 +3449,6 @@ def test_archive_orphan_transcripts_hides_previously_deleted_chats(tmp_path: Pat
 
 
 def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> None:
-    from typing import Any  # ruff: ignore[import-outside-top-level]
-
-    from jarvis_host.webchat.sandbox import WorkerEvents  # ruff: ignore[import-outside-top-level]
-
     class _StepSandbox:
         @staticmethod
         def reply(
@@ -3511,7 +3458,6 @@ def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> N
             **_kwargs: object,
         ) -> str:
             if step is not None:
-                worker = WorkerEvents(lambda _d: None, None, None, step=step)
                 for event in (
                     {"kind": "progress", "label": "Thinking", "tokens": "12"},
                     {"kind": "tool", "op": "web_read", "step_id": 1, "detail": "docs.example.org"},
@@ -3519,12 +3465,12 @@ def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> N
                     {"kind": "tool", "op": "web_read", "step_id": 2, "detail": "example.org"},
                     {"kind": "tool_done", "step_id": 2, "outcome": "failed"},
                 ):
-                    worker.accept(json.dumps({"step": event}).encode())
+                    step(dict(event))
             if draft is not None:
                 draft("Sunny today.")
             return "Sunny today."
 
-    service = ChatService(_model(), sandbox=cast("Any", _StepSandbox()))
+    service = ChatService(_model(), sandbox=cast("EngineSandbox", _StepSandbox()))
     server, origin = _consented_site(tmp_path, service)
     try:
         body = json.dumps({"message": "Weather?", "request": "c" * 32}).encode()

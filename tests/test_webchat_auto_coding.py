@@ -3,7 +3,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
@@ -14,7 +13,7 @@ from webchat_answer import answer
 from jarvis import config, operations, paths
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
-from jarvis.model import ModelCancelledError, ModelError, StrataModel
+from jarvis.model import ModelError, StrataModel
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -30,10 +29,9 @@ from jarvis_host.web.browser import Browser
 from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found
 from jarvis_host.web.inspection import Observation
-from jarvis_host.webchat import download, sandbox, taskcheck, webconfig
+from jarvis_host.webchat import download, sandbox, webconfig, wire
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.steering import Steering
-from jarvis_host.webchat.steps import OperationSteps
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -42,7 +40,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from jarvis.operations import Request
     from jarvis_host.webchat.store import Message
 
 
@@ -180,14 +177,6 @@ def test_a_chat_keeps_its_mode_and_a_new_chat_starts_normal(tmp_path: Path) -> N
     assert chats.mode("two") == "normal"
     chats.add("one", "Game", "Thanks, done.", "Glad to help.", 3, mode="normal")
     assert chats.mode("one") == "normal"
-
-
-def test_the_switch_shows_in_the_step_log_by_name() -> None:
-    raw = OperationSteps().event(
-        {"event": "tool_call", "op": "switch_model", "args": {"mode": "coding"}}
-    )
-    assert raw is not None
-    assert (raw["label"], raw["name"]) == ("Switching mode", "Mode")
 
 
 @pytest.mark.parametrize("owner", [True, False])
@@ -416,7 +405,7 @@ def test_a_request_that_is_resumed_does_no_write_twice(
     run(None)
     assert path.read_bytes() == b"v1!"
     kept = [r["checkpoint"] for r in reports if "checkpoint" in r]
-    snapshots = [sandbox.clean_checkpoint(snapshot) for snapshot in kept]
+    snapshots = [wire.clean_checkpoint(snapshot) for snapshot in kept]
     assert len(snapshots) >= 2
     latest = snapshots[-1]
     assert latest
@@ -849,37 +838,6 @@ def test_web_scope_retries_a_cutoff_and_runs_the_authorized_command(
     assert decisions[0]["messages"] == decisions[1]["messages"]
 
 
-def _scope_check(tmp_path: Path, model: StrataModel) -> tuple[Proof, Callable[[Request], str]]:
-    files = config.Config(files=webconfig.web_files(config.FilesConfig()))
-    proof = Proof(files_boundary(files), root=tmp_path, run="a" * 32, words="Write a report.")
-    return proof, taskcheck.task_check(proof, model, None, [])
-
-
-def test_a_web_scope_retry_that_arrives_late_counts_as_unfinished(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    now = 0.0
-    budgets: list[float] = []
-    monkeypatch.setattr(taskcheck, "time", SimpleNamespace(monotonic=lambda: now))
-
-    def classify(_self: StrataModel, *_args: object, **options: object) -> dict[str, object]:
-        nonlocal now
-        budgets.append(cast("float", options["timeout_s"]))
-        if len(budgets) == 1:
-            now = 4.0
-            return {"content": "CHANGE", "finish_reason": "length"}
-        now = 13.0
-        return {"tool_calls": _scope_call("CHANGE"), "finish_reason": "tool_calls"}
-
-    monkeypatch.setattr(StrataModel, "chat", classify)
-    proof, check = _scope_check(tmp_path, _model([]))
-    with request_scope(foreign=False, words="Write a report.") as request:
-        assert check(request) == taskcheck.UNFINISHED
-    assert proof.record.intent["status"] == "timeout"
-    assert budgets == [pytest.approx(12), pytest.approx(8)]
-
-
 @pytest.mark.parametrize(
     ("caller", "brief"),
     [
@@ -1054,9 +1012,7 @@ def test_a_resumed_request_reads_a_file_again_before_it_changes_it(
         )
 
     run([("read_file", {"path": "guide.md"}), read], None)
-    snapshots = [
-        sandbox.clean_checkpoint(r["checkpoint"]) for r in checkpoints if "checkpoint" in r
-    ]
+    snapshots = [wire.clean_checkpoint(r["checkpoint"]) for r in checkpoints if "checkpoint" in r]
     assert snapshots[-1]
     actions = [read] if reread else []
     actions.append(
@@ -1253,33 +1209,6 @@ def test_non_utf8_entries_cannot_break_a_checkpoint(
         assert json.dumps(snapshot, ensure_ascii=False).encode()
 
 
-@pytest.mark.parametrize(
-    ("seconds", "status"), [(120, "timeout"), (2, "timeout"), (5, "cancelled")]
-)
-def test_workspace_intent_deadline_is_shorter_than_the_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: int, status: str
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    now = 0.0
-    monkeypatch.setattr(taskcheck, "time", SimpleNamespace(monotonic=lambda: now))
-
-    def delayed(_self: StrataModel, *_args: object, **options: object) -> dict[str, Any]:
-        nonlocal now
-        assert options["timeout_s"] == min(12, seconds)
-        if status == "cancelled":
-            raise ModelCancelledError
-        now += min(12, seconds) + 0.1
-        raise ModelError
-
-    monkeypatch.setattr(StrataModel, "chat", delayed)
-    model = _model([])
-    model = model.with_mode_settings(model.config.model_copy(update={"request_timeout_s": seconds}))
-    proof, check = _scope_check(tmp_path, model)
-    with request_scope(foreign=False, words="Write a report.") as request:
-        assert check(request) == ("READ" if status == "cancelled" else taskcheck.UNFINISHED)
-    assert proof.record.intent["status"] == status
-
-
 def test_an_unavailable_writer_leaves_the_following_command_its_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1419,29 +1348,6 @@ def test_a_malformed_scope_call_counts_as_unfinished(
     answer(model, [], "Write the result.", lambda _: None, stats=stats)
     assert (tmp_path / "result").read_text() == "ok"
     assert cast("dict[str, object]", stats["intent"])["status"] == "invalid"
-
-
-def test_cached_scope_does_not_survive_cancellation_or_expiry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    votes: list[dict[str, Any]] = []
-    words = "Write the result."
-    proof = Proof(
-        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-        root=tmp_path,
-        run="a" * 32,
-        words=words,
-    )
-    check = taskcheck.task_check(proof, _model([], decisions=votes), None, [])
-    with request_scope(foreign=False, words=words) as request:
-        assert check(request) == "CHANGE"
-    with request_scope(foreign=False, words=words, cancelled=lambda: True) as request:
-        assert check(request) == "READ"
-    with request_scope(foreign=False, words=words, time_left=lambda: 0) as request:
-        assert check(request) == "READ"
-    assert len(votes) == 1
-    assert proof.record.intent["status"] == "timeout"
 
 
 def test_a_command_keeps_its_access_after_a_file_is_read(

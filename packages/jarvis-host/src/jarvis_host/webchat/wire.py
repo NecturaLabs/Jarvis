@@ -36,40 +36,6 @@ def _count(raw: object, *, low: int = 0) -> int | None:
     return raw if type(raw) is int and low <= raw <= _NUMBER_LIMIT else None
 
 
-def clean_context(raw: object) -> dict[str, int | bool] | None:
-    """Keep a context reading: tokens used, the window, and whether `used` is an estimate."""
-    if not isinstance(raw, dict):
-        return None
-    used, window, estimated = (
-        _count(raw.get("used")),
-        _count(raw.get("window"), low=1),
-        raw.get("estimated", False),
-    )
-    if used is None or window is None or not isinstance(estimated, bool):
-        return None
-    result = {"used": used, "window": window, "estimated": estimated}
-    if (prompt := _count(raw.get("prompt_tokens"))) is not None and prompt <= used:
-        result["prompt_tokens"] = prompt
-    return result
-
-
-def clean_compacted(raw: object) -> dict[str, int] | None:
-    """Keep the size of a compaction: tokens before and after."""
-    if not isinstance(raw, dict):
-        return None
-    before, after = _count(raw.get("before")), _count(raw.get("after"))
-    if before is None or after is None:
-        return None
-    result = {"before": before, "after": after}
-    for key in ("elapsed_ms", "summary_tokens", "fixed_tokens"):
-        if (count := _count(raw.get(key))) is not None:
-            result[key] = count
-    for flag in ("estimated", "conversation", "trimmed", "failed"):
-        if raw.get(flag) is True:
-            result[flag] = True
-    return result
-
-
 def clean_todos(raw: object) -> list[dict[str, str]] | None:
     """Keep a todo list: rows of `content`, `status` and an optional `activeForm`, masked."""
     if not isinstance(raw, list) or len(raw) > MAX_TODOS:

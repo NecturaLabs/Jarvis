@@ -20,9 +20,8 @@ from jarvis.agent.longrun import clear_tool_result, persist_web_output
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
-from jarvis.pictures import Picture
 from jarvis_host.pc.boundary import Boundary, FileBoundaryError
-from jarvis_host.webchat import attachments, webconfig
+from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
@@ -31,17 +30,12 @@ from jarvis_host.webchat.chat import (
 )
 from jarvis_host.webchat.compact import CompactOptions, compact_chat, compact_request
 from jarvis_host.webchat.runs import ProfileLease
-from jarvis_host.webchat.sandbox import Limits, WorkerEvents
+from jarvis_host.webchat.sandbox import Limits
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.turn_memory import (
-    LOST_RESULTS,
-    MAX_SENT_MEMORY,
-    MAX_TURN_MEMORY,
     clean_summary,
-    clean_turn_memory,
     holds_outside,
     remembered_turn,
-    sent_memory,
     snapshot_turn,
     stopped_turn,
     trim_tail_boundary,
@@ -176,23 +170,6 @@ def test_a_kept_turn_never_marks_less_outside_text_than_its_work_holds() -> None
     assert turn.outside == "web"
 
 
-def test_the_server_keeps_only_a_turn_it_can_read_and_no_larger_than_its_cap() -> None:
-    assert clean_turn_memory({"request": "a", "reply": "b", "work": []}) is not None
-    for bad in ("text", ["a"], None, 3, {"work": "x" * (MAX_TURN_MEMORY + 1)}):
-        assert clean_turn_memory(bad) is None
-
-
-def test_the_worker_sends_its_kept_turn_with_its_reply_and_the_server_takes_it() -> None:
-    events = WorkerEvents(lambda _d: None, None, None)
-    events.accept(
-        json.dumps({"done": "It is 391.", "memory": {"request": "a", "reply": "b"}}).encode()
-    )
-    assert events.memory == {"request": "a", "reply": "b"}
-    events = WorkerEvents(lambda _d: None, None, None)
-    events.accept(json.dumps({"done": "It is 391.", "memory": "not a turn"}).encode())
-    assert events.memory is None
-
-
 def test_a_chat_keeps_each_reply_s_turn_for_requests_and_never_shows_it_to_the_page(
     tmp_path: Path,
 ) -> None:
@@ -207,20 +184,6 @@ def test_a_chat_keeps_each_reply_s_turn_for_requests_and_never_shows_it_to_the_p
 
     chats.delete("c1")
     assert chats.get("c1", with_memory=True) is None
-
-
-def test_a_request_carries_the_newest_kept_turns_up_to_its_cap() -> None:
-    big = {"request": "q", "reply": "r", "work": [{"role": "user", "content": "x" * 100_000}]}
-    history: list[Message] = []
-    for n in range(10):
-        history += [{"role": "user", "content": f"q{n}"}, {"role": "assistant", "content": "r"}]
-        history[-1]["memory"] = big
-    sent = sent_memory(history)
-    kept = [i for i, message in enumerate(sent) if "memory" in message]
-    assert kept  # the newest are kept
-    assert kept[-1] == len(sent) - 1
-    assert sum(len(json.dumps(sent[i]["memory"])) for i in kept) <= MAX_SENT_MEMORY
-    assert [m["content"] for m in sent] == [m["content"] for m in history]
 
 
 def test_the_chat_gives_a_reply_s_kept_turn_to_its_next_request(tmp_path: Path) -> None:
@@ -276,7 +239,7 @@ def test_the_chat_gives_a_reply_s_kept_turn_to_its_next_request(tmp_path: Path) 
     assert chats.context(chat) == {"used": 10300, "window": 66048}  # what a reload shows
 
 
-def test_cross_turn_summary_persists_and_skips_folded_history(tmp_path: Path) -> None:
+def test_a_summary_of_earlier_turns_is_kept_with_its_marks(tmp_path: Path) -> None:
     chats = Chats(tmp_path / "chat.sqlite3")
     chats.add("c1", "Long", "turn 1", "reply 1", 1)
     chats.add("c1", "Long", "turn 2", "reply 2", 2)
@@ -300,28 +263,6 @@ def test_cross_turn_summary_persists_and_skips_folded_history(tmp_path: Path) ->
         "outside": False,
         "private": True,
         "folded": 2,
-    }
-
-    web_turn = WebTurn(prior_summary=loaded)
-    events = WorkerEvents(lambda _d: None, None, web_turn)
-    events.accept(
-        json.dumps(
-            {
-                "done": "reply 4",
-                "summary": {
-                    "summary": "Discussed turns 1 to 3.",
-                    "outside": True,
-                    "private": True,
-                    "folded": 1,
-                },
-            }
-        ).encode()
-    )
-    assert web_turn.summary == {
-        "summary": "Discussed turns 1 to 3.",
-        "outside": True,
-        "private": True,
-        "folded": 3,
     }
 
 
@@ -500,21 +441,6 @@ def test_oversize_memory_preserves_provenance_and_shedding_keeps_web_steers() ->
     assert kept["actions"] == "checked"
     turn.shed()
     assert "choose the second" in str(turn.work) or "choose the second" in turn.request
-
-
-def test_full_memory_budget_keeps_older_marks() -> None:
-    history: list[Message] = [
-        {"role": "assistant", "content": "old", "memory": {"outside": "web", "private": True}}
-    ]
-    size = MAX_TURN_MEMORY - len(json.dumps({"request": ""}))
-    history.extend(
-        {"role": "assistant", "content": "new", "memory": {"request": "a" * size}} for _ in range(4)
-    )
-    sent = sent_memory(history)
-    assert sent[0].get("memory", {}).get("outside") == "web"
-    assert (
-        sum(len(json.dumps(m["memory"]).encode()) for m in sent if "memory" in m) <= MAX_SENT_MEMORY
-    )
 
 
 def test_exact_context_survives_stopped_successor(tmp_path: Path) -> None:
@@ -1009,23 +935,6 @@ def test_web_compact_request_enforces_account_limit_before_activity(tmp_path: Pa
     assert touched_activity == [("p1", "Compacted a chat")]
 
 
-def test_attached_pixels_available_in_only_the_sending_workspace(tmp_path: Path) -> None:
-    root = tmp_path / "workspace"
-    root.mkdir()
-    image = Picture("user label", "image/png", b"original pixels", 1, 1)
-    note = attachments.attachment_note(root, [image])
-    [saved] = list((root / "attachments").glob("*.png"))
-    assert saved.read_bytes() == image.data
-    assert str(saved.relative_to(root)) in note
-    assert "user label" not in note
-    assert not attachments.attachment_note(root, [])
-    other = tmp_path / "other"
-    other.mkdir()
-    (other / "attachments").symlink_to(root)
-    assert "unavailable" in attachments.attachment_note(other, [image])
-    assert not list(root.glob("*.png"))
-
-
 def _row() -> dict[str, object]:
     return {"kind": "tool", "op": "web_read", "name": "Read page", "call": "example.org"}
 
@@ -1050,7 +959,6 @@ def _stopped(
     web_turn.remembers = remembers
     kept = stopped_turn(web_turn, "Look it up.", partial)
     assert kept is not None
-    assert clean_turn_memory(kept) == kept
     user = cast("Message", {"role": "user", "content": "Look it up."})
     answer = cast(
         "Message", {"role": "assistant", "content": partial, "stopped": True, "memory": kept}
@@ -1164,46 +1072,3 @@ def test_manual_compact_reads_tool_results_and_summarizes_one_long_exchange(tmp_
     assert len(found[1]) == 2  # the chat still shows it
     again, _ = compact_chat(service, chats, "profile-1", {"chat": cid})
     assert again["compacted"] is False
-
-
-def _read(number: int, text: str) -> list[dict[str, Any]]:
-    call = {"id": f"c{number}", "function": {"name": "web_read", "arguments": "{}"}}
-    page = f'<data origin="web">{text}</data>'
-    return [
-        {"role": "assistant", "content": "", "tool_calls": [call]},
-        {
-            "role": "tool",
-            "tool_call_id": f"c{number}",
-            "content": page,
-        },
-    ]
-
-
-def test_a_stopped_request_keeps_what_its_tools_returned_until_the_last_checkpoint() -> None:
-    web_turn = WebTurn()
-    events = WorkerEvents(lambda _t: None, None, web_turn, checkpoint=web_turn.checkpointed)
-    web_turn.steps.observe({"kind": "tool", "step_id": 1, "op": "web_read", "call": "one.example"})
-    web_turn.steps.observe({"kind": "tool_done", "step_id": 1, "outcome": "done"})
-    snapshot = {"version": 1, "words": "Compare them.", "provenance": {"outside": ["web"]}}
-    long = "the low was -31.4 " + "x" * 140_000  # longer than any other event may be
-    events.accept(json.dumps({"checkpoint": snapshot, "work": _read(1, long)}).encode())
-    whole = stopped_turn(web_turn, "Compare them.", "")
-    web_turn.steps.observe({"kind": "tool", "step_id": 2, "op": "web_read", "call": "two.example"})
-    late = stopped_turn(web_turn, "Compare them.", "")
-    # A checkpoint that is refused changes neither the marks nor the work.
-    events.accept(json.dumps({"checkpoint": {"version": 9}, "work": _read(2, "new")}).encode())
-
-    assert whole is not None
-    assert late is not None
-    assert LOST_RESULTS not in whole["actions"]
-    assert LOST_RESULTS in late["actions"]
-    assert "two.example" in late["looked"]
-    assert "one.example" not in late["looked"]
-    assert late["outside"] == "web"
-    user = cast("Message", {"role": "user", "content": "Compare them."})
-    answer = cast("Message", {"role": "assistant", "content": "", "memory": late, "stopped": True})
-    (_, _, result, reply) = remembered_turn(user, answer).messages()
-    assert result["content"].startswith('<data origin="web">the low was -31.4')
-    assert "stopped by the user" in reply["content"]
-    assert stopped_turn(web_turn, "Compare them.", "") is not None
-    assert web_turn.work == _read(1, long)

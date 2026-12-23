@@ -63,7 +63,6 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis_host.webchat.program_line import ProgramLine
-    from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
     from jarvis_host.webchat.store import Chats, Message
     from jarvis_host.webchat.turns import Turns
@@ -158,7 +157,6 @@ class ChatService:
     # Told of the tokens each request spent, by profile, for its usage limits (ADR 0061)
     on_spent: Callable[[str, Spent], object] | None = None
     on_workspace_written: Callable[[str, int], object] | None = None
-    hosting: SiteRelay | None = None
     draining: bool = False
     keeper: ProgramLine | None = None  # the Rust program, while it keeps the line and the runs
 
@@ -1433,16 +1431,14 @@ class ChatService:
         def model_wait(ahead: int | None) -> None:
             send("model_wait", waiting=ahead is not None, ahead=ahead or 0)
 
-        answers, hosting = sandbox.reply, self.hosting
+        answers = sandbox.reply  # an `EngineSandbox` refuses, a test's stand-in answers
         front = ticket.keeper if ticket is not None else None
         real = isinstance(sandbox, EngineSandbox)
-        if front and can_ask(self.model) and real:  # ty: ignore[redundant-condition-strict] - a test's stand-in answers by itself
-            answers, hosting = FrontTurn(sandbox, front).reply, None  # it changes the sites, too
+        if front and can_ask(self.model) and real:  # ty: ignore[redundant-condition-strict] - as above
+            answers = FrontTurn(sandbox, front).reply
         workspaces = getattr(sandbox, "workspaces", None)
         with meter_written(workspaces, chats.file.parent.name, self.on_workspace_written):
-            profile = chats.file.parent.name
-            web_turn.sites = hosting.inventory(profile, web_turn) if hosting else []
-            reply = answers(
+            return answers(
                 chats.file.parent,
                 self.model,
                 history,
@@ -1467,9 +1463,6 @@ class ChatService:
                 resume=resume.checkpoint if resume is not None else None,
                 window=self.model_status().context,
             )
-            if hosting and (web_turn.site_change or web_turn.site_begun):
-                return hosting.finish(web_turn, profile, reply, cancelled, steering=steering)
-            return reply
 
 
 def _let_play(speaker: StreamSpeaker | None, speaking: threading.Thread | None) -> None:

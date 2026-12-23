@@ -6,13 +6,10 @@ import platform
 import subprocess
 import sys
 import textwrap
-from pathlib import Path
 
 import pytest
 
 from jarvis_host.webchat import seccomp
-from jarvis_host.webchat.engine_sandbox import prepared
-from jarvis_host.webchat.workspaces import WorkspaceError
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or platform.machine() != "x86_64", reason="an x86-64 Linux filter"
@@ -142,17 +139,3 @@ def test_the_filter_refuses_to_build_for_another_architecture(
 
     with pytest.raises(seccomp.UnsupportedError, match="aarch64"):
         seccomp.program()
-
-
-def test_no_command_runs_on_another_architecture(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(seccomp.platform, "machine", lambda: "aarch64")
-    (tmp_path / "profile").mkdir()
-    (tmp_path / "workspace").mkdir()
-
-    with (
-        pytest.raises(WorkspaceError),
-        prepared(Path("/usr/bin/true"), tmp_path / "profile", tmp_path / "workspace"),
-    ):
-        pytest.fail("prepared a sandbox without the filter")

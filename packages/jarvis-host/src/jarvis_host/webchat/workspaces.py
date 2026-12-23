@@ -54,11 +54,8 @@ _PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 TMP_DIR = ".tmp"
 TMP_IDLE_S = 86_400.0
 TMP_MAX_BYTES = 2 * 1024**3
-TMP_SWEEP_EVERY_S = 600.0
 TMP_MAX_WALK = 200_000  # entries looked at in one sweep; past it, the rest count as in use
 _SYSTEM_DIRS = frozenset({"lost+found", TMP_DIR})  # at the image root, never workspace files
-_swept: dict[str, float] = {}
-_swept_lock = threading.Lock()
 
 
 class WorkspaceStaleError(Exception):
@@ -1095,54 +1092,6 @@ class Workspaces:
             self.mounts.clear()
 
 
-def open_tmp(root: Path) -> int:
-    """Open the workspace's scratch folder, made when missing and swept when one is due.
-
-    Returns a handle the caller closes; a command is given that folder by its handle, so a link
-    put at its name later is never what it gets. Anything at the name that is not a folder (a
-    link a command left there) is replaced, never followed. A sweep runs at most once in
-    `TMP_SWEEP_EVERY_S` per workspace.
-
-    Raises:
-        OSError: the folder cannot be made or opened.
-    """
-    key = str(root)
-    now = time.monotonic()
-    with _swept_lock:
-        due = now - _swept.get(key, -TMP_SWEEP_EVERY_S) >= TMP_SWEEP_EVERY_S
-        if due:
-            _swept[key] = now
-    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        tmp_fd = _open_tmp(root_fd)
-    finally:
-        os.close(root_fd)
-    if due:
-        try:
-            _sweep(tmp_fd, time.time())
-        except OSError:
-            os.close(tmp_fd)
-            raise
-    return tmp_fd
-
-
-def sweep_tmp(root: Path, *, now: float) -> int:
-    """Clear the scratch folder of what went unused for a day, then its oldest while over its cap.
-
-    An entry at its top is one unit: a folder is kept while anything in it changed within
-    `TMP_IDLE_S`. No link is followed: a link is removed as itself. Returns how many went.
-    """
-    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        tmp_fd = _open_tmp(root_fd)
-    finally:
-        os.close(root_fd)
-    try:
-        return _sweep(tmp_fd, now)
-    finally:
-        os.close(tmp_fd)
-
-
 def _sweep(tmp_fd: int, now: float) -> int:
     """Remove from the open scratch folder what `sweep_tmp` says; return how many went."""
     budget = [TMP_MAX_WALK]
@@ -1167,23 +1116,6 @@ def _sweep(tmp_fd: int, now: float) -> int:
             removed += 1
             total -= size
     return removed
-
-
-def _open_tmp(root_fd: int) -> int:
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-    try:
-        return os.open(TMP_DIR, flags, dir_fd=root_fd)
-    except FileNotFoundError:
-        pass
-    except PermissionError:  # a folder a command locked: a link would have failed as a loop
-        os.chmod(TMP_DIR, 0o700, dir_fd=root_fd)
-        return os.open(TMP_DIR, flags, dir_fd=root_fd)
-    except OSError:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(TMP_DIR, dir_fd=root_fd)  # a link or a file, never what it points to
-    with contextlib.suppress(FileExistsError):
-        os.mkdir(TMP_DIR, 0o700, dir_fd=root_fd)
-    return os.open(TMP_DIR, flags, dir_fd=root_fd)
 
 
 def _usage(dir_fd: int, name: str, budget: list[int], now: float) -> tuple[float, int]:
