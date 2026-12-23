@@ -100,8 +100,8 @@ class Both:
         self.machine.requests.clear()
         self.lines.clear()
 
-    def modes(self, side: str) -> AgentModes:
-        """Return the modes as an agent has them."""
+    def switcher(self, side: str) -> rustswitching.RustSwitcher:
+        """Return what an agent switches with."""
         cfg = config.load()
         switcher = rustswitching.RustSwitcher(
             cfg,
@@ -112,7 +112,13 @@ class Both:
             ram_reason=ramguard.switch_reason,
         )
         switcher.program = self.program if side == "rust" else None
-        return AgentModes(switcher, lambda _mode, _chat: pytest.fail("no setup is needed"))
+        return switcher
+
+    def modes(self, side: str) -> AgentModes:
+        """Return the modes as an agent has them."""
+        return AgentModes(
+            self.switcher(side), lambda _mode, _chat: pytest.fail("no setup is needed")
+        )
 
     def switch(self, side: str, to: str, request: Request | None = None) -> str:
         """Switch as an agent does during a request, and return what it is told."""
@@ -205,8 +211,7 @@ def test_only_the_user_s_own_request_switches_the_model(both: Both, who: str) ->
 
 def test_a_call_without_a_request_switches_nothing(both: Both) -> None:
     both.make(Setup())
-    switcher = both.modes("rust")._switcher
-    assert switcher is not None
+    switcher = both.switcher("rust")
     assert switcher.switch("coding", "model").error == SAID["switch_not_owner"]
     assert modes.current() == "normal"
 
@@ -226,16 +231,14 @@ def test_the_request_has_its_mark_again_before_another_switch_can_begin(both: Bo
     with agent.answering(), handling(_request()):
         assert not agent.switch("coding", both.lines.append)
         # The request goes on: nobody switches now.
-        other = both.modes("python")._switcher
-        assert other is not None
+        other = both.switcher("python")
         assert other.switch("normal", "owner").error == modes.BUSY
     assert modes.current() == "coding"
 
 
 def test_no_other_switch_can_begin_before_the_mark_is_taken_back(both: Both) -> None:
     both.make(Setup())
-    switcher = both.modes("rust")._switcher
-    assert switcher is not None
+    switcher = both.switcher("rust")
     free: list[bool] = []
 
     def rehold() -> None:
@@ -300,8 +303,7 @@ def test_without_the_program_python_switches(both: Both, tmp_path: Path) -> None
 def test_what_the_user_or_the_idle_time_switches_is_python_s(both: Both) -> None:
     both.make(Setup())
     both.program.close()
-    switcher = both.modes("rust")._switcher
-    assert switcher is not None
+    switcher = both.switcher("rust")
     assert not switcher.switch("coding", "owner").error
     assert both.program.pid == 0
 

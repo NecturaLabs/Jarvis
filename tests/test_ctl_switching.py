@@ -25,12 +25,20 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pytest
 from ctl_cases import NAMED, STATUS, ask_program, environment, pytestmark, state, voice_service
-from switching_setups import RUNS, Machine, Setup, in_step, made_up, run_as_systemctl
+from switching_setups import (
+    RUNS,
+    Machine,
+    Setup,
+    in_step,
+    made_up,
+    python_switcher,
+    run_as_systemctl,
+)
 from test_ctl_settings import made_up_file
 
-from jarvis import config, config_migrate, contract, paths, profiles
+from jarvis import config_migrate, contract, paths, profiles
 from jarvis_host import modes, services
-from jarvis_host.cli import start, status
+from jarvis_host.cli import start
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -402,7 +410,7 @@ def _python_mends(both: Both) -> None:
     """Do what the voice service does each minute."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(subprocess, "run", run_as_systemctl(both.stand_in))
-        done = status._switcher(config.load(), "voice").mend()
+        done = python_switcher().mend()
     assert done is not None
     assert not done.error
 
@@ -527,7 +535,7 @@ def test_a_switch_waits_for_one_of_python_and_then_sees_it(both: Both) -> None:
     def python() -> None:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(subprocess, "run", run_as_systemctl(both.stand_in))
-            told.append(status._switcher(config.load(), "cli").switch("coding", "owner"))
+            told.append(python_switcher().switch("coding", "owner"))
 
     switches = threading.Thread(target=python)
     switches.start()
