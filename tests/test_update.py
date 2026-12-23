@@ -7,7 +7,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from program_site import NAMES, Site, write_programs, write_sources
+from program_site import NAMES, Site, damage, write_programs, write_sources
 from strata_fixture import engine_run_config
 
 from jarvis import config, paths
@@ -506,8 +506,9 @@ def test_timer_is_opt_in_and_can_be_removed(
     assert str(local / ".venv" / "bin" / "jarvisctl") in text
     assert "update --apply --quiet" in text
     lines = text.splitlines()
-    assert f"TimeoutStopSec={update.STOP_S}" in lines  # Omarchy's own limit is two seconds
-    assert update.STOP_S > update.SYNC_S + update.SYSTEMCTL_S  # what an undo can take
+    (limit,) = [line.removeprefix("TimeoutStopSec=") for line in lines if "TimeoutStopSec" in line]
+    # What an undo can take. Omarchy's own limit is two seconds.
+    assert int(limit) > update.SYNC_S + update.SYSTEMCTL_S
     assert f"SuccessExitStatus={update.BUSY} {update.INTERRUPTED}" in lines
     assert any(args[1:] == ("--user", "enable", "--now", "jarvis-update.timer") for args in called)
     record = installed.read()
@@ -532,7 +533,7 @@ def test_an_update_renews_the_job_of_an_older_jarvis(called: list[tuple[str, ...
     assert not job.exists()  # nobody asked for automatic updates
     assert cli.main(["update", "--auto", "on"]) == 0
     now = job.read_text(encoding="utf-8")
-    job.write_text(now.replace(f"TimeoutStopSec={update.STOP_S}\n", ""), encoding="utf-8")
+    job.write_text(now.replace("TimeoutStopSec=1800\n", ""), encoding="utf-8")
     called.clear()
 
     assert cli.main(["update"]) == 0
@@ -1184,7 +1185,12 @@ def test_an_undo_names_a_model_server_that_does_not_start(
     systemd = _Systemd(site, _VOICE, _MODEL)
     systemd.broken = {_MODEL}
     systemd.fails = "health"
-    systemd.at = {"sync": lambda: systemd.running.discard(_MODEL)}
+
+    def crashes() -> None:
+        systemd.running.discard(_MODEL)
+        systemd.failed.add(_MODEL)
+
+    systemd.at = {"sync": crashes}
 
     assert cli.main(["update", "--apply"]) == 1
 
@@ -1605,6 +1611,31 @@ def test_an_update_brings_the_published_programs(
     assert cli.main(["update", "--apply"]) == 0
     assert "Rust" not in capsys.readouterr().out
     assert len(programs.site.calls) == 4
+
+
+def test_an_update_without_a_newer_version_mends_a_damaged_program(
+    programs: _Programs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    programs.site.publish(programs.remote)
+    assert cli.main(["update", "--apply"]) == 0
+    damage(programs.local / "host-rs" / "target" / "release" / NAMES[1])
+    programs.site.calls.clear()
+    capsys.readouterr()
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert "the Rust programs are ready" in capsys.readouterr().out
+    assert "gh" in programs.site.names()
+    assert not programbuilds.damaged(programs.local)
+
+
+def test_a_build_of_an_older_jarvis_gets_its_sums(programs: _Programs) -> None:
+    programs.site.publish(programs.remote)
+    assert cli.main(["update", "--apply"]) == 0
+    sums = programs.local / "host-rs" / "target" / "programs" / programs.new / "SHA256SUMS"
+    sums.unlink()  # as one that updated with the code from before them leaves it
+    assert cli.main(["update", "--apply"]) == 0
+    assert sums.is_file()
 
 
 def test_without_a_build_and_cargo_nothing_is_touched(

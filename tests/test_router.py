@@ -80,7 +80,7 @@ def _registry(
     monkeypatch.setattr("jarvis_host.app.shutil.which", which)
     # Omarchy's skills are offered only where they are installed: one, whatever this machine has.
     guide = OsSkill("example", "An example skill.", ("SKILL.md",))
-    monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: (guide,))
+    monkeypatch.setattr("jarvis_host.osskills.catalog", lambda: (guide,))
     config = _full_config()
     mode: ToolMode = "routed" if routed else "all"
     watch = None
@@ -227,7 +227,7 @@ def _bare_prompt(
     monkeypatch: pytest.MonkeyPatch, channel: Channel, registry: Registry | None
 ) -> str:
     monkeypatch.setattr("jarvis_host.app.skills.available", _no_skills)
-    monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: ())
+    monkeypatch.setattr("jarvis_host.osskills.catalog", lambda: ())
     monkeypatch.setattr("jarvis_host.app.__version__", "0")
     return system_prompt(Config(), channel, registry=registry)
 

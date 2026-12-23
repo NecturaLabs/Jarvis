@@ -1,5 +1,7 @@
 """The published archive of the Rust programs, and the workflow that makes it (ADR 0077)."""
 
+import os
+import shutil
 import subprocess
 import tarfile
 from fnmatch import fnmatch
@@ -21,8 +23,19 @@ def test_a_pack_holds_the_programs_and_the_licences(tmp_path: Path) -> None:
     write_programs(tmp_path / "built", hostprogram.digest(tmp_path))
     pack_host_programs.pack(tmp_path, tmp_path / "built", tmp_path / "out", "the crates")
     with tarfile.open(tmp_path / "out" / programbuilds.ARCHIVE) as files:
-        assert files.getnames() == [*NAMES, "LICENSE", "THIRD-PARTY.txt"]
+        assert files.getnames() == [*NAMES, "SHA256SUMS", "LICENSE", "THIRD-PARTY.txt"]
         assert {(one.uid, one.mtime, one.uname) for one in files} == {(0, 0, "")}
+        files.extractall(tmp_path / "unpacked", filter="data")
+    check = [
+        shutil.which("sha256sum", path=os.defpath) or "sha256sum",
+        "--check",
+        "--strict",
+        "SHA256SUMS",
+    ]
+    done = subprocess.run(
+        check, cwd=tmp_path / "unpacked", check=True, capture_output=True, text=True, timeout=10
+    )
+    assert done.stdout.splitlines() == [f"{name}: OK" for name in NAMES]
 
 
 def test_a_build_of_other_sources_is_not_packed(tmp_path: Path) -> None:

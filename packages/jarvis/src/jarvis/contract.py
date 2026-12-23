@@ -91,6 +91,8 @@ DESKTOP: Final[dict[str, Any]] = _read("desktop")
 PROCESSES: Final[dict[str, Any]] = _read("processes")
 # What decides whether a tool call may run, the same in Python and in Rust.
 GATE: Final[dict[str, Any]] = _read("gate")
+# What is known and said of the guides the model reads, the same in Python and in Rust.
+SKILLS: Final[dict[str, Any]] = _read("skills")
 # What reminders and scheduled requests know and say, the same in Python and in Rust.
 SCHEDULE: Final[dict[str, Any]] = _read("schedule")
 # What is said of a file that is not read, the same in Python and in Rust.
@@ -101,5 +103,7 @@ SERVICES: Final[dict[str, Any]] = _read("services")
 SHELL: Final[dict[str, Any]] = _read("shell")
 # The sandbox of `run_command` and what is said of it, the same in Python and in Rust.
 CODING: Final[dict[str, Any]] = _read("coding")
+# What an update brings and says, the same in Python and in Rust.
+UPDATES: Final[dict[str, Any]] = _read("updates")
 # The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
 PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")

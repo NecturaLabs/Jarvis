@@ -776,6 +776,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "artifacts": cfg.tools.artifacts,
         "sums": cfg.tools.calculate,
         "reminders": cfg.tools.schedule,
+        "guides": cfg.tools.guides,
     }
     which = [name for name, side in chosen.items() if side == "rust"]
     if not which:
