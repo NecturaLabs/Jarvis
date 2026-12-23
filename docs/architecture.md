@@ -103,7 +103,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `pluginsync.py`, `pluginchange.py` | Git for plugins and `jarvisctl plugins`: clone, hold, review, update. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `toolgroups.py`, `router.py` | The tool router: every operation in one group, groups opened on request (ADR 0022). | Match the owner's words; run a tool. |
-| `osskills.py` | Omarchy's agent guides: listed and read safely. | Follow a link; run a guide's commands. |
+| `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |
 | `memory.py` | `Conversation`: turns and summary in a token budget, saved and loaded. | Decide what is trusted. |
 
 ### Operations and Spotify
@@ -167,7 +167,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
-| `notes.py`, `rustnotes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
+| `notes.py`, `rustnotes.py` | `remember` and `NotesStore`: the owner's standing instructions. | Keep anything else; change a rule. |
 | `longterm/cli.py` | `jarvisctl memory` without `host-rs/ctl`. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py`, `rustmemory.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve another's request; give a memory as instructions. |
 | `longterm/store.py`, `memoryprogram.py` | Long-term memory in a private SQLite file (ADR 0040, 0084). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |

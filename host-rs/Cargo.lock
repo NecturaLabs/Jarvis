@@ -1061,6 +1061,7 @@ dependencies = [
  "jarvis-system",
  "jarvis-tools-artifacts",
  "jarvis-tools-desktop",
+ "jarvis-tools-guides",
  "jarvis-tools-media",
  "jarvis-tools-memory",
  "jarvis-tools-pc",
@@ -1104,6 +1105,20 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-tools-guides"
+version = "0.1.0"
+dependencies = [
+ "jarvis-settings",
+ "jarvis-system",
+ "jarvis-tools-web",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
