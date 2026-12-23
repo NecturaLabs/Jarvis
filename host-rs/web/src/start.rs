@@ -49,7 +49,7 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
     let site = match opened {
         Ok(site) => site,
         Err(Stop { said, code }) => {
-            eprintln!("{said}");
+            tell(&said);
             return ExitCode::from(code);
         }
     };
@@ -58,7 +58,7 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
         logs(line);
         // As Python's lines are in the journal, for who looks there.
         if let Some(line) = plain(line) {
-            eprintln!("{line}");
+            tell(&line);
         }
     }));
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -76,6 +76,11 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
             jarvis_program::failed(why.copied().unwrap_or("something unexpected"))
         }
     }
+}
+
+/// Says a line on the standard error. One that nobody can take is lost, and nothing else.
+fn tell(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// A line of the log as the journal has it (`PlainFormatter` in `jarvis/logline.py`).

@@ -25,7 +25,8 @@ mod line;
 mod model_log;
 
 use std::{
-    env, io,
+    env,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     thread::{self, JoinHandle},
@@ -143,7 +144,8 @@ impl LogFiles {
     pub fn open(state: &Path, process: &str, settings: Option<&Settings>) -> Self {
         let named = env::var(LEVEL).unwrap_or_default().trim().to_uppercase();
         if severity(&named) == 0 && !matches!(named.as_str(), "" | "NOTSET") {
-            eprintln!("{}", SAID.at("no_level").words().replace("{name}", &named));
+            let said = SAID.at("no_level").words().replace("{name}", &named);
+            let _ = writeln!(io::stderr(), "{said}");
         }
         let rules = Rules::of(settings, &named);
         jarvis_log::set_level(match rules.level {

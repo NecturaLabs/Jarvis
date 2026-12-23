@@ -776,3 +776,26 @@ def test_a_key_at_the_terminal_stops_the_program_which_stops_python(site: Path) 
         server.send_signal(signal.SIGINT)
         assert server.wait(40) == 0
         assert not Path(f"/proc/{python}/cmdline").exists()
+
+
+@needs_web
+@pytest.mark.parametrize("where", ["a pipe nobody reads", "a full disk"])
+def test_it_serves_on_when_its_lines_cannot_be_written(site: Path, where: str) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    port = _free()
+    reads, writes = os.pipe()
+    if where == "a full disk":
+        os.close(writes)
+        writes = os.open("/dev/full", os.O_WRONLY)
+    command = _by_itself(*_options(site, port=port))
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=writes, text=True) as server:
+        os.close(writes)
+        os.close(reads)
+        assert server.stdout is not None
+        assert "listening" in server.stdout.readline()
+        on = Asked(port, {})
+        for _ in range(3):
+            assert "HTTP/1.1 " in _asked(STEPS["me, a stranger"], on, f"127.0.0.1:{port}")
+        server.terminate()
+        # It ends by itself. Python says with its code that its last lines were lost.
+        assert server.wait(40) >= 0
