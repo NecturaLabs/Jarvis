@@ -8,7 +8,7 @@
 use std::sync::LazyLock;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 const FRAME: &str = include_str!("question.md");
 /// Follows the rules when a refusal is looked at a second time.
@@ -67,16 +67,17 @@ pub enum Verdict<'a> {
     Unjudged,
 }
 
-/// The filters that are off by what the owner chose: each one's name, with false for off.
-pub fn switched_off(chosen: &Value) -> Vec<String> {
-    let is_on = |filter: &&Filter| match chosen.get(&filter.name) {
-        Some(chosen) => *chosen != Value::Bool(false),
-        None => filter.on_at_first,
+/// The names of the filters that are switched off by what the owner `chose`: a filter's name with whether
+/// it is on.
+pub fn off(chosen: &Map<String, Value>) -> Vec<String> {
+    let is_off = |filter: &&Filter| {
+        let is_on = chosen
+            .get(&filter.name)
+            .map_or(filter.on_at_first, |on| *on != false);
+        filter.has_switch && !is_on
     };
-    let off = FILTERS
-        .iter()
-        .filter(|filter| filter.has_switch && !is_on(filter));
-    off.map(|filter| filter.name.clone()).collect()
+    let names = FILTERS.iter().filter(is_off);
+    names.map(|filter| filter.name.clone()).collect()
 }
 
 /// The filters that hold while those named in `off` are switched off.

@@ -29,7 +29,7 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
     net::UnixStream,
@@ -39,14 +39,17 @@ use tokio::{
 };
 
 use crate::{
-    api::{gateway::model, sites, spotify},
+    api::{
+        gateway::{model, research},
+        sites, spotify,
+    },
     shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 14;
+pub const PROTOCOL: u32 = 15;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -114,6 +117,8 @@ pub struct Accounts {
     pub user_agent: String,
     /// The model server. Without it the Python server asks it.
     pub model: Option<model::Told>,
+    /// What the owner set for the look-ups of computers.
+    pub research: research::Told,
     /// Without it nobody can link Spotify.
     pub spotify: Option<spotify::Told>,
     /// The owner's setting leaves Spotify to the Python server.
@@ -177,8 +182,9 @@ pub enum Question<'a> {
     /// The model's name, and its own word for a thinking effort.
     Model {
         effort: Option<&'a str>,
-        /// The computer's look-ups are judged by these words of its user (ADR 0079).
-        computer: &'a str,
+        /// The computer's look-ups are judged by these words of its user (ADR 0079). A question of the
+        /// judge has no computer: nobody said anything new.
+        computer: Option<&'a str>,
         words: &'a str,
     },
     /// A place for a large download of an account, asked with a socket, which `Link::hold` explains.
@@ -207,6 +213,15 @@ pub enum Question<'a> {
     },
     /// What listens for the wake word for an account.
     WakeEar { request: &'a str, profile: &'a str },
+    /// A look-up for a computer, asked with a socket as the four above are. What it sends was judged
+    /// here, and so is each site that a page sends it on to when it is `judged`.
+    LookUp {
+        request: &'a str,
+        profile: &'a str,
+        name: &'a str,
+        args: &'a Map<String, Value>,
+        judged: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -238,8 +253,8 @@ impl Drop for Held {
 /// A question of the Python server, and the socket it is answered on.
 pub type FromPython = (Bytes, UnixStream);
 
-/// A talk about sound with the Python server, in the format of the speech process: lines of JSON,
-/// each with raw sound (`speechproc/wire.py`). Dropped, it ends there too.
+/// A talk with the Python server, about sound or a look-up, in the format of the speech process: lines
+/// of JSON, each with raw bytes (`speechproc/wire.py`). Dropped, it ends there too.
 pub struct Talk {
     socket: UnixStream,
     read: BytesMut,
@@ -422,7 +437,7 @@ impl Link {
         let _ = self.is_over.subscribe().wait_for(|is_over| *is_over).await;
     }
 
-    /// Begins a talk about sound.
+    /// Begins a talk.
     pub async fn talk(&self, question: Question<'_>) -> anyhow::Result<Talk> {
         let (ours, theirs) = StdUnixStream::pair()?;
         let words = serde_json::to_vec(&Asked { ask: 0, question })?;

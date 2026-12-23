@@ -31,6 +31,7 @@ jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }
 jarvis-local = { path = "../../cli-rs/local" }
+jarvis-outgoing = { path = "../../cli-rs/outgoing" }
 jarvis-program = { path = "../program" }
 jarvis-reports = { path = "../reports" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }

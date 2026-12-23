@@ -25,8 +25,7 @@ from jarvis.config import Config
 from jarvis.jsonutil import unbroken_json
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.hostprogram import log_level
-from jarvis_host.paths import host_state_dir
-from jarvis_host.webchat import engine, steps, verification
+from jarvis_host.webchat import engine, filterswitch, steps, verification
 from jarvis_host.webchat.engine_shut import Shut
 from jarvis_host.webchat.sandbox import Sandbox, find_agent_browser
 from jarvis_host.webchat.toolhost import GATE, GROUPS
@@ -179,7 +178,7 @@ class _Ask:
                 "videos": setup.videos is not None and setup.videos.offered(),
             },
             "log_level": log_level(),
-            "state": str(host_state_dir()),
+            "filters": str(filterswitch.file()),
             "folders": [str(home), *(str(home / name) for name in (".config", ".state", ".data"))],
         }
 

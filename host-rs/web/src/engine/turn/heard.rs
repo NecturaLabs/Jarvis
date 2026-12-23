@@ -9,11 +9,10 @@ use std::{
 
 use jarvis_contracts::Json;
 use jarvis_gate::{Heard, Reference, Request};
-use rustix::fs::OFlags;
 use serde_json::{Map, Value, json};
 
 use super::super::{filter, lines, network};
-use crate::store::inside::Inside;
+use crate::api::gateway::research::switched_off;
 
 type Object = Map<String, Value>;
 
@@ -22,8 +21,6 @@ const MOST: usize = Json::new(include_str!("../../../../../contracts/gate.json")
     .at("compared")
     .at("kept")
     .whole();
-/// `webchat/filterswitch.py` writes it.
-const FILTERS: &str = "web-filters.json";
 const WORKSPACE: &str = "/workspace";
 pub const FILE: &str = "file";
 pub const SHELL: &str = "shell";
@@ -31,8 +28,8 @@ pub const SHELL: &str = "shell";
 /// The request as this server knows it, for all who ask about it at once.
 pub struct Outside {
     request: Mutex<Request>,
-    /// The folder of this server's own state, with the file that says which filters are off.
-    state: PathBuf,
+    /// The file with the filters that are switched on and off.
+    filters: PathBuf,
 }
 
 /// Where the text came from that a tool of the engine printed, if it is anything of the user's files or
@@ -132,14 +129,14 @@ fn again(row: &Value) -> Heard {
 }
 
 impl Outside {
-    pub fn new(words: Vec<String>, state: PathBuf) -> Self {
+    pub fn new(words: Vec<String>, filters: PathBuf) -> Self {
         Self {
             request: Mutex::new(Request {
                 words,
                 keeps: MOST,
                 ..Request::default()
             }),
-            state,
+            filters,
         }
     }
 
@@ -202,15 +199,9 @@ impl filter::Request for Outside {
         self.request().owner()
     }
 
-    /// Read at each look-up, so that a switch needs no restart. A file that cannot be read switches
-    /// nothing.
+    /// Read at each look, so that a switch needs no restart. A file that cannot be read switches nothing.
     fn off(&self) -> Vec<String> {
-        let file = Inside::root(&self.state).and_then(|state| state.file(FILTERS, OFlags::RDONLY));
-        let file = file
-            .ok()
-            .filter(|file| file.metadata().is_ok_and(|it| it.is_file()));
-        let read = file.and_then(|file| serde_json::from_reader::<_, Value>(file).ok());
-        jarvis_filter::switched_off(&read.unwrap_or_default())
+        switched_off(&self.filters)
     }
 }
 
@@ -277,10 +268,10 @@ mod tests {
     #[test]
     fn a_filter_is_off_only_by_the_servers_own_file() {
         let folder = Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
-        let outside = Outside::new(Vec::new(), folder.path().to_owned());
+        let file = folder.path().join("filters");
+        let outside = Outside::new(Vec::new(), file.clone());
         assert!(outside.off().is_empty());
-        let filters = jarvis_filter::switched_off(&json!({"violence": false, "minors": false}));
-        let file = folder.path().join(FILTERS);
+        let filters = jarvis_filter::off(&object(json!({"violence": false, "minors": false})));
         let elsewhere = folder.path().join("elsewhere");
         std::fs::write(&elsewhere, json!({"violence": false}).to_string()).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &file).unwrap();

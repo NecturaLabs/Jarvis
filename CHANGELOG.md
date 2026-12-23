@@ -69,7 +69,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
-  holds the client's voice connections, too, while the speech models stay in Python. It signs accounts in at Spotify
+  holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
+  look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
+  model server off, a look-up that must be checked first is refused at once. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
   restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
@@ -1407,6 +1409,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
   an answer is rounded once, and `965.% - 3` takes the percentage. Long sums of large fractions take a moment.

@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 use tokio::time::{sleep, timeout};
 
 use crate::{
-    api::gateway::model::{Model, Reply},
+    api::gateway::model::{Model, Reply, Trouble},
     store::usage::Spent,
 };
 
@@ -36,6 +36,8 @@ const NO_ANSWER: &str = SAID.at("no_answer").words();
 /// The engine's own limits for a reply and for thinking.
 const MOST_THINKING: u64 = 32_768;
 const MOST_TOKENS: u64 = 65_536 + MOST_THINKING;
+/// How long the model may take over a question of the filter, once it is this request's turn.
+const JUDGES: Duration = Duration::from_secs(20);
 /// Before the one retry when another machine dropped the connection.
 const PAUSE: Duration = Duration::from_millis(500);
 /// How long a server on this PC may take to come back, how often it is asked, and for how long.
@@ -82,6 +84,7 @@ pub struct Question {
     pub is_the_reply: bool,
     /// None for as long as the server may take.
     patience: Option<Duration>,
+    is_pinned: bool,
 }
 
 #[derive(Serialize)]
@@ -106,6 +109,9 @@ struct Sent<'a> {
     stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_options: Option<Value>,
+    /// Strata's mark for the tools and the first so many messages, which it then never forgets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strata_prefix: Option<Value>,
 }
 
 fn named(tool: &str) -> Value {
@@ -166,6 +172,7 @@ impl Question {
             messages,
             choice,
             patience: Some(patience),
+            is_pinned: false,
         }
     }
 
@@ -180,6 +187,23 @@ impl Question {
             is_exact: true,
             is_the_reply: false,
             patience: Some(patience),
+            is_pinned: false,
+        }
+    }
+
+    /// One of `jarvis_filter`, which holds the messages, the only tool and how long the answer may be.
+    pub fn of_the_filter(mut question: Value) -> Self {
+        let most = question["max_tokens"].as_u64().unwrap_or_default();
+        let (messages, tool) = (question["messages"].take(), question["tool"].take());
+        Self::of_ours(messages, tool, most, JUDGES)
+    }
+
+    /// The same, with its rules and its tool kept in the model server's memory for good, so that the
+    /// next one like it is read from its own words on.
+    pub fn pinned(self) -> Self {
+        Self {
+            is_pinned: true,
+            ..self
         }
     }
 
@@ -208,6 +232,7 @@ impl Question {
             tool_choice: has_tools.then_some(&self.choice),
             stream: self.is_the_reply.then_some(true),
             stream_options: self.is_the_reply.then(|| json!({"include_usage": true})),
+            strata_prefix: self.is_pinned.then(|| json!({"messages": 1})),
         };
         serde_json::to_vec(&sent).map(Bytes::from)
     }
@@ -296,18 +321,20 @@ pub fn completion(answer: &Value) -> Value {
 /// Why one try brought nothing.
 enum No {
     /// The connection could not be made, or it broke.
-    Dropped,
+    Dropped(Trouble),
     Refused(u16, String),
     /// What came is not an answer.
     Unreadable,
 }
 
+type IsLasting = Box<dyn Fn(&Trouble) -> bool + Send + Sync>;
+
 /// Asks the model server for as long as it serves the same model.
 pub struct Client {
     model: Arc<Model>,
     served: Served,
-    /// Whether a server that is down stays down, whatever is tried.
-    is_lasting: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Whether a server on this PC that cannot be asked is not waited for.
+    is_lasting: IsLasting,
     /// Its engine refused a bias once. It is only a nudge, so it is never sent again.
     is_unbiased: AtomicBool,
 }
@@ -379,11 +406,7 @@ impl Client {
         self.served.patience_s
     }
 
-    pub fn new(
-        model: Arc<Model>,
-        served: Served,
-        is_lasting: Box<dyn Fn() -> bool + Send + Sync>,
-    ) -> Self {
+    pub fn new(model: Arc<Model>, served: Served, is_lasting: IsLasting) -> Self {
         Self {
             model,
             served,
@@ -432,8 +455,8 @@ impl Client {
                     return Err(Failed::Lasting);
                 }
                 Err(No::Refused(..) | No::Unreadable) => return Err(Failed::Lost),
-                Err(No::Dropped) => {
-                    if !self.served.is_remote && (self.is_lasting)() {
+                Err(No::Dropped(why)) => {
+                    if !self.served.is_remote && (self.is_lasting)(&why) {
                         return Err(Failed::Lasting);
                     }
                     if is_second || heard.first.is_some() {
@@ -478,16 +501,16 @@ impl Client {
         let asked = self
             .model
             .ask(Method::POST, "/chat/completions", body, &begins);
-        let mut reply = asked.await.map_err(|_| No::Dropped)?;
+        let mut reply = asked.await.map_err(No::Dropped)?;
         if !(200..300).contains(&reply.status) {
-            let why = reply.rest().await.map_err(|_| No::Dropped)?;
+            let why = reply.rest().await.map_err(No::Dropped)?;
             let why = String::from_utf8_lossy(&why).into_owned();
             return Err(No::Refused(reply.status, why));
         }
         if question.is_the_reply {
             return streamed(&mut reply, heard).await;
         }
-        let said = reply.rest().await.map_err(|_| No::Dropped)?;
+        let said = reply.rest().await.map_err(No::Dropped)?;
         let mut said: Map<String, Value> = read_json(&said).ok_or(No::Unreadable)?;
         let choices = said.get_mut("choices").and_then(Value::as_array_mut);
         let choices = choices.into_iter().flatten();
@@ -514,7 +537,7 @@ async fn streamed(reply: &mut Reply, heard: &mut Heard<'_>) -> Result<Value, No>
     let mut answer = Assembly::default();
     let mut rest = Vec::new();
     loop {
-        let piece = reply.piece().await.map_err(|_| No::Dropped)?;
+        let piece = reply.piece().await.map_err(No::Dropped)?;
         let is_last = piece.is_none();
         let piece = piece.unwrap_or_else(|| Bytes::from_static(b"\n"));
         let end = piece.iter().rposition(|byte| *byte == b'\n');
@@ -767,7 +790,7 @@ pub mod tests {
                 certificates: std::path::PathBuf::new(),
             });
             let model = Arc::new(model.unwrap());
-            Client::new(model, served, Box::new(move || is_lasting))
+            Client::new(model, served, Box::new(move |_| is_lasting))
         }
     }
 
@@ -881,6 +904,42 @@ pub mod tests {
         assert_eq!(answer, Err(Failed::Lasting));
         assert_eq!(Failed::Lasting.told()["passing"], false);
         assert_eq!(stand.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn who_does_not_wait_for_a_server_that_is_off_still_tries_a_lost_connection_again() {
+        let is_off = |why: &Trouble| *why == Trouble::Unreached;
+        let does = [Does::Drops(String::new()), Does::Says(200, whole("yes"))];
+        let stand = Stand::new(does, 1 << 20).await;
+        let mut client = stand.client(served(&json!({})), false);
+        client.is_lasting = Box::new(is_off);
+        assert_eq!(asks(&client).await.0, Ok("yes".into()));
+        assert_eq!(stand.asked().len(), 2);
+
+        let mut off = Stand::new([], 1).await;
+        // Nobody listens there any more.
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        off.port = free.local_addr().unwrap().port();
+        drop(free);
+        let mut client = off.client(served(&json!({})), false);
+        client.is_lasting = Box::new(is_off);
+        assert_eq!(asks(&client).await.0, Err(Failed::Lasting));
+    }
+
+    #[test]
+    fn only_a_pinned_question_marks_its_rules_and_its_tool() -> anyhow::Result<()> {
+        let asked = || {
+            let messages = json!([{"role": "system"}, {"role": "user"}]);
+            let tool = json!({"type": "function", "function": {"name": "verdict"}});
+            Question::of_the_filter(json!({"messages": messages, "tool": tool, "max_tokens": 9}))
+        };
+        let served = served(&json!({}));
+        let sent: Value = serde_json::from_slice(&asked().body(&served, false)?)?;
+        let mut pinned: Value = serde_json::from_slice(&asked().pinned().body(&served, false)?)?;
+        assert_eq!(pinned["strata_prefix"], json!({"messages": 1}));
+        pinned.as_object_mut().unwrap().remove("strata_prefix");
+        assert_eq!(pinned, sent);
+        Ok(())
     }
 
     #[tokio::test]

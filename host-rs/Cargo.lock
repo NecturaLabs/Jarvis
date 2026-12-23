@@ -1260,6 +1260,7 @@ dependencies = [
  "jarvis-filter",
  "jarvis-gate",
  "jarvis-local",
+ "jarvis-outgoing",
  "jarvis-program",
  "jarvis-reports",
  "jarvis-secrets",

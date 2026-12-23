@@ -28,8 +28,7 @@ const COMPLETION: &str = "site_completion";
 /// Calls of one request that wait. Each may be megabytes long.
 const MOST_WAITING: usize = 8;
 const CHARS_PER_TOKEN: usize = 4;
-/// How long the model may take over a question of ours, once it is this request's turn.
-const JUDGES: Duration = Duration::from_secs(20);
+/// How long the model may take over it, once it is this request's turn.
 const CHECKS_A_SITE: Duration = Duration::from_secs(12);
 const SITE_TOKENS: u64 = 96;
 
@@ -292,13 +291,8 @@ fn says_complete(said: &Value) -> bool {
 }
 
 impl Asks for Calls {
-    fn ask(&self, mut question: Value) -> Later<'_, Result<Value, NoAnswer>> {
-        Box::pin(async move {
-            let most = question["max_tokens"].as_u64().unwrap_or_default();
-            let (messages, tool) = (question["messages"].take(), question["tool"].take());
-            self.own(&Question::of_ours(messages, tool, most, JUDGES))
-                .await
-        })
+    fn ask(&self, question: Value) -> Later<'_, Result<Value, NoAnswer>> {
+        Box::pin(async move { self.own(&Question::of_the_filter(question)).await })
     }
 }
 

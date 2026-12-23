@@ -134,8 +134,8 @@ struct Has {
     setup: Object,
     log_level: String,
     folders: [PathBuf; 4],
-    /// The folder of the server's own state.
-    state: PathBuf,
+    /// The file with the filters that are switched on and off.
+    filters: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -402,7 +402,7 @@ fn server(has: Has) -> anyhow::Result<Server> {
             engine,
             tools: parts(has.tools),
         }),
-        model: Arc::new(Client::new(Arc::new(model), served, Box::new(|| false))),
+        model: Arc::new(Client::new(Arc::new(model), served, Box::new(|_| false))),
         described: Default::default(),
         limits: Limits {
             chat: has.chat,
@@ -420,7 +420,7 @@ fn server(has: Has) -> anyhow::Result<Server> {
         log_level: has.log_level,
         wire: Arc::new(Nowhere),
         networks: "/proc/net".into(),
-        state: has.state,
+        filters: has.filters,
     })
 }
 

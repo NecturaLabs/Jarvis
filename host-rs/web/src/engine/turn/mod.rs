@@ -179,8 +179,8 @@ pub struct Server {
     /// The way of a command to the web, and where this computer's own networks are told.
     pub wire: Arc<dyn Wire>,
     pub networks: PathBuf,
-    /// The folder of this server's own state, which says which filters are off.
-    pub state: PathBuf,
+    /// The file with the filters that are switched on and off.
+    pub filters: PathBuf,
 }
 
 /// The line of the caller, with what this request waited in it.
@@ -488,7 +488,7 @@ impl<'a> Run<'a> {
         });
         let calls = Calls::new(server.model.clone(), turns.clone(), told);
         let words = std::iter::once(asked.words.clone()).chain(self.steers());
-        let outside = Arc::new(Outside::new(words.collect(), server.state.clone()));
+        let outside = Arc::new(Outside::new(words.collect(), server.filters.clone()));
         // The web is the owner's own: nobody judges where their commands go.
         let judge = Judge::new(calls.clone(), outside.clone());
         let judge = (!asked.is_owner).then(|| Arc::new(judge));

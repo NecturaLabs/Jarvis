@@ -160,7 +160,7 @@ impl Place {
             log_level: "INFO".to_owned(),
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
-            state: folder.path().to_owned(),
+            filters: folder.path().join("filters"),
         };
         Self {
             folder,

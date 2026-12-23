@@ -185,5 +185,10 @@ class LookupFilter:
 
     def lists(self, asker: Asker, found: Found) -> None:
         """Remember what an allowed search listed."""
-        if addresses := known(snapshot_web_state(found)):
+        if addresses := listed(found):
             self.recent.lists(asker.computer, addresses)
+
+
+def listed(found: Found) -> frozenset[str]:
+    """Return the addresses and posts that searches listed."""
+    return known(snapshot_web_state(found))

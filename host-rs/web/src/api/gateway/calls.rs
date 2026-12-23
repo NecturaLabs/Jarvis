@@ -433,7 +433,7 @@ impl Api {
         }
         let question = Question::Model {
             effort: call.effort(),
-            computer: &computer.id,
+            computer: Some(&computer.id),
             words: &call.words,
         };
         let told = self.link.ask(question).await;
@@ -461,6 +461,7 @@ impl Api {
             outcome: Outcome::Stopped,
             spent: None,
         };
+        self.look_ups.recent.said(&caller.computer.id, &call.words);
         let turn = tokio::select! {
             turn = self.turn_of(&caller.computer, call) => turn,
             () = out.gone() => return told.write(caller), // nothing was sent on
