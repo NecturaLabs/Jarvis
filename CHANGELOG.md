@@ -1350,6 +1350,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
 - Jarvis Web replaces a file only with its whole new text. A save that says it holds a part of one is refused at any
   size, and a save whose encoding is not known says so.
+- `jarvisctl update --apply` starts again only what ran before it, also when the update is undone. A model server that
+  was off stays off, and a newer Strata waits until it runs, because Strata's test loads the model.
+- A model server or a voice service that ran before an update and does not come back is tried again. When it still
+  does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis. A
+  model server that cannot start, or a speech process that cannot restart, does not keep the voice service down.
+- An update that is told to end (`systemctl --user stop jarvis-update.service`) brings back what it had stopped, as it
+  does after Ctrl+C, also when it was undoing itself already. The timer's job now has 30 minutes for that. With automatic
+  updates on, the job you have is renewed by the first update after this one.
+- `jarvisctl update` says that a newer Strata waits while the model server is off, and `jarvisctl doctor` gives a
+  command that leaves the model server alone when the speech process does not answer.
+- A changed setting leaves a model server that is off alone: `jarvisctl tools`, `pc-audio`, `wake`, `language` and
+  `profile`, and a setting changed in the chat, restart only the voice service. The voice service itself starts no model
+  server that nobody has started since login.
+- Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
+  Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
   before.
 - A call that `jarvis-tools` cannot read ends by itself: Python does it, and the other calls the program has go on.
