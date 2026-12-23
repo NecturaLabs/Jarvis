@@ -122,11 +122,28 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_check_that_breaks_is_a_no_to_its_own_question() {
-        let mut open = JoinSet::new();
-        let broken = open.spawn(async { panic!("a check broke") });
-        let asked = HashMap::from([(broken.id(), "k1".to_owned())]);
-        let answer = next(&mut open, &mut { asked }).await;
-        assert_eq!(answer, Some(("k1".to_owned(), no(UNCHECKED, "incomplete"))));
+    async fn each_question_has_its_own_answer_and_a_check_that_breaks_is_a_no() {
+        let (mut open, mut asked) = (JoinSet::new(), HashMap::new());
+        for n in 0..MOST {
+            let check = open.spawn(async move {
+                assert_ne!(n, 1, "this check breaks");
+                json!({"ok": true, "of": n})
+            });
+            asked.insert(check.id(), n);
+        }
+        let mut asked = asked
+            .into_iter()
+            .map(|(id, n)| (id, n.to_string()))
+            .collect();
+        let mut answers = HashMap::new();
+        while let Some((question, answer)) = next(&mut open, &mut asked).await {
+            answers.insert(question, answer);
+        }
+        assert!(asked.is_empty());
+        assert_eq!(answers.remove("1"), Some(no(UNCHECKED, "incomplete")));
+        assert_eq!(answers.len(), MOST - 1);
+        for (question, answer) in answers {
+            assert_eq!(answer["of"].to_string(), question);
+        }
     }
 }
