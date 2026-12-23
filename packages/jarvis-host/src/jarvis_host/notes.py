@@ -12,11 +12,7 @@ the conversation it remembers, a call is serious (ADR 0033): it is refused for a
 played over. Nothing asks first (ADR 0041).
 """
 
-import contextlib
-import errno
-import fcntl
 import logging
-import os
 import time
 from typing import TYPE_CHECKING, Any, Final
 
@@ -33,7 +29,7 @@ from jarvis.statefile import StateFile
 from jarvis.wording import owner_only
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Sequence
     from pathlib import Path
 
 NAME = "remember"
@@ -152,7 +148,7 @@ class NotesStore:
         if not note and not remove:
             return Result(_SAID["nothing"], ok=False)
         try:
-            with self._locked():  # the voice and the chat may change them at once
+            with self._file.locked(LOCK_WAIT_S):  # the voice and the chat may change them at once
                 if BOUND in args and args[BOUND] != self._drops(note, remove):
                     return Result(_SAID["changed"], ok=False)
                 gone = self._change(note, remove, heard=heard)
@@ -220,7 +216,9 @@ class NotesStore:
         words (changed or renumbered since the listing), each in the order given. An `OSError`
         means the notes were busy or could not be saved.
         """
-        with self._locked():  # the voice, the chat and the page may change them at once
+        with self._file.locked(
+            LOCK_WAIT_S
+        ):  # the voice, the chat and the page may change them at once
             entries = self._entries()
             gone: list[int] = []
             changed: list[int] = []
@@ -232,25 +230,6 @@ class NotesStore:
                 kept = [entry for i, entry in enumerate(entries, 1) if i not in drop]
                 self.save([text for text, _ in kept], [heard for _, heard in kept])
         return gone, changed
-
-    @contextlib.contextmanager
-    def _locked(self) -> Generator[None]:
-        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock = self._path.with_name(f"{self._path.name}.lock")
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            deadline = time.monotonic() + LOCK_WAIT_S
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise OSError(errno.EWOULDBLOCK, "the notes are busy") from None
-                    time.sleep(0.02)
-            yield
-        finally:
-            os.close(fd)
 
     def operation(self) -> Operation:
         """Return `remember`."""

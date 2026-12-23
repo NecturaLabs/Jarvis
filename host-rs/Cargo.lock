@@ -1140,6 +1140,7 @@ version = "0.1.0"
 dependencies = [
  "jarvis-memory",
  "jarvis-program",
+ "jarvis-services",
  "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-web",
@@ -1147,6 +1148,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]

@@ -15,8 +15,10 @@ own words (`Request.asked_words`). In live nothing is different.
 """
 
 import logging
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -26,7 +28,7 @@ from jarvis.operations import (
 )
 from jarvis.speechlang import LANGUAGES, language_name, named_in
 from jarvis.statefile import StateFile
-from jarvis.wording import HEARD, NEAR_PC_AUDIO, NOT_RUN, SCHEDULED, line, owner_only
+from jarvis.wording import HEARD, NEAR_PC_AUDIO, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,7 +37,10 @@ if TYPE_CHECKING:
 
 NAME = "set_persona"
 FILE_VERSION = 1  # the style file: {"version", "style", "language"}; none before it
-MAX_STYLE = 300
+_FACTS: Final[dict[str, Any]] = contract.MEMORY_TOOLS["persona"]
+_SAID: Final[dict[str, str]] = _FACTS["said"]
+MAX_STYLE: Final[int] = _FACTS["characters"]
+LOCK_WAIT_S: float = _FACTS["wait_s"]  # how long a change waits for another program's
 log = logging.getLogger(__name__)
 
 
@@ -73,34 +78,48 @@ def style_note(style: str, language: str = "", *, heard: bool = False) -> str:
     return note
 
 
+@dataclass(frozen=True, slots=True)
+class Style:
+    """How Jarvis talks for now: the style, the language of replies ("": English), whose it is."""
+
+    words: str = ""
+    language: str = ""
+    heard: bool = False  # the style was set from PC audio (the sandbox's contained call)
+
+
 class PersonaStore:
-    """The owner's current style, in a private file (`style` reads it, `save` writes it)."""
+    """The owner's current style, in a private file (`kept` reads it, `save` writes it)."""
 
     def __init__(self, path: Path) -> None:
         """Keep the style in `path` (mode 0600)."""
         super().__init__()
+        self._path = path
         self._file = StateFile(path, FILE_VERSION, "the saved style")
 
-    def _kept(self) -> dict[str, object]:
-        return self._file.read() or {}
+    def kept(self) -> Style:
+        """Return what is kept now, all of one change; nothing when the file cannot be read."""
+        kept = self._file.look() or {}
+        style, language = kept.get("style"), kept.get("language")
+        words = style.strip()[:MAX_STYLE] if isinstance(style, str) else ""
+        known = isinstance(language, str) and language in LANGUAGES
+        return Style(words, language if known else "", bool(words) and kept.get("heard") is True)
 
     def style(self) -> str:
         """Return the style kept now, "" when none is or the file cannot be read."""
-        style = self._kept().get("style")
-        return style.strip()[:MAX_STYLE] if isinstance(style, str) else ""
+        return self.kept().words
 
     def language(self) -> str:
         """Return the code of the language replies are written and spoken in, "" for English."""
-        language = self._kept().get("language")
-        return language if isinstance(language, str) and language in LANGUAGES else ""
+        return self.kept().language
 
     def heard(self) -> bool:
         """Whether the style kept now was set from PC audio (the sandbox's contained call)."""
-        return bool(self.style()) and self._kept().get("heard") is True
+        return self.kept().heard
 
     def note(self) -> str:
         """Return the system prompt's note for the style and language kept now (`style_note`)."""
-        return style_note(self.style(), self.language(), heard=self.heard())
+        kept = self.kept()
+        return style_note(kept.words, kept.language, heard=kept.heard)
 
     def web_note(self) -> str:
         """Only the style affects written replies. Preserve the supplied text."""
@@ -126,25 +145,41 @@ class PersonaStore:
         request = current_request()
         if request is None or not request.owner_asked or request.scheduled or request.pc_overlap:
             raise OperationRefusedError(owner_only("change how you talk", _because(request)))
+        return self._change(args, request)
+
+    def _change(self, args: dict[str, Any], request: Request) -> Result:
+        """Make a change that the user's own request asks for, and say how Jarvis talks now.
+
+        Raises:
+            OperationError: the file was busy or could not be saved.
+        """
         if "style" not in args and "language" not in args:
-            return _changed(args, "", "")  # nothing to change: nothing is written
-        # Left out, the style and the language each stay as they are; "" ends them.
-        style = str(args["style"]).strip() if "style" in args else self.style()
-        language = str(args["language"]) if "language" in args else self.language()
-        if language and language != self.language() and not named_in(request.asked_words, language):
-            msg = (
-                f"the words of this request do not name {language_name(language)}, and "
-                "the language changes only when they name one. Leave the language out."
-            )
-            raise OperationRefusedError(msg)
-        # A style a request heard in PC audio wrote stays marked until the owner's own replaces it.
-        heard = request.foreign if "style" in args else self.heard()
+            return Result(_SAID["nothing"], ok=False)
         try:
-            self.save(style, language, heard=heard)
+            with self._file.locked(LOCK_WAIT_S):  # the voice and the chat may change it at once
+                now = self._merged(args, request)
+                self.save(now.words, now.language, heard=now.heard)
         except OSError as exc:
-            msg = "the style could not be saved. Tell the owner in a few words."
-            raise OperationError(msg) from exc
-        return _changed(args, style, language)
+            raise OperationError(_SAID["not_saved"]) from exc
+        return _changed(args, now)
+
+    def _merged(self, args: dict[str, Any], request: Request) -> Style:
+        """Return what is kept now with a change in it: "" ends one, and what is left out stays.
+
+        Raises:
+            OperationRefusedError: it names a language that the request's words do not.
+        """
+        now = self.kept()
+        if "language" in args:
+            language = str(args["language"])
+            if language not in {"", now.language} and not named_in(request.asked_words, language):
+                msg = _SAID["not_named"].format(language=language_name(language))
+                raise OperationRefusedError(msg)
+            now = replace(now, language=language)
+        if "style" in args:
+            # One that PC audio wrote stays marked until the owner's own replaces it.
+            now = replace(now, words=str(args["style"]).strip(), heard=request.foreign)
+        return now
 
     def operation(self, *, spoken: bool = True) -> Operation:
         """Return `set_persona`."""
@@ -207,26 +242,20 @@ def _because(request: Request | None) -> str:
     return NEAR_PC_AUDIO if request.pc_overlap else ""
 
 
-def _changed(args: dict[str, Any], style: str, language: str) -> Result:
-    """Return what the model is told after `set_persona`: what changed, and nothing else."""
-    parts: list[str] = []
-    if "style" in args:
-        parts.append("you talk in that style" if style else "you talk in your own way again")
-    if "language" in args:
-        said = language_name(language) if language else "English"
-        parts.append(f"you write and speak {said}{'' if language else ' again'}")
-    if not parts:
-        return Result(
-            line(NOT_RUN, "nothing was given to change", "Give a style, a language or both."),
-            ok=False,
-        )
-    news = ("style" in args and style) or ("language" in args and language)
-    step = (
-        "Answer this request that way, without saying that you switched."
-        if news
-        else "Say so in a few words or not at all."
-    )
-    # A style can name someone with a voice of their own: say what this call never changes, so
-    # a voice asked for in the same breath still needs its own tool.
-    scope = "This changes only your words, not the voice you speak in."
-    return Result(f"From now on {' and '.join(parts)}. {scope} {step}")
+def _changed(args: dict[str, Any], now: Style) -> Result:
+    """Return what the model is told after `set_persona`: what changed, and nothing else.
+
+    A style can name someone with a voice of their own, so it also says what this never changes: a
+    voice asked for in the same breath still needs its own tool.
+    """
+    style = _SAID["style" if now.words else "own_way"]
+    named = language_name(now.language)
+    language = _SAID["language" if now.language else "english"].format(language=named)
+    if "language" not in args:
+        changes = style
+    elif "style" not in args:
+        changes = language
+    else:
+        changes = _SAID["both"].format(style=style, language=language)
+    news = ("style" in args and now.words) or ("language" in args and now.language)
+    return Result(_SAID["new" if news else "back"].format(changes=changes))

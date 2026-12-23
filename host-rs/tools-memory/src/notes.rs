@@ -10,7 +10,7 @@ use jarvis_system::{scope::Stop, state::State, until::Until};
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
-use crate::{Done, Failed, Kind, Step, Told, facts, number, request::Facts, spaced, told, words};
+use crate::{Done, Failed, Step, Told, facts, number, request::Facts, spaced, told, words};
 
 pub const NAME: &str = "remember";
 /// The argument that holds a call to the notes it takes away.
@@ -90,10 +90,7 @@ impl<'a> Notes<'a> {
         let lock = self.state.lock(Until::after(facts::notes().wait()))?;
         let lock = lock.ok_or(io::ErrorKind::WouldBlock)?;
         if self.stop.is_set() {
-            return Ok(Err(Failed {
-                kind: Kind::Stopped,
-                text: String::new(),
-            }));
+            return Ok(Err(Failed::stopped()));
         }
         let mut notes = self.kept();
         if bound.is_some_and(|bound| *bound != json!(drops(notes.clone(), note, remove))) {

@@ -1,0 +1,11 @@
+{
+  "spoken": {
+    "es": {"name": "Spanish", "espeak": "es", "called": ["Spanish", "Castilian", "Español", "Castellano"]},
+    "fr": {"name": "French", "espeak": "fr", "called": ["French", "Français"]},
+    "hi": {"name": "Hindi", "espeak": "hi", "called": ["Hindi", "हिन्दी", "हिंदी"]},
+    "it": {"name": "Italian", "espeak": "it", "called": ["Italian", "Italiano"]},
+    "ja": {"name": "Japanese", "espeak": "ja", "called": ["Japanese", "日本語", "にほんご", "Nihongo"]},
+    "pt-br": {"name": "Brazilian Portuguese", "espeak": "pt-br", "called": ["Portuguese", "Português"]},
+    "zh": {"name": "Mandarin Chinese", "espeak": "cmn", "called": ["Mandarin", "Chinese", "中文", "汉语", "漢語", "普通话", "Putonghua"]}
+  }
+}

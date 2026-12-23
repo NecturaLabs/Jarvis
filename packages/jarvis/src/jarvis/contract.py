@@ -105,5 +105,7 @@ SHELL: Final[dict[str, Any]] = _read("shell")
 CODING: Final[dict[str, Any]] = _read("coding")
 # What an update brings and says, the same in Python and in Rust.
 UPDATES: Final[dict[str, Any]] = _read("updates")
+# The languages Jarvis speaks, the same in Python and in Rust.
+LANGUAGES: Final[dict[str, Any]] = _read("languages")
 # The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
 PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")

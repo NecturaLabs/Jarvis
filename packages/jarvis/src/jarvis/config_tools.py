@@ -12,11 +12,12 @@ class ToolsConfig(BaseModel):
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
-    windows and installed programs, `memory` long-term memory, `commands` shell commands,
-    `processes` running programs, `artifacts` what Jarvis saves under `artifacts/`, `calculate`
-    sums, `schedule` reminders and scheduled requests, and `guides` the guides the model reads. With
-    `gate` on `compare` Python decides whether a call may run and the program is asked too. Empty
-    `program`: the one built in the checkout's `host-rs/`.
+    windows and installed programs, `memory` what Jarvis keeps about the user (memories, notes, how
+    it talks, their details), `commands` shell commands, `processes` running programs, `artifacts`
+    what Jarvis saves under `artifacts/`, `calculate` sums, `schedule` reminders and scheduled
+    requests, and `guides` the guides the model reads. With `gate` on `compare` Python decides
+    whether a call may run and the program is asked too. Empty `program`: the one built in the
+    checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

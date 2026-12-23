@@ -15,7 +15,7 @@ import httpx
 import pytest
 from scripted_program import VERSION, scripts
 
-from jarvis import logfiles, logline
+from jarvis import logfiles, logline, paths
 from jarvis.config import Config, OwnerConfig, ToolsConfig, WeatherConfig
 from jarvis.operations import (
     OperationError,
@@ -147,23 +147,31 @@ def test_a_call_says_that_its_request_has_ended_already(program: Make) -> None:
     assert [call["stopped"] for call in calls] == [False, False, True]
 
 
-def test_the_program_gets_only_the_way_to_systemd_and_where_the_state_is(
+def test_the_program_gets_only_the_way_to_systemd_and_where_the_users_folders_are(
     program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name in hostprogram.SESSION:  # it runs videos' programs in scopes of the user's
         monkeypatch.setenv(name, "/nonexistent")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
     monkeypatch.setenv("JARVIS_TEST_SECRET", "x")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "not/whole")  # is no folder: the usual one holds
     script = program(
-        "answer(hear(), env=sorted(os.environ), cwd=os.getcwd(),"
-        " files=os.listdir('/proc/self/fd'))\n"
+        "answer(hear(), env=dict(os.environ), cwd=os.getcwd(), files=os.listdir('/proc/self/fd'))\n"
     )
 
     said = _ask(script.link)
 
     assert said is not None
-    ours = [name for name in said["env"] if name != "LC_CTYPE"]  # Python's own, in the script
-    assert ours == sorted([*hostprogram.SESSION, hostprogram.STATE])
+    env = said["env"]
+    env.pop("LC_CTYPE", None)  # Python's own, in the script
+    home = Path.home()
+    assert env == dict.fromkeys(hostprogram.SESSION, "/nonexistent") | {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(paths.xdg_data_home()),
+        "XDG_STATE_HOME": str(paths.xdg_state_home()),
+    }
+    assert {*env} == {*hostprogram.SESSION, *hostprogram.FOLDERS}
     assert said["cwd"] == "/"
     # The socket, its errors, nowhere for output, and the listing itself; Python opens the script.
     assert len(said["files"]) <= 5

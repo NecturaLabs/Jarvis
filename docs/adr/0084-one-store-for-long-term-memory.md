@@ -1,6 +1,6 @@
 # ADR: One Rust store holds long-term memory, and Python asks it
 
-**Status:** accepted; amended 2026-12-23: the notes follow the same setting
+**Status:** accepted; amended 2026-12-23: notes, style and details follow the same setting
 **Date:** 2026-12-22
 **Amends:** [ADR 0040](0040-long-term-memory.md)
 
@@ -97,7 +97,7 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **Not measured:** the calls on a slow disk. That `uv sync` needs Cargo
   for option 2 is how such builds work; it was not tried here.
 
-## Amendment (2026-12-23): the notes follow the same setting
+## Amendment (2026-12-23): notes, style and details follow the same setting
 
 `remember` changes the notes, a small JSON file and not the memories' database. With `[tools] memory = "rust"`
 `jarvis-tools` makes these changes too, so that one setting covers what Jarvis keeps for the user.
@@ -106,6 +106,15 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
   It is written through `host-rs/system/src/state.rs`, as the reminders are.
 - No copy is made before the first change: the format is the same, and either side can go back to the other.
 - Python still makes the list for the prompt and forgets notes for the Memories page.
+
+`set_persona` (`persona.json`) and `set_owner_details` (`[owner]` in `config.toml`) are the rest of what Jarvis keeps about
+the user on request, so they follow the setting as well, by the same rules.
+
+- `persona.json` has a lock now (`persona.json.lock`), in Python too: the style and the language can change at the same moment.
+- `config.toml` is saved as `jarvisctl` saves it (`Place::save_what`), under the lock of `config.save`: only the details that
+  were given change.
+- The program is told where the user's folders are (`HOME` and the three `XDG_*_HOME`), so that it can tell their settings
+  from an account's.
 
 ## Related
 

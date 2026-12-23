@@ -10,10 +10,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis.longterm.ops import uncertain
-from jarvis.operations import Result, current_request
-from jarvis_host.memoryprogram import SESSION, WITHIN_S
+from jarvis.operations import Result
 from jarvis_host.notes import NAME, NotesStore
-from jarvis_host.rustmemory import known, raise_failed
+from jarvis_host.rustmemory import ask
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,28 +31,15 @@ class RustNotesStore(NotesStore):
 
     def _ask(self, step: str, args: dict[str, Any]) -> dict[str, Any] | None:
         """Return what the program did, None when Python must do it and empty when nobody knows."""
-        request = current_request()
-        asked = {
-            "step": step,
-            "args": args,
-            "request": known(request),
-            "whose": "account" if self._person == "user" else "owner",
-        }
-        try:
-            said = self._program.call(
-                NAME,
-                asked,
-                session=SESSION,
-                within=WITHIN_S,
-                setting={"file": str(self._path.absolute())},
-                stopped=None if request is None else request.cancelled,
-            )
-        except TimeoutError:
-            return {}
-        if not said:
-            return said
-        raise_failed(said, "the notes were")
-        return said["done"]
+        return ask(
+            self._program,
+            NAME,
+            args,
+            self._path,
+            person=self._person,
+            what="the notes were",
+            step=step,
+        )
 
     @override
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:

@@ -57,6 +57,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   days. A request waits at most a quarter of a second for its memories.
 - `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
   `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
+- With the same setting, `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
+  same answers. A style and a language set at the same moment are now both kept, in Python too.
 - `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
   `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public

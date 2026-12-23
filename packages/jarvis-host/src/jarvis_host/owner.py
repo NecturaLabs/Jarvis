@@ -14,11 +14,11 @@ played over. Nothing asks first (ADR 0041).
 """
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import ValidationError
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.config import MAX_ABOUT, MAX_BIRTHDAY, MAX_OWNER_NAME, MAX_PRONOUNS, OwnerConfig
 from jarvis.operations import (
     Operation,
@@ -27,7 +27,7 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.wording import NOT_RUN, line, owner_only
+from jarvis.wording import owner_only
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,6 +39,7 @@ FIELDS = {
     "birthday": MAX_BIRTHDAY,
     "about": MAX_ABOUT,
 }
+_SAID: Final[dict[str, str]] = contract.MEMORY_TOOLS["details"]["said"]
 SERIOUS = "outside text came into this request or the conversation it remembers"
 log = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ class OwnerDetails:
         if seen != self._seen:
             try:
                 self._owner = config.load(self._path).owner
-            except (config.ConfigError, OSError) as exc:
+            except (config.ConfigError, OSError, UnicodeDecodeError) as exc:
                 log.warning("the owner's details could not be read: %s", exc)
             else:
                 self._seen = seen
@@ -113,36 +114,35 @@ class OwnerDetails:
         request = current_request()
         if request is None or not request.owner_asked or request.scheduled:
             raise OperationRefusedError(owner_only(f"change the {self._person}'s details"))
+        return self._change(args)
+
+    def _change(self, args: dict[str, Any]) -> Result:
+        """Make a change that the user's own request asks for, and say what it saved.
+
+        Raises:
+            OperationError: the file cannot be used, was busy or could not be saved.
+        """
         given = {field: str(args[field]) for field in FIELDS if field in args}
         if not given:
-            return Result(line(NOT_RUN, "no detail was given", "Give one to set."), ok=False)
+            return Result(_SAID["nothing"], ok=False)
         try:
             base = config.load(self._path)
             owner = OwnerConfig.model_validate({**base.owner.model_dump(), **given})
-        except config.ConfigError as exc:
-            msg = (
-                "the profile settings could not be read, so nothing was saved."
-                if self._web
-                else "the config file is not valid, so nothing was saved. "
-                "Tell the owner to run jarvisctl doctor."
-            )
-            raise OperationError(msg) from exc
+        except (config.ConfigError, OSError, UnicodeDecodeError) as exc:
+            raise OperationError(_SAID["not_valid_web" if self._web else "not_valid"]) from exc
         except ValidationError:
-            return Result(
-                line(NOT_RUN, "a detail is not one short line", "Shorten it and try again."),
-                ok=False,
-            )
+            return Result(_SAID["not_one_line"], ok=False)
         try:
             config.save(base.model_copy(update={"owner": owner}), self._path, base=base)
         except (OSError, TimeoutError, config.ConfigError) as exc:
-            msg = f"the details could not be saved. Tell the {self._person} in a few words."
-            raise OperationError(msg) from exc
+            raise OperationError(_SAID["not_saved"].format(person=self._person)) from exc
         self._seen = None  # read the saved file at the next request
+        now = {field: getattr(owner, field) for field in given}
         done = "; ".join(
-            f"{field}: {getattr(owner, field)}" if getattr(owner, field) else f"{field} cleared"
-            for field in given
+            _SAID["set" if value else "cleared"].format(field=field, value=value)
+            for field, value in now.items()
         )
-        return Result(f"Saved the {self._person}'s details ({done}). Say so in a few words.")
+        return Result(_SAID["done"].format(person=self._person, done=done))
 
     def operation(self) -> Operation:
         """Return `set_owner_details`."""

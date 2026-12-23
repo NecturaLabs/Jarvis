@@ -245,7 +245,15 @@ The output omits prompts, answers and tool arguments.
 
 **Owns.** `set_persona` and `PersonaStore`: a style the owner asks Jarvis to talk in for now ("like a pirate"), written by the model in a few words (at most 300 characters), kept in `~/.local/state/jarvis/persona.json` (0600) with the language chosen to speak (`speechlang.py`) until an empty style and language reset it, and read by the agent at the start of each request (`Agent._follow_style`), which adds it to the system prompt as a note that shapes only the wording. Only the owner's own request changes it: never one heard in PC audio, granted or not, one PC audio played just before, a scheduled one, or one begun by a note that a question went unanswered ([ADR 0031](../adr/0031-pc-audio-authority.md), amended 2026-12-03). With outside text in the conversation it is an action like any other, and runs at once ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)). A new language is taken only when the owner's words in the request name it, in English, in that language or by its code in capitals (`speechlang.named_in`); otherwise the call is refused and audited, and the language stays. In the sandbox a request heard in PC audio may set the sandbox's own persona (`set_persona` is contained, [ADR 0043](../adr/0043-sandbox-environment.md)), naming a language in the words it said (`Request.asked_words`); in live it never can. A style set from PC audio in the sandbox is stored with `heard` and reaches the prompt as what people heard in PC audio asked for, not the owner (`style_note(heard=True)`).
 
+A change holds the file's lock (`persona.json.lock`, `flock`) from its first look to its last word. `kept` reads the style, the language and whose the style is at once.
+
 **Must not.** Change a tool, a rule or a class; claim to be a real person.
+
+### `rustpersona.py`
+
+**Owns.** `persona_store` and `owner_details`: what `[tools] memory` chooses for `set_persona` and `set_owner_details`, and `RustPersonaStore` and `RustOwnerDetails`, whose changes `jarvis-tools` makes (`host-rs/tools-memory/src/persona.rs`, `details.rs`) in the same files under the same locks (`persona.json.lock`; `.config.toml.lock`, as `config.save`). Python checks whose request it is, and the program checks it again; a request that does not say all of it is refused. Python still writes the notes for the prompt and words a change (`spoken_summary`). It makes a change itself only when the program did not take the call. The program gets the words of a request only when a language is asked for. A change of a request that ended before it was made is not made, and Jarvis says so.
+
+**Must not.** Make a change again that was sent; log a word of either.
 
 ### `notes.py`
 

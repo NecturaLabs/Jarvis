@@ -2,13 +2,20 @@
 //! and `tests/test_longterm_ops.py` hold the answers to Python's.
 use super::*;
 
-const FACTS: [&str; 5] = ["owner_asked", "heard", "scheduled", "outside", "told_empty"];
+const FACTS: [&str; 6] = [
+    "owner_asked",
+    "heard",
+    "scheduled",
+    "outside",
+    "overlap",
+    "told_empty",
+];
 
 /// The user's own request, with nothing from outside in it.
 fn own() -> Value {
     json!({
         "owner_asked": true, "heard": false, "scheduled": false, "outside": false,
-        "told_empty": false,
+        "overlap": false, "told_empty": false,
     })
 }
 
@@ -69,7 +76,7 @@ fn a_call_that_does_not_say_all_of_its_request_is_refused() {
             }
         }
     }
-    assert_eq!(refused, 5 * 4 * 3);
+    assert_eq!(refused, 6 * 4 * 3);
     assert_eq!(count(&setting), 1);
 }
 
@@ -130,7 +137,12 @@ fn an_account_never_gets_the_file_of_the_owner() {
     let profile = folder.path().join("profile/state/jarvis");
     std::fs::create_dir_all(&profile).unwrap();
     let theirs = profile.join("memory.sqlite");
-    for own in [state.join("jarvis-host"), state.join("jarvis-host/sandbox")] {
+    for own in [
+        state.join("jarvis-host"),
+        state.join("jarvis-host/sandbox"),
+        folders.config.join("jarvis-host"),
+        folders.config.join("jarvis-host/sandbox"),
+    ] {
         let file = own.join("memory.sqlite");
         assert!(!Whose::Account.may_have(&file, &folders), "not there yet");
         std::fs::create_dir_all(&own).unwrap();
@@ -318,7 +330,7 @@ fn only_the_users_own_request_changes_a_note() {
             }
         }
     }
-    for mix in 0..32 {
+    for mix in 0..64 {
         let facts: Vec<_> = (0..FACTS.len()).map(|bit| mix >> bit & 1 != 0).collect();
         let request: Map<_, _> = FACTS
             .iter()
@@ -368,4 +380,175 @@ fn a_change_held_to_other_notes_is_not_made() {
         assert_eq!(said["done"]["ok"], false);
     }
     assert_eq!(text_of(&setting), before);
+}
+
+/// What the cases of the style and the details say of a request, on top of the user's own.
+fn request_of(case: &Value) -> Value {
+    let mut request = own();
+    for (name, fact) in case["request"].as_object().into_iter().flatten() {
+        let name = if name == "foreign" { "heard" } else { name };
+        request[name] = fact.clone();
+    }
+    request
+}
+
+/// An answer as the cases write it.
+fn as_case(said: &Value) -> Value {
+    let failed = &said["failed"];
+    match failed["kind"].as_str() {
+        Some(kind) => json!({kind: failed["text"]}),
+        None => json!({"text": said["done"]["text"], "ok": said["done"]["ok"]}),
+    }
+}
+
+fn cases(of: &str) -> Vec<Value> {
+    let cases = include_str!("../../../contracts/cases/persona.json");
+    let mut cases: Value = serde_json::from_str(cases).unwrap();
+    serde_json::from_value(cases[of].take()).unwrap()
+}
+
+/// A folder for one file with this text in it, or without the file.
+fn file(name: &str, text: Option<&str>) -> (tempfile::TempDir, Value) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join(name);
+    if let Some(text) = text {
+        std::fs::write(&file, text).unwrap();
+        let private = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        std::fs::set_permissions(&file, private).unwrap();
+    }
+    (folder, json!({"file": file}))
+}
+
+/// `tests/test_persona.py` holds Python to the same cases.
+#[test]
+fn the_shared_cases_of_the_style() {
+    let cases = cases(persona::NAME);
+    assert!(cases.len() >= 40);
+    for case in cases {
+        let (_folder, setting) = file("persona.json", case["before"].as_str());
+        let (args, words) = (&case["args"], &case["words"]);
+        let args =
+            json!({"args": args, "request": request_of(&case), "whose": "owner", "words": words});
+        let said = call(persona::NAME, args, setting.clone(), &Stop::default()).unwrap();
+        assert_eq!(as_case(&said), case["said"], "{}", case["about"]);
+        let after = text_of(&setting);
+        assert_eq!(
+            after.as_deref(),
+            case["after"].as_str(),
+            "{}",
+            case["about"]
+        );
+    }
+}
+
+/// `tests/test_owner.py` holds Python to the same cases, and reads the rest of the file as well.
+#[test]
+fn the_shared_cases_of_the_details() {
+    let folders = jarvis_settings::folders::Folders::of_user().unwrap();
+    let newest = jarvis_settings::newest();
+    let cases = cases(details::NAME);
+    assert!(cases.len() >= 25);
+    for case in cases {
+        let before = case["before"].as_str().map(|text| {
+            text.replace("{version}", &newest.to_string())
+                .replace("{newer}", &(newest + 1).to_string())
+        });
+        let (_folder, setting) = file("config.toml", before.as_deref());
+        let whose = case.get("whose").cloned().unwrap_or_else(|| json!("owner"));
+        let args = case["args"].clone();
+        let said = asked(details::NAME, args, request_of(&case), whose, &setting);
+        assert_eq!(as_case(&said), case["said"], "{}", case["about"]);
+        let after = text_of(&setting);
+        if case["after"].is_null() {
+            assert_eq!(after, before, "{}", case["about"]);
+            continue;
+        }
+        let after = after.unwrap();
+        for comment in case["after"]["comments"].as_array().unwrap() {
+            assert!(
+                after.contains(comment.as_str().unwrap()),
+                "{}",
+                case["about"]
+            );
+        }
+        let settings = jarvis_settings::parse(&after, &folders).unwrap().values;
+        for (name, now) in settings["owner"].as_object().unwrap() {
+            let says = case["after"]["says"]["owner"].get(name);
+            assert_eq!(*now, says.cloned().unwrap_or_else(|| json!("")), "{name}");
+        }
+    }
+}
+
+/// The style and the details, each in a file that is there, with a change of it.
+fn kept() -> [(&'static str, Value, tempfile::TempDir, Value); 2] {
+    let style = r#"{"style": "Short.", "language": "fr", "version": 1}"#;
+    let (one, style) = file("persona.json", Some(style));
+    let (other, settings) = file("config.toml", Some("[owner]\nname = \"Sam\"\n"));
+    [
+        (persona::NAME, json!({"style": "a pirate"}), one, style),
+        (details::NAME, json!({"name": "Alex"}), other, settings),
+    ]
+}
+
+#[test]
+fn only_the_users_own_request_changes_the_style_and_the_details() {
+    for (name, args, _folder, setting) in kept() {
+        let before = text_of(&setting);
+        for fact in FACTS {
+            for unknown in [None, Some(Value::Null), Some(json!("no")), Some(json!(0))] {
+                let mut request = own();
+                match unknown.clone() {
+                    None => drop(request.as_object_mut().unwrap().remove(fact)),
+                    Some(value) => request[fact] = value,
+                }
+                let said = asked(name, args.clone(), request, json!("owner"), &setting);
+                assert_eq!(
+                    said["failed"]["kind"], "refused",
+                    "{name} {fact} {unknown:?}"
+                );
+            }
+        }
+        for whose in [Value::Null, json!("Owner"), json!("web")] {
+            let said = asked(name, args.clone(), own(), whose, &setting);
+            assert_eq!(said["failed"]["kind"], "refused", "{name}");
+        }
+        for mix in 0..64 {
+            let facts: Vec<_> = (0..FACTS.len()).map(|bit| mix >> bit & 1 != 0).collect();
+            let names = FACTS.iter().zip(&facts);
+            let request: Map<_, _> = names
+                .map(|(name, is)| ((*name).to_owned(), (*is).into()))
+                .collect();
+            let is_own = facts[0] && !facts[2] && !(name == persona::NAME && facts[4]);
+            if is_own {
+                continue; // the shared cases have it
+            }
+            let said = asked(name, args.clone(), request.into(), json!("owner"), &setting);
+            assert_eq!(said["failed"]["kind"], "refused", "{name} {facts:?}");
+        }
+        assert_eq!(text_of(&setting), before, "{name}");
+    }
+}
+
+#[test]
+fn a_change_of_the_style_or_the_details_that_nobody_waits_for_is_not_made() {
+    for (name, args, _folder, setting) in kept() {
+        let before = text_of(&setting);
+        let stop = Stop::default();
+        stop.set();
+        let args = json!({"args": args, "request": own(), "whose": "owner"});
+        let said = call(name, args, setting.clone(), &stop).unwrap();
+        assert_eq!(said["failed"]["kind"], "stopped", "{name}: {said}");
+        assert_eq!(text_of(&setting), before, "{name}");
+    }
+}
+
+/// The settings file has one name, and no other file is taken for it.
+#[test]
+fn the_details_go_into_no_other_file() {
+    let (folder, setting) = file("other.toml", Some("[owner]\n"));
+    let args = json!({"name": "Alex"});
+    let said = asked(details::NAME, args, own(), json!("owner"), &setting);
+    assert_eq!(said["failed"]["kind"], "failed");
+    assert_eq!(text_of(&setting).as_deref(), Some("[owner]\n"));
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 }

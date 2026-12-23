@@ -21,6 +21,8 @@ pub struct Facts {
     scheduled: bool,
     /// Outside text came into it, or into the conversation it remembers.
     outside: bool,
+    /// PC audio played just before it, so what was heard may not have been the user.
+    pub overlap: bool,
     /// It was told already that nothing is kept.
     pub told_empty: bool,
 }
@@ -33,6 +35,7 @@ impl Facts {
             heard: fact("heard")?,
             scheduled: fact("scheduled")?,
             outside: fact("outside")?,
+            overlap: fact("overlap")?,
             told_empty: fact("told_empty")?,
         })
     }
@@ -52,12 +55,20 @@ impl Facts {
         if self.is_own() {
             return Ok(());
         }
-        let because = match (self.heard, self.scheduled) {
-            (true, _) => "_heard",
-            (_, true) => "_scheduled",
-            _ => "",
+        let why = match self.instead() {
+            "" => what.to_owned(),
+            instead => format!("{what}_{instead}"),
         };
-        Err(Failed::refused(refused(&format!("{what}{because}"))))
+        Err(Failed::refused(refused(&why)))
+    }
+
+    /// What it was instead of the user's own request, if that is known.
+    pub fn instead(self) -> &'static str {
+        match (self.heard, self.scheduled) {
+            (true, _) => "heard",
+            (_, true) => "scheduled",
+            _ => "",
+        }
     }
 
     /// Whether what it saves is marked as saved beside outside text.
@@ -99,12 +110,14 @@ impl Whose {
             || Folders::of_user().is_some_and(|folders| self.may_have(file, &folders))
     }
 
-    /// The same for the user with these folders.
+    /// The same for the user with these folders, for what Jarvis keeps and for the settings.
     pub fn may_have(self, file: &Path, folders: &Folders) -> bool {
-        let own = folders.state.join("jarvis-host");
-        // The sandbox is the owner's trial of Jarvis, with memories of its own.
-        let owns = [own.join("sandbox"), own];
-        self == Self::Owner || !owns.iter().any(|own| is_in(file, own))
+        self == Self::Owner
+            || ![&folders.state, &folders.config].iter().any(|home| {
+                let own = home.join("jarvis-host");
+                // The sandbox is the owner's trial of Jarvis, with files of its own.
+                is_in(file, &own.join("sandbox")) || is_in(file, &own)
+            })
     }
 }
 
