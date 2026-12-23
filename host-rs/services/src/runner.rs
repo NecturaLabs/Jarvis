@@ -16,7 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, kill_process},
+};
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
     flag,
@@ -235,7 +238,7 @@ impl Ways for Runner<'_> {
         let mut command = self.command(call);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         if !call.started_by.is_empty() && !self.has(&call.args[0]) {
-            return Err(named(&io::ErrorKind::NotFound.into(), call));
+            return Err(named(&Errno::NOENT.into(), call));
         }
         let mut child = command.spawn().map_err(|why| named(&why, call))?;
         let start = call.only_start;
