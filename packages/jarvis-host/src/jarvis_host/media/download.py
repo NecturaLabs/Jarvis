@@ -597,22 +597,9 @@ class Downloads:
     def operations(self) -> Sequence[Operation]:
         """Return `media_download`."""
         return (
-            Operation(
+            Operation.of(
                 "media_download",
-                "Download a video, or only its sound, from a web address the owner gave, into "
-                "Downloads. Runs in the background and says when done. No playlists or live.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "url": {"type": "string", "maxLength": 2000},
-                        "kind": {"type": "string", "enum": ["video", "audio"]},
-                    },
-                    "required": ["url", "kind"],
-                    "additionalProperties": False,
-                },
                 self._start,
-                side_effect=True,
-                targets=("url",),
                 spoken_summary=lambda args: (
                     f"download the {args.get('kind', 'video')} from "
                     f"{urlsplit(str(args.get('url', ''))).hostname or 'that address'}"

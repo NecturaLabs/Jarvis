@@ -64,7 +64,6 @@ from jarvis_host.pc.serious import serious_command
 from jarvis_host.pc.shell import (
     DESCRIPTION,
     HEADROOM,
-    MAX_COMMAND,
     PATH,
     SETPRIV,
     STOPPED,
@@ -493,68 +492,19 @@ class CodingShell:
             return []
         keeps = self._config.max_background > 0
         return [
-            Operation(
+            Operation.of(
                 "run_command",
-                "Run a shell command in a project folder, as a developer would at a terminal: "
-                "git, tests, linters, a build. It runs headless in a sandbox that can write "
-                "only that folder and reaches the network; everything it starts is stopped when "
-                f"it ends, after at most {self._config.timeout_s:g} seconds."
-                + (
-                    " With background, it keeps running instead (a dev server for the owner to "
-                    "try): it gets a free port in $PORT, must listen on 127.0.0.1, and its id "
-                    "stops it (stop_command)."
-                    if keeps
-                    else ""
-                ),
-                {
-                    "type": "object",
-                    "properties": {
-                        "command": {"type": "string", "minLength": 1, "maxLength": MAX_COMMAND},
-                        "folder": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 4096,
-                            "description": "The project folder to run it in.",
-                        },
-                        **(
-                            {
-                                "background": {
-                                    "type": "boolean",
-                                    "description": "Keep it running (a dev server).",
-                                }
-                            }
-                            if keeps
-                            else {}
-                        ),
-                    },
-                    "required": ["command", "folder"],
-                    "additionalProperties": False,
-                },
                 self.run,
-                targets=(),  # a command of a project's own files: its sandbox is the limit
+                {"seconds": f"{self._config.timeout_s:g}", "keeps": keeps},
                 spoken_summary=self._summary,
                 prepare=self._prepare,
                 serious=self.serious,
-                audit_text=False,
             ),
             *(
                 [
-                    Operation(
+                    Operation.of(
                         "stop_command",
-                        "Stop a command run_command keeps running in the background, by its id, "
-                        "once the owner no longer needs it.",
-                        {
-                            "type": "object",
-                            "properties": {
-                                "id": {"type": "string", "minLength": 1, "maxLength": 20}
-                            },
-                            "required": ["id"],
-                            "additionalProperties": False,
-                        },
                         self.stop,
-                        side_effect=True,
-                        targets=(),  # the id run_command gave
-                        spoken_summary=lambda a: f"stop background command {a.get('id', '')}",
                     )
                 ]
                 if keeps

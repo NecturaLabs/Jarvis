@@ -147,19 +147,12 @@ class OwnerDetails:
 
     def operation(self) -> Operation:
         """Return `set_owner_details`."""
-        properties: dict[str, Any] = {
-            field: {"type": "string", "maxLength": limit} for field, limit in FIELDS.items()
-        }
-        return Operation(
-            "set_owner_details",  # NAME, written out for the product-rule scan
-            f"Save the {self._person}'s name, pronouns, birthday or a line about them, when they "
-            'tell you or ask. Give only what changes; "" clears one.',
-            {"type": "object", "properties": properties, "additionalProperties": False},
+        return Operation.of(
+            "set_owner_details",
             self._run,
-            # The details stay in the system prompt: outside text in the request or the remembered
+            {"person": self._person},
+            # They stay in the system prompt: outside text in the request or the remembered
             # conversation makes a call serious (refused for a request PC audio played over).
-            side_effect=True,
             serious=_serious,
             spoken_summary=_summary,
-            contained=True,
         )

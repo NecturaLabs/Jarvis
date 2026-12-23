@@ -16,10 +16,6 @@ from jarvis.policy import Origin
 from jarvis_host.webchat.proof import UNFINISHED
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import (
-    DEFAULT_TTL_HOURS,
-    MAX_TTL_HOURS,
-    MIN_TTL_HOURS,
-    SITE_ID,
     SiteError,
     validate_ttl_hours,
 )
@@ -46,46 +42,9 @@ class SiteTools:
 
     def operation(self) -> Operation:
         """Offer a closed set of server operations without accepting account identifiers."""
-        return Operation(
+        return Operation.of(
             "site_manage",
-            "Build and host a web app, or a page that needs its own design, as a Site: list, "
-            "inspect, stage the final build after checks, or resume an expired one "
-            f"({DEFAULT_TTL_HOURS}h default, {MAX_TTL_HOURS}h max).",
-            {
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": [
-                            "list",
-                            "inspect",
-                            "build",
-                            "resume",
-                            "rename",
-                            "private",
-                            "public",
-                            "rollback",
-                            "stop",
-                        ],
-                    },
-                    "id": {"type": "string", "pattern": SITE_ID},
-                    "path": {"type": "string", "maxLength": 512, "minLength": 1},
-                    "title": {"type": "string", "maxLength": 200, "minLength": 1},
-                    "ttl_hours": {
-                        "type": "number",
-                        "minimum": MIN_TTL_HOURS,
-                        "maximum": MAX_TTL_HOURS,
-                    },
-                },
-                "required": ["action"],
-                "additionalProperties": False,
-            },
             self.run,
-            targets=(),
-            audit_text=False,
-            hashed=frozenset({"title", "path", "ttl_hours"}),
-            side_effect=True,
-            spoken_summary=lambda args: f"manage site {args.get('id', '')}",
         )
 
     def run(self, args: dict[str, Any]) -> Result:

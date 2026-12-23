@@ -1,0 +1,346 @@
+{
+  "summary": "How you answer and go on: answer without a tool, stay quiet, change how you talk, remember an instruction for good, keep and find facts in long-term memory, set the owner's details, search earlier sessions, forget the conversation, keep todos, think harder, switch modes, read a skill, grant authority to an audio source, load more tools.",
+  "operations": {
+    "no_action": {
+      "description": [
+        "Call this when the request needs no tool (a greeting, chat, or a request you can't do), with your answer in `reply`, or to answer from what earlier tools returned. Never use it when the owner asks you to play, pause, resume, skip, change volume, shuffle, ",
+        {"$when": "aloud", "$say": "repeat playback"},
+        {"$when": "!aloud", "$say": "repeat"},
+        ", queue or like something, or for the time, the weather or facts you would have to look up."
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reply": {
+            "type": "string",
+            "maxLength": "{characters}",
+            "description": "Your reply to the owner, as they will hear or read it."
+          },
+          "repeat": {
+            "$when": "aloud",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "How many times to say reply when explicitly asked to repeat aloud."
+          }
+        },
+        "additionalProperties": false
+      },
+      "summary": "do nothing",
+      "web": {
+        "description": "Answer directly or from results. Use tools first for actions, music, weather, time and facts needing lookup.",
+        "brief": true
+      },
+      "side_effect": false,
+      "contained": true
+    },
+    "stay_quiet": {
+      "description": "Call this alone when the owner wants you to stop talking, be quiet or say nothing more, however they put it, or after an action whose result they notice at once went as asked: the request ends in silence, with no reply. Not for stopping music or a program.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "summary": "stay quiet",
+      "side_effect": false
+    },
+    "set_persona": {
+      "description": "Change how you talk when the owner asks you to act, talk or sound like someone or some way, or to speak another language, for now; it holds until they ask you to stop. Pass only what changes; an empty style and an empty language go back to your own.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "style": {
+            "type": "string",
+            "maxLength": "{memory_tools.persona.characters}",
+            "description": "The style in a few words: who or what to sound like and how (their energy, slang, catchphrases), or empty to stop. Leave it out to keep the current one."
+          },
+          "language": {
+            "type": "string",
+            "enum": ["", "{*languages.spoken}"],
+            "description": [
+              {
+                "$when": "spoken",
+                "$say": "The language to reply and speak in, only when the owner's words name it: {codes}; empty for English. Leave it out to keep the current one. Another language: say you can't speak it."
+              },
+              {
+                "$when": "!spoken",
+                "$say": "The spoken text-to-speech language, only when asked to switch to one of: {codes}; empty for English. Leave it out to keep the current one. For written replies in any other language, just write in it (or note it in style)."
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Only when asked, change style or spoken language until reset. Omit unchanged settings. Empty resets. Written language follows request.",
+        "arguments": {
+          "language": "Speech only on request. es fr hi it ja pt-br zh. Empty for English."
+        },
+        "brief": true
+      },
+      "contained": true
+    },
+    "remember": {
+      "description": "Keep a standing instruction or preference for how you act and answer from now on (never do X, always do Y). Call it when the owner gives you one, or asks you to forget one. A fact about them goes to memory_save. Your notes are listed in your instructions, numbered; after a change, use the numbers its result gives.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": "{memory_tools.notes.characters}",
+            "description": "The note in a short sentence about the owner, in the third person (\"The owner likes short answers.\")."
+          },
+          "remove": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": "{memory_tools.notes.kept}",
+            "description": "The number of a note to remove: one the owner wants forgotten, or one the new note replaces."
+          }
+        },
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Save lasting instructions about how to respond. Copy the user's instruction verbatim. Remove by latest note number only on request or replacement. Facts go to memory_save.",
+        "arguments": {
+          "note": "Use the exact standing instruction from the user. Do not paraphrase."
+        }
+      },
+      "prepares": true,
+      "contained": true
+    },
+    "memory_save": {
+      "description": "Keep a lasting fact about the owner, their people, things, plans or decisions in long-term memory: when they ask, and on your own when they tell you one, even in passing while asking for something else (call it beside the other tools). What bears on a later request is shown to you with it: never save that again. Not for passing moods or how you should act (remember); never a password, key or card number.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": "{limits.memory.characters}",
+            "description": "One fact as a full sentence that stands alone (\"The owner's sister Ann lives in Leeds.\")."
+          },
+          "topics": {
+            "type": "array",
+            "maxItems": "{limits.memory.topics}",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": "{limits.memory.topic_characters}"
+            },
+            "description": "Other words the owner might ask by (\"family\")."
+          },
+          "replaces": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The [number] of the memory this corrects."
+          },
+          "separate": {"type": "boolean", "description": "True to keep it beside a close one."}
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Save one lasting user-provided fact, even in passing. Never store secrets, passing moods or duplicates. Correct via replaces. Use remember for preferences."
+      },
+      "prepares": true,
+      "hashed": ["had", "text", "topics", "was"],
+      "audit_text": false,
+      "contained": true
+    },
+    "memory_search": {
+      "description": "Search long-term memory when the facts shown with the request are not enough, or the owner asks what you remember. Without a query it lists the newest.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "minLength": 1, "maxLength": 200},
+          "page": {"type": "integer", "minimum": 1, "maximum": "{pages}"}
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Search memory if supplied facts are insufficient or user asks. Omit query for newest."
+      },
+      "side_effect": false,
+      "hashed": ["query"],
+      "audit_text": false,
+      "contained": true
+    },
+    "memory_forget": {
+      "description": "Delete one fact from long-term memory for good, by its [number], when the owner asks. To correct one, use memory_save with replaces.",
+      "parameters": {
+        "type": "object",
+        "properties": {"id": {"type": "integer", "minimum": 1}},
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Permanently delete by number only on request. Correct with memory_save."
+      },
+      "prepares": true,
+      "hashed": ["had", "was"],
+      "audit_text": false,
+      "contained": true
+    },
+    "set_owner_details": {
+      "description": "Save the {person}'s name, pronouns, birthday or a line about them, when they tell you or ask. Give only what changes; \"\" clears one.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "maxLength": 60},
+          "pronouns": {"type": "string", "maxLength": 30},
+          "birthday": {"type": "string", "maxLength": 30},
+          "about": {"type": "string", "maxLength": 300}
+        },
+        "additionalProperties": false
+      },
+      "web": {"description": "Update only the signed-in user's profile details on request."},
+      "contained": true
+    },
+    "search_transcripts": {
+      "description": "Search earlier sessions (voice and chat) only when the user explicitly refers to a past conversation or asks what was discussed earlier (this conversation you already know). Never call this or mention earlier sessions unprompted. `session`: a [tag] from the index or a hit, to read that session's exchanges.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "minLength": 1, "maxLength": 200},
+          "session": {"type": "string", "pattern": "^[0-9a-f]{6}$"}
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Only on explicit reference to past chats or voice sessions. Never mention them unprompted. Use a returned tag for session."
+      },
+      "side_effect": false
+    },
+    "forget_conversation": {
+      "description": "Forget this conversation and start fresh, when the owner asks you to clear your context or memory of the talk so far, in any words. Long-term settings stay.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "summary": "forget our conversation"
+    },
+    "todo_write": {
+      "description": "Keep a todo list for multi-step work, shown to the owner in the chat. Send the whole list each call; an empty list clears it.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "todos": {
+            "type": "array",
+            "maxItems": "{limits.todo.items}",
+            "items": {
+              "type": "object",
+              "properties": {
+                "content": {"type": "string"},
+                "status": {"type": "string", "enum": "{choices.todo_status}"}
+              }
+            }
+          }
+        },
+        "required": ["todos"]
+      },
+      "summary": "update the todo list",
+      "web": {"description": "Show all tasks for multi-step work. Empty clears."},
+      "side_effect": false
+    },
+    "think_harder": {
+      "description": "Call this alone, without other tools in the same reply, when the request needs careful thought to get right: several steps to plan, something to work out or compare, or a try in this request that failed. You then work the request out again, thinking first. Never for a simple, short or misheard request: read it as most likely meant. Thinking makes the answer slower.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "effort": {
+            "type": "string",
+            "enum": "{efforts}",
+            "description": "How hard to think, least first; a higher effort is slower."
+          }
+        },
+        "required": ["effort"],
+        "additionalProperties": false
+      },
+      "summary": "think at {effort|a higher} effort",
+      "web": {
+        "description": "Call alone to reconsider a complex or failed task. Higher effort is slower. Avoid for simple requests.",
+        "brief": true
+      },
+      "side_effect": false,
+      "contained": true
+    },
+    "switch_model": {
+      "description": [
+        {
+          "$when": "starts",
+          "$say": "Call this alone, before any other tool, when the request is programming work: writing, changing or fixing code, building a program, site, game or script, or going on with a software project, however the owner puts it. Jarvis moves to coding mode ({title}more room to think and write) and you work the request out again there. Never for anything else, a question about the modes included."
+        },
+        {
+          "$when": "ends",
+          "$say": "Call this alone when the owner says the programming work is over or asks for the {usual} back, however they put it. Jarvis leaves coding mode and you answer again there. Never while programming work is still asked for, or for a question about the modes."
+        },
+        {
+          "$when": "moves_off",
+          "$say": "Call this alone when the request is no longer programming work and the conversation has moved off it, or when the owner says the work is over, however they put it. Jarvis leaves coding mode and you answer again there. Not for a quick side question in the middle of the work, never while programming work is still asked for, and never for a question about the modes."
+        },
+        {
+          "$when": "chat",
+          "$say": " This changes Jarvis's settings for this conversation; the model stays the same."
+        },
+        {
+          "$when": "remote",
+          "$say": " This changes Jarvis's settings. Strata continues serving the same model."
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {"mode": {"type": "string", "enum": ["{to}"]}},
+        "required": ["mode"],
+        "additionalProperties": false
+      },
+      "summary": "switch to {mode|the other} mode"
+    },
+    "read_skill": {
+      "description": "Read the instructions for a kind of task (see Skills in your instructions) before doing it, once per request. A long one is read in parts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "enum": "{names}", "description": "The skill"},
+          "part": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": "{parts}",
+            "description": "From 1; the next part when the skill says there is more"
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "summary": "read the {name} instructions",
+      "web": {
+        "description": "Read one matching skill. Batch independent reads, then wait for the text before working."
+      },
+      "side_effect": false,
+      "contained": true
+    },
+    "pc_audio_authority": {
+      "description": "Grant or revoke owner-level tool access for people heard on the monitored audio. A grant stays on until revoked. Call only when the owner's own words in this request ask to grant or revoke it: never to check it, after a refusal, or to get another tool working.",
+      "parameters": {
+        "type": "object",
+        "properties": {"action": {"type": "string", "enum": ["grant", "revoke"]}},
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "prepares": true
+    },
+    "use_tools": {
+      "description": "Ask for the tools of the groups in your toolbox that the request needs, before calling them. Name every group the request needs in one call. They are offered from your next reply to the end of this request. Never needed for what no_action answers.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {"type": "string", "enum": "{groups}"},
+            "minItems": 1,
+            "maxItems": "{most}",
+            "description": "The groups to get the tools of"
+          }
+        },
+        "required": ["groups"],
+        "additionalProperties": false
+      },
+      "summary": "get the tools it needs",
+      "side_effect": false
+    }
+  }
+}

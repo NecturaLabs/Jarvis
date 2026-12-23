@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol
 
-from jarvis import contract, wording
+from jarvis import contract, operationdata, wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -64,7 +64,7 @@ CLOSE_WAIT_S: Final[float] = _LIMITS["close_s"]
 POLL_S: Final[float] = _LIMITS["look_s"]
 _ADDRESS: Final = re.compile(contract.DESKTOP["address"])
 STABLE_ID = hyprland.STABLE_ID
-ACTIONS = ("focus", "move", "fullscreen_on", "fullscreen_off", "float_on", "float_off")
+ACTIONS = tuple(operationdata.limit("pc_window", "action", "enum"))
 UNREADABLE: Final = _SAID["unreadable"]
 UNNAMED: Final = "name the window by a window number or a program."
 FULLSCREEN_SAFE = frozenset({"focus", "fullscreen_off"})  # all that may be done to a fullscreen one
@@ -884,67 +884,21 @@ class WindowOps:
 
     def operations(self) -> list[Operation]:
         """Return `pc_windows`, `pc_window` and `pc_window_close`."""
-        number = {"type": "integer", "minimum": 1, "maximum": MAX_LISTED}
-        program = {
-            "type": "string",
-            "maxLength": 80,
-            "description": "Instead of window: a program with one window open",
-        }
-        places = {"type": "string", "enum": [*WORKSPACES, BACKGROUND]}
         return [
-            Operation(
+            Operation.of(
                 "pc_windows",
-                "List the open windows by number: program, title, workspace, whether it shows. "
-                "Other windows tools take these numbers.",
-                {
-                    "type": "object",
-                    "properties": {"workspace": places},
-                    "additionalProperties": False,
-                },
                 self.list_windows,
-                side_effect=False,
-                spoken_summary=lambda _a: "list the open windows",
+                {"workspaces": WORKSPACES},
             ),
-            Operation(
+            Operation.of(
                 "pc_window",
-                "Change a window, by `program` or a `window` pc_windows listed in this request, as "
-                "the owner asks. `action`: "
-                "focus shows it and gives it the keyboard; move sends it to `workspace` (a "
-                "number, or background); fullscreen_on makes it fill the screen and "
-                "fullscreen_off puts it back; float_on lets it be moved freely and float_off "
-                "tiles it again. A fullscreen window can only be focused, taken out of "
-                "fullscreen, or moved.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "window": number,
-                        "program": program,
-                        "action": {
-                            "type": "string",
-                            "enum": list(ACTIONS),
-                            "description": "What to do to the window.",
-                        },
-                        "workspace": {
-                            **places,
-                            "description": "Where to move it; only for action move.",
-                        },
-                    },
-                    "required": ["action"],
-                    "additionalProperties": False,
-                },
                 self.act,
+                {"workspaces": WORKSPACES},
                 spoken_summary=_summary,
                 prepare=self.bind,
             ),
-            Operation(
+            Operation.of(
                 "pc_window_close",
-                "Close a window, by `program` or a `window` pc_windows listed in this request, as "
-                "its close button does.",
-                {
-                    "type": "object",
-                    "properties": {"window": number, "program": program},
-                    "additionalProperties": False,
-                },
                 self.close,
                 spoken_summary=lambda a: (
                     f"close the {a.get('app', 'listed')} window"
