@@ -403,6 +403,7 @@
       "schedule": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side keeps reminders and scheduled requests and gives out those that are due."},
       "gate": {"type": "choice", "of": ["python", "compare", "rust"], "default": "python", "about": "What decides whether a tool call may run. With `compare` Python does and Rust is asked too."},
       "guides": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side reads the guides the model is shown."},
+      "switching": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side changes the mode or the profile when the model does."},
       "about": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side says what Jarvis is and reads its own settings files."},
       "program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-tools`; empty: the checkout's."}
     }},

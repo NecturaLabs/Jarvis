@@ -110,6 +110,7 @@ from jarvis_host.rustnotes import notes_store
 from jarvis_host.rustpersona import owner_details, persona_store
 from jarvis_host.rustschedule import schedule_ops
 from jarvis_host.rustsessions import transcript_search
+from jarvis_host.rustswitching import switcher_for
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
@@ -846,7 +847,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             reported_model=reported_model,
             web=web_turn,
         ).operations(),
-        profileops.operation(),
+        profileops.operation(config.tools),
         *rustmedia.operations(
             config.tools, config.audio, online.admit, files_boundary(config).readable
         ),
@@ -1377,7 +1378,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     switcher = (
         None
         if units is None
-        else mode_state.Switcher(
+        else switcher_for(
             config,
             units,
             lambda cfg: strata_model(cfg, key),

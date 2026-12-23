@@ -25,7 +25,7 @@ use jarvis_operations::{Channel, Operation};
 use jarvis_program::{log, words::line};
 use jarvis_services::Place;
 use jarvis_system::scope::Stop;
-use jarvis_toolbox::{Call, Running, Toolbox, lookups};
+use jarvis_toolbox::{Call, Running, Toolbox, lookups, switching};
 use jarvis_tools_media::{Piece, facts::say as say_of_media};
 use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::{page, wire::Later};
@@ -321,6 +321,15 @@ pub trait Answers: Send + Sync {
 
     /// What a look-up tells.
     fn tell(&self, _said: Value) {}
+
+    /// What a switch asks of the Jarvis it changes, as `jarvis_toolbox::switching` names it. Without an
+    /// answer nothing is switched.
+    fn own<'a>(&'a self, _what: &'a str) -> Later<'a, Option<bool>> {
+        Box::pin(async { None })
+    }
+
+    /// What a switch has for the audit log.
+    fn audit(&self, _event: &str, _about: Value) {}
 }
 
 /// Has no answer to anything.
@@ -378,6 +387,20 @@ impl<T: Answers> lookups::Caller for Back<T> {
 /// For a call that asks nothing back.
 pub(crate) fn nobody() -> Arc<dyn jarvis_toolbox::Caller> {
     Arc::new(Back(Nobody))
+}
+
+impl<T: Answers> switching::Caller for Back<T> {
+    fn own<'a>(&'a self, what: &'a str) -> Later<'a, Option<bool>> {
+        self.0.own(what)
+    }
+
+    fn audit(&self, event: &str, about: Value) {
+        self.0.audit(event, about);
+    }
+
+    fn started(&self, line: &str) {
+        self.0.started(line, "");
+    }
 }
 
 /// What the calls of a request are done with.

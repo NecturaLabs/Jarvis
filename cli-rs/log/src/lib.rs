@@ -22,7 +22,7 @@ use std::{
     process::ExitCode,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -65,6 +65,7 @@ pub fn place_of_all() -> Option<Place> {
 
 static LEAST: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+static PLAIN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -189,29 +190,44 @@ pub fn level() -> &'static str {
     Level::ALL[usize::from(LEAST.load(Ordering::Relaxed))].1
 }
 
+/// Writes each line as Python's `PlainFormatter` does from now on: for a command, whose standard error
+/// a person reads and no program.
+pub fn plain() {
+    PLAIN.store(true, Ordering::Relaxed);
+}
+
 /// One line. Nothing is written before `write`.
 #[must_use = "a line is written by `write`"]
 pub struct Event {
     /// Empty when the level is not written.
     line: String,
+    level: Level,
+    name: &'static str,
+    message: &'static str,
+    /// Where its own fields begin in the line.
+    fields: usize,
 }
 
 impl Event {
     /// `name` is one of the events in `contracts/logs.json`.
     pub fn new(level: Level, name: &'static str, message: &'static str) -> Self {
-        if (level as u8) < LEAST.load(Ordering::Relaxed) {
-            return Self {
-                line: String::new(),
-            };
-        }
         let mut event = Self {
-            line: String::with_capacity(256),
+            line: String::new(),
+            level,
+            name,
+            message,
+            fields: 0,
         };
+        if (level as u8) < LEAST.load(Ordering::Relaxed) {
+            return event;
+        }
+        event.line.reserve(256);
         event.line.push('{');
         let _ = write!(event.line, "\"ts\":\"{}\"", stamp(SystemTime::now()));
         event.text("level", level.name());
         event.text("event", name);
         event.text("msg", message);
+        event.fields = event.line.len();
         event
     }
 
@@ -284,10 +300,14 @@ impl Event {
             self = self.count("dropped", dropped);
         }
         self.line.push_str("}\n");
-        let line = self.line.as_bytes();
         // A copy, as whoever takes the line may write one too.
         let own = PLACE.try_with(|place| place.borrow().clone());
         let place = own.ok().flatten().or_else(|| OF_ALL.get().cloned());
+        // Plain lines are for whoever reads a terminal: a place always gets JSON.
+        if place.is_none() && PLAIN.load(Ordering::Relaxed) {
+            self.line = self.plainly();
+        }
+        let line = self.line.as_bytes();
         let written = line.len() <= LINE_BYTES
             && match place {
                 Some(place) => {
@@ -299,6 +319,15 @@ impl Event {
         if !written {
             DROPPED.fetch_add(dropped + 1, Ordering::Relaxed);
         }
+    }
+
+    /// `LEVEL jarvis: message [event=name field=value]`. No field's value has a quote in it.
+    fn plainly(&self) -> String {
+        let (level, name, message) = (self.level.name(), self.name, self.message);
+        let fields = self.line[self.fields..].trim_end_matches("}\n");
+        let fields = fields.replace(",\"", " ");
+        let fields = fields.replace("\":", "=").replace('"', "");
+        format!("{level} jarvis: {message} [event={name}{fields}]\n")
     }
 
     fn text(&mut self, name: &str, value: &str) {
@@ -417,7 +446,7 @@ pub fn stamp(at: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
+    use std::{process::Command, sync::Mutex};
 
     use serde_json::Value;
 
@@ -449,6 +478,17 @@ mod tests {
         assert_eq!(line["duration_ms"], 1500);
         assert_eq!(line["resumed"], true);
         assert_eq!(line["route"], "/api/send");
+    }
+
+    #[test]
+    fn a_person_reads_a_plain_line() {
+        let event = Event::new(Level::Warning, "services.state_unused", "It, \"so\"")
+            .code("file", "mode.json")
+            .count("times", 2)
+            .flag("kept", true);
+        let line = "WARNING jarvis: It, \"so\" \
+                    [event=services.state_unused file=mode.json times=2 kept=true]\n";
+        assert_eq!(event.plainly(), line);
     }
 
     #[test]
@@ -568,5 +608,27 @@ mod tests {
         );
         assert!(!said.contains("what the user asked"), "{said}");
         Ok(())
+    }
+
+    /// Whoever takes the lines of a program reads JSON, whatever its own standard error shows.
+    #[test]
+    fn a_place_gets_json_though_the_program_logs_plain_lines() {
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let into = taken.clone();
+        write_to(Some(Arc::new(move |line: &str| {
+            into.lock().unwrap().push(line.to_owned());
+        })));
+        plain();
+        Event::new(Level::Warning, "a.name", "Words")
+            .count("times", 2)
+            .write();
+        write_to(None);
+        let taken = taken.lock().unwrap();
+        assert_eq!(taken.len(), 1);
+        let line: Value = serde_json::from_str(&taken[0]).unwrap();
+        assert_eq!(
+            (&line["event"], &line["times"]),
+            (&"a.name".into(), &2.into())
+        );
     }
 }

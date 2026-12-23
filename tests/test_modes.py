@@ -1,6 +1,7 @@
 """Coding mode: what it lays over the config, the state every process shares, and the switch."""
 
 import contextlib
+import itertools
 import json
 import os
 import threading
@@ -13,6 +14,7 @@ from strata_fixture import engine_run_config, install_engine, touch
 
 from jarvis import paths, posixutil
 from jarvis.config import CodingConfig, Config, StrataConfig
+from jarvis.secretfile import write_private_json
 from jarvis_host import modes, services
 
 if TYPE_CHECKING:
@@ -63,9 +65,22 @@ class _Units:
     running: bool = True
     takes: bool = True
     restarts: int = 0
+    off: bool = False  # somebody turned it off
+    says_nothing: bool = False
+    stops: int = 0  # how often it is still stopping when somebody looks
 
     def active(self) -> bool:
         return self.running
+
+    def turned_off(self) -> bool:
+        return self.off
+
+    def stopping(self) -> bool:
+        self.stops = max(self.stops - 1, 0)
+        return self.stops > 0
+
+    def silent(self) -> bool:
+        return self.says_nothing
 
     def restart(self) -> bool:
         self.restarts += 1
@@ -603,6 +618,104 @@ def test_a_stopped_server_gets_its_new_profile_and_no_restart(tmp_path: Path) ->
     assert (done.changed, done.restarted) == (True, False)
     assert units.restarts == 0
     assert _served_model() == "coder.gguf"
+
+
+@pytest.mark.parametrize("after_load", [False, True])
+def test_a_server_turned_off_during_a_switch_stays_off(tmp_path: Path, *, after_load: bool) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    units = _Units()
+
+    class _Stopped(_Server):
+        """It answers until the restart, or until its load, and is turned off then."""
+
+        @override
+        def status(self) -> str | None:
+            if units.restarts and (self.loads or not after_load):
+                units.off = True
+                return None
+            return self.state
+
+    done = _switcher(cfg, units, _Stopped(), _Audit()).switch("coding", "owner")
+
+    assert (done.mode, done.error, done.restarted, done.off) == ("coding", "", False, True)
+    assert units.restarts == 1  # and not once more, for the old files
+    assert (modes.read_state().pending, modes.current()) == (None, "coding")
+    assert _served_model() == "coder.gguf"
+
+
+def test_the_mode_is_saved_before_the_long_load(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    class Killed(BaseException):
+        pass
+
+    def die() -> None:
+        raise Killed
+
+    with pytest.raises(Killed):
+        _switcher(cfg, _Units(), _Server(on_load=die), _Audit()).switch("coding", "owner")
+
+    assert (modes.current(), modes.read_state().pending) == ("coding", None)
+    assert _served_model() == "coder.gguf"
+
+
+def test_a_killed_switch_is_mended_in_the_mode_in_force(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    units, audit = _Units(), _Audit()
+    switcher = _switcher(cfg, units, _Server(), audit)
+    assert switcher.mend() is None
+
+    services.write_strata_profile(modes.effective(cfg, "coding"))  # as far as it came
+    write_private_json(modes.state_file(), {"mode": "normal", "pending": "coding", "version": 1})
+    done = switcher.mend()
+
+    assert done is not None
+    assert (done.mode, done.error, units.restarts) == ("normal", "", 1)
+    assert (_served_model(), modes.read_state().pending) == ("q4.gguf", None)
+    assert switcher.mend() is None
+
+
+def test_a_mend_that_fails_is_tried_again_ever_later(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    clock, units, server = _Clock(), _Units(), _Server(state=None)  # it never answers
+    switcher = _switcher(cfg, units, server, _Audit(), clock=clock)
+    note: dict[str, object] = {"mode": "normal", "pending": "coding", "version": 1}
+    write_private_json(modes.state_file(), note)
+    tried: list[float] = []
+
+    end = clock() + 6 * 3600
+    while clock() < end:  # as the voice service looks
+        before, began = units.restarts, clock()
+        switcher.mend_when_due()
+        tried += [began] * (units.restarts > before)
+        clock.sleep(60.0)
+
+    waits = [later - one for one, later in itertools.pairwise(tried)]
+    assert waits == sorted(waits)
+    assert max(waits) >= modes.MEND_MOST_S
+    assert len(tried) < 30
+    assert modes.read_state().pending is not None
+
+    server.state = "unloaded"  # it is well again
+    clock.sleep(modes.MEND_MOST_S)
+    switcher.mend_when_due()
+    assert modes.read_state().pending is None
+
+
+def test_a_killed_switch_is_mended_without_a_start_of_a_server_that_is_off(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    services.write_strata_profile(modes.effective(cfg, "coding"))
+    write_private_json(modes.state_file(), {"mode": "normal", "pending": "coding", "version": 1})
+    units = _Units(running=False)
+
+    assert _switcher(cfg, units, _Server(), _Audit()).mend() is not None
+
+    assert (units.restarts, _served_model()) == (0, "q4.gguf")
 
 
 def test_coding_mode_is_not_left_while_a_request_is_answered_in_it(tmp_path: Path) -> None:
@@ -1235,3 +1348,16 @@ def test_the_mode_lock_is_taken_only_when_free(tmp_path: Path) -> None:
             assert not second
     with modes.locked_if_free() as again:
         assert again
+
+
+def test_a_server_that_systemd_does_not_tell_of_keeps_its_model(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    before = _served_model()
+    units = _Units(running=False, says_nothing=True)
+
+    done = _switcher(cfg, units, _Server(), _Audit()).switch("coding", "owner")
+
+    assert done.error == services.said("switch_unknown", mode="normal")
+    assert (modes.current(), _served_model(), units.restarts) == ("normal", before, 0)
+    assert modes.read_state().pending is None

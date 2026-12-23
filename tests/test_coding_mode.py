@@ -15,7 +15,15 @@ from jarvis.agent import Agent, Hooks, Limits, Setup, Steer
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
 from jarvis.model import TODAY
-from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    Registry,
+    Request,
+    Result,
+    current_request,
+    validate_args,
+)
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
@@ -160,6 +168,7 @@ class _Modes:
     idle: bool = False  # coding mode went unused too long
     answered: list[str] = field(default_factory=list[str])
     during: list[list[str]] = field(default_factory=list[list[str]])
+    asked_in: list[Request | None] = field(default_factory=list[Request | None])
 
     def current(self) -> str:
         return self.mode
@@ -169,6 +178,7 @@ class _Modes:
 
     def switch(self, to: str, say: Callable[[str], None]) -> str:
         self.during.append(list(self.answered))
+        self.asked_in.append(current_request())
         self.switched.append(to)
         if self.refuse:
             return self.refuse
@@ -240,6 +250,18 @@ def test_a_request_the_model_calls_programming_work_is_answered_again_in_coding_
     assert model.max_tokens == [400, 8192]
     assert "Switching to coding." in drafted
     assert [turn.request for turn in agent.memory.turns] == ["build me a small game"]
+
+
+def test_who_switches_the_mode_sees_whose_request_it_is() -> None:
+    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Here it is.")])
+    agent, kept = _agent(model)
+
+    agent.handle("build me a small game", HOOKS)
+
+    (request,) = kept.asked_in
+    assert request is not None
+    assert (request.owner_asked, request.typed) == (True, "build me a small game")
+    assert current_request() is None
 
 
 def test_what_was_looked_up_before_a_switch_is_remembered_after_it() -> None:
@@ -744,7 +766,8 @@ def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPat
     assert main(["model", "coding"]) == 0
 
     assert ("daemon-reload",) in ran
-    assert ran[-1] == ("restart", services.STRATA_UNIT)
+    # Not `restart`, which would start a server that somebody turned off a moment ago.
+    assert ran[-1] == ("try-restart", services.STRATA_UNIT)
 
 
 @pytest.mark.usefixtures("installed")
@@ -924,6 +947,18 @@ class _Unit:
     @staticmethod
     def active() -> bool:
         return True
+
+    @staticmethod
+    def turned_off() -> bool:
+        return False
+
+    @staticmethod
+    def stopping() -> bool:
+        return False
+
+    @staticmethod
+    def silent() -> bool:
+        return False
 
     def restart(self) -> bool:
         self.restarts += 1

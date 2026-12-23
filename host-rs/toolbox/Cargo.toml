@@ -15,11 +15,14 @@ base64 = "=0.23.1"
 jarvis-documents = { path = "../../cli-rs/documents" }
 jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }
+jarvis-grounding = { path = "../../cli-rs/grounding", features = ["host"] }
 jarvis-local = { path = "../../cli-rs/local" }
 jarvis-memory = { path = "../../cli-rs/memory" }
 jarvis-program = { path = "../program" }
 jarvis-reports = { path = "../reports" }
 jarvis-schedule = { path = "../schedule" }
+jarvis-services = { path = "../services" }
+jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
 jarvis-tools-about = { path = "../tools-about" }
 jarvis-tools-artifacts = { path = "../tools-artifacts" }

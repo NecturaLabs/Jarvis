@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jarvis_services::{Mode, Place, Strata, holds, text_of};
+use jarvis_services::{Mode, Place, Strata, holds, server::Server, text_of};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -19,7 +19,6 @@ use crate::{
     door::Answer,
     line::{LINE, filled},
     status::{self, Settings},
-    strata::Server,
 };
 
 /// How long the service may take for its whole answer. `control.py` waits as long for each part.

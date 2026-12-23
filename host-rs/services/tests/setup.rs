@@ -6,7 +6,7 @@ mod laid_out;
 
 use std::{
     fs::{self, Permissions},
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{PermissionsExt as _, symlink},
     path::Path,
 };
 
@@ -110,7 +110,8 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
     write("units/", "");
     write("here/", "");
     write("bin/", "");
-    fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+    // A link: a copy that is just written cannot be run while another test starts a program.
+    symlink(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
     for (name, rights) in case["rights"].as_object().into_iter().flatten() {
         let rights = u32::from_str_radix(rights.as_str().unwrap(), 8).unwrap();
         fs::set_permissions(format!("{home}/{name}"), Permissions::from_mode(rights)).unwrap();

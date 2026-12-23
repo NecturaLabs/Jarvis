@@ -35,7 +35,7 @@
   "most_skipped": 20,
   "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
   "samples_with_mtp": "0.1.69",
-  "programs": {"jarvis-ctl": 1, "jarvis-web": 20, "jarvis-engine": 2, "jarvis-tools": 5},
+  "programs": {"jarvis-ctl": 1, "jarvis-web": 20, "jarvis-engine": 2, "jarvis-tools": 6},
   "speech": {"name": "jarvis-speech", "version": 1},
   "tools_of": [
     ["web", "web tools"],
@@ -52,7 +52,8 @@
     ["calculate", "sums"],
     ["schedule", "reminders"],
     ["guides", "guides"],
-    ["about", "facts about Jarvis"]
+    ["about", "facts about Jarvis"],
+    ["switching", "switching"]
   ],
   "parts": {
     "settings": "the config and the key",

@@ -22,6 +22,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+# What `jarvisctl model` and the chat's /model show.
+_MODEL: dict[str, str] = contract.jarvisctl()["model"]
+
+
 def _switcher(cfg: config.Config, source: str) -> modes.Switcher:
     """Return the switch of modes for a command or a window, audited as coming from `source`."""
     audit = AuditLog(paths.audit_file(), tags={"via": source}, privacy=cfg.privacy)
@@ -45,32 +49,32 @@ def model_report(cfg: config.Config) -> list[str]:
     if cfg.strata.mode == "backend":
         return [probe_strata(cfg).report(services.model_name(cfg), "Strata backend")]
     running = unit_state(STRATA_UNIT) == "active"
-    loaded = (strata_client(cfg).status() if running else None) or "server not running"
-    lines = [f"mode: {state.mode} (model {loaded})"]
+    loaded = (strata_client(cfg).status() if running else None) or _MODEL["off"]
+    lines = [_MODEL["mode"].format(mode=state.mode, state=loaded)]
     for mode in modes.MODES:
         served = modes.effective(cfg, mode)
         mark = "*" if mode == state.mode else " "
         name = services.model_title(served) or services.model_name(served)
-        shown = f"{name}, {served.strata.context:,} tokens of context"
-        lines.extend((f"{mark} {mode}: {shown}", f"    {modes.PURPOSE[mode]}"))
+        context = f"{served.strata.context:,}"
+        lines += [
+            _MODEL["one"].format(mark=mark, mode=mode, name=name, context=context),
+            _MODEL["purpose"].format(purpose=modes.PURPOSE[mode]),
+        ]
     if not modes.own_model(cfg):
-        lines.append(
-            "coding mode has no model of its own (strata.coding_run_config is unset): it "
-            "changes the limits, the context and the prompt"
-        )
+        lines.append(_MODEL["no_own"])
     after = cfg.coding.back_after_s
     if state.mode == "coding" and after:
-        lines.append(f"back to normal after {after / 60:.0f} minutes unused")
-    lines.append("switch with: model normal | model coding")
+        lines.append(_MODEL["back"].format(minutes=f"{after / 60:.0f}"))
+    lines.append(_MODEL["how"])
     return lines
 
 
 def _no_switch(to: str) -> str:
     """Return why mode `to` is not switched to, "" when it may be."""
     if to not in modes.MODES:
-        return f"No mode {to}: it is normal or coding."
+        return services.said("switch_no_mode", to=to)
     if paths.profile() == paths.SANDBOX:  # the server is live's too, and never switched here
-        return "The sandbox shares the model server and never switches its mode."
+        return services.said("switch_sandbox")
     return ""
 
 
@@ -105,23 +109,22 @@ def switch_model(  # ruff: ignore[too-many-parameters] - the switch and how the 
         return ""  # the request was stopped before the switch
     name = modes.model_name(cfg, done.mode)
     if cfg.strata.mode == "remote":
-        return (
-            f"Now in {done.mode} mode on this client."
-            if done.changed
-            else (f"Already in {done.mode} mode on this client. The remote model stays the same.")
+        return services.said(
+            "switch_now_remote" if done.changed else "switch_same_remote", mode=done.mode
         )
     if not done.changed:
-        return f"Already in {done.mode} mode ({name})."
+        return services.said("switch_same", mode=done.mode, name=name)
     took = (
-        f", loaded in {done.seconds:.0f} s"
+        services.said("switch_loaded", seconds=f"{done.seconds:.0f}")
         if done.loaded
-        else ", still loading"
+        else services.said("switch_loading")
         if done.loading
-        else ", model server restarted"
+        else services.said("switch_restarted")
         if done.restarted
         else ""
     )
-    return f"Now in {done.mode} mode: {name}{took}."
+    now = services.said("switch_now", mode=done.mode, name=name, took=took)
+    return f"{now} {services.said('switch_off')}" if done.off else now
 
 
 def cmd_model(args: argparse.Namespace) -> int:
