@@ -47,9 +47,13 @@ class _Answers(ToolProgram):
     """The program, which must answer every call."""
 
     calls = 0
+    zone: str | None = None
 
     @override
     def call(self, name: str, args: dict[str, Any], **more: Any) -> dict[str, Any]:
+        if (zone := os.environ.get("TZ")) != _Answers.zone:
+            self.close()  # it keeps the time zone that it was started with
+            _Answers.zone = zone
         said = super().call(name, args, **more)
         assert said, f"{name} was not answered"
         _Answers.calls += 1

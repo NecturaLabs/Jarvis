@@ -309,6 +309,10 @@ mod tests {
         symlink("elsewhere", &path).unwrap();
         assert!(matches!(state.read(), Err(Unread::Unreadable(_))));
         assert_eq!(names(folder.path()), ["elsewhere", "state.json"]);
+        // Nor is one through a link that could be read by its own name.
+        keep(&folder.path().join("elsewhere"), r#"{"version": 1}"#);
+        assert!(matches!(state.read(), Err(Unread::Unreadable(_))));
+        keep(&folder.path().join("elsewhere"), r#"{"version": 2}"#);
         // Its name is taken by what is written, and what was there gets another one.
         state.write(&json!({"version": 1})).unwrap();
         assert_eq!(names(folder.path()).len(), 3);
