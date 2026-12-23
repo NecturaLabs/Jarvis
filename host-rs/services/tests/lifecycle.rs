@@ -7,6 +7,7 @@ mod laid_out;
 use std::{
     cell::{Cell, RefCell},
     fs,
+    os::unix::fs::symlink,
     path::Path,
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
@@ -81,7 +82,8 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
     }
     write("units/", "");
     write("bin/", "");
-    fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+    // A link: a copy that is just written cannot be run while another test starts a program.
+    symlink(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
     let free = case["free_kib"].as_u64().unwrap_or(64 << 20);
     write(
         "meminfo",
@@ -180,7 +182,8 @@ fn waited(
     if skips {
         laid_out::write(home, "units/jarvis.service.skips", &"".into());
     }
-    fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+    // A link: a copy that is just written cannot be run while another test starts a program.
+    symlink(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
     let place = laid_out::place(home, false, &Value::Null);
     let asked = Cell::new(0);
     let ask = |_: &Strata| {
@@ -240,7 +243,8 @@ fn a_changed_setting_restarts_a_running_voice_and_leaves_the_model_as_it_is() {
         if case["fails"] == true {
             laid_out::write(home, "units/restart.fails", &"".into());
         }
-        fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+        // A link: a copy that is just written cannot be run while another test starts a program.
+        symlink(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
         let place = laid_out::place(home, false, &Value::Null);
         let mut said = Said::default();
         let restarted = restart_running_voice(&place, &mut said, case["at_once"] != true);
