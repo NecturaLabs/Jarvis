@@ -74,6 +74,7 @@ from jarvis_host.app import (
     write_part_chars,
 )
 from jarvis_host.notes import NotesStore
+from jarvis_host.pc import soundcontrol
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
@@ -921,7 +922,7 @@ def test_a_media_command_that_timed_out_reaches_the_agent_as_uncertain(
     monkeypatch.setattr(audio, "playerctl", timed_out)
 
     with pytest.raises(UncertainOutcomeError):
-        app_module._playerctl(["-p", "vlc", "next"])  # the wrapper itself
+        soundcontrol.playerctl(["-p", "vlc", "next"])  # the wrapper itself
 
 
 def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:

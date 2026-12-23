@@ -48,7 +48,7 @@ FAILED: Final = {
     "open": OPEN,
 }
 MOVE: Final = {"program": "editor", "action": "move", "workspace": "3"}
-BOUND: Final = {**MOVE, "address": "0xa1", "app": "editor", "title": "Notes"}
+BOUND: Final = {**MOVE, **WINDOW}
 
 
 @pytest.fixture
@@ -169,7 +169,7 @@ def test_a_change_is_looked_at_and_then_done_to_that_window(program: Make) -> No
     look, change = script.told[-2:]
     asked = {"named": {"program": "editor"}, "action": "move", "workspace": "3"}
     assert (look["name"], look["args"]) == ("check_window", asked)
-    assert (change["name"], change["args"]) == ("pc_window", {**asked, "bound": "0xa1"})
+    assert (change["name"], change["args"]) == ("pc_window", {**asked, "bound": WINDOW})
     setting = look["setting"]
     assert (setting["opened"], setting["outside"]) == ([], False)
     assert setting["entries"] == ["/entries"]

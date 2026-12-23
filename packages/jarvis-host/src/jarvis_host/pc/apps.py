@@ -20,6 +20,7 @@ a workspace in sight has a fullscreen game, as the browser's window could open t
 
 import difflib
 import re
+import secrets
 import shlex
 import time
 from dataclasses import dataclass
@@ -41,7 +42,7 @@ from jarvis.policy import Origin
 from jarvis_host.pc import hyprland
 from jarvis_host.pc.crashrisk import marked_game, may_be_game
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
+from jarvis_host.pc.spawned import MARK, SPAWNS, CallerSpawns, WindowId, carries
 from jarvis_host.pc.steamgames import GAME_LINK
 
 if TYPE_CHECKING:
@@ -243,10 +244,30 @@ def _already_open(  # ruff: ignore[too-many-parameters] - the program, where, an
     return Result(text, origin, spoken=_SAID["already"].format(name=name, place=where), note=note)
 
 
+def _opened(name: str, place: str, origin: Origin, *, note: str) -> Result:
+    """Say that the program is open where it was sent."""
+    text = _SAID["opened"].format(name=name, place=_where(place))
+    return Result(text, origin, spoken=text, note=note)
+
+
 def _not_shown(name: str, origin: Origin, *, cut_short: bool) -> Result:
     """Say the program was started but its window was not seen, nor how it went."""
     how = "cut_short" if cut_short else "not_shown"
     text = _SAID[how].format(name=name, seconds=f"{OPEN_WAIT_S:g}")
+    return Result(text, origin, ok=False, acted=True)
+
+
+def _astray(
+    name: str, windows: list[Placed], workspace: str, origin: Origin, *, left: bool
+) -> Result:
+    """Say where the program's windows are, some of which are not on `workspace`.
+
+    `left`: none was moved, as one may be the owner's own.
+    """
+    places = ", ".join(sorted({_where(_place_named(w.workspace)) for w in windows}))
+    text = _SAID["several" if left else "stayed"].format(
+        name=name, places=places, place=_where(_place_named(workspace))
+    )
     return Result(text, origin, ok=False, acted=True)
 
 
@@ -422,53 +443,76 @@ class AppOps:
         origin = Origin.PROCESS if outside else Origin.TOOL_STATUS
         place = str(args.get("where", DEFAULT_WORKSPACE))
         mine = self._mine(app)
-        windows = self._compositor.windows()
+        showing = self._showing()
+        windows = self._compositor.windows()  # last: as fresh as can be when it is started
         already = [w for w in windows if mine(w)]
         workspace = SPECIAL if place == BACKGROUND else place
         if already:  # by class: a browser tab named after the program is not the program
             return _already_open(
                 name, place, already, origin, foreign=request.foreign, named="where" in args
             )
-        self._spare_games(windows, workspace, name)
-        launch = f"[workspace {workspace} silent] {shlex.join(app.command)}"
+        self._spare_games(windows, showing, workspace, name)
         since = self.spawns.moment()  # a program running before this is not the call's
-        if not _start(self._compositor, launch, _SAID):
+        ours = self._launch(app, workspace, marked=request.foreign)
+        if ours is None:
             raise OperationError(
                 _SAID["not_taken"].format(name=name), origin=origin, note=_SAID["tell"]
             )
-        # None of its windows was open, so each one that shows is the new program.
+        # None of its windows was open, so one that shows is the new program's or the owner's own.
         if self._wait(mine, request.cancelled) is None:
             return _not_shown(name, origin, cut_short=request.cancelled())
-        self._gather(mine, workspace)
+        self._gather(mine, workspace, ours)
         self._sleep(SETTLE_S)
-        strays = self._gather(mine, workspace)
-        if strays is None:
+        shown = self._gather(mine, workspace, ours)
+        if shown is None:
             return Result(_SAID["lost"].format(name=name), origin, ok=False, acted=True)
-        if strays:
-            places = ", ".join(sorted({_where(_place_named(w.workspace)) for w in strays}))
-            text = _SAID["stayed"].format(name=name, places=places, place=_where(place))
-            return Result(text, origin, ok=False, acted=True)
-        if request.foreign:
-            self._note_spawned(mine, since)
-        text = _SAID["opened"].format(name=name, place=_where(place))
-        return Result(text, origin, spoken=text, note=STEAM_ONLY if _is_steam(app) else "")
+        known = len(shown) == 1 and ours(shown[0])
+        if any(w.workspace != workspace for w in shown):
+            return _astray(name, shown, workspace, origin, left=not known)
+        if request.foreign and known:
+            # PC audio may then change it, and stop its program if that is new.
+            self.spawns.add(shown[0].identity, since=since)
+        return _opened(name, place, origin, note=STEAM_ONLY if _is_steam(app) else "")
 
-    def _spare_games(self, windows: list[Placed], workspace: str, name: str) -> None:
-        """Refuse to open `name` where, or in sight of where, a fullscreen game could crash."""
+    def _launch(
+        self, app: AppConfig, workspace: str, *, marked: bool
+    ) -> Callable[[Placed], bool] | None:
+        """Start the program, and return what tells whether a window may be of it, or None.
+
+        The owner may open the same program just now. With `marked`, for a request heard in PC
+        audio, only a window of what was started here will do.
+        """
+        command = shlex.join(app.command)
+        mark = secrets.token_hex(16) if marked else ""
+        if marked:
+            command = f"{MARK}={mark} {command}"
+        if not _start(self._compositor, f"[workspace {workspace} silent] {command}", _SAID):
+            return None
+        return lambda window: not marked or carries(window.pid, mark)
+
+    def _showing(self) -> set[str] | None:
+        """Return the workspaces on screen, None when Hyprland does not say."""
+        try:
+            return self._compositor.showing()
+        except OperationError:
+            return None
+
+    @staticmethod
+    def _spare_games(
+        windows: list[Placed], showing: set[str] | None, workspace: str, name: str
+    ) -> None:
+        """Refuse to open `name` where, or in sight of where, a fullscreen game could crash.
+
+        Raises:
+            OperationError: Hyprland did not say what is on screen.
+        """
         _spare_fullscreen(windows, workspace, _SAID["not_opened"].format(name=name))
+        if showing is None:
+            raise OperationError(UNREADABLE)
         # A program can ignore where it was sent and open where the owner is looking.
-        for shown in sorted(self._compositor.showing()):
+        for shown in sorted(showing):
             outcome = _SAID["not_opened_there"].format(name=name)
             _spare_fullscreen(windows, shown, outcome, in_sight=True)
-
-    def _note_spawned(self, mine: Callable[[Placed], bool], since: int) -> None:
-        """Note the program's windows as opened from PC audio, which may then change them.
-
-        Its process counts as opened only if it started at or after `since`.
-        """
-        for window in self._read():
-            if mine(window):
-                self.spawns.add(window.identity, since=since)
 
     def _wait(self, mine: Callable[[Placed], bool], cancelled: Callable[[], bool]) -> Placed | None:
         """Return the program's first window once it shows.
@@ -491,16 +535,21 @@ class AppOps:
         except OperationError:
             return []
 
-    def _gather(self, mine: Callable[[Placed], bool], workspace: str) -> list[Placed] | None:
-        """Move the program's windows that are elsewhere to `workspace`; return those still out.
+    def _gather(
+        self, mine: Callable[[Placed], bool], workspace: str, ours: Callable[[Placed], bool]
+    ) -> list[Placed] | None:
+        """Move the program's window to `workspace` if it is elsewhere; return them all then.
 
-        A fullscreen window, and any window beside a fullscreen game, is never moved, and nothing
-        is moved onto a workspace that has such a game now. None: Hyprland did not answer.
+        Only the one window that shows is moved, and only if it is `ours`: of several, one may be
+        the owner's own. A fullscreen window, and any window beside a fullscreen game, is never
+        moved, and nothing is moved onto a workspace that has such a game now. None: Hyprland did
+        not answer.
         """
         target = hyprland.lua_string(workspace) if workspace == SPECIAL else workspace
         windows = self._read()
         held = {w.workspace for w in windows if w.fullscreen and may_be_game(w)}
-        for window in [w for w in windows if mine(w)]:
+        found = [w for w in windows if mine(w)]
+        for window in found if len(found) == 1 and ours(found[0]) else []:
             moving = window.workspace != workspace and not window.fullscreen
             if moving and window.workspace not in held and workspace not in held:
                 address = hyprland.lua_string(f"address:{window.address}")
@@ -512,7 +561,7 @@ class AppOps:
             after = self._compositor.windows()
         except OperationError:
             return None
-        return [w for w in after if mine(w) and w.workspace != workspace]
+        return [w for w in after if mine(w)]
 
     def operations(self) -> list[Operation]:
         """Return `open_app` over the listed programs; none when the list is empty."""
@@ -632,8 +681,8 @@ class PageOps:
         Raises:
             OperationError: Hyprland did not answer, or did not take the command.
         """
-        windows = self._compositor.windows()
         showing = self._compositor.showing()
+        windows = self._compositor.windows()  # last: as fresh as can be when it is started
         if not showing:
             raise OperationError(_PAGE["unreadable"])
         # The browser picks where its window opens: often where the owner is looking.

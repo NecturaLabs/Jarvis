@@ -83,7 +83,7 @@ def checked(pc: dict[str, Any], root: Path, listed: list[Any]) -> list[str] | No
     """
     pid, program, started = listed
     try:
-        _ops(pc, root).check(pid, program, started)
+        _ops(pc, root).check(pid, program, started, foreign=False)
     except OperationError as exc:
         kind = "refused" if isinstance(exc, OperationRefusedError) else "operation"
         return [kind, str(exc), exc.note, exc.origin.value]

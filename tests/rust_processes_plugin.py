@@ -39,6 +39,8 @@ _READ_FIRST_S = 0.25
 def _client(w: Window) -> dict[str, object]:
     """Return a window as Hyprland lists it."""
     return {
+        "address": w.address,
+        "stableId": w.stable,
         "pid": w.pid,
         "title": w.title,
         "class": w.klass,
@@ -118,13 +120,13 @@ def _rust_processes(
                 change.cancel()
 
         @override
-        def check(self, pid: int, program: str, start: int) -> None:
+        def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
             with self._served():
-                super().check(pid, program, start)
+                super().check(pid, program, start, foreign=foreign)
 
         @override
-        def end(self, pid: int, program: str, start: int, *, force: bool) -> bool:
-            return processes.ProcessOps.end(self, pid, program, start, force=force)
+        def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
+            return processes.ProcessOps.end(self, pid, program, start, force=force, foreign=foreign)
 
         @contextlib.contextmanager
         def _served(self) -> Generator[None]:

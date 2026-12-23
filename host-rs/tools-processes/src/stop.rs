@@ -9,7 +9,7 @@ use std::{
 };
 
 use jarvis_system::until::Until;
-use jarvis_tools_desktop::{entries::Programs, game};
+use jarvis_tools_desktop::{entries::Programs, game, windows::Identity};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
@@ -32,6 +32,9 @@ pub struct Listed {
     pid: u32,
     program: String,
     started: u64,
+    /// The request was heard in PC audio. It closes only windows that such requests opened.
+    foreign: bool,
+    opened: Vec<Identity>,
 }
 
 #[derive(Deserialize)]
@@ -93,7 +96,7 @@ impl Failed {
     }
 }
 
-/// Whether it is still the process that was listed, and one that may be stopped.
+/// Whether it is still the process that was listed, and one that may be stopped with its windows.
 pub fn check(listed: &Listed, place: &Place) -> Result<(), Failed> {
     let table = Table::read(&place.processes);
     let same = |found: &&_| is_listed(found, listed, &table);
@@ -109,7 +112,37 @@ pub fn check(listed: &Listed, place: &Place) -> Result<(), Failed> {
             origin: Origin::ToolStatus,
         });
     }
-    spare_game(listed, &table, place)
+    // After the processes, so that each window has its process there.
+    let Some(windows) = windows::read(place.socket.as_deref()) else {
+        return Err(Failed::new("no_windows", listed, "tell"));
+    };
+    if listed.foreign {
+        spare_not_opened(listed, &table, &windows)?;
+    }
+    spare_game(listed, &table, &windows, place)
+}
+
+/// Stops for PC audio nothing with a window that was not opened from PC audio: all of its windows
+/// close with it.
+///
+/// Those of its children count, and those of their sessions: what a script started and left has another
+/// parent, and still ends with its terminal. So does a window of no known process, which could be its.
+fn spare_not_opened(listed: &Listed, table: &Table, windows: &[Window]) -> Result<(), Failed> {
+    let is_its = |pid| pid == listed.pid || table.chain(pid).contains(&listed.pid);
+    let closes = |window: &&Window| {
+        let process = u32::try_from(window.process).ok();
+        let process = process.and_then(|pid| table.get(pid));
+        process.is_none_or(|process| is_its(process.pid) || is_its(process.session))
+    };
+    let mut closing = windows.iter().filter(closes);
+    if closing.all(|window| listed.opened.contains(&window.identity)) {
+        return Ok(());
+    }
+    Err(Failed {
+        kind: Kind::Refused,
+        origin: Origin::ToolStatus,
+        ..Failed::new("not_opened", listed, "")
+    })
 }
 
 fn is_listed(process: &Process, listed: &Listed, table: &Table) -> bool {
@@ -119,11 +152,13 @@ fn is_listed(process: &Process, listed: &Listed, table: &Table) -> bool {
 /// Stops no program with a window beside another program's fullscreen one: a game can crash when the
 /// windows around it change. The fullscreen program itself may be stopped.
 ///
-/// What is not known rules nothing out: a list that cannot be read, or a window on no named workspace.
-fn spare_game(listed: &Listed, table: &Table, place: &Place) -> Result<(), Failed> {
-    let Some(windows) = windows::read(place.socket.as_deref()) else {
-        return Err(Failed::new("no_windows", listed, "tell"));
-    };
+/// What is not known rules nothing out: a window on no named workspace.
+fn spare_game(
+    listed: &Listed,
+    table: &Table,
+    windows: &[Window],
+    place: &Place,
+) -> Result<(), Failed> {
     let programs = Programs::new(&place.entries);
     let (own, others): (Vec<&Window>, Vec<_>) = windows.iter().partition(|window| {
         let process = u32::try_from(window.process);

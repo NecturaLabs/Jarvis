@@ -46,7 +46,21 @@ pub struct Window {
 
 /// What tells a window apart from a later one at the same address.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Identity(String, String, String, i64);
+pub struct Identity(String, String, String, pub i64);
+
+impl Identity {
+    /// Of a window as Hyprland lists it.
+    pub fn of(client: &Object) -> Self {
+        let text = |key: &str| client.get(key).and_then(Value::as_str).unwrap_or_default();
+        let pid = client.get("pid").and_then(Value::as_i64);
+        Self(
+            text("address").to_owned(),
+            stable(client),
+            text("class").to_owned(),
+            pid.unwrap_or_default(),
+        )
+    }
+}
 
 impl Window {
     pub fn identity(&self) -> Identity {
@@ -283,6 +297,11 @@ impl Monitor {
     /// Whether the workspace is the one it shows, though a special one may cover it.
     pub fn has(&self, workspace: &str) -> bool {
         workspace == self.workspace
+    }
+
+    /// Whether the special workspace is shown over the other one.
+    pub fn is_covered_by(&self, special: &str) -> bool {
+        special == self.special
     }
 
     /// Whether the workspace is to be seen: a special one that is shown, or another that none covers.

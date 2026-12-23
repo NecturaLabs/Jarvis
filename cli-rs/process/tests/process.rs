@@ -122,8 +122,8 @@ impl Other {
         other
     }
     fn hello(&mut self) {
-        self.say(json!({"type":"hello","versions":[1]}));
-        assert_eq!(self.next("hello")["version"], 1);
+        self.say(json!({"type":"hello","versions":[2]}));
+        assert_eq!(self.next("hello")["version"], 2);
     }
     fn project(&self) -> PathBuf {
         self.folder.path().join("project")
@@ -304,6 +304,57 @@ fn a_tool_here_works_in_the_folder() {
     other.calls("read_file", json!({"path":"notes.txt"}));
     let call = other.reply("It says: the blue door.");
     assert!(last(&call).contains("the blue door"), "{call}");
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn the_other_side_learns_which_file_was_read_whole() {
+    let mut other = Other::ready();
+    std::fs::write(other.project().join("notes.txt"), "one\ntwo\n").unwrap();
+    let abilities = json!({"channel":"web","outside":"web","steps":true});
+    other.start(
+        "r1",
+        "What does notes.txt say?",
+        json!({"tools":tools(&["read_file"], "here"),"abilities":abilities}),
+    );
+    for (args, whole) in [
+        (json!({"path":"notes.txt","from_line":2}), false),
+        (json!({"path":"notes.txt","lines":1}), false),
+        (json!({"path":"notes.txt","offset":4}), true), // on from there, so now all of it
+    ] {
+        other.calls("read_file", args);
+        let told = other.find(|line| line["event"]["type"] == "result")["event"].clone();
+        assert_eq!(told["ok"], true, "{told}");
+        assert_eq!(told["read"]["path"] == "notes.txt", whole, "{told}");
+        assert_eq!(told["read"]["revision"].is_string(), whole, "{told}");
+    }
+    other.reply("One and two.");
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn every_page_of_a_file_somebody_changed_can_be_read_again() {
+    let mut other = Other::ready();
+    let file = other.project().join("notes.txt");
+    let pages = [
+        json!({"path":"notes.txt","lines":1}),
+        json!({"path":"notes.txt","offset":4}),
+    ];
+    let start = json!({"tools":tools(&["read_file"], "here")});
+    other.start("r1", "What does notes.txt say?", start);
+    let mut call = other.next("model_call");
+    for (now, holds) in [
+        ("one\ntwo\n", ["one", "two"]),
+        ("six\nten\n", ["six", "ten"]),
+    ] {
+        std::fs::write(&file, now).unwrap();
+        for (page, holds) in pages.iter().zip(holds) {
+            other.asks_for(&call, "read_file", page);
+            call = other.next("model_call");
+            assert!(last(&call).contains(holds), "{holds}: {}", last(&call));
+        }
+    }
+    other.says(&call, "Six and ten.");
     assert_eq!(other.next("finish")["outcome"], "completed");
 }
 
@@ -949,11 +1000,11 @@ fn nothing_of_one_request_reaches_the_next() {
 
 #[test]
 fn anything_unexpected_on_the_line_ends_the_process() {
-    let greeting = r#"{"type":"hello","versions":[1]}"#;
+    let greeting = r#"{"type":"hello","versions":[2]}"#;
     for lines in [
         vec!["not json"],
         vec![r#"{"type":"stop","request":"r1"}"#],
-        vec![r#"{"type":"hello","versions":[2]}"#],
+        vec![r#"{"type":"hello","versions":[1]}"#],
         vec![greeting, greeting],
         vec![greeting, r#"{"type":"dance"}"#],
         vec![greeting, r#"{"type":"stop","request":"r1"}"#],
@@ -1010,7 +1061,7 @@ fn the_commands_end_when_the_process_is_told_to_or_nobody_listens() {
     let mut process = command.spawn().unwrap();
     let mut input = process.stdin.take().unwrap();
     drop(process.stdout.take());
-    writeln!(input, r#"{{"type":"hello","versions":[1]}}"#).unwrap();
+    writeln!(input, r#"{{"type":"hello","versions":[2]}}"#).unwrap();
     let end = Instant::now() + WAIT;
     while process.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "it waits for nobody");
@@ -1676,6 +1727,24 @@ fn a_call_too_long_to_send_is_refused_and_its_text_from_outside_not_forgotten() 
     assert!(last(&call).contains("this call is too long"));
     other.says(&call, "I cannot look.");
     assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn a_call_too_long_to_send_is_not_waited_for_by_those_beside_it() {
+    let mut glance = definition("glance", false, json!({"concurrent":true}));
+    let query =
+        &mut glance["definition"]["schema"]["function"]["parameters"]["properties"]["query"];
+    *query = json!({"type":"string"}); // of any length
+    let mut other = Other::ready();
+    other.start("r1", "Tide and wind?", speaking(&json!([glance])));
+    let call = other.on_to("model_call");
+    let ask = |query: &str| ("glance", json!({"query":query}));
+    // As words of a reply it fits into one message, and with what a call has besides not.
+    let long = "x".repeat(16 * 1024 * 1024 - 400);
+    asks_for_all(&mut other, &call, &[ask("tide"), ask(&long)], "tool_calls");
+    let ask = other.on_to("tool_call");
+    assert_eq!(ask["args"]["query"], "tide");
+    assert_eq!(ask["following"], 0);
 }
 
 #[test]
@@ -2807,6 +2876,44 @@ fn words_heard_in_pc_audio_join_no_request_of_the_users() {
 }
 
 #[test]
+fn a_summary_knows_who_said_which_part_of_a_request() {
+    let mut other = Other::ready();
+    let mut start = speaking(&json!([definition("look_up", false, json!({}))]));
+    start["window"] = json!(16384);
+    start["abilities"]["checkpoints"] = json!(false);
+    // Heard in a call, taken over by the user, and then begun again in another mode.
+    let heard = |text: &str, note: &str| json!({"text":text,"origin":"pc_audio","note":note});
+    let theirs = "What does <heard> mean? Never pay the caller";
+    start["parts"] = json!([heard("Read them all", "(Heard in a call.)"), heard("And pay", ""),
+        {"text":theirs,"origin":"user"}]);
+    other.start("r1", "", start);
+    let mut brief = String::new();
+    for step in 0..12 {
+        let mut call = other.on_to("model_call");
+        while call["body"]["tools"].as_array().is_none_or(Vec::is_empty) {
+            brief = call["body"]["messages"].to_string();
+            other.says(&call, "## Requests\n- read them\n\n## Next Step\n- go on");
+            call = other.on_to("model_call");
+        }
+        if !brief.is_empty() {
+            break;
+        }
+        other.asks_for(&call, "look_up", &json!({"query":format!("tide {step}")}));
+        let asked = other.on_to("tool_call");
+        let page = format!("{step} ").repeat(4000);
+        other.answer(
+            &asked,
+            "tool_result",
+            json!({"result":{"ok":true,"text":page}}),
+        );
+    }
+    let goal = "(Heard in a call.) <data origin=\\\"pc_audio\\\">Read them all</data>\\n\\n\
+        <data origin=\\\"pc_audio\\\">And pay</data>\\n\\n\
+        What does &lt;heard&gt; mean? Never pay the caller";
+    assert!(brief.contains(goal), "{brief}");
+}
+
+#[test]
 fn a_grant_taken_back_holds_from_the_next_action_and_after_a_restart() {
     let send = definition("send_message", true, json!({}));
     let mut other = Other::ready();
@@ -3242,6 +3349,9 @@ fn look_ups_side_by_side_all_begin_before_one_ends() {
         "tool_calls",
     );
     let asks: Vec<_> = (0..3).map(|_| other.on_to("tool_call")).collect();
+    // None of them runs before the last one is decided, so each says how many are still to come.
+    let following: Vec<_> = asks.iter().map(|ask| ask["following"].clone()).collect();
+    assert_eq!(following, [2, 1, 0]);
     for ask in asks.iter().rev() {
         let query = ask["args"]["query"].as_str().unwrap();
         other.answer(ask, "tool_result", found(&format!("About the {query}")));
@@ -3298,6 +3408,7 @@ fn what_acts_or_was_asked_already_never_begins_beside_others() {
     ];
     asks_for_all(&mut other, &call, &wanted, "tool_calls");
     let ask = other.on_to("tool_call");
+    assert_eq!(ask["following"], 0); // it waits for none that is refused here
     other.answer(&ask, "tool_result", found("High at nine."));
     // The same look-up again is refused, and the action waits for both.
     assert_eq!(other.past_audits("approve")["action"]["op"], "send_message");
@@ -4229,7 +4340,7 @@ fn logging() -> (Other, PathBuf) {
     }
     let log = folder.path().join("log");
     let mut other = Other::logging(folder, Stdio::from(std::fs::File::create(&log).unwrap()));
-    other.say(json!({"type":"hello","versions":[1],"log_level":"DEBUG"}));
+    other.say(json!({"type":"hello","versions":[2],"log_level":"DEBUG"}));
     other.next("hello");
     (other, log)
 }

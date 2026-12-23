@@ -1,6 +1,6 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
 use jarvis_contracts::{LIMITS, TEXTS, folders::Folders};
-use jarvis_local::ProfileDir;
+use jarvis_local::{ProfileDir, auditlog};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use std::{
@@ -202,6 +202,14 @@ impl Profile {
             .and_then(Item::as_str)
             .unwrap_or(fallback)
     }
+    /// What `[privacy]` says of the audit log.
+    pub fn audit_rules(&self) -> auditlog::Rules {
+        let words = self.setting("privacy", "audit_text").and_then(Item::as_str);
+        auditlog::Rules {
+            keep_days: self.number("privacy", "keep_days", 30).min(3650) as u32,
+            digest: words == Some("digest"),
+        }
+    }
     pub fn number(&self, section: &str, key: &str, default: usize) -> usize {
         self.setting(section, key)
             .and_then(Item::as_integer)
@@ -218,6 +226,18 @@ impl Profile {
     }
     pub fn enabled(&self, section: &str, key: &str) -> bool {
         self.setting(section, key).and_then(Item::as_bool) == Some(true)
+    }
+    /// The apps in which callers may talk to Jarvis. None while that is off.
+    pub fn callers_apps(&self) -> Vec<String> {
+        if !self.enabled("pc_audio", "enabled") {
+            return vec![];
+        }
+        let apps = self.setting("pc_audio", "apps").and_then(Item::as_array);
+        let names = apps.into_iter().flatten();
+        names
+            .filter_map(|name| Some(name.as_str()?.trim().to_owned()))
+            .filter(|name| !name.is_empty())
+            .collect()
     }
     pub fn effort(&self) -> &str {
         self.text("client", "effort", "high")
@@ -438,6 +458,15 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
             return Err("chat.ask_timeout_s must be a number between 0 and 86400".into());
         }
     }
+    if let Some(words) = settings.get("privacy").and_then(|it| it.get("audit_text"))
+        && !matches!(words.as_str(), Some("full" | "digest"))
+    {
+        return Err(validation(
+            "privacy.audit_text",
+            "literal_error",
+            "Input should be 'full' or 'digest'",
+        ));
+    }
     if let Some(boundaries) = settings.get("boundaries") {
         let boundaries = boundaries
             .as_table_like()
@@ -459,6 +488,30 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
                     ));
                 }
             }
+        }
+    }
+    if let Some(calls) = settings.get("pc_audio") {
+        let calls = calls.as_table_like().ok_or("Invalid pc_audio table")?;
+        validate_keys(calls, "pc_audio.", "pc_audio_fields")?;
+        if calls.get("enabled").is_some_and(|item| !item.is_bool()) {
+            return Err(validation(
+                "pc_audio.enabled",
+                "bool_type",
+                "Input should be a valid boolean",
+            ));
+        }
+        let names = |item: &Item| {
+            let list = item.as_array()?;
+            list.iter()
+                .all(|name| name.as_str().is_some_and(app_name))
+                .then_some(())
+        };
+        if calls.get("apps").is_some_and(|item| names(item).is_none()) {
+            return Err(validation(
+                "pc_audio.apps",
+                "value_error",
+                "Value error, pc_audio.apps must be a list of app names, such as [\"discord\"]",
+            ));
         }
     }
     let Some(client) = settings.get("client") else {
@@ -522,6 +575,10 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
             &format!("Value error, {error}"),
         )
     })
+}
+
+fn app_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 100 && !name.chars().any(char::is_control)
 }
 
 fn validate_keys(

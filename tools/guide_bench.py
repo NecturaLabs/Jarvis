@@ -1,4 +1,4 @@
-"""One synthetic Web worker or native CLI turn against an already loaded loopback Strata."""
+"""One synthetic turn of Jarvis Web or the native CLI against an already loaded loopback Strata."""
 
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ import json
 import os
 import secrets
 import subprocess
-import sys
 import threading
 import time
 from contextlib import nullcontext
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,14 +24,16 @@ import guide_sessions
 import guide_sources
 import httpx
 from guide_eval import SOURCE, Row, forced_answer, main_steps
+from web_turn import web_turn
 
-from jarvis import config, operations
+from jarvis import config, toolgroups
 from jarvis.config_testers import TestersConfig
 from jarvis.model import StrataModel
 from jarvis.secretfile import read_api_key
-from jarvis_host.webchat import gateway, webconfig, worker
+from jarvis_host.enginelink import BUILT
+from jarvis_host.webchat import gateway, webconfig
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.gateway_filter import Asker
 from jarvis_host.webchat.store import Message
 
 if TYPE_CHECKING:
@@ -347,73 +348,44 @@ class Trial:
         )
 
 
-def unavailable(_: Row) -> operations.Result:
-    """Never execute model commands or contact outside services.
+def web(
+    trial: Trial, project: Path, case: Row, effort: str, engine: Path = BUILT
+) -> tuple[str, list[Row]]:
+    """Ask Jarvis Web on its engine, whose sandbox reaches nothing but the workspace.
 
     Raises:
-        operations.OperationError: this fixture provides no outside services.
+        SystemExit: the case needs look-ups, and no fixture reaches the program that makes them.
     """
-    raise operations.OperationError("Unavailable in this isolated workspace.")
-
-
-def web(trial: Trial, project: Path, case: Row, effort: str) -> tuple[str, list[Row]]:
-    """Replace effects before applying real Proof and its file revision checks."""
-    registry = Proof.registry
-    keep = LOCAL | ({"web_search", "web_read"} if trial.research else set())
-
-    def isolated(proof: Proof, catalog: operations.Registry) -> operations.Registry:
-        stubs = (
-            replace(op, run=unavailable, prepare=None)
-            for name in catalog.names()
-            if name not in keep and (op := catalog.get(name))
-        )
-        return registry(proof, catalog.with_replaced(stubs))
-
-    cfg = config.Config()
     if trial.research:
-        cfg = config.Config(research=config.ResearchConfig(read_ahead=0, read_first=0))
+        raise SystemExit("A case with sources needs the native client (--binary)")
+    cfg = config.Config()
     if case["deny"]:
         cfg.boundaries.classes[case["deny"][0]] = "deny"
+    place = [str(project)]
     files = config.FilesConfig(
-        workspace=str(project),
-        read_roots=[str(project)],
-        write_roots=[str(project)],
-        hidden_allow=[],
+        workspace=str(project), read_roots=place, write_roots=place, hidden_allow=[]
     )
-    profile = Path("/profile") if project == Path("/workspace") else project.parent
-    home = profile / "home"
-    home.mkdir(mode=0o700, exist_ok=True)
-    env = {
-        "HOME": str(home),
-        "TMPDIR": str(profile),
-        "PATH": "/nonexistent",
-        **SILENT,
-    }
+    offered = {name for group in (toolgroups.CORE, *toolgroups.GROUPS) for name in group.tools}
     steps: list[Row] = []
-    turns = worker.ModelTurns(
-        lambda message: turns.grant() if message.get("turn") == "want" else None
-    )
+    stats: Row = {}
     with (
-        patch.dict(os.environ, env, clear=True),
+        patch.dict(os.environ, SILENT),
         patch.object(config, "load", return_value=cfg),
         patch.object(webconfig, "web_files", return_value=files),
-        patch.object(Proof, "registry", isolated),
     ):
-        stats: Row = {}
-        answer = worker.answer(
+        answer = web_turn(
             trial.model(),
             [Message(role=m["role"], content=m["content"]) for m in case.get("prior", [])],
             case["words"],
-            lambda _: None,
-            turns=turns,
-            workspace_shell=True,
+            program=engine,
+            profile=project.parent / "profile",
+            shut=sorted(offered - LOCAL),
             window=trial.models["data"][0]["context_length"],
             effort=effort,
-            on_step=steps.append,
+            step=steps.append,
             stats=stats,
-            remembered={},
         )
-    trial.stats.append(stats)
+    trial.stats.append({name: value for name, value in stats.items() if name != "spent"})
     return answer, [step for step in steps if step.get("kind") != "progress"]
 
 
@@ -465,7 +437,8 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff:
                     ),
                     answer=lambda status, data: self.reply(httpx.Response(status, json=data)),
                 )
-                bridge.research.serve(cast("Any", exchange))
+                owner = Asker("", "", owner=True, chat=bridge.chat, gone=lambda: False)
+                bridge.research.serve(cast("Any", exchange), owner)
                 return
             if (
                 self.path != gateway.COMPLETIONS
@@ -610,7 +583,7 @@ def turns(
             try:
                 if args.binary:
                     return native(trial, project, task, args.effort, args.binary)
-                return web(trial, project, task, args.effort)
+                return web(trial, project, task, args.effort, args.engine)
             except (subprocess.CalledProcessError, RuntimeError, BrokenPipeError) as exc:
                 trial.infrastructure = type(exc).__name__
                 return "", []
@@ -636,92 +609,6 @@ def turns(
     return answer, steps, stopped
 
 
-def web_process(args: argparse.Namespace, key: str) -> None:
-    """Give each worker a fresh /workspace outside its home, just as in Web.
-
-    The only network client left active is the loopback model. Never put the key in
-    an argument, environment variable, fixture or model-visible file.
-    """
-    cert = "/etc/ssl/certs/ca-certificates.crt"
-    cmd = [
-        "/usr/bin/bwrap",
-        "--die-with-parent",
-        "--unshare-all",
-        "--share-net",
-        "--new-session",
-        "--clearenv",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--symlink",
-        "usr/lib",
-        "lib",
-        "--symlink",
-        "usr/lib",
-        "lib64",
-        "--ro-bind",
-        cert,
-        cert,
-        "--ro-bind",
-        str(Path(sys.prefix).resolve()),
-        "/venv",
-        "--ro-bind",
-        str(Path(config.__file__).resolve().parents[1]),
-        "/client",
-        "--ro-bind",
-        str(Path(worker.__file__).resolve().parents[2]),
-        "/host",
-        "--ro-bind",
-        str(Path(__file__).resolve().parent),
-        "/tools",
-        "--ro-bind",
-        str(args.cases.resolve()),
-        "/cases.json",
-        "--dir",
-        "/profile/home",
-        "--dir",
-        "/workspace",
-        "--chdir",
-        "/workspace",
-        "--setenv",
-        "PYTHONPATH",
-        "/host:/client:/tools",
-        "--setenv",
-        "HOME",
-        "/profile/home",
-        "--setenv",
-        "TMPDIR",
-        "/profile",
-    ]
-    if args.selection:
-        cmd.extend(["--ro-bind", str(args.selection.resolve()), "/selection.json"])
-    cmd.extend(
-        [
-            "/venv/bin/python",
-            "-B",
-            "-P",
-            "-c",
-            "import guide_bench; guide_bench.main(isolated=True)",
-            "--arm",
-            args.arm,
-            "--effort",
-            args.effort,
-            "--cases",
-            "/cases.json",
-            "--key-file",
-            "/dev/stdin",
-        ]
-    )
-    cmd.extend(["--coding", args.coding] if args.coding else ["--case", args.case])
-    if args.selection:
-        cmd.extend(["--selection", "/selection.json"])
-    subprocess.run(cmd, input=key.encode(), check=True)
-
-
 def fixture_review(args: argparse.Namespace, case: Row) -> guide_sessions.FixtureReview | None:
     """Allow one specific diff in the disposable ACP edit fixture.
 
@@ -741,7 +628,7 @@ def fixture_review(args: argparse.Namespace, case: Row) -> guide_sessions.Fixtur
     return guide_sessions.FixtureReview()
 
 
-def main(*, isolated: bool = False) -> None:
+def main() -> None:
     """One process per trial so workspace paths, caches and history never cross profiles.
 
     Raises:
@@ -753,7 +640,8 @@ def main(*, isolated: bool = False) -> None:
     task.add_argument("--coding", choices=guide_coding.TASKS)
     parser.add_argument("--cases", type=Path, default=Path(__file__).with_name("guide_cases.json"))
     parser.add_argument("--key-file", type=Path, required=True)
-    parser.add_argument("--binary", type=Path)
+    parser.add_argument("--binary", type=Path, help="the native client; without it Jarvis Web")
+    parser.add_argument("--engine", type=Path, default=BUILT, help="what answers Jarvis Web")
     parser.add_argument(
         "--channel", choices=("one-shot", "interactive", "editor"), default="one-shot"
     )
@@ -763,10 +651,7 @@ def main(*, isolated: bool = False) -> None:
     parser.add_argument("--common", action="store_true")
     parser.add_argument("--approve-edit", action="store_true")
     args = parser.parse_args()
-    key = sys.stdin.read() if isolated else read_api_key(args.key_file)
-    if key and not args.binary and not isolated:
-        web_process(args, key)
-        return
+    key = read_api_key(args.key_file)
     case = next(
         (
             row
@@ -785,9 +670,8 @@ def main(*, isolated: bool = False) -> None:
             base_url=BASE, trust_env=False, headers={"Authorization": "Bearer " + key}, timeout=140
         ) as client,
     ):
-        project = Path("/workspace") if isolated else Path(directory) / "project"
-        if not isolated:
-            project.mkdir(mode=0o700)
+        project = Path(directory) / "project"
+        project.mkdir(mode=0o700)
         if args.coding:
             case["words"] = guide_coding.setup(project, args.coding)
         else:

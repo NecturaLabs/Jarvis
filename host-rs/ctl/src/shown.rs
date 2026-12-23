@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use jarvis_program::pyjson;
-use jarvis_services::general;
+use jarvis_services::{Place, general};
 use jarvis_settings::definition::{DEFINITION, Kind};
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -11,13 +11,18 @@ use serde_json::{Map, Value};
 use crate::{
     agent,
     line::{LINE, filled},
-    overview, status,
+    overview,
+    status::Settings,
 };
 
 /// What a command says, or `None` for Python.
-pub fn answer(name: &str, for_agent: bool, state: &Path) -> Option<String> {
-    let settings = status::settings()?;
-    let audio = &settings["audio"];
+pub fn answer(
+    name: &str,
+    for_agent: bool,
+    Settings { values, notes }: &Settings,
+    place: &Place,
+) -> Option<String> {
+    let audio = &values["audio"];
     let lines = match name {
         "speed" => {
             let speed = &audio["speech_speed"];
@@ -26,20 +31,20 @@ pub fn answer(name: &str, for_agent: bool, state: &Path) -> Option<String> {
                 let mut fields = Map::new();
                 fields.insert("speech_speed".into(), speed.clone());
                 fields.insert("default".into(), default.default.clone()?);
-                return Some(agent::fields(name, fields));
+                return Some(agent::told(name, fields, notes, 0));
             }
             vec![said("speed", &[("speed", &general(speed.as_f64()?, 6))])]
         }
         "pc-audio" => {
-            let summary = overview::audio(audio, state)?;
+            let summary = overview::audio(audio, Path::new(&place.state))?;
             vec![overview::said("pc_audio", &[("summary", &summary)])]
         }
-        "wake" => wake(audio, Path::new(settings["data_dir"].as_str()?))?,
+        "wake" => wake(audio, Path::new(values["data_dir"].as_str()?))?,
         _ => return None,
     };
     let lines = lines.join("\n");
     Some(match for_agent {
-        true => agent::lines(name, &lines, 0),
+        true => agent::lines(name, &lines, notes, 0),
         false => lines + "\n",
     })
 }

@@ -742,19 +742,12 @@ def web_program_check(cfg: config.Config) -> _Checks:
 
 
 def engine_program_check(cfg: config.Config) -> _Checks:
-    """Say whom the Rust engine answers in Jarvis Web, and whether it can (ADR 0073)."""
-    listed = len(cfg.webchat.engine_accounts)
-    if cfg.webchat.engine != "rust" and not listed:
-        return [], []
-
+    """Say whether the Rust engine can answer Jarvis Web's requests (ADR 0073)."""
     from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as above
 
-    who = "all accounts" if cfg.webchat.engine == "rust" else f"{listed} of the accounts"
-    if cfg.webchat.engine == "rust" and listed:
-        who = f"all accounts but {listed}"
     path = enginelink.program(cfg.webchat.engine_program)
-    what = f"the Rust engine for {who} in Jarvis Web"
-    return _program_check(what, path, enginelink.problem(path))
+    why = enginelink.problem(path)
+    return _program_check("the Rust engine for Jarvis Web", path, why, needed=True)
 
 
 def agent_program_check(cfg: config.Config) -> _Checks:
@@ -777,6 +770,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "videos": cfg.tools.media,
         "files": cfg.tools.pc,
         "windows and programs": cfg.tools.desktop,
+        "long-term memory": cfg.tools.memory,
         "commands": cfg.tools.commands,
         "processes": cfg.tools.processes,
     }
@@ -787,6 +781,19 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     names = " and ".join(filter(None, (", ".join(which[:-1]), which[-1])))
     what = f"the Rust program for {names}"
     return _program_check(what, path, toolprogram.problem(path))
+
+
+def web_filter_notes(cfg: config.Config) -> list[str]:
+    """Say which web filter is off, and when none can judge (ADR 0079)."""
+    from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
+
+    notes = [
+        f"note the web filter {name} is off: jarvisctl webchat filter {name} on turns it on"
+        for name in filterswitch.off()
+    ]
+    if why := toolprogram.problem(toolprogram.chosen(cfg.tools)):
+        notes.append(f"note the web filters: {why}, so only owners have the web in Jarvis Web")
+    return notes
 
 
 def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> _Checks:
@@ -824,6 +831,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     )
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
+    notes.extend(web_filter_notes(cfg))
     if cfg.strata.mode != "backend":
         # Not among the essential ones: no update mends a server that is off, so none is undone.
         checks.extend(speech_server_check(cfg))
@@ -1052,7 +1060,7 @@ def _finish_health(cfg: config.Config) -> int:
         "voice.loop",
         "speechproc.server",
         "webchat.server",
-        "webchat.worker",
+        "webchat.toolhost",
     ):
         import_module(f"jarvis_host.{name}")
     _write_service_files(cfg)
@@ -1068,6 +1076,8 @@ def _finish_health(cfg: config.Config) -> int:
     # An engine the settings name by its path is not brought by an update. When it is one for
     # another protocol, this version would start and answer nothing.
     checks, _notes = agent_program_check(cfg)
+    if cfg.webchat.engine_program:
+        checks = [*checks, *engine_program_check(cfg)[0]]
     return int(bool(print_checks([check for check in checks if not check[0]])))
 
 

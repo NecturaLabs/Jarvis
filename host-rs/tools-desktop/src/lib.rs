@@ -3,6 +3,7 @@
 
 mod caller;
 mod change;
+mod control;
 pub mod entries;
 mod facts;
 mod failed;
@@ -14,11 +15,14 @@ mod names;
 mod open;
 mod page;
 pub mod picture;
+mod players;
+mod power;
 mod run;
 mod screenshot;
 mod shell;
 pub mod steam;
 pub mod text;
+mod volume;
 pub mod windows;
 
 use std::path::PathBuf;
@@ -26,9 +30,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::{entries::Programs, failed::Failed, going::Going, windows::Desktop};
+use jarvis_system::until::Until;
 
-const TOOLS: [&str; 10] = [
+use crate::{
+    entries::Programs, failed::Failed, going::Going, players::Players, run::Environment,
+    volume::Volume, windows::Desktop,
+};
+
+const TOOLS: [&str; 16] = [
     "pc_windows",
     "installed_programs",
     "pc_screenshot",
@@ -39,6 +48,12 @@ const TOOLS: [&str; 10] = [
     "pc_window",
     "check_close",
     "pc_window_close",
+    "check_volume",
+    "pc_volume",
+    "check_media",
+    "pc_media",
+    "check_power",
+    "pc_power",
 ];
 
 /// Where things are on this PC. Each call says it, so none here can be old.
@@ -126,6 +141,47 @@ pub fn call(
             let going = Going::new(setting.until, is_stopped);
             answer(change::close(&asked, &setting, &programs, &desktop, &going))
         }
+        "check_volume" | "pc_volume" | "check_media" | "pc_media" => {
+            let setting: Control = read(setting)?;
+            sound(name, args, &setting, is_stopped)
+        }
+        "check_power" | "pc_power" => {
+            let setting: power::Setting = read(setting)?;
+            let going = Going::new(setting.until, is_stopped);
+            let (power, asked) = (setting.at(&going), read(args)?);
+            if name == "pc_power" {
+                answer(power.call(&asked))
+            } else {
+                answer(power.check(&asked))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// How `wpctl` and `playerctl` are run.
+#[derive(Deserialize)]
+struct Control {
+    environment: Environment,
+    #[serde(default)]
+    until: Until,
+}
+
+fn sound(
+    name: &str,
+    args: Value,
+    setting: &Control,
+    is_stopped: &dyn Fn() -> bool,
+) -> Option<Value> {
+    let going = &Going::new(setting.until, is_stopped);
+    let environment = &setting.environment;
+    let volume = Volume { environment, going };
+    let players = Players { environment, going };
+    match name {
+        "check_volume" => answer(volume.check(&read(args)?)),
+        "pc_volume" => answer(volume.call(&read(args)?)),
+        "check_media" => answer(players.check(&read(args)?)),
+        "pc_media" => answer(players.call(&read(args)?)),
         _ => None,
     }
 }

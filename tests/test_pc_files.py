@@ -238,6 +238,15 @@ def test_a_denied_folder_is_closed_however_it_is_written(home: Path, entry: str)
     assert "open" in _read(ops, "~/Documents/open.md")
 
 
+@pytest.mark.parametrize("entry", ["caf\u00e9*", "cafe\u0301*", "~/Documents/caf\u00e9*"])
+def test_a_denied_name_holds_however_its_accents_are_stored(home: Path, entry: str) -> None:
+    ops = _ops(home, deny=[entry])
+    for name in ("caf\u00e9.md", "cafe\u0301.md"):
+        (home / "Documents" / name).write_text("secret plan\n", encoding="utf-8")
+        with pytest.raises(OperationError, match="private"):
+            _read(ops, f"~/Documents/{name}")
+
+
 def test_a_denied_path_is_matched_literally_up_to_its_first_wildcard(tmp_path: Path) -> None:
     home = tmp_path / "home[1]"
     (home / "Documents" / "private-a").mkdir(parents=True)

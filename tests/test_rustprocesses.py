@@ -20,6 +20,7 @@ from jarvis.policy import Origin
 from jarvis_host.pc.desktopapps import application_dirs
 from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.pc.rustprocesses import WITHIN_S, RustProcesses, process_ops
+from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -42,9 +43,25 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
         yield make
 
 
-def _ops(script: Scripted, proc: FakeProc, stopper: FakeStopper | None = None) -> RustProcesses:
+# As the program is told of a process: as it was listed, and that the user asks.
+_LISTED: dict[str, object] = {
+    "pid": 4242,
+    "program": "orbit",
+    "started": 500_000,
+    "foreign": False,
+    "opened": [],
+}
+
+
+def _ops(
+    script: Scripted,
+    proc: FakeProc,
+    stopper: FakeStopper | None = None,
+    spawns: CallerSpawns = SPAWNS,
+) -> RustProcesses:
     return RustProcesses(
         script.link,
+        spawns=spawns,
         proc=proc.root,
         uid=OWNER,
         self_pid=SELF,
@@ -92,7 +109,7 @@ def test_the_program_is_told_where_to_look_and_its_list_may_be_stopped_from(
         "socket": None,
         "entries": [str(folder) for folder in application_dirs()],
     }
-    assert check["args"] == {"pid": 4242, "program": "orbit", "started": 500_000}
+    assert check["args"] == _LISTED
     assert (check["name"], check["setting"]) == ("check_process", call["setting"])
 
 
@@ -132,9 +149,9 @@ def test_the_settings_choose_who_lists_them(tmp_path: Path, side: Any, kind: typ
     assert type(process_ops(ToolsConfig())) is ProcessOps
 
 
-def _stopped(ops: RustProcesses, *, force: bool = False) -> Result:
+def _stopped(ops: RustProcesses, *, force: bool = False, foreign: bool = False) -> Result:
     """Stop the process that a request was shown, from its listing on."""
-    with request_scope(foreign=False) as request:
+    with request_scope(foreign=foreign, delegated=foreign) as request:
         ops.find({"name": "orbit"})
         request.next_message()
         return ops.stop(ops.prepare({"pid": 4242, "force": force}))
@@ -162,8 +179,19 @@ def test_the_program_stops_the_process_it_is_told_and_only_it(
     call = script.told[3]
     until = call["args"].pop("until")
     assert 0 < until - time.clock_gettime(time.CLOCK_BOOTTIME) <= WITHIN_S / 2
-    listed = {"pid": 4242, "program": "orbit", "started": 500_000}
-    assert (call["name"], call["args"]) == ("stop_process", {**listed, "force": force})
+    assert (call["name"], call["args"]) == ("stop_process", {**_LISTED, "force": force})
+
+
+def test_the_program_learns_which_windows_a_call_may_close(program: Make, proc: FakeProc) -> None:
+    spawns = CallerSpawns(started=lambda _pid: 500_000, now=lambda: 0)
+    spawns.add(WindowId("0xa1", "a1", "orbit", 4242), since=0)
+    script = program(f"{_MAY}answer(hear(), done={{'ended': True}})\nhear()\n")
+
+    assert _stopped(_ops(script, proc, spawns=spawns), foreign=True).ok
+
+    heard = {"foreign": True, "opened": [["0xa1", "a1", "orbit", 4242]]}
+    for call in script.told[2:4]:
+        assert call["args"].items() >= (_LISTED | heard).items()
 
 
 @pytest.mark.parametrize("before", [_FOUND, _MAY], ids=["check", "stop"])

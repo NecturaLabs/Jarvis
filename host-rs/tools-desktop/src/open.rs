@@ -7,6 +7,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -144,6 +145,11 @@ pub fn open(
     let opening = Opening {
         workspace,
         may_move: place.is_some() && !setting.caller.as_ref().is_some_and(Caller::is_foreign),
+        started_by: if setting.caller.as_ref().is_some_and(Caller::is_foreign) {
+            StartedBy::Heard(new_mark())
+        } else {
+            StartedBy::User
+        },
         named,
         windows,
         programs: Programs::new(entries),
@@ -200,6 +206,39 @@ pub fn spare_game(
     Err(Failed::refused(say("open", "beside", &with)).outside(say("open", step, &[])))
 }
 
+/// A name that no other start has, or nothing when the system gives none.
+fn new_mark() -> Option<String> {
+    let mark = fs::read_to_string("/proc/sys/kernel/random/uuid").ok()?;
+    Some(mark.trim().to_owned()).filter(|mark| !mark.is_empty())
+}
+
+/// Whether the process was started with this in its environment. Not known counts as no.
+fn carries(pid: i64, mark: &str) -> bool {
+    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    let mark = format!("{}={mark}", FACTS.mark);
+    environment
+        .split(|byte| *byte == 0)
+        .any(|entry| entry == mark.as_bytes())
+}
+
+/// Who has the program started.
+enum StartedBy {
+    User,
+    /// Somebody heard in what the PC plays, with the mark that all has which is started for them.
+    Heard(Option<String>),
+}
+
+impl StartedBy {
+    /// Whether the process counts as of what was started. For somebody heard it must be known.
+    fn may_have_begun(&self, pid: i64) -> bool {
+        match self {
+            Self::User => true,
+            Self::Heard(None) => false,
+            Self::Heard(Some(mark)) => carries(pid, mark),
+        }
+    }
+}
+
 struct Opening<'a> {
     named: Named<'a>,
     /// Finds the class of its windows.
@@ -208,6 +247,7 @@ struct Opening<'a> {
     /// Whether it may be offered to move an open window: the user said where, and not somebody heard in
     /// what the PC plays.
     may_move: bool,
+    started_by: StartedBy,
     programs: Programs<'a>,
     desktop: &'a Desktop<'a>,
     going: &'a Going<'a>,
@@ -216,6 +256,9 @@ struct Opening<'a> {
 impl Opening<'_> {
     fn open(&self) -> Result<Opened, Failed> {
         let unreadable = || Failed::new(say("open", "unreadable", &[]));
+        // The windows last, so that they are as fresh as can be when it is started.
+        self.programs.read();
+        let showing = self.desktop.showing();
         let windows = self.desktop.placed().ok_or_else(unreadable)?;
         let mut open = windows.iter().filter(|window| self.is_its(window));
         if let Some(first) = open.next() {
@@ -225,8 +268,12 @@ impl Opening<'_> {
         }
         let outcome = self.say("not_opened", &[]);
         spare_game(&windows, self.workspace, &self.programs, &outcome, false)?;
-        self.spare_shown(&windows, &self.desktop.showing().ok_or_else(unreadable)?)?;
-        let command = joined(&self.named.program.command);
+        self.spare_shown(&windows, &showing.ok_or_else(unreadable)?)?;
+        let mut command = joined(&self.named.program.command);
+        // The user may open the same program just now: what is started for others is known by its mark.
+        if let StartedBy::Heard(Some(mark)) = &self.started_by {
+            command = format!("{}={mark} {command}", FACTS.mark);
+        }
         let launch = format!("[workspace {} silent] {command}", self.workspace);
         may_begin(self.going, "open")?;
         let (since, moving) = (ticks(), Until::after(MOVING));
@@ -241,7 +288,7 @@ impl Opening<'_> {
                 });
             }
         }
-        // None of its windows was open, so each one that shows is the new program's.
+        // None of its windows was open, so one that shows is the new program's or the user's own.
         if let Some(why) = self.wait() {
             let limit = FACTS.limits.open().as_secs().to_string();
             return Ok(self.unsure(self.say(why, &[("seconds", &limit)])));
@@ -251,14 +298,8 @@ impl Opening<'_> {
         let Some(windows) = self.gather(moving) else {
             return Ok(self.unsure(self.say("lost", &[])));
         };
-        let astray = windows
-            .iter()
-            .filter(|window| window.workspace != self.workspace);
-        let mut places: Vec<_> = astray.map(|window| at(&window.workspace)).collect();
-        if !places.is_empty() {
-            places.sort();
-            places.dedup();
-            return Ok(self.unsure(self.say("stayed", &[("places", &places.join(", "))])));
+        if let Some(text) = self.astray(&windows) {
+            return Ok(self.unsure(text));
         }
         let text = self.say("opened", &[]);
         Ok(Opened {
@@ -271,13 +312,28 @@ impl Opening<'_> {
             },
             ok: true,
             outside: self.named.outside,
-            opened: windows.into_iter().map(|window| window.identity).collect(),
+            opened: self
+                .its_own(windows.iter())
+                .map(|window| window.identity.clone())
+                .into_iter()
+                .collect(),
             since,
         })
     }
 
     fn is_its(&self, window: &Placed) -> bool {
         self.windows.is_match(window.class()).unwrap_or(false)
+    }
+
+    /// The window of what was started here, when it is known: the only one that shows. Of several, one
+    /// may be the user's own. When it was started for somebody heard, one alone may be too, unless it
+    /// has the mark.
+    fn its_own<'w>(&self, mut windows: impl Iterator<Item = &'w Placed>) -> Option<&'w Placed> {
+        let window = windows.next()?;
+        if windows.next().is_some() {
+            return None;
+        }
+        Some(window).filter(|window| self.started_by.may_have_begun(window.identity.3))
     }
 
     fn say(&self, what: &str, with: &[(&str, &str)]) -> String {
@@ -347,9 +403,27 @@ impl Opening<'_> {
         }
     }
 
-    /// Moves its windows to where they belong, and gives them all as they are then, or nothing when
-    /// Hyprland does not answer. One that is fullscreen stays, and so does one beside a fullscreen game
-    /// or that would come beside one. None is moved after `moving`: the PC may have slept since.
+    /// Where its windows are, when some are not where they belong. `windows`: only its own.
+    fn astray(&self, windows: &[Placed]) -> Option<String> {
+        let is_astray = |window: &Placed| window.workspace != self.workspace;
+        if !windows.iter().any(is_astray) {
+            return None;
+        }
+        let places: BTreeSet<_> = windows.iter().map(|window| at(&window.workspace)).collect();
+        let places = places.into_iter().collect::<Vec<_>>().join(", ");
+        let what = if self.its_own(windows.iter()).is_some() {
+            "stayed"
+        } else {
+            "several"
+        };
+        Some(self.say(what, &[("places", &places)]))
+    }
+
+    /// Moves its window to where it belongs, and gives all of its windows as they are then, or nothing
+    /// when Hyprland does not answer. Only the one window that shows is moved, and only one that is known
+    /// to be of what was started: of several, one may be the user's own. One that is fullscreen stays,
+    /// and so does one beside a fullscreen game or that would come beside one. None is moved after
+    /// `moving`: the PC may have slept since.
     fn gather(&self, moving: Until) -> Option<Vec<Placed>> {
         let windows = self.desktop.placed().unwrap_or_default();
         let is_held = |workspace: &str| {
@@ -363,13 +437,11 @@ impl Opening<'_> {
         } else {
             self.workspace.to_owned()
         };
-        for window in windows.iter().filter(|window| self.is_its(window)) {
+        let its = windows.iter().filter(|window| self.is_its(window));
+        if let Some(window) = self.its_own(its) {
             let is_astray = window.workspace != self.workspace && !window.fullscreen;
-            if !moving.is_over()
-                && is_astray
-                && !is_held(&window.workspace)
-                && !is_held(self.workspace)
-            {
+            let may_move = is_astray && !moving.is_over();
+            if may_move && !is_held(&window.workspace) && !is_held(self.workspace) {
                 let address = quoted(&format!("address:{}", window.address()));
                 self.desktop.run(&format!(
                     "hl.dispatch(hl.dsp.window.move({{ workspace = {target}, follow = false, window = {address} }}))"
@@ -391,6 +463,29 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn what_was_started_is_known_by_the_mark_of_that_start() {
+        let (mark, other) = (new_mark().unwrap(), new_mark().unwrap());
+        assert_ne!(mark, other);
+        let mut sleep = std::process::Command::new("/usr/bin/sleep");
+        let mut begun = sleep.arg("60").env(&FACTS.mark, &mark).spawn().unwrap();
+        let pid = i64::from(begun.id());
+        // For a moment after the start a process has no environment yet.
+        let until = Until::after(Duration::from_secs(10));
+        while !carries(pid, &mark) && !until.is_over() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let found = [&*mark, &other, &mark[..8], ""].map(|mark| carries(pid, mark));
+        begun.kill().unwrap();
+        begun.wait().unwrap();
+        assert_eq!(found, [true, false, false, false]);
+        assert!(!carries(0, &mark) && !carries(-1, &mark));
+        let own = i64::from(std::process::id());
+        assert!(StartedBy::User.may_have_begun(own));
+        assert!(!StartedBy::Heard(None).may_have_begun(own));
+        assert!(!StartedBy::Heard(Some(mark)).may_have_begun(own));
+    }
 
     /// A window that showed on workspace 3, where it was sent to 4: it is moved in time, and left where
     /// it is once the PC may have slept since the start.
@@ -436,6 +531,7 @@ mod tests {
             windows: Regex::new(&editor.window).unwrap(),
             workspace: "4",
             may_move: true,
+            started_by: StartedBy::User,
             programs: Programs::new(&[]),
             desktop: &desktop,
             going: &going,

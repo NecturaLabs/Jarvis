@@ -83,6 +83,7 @@
       "no_windows": "the window list could not be read, so nothing was stopped.",
       "beside_game": "{program} has a window beside the fullscreen {game}, which can crash when the windows around it change.",
       "window": "window",
+      "not_opened": "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.",
       "ended_before": "{program} (PID {pid}) has already ended.",
       "unreached": "{program} (PID {pid}) could not be reached.",
       "late": "{program} (PID {pid}) was not stopped: looking at it took too long.",

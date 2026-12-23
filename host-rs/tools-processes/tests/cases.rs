@@ -1,6 +1,6 @@
 //! What is listed of a PC's processes and which may be stopped, from the cases Python is held to as well
-//! (`contracts/cases/processes.json` and `stops.json`, `tests/test_process_cases.py`). Stopping is
-//! tried on processes that these tests started, and on no others.
+//! (`contracts/cases/processes.json`, `stops.json` and `stops_opened.json`, `tests/test_process_cases.py` and
+//! `tests/test_pc_processes.py`). Stopping is tried on processes that these tests started, and on no others.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
@@ -31,6 +31,8 @@ struct Pc<A> {
     processes: Vec<Process>,
     windows: Option<Vec<Value>>,
     asked: Vec<A>,
+    /// The windows that requests heard in PC audio opened. Without them, the user asks.
+    opened: Option<Value>,
     stat: Option<String>,
     now: Option<f64>,
 }
@@ -45,6 +47,8 @@ struct Process {
     users: Option<[u32; 4]>,
     state: Option<String>,
     start: Option<u64>,
+    #[serde(default)]
+    session: u32,
     cgroup: Option<String>,
     stat: Option<String>,
     status: Option<String>,
@@ -109,6 +113,7 @@ fn write(one: &Process, folder: &Path) {
         command,
         parent,
         flags,
+        session,
         pages,
         used: [programs, kernel],
         ..
@@ -118,7 +123,7 @@ fn write(one: &Process, folder: &Path) {
     let state = one.state.as_deref().unwrap_or("S");
     let start = one.start.unwrap_or(500_000);
     let stat = format!(
-        "{pid} ({command}) {state} {parent} 0 0 0 0 {flags} 0 0 0 0 {programs} {kernel} \
+        "{pid} ({command}) {state} {parent} 0 {session} 0 0 {flags} 0 0 0 0 {programs} {kernel} \
          0 0 0 0 0 0 {start}{}\n",
         " 0".repeat(30)
     );
@@ -190,13 +195,23 @@ fn processes_are_listed_as_the_shared_cases_say() {
 fn processes_are_stopped_as_the_shared_cases_say() {
     type Asked = ((u32, String, u64), Option<Value>);
     let folder = Folder::new("checks");
-    let pcs = include_str!("../../../contracts/cases/stops.json");
-    let pcs: Vec<Pc<Asked>> = serde_json::from_str(pcs).unwrap();
-    assert!(!pcs.is_empty());
+    let pcs = [
+        include_str!("../../../contracts/cases/stops.json"),
+        include_str!("../../../contracts/cases/stops_opened.json"),
+    ];
+    let pcs = pcs.map(|pcs| serde_json::from_str::<Vec<Pc<Asked>>>(pcs).unwrap());
+    assert!(pcs.iter().all(|pcs| !pcs.is_empty()));
+    let pcs: Vec<_> = pcs.into_iter().flatten().collect();
     for (number, pc) in pcs.into_iter().enumerate() {
         let place = pc.write(&folder.0.join(number.to_string()));
         for ((pid, program, started), why) in pc.asked {
-            let listed = json!({"pid": pid, "program": program, "started": started});
+            let listed = json!({
+                "pid": pid,
+                "program": program,
+                "started": started,
+                "foreign": pc.opened.is_some(),
+                "opened": pc.opened.clone().unwrap_or_else(|| json!([])),
+            });
             let said = call("check_process", listed.clone(), place.clone()).unwrap();
             let said = said.get("failed").map(|failed| {
                 let fields = ["kind", "text", "note", "origin"];
@@ -246,6 +261,8 @@ impl Orbit {
             "pid": self.child.id(),
             "program": "orbit",
             "started": 500_000,
+            "foreign": false,
+            "opened": [],
             "force": false,
             "until": until,
         });

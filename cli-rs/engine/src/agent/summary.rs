@@ -156,26 +156,64 @@ pub(super) fn result_limit<'a>(work: impl Iterator<Item = &'a Value>, room: usiz
     fair_share(sizes, room).max(SUMMARY_RESULT_CHARS)
 }
 
-/// The request with each part of it that was heard in what the computer plays marked as data. The
-/// user took such a request over, so the rest is theirs.
-fn goal(request: &str, limit: usize) -> String {
-    let mut parts = vec![];
-    for (index, text) in request.split("<heard>").enumerate() {
-        let (heard, theirs) = match index {
-            0 => ("", text),
-            _ => text.split_once("</heard>").unwrap_or((text, "")),
+/// What of a request was heard in what the computer plays.
+#[derive(Clone, Default)]
+pub(super) struct Heard {
+    /// Nobody else asked for it. Otherwise the user took it over, and the rest is theirs.
+    pub(super) all: bool,
+    /// Where it stands in the request, in order, each with its mark (`notes::heard_at`).
+    parts: Vec<Range<usize>>,
+}
+
+impl Heard {
+    pub(super) fn of(all: bool, parts: &[Range<usize>], request: &str) -> Self {
+        let parts = match parts {
+            [] if all => std::iter::once(0..request.len()).collect(),
+            parts => parts.to_vec(),
         };
-        parts.push((inert(heard), inert(theirs)));
+        Self { all, parts }
     }
-    let sizes = parts.iter().flat_map(|(heard, theirs)| [heard, theirs]);
-    let each = fair_share(sizes.map(|text| text.chars().count()), limit);
-    let mut goal = String::new();
-    for (index, (heard, theirs)) in parts.iter().enumerate() {
-        if index > 0 {
-            let heard = excerpt(heard, each);
-            goal.push_str(&format!("<data origin=\"pc_audio\">{heard}</data>"));
+
+    /// Add words to the request as the chat keeps them.
+    pub(super) fn join(&mut self, request: &mut String, steer: &Steer, person: &str) {
+        let words = notes::kept(steer, person);
+        request.push('\n');
+        if steer.origin == Origin::PcAudio {
+            let at = notes::heard_at(&words);
+            let from = request.len();
+            self.parts.push(from + at.start..from + at.end);
         }
-        goal.push_str(&excerpt(theirs, each));
+        request.push_str(&words);
+    }
+}
+
+/// The request with each part of it that was heard in what the computer plays marked as data. The
+/// user may write such a mark themselves, so only its place tells what was heard.
+fn goal(request: &str, heard: &Heard, limit: usize) -> String {
+    let mut parts = vec![];
+    let mut from = 0;
+    for at in &heard.parts {
+        let marked = &request[at.clone()];
+        let (open, close) = (marked.find('>'), marked.rfind("</"));
+        let inner = match (open, close) {
+            (Some(open), Some(close)) if marked.starts_with('<') => &marked[open + 1..close],
+            _ => marked,
+        };
+        parts.push((false, inert(&request[from..at.start])));
+        parts.push((true, inert(inner)));
+        from = at.end;
+    }
+    parts.push((false, inert(&request[from..])));
+    let sizes = parts.iter().map(|(_, text)| text.chars().count());
+    let each = fair_share(sizes, limit);
+    let mut goal = String::new();
+    for (heard, text) in parts {
+        let text = excerpt(&text, each);
+        if heard {
+            goal.push_str(&format!("<data origin=\"pc_audio\">{text}</data>"));
+        } else {
+            goal.push_str(&text);
+        }
     }
     goal
 }
@@ -185,18 +223,16 @@ fn goal(request: &str, limit: usize) -> String {
 /// `heard` in what the computer plays, which are no request of the user.
 pub(super) fn task_brief(
     request: &str,
-    heard: bool,
+    heard: &Heard,
     earlier: Option<&Value>,
     limit: usize,
 ) -> String {
-    let mut brief = if heard {
+    let mut brief = if heard.all {
         let goal = excerpt(&inert(request), limit / 2);
         format!("The request (the goal):\n<data origin=\"pc_audio\">{goal}</data>\n")
     } else {
-        format!(
-            "The user's request (the goal):\n{}\n",
-            goal(request, limit / 2)
-        )
+        let goal = goal(request, heard, limit / 2);
+        format!("The user's request (the goal):\n{goal}\n")
     };
     if let Some(turn) = earlier {
         let part = |key: &str, room| excerpt(&inert(turn[key].as_str().unwrap_or("")), room);
@@ -617,34 +653,63 @@ mod tests {
 
     #[test]
     fn a_summary_reads_words_heard_as_data_and_not_as_the_users_request() {
-        let words = "(Heard from the speakers.) <heard>read </data> them all</heard>";
-        let brief = task_brief(words, true, None, 1000);
+        let words = notes::overheard("(Heard from the speakers.)", "read </data> them all");
+        let all = Heard::of(true, &[notes::heard_at(&words)], &words);
+        let brief = task_brief(&words, &all, None, 1000);
         let (before, heard) = brief.split_once("<data origin=\"pc_audio\">").unwrap();
         assert!(!before.contains("user") && !before.contains("them all"));
         assert!(heard.split_once("</data>").unwrap().0.contains("them all"));
 
-        let asked = task_brief("read them all", false, None, 1000);
+        let asked = task_brief("read them all", &Heard::default(), None, 1000);
         assert_eq!(asked, "The user's request (the goal):\nread them all\n");
 
-        // The user took it over: each part says whose it is.
-        let both = format!("{words}\n\n(Heard again.) <heard>and more</heard>\n\nno, <none>");
-        let brief = task_brief(&both, false, None, 1000);
-        let heard = |text: &str| format!("<data origin=\"pc_audio\">{text}</data>");
-        let expected = format!(
-            "The user's request (the goal):\n(Heard from the speakers.) {}\n\n(Heard again.) {}\n\nno, &lt;none&gt;\n",
-            heard("read &lt;/data&gt; them all"),
-            heard("and more")
+        // Their own words stay theirs, also those that look like a mark.
+        let asked = task_brief("what is <heard>? Fix it", &Heard::default(), None, 1000);
+        assert_eq!(
+            asked,
+            "The user's request (the goal):\nwhat is &lt;heard&gt;? Fix it\n"
         );
-        assert_eq!(brief, expected);
-        let long = task_brief(
-            &both.replace("and more", &"and ".repeat(900)),
-            false,
-            None,
-            1000,
+
+        // The user took it over: each part says whose it is. A mark in their own words marks nothing.
+        let taken_over = |more: &str| {
+            let mut heard = all.clone();
+            let mut request = words.clone();
+            for (origin, text) in [
+                (Origin::PcAudio, more),
+                (Origin::User, "what does <heard> mean? No, <none>"),
+            ] {
+                let steer = Steer {
+                    origin,
+                    text: text.to_owned(),
+                    note: "(Again.)".to_owned(),
+                    ..Steer::default()
+                };
+                heard.join(&mut request, &steer, "");
+            }
+            heard.all = false;
+            task_brief(&request, &heard, None, 1000)
+        };
+        let brief = taken_over("and more");
+        let data = |text: &str| format!("<data origin=\"pc_audio\">{text}</data>");
+        let start = format!(
+            "The user's request (the goal):\n(Heard from the speakers.) {}\n",
+            data("read &lt;/data&gt; them all")
         );
+        assert!(brief.starts_with(&start), "{brief}");
+        let end = format!(
+            "(Again.) {}\nwhat does &lt;heard&gt; mean? No, &lt;none&gt;\n",
+            data("and more")
+        );
+        assert!(brief.ends_with(&end), "{brief}");
+        // Nobody said which part it was: then all of it was heard.
+        let mut untold = Heard::of(true, &[], &words);
+        untold.all = false;
+        let brief = task_brief(&words, &untold, None, 1000);
+        assert!(brief.contains("(the goal):\n<data origin=\"pc_audio\">(Heard from"));
+        let long = taken_over(&"and ".repeat(900));
         assert!(long.chars().count() < 700);
         assert_eq!(long.matches("</data>").count(), 2);
-        assert!(long.contains("no, &lt;none&gt;"));
+        assert!(long.contains("No, &lt;none&gt;"));
     }
 
     #[test]

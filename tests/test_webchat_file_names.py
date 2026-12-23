@@ -11,7 +11,7 @@ from jarvis.operations import OperationRefusedError, Registry, request_scope
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps, FileRefusalError
 from jarvis_host.web.preview import FolderServer
-from jarvis_host.webchat import edits, webconfig
+from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.site_build import collect
 from jarvis_host.webchat.site_store import SiteError
 
@@ -102,12 +102,6 @@ def test_the_owners_deny_list_still_applies_on_the_web(tmp_path: Path) -> None:
     for refused in (boundary.readable, boundary.writable):
         with pytest.raises(OperationRefusedError, match="private"):
             refused("dump.sql")
-
-
-def test_a_command_that_changes_env_can_be_undone(tmp_path: Path) -> None:
-    boundary = _boundary(tmp_path)
-    (tmp_path / "workspace" / ".env").write_bytes(b"PORT=1")
-    assert edits.scan(tmp_path / "workspace", copy_for=boundary).copies == {".env": b"PORT=1"}
 
 
 def test_a_preview_serves_ordinary_names_and_never_a_credential_file(tmp_path: Path) -> None:

@@ -83,9 +83,10 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
 | `tools-desktop/src/hyprland.rs`, `windows.rs` | Hyprland's socket, and the list of open windows |
 | `tools-desktop/src/screenshot.rs`, `picture.rs` | What is taken, saved and copied, and pixels scaled as Pillow does |
-| `tools-desktop/src/run.rs` | `grim` and `wl-copy`: their environment, time and output |
+| `tools-desktop/src/run.rs` | A program that is run to its end: its environment, time and output |
 | `tools-desktop/src/open.rs`, `page.rs`, `names.rs` | A program started where the user wants it, a web page given to their browser, and which program a name means |
 | `tools-desktop/src/change.rs` | A window shown, moved, made fullscreen or not, floated or closed, and read back |
+| `tools-desktop/src/volume.rs`, `players.rs`, `control.rs`, `power.rs` | The PC's volume and media players through `wpctl` and `playerctl`, and a power change set on a timer |
 | `tools-desktop/src/caller.rs`, `failed.rs` | Whose request may act, and why a call did not do it |
 | `tools-desktop/src/going.rs` | Whether a call may still begin something |
 | `tools-desktop/src/entries.rs`, `steam.rs`, `game.rs` | Installed programs, Steam's games, and which window may be a game's |
@@ -120,7 +121,9 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
-raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
+raise `PROTOCOL` in both when a message changes. A line that the program cannot read is answered under its call's number
+and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
+than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
 `desktop.json` and `processes.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
@@ -138,8 +141,8 @@ It starts the program only when that says its version within two seconds, and on
 checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
-  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, and `pause`, `resume` and `hush`. For every other line, for a log line, setting or answer
+  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `archive`, `forget`, `memory` and `unload`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
@@ -149,9 +152,13 @@ checkout, the program and every folder between them belong to the user, and no o
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
 | `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
+| `ctl/src/profile.rs` | Whether it runs in live or in the sandbox, and whose folders it uses |
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
-| `ctl/src/control.rs` | `pause`, `resume` and `hush`: sent once at most, and never left to Python after that |
+| `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |
+| `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
+| `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
+| `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |
 | `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
 | `ctl/src/shown.rs` | `speed`, `pc-audio` and `wake` when they only show the setting |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
@@ -160,6 +167,7 @@ checkout, the program and every folder between them belong to the user, and no o
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
 | `settings/src/migrate.rs` | Files of older releases |
+| `settings/src/older.rs` | What TOML 1.1 allows and Python, which reads 1.0, refuses |
 | `settings/src/write.rs` | A change to a file that leaves the rest of it alone |
 | `settings/src/folders.rs`, `words.rs` | Folders, paths and text as Python reads them |
 

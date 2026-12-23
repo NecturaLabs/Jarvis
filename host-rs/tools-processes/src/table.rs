@@ -19,6 +19,7 @@ const KERNEL_THREAD: u64 = 0x0020_0000;
 const KERNEL_THREADS: u32 = 2;
 // Fields of `stat`, counted after the command name, which may hold spaces and brackets.
 const PARENT: usize = 1;
+const SESSION: usize = 3;
 const FLAGS: usize = 6;
 const USED: [usize; 2] = [11, 12]; // in programs and in the kernel for them
 const STARTED: usize = 19;
@@ -26,6 +27,8 @@ const STARTED: usize = 19;
 pub struct Process {
     pub pid: u32,
     pub parent: u32,
+    /// The process that leads its session, such as the shell in a terminal.
+    pub session: u32,
     users: Vec<u32>,
     /// The command name, which the kernel cuts.
     pub command: String,
@@ -205,10 +208,12 @@ fn process(folder: &Path, pid: u32) -> Option<Process> {
     });
     let users = users.next_back()?;
     let parent = u32::try_from(number(PARENT)?).ok()?;
+    let session = u32::try_from(number(SESSION)?).ok()?;
     let [in_programs, in_kernel] = USED;
     Some(Process {
         pid,
         parent,
+        session,
         users,
         command: head
             .split_once('(')

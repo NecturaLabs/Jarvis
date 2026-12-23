@@ -11,11 +11,16 @@ publish = false
 workspace = true
 
 [dependencies]
+caseless = "=0.2.2"
 command-fds = "=0.3.4"
 getrandom = "=0.4.4"
+jarvis-contracts = { path = "../../cli-rs/contracts" }
 rustix = { version = "=1.1.6", features = ["event", "fs", "process", "time"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 tokio = { version = "=1.54.2", features = ["sync", "time"] }
+unicode-normalization = "=0.1.26"
 
 [dev-dependencies]
+serde_json = "=1.0.157"
+tempfile = "=3.27.0"
 tokio = { version = "=1.54.2", features = ["macros", "rt"] }

@@ -7,9 +7,9 @@ import json
 import logging
 import sys
 import traceback
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import cliout, config, paths, profiles
+from jarvis import cliout, config, contract, paths, profiles
 from jarvis.longterm import cli as memory_cli
 from jarvis_host import pluginsync, update, voices
 from jarvis_host.cli.data import cmd_archive, cmd_forget
@@ -105,18 +105,15 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
 
 # The commands that set up, start or change the model server, which the sandbox shares and never
 # manages (ADR 0043): in the sandbox they say so and do nothing.
-LIVE_ONLY = frozenset({"setup", "start", "update", "model", "unload"})
+_LIVE_ONLY: dict[str, Any] = contract.jarvisctl()["live_only"]
+LIVE_ONLY: frozenset[str] = frozenset(_LIVE_ONLY["commands"])
 
 
 def _live_only(command: str | None) -> bool:
     """Say that `command` runs in live only, when the sandbox was asked for it; return whether."""
     if command not in LIVE_ONLY or paths.profile() == paths.LIVE:
         return False
-    print(
-        f"jarvisctl: `{command}` manages the model server, which the sandbox only shares; "
-        "run `jarvisctl profile live` first.",
-        file=sys.stderr,
-    )
+    print(_LIVE_ONLY["said"].format(command=command), file=sys.stderr)
     return True
 
 
@@ -145,9 +142,8 @@ def run_for_agent(args: argparse.Namespace) -> int:
 
 
 # Commands that wait on a person or follow a live stream: they have no one-line answer.
-INTERACTIVE = frozenset(
-    {"acp", "forget", "logs", "run", "speech", "speech-test", "spotify-login", "webchat"}
-)
+_INTERACTIVE: dict[str, Any] = contract.jarvisctl()["interactive"]
+INTERACTIVE: frozenset[str] = frozenset(_INTERACTIVE["commands"])
 
 
 def _agent_speed(_args: argparse.Namespace) -> dict[str, object]:
@@ -255,7 +251,7 @@ def answer_agent(args: argparse.Namespace) -> int:
         cliout.emit({"command": "print", "ok": False, "exit": 2, "errors": [said]})
         return 2
     if name in INTERACTIVE and not (name == "logs" and reads_log_files(args) and not args.follow):
-        said = f"{name} is interactive: run it in a terminal, without --agent"
+        said = _INTERACTIVE["said"].format(command=name)
         cliout.emit({"command": name, "ok": False, "exit": 2, "errors": [said]})
         return 2
     out, err = io.StringIO(), io.StringIO()

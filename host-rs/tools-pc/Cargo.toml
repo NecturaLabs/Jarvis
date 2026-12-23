@@ -11,7 +11,6 @@ publish = false
 workspace = true
 
 [dependencies]
-caseless = "=0.2.2"
 fancy-regex = "=0.21.0"
 getrandom = "=0.4.4"
 jarvis-program = { path = "../program" }

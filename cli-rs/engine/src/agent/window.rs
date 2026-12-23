@@ -1,7 +1,7 @@
 //! Bound model input independently of the durable session.
 use super::{
     summary::{
-        MIN_PREFIX, action_lines, fair_share, format_work_lines, result_limit, short_result,
+        Heard, MIN_PREFIX, action_lines, fair_share, format_work_lines, result_limit, short_result,
         task_brief,
     },
     *,
@@ -44,9 +44,8 @@ pub(super) struct Window {
     /// A result the model had read was cut, and no copy of the whole text can be opened.
     #[serde(skip)]
     pub(super) lost: bool,
-    /// Only words heard in what the computer plays began the request.
     #[serde(skip)]
-    pub(super) heard: bool,
+    pub(super) heard: Heard,
     /// Tokens the last call was estimated to send, and how many the server counted for each.
     sent: usize,
     pub(super) ratio: Option<f64>,
@@ -232,7 +231,7 @@ impl Window {
         let room = rt.summary_room().0;
         let lines = format_work_lines(&tail[..end], result_limit(tail[..end].iter(), room / 2));
         let earlier = rt.host.conversation().turns().last();
-        let brief = task_brief(request, self.heard, earlier, room / 6);
+        let brief = task_brief(request, &self.heard, earlier, room / 6);
         if lines.is_empty() {
             return false;
         }

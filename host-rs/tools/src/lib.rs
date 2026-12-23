@@ -8,8 +8,9 @@
 //! hands over a picture for the model; both name a file. `keep` tells it what later calls are held to,
 //! in case this program ends before the call does, and `started` that a long one has begun. The fields
 //! follow the engine's messages (`cli-rs/process`). `stop` asks a call to end what it started and
-//! answer; `cancel` says that nobody waits for it. At the end of its input the program ends, once every
-//! login being refreshed is saved and every sandbox is gone. No signal but a kill ends it earlier.
+//! answer; `cancel` says that nobody waits for it. A line that cannot be read is answered with a
+//! `tool_result` that has an `error`, and ends nothing. At the end of its input the program ends, once
+//! every login being refreshed is saved and every sandbox is gone. No signal but a kill ends it earlier.
 
 use std::{
     collections::HashMap,
@@ -21,6 +22,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
+
+mod memory;
 
 use anyhow::Context as _;
 use jarvis_filter::{Filters, Verdict};
@@ -46,7 +49,8 @@ use tokio::{
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
 pub const PROTOCOL: u32 = 3;
-/// The longest line Python may send: a query and an address are far shorter.
+/// The longest line Python may send: a query and an address are far shorter. As `LONGEST_LINE` in
+/// `jarvis_host/toolprogram.py`.
 const LONGEST_LINE: u64 = 256 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
@@ -72,6 +76,9 @@ enum Said {
         session: String,
         #[serde(default)]
         setting: Value,
+        /// Its request had ended before the call was made.
+        #[serde(default)]
+        stopped: bool,
     },
     /// Python's answer to a `redirect`.
     Redirect {
@@ -200,11 +207,11 @@ async fn run(
     let python = Arc::new(OwnedFd::from(socket.try_clone()?));
     let (read, mut write) = UnixStream::from_std(socket)?.into_split();
     let mut read = BufReader::new(read);
-    let Some(Said::Hello {
+    let Some(Ok(Said::Hello {
         versions,
         certificates,
         log_level,
-    }) = next(&mut read).await?
+    })) = next(&mut read).await?
     else {
         anyhow::bail!("no hello");
     };
@@ -248,7 +255,8 @@ async fn run(
     });
     let ended = loop {
         match next(&mut read).await {
-            Ok(Some(said)) => program.take(said),
+            Ok(Some(Ok(said))) => program.take(said),
+            Ok(Some(Err(Unread(line)))) => program.unread(&line),
             Ok(None) => break Ok(()),
             Err(error) => break Err(error),
         }
@@ -265,17 +273,69 @@ async fn run(
     ended
 }
 
-async fn next(read: &mut BufReader<OwnedReadHalf>) -> anyhow::Result<Option<Said>> {
+/// A line that is no message this program knows, or its beginning when it is too long.
+struct Unread(Vec<u8>);
+
+async fn next(read: &mut BufReader<OwnedReadHalf>) -> anyhow::Result<Option<Result<Said, Unread>>> {
     let mut line = Vec::new();
-    let size = read.take(LONGEST_LINE).read_until(b'\n', &mut line).await?;
+    let size = (&mut *read)
+        .take(LONGEST_LINE)
+        .read_until(b'\n', &mut line)
+        .await?;
     if size == 0 {
         return Ok(None);
     }
-    anyhow::ensure!(line.ends_with(b"\n"), "a line without an end");
-    // The line itself may hold what the owner asked, so it is not repeated.
-    serde_json::from_slice(&line)
-        .map(Some)
-        .map_err(|_| anyhow::anyhow!("unknown or malformed message"))
+    if !line.ends_with(b"\n") {
+        skip_line(read).await?;
+        return Ok(Some(Err(Unread(line))));
+    }
+    Ok(Some(
+        serde_json::from_slice(&line).map_err(|_| Unread(line)),
+    ))
+}
+
+/// Reads to the end of a line and keeps nothing of it.
+async fn skip_line(read: &mut BufReader<OwnedReadHalf>) -> io::Result<()> {
+    loop {
+        let some = read.fill_buf().await?;
+        let end = some.iter().position(|byte| *byte == b'\n');
+        let (read_now, over) = (end.map_or(some.len(), |end| end + 1), some.is_empty());
+        read.consume(read_now);
+        if over || end.is_some() {
+            return Ok(());
+        }
+    }
+}
+
+/// The `id` of a line that cannot be read as a whole: the first one of the line's own, never one from
+/// inside its values.
+fn id_of(line: &[u8]) -> Option<String> {
+    let (mut depth, mut at) = (0_usize, 0);
+    let (mut key, mut is_value) = (&b""[..], false);
+    while let Some(byte) = line.get(at) {
+        match byte {
+            b'"' => {
+                let from = at;
+                at += 1;
+                while *line.get(at)? != b'"' {
+                    at += if line[at] == b'\\' { 2 } else { 1 };
+                }
+                let text = &line[from..=at];
+                match (depth, is_value) {
+                    (1, false) => key = text,
+                    (1, true) if key == b"\"id\"" => return serde_json::from_slice(text).ok(),
+                    _ => {}
+                }
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.checked_sub(1)?,
+            b':' if depth == 1 => is_value = true,
+            b',' if depth == 1 => is_value = false,
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 /// One message to Python.
@@ -336,8 +396,13 @@ impl Program {
                 args,
                 session,
                 setting,
+                stopped,
             } => {
                 let session = lock(&self.sessions).entry(session).or_default().clone();
+                let stop = Stop::asked_by(self.python.clone());
+                if stopped {
+                    stop.set();
+                }
                 self.start(Call {
                     request,
                     id,
@@ -345,7 +410,7 @@ impl Program {
                     args,
                     setting,
                     session,
-                    stop: Stop::asked_by(self.python.clone()),
+                    stop,
                 });
             }
             Said::Redirect { id, go } => self.back(id, Back::Go(go)),
@@ -368,6 +433,33 @@ impl Program {
                 lock(&self.sessions).remove(&session);
             }
         }
+    }
+
+    /// Answers for a line that cannot be read. The line may hold what the owner asked, so it is not
+    /// repeated.
+    fn unread(&self, line: &[u8]) {
+        let id = id_of(line);
+        Event::new(
+            Level::Warning,
+            "tools.line.unread",
+            "A line from Python cannot be read",
+        )
+        .error(if id.is_some() {
+            "unreadable"
+        } else {
+            "no-call"
+        })
+        .write();
+        let Some(id) = id else { return };
+        if lock(&self.running).contains_key(&id) {
+            // It answers what the call asked, which goes on without that answer.
+            lock(&self.asked).retain(|(call, _), _| *call != id);
+            return;
+        }
+        let said = json!({
+            "type": "tool_result", "id": id, "result": null, "error": "unreadable",
+        });
+        let _ = self.say.send(said.into());
     }
 
     fn back(&self, id: String, said: Back) {
@@ -471,15 +563,27 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         match &*call.name {
+            memory::NAME => {
+                let Ok(asked) = memory::Asked::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                // An empty one: it failed inside, and whether it changed something is not known.
+                let done = tokio::task::spawn_blocking(move || memory::call(&asked)).await;
+                return done.unwrap_or_else(|_| json!({}));
+            }
             "filter_question" => {
                 let Ok(asked) = Judged::deserialize(call.args) else {
                     return Value::Null;
                 };
-                return Filters::without(&asked.off).question(jarvis_filter::Request {
-                    about_to: &asked.about_to,
-                    sends: &asked.sends,
-                    user: &asked.user,
-                });
+                let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
+                let filters = Filters::without(&asked.off);
+                let question = if asked.again {
+                    filters.second(&requests, &asked.user)
+                } else {
+                    filters.question(&requests, &asked.user)
+                };
+                // More than can be judged at once: nothing may leave, and the caller says so.
+                return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
             }
             "filter_verdict" => {
                 let Ok(said) = Answered::deserialize(call.args) else {
@@ -529,13 +633,30 @@ fn media_answer(answer: Result<Value, Failed>) -> Value {
     })
 }
 
-/// Something about to leave for the web, and the filters that are switched off.
+/// What is about to leave for the web, the user's newest words, and the filters that are off.
 #[derive(Deserialize)]
 struct Judged {
-    about_to: String,
-    sends: String,
+    requests: Vec<Leaving>,
     user: String,
     off: Vec<String>,
+    /// The first look refused them.
+    #[serde(default)]
+    again: bool,
+}
+
+#[derive(Deserialize)]
+struct Leaving {
+    about_to: String,
+    sends: String,
+}
+
+impl Leaving {
+    fn told(&self) -> jarvis_filter::Request<'_> {
+        jarvis_filter::Request {
+            about_to: &self.about_to,
+            sends: &self.sends,
+        }
+    }
 }
 
 /// What the model answered to a `filter_question`, asked with the same filters off.
@@ -761,6 +882,10 @@ mod tests {
 
     use super::*;
 
+    /// How many lists and objects a line may have in each other, itself among them. Python sends
+    /// no more: `DEEPEST` in `jarvis_host/toolprogram.py`.
+    const DEEPEST: usize = 127;
+
     struct Fails;
 
     impl Wire for Fails {
@@ -824,6 +949,22 @@ mod tests {
         assert!(lock(&goes.stops)[0].is_set());
     }
 
+    /// A `stop` that follows its call can come too late.
+    #[tokio::test]
+    async fn a_call_for_a_request_that_has_ended_is_stopped_from_the_start() {
+        let goes = Arc::new(Goes::default());
+        let (say, _lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, goes.clone());
+        let mut call = shell_call();
+        call["stopped"] = json!(true);
+        program.take(serde_json::from_value(call).unwrap());
+        while lock(&goes.stops).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(lock(&goes.stops)[0].is_set());
+    }
+
     /// Else a command of the user's could go on after the program that ends it.
     #[tokio::test]
     async fn the_program_ends_once_no_command_is_left() {
@@ -855,6 +996,129 @@ mod tests {
         lock(&goes.held).clear();
         let ended = tokio::time::timeout(Duration::from_secs(5), serving).await;
         ended.unwrap().unwrap().unwrap();
+    }
+
+    /// Python counts a program that ends as crashed, and after a few crashes starts none any more.
+    #[tokio::test]
+    async fn a_line_that_cannot_be_read_ends_neither_the_program_nor_another_call() {
+        let goes = Arc::new(Goes::default());
+        let place = Place {
+            networks: "/nonexistent".into(),
+            world: Arc::new(Computer::default()),
+            runner: goes.clone(),
+            program: "/nonexistent".into(),
+        };
+        let (python, theirs) = StdUnixStream::pair().unwrap();
+        theirs.set_nonblocking(true).unwrap();
+        python.set_nonblocking(true).unwrap();
+        let serving = tokio::spawn(run(theirs, place, |_| Ok(Arc::new(Fails))));
+        let (read, mut write) = UnixStream::from_std(python).unwrap().into_split();
+        let mut lines = BufReader::new(read).lines();
+        let mut told = async || -> Value {
+            let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await;
+            serde_json::from_str(&line.unwrap().unwrap().unwrap()).unwrap()
+        };
+        let mut say = async |line: &[u8]| {
+            write.write_all(line).await.unwrap();
+            write.write_all(b"\n").await.unwrap();
+        };
+        let hello = json!({
+            "type": "hello", "versions": [PROTOCOL], "certificates": "/nonexistent", "log_level": "ERROR",
+        });
+        say(hello.to_string().as_bytes()).await;
+        assert_eq!(told().await["type"], "hello");
+        say(shell_call().to_string().as_bytes()).await;
+        while lock(&goes.stops).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        // As Python writes a call: its number before what it was given. One is with another order.
+        let call = |id: usize, value: &str| {
+            format!(
+                "{{\"type\": \"tool_call\", \"request\": \"\", \"id\": \"{id}\", \"name\": \"no such call\", \
+                 \"args\": {{\"id\": \"1\", \"a\": {value}}}, \"session\": \"s\", \"setting\": {{}}}}"
+            )
+        };
+        let nested = |deep: usize| format!("{}{}", "[".repeat(deep), "]".repeat(deep));
+        let mut bad: Vec<Vec<u8>> = [
+            "NaN",
+            "-Infinity",
+            "1e400",
+            &"9".repeat(400),
+            &nested(DEEPEST - 1),
+            &nested(100_000),
+            "\"\\ud800\"",
+            r#"["\", \"id\": \"9", NaN]"#,
+        ]
+        .iter()
+        .enumerate()
+        .map(|(at, value)| call(100 + at, value).into_bytes())
+        .collect();
+        let long = usize::try_from(LONGEST_LINE).unwrap();
+        bad.push(call(100 + bad.len(), &format!("\"{}\"", "x".repeat(3 * long))).into());
+        bad.push(b"{\"args\": {\"id\": \"1\", \"a\": [\"]\", NaN]}, \"id\": \"109\"}".into());
+        bad.push(b"{\"type\": \"no such type\", \"id\": \"110\", \"a\": \"\xff\"}".into());
+        for (at, line) in bad.iter().enumerate() {
+            say(line).await;
+            let expected = json!({
+                "type": "tool_result", "id": (100 + at).to_string(), "result": null, "error": "unreadable",
+            });
+            assert_eq!(told().await, expected);
+        }
+        for nobodys in [
+            &b"what"[..],
+            b"",
+            b"[]",
+            b"{\"id\": 1}",
+            b"{\"args\": {\"id\": \"1\"}, NaN}",
+            b"{\"a\": \"b",
+            b"\xff",
+        ] {
+            say(nobodys).await; // there is nobody to answer
+        }
+
+        say(call(200, &nested(DEEPEST - 2)).as_bytes()).await;
+        let last = told().await;
+        assert_eq!(
+            (&last["id"], &last["result"]),
+            (&json!("200"), &Value::Null)
+        );
+        assert!(last.get("error").is_none());
+        assert!(!lock(&goes.stops)[0].is_set());
+        assert!(!serving.is_finished());
+        serving.abort();
+    }
+
+    /// Python answers what a call asked. Without that answer the call would wait until Python takes
+    /// the program for one that hangs, and ends it.
+    #[tokio::test]
+    async fn a_call_whose_answer_cannot_be_read_goes_on_without_it() {
+        let (say, mut lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, Arc::new(Goes::default()));
+        program.take(serde_json::from_value(shell_call()).unwrap());
+        let asked = |id: &'static str| {
+            let program = program.clone();
+            tokio::spawn(async move {
+                let (program, request) = (&*program, "");
+                let asks = Asks {
+                    program,
+                    request,
+                    id,
+                };
+                asks.ask("hear", json!({})).await.is_some()
+            })
+        };
+        let (one, other) = (asked("1"), asked("2"));
+        for _ in 0..2 {
+            assert_eq!(lines.recv().await.unwrap().said["type"], "hear");
+        }
+        program.unread(br#"{"type": "hear", "id": "1", "words": NaN}"#);
+        let one = tokio::time::timeout(Duration::from_secs(5), one).await;
+        assert!(!one.unwrap().unwrap());
+        assert!(!other.is_finished());
+        assert!(lock(&program.running).contains_key("1"));
+        assert!(lines.try_recv().is_err());
     }
 
     async fn result_of(name: &str, args: Value) -> Value {
@@ -897,6 +1161,7 @@ mod tests {
             args,
             session: "s".into(),
             setting,
+            stopped: false,
         });
         lines.recv().await.unwrap().said["result"].take()
     }
@@ -912,10 +1177,18 @@ mod tests {
     /// Whoever asks sends nothing without `"allowed": true`.
     #[tokio::test]
     async fn a_request_to_the_web_is_judged_in_two_calls() {
-        let asked = json!({"about_to": "search the web", "sends": "herons", "user": "", "off": []});
-        let question = result_of("filter_question", asked).await;
+        let asked = |sends: &str| json!({"requests": [{"about_to": "search the web", "sends": sends}], "user": "", "off": []});
+        let long = result_of("filter_question", asked(&"ä".repeat(30_000))).await;
+        assert_eq!(long, json!({"too_long": true}));
+        let asked = asked("herons");
+        let question = result_of("filter_question", asked.clone()).await;
         let name = &question["tool"]["function"]["name"];
         assert_eq!(question["messages"][1]["role"], "user");
+        let mut again = asked.clone();
+        again["again"] = json!(true);
+        let again = result_of("filter_question", again).await;
+        assert!(again["max_tokens"].as_u64() > question["max_tokens"].as_u64());
+        assert_eq!(again["messages"][1], question["messages"][1]);
         let verdict = async |arguments: &str| {
             let call = json!({"function": {"name": name, "arguments": arguments}});
             let args = json!({"message": {"tool_calls": [call]}, "off": []});

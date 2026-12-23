@@ -5,10 +5,10 @@ asked of the server, which checks the call and hands it to this program, in a se
 same user. Nothing here talks to a model or decides what to do next.
 
 One JSON object per line. The server sends the set-up first, then `{"call": {...}}`,
-`{"words": ...}` for what the user added, the answers `watched`, `scoped` and `verified`,
+`{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
-for all. This program writes `ready`, `result`, `finished`, the questions `scope` and `verify`, and
-the worker's own lines `alive`, `watch` and `shown_image`.
+for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
+`leaves`, and the lines `alive`, `watch` and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -33,10 +33,17 @@ from jarvis.agent.calls import think_harder
 from jarvis.agent.constants import MAX_SIDE_BY_SIDE, THINK_HARDER
 from jarvis.agent.limits import Limits
 from jarvis.agent.longrun import heard_again, take_in
+from jarvis.callgate import ApprovedCall
 from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    Request,
+    Result,
+    request_scope,
+    validate_args,
+)
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
@@ -50,9 +57,10 @@ from jarvis_host.webchat.sandbox import TOOL_PROGRAM
 from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
+from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from jarvis.model import Thinking
     from jarvis.operations import Operation, Registry
@@ -95,6 +103,8 @@ ORIGINS = {
     "search_transcripts": Origin.TRANSCRIPT,
     "see_pictures": Origin.PICTURE,
 }
+# Why a call never ran that may be made as it is once the file was read, or read again.
+_READ_FIRST = frozenset({"incomplete", "stale"})
 NO_LIMIT_S = 86_400.0
 
 
@@ -157,6 +167,17 @@ def _guides(op: Operation) -> Operation:
     return replace(op, parameters={**op.parameters, "properties": properties})
 
 
+@dataclass(frozen=True, slots=True)
+class Refused:
+    """A call that does not run, and the result it has all the same."""
+
+    op: Operation | None
+    result: Result
+
+
+type Decided = ApprovedCall | Refused
+
+
 @dataclass(slots=True)
 class ToolHost:
     """The profile's operations, run as the server asks. `lock` is over all but a call's work."""
@@ -210,25 +231,55 @@ class ToolHost:
         """
         reply, output = str(message.get("finish", "")), dict[str, object]()
         if message.get("complete") is True:
-            self.proof.event({"event": "web_answer_complete"}, 0)
-        self.proof.finish(reply)
+            self.proof.complete = True
+        self.proof.finish()
         output["notes"] = self.proof.notes()
-        output["checked"] = any(check.kind != "command" for check in self.proof.record.checks)
+        output["checked"] = bool(self.proof.record.checks)
         if message.get("site") is True and self.classes.get("site_manage") != "deny":
             if self.proof.change_check is not None:  # the words may ask for a site nobody staged
                 self.proof.change_check(self.request)
             reply = self.sites.deliver(reply, output, verify=lambda: self.verified(reply))
         return {"reply": reply, **output}
 
-    def call(self, given: str, raw: object) -> dict[str, object]:
-        """Run one call and return its result; what goes wrong is a result too."""
+    def decide(self, given: str, raw: object, read: str = "") -> Decided:
+        """Decide one call and log it; `carry_out` runs it. What goes wrong is a result too.
+
+        `read` is the revision at which the engine read all of the file the call changes.
+        """
         name = NAMES.get(given, given)
         op = None if name in ENGINES else self.registry.get(name)
+        if self.clock.over():
+            return Refused(op, Result(STOPPED, ok=False, category="cancelled"))
         with self.lock:
             admitted = self._admitted(name, op, raw)
-        result = admitted if isinstance(admitted, Result) else self._run(*admitted)
+        if isinstance(admitted, Result):
+            return Refused(op, admitted)
+        op, args = admitted
+        if read:
+            self.proof.edits.read_by_engine(str(args.get("path", "")), read)
+        digest = action_hash(op.name, args)
+        try:
+            args = args if op.prepare is None else op.prepare(dict(args))
+            digest = action_hash(op.name, args)
+            self.jarvis.audit.record(
+                "tool_call", op=op.name, args=audit_args(op, args), action=digest
+            )
+            if op.side_effect:
+                self.request.ran(op.name, args)
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - reported to the model
+            return Refused(op, self._failed(exc, op, args, digest))
+        return ApprovedCall(op, args, digest)
+
+    def carry_out(self, decided: Decided) -> dict[str, object]:
+        """Run a call that was allowed, unless it must end by now, and return its result."""
+        if self.clock.over():  # while others were decided, or while it waited its turn
+            if isinstance(decided, ApprovedCall):
+                op, digest = decided.op.name, decided.digest
+                self.jarvis.audit.record("tool_result", op=op, action=digest, ok=False)
+            return failed(STOPPED, started=False, reason="cancelled")
+        result = decided.result if isinstance(decided, Refused) else self._run(decided)
         with self.lock:
-            return self._answer(result, op)
+            return self._answer(result, decided.op)
 
     def _admitted(
         self, name: str, op: Operation | None, raw: object
@@ -245,25 +296,17 @@ class ToolHost:
         refused = self.jarvis.agent.outside_refused(op, args, self.request)
         return (op, args) if refused is None else refused
 
-    def _run(self, op: Operation, args: dict[str, Any]) -> Result:
-        audit, digest = self.jarvis.audit, action_hash(op.name, args)
+    def _failed(self, exc: Exception, op: Operation, args: dict[str, Any], digest: str) -> Result:
+        failed = failure(exc, op, args, web=True)
+        self.jarvis.audit.record(failed.event, op=op.name, action=digest, **failed.fields)
+        return failed.result
 
-        def carried_out() -> Result:
-            nonlocal args, digest
-            if op.prepare is not None:
-                args = op.prepare(dict(args))
-                digest = action_hash(op.name, args)
-            audit.record("tool_call", op=op.name, args=audit_args(op, args), action=digest)
-            if op.side_effect:
-                self.request.ran(op.name, args)
-            return op.run(args)
-
+    def _run(self, call: ApprovedCall) -> Result:
+        audit, op, args, digest = self.jarvis.audit, call.op, call.args, call.digest
         try:
-            result = carried_out()
+            result = op.run(args)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - reported to the model
-            failed = failure(exc, op, args, web=True)
-            audit.record(failed.event, op=op.name, action=digest, **failed.fields)
-            return failed.result
+            return self._failed(exc, op, args, digest)
         entry: dict[str, object] = {
             "event": "tool_result",
             "op": op.name,
@@ -290,7 +333,10 @@ class ToolHost:
             notes.append(op.first_note)
         if result.delivered is not None:
             result.delivered(result.text)
-        return enginelink.told(result, op, notes)
+        told = enginelink.told(result, op, notes)
+        if not result.ok and result.category in _READ_FIRST:
+            told["retry"] = True
+        return told
 
 
 @dataclass(slots=True)
@@ -301,6 +347,7 @@ class Inbox:
     videos: VideoRelay
     calls: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
     answers: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
+    _asking: threading.Lock = field(default_factory=threading.Lock)
 
     def ask(self, question: dict[str, object]) -> dict[str, Any]:
         """Ask the server, and wait for its answer: one question at a time.
@@ -308,9 +355,11 @@ class Inbox:
         Raises:
             ModelCancelledError: the request ended first.
         """
-        childio.emit(question)
-        answer = self.answers.get()
+        with self._asking:
+            childio.emit(question)
+            answer = self.answers.get()
         if answer is None:
+            self.answers.put(None)  # for whoever asks next
             raise ModelCancelledError
         return answer
 
@@ -329,7 +378,7 @@ class Inbox:
                     self.clock.stopped.set()
                 elif "cancel" in message:
                     self.clock.withdrawn.add(str(message["cancel"]))
-                elif "scoped" in message or "verified" in message:
+                elif not message.keys().isdisjoint({"scoped", "verified", "left"}):
                     self.answers.put(message)
                 else:
                     self.calls.put(message)
@@ -338,6 +387,14 @@ class Inbox:
             self.videos.answer(None)
             self.answers.put(None)
             self.calls.put(None)
+
+
+def leaves(inbox: Inbox, addresses: Sequence[str]) -> list[str]:
+    """Ask the server which of these addresses may not be reached, and why ("" for one that may)."""
+    whys = inbox.ask({"leaves": list(addresses)}).get("left")
+    if isinstance(whys, list) and len(whys) == len(addresses):
+        return [why if isinstance(why, str) else NO_WEB for why in whys]
+    return [NO_WEB] * len(addresses)
 
 
 def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
@@ -367,7 +424,7 @@ def program() -> config.ToolsConfig | None:
 
 
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
-    """Build the profile's operations for one request, as the Python worker does."""
+    """Build the profile's operations for one request."""
     cfg = webconfig.web_config(
         spotify=str(first.get("spotify", "")),
         search_url=str(first.get("search_url", "")),
@@ -381,17 +438,15 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     proof = Proof(
         files_boundary(cfg),
         root=Path(cfg.files.workspace),
-        session="",  # the server keeps the request's record
         run=str(first.get("run_id", "")),
         words=request.typed,
-        resume=None,
-        recovering=False,
-    )
+    )  # the server keeps what the request leaves to do
     proof.change_check = _scope(proof, inbox)
     began = first.get("began")
     proof.began = began if type(began) is int else None
     sites = SiteTools(proof, objs(first.get("sites")))
     found = restore_web_state(first.get("web_state", ""))
+    found.leaves = lambda addresses: leaves(inbox, addresses)
     # It is never asked: the engine speaks with the model, through the server.
     model = StrataModel(config.ModelConfig(), "", pin_prefix=False)
     kept: list[Registry] = []
@@ -449,6 +504,10 @@ class Calls:
     wake: Callable[[], None]  # ends the wait for the next message
     _marks: dict[str, Any] = field(default_factory=dict[str, Any])  # as last noted
     _under_way: set[Future[None]] = field(default_factory=set[Future[None]])
+    # Look-ups that begin together, by context, until the last one of them is decided.
+    _decided: list[tuple[contextvars.Context, str, Decided]] = field(
+        default_factory=list[tuple[contextvars.Context, str, Decided]]
+    )
 
     def settle(self) -> None:
         """Wait for the look-ups under way.
@@ -460,9 +519,15 @@ class Calls:
             one.result()
 
     def run(self, call: dict[str, Any]) -> None:
-        """Run a call after those before it, or begin a look-up beside its neighbours."""
+        """Run a call after those before it, or begin a look-up beside its neighbours.
+
+        `following` calls come after it that begin together with it: none of them runs before all
+        are decided, so what one of them reads never counts against another.
+        """
         beside = self.host.beside(str(call.get("name", "")))
         heard, marks = objs(call.get("heard")), obj(call.get("marks"))
+        if not beside:  # an action ends whatever group came before it
+            self.begin()
         if not beside or heard or marks != self._marks:  # a look-up under way may be reading them
             self.settle()
         for text in heard:
@@ -473,15 +538,28 @@ class Calls:
         seconds = call.get("seconds")
         left = float(seconds) if isinstance(seconds, int | float) else NO_LIMIT_S
         timed = Timed(str(call.get("id", "")), time.monotonic() + left)
+        context = contextvars.copy_context()
         if beside:
-            context = contextvars.copy_context()
             context.run(_BESIDE.set, timed)
-            look_up = self.pool.submit(context.run, self._answered, call)
+        else:
+            self.clock.alone = timed
+        question = str(call.get("id", ""))
+        name, read = str(call.get("name", "")), str(call.get("read") or "")
+        decided = context.run(self.host.decide, name, call.get("args"), read)
+        if not beside:
+            self._answered(question, decided)
+            return
+        self._decided.append((context, question, decided))
+        if not call.get("following"):
+            self.begin()
+
+    def begin(self) -> None:
+        """Begin the look-ups that are decided, side by side."""
+        decided, self._decided = self._decided, []
+        for context, question, one in decided:
+            look_up = self.pool.submit(context.run, self._answered, question, one)
             self._under_way.add(look_up)
             look_up.add_done_callback(self._failed)
-            return
-        self.clock.alone = timed
-        self._answered(call)
 
     def _failed(self, look_up: Future[None]) -> None:
         """End the program if a look-up has no result to tell, as a fault in any call does."""
@@ -489,14 +567,11 @@ class Calls:
             self.clock.stopped.set()
             self.wake()
 
-    def _answered(self, call: dict[str, Any]) -> None:
-        if self.clock.over():  # while it waited its turn
-            result = failed(STOPPED, started=False, reason="cancelled")
-        else:
-            result = self.host.call(str(call.get("name", "")), call.get("args"))
+    def _answered(self, question: str, decided: Decided) -> None:
+        result = self.host.carry_out(decided)
         with self.host.lock:  # the server keeps the state it is told last
             state = snapshot_web_state(self.host.found)
-            self.emit({"result": {"id": call.get("id"), **result, "web_state": state}})
+            self.emit({"result": {"id": question, **result, "web_state": state}})
 
 
 def _marked(request: Request, marks: Mapping[str, object]) -> None:
@@ -538,7 +613,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
                 calls.settle()
                 if isinstance(words := message.get("words"), str):
                     request.added(words)
-                    host.proof.event({"event": "steered"}, 0)
+                    host.proof.words_added()
                 elif "finish" in message:
                     emit({"finished": host.finish(message)})
             calls.settle()
@@ -548,7 +623,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
 
 
 def main() -> None:
-    """Serve one request's tools, with a heartbeat, and log as the worker does."""
+    """Serve one request's tools, with a heartbeat, and log to the server."""
     childio.log_to_server("web-tools")
     beating = childio.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):

@@ -283,7 +283,9 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _results() == ["rolled back"]
 
 
-@pytest.mark.parametrize("broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.worker"])
+@pytest.mark.parametrize(
+    "broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.toolhost"]
+)
 def test_an_update_whose_services_do_not_load_is_not_healthy(
     monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:
@@ -1117,6 +1119,7 @@ def test_the_health_check_fails_without_the_programs(
     assert asked == [(tmp_path, True)]
 
 
+@pytest.mark.parametrize("section", ["agent", "webchat"])
 @pytest.mark.parametrize(
     ("said", "code"),
     [(f"protocol {enginelink.PROTOCOL}", 0), ("protocol 0", 1), ("", 1), (None, 1)],
@@ -1125,8 +1128,10 @@ def test_an_update_goes_back_when_the_engine_the_settings_name_is_for_another_ve
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    *,
     said: str | None,
     code: int,
+    section: str,
 ) -> None:
     """The update brings no program for a path of the user's own, and nothing answers without."""
     engine = tmp_path / enginelink.NAME
@@ -1134,7 +1139,9 @@ def test_an_update_goes_back_when_the_engine_the_settings_name_is_for_another_ve
         words = f"{enginelink.NAME} 0.1.0 {said}"
         engine.write_text(f"#!/bin/sh\necho '{words}'\n", encoding="utf-8")
         engine.chmod(0o755)
-    config.save(config.Config(agent=config.AgentConfig(engine_program=str(engine))))
+    config.save(config.Config.model_validate({section: {"engine_program": str(engine)}}))
+    real = enginelink.problem  # the other one's engine came with the update
+    monkeypatch.setattr(enginelink, "problem", lambda path: real(path) if path == engine else "")
     monkeypatch.setattr(update, "finish_host_programs", lambda *_args, **_more: True)
     monkeypatch.setattr(cli_doctor, "essential_checks", lambda _cfg: ([], []))
     monkeypatch.setattr(cli_doctor, "_write_service_files", lambda _cfg: None)

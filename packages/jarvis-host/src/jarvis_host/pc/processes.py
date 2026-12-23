@@ -5,7 +5,8 @@ processes whose names match a spoken name, with PIDs, and `stop_process` stops o
 listing returned in the same request. Before it runs, the PID is bound to its program and start
 time, so the call stops that exact process; just before the signal, the process is held by a
 pidfd and checked again, so a PID that ended and was reused in between is never signalled. A
-request heard in PC audio may stop nothing.
+request heard in PC audio may stop only what was opened from PC audio (`pc/spawned.py`): the
+program, and every window that closes with it.
 
 Without a name, `find_processes` lists every running program of the owner's instead, with its
 processes' resident memory and CPU added up (`usage` gives the same to `pc_stats`). That listing
@@ -42,7 +43,7 @@ from jarvis_host.pc import hyprland
 from jarvis_host.pc.crashrisk import marked_game, may_be_game
 from jarvis_host.pc.hyprland import HYPR_TIMEOUT_S
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns
+from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -72,7 +73,8 @@ MAX_GAME: Final[int] = _LIMITS["game"]  # characters shown of a fullscreen game'
 COMM_MAX: Final[int] = _LIMITS["command"]  # a command name is cut to this many characters
 PF_KTHREAD = 0x00200000
 KTHREADD = 2
-STAT_PPID, STAT_FLAGS, STAT_START = 1, 6, 19  # fields 4, 9 and 22, counted after the comm
+STAT_PPID, STAT_SESSION = 1, 3  # fields 4 and 6, counted after the comm
+STAT_FLAGS, STAT_START = 6, 19  # and 9 and 22
 STAT_UTIME, STAT_STIME = 11, 12  # fields 14 and 15
 MINUTE_S, HOUR_S, DAY_S = 60, 3600, 86400
 
@@ -101,6 +103,13 @@ class Window:
     workspace: str = ""
     fullscreen: bool = False
     game: bool = False  # Hyprland lists it as one (`crashrisk.marked_game`)
+    address: str = ""
+    stable: str = ""  # Hyprland's stable id, "" when it gave none
+
+    @property
+    def identity(self) -> WindowId:
+        """What tells this window apart from a later one at the same address."""
+        return WindowId(self.address, self.stable, self.klass, self.pid)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +122,7 @@ class _Proc:
     kernel: bool
     state: str
     cpu_ticks: int
+    session: int  # the process that leads its session: a shell in a terminal, say
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +270,7 @@ def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
     for client in clients:
         pid, title, klass = client.get("pid"), client.get("title"), client.get("class")
         full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
+        address, stable = client.get("address"), client.get("stableId")
         windows.append(
             Window(
                 pid if isinstance(pid, int) else 0,
@@ -268,6 +279,8 @@ def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
                 hyprland.workspace_of(client.get("workspace")) or "",
                 any(isinstance(f, int) and f > 0 for f in full),
                 marked_game(client),
+                address if isinstance(address, str) else "",
+                stable if isinstance(stable, str) and hyprland.STABLE_ID.fullmatch(stable) else "",
             )
         )
     return windows
@@ -391,12 +404,13 @@ class ProcessOps:
             return None
         try:
             ppid, flags, start = (int(fields[i]) for i in (STAT_PPID, STAT_FLAGS, STAT_START))
+            session = int(fields[STAT_SESSION])
             cpu_ticks = int(fields[STAT_UTIME]) + int(fields[STAT_STIME])
         except ValueError:
             return None
         comm = head.partition("(")[2]
         kernel = bool(flags & PF_KTHREAD) or KTHREADD in {pid, ppid}
-        return _Proc(pid, ppid, uids, comm, start, kernel, fields[0], cpu_ticks)
+        return _Proc(pid, ppid, uids, comm, start, kernel, fields[0], cpu_ticks, session)
 
     def _table(self) -> dict[int, _Proc]:
         table: dict[int, _Proc] = {}
@@ -857,12 +871,15 @@ class ProcessOps:
             raise OperationError(msg)
         return target
 
-    def check(self, pid: int, program: str, start: int) -> None:
-        """Refuse unless `pid` is still the listed process and still not protected.
+    def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
+        """Refuse unless `pid` is still the listed process and may be stopped with its windows.
+
+        `foreign` is a request heard in PC audio.
 
         Raises:
-            OperationError: the process ended or is another one now.
-            OperationRefusedError: it is protected.
+            OperationError: the process ended or is another one now, or the window list could not
+                be read.
+            OperationRefusedError: it is protected, or it has a window that must stay.
         """
         table = self._table()
         proc = table.get(pid)
@@ -873,23 +890,8 @@ class ProcessOps:
         if reason is not None:
             msg = _said("stop", "never", pid=pid, why=reason)
             raise OperationRefusedError(msg)
-        self._spare_fullscreen(pid, program, table)
-
-    def _spare_fullscreen(self, pid: int, program: str, table: dict[int, _Proc]) -> None:
-        """Refuse to stop a program with a window beside another program's fullscreen window.
-
-        Its windows closing would change the windows around a fullscreen game, which can crash
-        it, as `pc_window_close` refuses. The fullscreen program itself may be stopped: that is
-        what was asked. A window list that cannot be read, or a window
-        whose workspace is unknown, rules nothing out.
-
-        Raises:
-            OperationError: the window list could not be read.
-            OperationRefusedError: a window of the process or its children may share a workspace
-                with a fullscreen window that is not theirs.
-        """
         try:
-            windows = self._windows()
+            windows = self._windows()  # after the processes, so that each has its process there
         except Exception as exc:
             msg = _said("stop", "no_windows")
             raise OperationError(msg, origin=Origin.PROCESS, note=_said("stop", "tell")) from exc
@@ -897,6 +899,38 @@ class ProcessOps:
         for child in sorted(table):
             if pid in self._chain(child, table):
                 tree.add(child)
+        if foreign:
+            # What a script started and left has another parent, and still ends with its terminal.
+            ends = tree | {other.pid for other in table.values() if other.session in tree}
+            self._spare_not_opened([w for w in windows if w.pid in ends or w.pid not in table])
+        self._spare_fullscreen(program, windows, tree)
+
+    def _spare_not_opened(self, windows: list[Window]) -> None:
+        """Refuse to stop for PC audio what has a window that was not opened from PC audio.
+
+        One process may show many windows, and all of them close with it. `windows` are those of
+        the process, its children and their sessions, and those of which no process is known: they
+        could be theirs.
+
+        Raises:
+            OperationRefusedError: one of them was not opened from PC audio.
+        """
+        if not all(self._spawns.opened_window(window.identity) for window in windows):
+            raise OperationRefusedError(_said("stop", "not_opened"))
+
+    @staticmethod
+    def _spare_fullscreen(program: str, windows: list[Window], tree: set[int]) -> None:
+        """Refuse to stop a program with a window beside another program's fullscreen window.
+
+        Its windows closing would change the windows around a fullscreen game, which can crash
+        it, as `pc_window_close` refuses. The fullscreen program itself may be stopped: that is
+        what was asked. A window whose workspace is unknown rules nothing out. `tree` is the
+        process and its children.
+
+        Raises:
+            OperationRefusedError: a window of the process or its children may share a workspace
+                with a fullscreen window that is not theirs.
+        """
         games = [w for w in windows if w.fullscreen and w.pid not in tree and may_be_game(w)]
         for window in windows:
             if window.pid not in tree:
@@ -983,7 +1017,8 @@ class ProcessOps:
 
         Raises:
             OperationRefusedError: the request is not the owner's own, or one heard in PC audio
-                asks to stop a program it did not open.
+                asks to stop a program that was not opened from PC audio, or that has a window
+                which was not.
         """
         pid = int(args["pid"])
         request = self._owner_request()
@@ -995,7 +1030,7 @@ class ProcessOps:
                 "audio, and this one was not."
             )
             raise OperationRefusedError(msg)
-        self.check(pid, program, start)
+        self.check(pid, program, start, foreign=request.foreign)
         return {
             "pid": pid,
             "force": bool(args["force"]),
@@ -1011,8 +1046,9 @@ class ProcessOps:
         """
         bound = args if "started" in args else self.prepare(args)
         pid, program, start = int(bound["pid"]), str(bound["program"]), int(bound["started"])
-        self._listed(self._owner_request(), pid)
-        ended = self.end(pid, program, start, force=bool(bound["force"]))
+        request = self._owner_request()
+        self._listed(request, pid)
+        ended = self.end(pid, program, start, force=bool(bound["force"]), foreign=request.foreign)
         if ended:
             return Result(f"{program} has ended.", Origin.PROCESS)
         return Result(
@@ -1027,7 +1063,7 @@ class ProcessOps:
             note="Only if the owner asks, stop it again with force=true.",
         )
 
-    def end(self, pid: int, program: str, start: int, *, force: bool) -> bool:
+    def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
         """Tell the listed process to end, and return whether it did in `STOP_WAIT_S`.
 
         Raises:
@@ -1044,7 +1080,7 @@ class ProcessOps:
             note = _said("stop", "tell")
             raise OperationError(unreached, origin=Origin.PROCESS, note=note) from exc
         try:
-            self.check(pid, program, start)
+            self.check(pid, program, start, foreign=foreign)
             try:
                 self._stopper.send(handle, signal.SIGKILL if force else signal.SIGTERM)
             except ProcessLookupError as exc:

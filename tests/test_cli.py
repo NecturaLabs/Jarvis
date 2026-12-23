@@ -4845,7 +4845,10 @@ def test_forget_lists_what_it_deletes_and_deletes_it_once_the_phrase_is_typed(
     assert main(["forget", "--everything"]) == 0
 
     out = capsys.readouterr().out
-    assert asked == ['Type "forget everything" to go on: ']
+    assert len(asked) == 1
+    question, deleted = out.split('Type "forget everything" to go on: ')
+    assert "  - the conversation, shared by voice and chat" in question
+    assert "ok   deleted" in deleted
     assert "the conversation, shared by voice and chat" in out
     assert "notes, reminders and the style you asked for" in out
     assert "the audit log" not in out  # nothing of it is kept, so nothing is listed
@@ -4948,6 +4951,42 @@ def test_forget_is_refused_while_a_request_is_being_answered(
     assert "a request is being answered" in capsys.readouterr().err
     assert asked == []
     assert conversation.exists()
+
+
+def test_forget_deletes_nothing_when_a_request_began_at_the_question(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch)
+
+    with contextlib.ExitStack() as request:
+
+        def typed(_question: str = "") -> str:
+            request.enter_context(modes.Answering())
+            return "forget everything"
+
+        monkeypatch.setattr("builtins.input", typed)
+        assert main(["forget", "--everything"]) == 2
+
+    assert "a request is being answered" in capsys.readouterr().err
+    assert conversation.exists()
+
+
+def test_no_request_begins_while_forget_deletes(monkeypatch: pytest.MonkeyPatch) -> None:
+    _keep_something()
+    _stopped(monkeypatch)
+    _typed(monkeypatch, "forget everything")
+    seen: list[bool] = []
+
+    def deleting() -> tuple[list[str], list[str]]:
+        with modes.nobody_answering() as free:
+            seen.append(free)
+        return [], []
+
+    monkeypatch.setattr(privacy, "forget_everything", deleting)
+
+    assert main(["forget", "--everything"]) == 0
+    assert seen == [False]
 
 
 def _locks_are_free() -> bool:

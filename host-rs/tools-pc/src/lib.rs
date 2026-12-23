@@ -13,7 +13,7 @@ pub mod found;
 mod home;
 mod limits;
 mod log;
-pub mod names;
+pub use jarvis_system::names;
 mod path;
 pub mod pattern;
 mod plaintext;

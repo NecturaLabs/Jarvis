@@ -158,11 +158,11 @@ def test_a_sandboxed_program_cannot_say_whose_request_it_is(root: Path) -> None:
     labels = {"request": "feedbeef", "account": "local", "channel": "web"}
     run(
         say(LINE | {"process": "web", "pid": 1}),
-        ChildLog("web-worker", trusted=False, labels=labels),
+        ChildLog("web-tools", trusted=False, labels=labels),
     )
 
     (entry,) = logread.read(root)
-    assert entry["process"] == "web-worker"
+    assert entry["process"] == "web-tools"
     assert {key: entry[key] for key in labels} == labels
 
 
@@ -178,7 +178,7 @@ def test_a_sandboxed_program_cannot_hide_words_in_names_numbers_or_codes(root: P
         "reason": "203.0.113.9",
         "error": "my_secret_plan" * 4,
     }
-    run(say(LINE | hidden), ChildLog("web-worker", trusted=False))
+    run(say(LINE | hidden), ChildLog("web-tools", trusted=False))
 
     (entry,) = logread.read(root)
     assert (
@@ -193,7 +193,7 @@ def test_an_account_logs_only_so_fast_from_its_sandboxes(
 ) -> None:
     monkeypatch.setattr(childlog, "_PACE", logfiles.Pace(3, 60.0))
     for account in ("loud", "loud", "quiet"):
-        log = ChildLog("web-worker", trusted=False, labels={"account": account})
+        log = ChildLog("web-tools", trusted=False, labels={"account": account})
         run(say(INSIDE, INSIDE), log)
 
     accounts = [e["account"] for e in logread.read(root) if e.get("event") == INSIDE["event"]]
@@ -203,7 +203,7 @@ def test_an_account_logs_only_so_fast_from_its_sandboxes(
 def test_what_a_sandboxed_program_prints_is_kept_only_before_its_first_line(root: Path) -> None:
     why = f"bwrap: Can't find source path /{WORDS}: No such file or directory"
     code = say(WORDS, why, INSIDE, "bwrap: later", "[1, 2]")
-    run(code, ChildLog("web-worker", trusted=False))
+    run(code, ChildLog("web-tools", trusted=False))
 
     first, second, last = logread.read(root)
     assert (first["event"], first["msg"]) == ("program.output", "The sandbox was not started")
@@ -222,7 +222,7 @@ def test_no_program_can_write_a_line_of_another(root: Path, *, trusted: bool) ->
     try:
         run(
             say(LINE | {"msg": forged, "exc": f"Traceback (most recent call last):\n{forged}"}),
-            ChildLog("web-worker", trusted=trusted),
+            ChildLog("web-tools", trusted=trusted),
         )
     finally:
         logging.getLogger().removeHandler(shown)
@@ -242,7 +242,7 @@ def test_a_sandboxed_program_says_only_what_the_contract_lets_it(root: Path) -> 
             INSIDE | {"level": "CRITICAL", "msg": WORDS, "path": "/home/me/plan.txt", "chars": 3},
             LINE | {"msg": WORDS, "logger": "jarvis.agent.loop", "at_line": 7, "exc": error},
         ),
-        ChildLog("web-worker", trusted=False),
+        ChildLog("web-tools", trusted=False),
     )
 
     allowed, other = logread.read(root)
@@ -275,7 +275,7 @@ def test_a_sandboxed_program_may_say_so_much_and_no_more(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(childlog, "MOST_LINES", 3)
-    run(say(*[LINE] * 10), ChildLog("web-worker", trusted=False))
+    run(say(*[LINE] * 10), ChildLog("web-tools", trusted=False))
 
     *kept, last = logread.read(root)
     assert len(kept) == 3
@@ -286,7 +286,7 @@ def test_a_sandboxed_program_may_fill_so_much_and_no_more(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(childlog, "MOST_BYTES", 3 * len(json.dumps(LINE)) + 10)
-    run(say(*[LINE] * 10), ChildLog("web-worker", trusted=False))
+    run(say(*[LINE] * 10), ChildLog("web-tools", trusted=False))
 
     *kept, last = logread.read(root)
     assert len(kept) + last["lines"] == 10
@@ -296,7 +296,7 @@ def test_a_sandboxed_program_may_fill_so_much_and_no_more(
 def test_a_line_from_tomorrow_is_one_of_now(root: Path) -> None:
     # It would begin tomorrow's file, and today's would be pruned as a day old.
     ahead = (datetime.now(UTC) + timedelta(minutes=50)).isoformat()
-    run(say({**LINE, "ts": ahead}), ChildLog("web-worker", trusted=False))
+    run(say({**LINE, "ts": ahead}), ChildLog("web-tools", trusted=False))
 
     (kept,) = logread.read(root)
     assert datetime.fromisoformat(kept["ts"]) <= datetime.now(UTC)
@@ -308,14 +308,14 @@ def test_a_program_in_python_speaks_and_its_own_programs_do_not(root: Path) -> N
         from jarvis import logfiles
         from jarvis_host import childlog
         logging.getLogger().setLevel("INFO")
-        childlog.speak("web-worker")
+        childlog.speak("web-tools")
         childlog.log_crashes()
         subprocess.run([sys.executable, "-c", "import sys; print('noise', file=sys.stderr)"])
         print("more noise", file=sys.stderr)
         logging.getLogger("jarvis.agent").info("a step")
         raise ValueError("-".join(["my", "secret", "plan"]))
     """
-    run(code, ChildLog("web-worker", trusted=False))
+    run(code, ChildLog("web-tools", trusted=False))
 
     step, crash = logread.read(root)
     assert "a step" not in step["msg"]
@@ -325,8 +325,8 @@ def test_a_program_in_python_speaks_and_its_own_programs_do_not(root: Path) -> N
 
 
 def test_a_program_never_waits_for_its_log(root: Path) -> None:
-    log = ChildLog("web-worker", trusted=False)
-    handler = childlog.PipeHandler("web-worker", os.dup(log.fileno()))
+    log = ChildLog("web-tools", trusted=False)
+    handler = childlog.PipeHandler("web-tools", os.dup(log.fileno()))
     record = logging.LogRecord("jarvis.test", logging.INFO, "", 0, "x" * 1000, None, None)
 
     began = time.monotonic()
@@ -377,7 +377,8 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(
         re.findall(
-            rf"(?:\blog,|\bLOG,|\"event\":|(?:::new|::event|\bline)\([^\"]*|: |or )\s*{names}", text
+            rf"(?:\blog,|\bLOG,|\"event\":|(?:::new|::event|\bline)\([^\";]*|: |or )\s*{names}",
+            text,
         )
     )
 

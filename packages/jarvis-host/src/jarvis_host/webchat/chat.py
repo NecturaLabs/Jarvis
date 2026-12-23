@@ -58,7 +58,6 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis_host.webchat.engine import EngineSandbox
-    from jarvis_host.webchat.sandbox import Sandbox
     from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
     from jarvis_host.webchat.store import Chats, Message
@@ -198,7 +197,7 @@ class ChatService:
 
     model: StrataModel
     slots: int = 1
-    sandbox: Sandbox | EngineSandbox | None = None
+    sandbox: EngineSandbox | None = None
     speech: Speech | None = None
     vision: bool = False
     images: WebImages = field(default_factory=WebImages)
@@ -221,6 +220,8 @@ class ChatService:
         default_factory=dict[str, deque[tuple[str, float]]]
     )
     queue_refusal: Callable[[str, str, bool], str] | None = None
+    # Whether a profile is the owner's now: a run that goes on after a restart asks again.
+    still_owner: Callable[[str], bool] = lambda _profile: True
     queues: Queues = field(default_factory=Queues)  # what each chat sends next (ADR 0055)
     # Told of the tokens each request spent, by profile, for its usage limits (ADR 0061)
     on_spent: Callable[[str, Spent], object] | None = None
@@ -878,7 +879,8 @@ class ChatService:
                 run.emit,
                 waited=waited,
                 clip=request.clip,
-                web_owner=meta.get("web_owner") is True,
+                web_owner=meta.get("web_owner") is True
+                and (request.resume is None or self.still_owner(run.profile)),
                 images=request.images,
                 speak=request.speak,
                 opus=request.opus,
@@ -1399,7 +1401,7 @@ class ChatService:
         cancelled: Callable[[], bool],
         send: Callable[..., None],
         *,
-        sandbox: Sandbox | EngineSandbox,
+        sandbox: EngineSandbox,
         session: str,
         pictures: Sequence[Picture],
         stats: dict[str, object],

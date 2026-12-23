@@ -60,23 +60,24 @@ class RustProcesses(ProcessOps):
             return super().look(args)
 
     @override
-    def check(self, pid: int, program: str, start: int) -> None:
-        listed = {"pid": pid, "program": program, "started": start}
+    def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
+        listed = self._as_listed(pid, program, start, foreign=foreign)
         said = self._ask("check_process", listed, WITHIN_S)
         if not said:
-            super().check(pid, program, start)
+            super().check(pid, program, start, foreign=foreign)
             return
         _raise_failed(said)
 
     @override
-    def end(self, pid: int, program: str, start: int, *, force: bool) -> bool:
+    def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
         # The program tells the process nothing after this, long before nobody waits any more. The
         # clock is the one that runs on while the program is stopped.
         until = time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2
-        asked = {"pid": pid, "program": program, "started": start, "force": force, "until": until}
+        listed = self._as_listed(pid, program, start, foreign=foreign)
+        asked = listed | {"force": force, "until": until}
         said = self._ask("stop_process", asked, WITHIN_S + STOP_WAIT_S)
         if said is None:  # it never had the call
-            return super().end(pid, program, start, force=force)
+            return super().end(pid, program, start, force=force, foreign=foreign)
         _raise_failed(said)
         if said:
             return said["done"]["ended"] is True
@@ -85,6 +86,17 @@ class RustProcesses(ProcessOps):
         if left is None or left[0] in _ENDED:
             return True
         raise UncertainOutcomeError(_UNCERTAIN.format(program=program))
+
+    def _as_listed(self, pid: int, program: str, start: int, *, foreign: bool) -> dict[str, Any]:
+        """Return the process as it was listed, and what a request heard in PC audio may close."""
+        opened = self._spawns.opened() if foreign else []
+        return {
+            "pid": pid,
+            "program": program,
+            "started": start,
+            "foreign": foreign,
+            "opened": [(one.address, one.stable, one.klass, one.pid) for one in opened],
+        }
 
     def _ask(self, name: str, args: dict[str, Any], within: float) -> dict[str, Any] | None:
         """Return the program's answer: None when it never had the call, an empty one for none."""

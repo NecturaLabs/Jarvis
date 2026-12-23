@@ -64,7 +64,7 @@ trailing silence ends an utterance (plan: 1.0 s). Kokoro is the default voice; P
 behind the same speech setting, as the Piper-licence risk below asked.
 
 Web chats share one tool set and task budget. Each profile has an isolated workspace.
-The worker binds edits to verified reads and keeps action receipts and unresolved checks.
+The engine binds edits to verified reads and keeps receipts of its actions.
 The server delivers a verified website at a private link by default. A finished update
 preserves the link and its audience ([ADR 0066](adr/0066-web-workspace.md)).
 See [Web profiles](web-chat.md#profiles-and-tools)

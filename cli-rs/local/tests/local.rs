@@ -153,6 +153,7 @@ fn exact_edit_needs_current_complete_read_and_restore_checks_postimage() {
     );
     let first = call(&mut l, "read_file", json!({"path":"code","lines":1}));
     assert_eq!(first["text"], "old\r\n");
+    assert_eq!(first["whole"], false);
     assert_eq!(call(&mut l, "write_file", edit())["ok"], false);
     let second = call(
         &mut l,
@@ -160,6 +161,7 @@ fn exact_edit_needs_current_complete_read_and_restore_checks_postimage() {
         json!({"path":"code","offset":first["next_offset"],"revision":first["revision"]}),
     );
     assert_eq!(second["text"], "keep\r\n");
+    assert_eq!(second["whole"], true); // both pages together
     let done = call(&mut l, "write_file", edit());
     assert_eq!(
         done["change"],
@@ -446,6 +448,34 @@ fn no_links_private_state_or_special_files() {
             fs::metadata(path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+}
+
+#[test]
+fn no_tool_reaches_the_audit_log_or_an_older_one() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    for name in jarvis_local::auditlog::files() {
+        let log = f.state.join(&name);
+        fs::write(&log, "{\"event\":\"private-marker\"}\n").unwrap();
+        let path = log.to_str().unwrap();
+        for (tool, args) in [
+            ("read_file", json!({"path": path})),
+            ("write_file", json!({"path": path, "content": "x"})),
+            (
+                "search_files",
+                json!({"path": path, "query": "private-marker"}),
+            ),
+            ("list_files", json!({"path": path})),
+        ] {
+            let result = call(&mut l, tool, args);
+            assert_eq!(result["ok"], false, "{tool} {name}: {result}");
+            assert!(
+                !result.to_string().contains("private-marker"),
+                "{tool} {name}"
+            );
+        }
+        assert!(fs::read_to_string(&log).unwrap().contains("private-marker"));
     }
 }
 
@@ -770,6 +800,23 @@ fn denied_editor_edits_cannot_move_to_a_different_script() {
         false
     );
     assert!(!f.root.join("other.py").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_somebody_else_changed_may_be_read_again() {
+    let f = Fixture::new();
+    fs::write(f.root.join("code"), "one").unwrap();
+    let mut l = f.local("yolo", false);
+    let read = |l: &mut Local| call(l, "read_file", json!({"path":"code"}));
+    assert!(!l.reads_anew("code"));
+    assert_eq!(read(&mut l)["ok"], true);
+    assert!(!l.reads_anew("code"));
+    assert_eq!(read(&mut l)["category"], "repeated");
+    fs::write(f.root.join("code"), "two").unwrap();
+    assert!(l.reads_anew("./code"));
+    assert!(read(&mut l)["text"].as_str().unwrap().contains("two"));
+    assert!(!l.reads_anew("code"));
 }
 
 #[cfg(unix)]
