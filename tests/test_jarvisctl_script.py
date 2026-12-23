@@ -444,23 +444,29 @@ def test_a_folder_that_takes_no_note_changes_nothing(command: Path) -> None:
         assert _run(command, "logs")[1] == 5
 
 
-def test_an_update_that_turns_the_link_meanwhile_is_no_damage(command: Path) -> None:
-    """The first look falls on a build that is being taken away, the second on the new one."""
+@pytest.mark.parametrize("read", ["a part", "all of it"])
+def test_an_update_that_turns_the_link_meanwhile_is_no_damage(command: Path, read: str) -> None:
+    """The first look falls on a build that is being taken away, the second on the new one.
+
+    That build may be gone only after it was found whole.
+    """
     old, current = _with_sums(command, "old"), _rust(command).parents[1] / "programs" / "current"
     _with_sums(command, "new")
     current.unlink()
     current.symlink_to("old")
+    whole = old.read_text(encoding="utf-8")
     old.unlink()
     os.mkfifo(old, 0o700)  # the look at it lasts until something is written
 
     with subprocess.Popen([command, "logs"], stdout=subprocess.PIPE, text=True, env={}) as started:
-        with old.open("w", encoding="ascii") as looked_at:
+        with old.open("w", encoding="utf-8") as looked_at:
             current.unlink()
             current.symlink_to("new")
-            looked_at.write("a part")
+            old.unlink()
+            looked_at.write(whole if read == "all of it" else read)
         said, _ = started.communicate(timeout=20)
 
-    assert (started.returncode, said.split()[0]) == (5, "rust")
+    assert (started.returncode, said.split()[:1]) == (5, ["rust"])
 
 
 @pytest.mark.parametrize("change", ["open to all", "open to a group", "led outside"])

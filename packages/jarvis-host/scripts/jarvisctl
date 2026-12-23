@@ -123,9 +123,11 @@ quoted() {
   printf "'%s'" "${word}${rest}"
 }
 
+program=
 runs "$@"
 how=$?
-if [ "${how}" = 2 ]; then # or an update has just put another one there
+# Or an update or a repair has just put another one there, even after this one was found whole.
+if [ "${how}" = 2 ] || ! [ -x "${program}" ]; then
   runs "$@"
   how=$?
 fi
