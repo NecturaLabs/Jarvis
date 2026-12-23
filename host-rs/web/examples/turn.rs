@@ -41,6 +41,8 @@ mod runs;
 mod shown;
 #[path = "../src/socket.rs"]
 mod socket;
+#[path = "../src/speech/mod.rs"]
+mod speech;
 #[path = "../src/store/mod.rs"]
 mod store;
 #[path = "../src/streams.rs"]

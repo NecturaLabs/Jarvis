@@ -56,12 +56,12 @@ WAKE_IDLE_S: Final[float] = LIMITS[
     "idle_s"
 ]  # client sends ping or audio within 3 min, else disconnect
 # What a client is told that gets no wake word listened for, and one whose detector fails for good.
-WAKE_BUSY: Final = HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening for a wake word."
+WAKE_BUSY: Final = HTTPStatus.TOO_MANY_REQUESTS, contract.TEXTS["voice"]["waiting"]
 WAKE_DOWN: Final = (
     HTTPStatus.SERVICE_UNAVAILABLE,
-    "Wake-word listening is not available here.",
+    contract.TEXTS["voice"]["no_waiting"],
 )
-WAKE_LOST: Final = "Jarvis stopped listening for its wake word."
+WAKE_LOST: Final[str] = contract.TEXTS["voice"]["lost"]
 
 
 @dataclass(frozen=True, slots=True)

@@ -53,6 +53,7 @@ use crate::{
     link::{Accounts, Link, Provider, Question},
     runs::{Life, Stores},
     shown::Shown,
+    speech::Speech,
     store::{
         Db,
         access::{Access, Identity},
@@ -69,9 +70,10 @@ use crate::{
 };
 pub use chats::is_id;
 pub use diagnostics::Told as Checked;
+pub use gateway::voice::finds_speech;
 use known::Known;
 use oauth::{Exchange, Google};
-pub use profile::Told as Settled;
+pub use profile::{Told as Settled, settings_in};
 use room::{Patience, Place, Rooms};
 use voice::is_recording;
 pub use voice::is_socket;
@@ -530,6 +532,8 @@ pub struct Api {
     places: places::Places,
     /// The model with which clients find speech, once it was read.
     finder: Mutex<Option<gateway::voice::Finder>>,
+    /// Speech, when there is some here.
+    speech: Option<Arc<Speech>>,
     room: Rooms,
     uploads: Arc<image::Uploads>,
     /// Pictures that are decoded now: each takes much memory.
@@ -565,6 +569,12 @@ impl Api {
             db: db(accounts.usage, 10),
             limits: accounts.limits,
         });
+        let speech = accounts
+            .speech
+            .map(|told| Speech::new(told, accounts.profiles.clone(), Arc::clone(&link)));
+        if let Some(speech) = &speech {
+            tokio::spawn(Arc::clone(speech).keep_ready());
+        }
         let chats = Arc::new(Files::new(accounts.profiles));
         let stores = Stores {
             access: Arc::clone(&access),
@@ -618,6 +628,7 @@ impl Api {
             under_way: Semaphore::new(most),
             places: places::Places::default(),
             finder: Mutex::default(),
+            speech,
             chats_open: Arc::default(),
             room: Rooms::default(),
             uploads: Arc::default(),

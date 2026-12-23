@@ -162,6 +162,8 @@
     "speaking_s": 120,
     "streamed_s": 180,
     "sending_s": 120,
+    "unsent": 16,
+    "unsent_s": 86400,
     "speed_min": 0.5,
     "speed_max": 3.0
   },

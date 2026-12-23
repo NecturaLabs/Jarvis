@@ -41,6 +41,7 @@ jarvis-records = { path = "../records" }
 jarvis-reports = { path = "../reports" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-settings = { path = "../settings" }
+jarvis-speech = { path = "../speech" }
 jarvis-system = { path = "../system" }
 jarvis-tools-memory = { path = "../tools-memory" }
 jarvis-tools-pc = { path = "../tools-pc" }
@@ -69,4 +70,5 @@ jarvis-program = { path = "../program" }
 
 [dev-dependencies]
 jarvis-model = { path = "../model", features = ["stand"] }
+tempfile = "=3.27.0"
 tokio = { version = "=1.54.2", features = ["test-util"] }

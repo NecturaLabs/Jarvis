@@ -161,6 +161,10 @@
     "no_words": "Send non-empty text of at most {most} chars.",
     "no_socket": "No chat socket is available.",
     "unspoken": "Jarvis could not speak that reply.",
+    "speaking": "Jarvis is already speaking a reply for you.",
+    "no_speech": "Speech is not available on this server.",
+    "no_voice": "Speech synthesis is not available on this server.",
+    "no_detector": "Silero VAD model is not installed on this server.",
     "speech_silent": "Jarvis's speech is not answering. Try again shortly.",
     "running": "Another call from this account is still running.",
     "busy": "The server is busy. Try again shortly.",
@@ -170,6 +174,7 @@
   },
   "voice": {
     "elsewhere": "Use the configured site address.",
+    "sample": "Good morning. All systems are operational and ready for your command.",
     "none": "Speech is not available here.",
     "no_samples": "Speech is unavailable.",
     "no_detector": "Silero VAD model is not available here.",
@@ -184,7 +189,13 @@
     "no_reply": "This reply could not be found.",
     "format": "Invalid audio format.",
     "speaking": "Wait for your previous reply audio to finish loading.",
-    "unspoken": "Jarvis couldn't speak this reply."
+    "unspoken": "Jarvis couldn't speak this reply.",
+    "unheard": "Jarvis couldn't make out that recording.",
+    "listening": "Jarvis is already listening to you.",
+    "no_listening": "Jarvis can't listen live here.",
+    "waiting": "Jarvis is already listening for a wake word.",
+    "no_waiting": "Wake-word listening is not available here.",
+    "lost": "Jarvis stopped listening for its wake word."
   },
   "artifact_tools": {
     "visible": "Use a visible artifact filename.",

@@ -27,6 +27,7 @@ mod release;
 mod runs;
 mod shown;
 mod socket;
+mod speech;
 mod store;
 mod streams;
 mod tls;

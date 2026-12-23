@@ -876,7 +876,7 @@ def test_voice_gateway_speaks_only_valid_requests(
     calls: list[str] = []
 
     @contextlib.contextmanager
-    def spoken(_self: Speech, _root: Path, text: str, _worker: object) -> Generator[bytes]:
+    def spoken(_self: Speech, _root: Path, text: str) -> Generator[bytes]:
         calls.append(text)
         yield b"wave"
 

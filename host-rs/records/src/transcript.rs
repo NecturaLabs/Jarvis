@@ -105,6 +105,12 @@ impl Transcript {
         }))
     }
 
+    /// Names a recording that is kept beside the transcript, a spoken `request` or `reply`, by its path
+    /// below the state folder.
+    pub fn speech(&self, kind: &str, file: &str) -> anyhow::Result<()> {
+        self.write(json!({"type": "system", "subtype": "speech", "kind": kind, "file": file}))
+    }
+
     /// Keeps words that were added while the request ran.
     pub fn added(&self, words: &str) -> anyhow::Result<()> {
         self.write(json!({
