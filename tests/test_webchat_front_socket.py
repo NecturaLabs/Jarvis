@@ -24,16 +24,18 @@ from test_webchat_front_calls import (
     Pair,
     calls_of,
     cannot_count,
+    memory,
     model_pair,
     peak,
 )
+from test_webchat_front_gateway import ask
 from waiting import settle, wait_until
 from wsproto.events import CloseConnection, Ping, Pong, TextMessage
 from wsproto.frame_protocol import CloseReason
 
 from jarvis import contract, logfiles
 from jarvis_host.webchat import front
-from jarvis_host.webchat.gateway import MAX_CALL_BODY
+from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY
 from jarvis_host.webchat.transport import ensure_self_signed_cert
 from jarvis_host.webchat.usage import Spent
 
@@ -457,6 +459,28 @@ def test_large_calls_at_once_take_little_more_memory_than_one_by_one(
     assert set(statuses) <= {200, 409}
     assert 200 in statuses
     assert peak(rust.side) - before < 48
+
+
+@pytest.mark.parametrize("over", ["http", "socket", "socket, squeezed"])
+def test_the_memory_of_large_calls_is_given_back(pairs: tuple[Pair, Pair], over: str) -> None:
+    rust, squeezed = pairs[1], over.endswith("squeezed")
+
+    def call(key: int, mebibytes: int) -> None:
+        words = ("x" * (mebibytes * MIB), "plain")
+        body = {"messages": [{"role": "user", "content": text} for text in words]}
+        if over == "http":
+            assert b" 200 " in rust.side.send(ask(COMPLETIONS, json.dumps(body))(rust.side))[:20]
+            return
+        sent = json.dumps({"type": "generate", "id": key, "body": body}).encode()
+        _send(ws, zlib.compress(sent, 1) if squeezed else sent, text=not squeezed)
+        assert ws.receive(timeout_s=20)["status"] == 200
+
+    with opened(rust) as ws:
+        call(1, 1)
+        before = memory(rust.side)
+        for key, mebibytes in enumerate((3, 9, 15, 6, 12, 15, 9, 3), 2):
+            call(key, mebibytes)
+        assert memory(rust.side) - before < 8
 
 
 def test_a_client_that_takes_nothing_holds_nobody_up(pairs: tuple[Pair, Pair]) -> None:

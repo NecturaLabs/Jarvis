@@ -83,6 +83,10 @@ BACKLOG: Final = 128  # connections that may wait while the program is started a
 CRASHES: int = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
 CRASH_WINDOW_S = 60.0
 HEAD_S = 10.0  # as `Server` gives a connection it accepted
+# Blocks of this many bytes and more go back to the system once they are freed. Without it glibc
+# raises the limit to the size of the largest call so far, up to 32 MiB (mallopt(3)). Each thread
+# may then hold smaller blocks for good.
+MEMORY: Final = {"MALLOC_MMAP_THRESHOLD_": str(1024 * 1024)}
 
 
 class FrontError(Exception):
@@ -486,7 +490,7 @@ class FrontServer:
             raise FrontError(msg) from None
         with theirs:
             try:
-                process = hostprogram.start(self._path, theirs)
+                process = hostprogram.start(self._path, theirs, also=MEMORY)
             except OSError as exc:
                 link.close()
                 msg = f"it did not start: {exc.strerror}"
