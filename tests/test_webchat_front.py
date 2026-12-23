@@ -14,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -251,6 +252,25 @@ def test_a_request_without_a_version_ends_without_an_answer_or_an_error(
     with _serving(tmp_path, rust=False) as python:
         assert _exchange(python.server_address[1], line, stop=True) == b""
     assert "Traceback" not in capsys.readouterr().err
+
+
+@needs_program
+@pytest.mark.parametrize(
+    ("origin", "page"),
+    [
+        ("https://chat.example.test", ""),
+        ("http://127.0.0.1.example.test", ""),
+        ("http://192.168.1.2:8765", ""),
+        (SITE, "https://page.example.test"),
+    ],
+)
+def test_the_program_starts_no_site_without_accounts_that_others_can_reach(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, origin: str, page: str
+) -> None:
+    site = replace(_site(tmp_path), origin=origin, page=page)
+    with pytest.raises(FrontError):
+        front.serve_http(program(), 0, site)
+    assert "Jarvis Web's program listens" not in caplog.text
 
 
 @needs_program
