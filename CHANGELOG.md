@@ -1347,6 +1347,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
+- In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
 - Jarvis Web replaces a file only with its whole new text. A save that says it holds a part of one is refused at any
   size, and a save whose encoding is not known says so.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
