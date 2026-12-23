@@ -253,6 +253,35 @@ fn refuses_public_memory_file() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_store_behind_a_link_is_neither_shown_nor_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real");
+    fs::create_dir(&real).unwrap();
+    drop(seed(&real));
+    let store = real.join("jarvis/memory.sqlite");
+    let before = fs::read(&store).unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    for args in [
+        &["list"][..],
+        &["search", "bikes"],
+        &["forget", "1", "--yes"],
+        &["correct", "1", "New words."],
+    ] {
+        let mut command = memory(tmp.path());
+        let said = command.env("XDG_STATE_HOME", &link).args(args).output();
+        let said = said.unwrap();
+        assert_eq!(said.status.code(), Some(1), "{said:?}");
+        let told = String::from_utf8([said.stdout, said.stderr].concat()).unwrap();
+        assert!(told.contains("its folder is a link"), "{told}");
+        assert!(!told.contains("bikes"), "{told}");
+    }
+    assert_eq!(fs::read(&store).unwrap(), before);
+    assert!(!real.join("jarvis/audit.jsonl").exists());
+}
+
 #[test]
 fn automated_forget_shows_the_selection_without_reading_confirmation() {
     let tmp = tempfile::tempdir().unwrap();

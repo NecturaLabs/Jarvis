@@ -17,6 +17,7 @@ on:
       - "cli-rs/engine/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
+      - "cli-rs/memory/**"
       - "cli-rs/process/**"
       - "cli-rs/secrets/**"
       - "contracts/**"

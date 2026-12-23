@@ -42,6 +42,7 @@ on:
       - "cli-rs/engine/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
+      - "cli-rs/memory/**"
       - "cli-rs/process/**"
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
@@ -61,7 +62,7 @@ on:
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/test_artifact*.py"
-      - "tests/test_ctl_program.py"
+      - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
@@ -70,6 +71,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
@@ -104,6 +106,7 @@ on:
       - "cli-rs/engine/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
+      - "cli-rs/memory/**"
       - "cli-rs/process/**"
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
@@ -120,7 +123,7 @@ on:
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/test_artifact*.py"
-      - "tests/test_ctl_program.py"
+      - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
@@ -129,6 +132,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
@@ -203,7 +207,7 @@ jobs:
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
-        run: uv run --no-sync pytest -q tests/test_ctl_program.py
+        run: uv run --no-sync pytest -q tests/test_ctl_*.py
 
       - name: The artifact tools' tests, with the program writing the reports
         env:
@@ -267,6 +271,12 @@ jobs:
           uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" \
             tests/test_pc_windows.py tests/test_pc_screenshot.py
           uv run --no-sync pytest -q -p rust_apps_plugin -m "not local" tests/test_pc_apps.py
+
+      - name: Long-term memory, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: uv run --no-sync pytest -q tests/test_memory_program.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

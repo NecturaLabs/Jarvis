@@ -125,7 +125,7 @@ def _make_key(path: Path) -> None:
             or status.st_uid != os.geteuid()
             or stat.S_IMODE(status.st_mode) != KEY_LOCK_MODE
         ):
-            msg = "the announcement key lock must be a regular file of your own with mode 0600"
+            msg = "the announcement key lock must be yours alone: a regular file with mode 0600"
             raise PermissionError(msg)
         fcntl.flock(lock, fcntl.LOCK_EX)
         if _usable(read_private(path)):  # another process made it while this waited

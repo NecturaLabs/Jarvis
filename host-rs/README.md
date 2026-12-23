@@ -136,7 +136,7 @@ checkout, the program and every folder between them belong to the user, and no o
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `archive`, `forget` and `unload`. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `archive`, `forget`, `memory` and `unload`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
@@ -151,6 +151,7 @@ checkout, the program and every folder between them belong to the user, and no o
 | `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
 | `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
+| `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |
 | `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
 | `ctl/src/shown.rs` | `speed`, `pc-audio` and `wake` when they only show the setting |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |

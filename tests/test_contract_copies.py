@@ -43,6 +43,7 @@ UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default
 # names its file below `jarvis_host/`, or whole.
 OWN_NUMBERS = {
     "app.py:MAX_HINT_NAME_CHARS": "a playlist's name in the hints for speech to text",
+    "packages/jarvis/src/jarvis/agent/constants.py:MEMORY_IDLE_S": "how long a chat is remembered",
     "audio/speaker.py:SPEECH_BOOST_DB": "decibels",
     "audio/warm.py:_CACHE_SAMPLES": "samples kept against clicks between two sounds",
     "azure_wake_helper.py:RATE": "runs in Azure's own Python, without this package",

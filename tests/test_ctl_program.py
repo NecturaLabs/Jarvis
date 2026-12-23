@@ -154,6 +154,8 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
         ["pause", "--json"],
         ["--agent"],
         ["statu"],
+        ["speed", "1.2"],
+        ["wake", "on", "hey_jarvis"],
         ["statu", "--help"],
         ["webchat", "nothing", "--help"],
         ["--agent", "--help"],

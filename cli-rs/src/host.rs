@@ -125,6 +125,9 @@ pub fn open(
     )
     .map_err(anyhow::Error::msg)?;
     local.set_one_shot(channel == "one-shot");
+    local.audit_rules = p.audit_rules();
+    // What is too old and cannot be deleted now is deleted at the next start.
+    let _ = storage::audit_log(&p).expire();
     let budget = p
         .setting("coding", "chat")
         .and_then(|i| i.get("tool_text_chars"))
