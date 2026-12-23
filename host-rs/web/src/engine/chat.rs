@@ -10,6 +10,7 @@ use jarvis_contracts::{CHOICES, LIMITS, TEXTS};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use super::typed;
 use crate::words::is_space;
 
 type Object = Map<String, Value>;
@@ -145,6 +146,14 @@ pub fn marks(data: &Object) -> Vec<&'static str> {
 pub fn kept_turn(told: &Value) -> Option<Object> {
     let mut turn = told.as_object().filter(|turn| !turn.is_empty())?.clone();
     turn.remove("activity"); // The chat keeps the steps itself.
+    let work = list(turn.get("work")).iter();
+    let work: Vec<_> = work
+        .filter(|message| message.is_object())
+        .map(typed::message)
+        .collect();
+    if !work.is_empty() {
+        turn.insert("work".to_owned(), work.into());
+    }
     if fits(&turn) {
         return Some(turn);
     }

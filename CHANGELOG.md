@@ -36,6 +36,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
@@ -266,6 +267,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
+  others they keep the length.
+- What looks like a token is left out of the log lines of a sandboxed program, whichever field it is in. A session
+  transcript whose last line is longer than any that Jarvis writes goes on without that line being read.
 - Jarvis opens an address that holds a key, a token, a password or a card number only when the conversation gave it, exactly
   so: you wrote it, also in an earlier message, a search returned it, or a page showed it. A preview, a file or a command
   counts too while no text of the web is in the conversation. Links with a signature or a token open as before, and so do

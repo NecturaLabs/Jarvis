@@ -51,7 +51,7 @@ from jarvis.redact import typed_how
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
-from jarvis_host.webchat import childio, download, shell, webconfig
+from jarvis_host.webchat import childio, download, engine_tools, shell, webconfig
 from jarvis_host.webchat.engine_scope import STOPPED
 from jarvis_host.webchat.engine_tools import failed
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
@@ -293,7 +293,7 @@ class ToolHost:
         """Return what runs, with its arguments, or why nothing does."""
         if op is None or decide(op, name, self.classes).verdict is not Verdict.RUN:
             self.jarvis.audit.record("tool_denied", op=name[:80], reason="not offered")
-            return Result("Not run: there is no such tool.", ok=False)
+            return Result(engine_tools.SAID["unknown"], ok=False)
         try:
             args = validate_args(op, raw)
         except ArgumentError as exc:

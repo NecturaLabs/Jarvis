@@ -4,6 +4,7 @@ import itertools
 import json
 import os
 import stat
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -270,6 +271,39 @@ def test_a_damaged_last_line_does_not_swallow_the_next_record(tmp_path: Path) ->
         except ValueError:
             continue
     assert readable == ["first", "second"]
+
+
+def test_a_line_without_end_holds_up_nobody(tmp_path: Path) -> None:
+    """Reading it back must not take the square of its length."""
+    kept = _transcript(tmp_path)
+    kept.user(SESSION, "first", origin="owner_speech")
+    path = tmp_path / f"{SESSION}.jsonl"
+    os.truncate(path, 3 * transcript.LONGEST_LINE)
+    began = time.monotonic()
+    kept.user(SESSION, "second", origin="owner_speech")
+
+    assert time.monotonic() - began < 8
+    with path.open("rb") as file:
+        file.seek(3 * transcript.LONGEST_LINE)
+        whole, last, end = file.read().split(b"\n")
+    assert (whole, end) == (b"", b"")
+    assert json.loads(last)["message"]["content"][0]["text"] == "second"
+
+
+def test_a_line_longer_than_any_of_ours_is_not_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _transcript(tmp_path)
+    kept.user(SESSION, "x" * 200_000, origin="owner_speech")
+    kept.user(SESSION, "y" * 200_000, origin="owner_speech")
+    monkeypatch.setattr(transcript, "LONGEST_LINE", 100_000)
+    kept.user(SESSION, "z", origin="owner_speech")
+
+    first, second, third = map(
+        json.loads, (tmp_path / f"{SESSION}.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    assert second["parentUuid"] == first["uuid"]
+    assert third["parentUuid"] is None
 
 
 def test_a_short_write_is_finished(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
