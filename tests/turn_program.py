@@ -6,25 +6,23 @@ passes each on as the Python server would have it.
 
 import base64
 import contextlib
-import json
 import os
-import subprocess
 import threading
 import time
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, cast
 
 import certifi
 import PIL
 import pytest
+from turn_line import Asks, Relay, TurnProgram
 from webchat_engine import judged
 
 import jarvis_host
 from jarvis import logfiles
 from jarvis.config import Config
-from jarvis.jsonutil import unbroken_json
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat import engine, filterswitch, steps, verification
@@ -36,19 +34,17 @@ from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from jarvis.pictures import Picture
     from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.engine_sandbox import Prepared
-    from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.store import Message
     from jarvis_host.webchat.web_state import WebTurn
     from jarvis_host.webchat.workspaces import Workspaces
 
 HOST = Path(__file__).parents[1] / "host-rs"
 PROGRAM = Path(os.environ.get("JARVIS_TURN_PROGRAM", HOST / "target/debug/examples/turn"))
-ENDS_S = 20
 STOPS_S = 2
 # What they are before a test puts its own in their place.
 PREPARED, CHAT = engine.prepared, vars(StrataModel)["chat"]
@@ -250,146 +246,62 @@ def _engine(ask: _Ask) -> Generator[Prepared | None]:
         yield ready
 
 
-class _Relay(ThreadingHTTPServer):
-    """A model server that has the Python class answer, which a test has changed."""
+def python_answers(model: StrataModel) -> Asks | None:
+    """What answers by the Python class where a test has changed it, or None where none has."""
+    if vars(StrataModel)["chat"] is CHAT:
+        return None
 
-    def __init__(self, model: StrataModel) -> None:
-        super().__init__(("127.0.0.1", 0), _Handler)
-        self.model = model
-
-    def answer(self, asked: dict[str, Any]) -> tuple[int, str, str]:
-        choice = asked.get("tool_choice")
-        wanted = choice["function"]["name"] if isinstance(choice, dict) else choice == "required"
+    def chat(asked: dict[str, Any], *, wanted: bool | str) -> dict[str, Any]:
         try:
-            answer = dict(
-                judged(self.model.chat, asked)
-                if wanted == "verdict"
-                else self.model.chat(
-                    asked["messages"],
-                    asked.get("tools", []),
-                    require_tool=wanted,
-                    max_tokens=asked["max_tokens"],
-                    cancelled=lambda: False,
-                )
+            if wanted == "verdict":
+                return judged(model.chat, asked)
+            return model.chat(
+                asked["messages"],
+                asked.get("tools", []),
+                require_tool=wanted,
+                max_tokens=asked["max_tokens"],
+                cancelled=lambda: False,
             )
         except ModelCancelledError:
             time.sleep(STOPS_S)  # The request is stopped before it hears more.
-            return 400, "application/json", "{}"
-        except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] - whatever a test raises
-            return 400, "application/json", json.dumps({"error": {"message": str(error)}})
-        reason = answer.pop("finish_reason", "stop")
-        beside = {name: answer.pop(name) for name in ("usage", "timings") if name in answer}
-        if not asked.get("stream"):
-            choices = [{"message": answer, "finish_reason": reason}]
-            return 200, "application/json", json.dumps({"choices": choices, **beside})
-        for index, call in enumerate(answer.get("tool_calls") or ()):
-            call["index"] = index
-        chunk = {"choices": [{"index": 0, "delta": answer, "finish_reason": reason}], **beside}
-        return 200, "text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n"
+            raise
 
-
-class _Handler(BaseHTTPRequestHandler):
-    @override
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-    def do_POST(self) -> None:
-        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        status, kind, body = cast("_Relay", self.server).answer(asked)
-        self.send_response(status)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body.encode())))
-        self.end_headers()
-        self.wfile.write(body.encode())
+    return chat
 
 
 @contextlib.contextmanager
 def _address(model: StrataModel) -> Generator[str]:
     """Where the model is asked: at its server, or here if a test answers in its place."""
-    if vars(StrataModel)["chat"] is CHAT:
+    if (chat := python_answers(model)) is None:
         yield model.config.base_url
         return
-    with _Relay(model) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}/v1"
-        finally:
-            server.shutdown()
+    with Relay(model, chat=chat) as relay:
+        yield relay.address
 
 
-@dataclass
-class _Program:
-    """The program while it runs."""
+def _follow(program: TurnProgram, ask: _Ask, server: dict[str, object]) -> dict[str, Any]:
+    """Do what its lines ask for, and return the last one."""
+    for said in program.follow(ask.asked(), server):
+        match said["say"]:
+            case "watch":
+                watch = partial(_watch, program, ask, said["call"])
+                threading.Thread(target=watch, daemon=True).start()
+            case "told":
+                ask.hear(said["kind"], said["value"])
+                if said["kind"] == "checkpoint":
+                    program.say("took")
+            case _:
+                return said
+    return {}
 
-    process: subprocess.Popen[str]
-    lock: threading.Lock = field(default_factory=threading.Lock)
-    over: threading.Event = field(default_factory=threading.Event)
 
-    def write(self, line: Mapping[str, object]) -> None:
-        with self.lock, contextlib.suppress(BrokenPipeError, ValueError):  # it may have ended
-            if self.process.stdin is not None:
-                self.process.stdin.write(json.dumps(unbroken_json(line)) + "\n")
-                self.process.stdin.flush()
-
-    def say(self, what: str) -> None:
-        self.write({"say": what})
-
-    def watch(
-        self, cancelled: Callable[[], bool], steering: Steering | None, *, is_lost: bool
-    ) -> None:
-        """Say what the user adds, and that the request is stopped, once it is.
-
-        With `is_lost` the program is killed then, as a server may be.
-        """
-        while not self.over.wait(0.02):
-            for words in steering.pending() if steering is not None else ():
-                self.write({"say": "steer", "text": words})
-            if cancelled():
-                if is_lost:
-                    self.process.kill()
-                else:
-                    self.say("stop")
-                return
-
-    def follow(self, ask: _Ask) -> dict[str, Any]:
-        """Do what its lines ask for, and return the last one."""
-        for line in self.process.stdout or ():
-            said = json.loads(line)
-            match said["say"]:
-                case "want":
-                    self.say("turn")
-                case "watch":
-                    threading.Thread(
-                        target=self._watch, args=(ask, said["call"]), daemon=True
-                    ).start()
-                case "told":
-                    ask.hear(said["kind"], said["value"])
-                    if said["kind"] == "checkpoint":
-                        self.say("took")
-                case "ended":
-                    return said
-        return {}
-
-    def _watch(self, ask: _Ask, call: dict[str, Any]) -> None:
-        """Watch a video as the server does, until the request is over."""
-        videos = ask.setup.videos
-        answer = (
-            videos.answer({"id": "watch", **call}, ask.workspace, self.over.is_set)
-            if videos
-            else {}
-        )
-        answer.pop("id", None)
-        self.write({"say": "watched", "answer": answer})
-
-    def close(self) -> None:
-        self.over.set()
-        if self.process.stdin is not None:
-            with self.lock, contextlib.suppress(BrokenPipeError):
-                self.process.stdin.close()
-        try:
-            self.process.wait(ENDS_S)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
+def _watch(program: TurnProgram, ask: _Ask, call: dict[str, Any]) -> None:
+    """Watch a video as the server does, until the request is over."""
+    answer: dict[str, Any] = {}
+    if videos := ask.setup.videos:
+        answer = videos.answer({"id": "watch", **call}, ask.workspace, program.over.is_set)
+    answer.pop("id", None)
+    program.say("watched", answer=answer)
 
 
 def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
@@ -409,19 +321,7 @@ def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
     told = stats if stats is not None else {}
     ask = _Ask(self, profile, model, history, words, web_turn, pictures, more, told)
     with _address(model) as address, _engine(ask) as ready:
-        first = {"asked": ask.asked(), "server": ask.server(address, ready)}
-        with subprocess.Popen(
-            [PROGRAM], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"
-        ) as process:
-            program = _Program(process)
-            try:
-                program.write(first)
-                watched = (cancelled, more.get("steering"))
-                lost = {"is_lost": bool(more.get("lost"))}
-                threading.Thread(
-                    target=program.watch, args=watched, kwargs=lost, daemon=True
-                ).start()
-                said = program.follow(ask)
-            finally:
-                program.close()
+        steering, is_lost = more.get("steering"), bool(more.get("lost"))
+        program = TurnProgram(PROGRAM, cancelled, steering, is_lost=is_lost)
+        said = _follow(program, ask, ask.server(address, ready))
     return ask.ends(said)

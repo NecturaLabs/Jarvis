@@ -19,11 +19,13 @@ mod performance;
 mod plugins;
 mod private;
 mod profile;
+mod setup;
 mod shown;
 mod spotify;
 mod status;
 mod strata;
 mod tools;
+mod update;
 mod webchat;
 mod wrap;
 

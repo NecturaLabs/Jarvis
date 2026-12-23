@@ -133,21 +133,17 @@ def test_a_process_the_program_leaves_behind_holds_nothing_up(
     assert time.monotonic() - began < 8
 
 
-def test_an_update_never_starts_the_rust_program(command: Path) -> None:
-    """It may start and yet fail in the middle of the command."""
-    pid, code, said = _run(command, "update", "--apply")
-
-    assert (code, said) == (6, f"python {pid} {AS_PYTHON} update --apply\n")
-
-
-def test_a_restart_needs_no_program_but_takes_one_that_is_whole(command: Path) -> None:
+@pytest.mark.parametrize("word", ["update", "restart"])
+def test_what_mends_an_install_needs_no_program_but_takes_one_that_is_whole(
+    command: Path, word: str
+) -> None:
     _with_sums(command)
-    pid, code, said = _run(command, "restart")
-    assert (code, said) == (5, f"rust {pid} command {command.parents[1]} restart\n")
+    pid, code, said = _run(command, word)
+    assert (code, said) == (5, f"rust {pid} command {command.parents[1]} {word}\n")
 
     _change(_with_sums(command), "one byte")
-    pid, code, said = _run(command, "--agent", "restart")
-    assert (code, said) == (6, f"python {pid} {AS_PYTHON} --agent restart\n")
+    pid, code, said = _run(command, "--agent", word)
+    assert (code, said) == (6, f"python {pid} {AS_PYTHON} --agent {word}\n")
 
 
 @pytest.mark.parametrize("program", ["rust", "python"])
@@ -179,8 +175,9 @@ def test_an_update_may_replace_the_command_while_it_runs(
     texts = {"the console script": CONSOLE_SCRIPT, "the script": SCRIPT.read_text("utf-8")}
     [after] = texts.keys() - {before}
     new = _program(tmp_path / "new", texts[after])
-    replaces = f'rm "{command}"\nmv "{new}" "{command}"\necho "$$ $4"\nexit 6\n'
-    _program(command.parent / "python", f"#!/bin/sh\n{replaces}")
+    replaces = f'rm "{command}"\nmv "{new}" "{command}"\necho "$$ '
+    _program(command.parent / "python", f'#!/bin/sh\n{replaces}$4"\nexit 6\n')
+    _program(_rust(command), f'#!/bin/sh\n{TRIED}{replaces}$3"\nexit 6\n')
     if before == "the console script":
         python = command.parent / "python"
         starts = f"import os\nos.execv({str(python)!r}, ['p', '-P', '-m', 'c', 'update'])\n"
@@ -190,6 +187,7 @@ def test_an_update_may_replace_the_command_while_it_runs(
 
     assert (code, said) == (6, f"{pid} update\n")
     assert command.read_text(encoding="utf-8") == texts[after]
+    _program(_rust(command), RUST)
     _, code, said = _run(command, "logs")
     assert (code, said.split()[0]) == ((5, "rust") if after == "the script" else (0, "the"))
 
@@ -590,12 +588,13 @@ def test_a_word_for_a_shell_is_no_place_to_look_from(
 @pytest.mark.parametrize("path", ["/usr/bin:/bin", ".:/usr/bin:/bin"])
 def test_the_folder_it_is_run_in_has_no_say(command: Path, hostile: Path, path: str) -> None:
     function = {"BASH_FUNC_command%%": "() {  echo mine; }", "PATH": path}
-    for words, code in ((["logs"], 5), (["update"], 6)):
+    for code in (5, 6):
         done = subprocess.run(
-            [command, *words], cwd=hostile, env=function, capture_output=True, check=False
+            [command, "logs"], cwd=hostile, env=function, capture_output=True, check=False
         )
         assert (done.returncode, done.stderr) == (code, b"")
         assert b"mine" not in done.stdout
+        _rust(command).unlink(missing_ok=True)  # Python is next
     installed = Path(sys.prefix) / "bin" / "jarvisctl"
     done = subprocess.run(
         [installed, "doctor", "--help"], cwd=hostile, capture_output=True, text=True, check=False
@@ -604,13 +603,15 @@ def test_the_folder_it_is_run_in_has_no_say(command: Path, hostile: Path, path: 
     assert not (hostile / "ran").exists()
 
 
-@pytest.mark.parametrize("word", ["say", "update"])
-def test_words_and_what_is_piped_in_arrive_as_they_were(command: Path, word: str) -> None:
+@pytest.mark.parametrize("program", ["rust", "python"])
+def test_words_and_what_is_piped_in_arrive_as_they_were(command: Path, program: str) -> None:
     tells = 'printf "%s|" "$@"\nwhile read -r line; do printf "<%s>" "$line"; done\n'
     # The try has no business with what is piped in.
     _program(_rust(command), f"#!/bin/sh\n[ $1 = --version ] && read -r _\n{TRIED}{tells}")
     _program(command.parent / "python", f"#!/bin/sh\n{tells}")
-    words = [word, "two\nlines\n", "a 'b' \"c\"", "$HOME `id` \\ *", "", "-é"]
+    if program == "python":
+        _rust(command).unlink()
+    words = ["say", "two\nlines\n", "a 'b' \"c\"", "$HOME `id` \\ *", "", "-é"]
 
     done = subprocess.run(
         [command, *words],
@@ -621,7 +622,7 @@ def test_words_and_what_is_piped_in_arrive_as_they_were(command: Path, word: str
         timeout=20,
     )
 
-    first = AS_PYTHON.split() if word == "update" else ["command", str(command.parents[1])]
+    first = AS_PYTHON.split() if program == "python" else ["command", str(command.parents[1])]
     assert done.stdout == "".join(f"{one}|" for one in [*first, *words]) + "<one><two>"
 
 
