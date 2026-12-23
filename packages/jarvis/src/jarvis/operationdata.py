@@ -30,7 +30,7 @@ _SETS: Final[dict[str, Callable[[list[str]], Collection[str]]]] = {
     "targets": tuple,
 }
 # What a definition says besides the fields of an `Operation`.
-_NOT_FIELDS: Final = frozenset({"summary", "web", "prepares"})
+_NOT_FIELDS: Final = frozenset({"summary", "web", "prepares", "offered"})
 
 
 type _Fill = Callable[[Mapping[str, Any]], Any]
@@ -45,12 +45,12 @@ class _Open:
 
 
 def _elsewhere(path: str) -> Any:  # ruff: ignore[any-type] - any JSON
-    """Return a value of another contract by its path (`schedule.repeats`)."""
+    """Return what another contract has at a path (`schedule.repeats`): of an object, its names."""
     name, *rest = path.split(".")
     value: Any = contract.named(name)
     for step in rest:
         value = value[step]
-    return value
+    return list(value) if isinstance(value, dict) else copy.copy(value)
 
 
 def _read_text(text: str) -> Any:  # ruff: ignore[any-type] - a place alone gives its own value
@@ -60,8 +60,7 @@ def _read_text(text: str) -> Any:  # ruff: ignore[any-type] - a place alone give
         name = alone[1]
         if "." not in name:
             return _Open(operator.itemgetter(name), frozenset({name}))
-        found = _elsewhere(name)
-        return list(found) if isinstance(found, dict) else copy.copy(found)
+        return _elsewhere(name)
     text = _PLACE.sub(
         lambda place: str(_elsewhere(place[1])) if "." in place[1] else place[0], text
     )
@@ -213,6 +212,10 @@ def definition(name: str) -> Definition:
     return Definition(raw, read, _needs([read]), _read(raw.get("web", {})), summary)
 
 
+# What the agent itself asks of a look-up, beside the operation's own arguments.
+AGENT_ARGUMENTS: Final[dict[str, dict[str, Any]]] = _read(INDEX["agent_arguments"])
+
+
 def limit(name: str, argument: str, rule: str) -> Any:  # ruff: ignore[any-type] - a number or a list
     """Return a rule of an argument (`maxLength`, `enum`), for the code that keeps to it too."""
     return _read(DEFINED[name]["parameters"]["properties"][argument][rule])
@@ -221,7 +224,8 @@ def limit(name: str, argument: str, rule: str) -> Any:  # ruff: ignore[any-type]
 def for_web(name: str) -> dict[str, Any]:
     """Return what Jarvis Web says of an operation in other words, {} for none.
 
-    `description` stands for its own, `arguments` for those of single arguments, and with `brief`
-    the other arguments have none.
+    `description` stands for its own and `more` goes behind it. `properties` change the schema's,
+    where null takes one away, `arguments` are other descriptions of single ones, and with `brief`
+    the rest have none.
     """
     return definition(name).web if name in DEFINED else {}

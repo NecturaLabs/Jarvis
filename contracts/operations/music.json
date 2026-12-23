@@ -1,5 +1,6 @@
 {
   "summary": "Spotify: play music, pause, resume, skip, seek, Spotify's own volume, shuffle, repeat, the queue, likes, the library, the owner's playlists and what is playing.",
+  "offered": {"when": ["spotify"]},
   "operations": {
     "spotify_play": {
       "description": "Play a track, album, artist or playlist on Spotify (query says which), or kind=liked for the owner's saved songs (shuffled; no query). kind=artist only when the owner named a person or band. A genre, mood or activity (\"some rock\", \"something chill\", \"workout music\") is kind=genre, which plays a playlist for it: never kind=artist, even when an artist is named like it. Use kind=playlist with mine=true when they said \"my\" playlist. For \"the song X by Y\" set query=X and artist=Y.",

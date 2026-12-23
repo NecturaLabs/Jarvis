@@ -86,6 +86,32 @@ pub struct Place {
     owner: u32,
 }
 
+impl Place {
+    /// Where Omarchy installs them, as root.
+    pub fn of_system() -> Self {
+        Self {
+            root: FACTS.omarchy.root.clone(),
+            owner: 0,
+        }
+    }
+}
+
+/// The files of the guides in `place`, by guide.
+pub fn files(place: &Place) -> Vec<(String, Vec<String>)> {
+    let guides = installed(place).guides.into_iter();
+    guides.map(|guide| (guide.name, guide.files)).collect()
+}
+
+/// The most parts a file can take when a result has `room`, whichever guide it is of.
+pub fn most_parts(room: usize) -> usize {
+    let limits = &FACTS.limits;
+    let guides = FACTS.omarchy.notes.keys().map(String::as_str);
+    let notes = guides.chain([""]).map(|guide| length(&note(guide, room)));
+    let room = room.saturating_sub(limits.omarchy.headroom + notes.max().unwrap_or(0) + 1);
+    let room = room.max(limits.part.least);
+    limits.omarchy.bytes.div_ceil(room / 8) + 1
+}
+
 #[derive(Default, Serialize)]
 pub struct Installed {
     guides: Vec<Guide>,

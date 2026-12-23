@@ -1,0 +1,20 @@
+[package]
+name = "jarvis-operations"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "What Jarvis can do: each tool as the model gets it, who is offered it, and the check of a call"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+jarvis-program = { path = "../program" }
+jarvis-secrets = { path = "../../cli-rs/secrets" }
+jarvis-settings = { path = "../settings" }
+jarvis-tools-guides = { path = "../tools-guides" }
+regex = "=1.13.2"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }

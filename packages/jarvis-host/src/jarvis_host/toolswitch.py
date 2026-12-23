@@ -10,9 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jarvis import offers
 from jarvis.config import ConfigError
 from jarvis.policy import OpClass, effective_class
-from jarvis_host.app import ALWAYS_OFFERED, CHANNEL_VIEWS, channel_limits, channel_registry
+from jarvis_host.app import CHANNEL_VIEWS, channel_limits, channel_registry
 from jarvis_host.choices import TOOL_SWITCHES
 from jarvis_host.voices import SET_VOICE, VoiceControl
 
@@ -83,7 +84,7 @@ def tool_settings(config: Config, spotify: list[Operation]) -> list[ToolSetting]
         )
         for name in registry.names():
             op = registry.get(name)
-            if op is not None and name not in ALWAYS_OFFERED:
+            if op is not None and name not in offers.ALWAYS:
                 ops.setdefault(name, op)
     return [
         ToolSetting(

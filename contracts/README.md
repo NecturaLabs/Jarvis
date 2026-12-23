@@ -24,14 +24,14 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `session_search.json` | The search of earlier sessions (`search_transcripts`): how much it reads and shows, why it refuses, and the words of its answers. |
 | `messages.json` | What the server, the page and the terminal client send each other, by channel: for each message the fields it always has and the ones it may have, each with an example whose JSON kind is its type. An example of `null` may be a number. Every event of a run but `audio` and `ping` also has its number, `seq`. |
 | `engine.json` | What the engine's process and the program that runs it send each other, in the form of `messages.json`. `call` and `turn` may be null. [Its README](../cli-rs/process/README.md) says what each message means. |
-| `operations/` | What each operation of the host is, one file for each tool group: what the model is told of it, its arguments, how it is treated, and its words for Jarvis Web. `index.json` has the order of the groups. [How to write one](#operations) is below. |
+| `operations/` | What each operation of the host is, one file for each tool group: what the model is told of it, its arguments, how it is treated, and its words for Jarvis Web. `index.json` has their order and who asks. [How to write one](#operations) is below. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `callers.json` | What the people in a call may have the terminal client do ([ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md)): the `tools` of the catalog that are theirs with each argument they may use (`true`, or its only values), the arguments and values that are `withheld`, other `descriptions` for those tools, and every tool that is `refused`. A test fails when a tool, or an argument of theirs, is on neither side. The client and the server's Spotify route keep to it and refuse what is not listed. `refusal`, `failed` and `done` are what the model reads in place of an answer that would tell of the user's account, player or queue. `running` names the file in the runtime folder that the client holds locked while the mode runs, so that the voice service on the same PC can tell. |
 | `help.json` | The terminal client's commands, help text and settings names. |
 | `replies.json` | What Jarvis's own answers are checked for. By the engine and in Python: the words that the result of a call begins with when it did not work (`failed_call`), the stock interjections before one (`openers`), and as regular expressions a stock offer of more help after one (`offer`). In Python so far: the claim that a program is open or running (`program_state`; a match with the group `then` does not count) and a question about what was meant (`asked_meant`). They are matched without regard to case, and never against what the user says. |
 | `logs.json` | What a log line of any program holds: its fields, levels and outcomes, how a code and an error of Python look, and every event with what it means. |
 | `web.json` | What the web tools of the host share: the services and limits, the words for each failure, what may go out with a search, a place or an address, how many given addresses a chat keeps, the tables of countries, regions and weather, in `lookups` what a signed-in computer may ask the web for, in `leaves` which tool sends what to the web, for the filters, and in `public_code` the hosts that builds read from. |
-| `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, the operations with the arguments each takes, and the words of each answer and failure. |
+| `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, and the words of each answer and failure. |
 | `settings.json` | Every setting of the host: its type, default, limits, further rules and what it does, with the words of each error ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md)). Rust reads `config.toml` by it. The Python models have the same rules for one more release, and a test compares them. |
 | `jarvisctl.json` | What `jarvisctl` takes on its command line, and its help: every command, action and option. It also holds what `status` says without a model and what bare `jarvisctl` says, the settings commands (`shown`, with the `tools` that are there whatever is set or installed, so that Rust can switch one by its name), `pause`, `resume` and `hush`, `unload`, what `archive` writes, which commands the sandbox refuses, and which have no answer for an agent. Python builds its parser from it, and `host-rs/ctl` writes the help pages from it. |
 | `kept.json` | What the host keeps in its state folder: what `jarvisctl forget --everything` deletes, in order, what it leaves and why, and what it says. A new file in that folder goes into one of the two lists. |
@@ -79,7 +79,11 @@ its `operations` by name. One operation has:
   has none. One that has to work something out stays in the code;
 - the fields of `Operation` (`packages/jarvis/src/jarvis/operations.py`) that are not their default, such as
   `side_effect`, `targets`, `clamped` or `contained`. `prepares` says that it finds what a request names before it runs;
-- `web`, for Jarvis Web: another `description`, others for single `arguments`, and `brief` when the rest have none.
+- `offered`, who has it: only the `channel` "voice" or "chat", `only_to` or `not_to` some front ends, `when` all of the
+  named flags hold, and `always` for how Jarvis answers, which nobody can switch off. Without it everyone has it. One of
+  the whole file holds for each operation that has none of its own;
+- `web`, for Jarvis Web: another `description` or `more` behind it, changed `properties` of the schema (null takes one
+  away), other descriptions of single `arguments`, and `brief` when the rest have none.
 
 A name in braces is filled in by the code that builds the operation. With dots it is a value of another contract:
 `{schedule.repeats}`. A text that is nothing but such a name becomes the value itself, a number or a list, and
@@ -88,6 +92,10 @@ A name in braces is filled in by the code that builds the operation. With dots i
 `description` may be such a list, whose pieces are joined. A name that is missing or that nobody asked for is an error.
 
 `name@web` is the same tool with another definition for Jarvis Web.
+
+`index.json` has the `groups` in their order, the `fronts` with the channel of each, what each of the `flags` means, how
+much the model can write in one `answer`, the arguments the agent itself adds to a look-up, what the web's engine does itself (`web`), and the `order` in which the
+model gets the tools. Its cached prompt begins with them, so a new tool goes where it belongs and moves no other.
 
 `tests/test_contract_copies.py` fails when code names a constant with the number of one of these limits and a word of
 its name, writes out a whole list of two or more options, or repeats a sentence. A constant that has the same number

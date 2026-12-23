@@ -340,13 +340,21 @@ class _Program:
     def say(self, what: str) -> None:
         self.write({"say": what})
 
-    def watch(self, cancelled: Callable[[], bool], steering: Steering | None) -> None:
-        """Say what the user adds, and that the request is stopped, once it is."""
+    def watch(
+        self, cancelled: Callable[[], bool], steering: Steering | None, *, is_lost: bool
+    ) -> None:
+        """Say what the user adds, and that the request is stopped, once it is.
+
+        With `is_lost` the program is killed then, as a server may be.
+        """
         while not self.over.wait(0.02):
             for words in steering.pending() if steering is not None else ():
                 self.write({"say": "steer", "text": words})
             if cancelled():
-                self.say("stop")
+                if is_lost:
+                    self.process.kill()
+                else:
+                    self.say("stop")
                 return
 
     def follow(self, ask: _Ask) -> dict[str, Any]:
@@ -412,7 +420,10 @@ def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
             try:
                 program.write(first)
                 watched = (cancelled, more.get("steering"))
-                threading.Thread(target=program.watch, args=watched, daemon=True).start()
+                lost = {"is_lost": bool(more.get("lost"))}
+                threading.Thread(
+                    target=program.watch, args=watched, kwargs=lost, daemon=True
+                ).start()
                 said = program.follow(ask)
             finally:
                 program.close()

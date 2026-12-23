@@ -76,6 +76,7 @@
     "slug_characters": 80,
     "name_characters": 100,
     "title_characters": 120,
+    "parts": 64,
     "people": 100
   },
   "report": {
