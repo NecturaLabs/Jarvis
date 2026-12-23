@@ -11,14 +11,18 @@
 //!
 //! A line goes to the standard error, which Python reads, checks and writes to the log files. Python
 //! gives the program a pipe that never makes it wait: a line that does not fit is dropped, and the
-//! next one says how many were. The message and the names are constants of the code. What comes from
-//! outside can only be a number or a code, so nobody's words get in.
+//! next one says how many were. A program that a person runs gives its lines a place of their own
+//! (`into`). The message and the names are constants of the code. What comes from outside can only be
+//! a number or a code, so nobody's words get in.
 
 use std::{
     fmt::{self, Display, Write as _},
     io::Write as _,
     process::ExitCode,
-    sync::atomic::{AtomicU8, AtomicU64, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU8, AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -29,6 +33,15 @@ const NOT_A_CODE: &str = "not-a-code";
 
 static LEAST: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+
+type Sink = Box<dyn Fn(&str) -> bool + Send + Sync>;
+static SINK: OnceLock<Sink> = OnceLock::new();
+
+/// Gives every line of this program to `sink` from now on, in place of the standard error, which may
+/// be a person's terminal. It returns whether it kept the line. A second one changes nothing.
+pub fn into(sink: impl Fn(&str) -> bool + Send + Sync + 'static) {
+    let _ = SINK.set(Box::new(sink));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -244,7 +257,10 @@ impl Event {
         }
         self.line.push_str("}\n");
         let line = self.line.as_bytes();
-        let written = line.len() <= LINE_BYTES && matches!(std::io::stderr().write(line), Ok(1..));
+        let written = match SINK.get() {
+            Some(sink) => sink(&self.line),
+            None => line.len() <= LINE_BYTES && matches!(std::io::stderr().write(line), Ok(1..)),
+        };
         if !written {
             DROPPED.fetch_add(dropped + 1, Ordering::Relaxed);
         }

@@ -68,7 +68,16 @@ struct Open {
     waited: Duration,
 }
 
+/// Who hears what the engine says.
+enum Out {
+    /// A program on the other side of the standard output, a line for each message.
+    Lines,
+    /// This program, which takes each message as it is.
+    Memory(Box<dyn Fn(Value) + Send + Sync>),
+}
+
 pub struct Link {
+    out: Out,
     pub log: Log,
     pub cancel: AtomicBool,
     pub revoked: AtomicBool,
@@ -90,8 +99,26 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Link {
     pub fn open() -> Arc<Self> {
+        let link = Arc::new(Self::new(Out::Lines));
+        let reader = link.clone();
+        std::thread::spawn(move || reader.listen());
+        let heart = link.clone();
+        std::thread::spawn(move || heart.beat());
+        link
+    }
+
+    /// One between two parts of this program. There is nobody to greet, and nothing to say that it
+    /// is still there.
+    pub fn in_memory(hear: impl Fn(Value) + Send + Sync + 'static) -> Arc<Self> {
+        let link = Self::new(Out::Memory(Box::new(hear)));
+        held(&link.open).greeted = true;
+        Arc::new(link)
+    }
+
+    fn new(out: Out) -> Self {
         let (tx, rx) = channel();
-        let link = Arc::new(Self {
+        Self {
+            out,
             log: Log::default(),
             cancel: AtomicBool::new(false),
             revoked: AtomicBool::new(false),
@@ -103,12 +130,7 @@ impl Link {
             count: AtomicU64::new(0),
             inbox: Mutex::new(rx),
             wake: tx,
-        });
-        let reader = link.clone();
-        std::thread::spawn(move || reader.listen());
-        let heart = link.clone();
-        std::thread::spawn(move || heart.beat());
-        link
+        }
     }
 
     /// The process was told to end or lost the other side, which is no stop by the user.
@@ -136,13 +158,21 @@ impl Link {
         !self.revoked.load(Ordering::Acquire) && !self.gone.load(Ordering::Acquire)
     }
 
+    /// Hands a message to whoever waits for one.
+    pub fn wakes(&self, message: Incoming) {
+        let _ = self.wake.send(message);
+    }
+
     /// The next message for whoever is free.
     pub fn next(&self) -> Option<Incoming> {
         held(&self.inbox).recv().ok()
     }
 
-    pub fn send(&self, message: &Value) {
-        self.write(std::io::stdout().lock(), message);
+    pub fn send(&self, message: Value) {
+        match &self.out {
+            Out::Lines => self.write(std::io::stdout().lock(), &message),
+            Out::Memory(hear) => hear(message),
+        }
     }
 
     fn write(&self, mut out: StdoutLock<'_>, message: &Value) {
@@ -181,13 +211,14 @@ impl Link {
         self.put("audit", json!({"event":event}));
     }
     fn put(&self, kind: &str, mut fields: Value) {
-        if !Self::fits(kind, &fields) {
+        // In memory only the model server's own limit counts, and its question was measured before.
+        if matches!(self.out, Out::Lines) && !Self::fits(kind, &fields) {
             self.too_long.store(true, Ordering::Release);
             return self.cancel.store(true, Ordering::Release);
         }
         fields["type"] = json!(kind);
         fields["request"] = json!(held(&self.open).request);
-        self.send(&fields);
+        self.send(fields);
     }
 
     /// How the process ends, once the other side is gone or sent something it may not.
@@ -198,7 +229,7 @@ impl Link {
         let broken = *held(&self.broken);
         Some(broken.map_or(ExitCode::SUCCESS, |text| {
             let _ = jarvis_log::failed(text);
-            self.send(&json!({"type":"error","text":text}));
+            self.send(json!({"type":"error","text":text}));
             ExitCode::from(2)
         }))
     }
@@ -212,6 +243,9 @@ impl Link {
             return;
         }
         let _ = self.wake.send(Incoming::Wake);
+        if matches!(self.out, Out::Memory(_)) {
+            return; // this program ends by itself
+        }
         // Never outlive the other side for long, whatever the request is doing.
         std::thread::spawn(|| {
             std::thread::sleep(GRACE);
@@ -223,6 +257,12 @@ impl Link {
     pub fn finish(&self, request: &str, mut fields: Value) {
         fields["type"] = json!("finish");
         fields["request"] = json!(request);
+        self.close(request);
+        self.send(fields);
+    }
+
+    /// The request is over: what is said of it from now on is for nobody.
+    pub fn close(&self, request: &str) {
         self.confirm();
         self.withdraw(None);
         let mut open = held(&self.open);
@@ -231,8 +271,6 @@ impl Link {
             last: Some(request.to_owned()),
             ..Open::default()
         };
-        drop(open);
-        self.send(&fields);
     }
 
     /// What the user added since. It is confirmed only once nothing can lose it any more.
@@ -450,6 +488,11 @@ impl Link {
         if line.len() > most {
             return Err("A line was cut or too long.");
         }
+        self.take(message)
+    }
+
+    /// The same for a message that is no line any more, of this program or another.
+    pub fn take(&self, message: Message) -> Result<Option<Incoming>, &'static str> {
         let mut open = held(&self.open);
         if let Message::Hello {
             versions,
@@ -462,9 +505,7 @@ impl Link {
             open.greeted = true;
             drop(open);
             log::started(log_level);
-            self.send(
-                &json!({"type":"hello","version":VERSION,"engine":env!("CARGO_PKG_VERSION")}),
-            );
+            self.send(json!({"type":"hello","version":VERSION,"engine":env!("CARGO_PKG_VERSION")}));
             return Ok(None);
         }
         if !open.greeted {
@@ -570,9 +611,7 @@ mod tests {
     #[test]
     fn a_request_that_begins_at_the_end_is_already_cancelled() {
         for gone in [false, true] {
-            let (wake, inbox) = channel();
             let link = Link {
-                log: Log::default(),
                 cancel: AtomicBool::new(true),
                 revoked: AtomicBool::new(true),
                 stopped: AtomicBool::new(true),
@@ -582,10 +621,7 @@ mod tests {
                     greeted: true,
                     ..Open::default()
                 }),
-                broken: Mutex::default(),
-                count: AtomicU64::new(0),
-                inbox: Mutex::new(inbox),
-                wake,
+                ..Link::new(Out::Lines)
             };
             let start = json!({"type":"start","request":"r1","session":"s1","parts":[],"tools":[],
                 "mode":"ask","effort":"low","window":32768});
