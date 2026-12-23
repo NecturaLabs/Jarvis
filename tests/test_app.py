@@ -1755,7 +1755,7 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # 0085), measured 34,186: the model no longer writes the page, about 10,000 tokens each time.
     # The Omarchy skills installed on the machine running the test are left out: they are the
     # OS's, capped by their own catalog, and made this test pass or fail by machine.
-    monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: ())
+    monkeypatch.setattr("jarvis_host.osskills.catalog", lambda: ())
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]

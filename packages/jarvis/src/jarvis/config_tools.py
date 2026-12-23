@@ -14,9 +14,9 @@ class ToolsConfig(BaseModel):
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
     windows and installed programs, `memory` long-term memory, `commands` shell commands,
     `processes` running programs, `artifacts` what Jarvis saves under `artifacts/`, `calculate`
-    sums, and `schedule` reminders and scheduled requests. With `gate` on `compare` Python decides
-    whether a call may run and the program is asked too. Empty `program`: the one built in the
-    checkout's `host-rs/`.
+    sums, `schedule` reminders and scheduled requests, and `guides` the guides the model reads. With
+    `gate` on `compare` Python decides whether a call may run and the program is asked too. Empty
+    `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -33,6 +33,7 @@ class ToolsConfig(BaseModel):
     calculate: Literal["python", "rust"] = "python"
     schedule: Literal["python", "rust"] = "python"
     gate: Literal["python", "compare"] = "python"
+    guides: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
@@ -51,4 +52,5 @@ class ToolsConfig(BaseModel):
             calculate="python",
             schedule="python",
             gate="python",
+            guides="python",
         )

@@ -46,6 +46,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `desktop = "rust"` under `[tools]`.
 - `jarvis-tools` can also list your running programs and stop the one you mean. Python still watches them. It is off by
   default: set `processes = "rust"` under `[tools]`.
+- `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
+  Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - `jarvis-tools` can also keep, find and forget long-term memories and answer the memory tools, in the same file and
@@ -1403,6 +1405,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the end when others delete files in it. A folder of artifacts that Jarvis may not read is no longer called empty,
   and two first artifacts can be saved at the same time.
 - A report that the terminal client reads counts for the hour's downloads only when it is sent.
+- A plugin marketplace whose file nests too deep is left out, as any other file that cannot be read, and
+  `jarvisctl doctor` can name a plugin's folder whose name is not text.
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.
 - When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.
