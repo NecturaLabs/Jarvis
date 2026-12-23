@@ -146,8 +146,9 @@ A library for `jarvisctl`, which does not use it yet: Python's `services.py` sti
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
 of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
-leave behind. Those in `builds.json` do so for the programs an update brings, and those in `strata-updates.json` for
-Strata's updates. The words of both are in `contracts/updates.json`.
+leave behind. Those in `builds.json` do so for the programs an update brings, those in `strata-updates.json` for
+Strata's updates, and those in `own-updates.json` for an update of Jarvis itself: Git runs for real there, on a made-up
+checkout. The words of all three are in `contracts/updates.json`.
 
 | File | Holds |
 |---|---|
@@ -170,7 +171,11 @@ Strata's updates. The words of both are in `contracts/updates.json`.
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
-| `services/src/statefile.rs`, `ways.rs` | A private file with a version; how an update runs other programs |
+| `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |
+| `services/src/apply.rs` | One update while the services are down, and the way back. What was stopped stays so |
+| `services/src/steps.rs`, `ways.rs`, `runner.rs` | The steps of an update, one program each, and how a program is run and ended |
+| `services/src/signals.rs` | Which signals stay ignored, as after `nohup` |
+| `services/src/statefile.rs` | A private file with a version |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
 

@@ -69,9 +69,7 @@ def reset_failed(*units: str) -> None:
 RUNNING = {"active", "activating", "reloading"}
 
 
-RESTART_FAILED = (
-    "the voice service did not restart, so it still runs on the old settings; see `jarvisctl logs`"
-)
+RESTART_FAILED = said("voice_on_old_settings")
 
 
 class RestartError(RuntimeError):

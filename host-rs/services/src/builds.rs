@@ -185,7 +185,7 @@ fn start_of(digest: &str, most: usize) -> &str {
 }
 
 /// Where a program is, as `PATH` has it.
-fn find(name: &str, place: &Place) -> Option<PathBuf> {
+pub(crate) fn find(name: &str, place: &Place) -> Option<PathBuf> {
     let mut found = env::split_paths(&place.search).map(|folder| folder.join(name));
     found.find(|path| runs(path))
 }
@@ -196,7 +196,7 @@ pub fn cargo(place: &Place) -> Option<PathBuf> {
     find("cargo", place).or_else(own).filter(|path| runs(path))
 }
 
-fn runs(path: &Path) -> bool {
+pub(crate) fn runs(path: &Path) -> bool {
     let found = fs::metadata(path);
     found.is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
 }

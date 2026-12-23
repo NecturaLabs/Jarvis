@@ -14,7 +14,7 @@ use std::{
 
 use jarvis_services::{
     Place, Strata,
-    lifecycle::{Lifecycle, Talk, Waiting},
+    lifecycle::{Lifecycle, Talk, Waiting, restart_running_voice},
     mode, units, write_strata_profile,
 };
 use rustix::{
@@ -214,4 +214,37 @@ fn a_start_on_a_terminal_waits_for_the_model() {
     let (said, asked) = waited(|_| false, false, true);
     let stopped = "jarvis: inactive, model server: active\n";
     assert_eq!((said.out.as_str(), asked), (stopped, 0));
+}
+
+#[test]
+fn a_changed_setting_restarts_a_running_voice_and_never_the_model() {
+    let restarted = |state: &str, fails: bool, wait: bool| {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().to_str().unwrap();
+        laid_out::write(home, "units/jarvis.service", &format!("{state}\n").into());
+        laid_out::write(home, "bin/", &"".into());
+        if fails {
+            laid_out::write(home, "units/try-restart.fails", &"".into());
+        }
+        fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+        let place = laid_out::place(home, false, &Value::Null);
+        let mut said = Said::default();
+        let done = restart_running_voice(&place, &mut said, wait);
+        let calls = fs::read_to_string(format!("{home}/calls")).unwrap();
+        (done, said.err, calls)
+    };
+    let asked = "--user is-active jarvis.service\n";
+    let restart = "--user reset-failed jarvis.service\n\
+                   --user try-restart jarvis.service --job-mode=ignore-requirements";
+    for state in ["inactive", "failed"] {
+        let left = (true, String::new(), asked.to_owned());
+        assert_eq!(restarted(state, false, true), left);
+    }
+    let (done, said, calls) = restarted("active", false, true);
+    assert_eq!((done, said), (true, String::new()));
+    assert_eq!(calls, format!("{asked}{restart}\n"));
+    let (_, _, calls) = restarted("active", false, false);
+    assert_eq!(calls, format!("{asked}{restart} --no-block\n"));
+    let (done, said, _) = restarted("active", true, true);
+    assert!(!done && said.contains("still runs on the old settings"));
 }

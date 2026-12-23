@@ -34,6 +34,11 @@ pub trait Talk {
     /// Prints a line about something that went wrong, for `jarvis`.
     fn warn(&mut self, line: &str);
 
+    /// Prints what a program said that failed, as it is, where warnings go.
+    fn trouble(&mut self, text: &str) {
+        self.warn(text);
+    }
+
     /// Prints a line of the answer, for `jarvis`.
     fn say(&mut self, line: &str) {
         self.say_of("jarvis", line);
@@ -111,6 +116,36 @@ impl Action {
             Self::Restart => "restart",
         }
     }
+}
+
+/// Restarts the voice service if it runs, for a setting that changed. Returns `false`, and says so,
+/// when it runs on the old settings.
+///
+/// It never starts the model server: the unit of the voice service wants it, so a plain restart
+/// would load a model that was off. With `wait` off it returns once systemd took the restart, as the
+/// voice service itself needs, which would be ended while it waits.
+pub fn restart_running_voice(place: &Place, talk: &mut dyn Talk, wait: bool) -> bool {
+    let systemd = Systemd { place };
+    if systemd.state(JARVIS) != "active" {
+        return true;
+    }
+    // Each restart counts for the limit of starts, and a few settings changed in a row reach it.
+    systemd.run(&["reset-failed", JARVIS], talk);
+    let mut args = vec!["try-restart", JARVIS, "--job-mode=ignore-requirements"];
+    args.extend((!wait).then_some("--no-block"));
+    let done = systemd.run(&args, talk) == 0;
+    if !done {
+        talk.warn(&said("voice_on_old_settings", &[]));
+    }
+    done
+}
+
+/// Whether a file of the model server was written after it started.
+pub(crate) fn changed_since(place: &Place, started: SystemTime) -> bool {
+    let unit = format!("{}/{STRATA}", place.unit_folder());
+    let written = |path: String| fs::metadata(path).and_then(|found| found.modified()).ok();
+    let files = [place.profile_file(), unit];
+    files.into_iter().filter_map(written).any(|at| at > started)
 }
 
 impl<'a> Lifecycle<'a> {
@@ -278,7 +313,7 @@ impl<'a> Lifecycle<'a> {
         };
         self.refresh();
         let started = self.systemd.started(STRATA);
-        let changed = started.is_some_and(|started| self.changed_since(started));
+        let changed = started.is_some_and(|started| changed_since(self.place, started));
         if (started.is_none() || changed) && self.no_room(strata, "restart") {
             self.talk.warn("nothing was restarted");
             return None;
@@ -319,14 +354,6 @@ impl<'a> Lifecycle<'a> {
         let text = units::strata_unit(strata, self.place)?;
         units::write(self.place, &[(STRATA, text)])?;
         Ok(())
-    }
-
-    /// Whether a file of the model server was written after it started.
-    fn changed_since(&self, started: SystemTime) -> bool {
-        let unit = format!("{}/{STRATA}", self.place.unit_folder());
-        let written = |path: String| fs::metadata(path).and_then(|found| found.modified()).ok();
-        let files = [self.place.profile_file(), unit];
-        files.into_iter().filter_map(written).any(|at| at > started)
     }
 
     /// Restarts the voice service, and the speech process it uses if that runs.

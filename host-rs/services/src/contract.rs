@@ -62,13 +62,22 @@ pub struct Programs {
     pub folders: Vec<String>,
 }
 
-/// How Jarvis updates itself.
+/// How Jarvis updates itself. The times are in seconds.
 #[derive(Deserialize)]
 pub struct Own {
+    pub git_s: u64,
+    pub sync_s: u64,
+    pub systemctl_s: u64,
+    /// For each check of the updated Jarvis.
+    pub health_s: u64,
+    /// To fetch the Rust programs, and to build them if that fails.
+    pub programs_s: u64,
     /// The variables that lead Git to another checkout or change what it sees of one.
     pub git_context: Vec<String>,
     /// What every program of an update gets.
     pub environment: HashMap<String, String>,
+    /// How the Jarvis that is in the checkout by then does its part of the update, for its Python.
+    pub updated: String,
 }
 
 /// How Strata's own update commands are used.

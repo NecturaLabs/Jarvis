@@ -1,0 +1,180 @@
+//! `jarvisctl update`: says what a newer Jarvis brings, and installs it with `--apply`.
+
+use rustix::fs::{FlockOperation, flock};
+use std::path::Path;
+
+use crate::{
+    apply::Apply,
+    builds::Wanted,
+    checkout::{Checkout, root, start_of},
+    contract::of_updates,
+    files, mode,
+    place::Place,
+    steps::{Steps, Trouble, failed, uv},
+    strata::{Mode, Role, Strata},
+};
+
+/// The exit code of an update that waits: another is made, or a request is answered.
+pub const BUSY: i32 = 75;
+
+/// What `jarvisctl update` was asked for.
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    pub apply: bool,
+    /// Whether the timer asks, and not the user.
+    pub by_timer: bool,
+    /// The `uv` that the timer's job names. Its own `PATH` may lack it.
+    pub uv: Option<String>,
+}
+
+/// Runs the command and returns its exit code.
+pub fn run(steps: &mut Steps<'_>, asked: &Asked) -> i32 {
+    match alone(steps.place).and_then(|_held| command(steps, asked)) {
+        Ok(code) => code,
+        Err(Trouble::Busy(why)) => {
+            if !steps.quiet {
+                steps.talk.warn(&why);
+            }
+            steps.note("update", &[("result", "busy")]);
+            BUSY
+        }
+        Err(Trouble::Failed(why)) => {
+            steps.talk.warn(&why);
+            steps.note("update", &[("result", "refused")]);
+            1
+        }
+    }
+}
+
+/// Keeps every other update out.
+fn alone(place: &Place) -> Result<std::fs::File, Trouble> {
+    jarvis_system::folder::make(Path::new(&place.state))?;
+    let file = files::lock_file(&format!("{}/update.lock", place.state))?;
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(file),
+        Err(rustix::io::Errno::WOULDBLOCK) => Err(Trouble::Busy(of_updates("another_update", &[]))),
+        Err(why) => Err(Trouble::Failed(why.to_string())),
+    }
+}
+
+fn command(steps: &mut Steps<'_>, asked: &Asked) -> Result<i32, Trouble> {
+    let settings = steps.place.settings()?.values;
+    let of_update = |name: &str| settings.get("update").and_then(|update| update.get(name));
+    if asked.by_timer && of_update("auto") != Some(&true.into()) {
+        steps.note("update", &[("result", "auto disabled")]);
+        return Ok(0);
+    }
+    let branch = of_update("branch").and_then(|branch| branch.as_str());
+    let far = Strata::of(&settings, Mode::Normal).mode == Role::Remote;
+    let code = jarvis(steps, asked, branch.unwrap_or_default(), far)?;
+    if asked.apply && code == 0 {
+        // Also with nothing to fetch, for the user may have pulled by hand.
+        let root = root(steps.place)?;
+        return Ok(programs(steps, &root));
+    }
+    Ok(code)
+}
+
+/// Updates Jarvis itself, or says what an update would bring.
+fn jarvis(steps: &mut Steps<'_>, asked: &Asked, branch: &str, far: bool) -> Result<i32, Trouble> {
+    let checkout = Checkout::installed(steps, branch)?;
+    let before = checkout.clean_head(steps)?;
+    let target = checkout.fetch(steps)?;
+    checkout.forward(steps, &before, &target)?;
+    if before == target {
+        steps.say(&of_updates("up_to_date", &[("commit", start_of(&before))]));
+        steps.note("update", &[("result", "up to date"), ("before", &before)]);
+        return Ok(0);
+    }
+    if !steps.quiet {
+        checkout.describe(steps, &before, &target)?;
+    }
+    if !asked.apply {
+        let about = [
+            ("result", "available"),
+            ("before", &before),
+            ("target", &target),
+        ];
+        steps.note("update", &about);
+        return Ok(0);
+    }
+    // The services still run while the new version's programs are fetched or built.
+    let wanted = Wanted::new(steps.place).obtain(&checkout.root, &target, steps);
+    let programs = wanted.map_err(|why| {
+        let why = why.to_string();
+        let about = [("result", "missing"), ("target", &target), ("error", &why)];
+        steps.note("host-programs", &about);
+        failed("not_updated", &[("why", &why)])
+    })?;
+    let uv = match &asked.uv {
+        Some(named) if asked.by_timer => named.clone(),
+        _ => uv(steps.place)?,
+    };
+    apply(
+        steps,
+        &checkout,
+        (&before, &target),
+        uv,
+        far,
+        programs.as_deref(),
+    )
+}
+
+/// Installs the new version while no request is answered, and goes back if that fails.
+fn apply(
+    steps: &mut Steps<'_>,
+    checkout: &Checkout,
+    (before, target): (&str, &str),
+    uv: String,
+    far: bool,
+    programs: Option<&str>,
+) -> Result<i32, Trouble> {
+    let _quiet = mode::quiet(steps.place)?;
+    if Checkout::installed(steps, &checkout.branch)? != *checkout
+        || checkout.clean_head(steps)? != before
+    {
+        return Err(failed("checkout_changed", &[]));
+    }
+    let mut update = Apply::new(steps, checkout, (before, target), uv, far, programs)?;
+    let commits = [("before", before), ("target", target)];
+    let of = |result| [&[("result", result)], &commits[..]].concat();
+    let Err(why) = update.make(steps) else {
+        let about = [("before", start_of(before)), ("target", start_of(target))];
+        steps.talk.say(&of_updates("updated", &about));
+        steps.note("update", &of("applied"));
+        return Ok(0);
+    };
+    let about = [("why", &*why.to_string())];
+    steps.talk.warn(&of_updates("update_failed", &about));
+    steps.ways.undisturbed();
+    match update.undo(steps) {
+        Ok(()) => {
+            let about = [("commit", start_of(before))];
+            steps.talk.warn(&of_updates("restored", &about));
+            steps.note("update", &of("rolled back"));
+        }
+        Err(why) => {
+            let why = why.to_string();
+            let about = [("why", &*why), ("before", before)];
+            steps.talk.warn(&of_updates("not_restored", &about));
+            let mut about = of("rollback failed");
+            about.push(("error", &why));
+            steps.note("update", &about);
+        }
+    }
+    Ok(1)
+}
+
+/// Has the updated Jarvis see that its Rust programs are there, and returns the exit code.
+///
+/// Only its own code knows for sure what it needs. The services run by now and nothing is undone:
+/// the next update tries again.
+fn programs(steps: &mut Steps<'_>, root: &Path) -> i32 {
+    match steps.programs(root) {
+        Ok(there) => i32::from(!there), // it said why
+        Err(why) => {
+            steps.no_programs(&why.to_string());
+            1
+        }
+    }
+}

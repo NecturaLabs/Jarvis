@@ -28,6 +28,7 @@ signal-hook = "=0.4.6"
 tar = { version = "=0.4.47", default-features = false }
 tempfile = "=3.27.0"
 tokio = { version = "=1.54.2", features = ["rt", "signal"] }
+toml_edit = "=0.25.21"
 
 [dev-dependencies]
 rustix = { version = "=1.1.6", features = ["pty", "termios"] }

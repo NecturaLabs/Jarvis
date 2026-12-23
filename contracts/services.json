@@ -184,6 +184,7 @@
     "memory_resident": "keeps in RAM only what fits, {available} available, {margin} kept free",
     "memory_allowed": "{figures}; loading anyway: strata.allow_low_ram is on",
     "memory_short": "not enough free memory to load the model: it {figures} (strata.min_free_ram_mib). Close a game or other heavy program and try again, or set strata.allow_low_ram = true to load anyway.",
+    "voice_on_old_settings": "the voice service did not restart, so it still runs on the old settings; see `jarvisctl logs`",
     "systemctl_slow": "systemctl {args} did not finish in {seconds} s",
     "no_systemctl": "could not reach the systemd user manager: {why}",
     "server_not_started": "the model server did not start; see jarvisctl doctor and journalctl --user -u jarvis-strata",

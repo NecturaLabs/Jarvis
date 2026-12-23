@@ -16,10 +16,11 @@ use serde_json::Value;
 
 use crate::{
     Refused,
-    contract::said,
+    contract::{of_updates, said},
     files::{lock_file, private_folder},
     place::Place,
     saving::wait_for,
+    steps::Trouble,
     strata::Mode,
 };
 
@@ -101,11 +102,34 @@ pub enum NotHeld {
 ///
 /// The lock's file cannot be opened.
 pub fn nobody_answering(place: &Place) -> io::Result<Option<Held>> {
-    let file = opened(place, "mode-answering.lock")?;
+    only_one(place, "mode-answering.lock")
+}
+
+/// Takes a lock, or `None` when another program holds it.
+fn only_one(place: &Place, name: &str) -> io::Result<Option<Held>> {
+    let file = opened(place, name)?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Some(Held { _file: file })),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// Keeps every request out while Jarvis is updated: no switch of modes, no chat and no voice.
+///
+/// # Errors
+///
+/// A request is answered or a mode is switched, or a lock's file cannot be opened.
+pub fn quiet(place: &Place) -> Result<[Held; 3], Trouble> {
+    let mode = lock(place).map_err(|why| match why {
+        NotHeld::Busy(why) => why.into(),
+        NotHeld::File(why) => Trouble::from(why),
+    })?;
+    let chat = nobody_answering(place)?;
+    let voice = only_one(place, "voice-request.lock")?;
+    match (chat, voice) {
+        (Some(chat), Some(voice)) => Ok([mode, chat, voice]),
+        _ => Err(Trouble::Busy(of_updates("answering", &[]))),
     }
 }
 

@@ -110,7 +110,7 @@ impl Systemd<'_> {
 }
 
 /// A time as `systemctl show --timestamp=us+utc` writes it.
-fn moment(text: &str) -> Option<SystemTime> {
+pub(crate) fn moment(text: &str) -> Option<SystemTime> {
     let text = text.strip_suffix(" UTC")?;
     let time = DateTime::strptime("%a %Y-%m-%d %H:%M:%S%.f", text).ok()?;
     TimeZone::UTC.to_timestamp(time).ok()?.try_into().ok()
