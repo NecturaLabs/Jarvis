@@ -483,17 +483,20 @@ mod tests {
 
     #[tokio::test]
     async fn a_line_without_an_end_is_read_in_pieces() -> anyhow::Result<()> {
-        let (read, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
-        let mut write = fs::File::from(write);
-        write.write_all(&[b'x'; 40_000])?;
-        write.write_all(b"\n{}\n")?;
-        drop(write);
+        let (read, write) = pipe_with(PipeFlags::CLOEXEC)?;
+        // A user with many pipes gets small ones, which are full before the end.
+        let writes = std::thread::spawn(move || {
+            let mut write = fs::File::from(write);
+            write.write_all(&[b'x'; 40_000])?;
+            write.write_all(b"\n{}\n")
+        });
         let mut from = BufReader::new(Receiver::from_owned_fd(read)?);
         let (mut line, mut sizes) = (Vec::new(), Vec::new());
         while next(&mut from, &mut line).await {
             sizes.push(line.len());
         }
         assert_eq!(sizes, [16384, 16384, 7233, 3]);
+        writes.join().expect("it writes")?;
         Ok(())
     }
 
