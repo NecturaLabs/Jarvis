@@ -12,7 +12,8 @@
   "transcript": {
     "cut": "[... cut: the rest was longer than a transcript keeps]",
     "unread": "[no JSON that can be read, not kept: {length} characters]",
-    "heard": "[heard in PC audio, not kept: {length} characters]"
+    "heard": "[heard in PC audio, not kept: {length} characters]",
+    "after_heard": "[written after PC audio was heard, not kept: {length} characters]"
   },
   "command": {
     "unmasked": "Not run: files.deny names more files and folders than a command can be kept from. Work with the file tools, and tell the user that commands are off until fewer match.",
