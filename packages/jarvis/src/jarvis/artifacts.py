@@ -255,6 +255,8 @@ class LocalArtifactBackend:
                 yield
         except FolderBusyError as exc:
             raise OperationError(SAID["late"].format(path=rel)) from exc
+        except FileNotFoundError as exc:
+            raise OperationError(CHANGED) from exc
 
     def create(self, rel: str, data: bytes, *, overwrite: bool) -> ArtifactEntry:
         """Create an artifact under `artifacts/<category>/<name>`, refusing symlinks.
@@ -303,7 +305,7 @@ class LocalArtifactBackend:
         """
         category, name = validate_artifact_path(rel)
         target = self._safe_dir(ARTIFACTS_DIR, category, create=False) / name
-        if target.is_symlink() or not target.is_file():
+        if not _version(target) or target.is_symlink() or not target.is_file():
             raise OperationError(SAID["missing"].format(path=rel))
         _rights(target, rel)
         with target.open("rb") as file:

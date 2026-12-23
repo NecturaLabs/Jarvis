@@ -41,7 +41,8 @@ def alone_in(folder: Path | int) -> Generator[None]:
     needs several takes that of a folder before those of the folders in it, so that no two programs
     wait for each other.
 
-    Raises `FolderBusyError` when others hold it all the time.
+    Raises `FolderBusyError` when others hold it all the time, and `FileNotFoundError` when it is
+    gone: one who made it anew would not wait for this change.
     """
     held = _open_alone(folder)
     try:
@@ -52,17 +53,23 @@ def alone_in(folder: Path | int) -> Generator[None]:
 
 
 def _open_alone(folder: Path | int) -> int | None:
-    """Open a folder and hold it. At a path it is the folder that is there after the wait."""
+    """Open a folder and hold it. At a path it is the folder that is there after the wait.
+
+    Raises:
+        FileNotFoundError: it is gone.
+    """
     where, within = (".", folder) if isinstance(folder, int) else (folder, None)
     until = time.monotonic() + FOLDER_WAIT_S
     while True:
         try:
             held = os.open(where, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, dir_fd=within)
+        except FileNotFoundError:
+            raise
         except OSError:  # whoever changes something there says why it cannot
             return None
         try:
             _take(held, until)
-            if isinstance(folder, int) or _is_at(folder, held):
+            if isinstance(folder, int) or os.path.samestat(folder.lstat(), os.fstat(held)):
                 return held
         except BaseException:
             os.close(held)
@@ -70,19 +77,16 @@ def _open_alone(folder: Path | int) -> int | None:
         os.close(held)
 
 
-def _is_at(folder: Path, held: int) -> bool:
-    try:
-        return os.path.samestat(folder.lstat(), os.fstat(held))
-    except OSError:
-        return True  # it is gone, which the change will find
-
-
-def hold(folder: int) -> None:
+def hold(folder: int, wait_s: float) -> float:
     """Hold an open folder as `alone_in` does, until the last copy of this descriptor is closed.
+
+    It returns what is left of the wait, for whoever holds several.
 
     Raises `FolderBusyError` when others hold it all the time.
     """
-    _take(folder, time.monotonic() + FOLDER_WAIT_S)
+    start = time.monotonic()
+    _take(folder, start + wait_s)
+    return max(wait_s - (time.monotonic() - start), 0.0)
 
 
 def _take(held: int, until: float) -> None:

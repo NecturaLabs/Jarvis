@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 from uuid import uuid4
 
-from jarvis import contract
+from jarvis import contract, files
 from jarvis.artifacts import ARTIFACTS_DIR
 from jarvis.files import alone_in, hold
 from jarvis.textfiles import preview_text
@@ -612,18 +612,21 @@ def _delete_entry(parent_fd: int, leaf: str, *, recursive: bool) -> None:
             os.unlink(leaf, dir_fd=parent_fd)
     elif stat.S_ISDIR(info.st_mode):
         if recursive:
-            _remove_whole(parent_fd, leaf, _DEEPEST_HELD)
+            _remove_whole(parent_fd, leaf, _DEEPEST_HELD, files.FOLDER_WAIT_S)
         else:
             os.rmdir(leaf, dir_fd=parent_fd)
     else:
         raise OSError
 
 
-def _remove_whole(parent_fd: int, name: str, left: int) -> None:
+def _remove_whole(parent_fd: int, name: str, left: int, wait_s: float) -> float:
     """Delete a folder with all below it, each folder while no other change is at work in it.
 
     The folder above is held first, as everywhere. One that others hold ends it, with the rest
-    still there. How many are held at a time is limited, as each takes a descriptor.
+    still there. How many are held at a time is limited, as each takes a descriptor. All of them
+    together are waited for no longer than `wait_s`. It returns what is left of that.
+
+    What another deleted or moved away meanwhile is not there to delete.
 
     Raises:
         OSError: something could not be deleted.
@@ -631,21 +634,25 @@ def _remove_whole(parent_fd: int, name: str, left: int) -> None:
     if not left:
         if not _remove(parent_fd, name):
             raise OSError
-        return
+        return wait_s
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     folder = os.open(name, flags, dir_fd=parent_fd)
     try:
-        hold(folder)
+        wait_s = hold(folder, wait_s)
+        if not _same_entry(parent_fd, name, os.fstat(folder)):
+            raise OSError
         with os.scandir(folder) as entries:
             below = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
         for inside, is_folder in below:
-            if is_folder:
-                _remove_whole(folder, inside, left - 1)
-            else:
-                os.unlink(inside, dir_fd=folder)
+            with contextlib.suppress(FileNotFoundError):
+                if is_folder:
+                    wait_s = _remove_whole(folder, inside, left - 1, wait_s)
+                else:
+                    os.unlink(inside, dir_fd=folder)
         os.rmdir(name, dir_fd=parent_fd)
     finally:
         os.close(folder)
+    return wait_s
 
 
 def _delete_checked(parent_fd: int, leaf: str, revision: str, *, recursive: bool) -> None:

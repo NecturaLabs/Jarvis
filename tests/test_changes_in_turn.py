@@ -4,8 +4,10 @@ The programs in Rust and Python wait for the same lock, on the folder of the fil
 process has it, which then ends without letting go of it.
 """
 
+import contextlib
 import errno
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -201,6 +203,57 @@ def test_a_new_artifact_is_not_saved_through_a_link_put_there_meanwhile(tmp_path
     assert not list(other.iterdir())
 
 
+@of_each_change
+def test_nothing_is_changed_where_the_folder_was_deleted_meanwhile(
+    saved: tuple[Path, ArtifactOps], change: Callable[[ArtifactOps], Result]
+) -> None:
+    file, ops = saved
+    said = _meanwhile(file.parent, lambda: change(ops), lambda: shutil.rmtree(file.parent))
+    assert said == f"refused {SAID['changed']}"
+    assert not file.parent.exists()
+
+
+def test_a_new_artifact_is_not_saved_where_its_folder_was_deleted_meanwhile(
+    tmp_path: Path,
+) -> None:
+    # Whoever makes the folder anew would not wait for this one, and one of two would be lost.
+    ops = _in_python(tmp_path)
+    folder = (tmp_path / NOTE).parent
+    folder.mkdir(parents=True)
+    said = _meanwhile(folder, lambda: ops.create({**_NEW, "content": "mine"}), folder.rmdir)
+    assert said == f"refused {SAID['changed']}"
+    assert not folder.exists()
+
+
+def test_a_change_waits_for_the_folder_that_is_there_after_the_wait(tmp_path: Path) -> None:
+    ops = _in_python(tmp_path)
+    folder = (tmp_path / NOTE).parent
+    folder.mkdir(parents=True)
+    with ThreadPoolExecutor(1) as pool, _held(folder) as before:
+        late = pool.submit(ops.create, {**_NEW, "content": "mine"})
+        assert not wait([late], 0.3).done
+        folder.rename(tmp_path / "away")
+        folder.mkdir()
+        with _held(folder) as now:
+            before.kill()
+            assert not wait([late], 0.4).done
+            now.kill()
+            late.result(10)
+    assert (tmp_path / NOTE).read_text("utf-8") == "mine"
+
+
+@of_each_change
+def test_an_artifact_is_missing_where_a_file_is_its_folder(
+    saved: tuple[Path, ArtifactOps], change: Callable[[ArtifactOps], Result]
+) -> None:
+    file, ops = saved
+    shutil.rmtree(file.parent)
+    file.parent.write_text("a file")
+    with pytest.raises(OperationError) as refused:
+        change(ops)
+    assert "not found" in str(refused.value) or "File exists" in str(refused.value)
+
+
 def test_where_there_are_no_locks_changes_are_made_as_before(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -249,7 +302,7 @@ def test_two_first_artifacts_at_once_are_both_saved(tmp_path: Path, side: str) -
 @pytest.mark.skipif(os.geteuid() == 0, reason="nothing is closed to root")
 @pytest.mark.parametrize("closed", ["artifacts/notes", "artifacts"])
 @pytest.mark.parametrize("rights", [0, 0o400], ids=["shut", "names only"])
-@pytest.mark.parametrize("asked", [{}, {"category": "notes"}])
+@pytest.mark.parametrize("asked", [{}, {"category": "notes"}, {"path": NOTE}])
 def test_a_folder_that_cannot_be_read_is_not_called_empty(
     saved: tuple[Path, ArtifactOps], closed: str, rights: int, asked: dict[str, str]
 ) -> None:
@@ -357,6 +410,55 @@ def test_a_folder_is_deleted_whole_after_the_change_in_it(tmp_path: Path, held: 
         holder.kill()
         late.result(10)
     assert not list(tmp_path.iterdir())
+
+
+def test_a_folder_moved_away_from_one_that_is_deleted_keeps_its_files(tmp_path: Path) -> None:
+    inside = tmp_path / "notes/deeper"
+    inside.mkdir(parents=True)
+    (inside / "a.md").write_text("old")
+    with ThreadPoolExecutor(1) as pool, _held(inside) as holder:
+        late = pool.submit(workspaces.delete_file, tmp_path, "notes", recursive=True)
+        assert not wait([late], 0.3).done
+        inside.rename(tmp_path / "kept")
+        holder.kill()
+        late.result(10)
+    assert [path.name for path in tmp_path.iterdir()] == ["kept"]
+    assert (tmp_path / "kept/a.md").read_text("utf-8") == "old"
+
+
+def test_a_folder_is_deleted_whole_when_files_in_it_go_meanwhile(tmp_path: Path) -> None:
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    files = [folder / f"{at}" for at in range(100)]
+    for file in files:
+        if file.name == "50":  # a disk may list them in either order of their making
+            (folder / "deeper").mkdir()
+        file.touch()
+    with ThreadPoolExecutor(1) as pool, _held(folder / "deeper") as holder:
+        late = pool.submit(workspaces.delete_file, tmp_path, "notes", recursive=True)
+        assert not wait([late], 0.3).done
+        for file in files:  # some were deleted before the folder that is held, some come after it
+            file.unlink(missing_ok=True)
+        holder.kill()
+        late.result(10)
+    assert not folder.exists()
+
+
+def test_a_delete_waits_no_longer_for_many_folders_than_for_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(locks, "FOLDER_WAIT_S", 1.0)
+    folders = [tmp_path / "a", tmp_path / "a/b", tmp_path / "a/b/c"]
+    folders[-1].mkdir(parents=True)
+    with ThreadPoolExecutor(1) as pool, contextlib.ExitStack() as rest:
+        holders = [rest.enter_context(_held(folder)) for folder in folders]
+        late = pool.submit(workspaces.delete_file, tmp_path, "a", recursive=True)
+        for holder in holders:  # each lets go before a wait of its own would be over
+            wait([late], 0.7)
+            holder.kill()
+        with pytest.raises(locks.FolderBusyError):
+            late.result(10)
+    assert folders[1].exists()
 
 
 def test_a_folder_of_any_depth_is_deleted_whole(tmp_path: Path) -> None:
