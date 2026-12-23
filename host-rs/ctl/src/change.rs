@@ -260,9 +260,13 @@ impl Kept {
             io::stdout().as_fd().try_clone_to_owned().ok()?,
             io::stderr().as_fd().try_clone_to_owned().ok()?,
         ];
-        dup2_stdout(&files[0]).ok()?;
-        dup2_stderr(&files[1]).ok()?;
-        Some(Self { files, before })
+        let kept = Self { files, before };
+        let begun = dup2_stdout(&kept.files[0]).and_then(|()| dup2_stderr(&kept.files[1]));
+        if begun.is_err() {
+            kept.end(); // or the answer itself would be kept, too
+            return None;
+        }
+        Some(kept)
     }
 
     /// Lets the user hear again, and returns what was kept.
