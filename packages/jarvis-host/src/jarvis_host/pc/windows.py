@@ -66,7 +66,7 @@ _ADDRESS: Final = re.compile(contract.DESKTOP["address"])
 STABLE_ID = hyprland.STABLE_ID
 ACTIONS = tuple(operationdata.limit("pc_window", "action", "enum"))
 UNREADABLE: Final = _SAID["unreadable"]
-UNNAMED: Final = "name the window by a window number or a program."
+UNNAMED: Final[str] = contract.DESKTOP["said"]["window"]["which"]
 FULLSCREEN_SAFE = frozenset({"focus", "fullscreen_off"})  # all that may be done to a fullscreen one
 LAID_OVER = frozenset({"focus", "move", "fullscreen_on", "float_on"})  # may cover what is below
 
@@ -434,17 +434,9 @@ class WindowOps:
             found = self._listed.windows.get(number) if mine else None
             unread = mine and request is not None and request.message <= self._listed.message
         if found is None:
-            msg = (
-                f"window {number} was not listed in this request. Name it by its program, or call "
-                "pc_windows and use a number from its list."
-            )
-            raise OperationError(msg)
+            raise OperationError(_SAID["unlisted"].format(number=number))
         if unread:
-            msg = (
-                "the window list was not read yet. Call pc_windows alone, read it, then use "
-                "a number from it."
-            )
-            raise OperationError(msg)
+            raise OperationError(_SAID["unread"])
         return found
 
     def now(self, window: Win) -> tuple[Win, list[Win]]:
@@ -900,9 +892,8 @@ class WindowOps:
             Operation.of(
                 "pc_window_close",
                 self.close,
-                spoken_summary=lambda a: (
-                    f"close the {a.get('app', 'listed')} window"
-                    + (f" called {a['title']}" if a.get("title") else "")
+                spoken_summary=lambda a: _titled(
+                    _CLOSE["asked"].format(app=a.get("app", _CHANGE["listed"])), a
                 ),
                 prepare=self.bind_close,
             ),
@@ -956,7 +947,7 @@ def _said(what: str, app: str, target: str) -> str:
 
 
 def _summary(args: dict[str, Any]) -> str:
-    action, app = str(args.get("action", "")), str(args.get("app", "listed"))
+    action, app = str(args.get("action", "")), str(args.get("app", _CHANGE["listed"]))
     target = (
         ""
         if action != "move"
@@ -965,5 +956,10 @@ def _summary(args: dict[str, Any]) -> str:
         else str(args.get("workspace"))
     )
     said = _said(f"{action}_asked", app, target) if action in ACTIONS else _CHANGE["action"]
+    return _titled(said, args)
+
+
+def _titled(asked: str, args: dict[str, Any]) -> str:
+    """Return what is asked of a window, with the window's title if it has one."""
     title = args.get("title")
-    return f"{said} called {title}" if title else said
+    return _CHANGE["titled"].format(asked=asked, title=title) if title else asked

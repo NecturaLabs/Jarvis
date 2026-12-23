@@ -327,26 +327,22 @@ class ScreenshotOps:
         if self._shown is not None:
             with contextlib.suppress(PictureError, OSError):  # saved and copied all the same
                 picture = str(self._shown.keep(prepare(data, path.name, max_side=SHOWN_SIDE)))
-        also = "saved and copied to the clipboard" if taken.copied else "saved, but not copied"
+        also = _SAID["copied" if taken.copied else "not_copied"]
         text = (
-            f"Took a screenshot of {what}: {also}."
-            + (" It shows in the chat." if picture else "")
-            + ("" if look is not None else " The picture could not be attached for you.")
+            _SAID["taken"].format(shown=what, also=also)
+            + (_SAID["in_chat"] if picture else "")
+            + ("" if look is not None else _SAID["not_attached"])
         )
-        spoken = (
-            ""
-            if taken.names_program
-            else f"Took a screenshot of {what}; it's in {path.parent.name}"
-            + (" and on the clipboard." if taken.copied else ".")
-        )
+        said = _SAID["copied_spoken" if taken.copied else "taken_spoken"]
+        spoken = "" if taken.names_program else said.format(shown=what, folder=path.parent.name)
         return Result(
             text,
             Origin.PROCESS if taken.names_program else Origin.TOOL_STATUS,
             spoken=spoken,
             picture=picture,
-            caption=f"{what} · {path.name}" if picture else "",
+            caption=_SAID["caption"].format(shown=what, name=path.name) if picture else "",
             look=look,
-            note=f"The file is {path}: for tools only, never read it out.",
+            note=_SAID["file"].format(path=path),
         )
 
     def operations(self) -> list[Operation]:

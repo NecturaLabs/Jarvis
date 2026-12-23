@@ -77,8 +77,9 @@ def test_a_definition_says_what_the_model_and_the_checks_need(name: str) -> None
     props = said.fields["parameters"]["properties"]
     assert {spec["type"] for spec in _schemas(said.fields["parameters"])} <= SHAPES
     for rule in ("clamped", "hashed", "verbatim", "targets"):
-        # Memory's own bindings are hashed too, which are no arguments of the model.
-        assert set(said.fields.get(rule, ())) - {"was", "had", "window_identity"} <= set(props)
+        # The bindings of memory and notes are hashed too, which are no arguments of the model.
+        bound = {"was", "had", "drops", "window_identity"}
+        assert set(said.fields.get(rule, ())) - bound <= set(props)
     assert set(said.web.get("arguments", {})) <= set(props)
     pattern = said.raw.get("summary", "")
     assert set(re.findall(r"\{([a-z_]+)", pattern)) <= set(props)

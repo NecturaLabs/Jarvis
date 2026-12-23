@@ -49,6 +49,11 @@ pub fn windows() -> Vec<Value> {
     opened().windows.clone()
 }
 
+/// Forgets those that are closed: `open` is every window there is.
+pub fn keep_only(open: &[Value]) {
+    opened().windows.retain(|window| open.contains(window));
+}
+
 /// Whether such a request opened the process with this number that started then.
 pub fn has_process(pid: u64, started: u64) -> bool {
     opened().processes.get(&pid) == Some(&started)

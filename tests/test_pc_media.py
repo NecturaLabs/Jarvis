@@ -261,8 +261,9 @@ class TimingOut(FakePlayerctl):
 def test_a_skip_not_answered_in_time_is_uncertain_so_it_is_not_sent_again() -> None:
     fake = TimingOut({"vlc": "Playing"})
 
-    with pytest.raises(UncertainOutcomeError):
+    with pytest.raises(UncertainOutcomeError) as raised:
         _run(fake, {"action": "next"})
+    assert raised.value.origin is Origin.PROCESS  # the call's summary has the player's own word
 
 
 def test_a_pause_not_answered_in_time_is_a_plain_failure() -> None:

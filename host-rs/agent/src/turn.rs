@@ -16,6 +16,8 @@ use crate::{
 /// Look-ups that a remembered request tells of, and how long an argument told there may be.
 const MOST_LOOKED: usize = 6;
 const LONGEST_ASKED: usize = 160;
+/// Where the text of a picture comes from.
+pub(crate) const PICTURE: &str = "picture";
 /// The arguments of a call that are the agent's own.
 const AGENTS_OWN: [&str; 2] = ["progress", "depth"];
 
@@ -94,6 +96,8 @@ pub struct Turn {
     pub thought: String,
     /// How fast the model wrote last, in tokens a second. 0 where nobody looked.
     pub rate: f64,
+    /// The conversation is to be forgotten once the request is over.
+    pub forgets: bool,
     /// Calls of the request before it went on in another mode.
     pub earlier: Vec<String>,
 }
@@ -147,6 +151,7 @@ impl Turn {
             has_failed: false,
             thought: String::new(),
             rate: 0.0,
+            forgets: false,
             earlier: Vec::new(),
         }
     }
@@ -157,6 +162,7 @@ impl Turn {
         self.request = before.request;
         self.outside = before.outside;
         self.looked = before.looked;
+        self.forgets = before.forgets;
         self.earlier = before.earlier;
         self.earlier.extend(before.actions);
     }
@@ -277,4 +283,10 @@ pub fn found_above(wanted: &str, kept: &HashSet<String>) -> bool {
     let wanted = words_of(wanted);
     let is_kept = |word: &String| kept.contains(word) || kept.iter().any(|one| is_same(word, one));
     !wanted.is_empty() && wanted.iter().all(is_kept)
+}
+
+/// Notes in a request that text from there came into it.
+pub(crate) fn saw(request: &mut Request, origin: &str) {
+    request.outside.insert(origin.into());
+    request.first_outside.get_or_insert_with(|| origin.into());
 }

@@ -457,6 +457,7 @@ fn joined(op: Op, x: &Amount, y: &Amount) -> Math<Amount> {
 }
 
 /// A sum as it is written.
+#[derive(Debug)]
 enum Sum {
     Number(Number),
     TooLarge,
@@ -1001,6 +1002,22 @@ impl Sources {
             .iter()
             .any(|known| known.all.contains(number))
     }
+    /// What tells a sum from others, when a number in it is one that nobody gave the model. One that
+    /// cannot be read has no such numbers.
+    pub fn unsourced(&mut self, expression: &str) -> Option<String> {
+        let (sum, numbers) = read(expression.trim()).ok()?;
+        if numbers.is_empty() {
+            return None;
+        }
+        self.read();
+        let is_given = numbers.iter().all(|number| self.given(number));
+        (!is_given).then(|| format!("{sum:?}"))
+    }
+    fn read(&mut self) {
+        self.words.read();
+        self.before.read();
+        self.results.read();
+    }
     /// The answer to the call of `calculate` with these arguments, for a request without a folder.
     pub fn answer(&mut self, args: &Value) -> Value {
         crate::args::validate("calculate", args, false)
@@ -1010,9 +1027,7 @@ impl Sources {
     pub(crate) fn calculate(&mut self, s: &str) -> Result<Value> {
         let expr = s.trim();
         let (raw, numbers) = evaluate(expr).map_err(|no| Error::invalid(&no.sentence()))?;
-        self.words.read();
-        self.before.read();
-        self.results.read();
+        self.read();
         // The same numbers in the same order with the same answer, however it was written.
         let key = format!("{raw} {numbers:?}");
         if numbers.iter().any(|n| !self.given(n)) && !self.nudged.contains(&key) {
@@ -1171,5 +1186,20 @@ mod tests {
         // However it is written now, it is the same sum. Another one is not.
         assert_eq!(s.calculate("(98765+1)").unwrap()["answer"], "98,766");
         assert!(s.calculate("98764+2").is_err());
+    }
+    #[test]
+    fn a_sum_that_somebody_made_up_is_known_by_what_it_is() {
+        let mut s = Sources::default();
+        s.add("12,345 and 250");
+        for given in ["12345 * 250", "2 + 2", "100 / 0", "98765 +", "98765 7", ""] {
+            assert_eq!(s.unsourced(given), None, "{given}");
+        }
+        let sum = s.unsourced("98765 + 1").unwrap();
+        assert_eq!(s.unsourced(" (98765+1) "), Some(sum.clone()));
+        assert_ne!(s.unsourced("1 + 98765"), Some(sum));
+        // It has no answer, and its number is made up all the same.
+        assert!(s.unsourced("98765 / 0").is_some());
+        s.found("98765");
+        assert_eq!(s.unsourced("98765 + 1"), None);
     }
 }

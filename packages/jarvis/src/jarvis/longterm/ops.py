@@ -48,7 +48,6 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.wording import (
     HEARD,
-    NO_RETRY,
     SCHEDULED,
     UNCERTAIN,
     line,
@@ -68,7 +67,8 @@ _SAID: Final[dict[str, str]] = contract.MEMORY_TOOLS["said"]
 WRAPPER: Final[str] = contract.MEMORY_TOOLS[
     "wrapper"
 ]  # the data wrapper's origin for the owner's own memories
-SERIOUS = "outside text came into this request or the conversation it remembers"
+SERIOUS: Final[str] = contract.MEMORY_TOOLS["serious"]
+_UNKNOWN: Final[dict[str, str]] = contract.MEMORY_TOOLS["unknown"]
 BOUND = "was"  # the argument `prepare` adds: the text a correction or a deletion takes away
 HAD = "had"  # ... the topics it is found by, which a correction that gives none keeps
 REVISION = "revision"  # ... its revision when the call was weighed
@@ -118,10 +118,13 @@ def _say(left: str) -> str:
     return _SAID["copy"].format(left=left) if left else SAY_SO
 
 
-def uncertain(reason: str) -> Result:
-    """Return the answer for a change that was sent and got no answer. It is never sent again."""
-    step = f"{NO_RETRY} Tell the owner you don't know."
-    return Result(line(UNCERTAIN, reason, step), ok=False, uncertain=True)
+def uncertain(what: str, **about: object) -> Result:
+    """Return the answer for a change that was sent and got no answer. It is never sent again.
+
+    `what` is its name in `unknown` of `contracts/memory_tools.json`, and `about` fills it in.
+    """
+    reason = _UNKNOWN[what].format(**about)
+    return Result(line(UNCERTAIN, reason, _UNKNOWN["step"]), ok=False, uncertain=True)
 
 
 def _quoted(text: str) -> str:
@@ -293,8 +296,7 @@ class MemoryOps:
         except ChangedError:
             return Result(_SAID["changed_kept"].format(id=replaces), ok=False)
         except UnknownError:
-            why = "it may or may not have been kept"
-            return uncertain(f"{why}{self._left()}" if replaces else why)
+            return uncertain("kept", left=self._left() if replaces else "")
         except (StoreError, ValueError) as exc:
             raise OperationError(_SAID["not_kept"].format(why=exc)) from exc
         if saved.status == "similar":
@@ -360,7 +362,7 @@ class MemoryOps:
         except ChangedError:
             return Result(_SAID["changed_forgotten"].format(id=number), ok=False)
         except UnknownError:
-            return uncertain(f"memory [{number}] may or may not be forgotten{self._left()}")
+            return uncertain("forgotten", id=number, left=self._left())
         except StoreError as exc:
             raise OperationError(_SAID["not_changed"]) from exc
         left = self._store.drop_copy()
