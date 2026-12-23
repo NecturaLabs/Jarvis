@@ -42,7 +42,7 @@ from jarvis.web.page import NoTextError, PageError, PageReader
 from jarvis.web.page import Page as PageRead
 from jarvis_host import app as app_module
 from jarvis_host.app import PAGE_HEADROOM, no_action_operation, web_operations
-from jarvis_host.web import forecast
+from jarvis_host.web import forecast, online
 from jarvis_host.web import ops as web_ops
 from jarvis_host.web.arctic import ArcticShift, RedditBusyError
 from jarvis_host.web.forecast import utc_offset
@@ -2452,9 +2452,9 @@ def _wired(
     def reddit(**_kw: object) -> ArcticShift:
         return ArcticShift(client)
 
-    monkeypatch.setattr(app_module, "Searxng", search)
-    monkeypatch.setattr(app_module, "PageReader", pages)
-    monkeypatch.setattr(app_module, "ArcticShift", reddit)
+    monkeypatch.setattr(online, "Searxng", search)
+    monkeypatch.setattr(online, "PageReader", pages)
+    monkeypatch.setattr(online, "ArcticShift", reddit)
     config = Config(tools=ToolsConfig(web="python"))  # whose clients these stand for
     return app_module.channel_registry(
         config, [], app_module.channel_limits(config, channel), channel, off=off

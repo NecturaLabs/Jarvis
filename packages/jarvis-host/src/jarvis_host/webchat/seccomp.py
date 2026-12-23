@@ -14,6 +14,10 @@ ABI (32-bit `int 0x80`, x32) has other numbers, so it is never let through: x32 
 import errno
 import platform
 import struct
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 AUDIT_ARCH_X86_64 = 0xC000003E
 X32_SYSCALL_BIT = 0x40000000
@@ -70,8 +74,10 @@ def _refuse_if(nr: int, test: int, value: int) -> list[bytes]:
     ]
 
 
-def program() -> bytes:
+def program(also: Iterable[int] = ()) -> bytes:
     """Return the compiled filter: an array of `struct sock_filter`, as `bwrap --seccomp` reads.
+
+    The calls numbered in `also` fail, too, as those of `DENIED` do.
 
     Raises:
         UnsupportedError: the machine is not x86-64, so the numbers here would be wrong.
@@ -89,7 +95,7 @@ def program() -> bytes:
         _op(_JEQ, CLONE3, 0, 1),
         _op(_RET, _ERRNO | errno.ENOSYS),
     ]
-    for nr in DENIED.values():
+    for nr in (*DENIED.values(), *also):
         ops += [_op(_JEQ, nr, 0, 1), _op(_RET, _ERRNO | errno.EPERM)]
     # Each block below ends in a return, so the number is still in the accumulator after a miss.
     ops += _refuse_if(UNSHARE, _JSET, CLONE_NEWUSER)

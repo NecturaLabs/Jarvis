@@ -14,6 +14,7 @@ mod pages;
 mod plain;
 mod query;
 mod quic;
+mod reader;
 mod shown;
 mod socket;
 mod store;

@@ -1,8 +1,8 @@
 //! What a computer looks up on the web: `webchat/gateway_research.py` in Rust.
 //!
 //! Whoever may ask, what they ask and whether it may leave is decided here. The look-up itself is done
-//! by the Python server, which has the page reader, over a talk of its own (`link::Talk`). It asks
-//! back before a page sends it on to another site.
+//! by `jarvis-reader` (`reader`), over a talk of its own (`link::Talk`). It asks back before a page
+//! leads it to another site.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -31,6 +31,7 @@ use crate::{
         model::{Client, Question, Served},
     },
     link::{self, Talk},
+    reader::{self, Reader},
     store::{hex, random},
     words::strip,
 };
@@ -41,7 +42,7 @@ const SAID: Json = TEXTS.at("look_up");
 /// What is said of a look-up that failed for a reason that is not the computer's to know.
 const FAILED: &str = TEXTS.at("web_failure").at("lookup").words();
 pub const LARGEST_BODY: usize = LIMIT.at("bytes").whole();
-/// How long the Python server may take over a look-up without a word.
+/// How long the reader may take over a look-up without a word.
 const ANSWER: Duration = Duration::from_secs(LIMIT.at("answer_s").whole() as u64);
 /// How long it waits to hear whether a page may send it on. A turn of the model can be far.
 const REACHES: Duration = Duration::from_secs(LIMIT.at("reaches_s").whole() as u64);
@@ -194,10 +195,13 @@ pub struct Told {
     denied: HashSet<String>,
     /// The file with the filters that are switched on and off.
     filters: PathBuf,
+    reader: reader::Told,
 }
 
 pub struct LookUps {
-    set: Told,
+    denied: HashSet<String>,
+    filters: PathBuf,
+    reader: Reader,
     /// Of all accounts together.
     places: Semaphore,
     pub recent: Recent,
@@ -206,7 +210,9 @@ pub struct LookUps {
 impl LookUps {
     pub fn new(set: Told) -> Self {
         Self {
-            set,
+            denied: set.denied,
+            filters: set.filters,
+            reader: Reader::new(set.reader),
             places: Semaphore::new(const { LIMIT.at("at_once").whole() }),
             recent: Recent::default(),
         }
@@ -326,7 +332,7 @@ impl Api {
         body: &[u8],
     ) -> Answer {
         let set = &self.look_ups;
-        if set.set.denied.contains(name) {
+        if set.denied.contains(name) {
             let words = const { SAID.at("disabled").words() };
             return Ok(refused(StatusCode::FORBIDDEN, words));
         }
@@ -363,7 +369,7 @@ impl Api {
             Ok(_) => return Err(Halt::HandOn),
             Err((said, _)) => return Ok(said),
         }
-        let question = link::Question::LookUp {
+        let question = reader::Question::LookUp {
             request: asker.request,
             profile: asker.account,
             name,
@@ -371,7 +377,10 @@ impl Api {
             judged: judge.is_some(),
         };
         let judge = judge.as_ref().map(|(judge, _)| judge);
-        let asked = async { found(self.link.talk(question).await?, judge).await };
+        let asked = async {
+            let (talk, _used) = timeout(ANSWER, set.reader.ask(&question)).await??;
+            found(talk, judge).await
+        };
         // It may have asked somebody, so nobody else may take it up.
         let (mut said, text) = asked.await.unwrap_or_default();
         if let Some(status) = said["status"].as_u64() {
@@ -417,28 +426,41 @@ impl Api {
         };
         let heard = Heard {
             words,
-            filters: self.look_ups.set.filters.clone(),
+            filters: self.look_ups.filters.clone(),
         };
         let judge = Judge::new(Arc::new(line), Arc::new(heard));
         Ok(Some((judge, listed)))
     }
 }
 
-/// What the Python server found, with its text. It hears where a page may send it on.
+/// What the reader found, with its text. It hears where a page may lead it.
 async fn found(mut talk: Talk, judge: Option<&Judge>) -> anyhow::Result<(Value, String)> {
+    let mut next = None;
     loop {
-        let (said, text) = timeout(ANSWER, talk.answer()).await??;
+        let (said, text) = match next.take() {
+            Some(answer) => answer,
+            None => timeout(ANSWER, talk.answer()).await??,
+        };
         let Some(addresses) = said.get("reaches") else {
             return Ok((said, String::from_utf8_lossy(&text).into_owned()));
         };
         let addresses: Vec<String> = serde_json::from_value(addresses.clone())?;
         // Without a judge it asks nothing. Then nobody can say yes.
         let unchecked = || vec![Some(Refusal::Unchecked); addresses.len()];
-        let why = match judge {
-            Some(judge) => timeout(REACHES, judge.links(&addresses)).await,
-            None => Ok(unchecked()),
+        let judged = async {
+            match judge {
+                Some(judge) => timeout(REACHES, judge.links(&addresses)).await,
+                None => Ok(unchecked()),
+            }
         };
-        let why = why.unwrap_or_else(|_| unchecked());
+        let why = tokio::select! {
+            why = judged => why.unwrap_or_else(|_| unchecked()),
+            // It has its page, and does not need what a part of that page asked for.
+            answer = talk.answer() => {
+                next = Some(answer?);
+                continue;
+            }
+        };
         let why: Vec<_> = why
             .iter()
             .map(|why| why.map_or("", Refusal::text))
@@ -568,6 +590,32 @@ mod tests {
             assert_eq!(why[0] == "", judge.is_some());
             assert_ne!(why[1], "");
         }
+    }
+
+    #[tokio::test]
+    async fn an_answer_does_not_wait_for_the_question_before_it() {
+        struct Never;
+        impl Asks for Never {
+            fn ask(&self, _: Value) -> Later<'_, Result<Value, NoAnswer>> {
+                Box::pin(std::future::pending())
+            }
+        }
+        let heard = Heard {
+            words: String::new(),
+            filters: PathBuf::new(),
+        };
+        let judge = Judge::new(Arc::new(Never), Arc::new(heard));
+        let (ours, mut reader) = Talk::pair();
+        let reads = async {
+            let asked = json!({"reaches": ["https://gulls.example/"]});
+            reader.say(asked, &[]).await.unwrap();
+            reader.say(json!({"ok": true}), b"Tides").await.unwrap();
+        };
+        let (said, ()) = tokio::join!(found(ours, Some(&judge)), reads);
+        assert_eq!(
+            said.unwrap(),
+            (json!({"ok": true, "bytes": 5}), "Tides".into())
+        );
     }
 
     #[tokio::test(start_paused = true)]

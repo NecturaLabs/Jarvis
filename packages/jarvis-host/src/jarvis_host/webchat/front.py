@@ -40,7 +40,7 @@ from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.webchat import (
     devices,
     filterswitch,
-    front_research,
+    front_reader,
     front_speech,
     maintenance,
     run_control,
@@ -80,7 +80,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 15
+PROTOCOL: Final = 16
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -347,7 +347,6 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "wake_ear": front_speech.wake_ear,
     "vad_model": front_speech.vad_model,
     "speak": front_speech.speak,
-    "look_up": front_research.look_up,
 }
 
 
@@ -458,6 +457,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "research": {
             "denied": sorted(site.research.denied),
             "filters": str(filterswitch.file().absolute()),
+            "reader": front_reader.told(site.research),
         },
         "spotify": _spotify(site.spotify),
         "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
