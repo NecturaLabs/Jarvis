@@ -73,7 +73,7 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
 | `jarvis update` | Check for and install a newer client build. |
 | `jarvis uninstall` | Print removal instructions. |
-| `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
+| `jarvis uninstall --yes` | Remove the installed client. Your chats, settings and sign-in stay, and it says where they are. |
 
 Use [`jarvis acp`](#editor-sessions) in your editor’s local stdio agent settings.
 Use `jarvis spotify login` to connect Spotify through the
@@ -274,7 +274,7 @@ Jarvis checks artifact titles and paths against outside text before writing. The
 from the artifact list, but a page cannot choose a document to replace. The list shows only filenames
 the artifact tools accept.
 In chat, Jarvis writes research and plans as artifacts by default. Every account can preview markdown, sandboxed
-HTML (`sandbox=""` iframe) and code artifacts, edit them inline, and manage sharing in **Files → Artifacts**
+HTML and code artifacts, edit them inline, and manage sharing in **Files → Artifacts**
 in Jarvis Web:
 
 - **Private** (default): only the owner can view or edit the artifact.

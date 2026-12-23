@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 
 from jarvis import config
 from jarvis.agent import CUT_SHORT, TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
-from jarvis.agent.constants import LOST, LOST_AFTER
+from jarvis.agent.constants import LOST, LOST_AFTER, NO_ENGINE
 from jarvis.audit import AuditLog
 from jarvis.model import ChatModel
 from jarvis.operations import Registry
@@ -91,7 +91,7 @@ def failure(reply: str, audit: AuditLog) -> str | None:
     events = {str(event["event"]) for event in audit.events}
     if "model_error" in events:
         return "the model did not answer"
-    if "engine_lost" in events or LOST in reply or LOST_AFTER in reply:
+    if "engine_lost" in events or any(said in reply for said in (LOST, LOST_AFTER, NO_ENGINE)):
         return "the engine did not answer"
     if reply == TOO_LONG:
         return "ran out of time"

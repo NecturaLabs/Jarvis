@@ -20,8 +20,8 @@ use std::{
 };
 
 use jarvis_system::{
-    clock::Until,
     scope::{Job, Live, Ran, Runner as _, SYSTEMD_RUN, Stop, Systemd, Trouble, end},
+    until::Until,
 };
 
 fn job(script: &str) -> Job {
@@ -78,7 +78,7 @@ async fn a_program_that_says_much_goes_on_and_its_start_is_kept() {
 #[tokio::test]
 async fn a_program_that_comes_too_late_is_not_started() {
     let mut late = job("exit 3");
-    late.until = Some(Until(Until::now()));
+    late.until = Some(Until::default());
     let ran = run(late).await;
     assert!(
         matches!(ran, Err(Trouble::NotStarted(ErrorKind::TimedOut))),
@@ -86,7 +86,7 @@ async fn a_program_that_comes_too_late_is_not_started() {
     );
 
     let mut early = job("exit 3");
-    early.until = Some(Until(Until::now() + 60.0));
+    early.until = Some(Until::after(Duration::from_secs_f64(60.0)));
     assert_eq!(run(early).await.unwrap().status, Some(3));
 }
 

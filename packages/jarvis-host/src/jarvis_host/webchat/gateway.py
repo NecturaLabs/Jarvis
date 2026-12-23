@@ -569,8 +569,9 @@ class Gateway:
             with guard:
                 exchange.head(answer.status, extra, kind="text/event-stream")
                 _pass_on(exchange, answer, tally)
-                tally.finish(body)
-                exchange.end()
+            # Nobody listens for a cancel now: the next message may be the next call.
+            tally.finish(body)
+            exchange.end()
         except OSError:  # the computer left: closing the stream stops the reply on Strata's side
             LOG.info("a computer left during its gateway call")
         except RelayError:
@@ -628,7 +629,8 @@ def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> No
         if usage is not None and not tally.noted:
             tally.count(usage)
             tally.noted.append(usage)
-        exchange.chunk(shown.encode() + b"\n")
+        if shown is not None:
+            exchange.chunk(shown.encode() + b"\n")
 
 
 def _parse_event(data: str | bytes) -> dict[str, Any] | None:
@@ -655,11 +657,19 @@ def _unnamed(event: dict[str, Any]) -> str:
     return json.dumps(event, separators=(",", ":"))  # escapes: half an emoji cannot be encoded
 
 
-def _event(line: str) -> tuple[Spent | None, int, str]:
-    """Read one server-sent line: its usage, whether it is a piece, and the line to pass on."""
+def _event(line: str) -> tuple[Spent | None, int, str | None]:
+    """Read one server-sent line: its usage, whether it is a piece, and the line to pass on.
+
+    None for a line nobody knows: it could say anything, such as the model's real name.
+    """
+    if not line or line.startswith(":"):  # the end of an event, or a sign of life
+        return None, 0, line[:1]
     if not line.startswith("data:"):
-        return None, 0, line
-    event = _parse_event(line.removeprefix("data:").strip())
+        return None, 0, None
+    data = line.removeprefix("data:").strip()
+    if data == "[DONE]":
+        return None, 0, f"data: {data}"
+    event = _parse_event(data)
     if event is None:
-        return None, 0, line
+        return None, 0, None
     return *_cost(event), f"data: {_unnamed(event)}"

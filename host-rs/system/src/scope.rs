@@ -33,7 +33,7 @@ use rustix::{
 };
 use tokio::sync::oneshot;
 
-use crate::{clock::Until, listen};
+use crate::{listen, until::Until};
 
 pub const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 const SETPRIV: &str = "/usr/bin/setpriv";
@@ -537,7 +537,7 @@ mod tests {
 
         let slow = Slow::new("late");
         let mut job = slow.job();
-        job.until = Some(Until(Until::now() + 0.5));
+        job.until = Some(Until::after(Duration::from_secs_f64(0.5)));
         let ran = slow.run(job, || thread::sleep(Duration::from_millis(600)));
         assert!(matches!(
             ran,
@@ -558,7 +558,10 @@ mod tests {
             assert_eq!(let_go.is_ok(), heard == "go\n");
             let_go.is_ok()
         };
-        let (long, later) = (Duration::from_secs(20), Some(Until(Until::now() + 20.0)));
+        let (long, later) = (
+            Duration::from_secs(20),
+            Some(Until::after(Duration::from_secs_f64(20.0))),
+        );
         assert!(goes(&Stop::default(), later, long));
         assert!(!goes(&Stop::default(), Some(Until::default()), long));
         assert!(!goes(&Stop::default(), later, Duration::ZERO));

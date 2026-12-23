@@ -444,7 +444,10 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if jarvis_tools_desktop::knows(&call.name) {
-            let work = move || jarvis_tools_desktop::call(&call.name, call.args, call.setting);
+            let work = move || {
+                let is_stopped = || call.stop.is_set();
+                jarvis_tools_desktop::call(&call.name, call.args, call.setting, &is_stopped)
+            };
             // An empty one: it failed inside, and what it did until then is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));

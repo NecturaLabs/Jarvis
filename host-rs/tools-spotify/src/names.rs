@@ -3,10 +3,13 @@
 //! Every rule gives what Python gives (`jarvis_host/spotify/ops.py`), down to the last bit of a
 //! likeness, because which song plays hangs on it.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::LazyLock;
 
 use caseless::default_case_fold_str;
-use jarvis_tools_web::text::{is_printable, is_space, one_line};
+use jarvis_tools_web::{
+    alike::ratio,
+    text::{is_printable, is_space, one_line},
+};
 use regex::Regex;
 use serde_json::{Map, Value};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
@@ -14,9 +17,6 @@ use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 use crate::facts::{FACTS, say};
 
 pub type Item = Map<String, Value>;
-
-/// From this length on, `SequenceMatcher` leaves out what the second text repeats most.
-const POPULAR_FROM: usize = 200;
 
 /// A value as a JSON object, or an empty one.
 pub fn obj(value: Option<&Value>) -> Item {
@@ -52,75 +52,6 @@ pub fn letters(text: &str) -> String {
         )
     };
     folded(text).chars().filter(kept).collect()
-}
-
-/// `SequenceMatcher(None, a, b).ratio()`, or 0 when one of them is empty.
-pub fn ratio(a: &str, b: &str) -> f64 {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    let mut places: HashMap<char, Vec<usize>> = HashMap::new();
-    for (at, c) in b.iter().enumerate() {
-        places.entry(*c).or_default().push(at);
-    }
-    if b.len() >= POPULAR_FROM {
-        let most = b.len() / 100 + 1;
-        places.retain(|_, at| at.len() <= most);
-    }
-    let mut matched = 0;
-    let mut left = vec![(0, a.len(), 0, b.len())];
-    while let Some((a_from, a_to, b_from, b_to)) = left.pop() {
-        let (at_a, at_b, size) = longest(&a, &b, &places, (a_from, a_to, b_from, b_to));
-        if size > 0 {
-            matched += size;
-            left.push((a_from, at_a, b_from, at_b));
-            left.push((at_a + size, a_to, at_b + size, b_to));
-        }
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a name is far shorter than 2^52"
-    )]
-    let (matched, both) = (matched as f64, (a.len() + b.len()) as f64);
-    2.0 * matched / both
-}
-
-/// The longest run both have within the bounds, the first of them in `a` and then in `b`.
-fn longest(
-    a: &[char],
-    b: &[char],
-    places: &HashMap<char, Vec<usize>>,
-    (a_from, a_to, b_from, b_to): (usize, usize, usize, usize),
-) -> (usize, usize, usize) {
-    let (mut at_a, mut at_b, mut size) = (a_from, b_from, 0);
-    let mut lengths: HashMap<usize, usize> = HashMap::new();
-    for (i, c) in a.iter().enumerate().take(a_to).skip(a_from) {
-        let mut now = HashMap::new();
-        for &j in places.get(c).map_or(&[][..], Vec::as_slice) {
-            if j < b_from {
-                continue;
-            }
-            if j >= b_to {
-                break;
-            }
-            let before = j.checked_sub(1).and_then(|j| lengths.get(&j));
-            let length = before.copied().unwrap_or(0) + 1;
-            now.insert(j, length);
-            if length > size {
-                (at_a, at_b, size) = (i + 1 - length, j + 1 - length, length);
-            }
-        }
-        lengths = now;
-    }
-    // What was left out as too common still makes a run longer.
-    while at_a > a_from && at_b > b_from && a[at_a - 1] == b[at_b - 1] {
-        (at_a, at_b, size) = (at_a - 1, at_b - 1, size + 1);
-    }
-    while at_a + size < a_to && at_b + size < b_to && a[at_a + size] == b[at_b + size] {
-        size += 1;
-    }
-    (at_a, at_b, size)
 }
 
 /// How alike two names are by spelling, without case, spaces and punctuation.

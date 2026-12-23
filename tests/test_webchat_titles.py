@@ -192,3 +192,8 @@ def test_a_title_written_in_another_language_than_the_request_is_not_kept() -> N
     assert _inferred("パソコンの設定", "サーバー設定") == "サーバー設定"
     # A request with no words, such as a picture alone, can take any title.
     assert _inferred("📷", "Café Sunset") == "Café Sunset"
+
+
+@pytest.mark.parametrize("hidden", ["\x01", "\u200b", "\u200d", "\x1b[0m"])
+def test_a_title_shows_no_key_that_an_unseen_character_splits(hidden: str) -> None:
+    assert provisional_title(f"use sk-abc{hidden}123def456 here") == "New chat"

@@ -41,6 +41,7 @@ class Work:
     turn: TurnState
     hooks: Hooks
     sent: tuple[Conversation, list[Turn]]  # the conversation the engine was given
+    call: bool = False  # it is the one of a call heard in PC audio, not the owner's
     shown: list[tuple[str, str, object]] = field(default_factory=list[tuple[str, str, object]])
     here: list[str] = field(default_factory=list[str])  # calls decided here, still to be told of
     cut: str = ""  # the tool whose cut call runs next on the part that arrived
@@ -58,14 +59,16 @@ class Work:
 class EngineGiven(Agent):
     """An `Agent` that tells an engine of the conversation, the request and the tools."""
 
-    def _conversation(self) -> tuple[Conversation, list[Turn]]:
+    def _conversation(self, *, call: bool = False) -> tuple[Conversation, list[Turn]]:
         """Return what the next request remembers, within its budget, and the turns it is made of.
+
+        One that PC audio began (`call`) gets the call's own conversation, never the owner's.
 
         Nothing is summarized inside the request's time: the turns that fit go, and the rest wait
         for the summary after the reply (`_fit_memory`).
         """
-        memory = self._memory
-        if self._shared is not None:
+        memory = self._given(call=call)
+        if self._shared is not None and not call:
             seen = view_of(memory, self._shared.channel, self._memory_budget())
         else:
             seen = replace(memory, turns=[replace(turn) for turn in memory.turns])
@@ -221,23 +224,32 @@ class EngineGiven(Agent):
             **({"alone": _ALONE} if op.name == SWITCH_MODEL else {}),
         }
 
-    @staticmethod
-    def _parts(turn: TurnState) -> list[dict[str, object]]:
+    def _parts(self, turn: TurnState) -> list[dict[str, object]]:
         """Return the request's words, and what stands beside them as Jarvis's own.
 
         That is what the owner's call just said and what long-term memory holds: both name whose
-        words they are, and `CallGate` knows of them (`Request.saw`).
+        words they are, and `CallGate` knows of them (`Request.saw`). Words heard in PC audio go
+        with a note of whose they are, and are outside text without the owner's grant.
         """
         content = turn.messages[turn.first].get("content")
         rows = objs(content)
         text = str(rows[-1].get("text", "")) if rows else str(content)
-        beside = text.removeprefix(turn.words) if text != turn.words else ""
+        heard = [self._heard_part(turn, line) for line in turn.pc_words]
+        beside = "" if heard or text == turn.words else text.removeprefix(turn.words)
         own = [str(message["content"]) for message in _said_between(turn)]
         own += [f"{NOTED} {note}" for note in turn.noted]
-        words = [turn.words, *turn.steered]  # words added before the request moved to this mode
+        # With words added before the request moved to this mode.
+        words = turn.steered if heard else [turn.words, *turn.steered]
         texts = [(line, "user") for line in words]
         texts += [(line, "own") for line in (*own, beside.strip("\n")) if line.strip()]
-        return [{"text": line, "origin": origin} for line, origin in texts]
+        rest: list[dict[str, object]] = [{"text": line, "origin": origin} for line, origin in texts]
+        return [*heard, *rest]
+
+    def _heard_part(self, turn: TurnState, words: str) -> dict[str, object]:
+        """Return words heard in PC audio as the engine takes them: whose they are goes along."""
+        granted = turn.request is not None and turn.request.delegated
+        note = self._audio_note(delegated=granted)
+        return {"text": words, "origin": Origin.PC_AUDIO.value, "note": note, "granted": granted}
 
     def _ran_before(self, turn: TurnState) -> dict[str, object] | None:
         """Return the plain command that already ran for this request (`Agent._shortcut`)."""
