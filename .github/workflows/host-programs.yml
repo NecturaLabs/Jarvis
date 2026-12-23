@@ -111,6 +111,7 @@ on:
       - "tests/rust_*.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_besidegate.py"
@@ -232,6 +233,7 @@ on:
       - "tests/rust_*.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_besidegate.py"
@@ -337,7 +339,12 @@ jobs:
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
-        run: uv run --no-sync pytest -q tests/test_ctl_*.py
+          JARVIS_NEEDS_SANDBOX: "1" # the sign-in at Spotify has a network of its own there
+        run: |
+          set -euo pipefail
+          command -v bwrap || { sudo apt-get update -q && sudo apt-get install -qy bubblewrap; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          uv run --no-sync pytest -q tests/test_ctl_*.py
 
       - name: The artifact tools' tests, by Python and by the program, which writes the reports of both
         env:

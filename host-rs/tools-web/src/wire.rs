@@ -4,13 +4,18 @@ use std::{
     future::Future,
     io,
     net::{IpAddr, SocketAddr},
+    path::Path,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::{Context, Poll, ready},
     time::Duration,
 };
 
-use rustls::{ClientConfig, RootCertStore, client::Resumption, pki_types::ServerName};
+use rustls::{
+    ClientConfig, RootCertStore,
+    client::Resumption,
+    pki_types::{CertificateDer, ServerName, pem::PemObject as _},
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
@@ -53,6 +58,22 @@ pub trait Wire: Send + Sync {
 pub struct System {
     either: TlsConnector,
     http1: TlsConnector,
+}
+
+/// The certificate authorities in a PEM file. What is wrong with it is said without its name.
+pub fn authorities(file: &Path) -> Result<RootCertStore, &'static str> {
+    let mut roots = RootCertStore::empty();
+    for certificate in
+        CertificateDer::pem_file_iter(file).map_err(|_| "no certificate authorities")?
+    {
+        roots
+            .add(certificate.map_err(|_| "an unreadable certificate authority")?)
+            .map_err(|_| "an unusable certificate authority")?;
+    }
+    if roots.is_empty() {
+        return Err("no certificate authorities");
+    }
+    Ok(roots)
 }
 
 impl System {
