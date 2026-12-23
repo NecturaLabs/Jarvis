@@ -4,16 +4,19 @@
 //! not at all, for one that is there is never copied again.
 
 use std::{
-    fs::{self, FileTimes, Metadata, Permissions},
+    fs::{self, DirBuilder, File, FileTimes, Metadata, Permissions},
     io,
-    os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink},
+    os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use jarvis_settings::folders::Folders;
 use jarvis_system::folder::{self, Private};
-use rustix::fs::{AtFlags, CWD, RenameFlags, Timespec, Timestamps, renameat_with, utimensat};
+use rustix::{
+    fs::{AtFlags, CWD, RenameFlags, Timespec, Timestamps, renameat_with, syncfs, utimensat},
+    process::geteuid,
+};
 use serde::Deserialize;
 
 use crate::{contract::CONTRACT, files::private_folder, trouble};
@@ -103,8 +106,10 @@ impl Migration {
                     }
                 }
             }
-            // It stays while another run copies.
-            let _ = fs::remove_dir(root.to.join(UNFINISHED));
+            if !only_looks && let Ok(_alone) = alone(&root.to) {
+                // It stays while another run copies.
+                let _ = fs::remove_dir(root.to.join(UNFINISHED));
+            }
         }
         done
     }
@@ -120,6 +125,27 @@ fn names(folder: &Path) -> Option<Vec<String>> {
     let mut names: Vec<_> = names.collect::<Option<_>>()?;
     names.sort_unstable();
     Some(names)
+}
+
+/// Keeps other runs from the unfinished copies in a folder until this is dropped. A run that has just
+/// made a folder for its own does not hold it yet, so another would take that for a leftover.
+fn alone(into: &Path) -> io::Result<File> {
+    let folder = File::open(into)?;
+    let _ = folder.lock(); // not every disk can
+    Ok(folder)
+}
+
+/// The folder in `into` that copies are made in. What is in it gets deleted, so it is never a link to
+/// another one.
+fn unfinished(into: &Path) -> io::Result<(PathBuf, Metadata)> {
+    let folder = into.join(UNFINISHED);
+    folder::make(&folder)?;
+    let found = fs::symlink_metadata(&folder)?;
+    if !found.is_dir() || found.uid() != geteuid().as_raw() {
+        let what = format!("{} is no folder of your own", folder.display());
+        return Err(io::Error::other(what));
+    }
+    Ok((folder, found))
 }
 
 /// Copies `from` into the folder `into`, and returns whether it was not there.
@@ -138,13 +164,16 @@ fn copy(from: &Path, into: &Path, name: &str, only_looks: bool) -> io::Result<bo
         return Ok(false);
     }
     private_folder(into)?;
-    let unfinished = into.join(UNFINISHED);
-    folder::make(&unfinished)?;
+    let alone = alone(into)?;
+    let (folder, besides) = unfinished(into)?;
     // What a run left that was stopped. One that still copies holds its own.
-    folder::sweep(&unfinished, "", Duration::ZERO);
-    let work = Private::new(&unfinished, "")?;
+    folder::sweep(&folder, "", Duration::ZERO);
+    let work = Private::new(&folder, "")?;
+    drop(alone);
     let new = work.path().join(name);
-    copy_whole(from, &new, &found)?;
+    copy_whole(from, &new, &found, &besides)?;
+    // One that is in its place is never copied again, so all of it is on the disk before.
+    syncfs(File::open(work.path())?)?;
     if found.is_dir() {
         // One that nobody may write in cannot move.
         fs::set_permissions(&new, Permissions::from_mode(0o700))?;
@@ -159,7 +188,8 @@ fn copy(from: &Path, into: &Path, name: &str, only_looks: bool) -> io::Result<bo
 }
 
 /// Copies a file or a folder with all in it, with its rights and its times. Links in it stay links.
-fn copy_whole(from: &Path, to: &Path, found: &Metadata) -> io::Result<()> {
+/// The folder `besides`, where the copy itself is made, is left out.
+fn copy_whole(from: &Path, to: &Path, found: &Metadata, besides: &Metadata) -> io::Result<()> {
     if found.is_symlink() {
         symlink(fs::read_link(from)?, to)?;
         let at = |time: (i64, i64)| Timespec {
@@ -173,14 +203,14 @@ fn copy_whole(from: &Path, to: &Path, found: &Metadata) -> io::Result<()> {
         return Ok(utimensat(CWD, to, &times, AtFlags::SYMLINK_NOFOLLOW)?);
     }
     if found.is_dir() {
-        folder::make(to)?;
+        // Without those on the way to it: when they are gone, so is what was copied before.
+        DirBuilder::new().mode(0o700).create(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            copy_whole(
-                &entry.path(),
-                &to.join(entry.file_name()),
-                &entry.metadata()?,
-            )?;
+            let found = entry.metadata()?;
+            if (found.dev(), found.ino()) != (besides.dev(), besides.ino()) {
+                copy_whole(&entry.path(), &to.join(entry.file_name()), &found, besides)?;
+            }
         }
     } else if found.is_file() {
         fs::copy(from, to)?;
@@ -188,7 +218,7 @@ fn copy_whole(from: &Path, to: &Path, found: &Metadata) -> io::Result<()> {
         let what = format!("{} is neither a file nor a folder", from.display());
         return Err(io::Error::other(what));
     }
-    let new = fs::File::open(to)?;
+    let new = File::open(to)?;
     let times = FileTimes::new().set_accessed(found.accessed()?);
     new.set_times(times.set_modified(found.modified()?))?;
     new.set_permissions(found.permissions())
@@ -196,6 +226,8 @@ fn copy_whole(from: &Path, to: &Path, found: &Metadata) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     fn folders(home: &Path) -> Folders {
@@ -244,11 +276,78 @@ mod tests {
     }
 
     #[test]
+    fn a_link_in_the_place_of_its_own_folder_is_not_swept() {
+        let home = tempfile::tempdir().unwrap();
+        let (old, new) = (home.path().join("old"), home.path().join("new"));
+        let theirs = home.path().join("theirs");
+        for folder in [&old, &new, &theirs.join("photos")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(theirs.join("photos/1"), "mine").unwrap();
+        symlink(&theirs, new.join(UNFINISHED)).unwrap();
+
+        assert!(copy(&old, &new, "it", false).is_err());
+
+        assert_eq!(fs::read(theirs.join("photos/1")).unwrap(), b"mine");
+        assert!(!new.join("it").exists());
+    }
+
+    /// A run has a folder for a moment before it holds its lock.
+    #[test]
+    fn a_run_that_just_begins_is_not_swept_by_another() {
+        let home = tempfile::tempdir().unwrap();
+        let (old, new) = (home.path().join("old"), home.path().join("new"));
+        let begun = new.join(UNFINISHED).join("0123");
+        fs::write(&old, "old").unwrap();
+        fs::create_dir_all(&begun).unwrap();
+        let begins = File::open(&new).unwrap();
+        begins.lock().unwrap();
+
+        thread::scope(|scope| {
+            let other = scope.spawn(|| copy(&old, &new, "it", false).unwrap());
+            thread::sleep(Duration::from_millis(200));
+            let is_there = begun.exists();
+            drop(begins);
+            assert!(other.join().unwrap() && is_there);
+        });
+    }
+
+    #[test]
+    fn a_copy_whose_folder_is_taken_away_does_not_go_on() {
+        let home = tempfile::tempdir().unwrap();
+        let old = home.path().join("old");
+        fs::create_dir(&old).unwrap();
+        let found = fs::symlink_metadata(&old).unwrap();
+        let gone = home.path().join("gone");
+        let elsewhere = fs::symlink_metadata("/").unwrap();
+        assert!(copy_whole(&old, &gone.join("sub"), &found, &elsewhere).is_err());
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_new_folder_within_the_old_one_is_not_copied_into_itself() {
+        let home = tempfile::tempdir().unwrap();
+        let (old, new) = (home.path().join("old"), home.path().join("new"));
+        fs::create_dir_all(old.join("host/sub")).unwrap();
+        symlink("old/host", &new).unwrap();
+
+        assert!(copy(&old.join("host"), &new, "host", false).unwrap());
+
+        let copied = fs::read_dir(old.join("host/host")).unwrap();
+        let copied: Vec<_> = copied.map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(copied, ["sub"]);
+    }
+
+    #[test]
     fn a_look_changes_nothing() {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir_all(home.path().join("config/jarvis/skills")).unwrap();
+        let begun = home.path().join("state/jarvis-host").join(UNFINISHED);
+        fs::create_dir_all(home.path().join("state/jarvis")).unwrap();
+        fs::create_dir_all(&begun).unwrap();
         let migration = Migration::of(&folders(home.path()), &home.path().join("cache")).unwrap();
         assert_eq!(migration.run(true).copied, ["config/skills"]);
         assert!(!home.path().join("config/jarvis-host").exists());
+        assert!(begun.exists());
     }
 }
