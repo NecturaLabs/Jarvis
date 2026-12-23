@@ -23,12 +23,11 @@ the binding did not name and, for `replace`, finds the same file. Outside the wo
 never touches a hidden file or folder (no `~/.bashrc`, `~/.config/…`); it never replaces a file by
 accident (`create` refuses an existing file) and never makes a file executable.
 
-`open_folder` and `open_regular` open for Python what the user names elsewhere, by the same rules.
+`open_regular` opens for Python what the user names elsewhere, by the same rules.
 """
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import logging
 import os
@@ -59,7 +58,6 @@ _LIMITS: dict[str, Any] = contract.FILES["limits"]
 MAX_READ_BYTES: int = _LIMITS["read_bytes"]
 # A result's header without its path, its closing line and the agent's wrapper around it.
 HEADROOM: int = _LIMITS["headroom"]
-FOLDER_MODE = 0o755
 PREVIEW_WIDTH: int = _LIMITS["preview"]
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _SWAPPED = frozenset({errno.ELOOP, errno.ENOTDIR})  # a name on the way became a link or a file
@@ -82,50 +80,20 @@ def _printable(line: str) -> str:
     return text if len(text) <= PREVIEW_WIDTH else text[: PREVIEW_WIDTH - 1] + "\u2026"
 
 
-def open_folder(
-    folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None
-) -> int:
+def _open_folder(folder: Path) -> int:
     """Open a resolved folder one name at a time from `/`, following no link on the way.
 
-    The last `create` names may be missing; they are made (mode `FOLDER_MODE`) as they are met.
-    `vet` is a name's place on the way and a check to run on that folder as opened, which raises
-    to stop (the descriptor is then closed).
-    What `os.open` and `os.mkdir` raise passes through: `FileNotFoundError` for a missing folder
-    that may not be made, `ELOOP` for a link on the way and `ENOTDIR` for a name that is no folder.
+    What `os.open` raises passes through: `FileNotFoundError` for a missing folder, `ELOOP` or
+    `ENOTDIR` for a link on the way and `ENOTDIR` for a name that is no folder.
     """
-    names = folder.parts[1:]
     fd = os.open("/", _FOLDER_FLAGS)
-    for index, name in enumerate(names):
+    for name in folder.parts[1:]:
         try:
-            inner = _open_inner(fd, name, make=index >= len(names) - create)
+            inner = os.open(name, _FOLDER_FLAGS, dir_fd=fd)
         finally:
             os.close(fd)
-        if vet is not None and vet[0] == index:
-            try:
-                vet[1](inner)
-            except BaseException:
-                os.close(inner)
-                raise
         fd = inner
     return fd
-
-
-def _open_inner(fd: int, name: str, *, make: bool) -> int:
-    """Open the folder `name` inside the open folder `fd` without following a link.
-
-    With `make`, a missing one is made first.
-
-    Raises:
-        FileNotFoundError: it is missing and `make` is off.
-    """
-    try:
-        return os.open(name, _FOLDER_FLAGS, dir_fd=fd)
-    except FileNotFoundError:
-        if not make:
-            raise
-    with contextlib.suppress(FileExistsError):  # another write made it in between
-        os.mkdir(name, FOLDER_MODE, dir_fd=fd)
-    return os.open(name, _FOLDER_FLAGS, dir_fd=fd)
 
 
 def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_result]:
@@ -140,7 +108,7 @@ def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_
     if not path.name:
         raise FileRefusalError(_say("said", "folder", shown), note=_say("said", "folder_note"))
     try:
-        folder = open_folder(path.parent)
+        folder = _open_folder(path.parent)
     except FileNotFoundError as exc:
         raise FileRefusalError(_say("said", "missing", shown)) from exc
     except OSError as exc:

@@ -231,3 +231,71 @@ def test_a_request_heard_in_pc_audio_asks_the_program_nothing(rig: Rig, program:
         rig.start(of="window", window=1, frozen=True)
 
     assert script.starts == 0
+
+
+_ENDS = {"change": "ended"}
+_STUCK = {"change": "stuck", "waited": 41.4, "wait": _WAIT | {"trouble": "stuck"}}
+
+
+@pytest.mark.parametrize(
+    ("seen", "spoken", "written"),
+    [
+        (_ENDS, "worker has exited", "worker (PID 7) has exited"),
+        ({"change": "stopped"}, "worker is stopped", "worker (PID 7) is stopped"),
+        (_STUCK, "worker has been stuck for about 40 seconds", "(PID 7) has been stuck for 41 s"),
+        ({"change": "running"}, "worker is running again", "worker (PID 7) is running again"),
+    ],
+    ids=["ended", "stopped", "stuck", "running"],
+)
+def test_what_is_new_of_a_process_is_said_and_written_down(
+    rig: Rig, program: Make, seen: dict[str, Any], spoken: str, written: str
+) -> None:
+    _process(rig, program(_LISTS + _looks(seen)))
+
+    (line,) = rig.watch.check_due()
+
+    assert spoken in line
+    assert "PID" not in line  # nobody wants to hear a number
+    assert written in rig.watch.written_lines[0]
+    assert ("watch_stopped" in rig.events()) is (seen is _ENDS)
+
+
+def test_a_process_that_cannot_be_looked_at_any_more_ends_its_watch(
+    rig: Rig, program: Make
+) -> None:
+    _process(rig, program(_LISTS + _looks(*[{"failed": "Linux does not say"}] * 3)))
+
+    said = [rig.watch.check_due(), rig.tick(), rig.tick()]
+
+    assert [len(lines) for lines in said] == [0, 0, 1]
+    assert "can't check on worker any more" in said[2][0]
+    assert "worker (PID 7)" in rig.watch.written_lines[0]
+    assert not rig.watch.ready()
+
+
+def test_a_watch_on_a_process_is_over_when_its_time_is(rig: Rig, program: Make) -> None:
+    _process(rig, program(_LISTS + "hear()\n"), for_min=10)
+
+    assert rig.tick(601) == ["My watch on worker is over."]
+    assert rig.watch.written_lines == ["My watch on worker (PID 7) is over."]
+
+
+_ROW = "- PID 7: worker"
+_SHOWN = {"pid": 7, "program": "worker", "started": 500, "title": "", "row": _ROW}
+_LISTED = {"text": f"Theirs:\n{_ROW}", "note": "", "shown": [_SHOWN]}
+_LISTS = (
+    f"answer(hear(), done={_LISTED!r})\n"
+    "there = dict(window=None, process=dict(program='worker', started=500, own=True))\n"
+    "answer(hear(), done=there)\n"
+)
+
+
+def _process(rig: Rig, script: Scripted, **args: object) -> None:
+    """Have the process that the program lists be watched."""
+    _behind(rig, script)
+    with request_scope(foreign=False) as request:
+        found = rig.watch.processes.find({"name": "worker"})
+        assert found.delivered is not None
+        found.delivered(found.text)
+        request.next_message()
+        rig.start(of="process", pid=7, **args)
