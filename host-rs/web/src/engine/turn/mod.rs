@@ -654,6 +654,7 @@ impl<'a> Run<'a> {
             leaves: None,
         };
         let said = self.talk(&mut talk, &prepared, window).await;
+        talk.reads.checks.shut();
         calls.close().await;
         talk.reads.videos.end().await;
         talk.reads.beside.tools.close().await;
@@ -928,6 +929,7 @@ impl Talk<'_> {
 
     /// Has the engine end its commands, and takes what it says was done.
     async fn last_words(&mut self) {
+        self.reads.checks.shut();
         self.reads.beside.tools.stop();
         let stop = json!({"type": "stop", "request": self.reads.request});
         self.engine.output.until(Instant::now() + LAST_WORDS);

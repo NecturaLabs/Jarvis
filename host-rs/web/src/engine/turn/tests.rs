@@ -1056,6 +1056,37 @@ async fn words_that_are_added_count_once_the_engine_took_them() {
 }
 
 #[tokio::test]
+async fn a_yes_from_before_a_stop_lets_nothing_out_after_it() {
+    let engine = python(
+        r#"
+say("check", id="k", name="run_command", args={"command": "curl https://tides.example"})
+is_allowed = take()["ok"]
+say("event", event={"type": "context", "used": 1, "window": 9})
+take()
+way = socket.socket(socket.AF_UNIX)
+way.settimeout(2)
+try:
+    way.connect(OUT)
+    got = way.recv(99).decode()
+except OSError:
+    got = ""
+say("finish", outcome="stopped", turn={"request": "x", "reply": f"{is_allowed} {got}"})
+"#,
+    );
+    let mut place = Place::new(&engine).await;
+    let label = json!({"name": "workspace_intent", "arguments": r#"{"label": "CHANGE"}"#});
+    let message = json!({"content": null, "tool_calls": [{"id": "c", "type": "function", "function": label}]});
+    let said = json!({"choices": [{"message": message, "finish_reason": "tool_calls"}]});
+    let stand = Stand::new([Does::Says(200, said.to_string())], 1 << 20).await;
+    place.server.model = Arc::new(stand.client(served(&json!({})), false));
+    let (end, _) = place.ends(place.asked(), Some("context")).await;
+    let How::Stopped { memory: Some(kept) } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(kept["reply"], "True ");
+}
+
+#[tokio::test]
 async fn an_engine_that_asks_for_tools_without_end_is_ended_and_leaves_no_names() {
     let engine = python(
         r#"

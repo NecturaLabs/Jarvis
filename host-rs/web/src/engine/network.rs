@@ -116,6 +116,11 @@ impl Network {
         *held(&self.doors.command) = Some(command.into());
     }
 
+    /// Closes every way out, and opens no other: the request was stopped or is over.
+    pub fn shut(&self) {
+        self.listening.abort(); // and with it every way out, which its `JoinSet` holds
+    }
+
     /// Forgets what was judged: the user said more, and a yes was for the words before.
     pub fn reworded(&self) {
         held(&self.doors.judged).clear();
@@ -124,7 +129,7 @@ impl Network {
 
 impl Drop for Network {
     fn drop(&mut self) {
-        self.listening.abort(); // and with it every way out, which its `JoinSet` holds
+        self.shut();
     }
 }
 
@@ -411,6 +416,18 @@ pub mod tests {
             });
             Ok(Command { line, door, key })
         }
+    }
+
+    #[tokio::test]
+    async fn nothing_gets_out_once_it_is_shut() -> anyhow::Result<()> {
+        let place = Place::new(&[], None)?;
+        let open = place.command("curl one.example").await?;
+        place.network.runs("curl two.example"); // It has its yes, and did not begin.
+        place.network.shut();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(place.connects().await.is_err());
+        assert!(open.asks("one.example").await.is_err());
+        Ok(())
     }
 
     struct Command {
