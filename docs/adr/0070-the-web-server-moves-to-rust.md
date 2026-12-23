@@ -338,6 +338,34 @@ An event to a single page takes 0.06 ms longer than before: the work is in Pytho
 faster or the same. Before this step, when only the following was in Rust, an event took 0.18 ms to one page and 0.63 ms
 to 20, and the 200 events cost 15 ms of Python and 50 ms of Rust with 20 pages.
 
+## Amendment (2026-12-23): the page's voice
+
+The program answers `/api/listen`, `/api/wake-listen`, `/api/wake`, `/api/vad/model`, `/api/transcribe`, `/api/speak` and
+`/api/voice-preview` with the code that already does it for the terminal client. The page has its cookie, its terms and
+its origin where a computer has a token.
+
+- **The speech models stay where they are,** in the Python server or in the speech service (ADR 0069), and speech to text
+  on the user's own speech server. The program asks for them on a socket for each piece of work. Closing it ends the work.
+- **The files stay Python's:** a recording that waits for its request, and a reply that was read aloud, are kept in the
+  same folders with the same rights and for as long. A recording whose page has left before its words came is not kept.
+- **A reply is read aloud while it is written,** as before. Each event goes on as soon as it is spoken, and no more than
+  the page takes. The sign-in is looked at again every second, also between the events of one reply.
+- **An account has at most three** replies and samples at once. One more is told that the server is busy.
+- **A page that is slow or silent** has a time for each step: for a recording to arrive, for the models to answer, and for
+  each event to be taken.
+
+**What a request takes,** as the median of 40, in two rounds on a busy PC with stand-ins for the models. "Before" is
+the program that passes the request on to Python. The program was built without optimisation:
+
+| | Before | Now |
+|---|---|---|
+| A reply to its first sound | 5.6 and 7.6 ms | 5.2 and 4.8 ms |
+| A recording of 2 seconds | 0.8 and 1.1 ms | 1.2 and 1.1 ms |
+| Until the page may speak | 1.1 and 0.8 ms | 0.8 and 0.6 ms |
+| Until the wake word is listened for | 1.2 and 0.8 ms | 0.7 and 0.6 ms |
+| The wake words | 0.6 and 1.1 ms | 0.4 and 0.3 ms |
+| The model that finds speech | 1.0 and 1.4 ms | 0.7 and 0.6 ms |
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

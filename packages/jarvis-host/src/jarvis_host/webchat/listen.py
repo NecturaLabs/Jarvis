@@ -219,7 +219,7 @@ def serve(
     `headers` are the page's handshake.
     """
     if not (token := accept_token(headers)):
-        return HTTPStatus.BAD_REQUEST, "Speech is sent here over a WebSocket."
+        return HTTPStatus.BAD_REQUEST, contract.TEXTS["voice"]["socket"]
     try:
         with (
             listener.speech.dictation(listener.root, request=listener.request) as dictation,

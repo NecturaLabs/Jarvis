@@ -1,11 +1,14 @@
-//! The terminal client's voice: what is said over a WebSocket becomes words, a wake word is listened
-//! for, and a text is spoken.
+//! The voice of the terminal client, and what the page has of the same (`api::voice`): what is said
+//! over a WebSocket becomes words, a wake word is listened for, and a text is spoken.
 //!
 //! The models are in the Python server, or its speech process, and get the sound over a talk of
 //! their own (`link::Talk`). What a client says is read here: while a piece of its sound is worked
 //! on, the rest waits in its socket.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, PoisonError},
+    time::Duration,
+};
 
 use bytes::{Bytes, BytesMut};
 use http::StatusCode;
@@ -19,10 +22,10 @@ use tokio::{
     time::{Instant, sleep_until, timeout, timeout_at},
 };
 
-use super::{Guest, TEXTS};
+use super::TEXTS;
 use crate::{
-    api::{Answer, Api, Asked, Content, Halt, Pieces, Said, files, places::Kind},
-    door::{Call, Wanted},
+    api::{Answer, Api, Asked, Content, Halt, Pieces, SIGN_IN_FIRST, Said, files, places::Kind},
+    door::Wanted,
     link::{Question, Talk},
     socket::{Gone, NO_TEXT, NORMAL, Socket},
     store::{hex, sha256},
@@ -40,8 +43,9 @@ const OWN: Json = LIMITS.at("listen");
 const WAKE: Json = LIMITS.at("wake_listen");
 /// The bytes of a second of sound: 16-bit samples, one channel.
 const SECOND: usize = LIMITS.at("audio").at("rate_hz").whole() * 2;
-const LONGEST: Duration = seconds(LIMITS.at("audio").at("recording_s"));
-const LONGEST_SOUND: usize = LIMITS.at("audio").at("recording_s").whole() * SECOND;
+pub(in crate::api) const LONGEST: Duration = seconds(LIMITS.at("audio").at("recording_s"));
+pub(in crate::api) const LONGEST_SOUND: usize =
+    LIMITS.at("audio").at("recording_s").whole() * SECOND;
 /// How much longer than its sound a dictation may take.
 const LATE: Duration = seconds(OWN.at("late_s"));
 /// How long a client may send nothing.
@@ -50,14 +54,14 @@ const WAKE_IDLE: Duration = seconds(WAKE.at("idle_s"));
 /// How often a client that waits for the wake word hears that the server is there.
 const ALIVE: Duration = seconds(WAKE.at("alive_s"));
 /// How long the models may take to open, or to answer a piece of sound.
-const ANSWER: Duration = seconds(OWN.at("answer_s"));
+pub(in crate::api) const ANSWER: Duration = seconds(OWN.at("answer_s"));
 /// How long a text may take to be spoken, and then to be sent.
-const SPEAKING: Duration = seconds(LIMITS.at("speech").at("speaking_s"));
-const SENDING: Duration = seconds(LIMITS.at("speech").at("sending_s"));
+pub(in crate::api) const SPEAKING: Duration = seconds(LIMITS.at("speech").at("speaking_s"));
+pub(in crate::api) const SENDING: Duration = seconds(LIMITS.at("speech").at("sending_s"));
 const SIGNED_OUT: &str = "signed out";
 const NO_ANSWER: &str = "stopped listening";
 /// How often the sign-in is checked again.
-const CHECK: Duration = seconds(OWN.at("check_s"));
+pub(in crate::api) const CHECK: Duration = seconds(OWN.at("check_s"));
 const LONGEST_COMMAND: usize = OWN.at("text_bytes").whole();
 /// What the wake word is listened for in.
 const FRAME: usize = WAKE.at("frame_samples").whole() * 2;
@@ -67,25 +71,45 @@ const FINDS_SPEECH: [&str; 4] = LIMITS.at("speech_burst").names();
 /// The most sound that is heard at once, of what came while the last was worked on.
 const AT_ONCE: usize = 64 * 1024;
 
-const fn seconds(limit: Json) -> Duration {
+pub(in crate::api) const fn seconds(limit: Json) -> Duration {
     Duration::from_secs(limit.whole() as u64)
 }
 
 /// What is said when the speech models do not answer. Nothing is handed on then: the same server
 /// would let the client wait without end.
-fn silent() -> Said {
+pub(in crate::api) fn silent() -> Said {
     let words = TEXTS.at("speech_silent").words();
     Said::error(StatusCode::SERVICE_UNAVAILABLE, words)
 }
 
 /// What the Python server refused, if it did.
-fn refused(answer: &Value) -> anyhow::Result<Option<Said>> {
+pub(in crate::api) fn refused(answer: &Value) -> anyhow::Result<Option<Said>> {
     let Some(status) = answer.get("status").and_then(Value::as_u64) else {
         return Ok(None);
     };
     let status = StatusCode::from_u16(status.try_into()?)?;
     let words = answer.get("why").and_then(Value::as_str);
     Ok(Some(Said::error(status, words.unwrap_or_default())))
+}
+
+/// With what somebody asks, whose sign-in is looked at again while they are answered.
+#[derive(Clone)]
+pub enum Pass {
+    /// The access token of a computer.
+    Computer(String),
+    /// What is kept of a browser's cookie.
+    Browser(String),
+}
+
+/// With what a client finds speech by itself.
+pub(in crate::api) fn finds_speech() -> Value {
+    let at = |name| json!(LIMITS.at("speech_burst").at(name).number());
+    Value::Object(
+        FINDS_SPEECH
+            .map(|name| (name.to_owned(), at(name)))
+            .into_iter()
+            .collect(),
+    )
 }
 
 impl Api {
@@ -100,51 +124,90 @@ impl Api {
 
     /// The public model with which a client finds speech by itself.
     pub(super) fn vad_model(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let request = asked.request;
-        let mut said = self.given(Question::VadModel { request, profile })?;
-        if said.status == StatusCode::OK
-            && let Content::Whole(model) = &said.body
-        {
-            let digest = hex(&sha256(model));
-            said.extra.push(("ETag", format!("\"{digest}\"")));
-            said.extra.push(("X-Content-SHA256", digest));
-        }
+        let said = match self.speech_finder(asked.request, profile)? {
+            Ok(finder) => {
+                let name = files::attachment(&finder.name);
+                let mut said = finder.said();
+                said.extra.insert(0, name);
+                said
+            }
+            Err(refused) => refused,
+        };
         Ok(files::shown(asked, said))
     }
 
-    /// The bytes the Python server gives for a question, or what it says instead.
-    fn given(&self, question: Question<'_>) -> anyhow::Result<Said> {
+    /// The model itself, or what is said without it. It is kept here once it was read.
+    pub(in crate::api) fn speech_finder(
+        &self,
+        request: &str,
+        profile: &str,
+    ) -> anyhow::Result<Result<Finder, Said>> {
+        let kept = || self.finder.lock().unwrap_or_else(PoisonError::into_inner);
         Handle::current().block_on(async {
             let begins = async {
-                let mut talk = self.link.talk(question).await?;
+                let mut talk = self
+                    .link
+                    .talk(Question::VadModel { request, profile })
+                    .await?;
                 let (about, _) = talk.answer().await?;
                 anyhow::Ok((talk, about))
             };
             let Ok(begun) = timeout(ANSWER, begins).await else {
-                return Ok(silent());
+                return Ok(Err(silent()));
             };
             let (mut talk, about) = begun?;
             if let Some(said) = refused(&about)? {
-                return Ok(said);
+                return Ok(Err(said));
             }
             let words = |name| about.get(name).and_then(Value::as_str).unwrap_or_default();
+            if let Some(kept) = kept()
+                .as_ref()
+                .filter(|kept| kept.digest == words("digest"))
+            {
+                return Ok(Ok(kept.clone()));
+            }
             let size = about.get("size").and_then(Value::as_u64).unwrap_or(0);
             let size = usize::try_from(size)?;
             let mut whole = BytesMut::with_capacity(size);
             while whole.len() < size {
                 let Ok(more) = timeout(ANSWER, talk.answer()).await else {
-                    return Ok(silent());
+                    return Ok(Err(silent()));
                 };
                 whole.extend_from_slice(&more?.1);
             }
-            Ok(Said {
-                status: StatusCode::OK,
+            let finder = Finder {
                 kind: words("kind").to_owned(),
-                body: whole.freeze().into(),
-                extra: vec![files::attachment(words("name"))],
-                sign_in: None,
-            })
+                name: words("name").to_owned(),
+                digest: hex(&sha256(&whole)),
+                model: whole.freeze(),
+            };
+            *kept() = Some(finder.clone());
+            Ok(Ok(finder))
         })
+    }
+}
+
+/// The public model that finds speech.
+#[derive(Clone)]
+pub struct Finder {
+    kind: String,
+    name: String,
+    digest: String,
+    model: Bytes,
+}
+
+impl Finder {
+    pub(in crate::api) fn said(self) -> Said {
+        Said {
+            status: StatusCode::OK,
+            kind: self.kind,
+            body: self.model.into(),
+            extra: vec![
+                ("ETag", format!("\"{}\"", self.digest)),
+                ("X-Content-SHA256", self.digest),
+            ],
+            sign_in: None,
+        }
     }
 }
 
@@ -169,7 +232,8 @@ impl Api {
         let Ok(_permit) = self.under_way.try_acquire() else {
             return (busy(), String::new());
         };
-        let account = match self.still_known(&call.bearer, request).await {
+        let pass = Pass::Computer(call.bearer.clone());
+        let account = match self.stands(&pass, request).await {
             Ok(Ok(account)) => account,
             Ok(Err((said, account))) => return (Ok(files::shown_to(call, said)), account),
             Err(halt) => return (Err(halt), String::new()),
@@ -177,7 +241,7 @@ impl Api {
         let Some(_place) = self.places.take(&account, Kind::Speech) else {
             return (busy(), account);
         };
-        let said = self.spoken(call, body, request, &account).await;
+        let said = self.spoken(&pass, body, request, &account).await;
         (said.map(|said| files::shown_to(call, said)), account)
     }
 
@@ -193,9 +257,67 @@ impl Api {
         Ok(known.map(|computer| computer.profile))
     }
 
+    /// The account that asks with `pass`, or what is said to who may not ask now and which account
+    /// that is.
+    pub(in crate::api) async fn stands(
+        self: &Arc<Self>,
+        pass: &Pass,
+        request: &str,
+    ) -> Result<Result<String, (Said, String)>, Halt> {
+        let session = match pass {
+            Pass::Computer(bearer) => return self.still_known(bearer, request).await,
+            Pass::Browser(session) => session.clone(),
+        };
+        let api = Arc::clone(self);
+        let known = spawn_blocking(move || {
+            let Some(user) = api.browser(&session)? else {
+                let said = Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST);
+                return Ok(Err((said, String::new())));
+            };
+            Ok(match api.refusal(&user)? {
+                Some(refused) => Err((refused, user.profile)),
+                None => Ok(user.profile),
+            })
+        });
+        known
+            .await
+            .map_err(|_| Halt::HandOn)?
+            .map_err(|error: anyhow::Error| error.into())
+    }
+
+    /// Nothing, or the answer to who may no longer have what `account` asked for.
+    pub(in crate::api) async fn still_asks(
+        self: &Arc<Self>,
+        pass: &Pass,
+        request: &str,
+        account: &str,
+    ) -> Result<(), Answer> {
+        match self.stands(pass, request).await {
+            Ok(Ok(same)) if same == account => Ok(()),
+            Ok(Ok(_)) => Err(Err(Halt::Broken(anyhow::anyhow!("another account")))),
+            Ok(Err((said, _))) => Err(Ok(said)),
+            Err(halt) => Err(Err(halt)),
+        }
+    }
+
+    /// Whether `account` is still signed in with `pass` and served.
+    pub(in crate::api) fn is_here(&self, pass: &Pass, account: &str) -> bool {
+        let who = match pass {
+            Pass::Computer(bearer) => self.may_use(bearer),
+            Pass::Browser(session) => self.browser(session).and_then(|user| {
+                let user = user.map(|user| user.profile);
+                Ok(match user {
+                    Some(user) if self.turns_away(&user)? => None,
+                    user => user,
+                })
+            }),
+        };
+        matches!(who, Ok(Some(who)) if who == account)
+    }
+
     async fn spoken(
         self: &Arc<Self>,
-        call: &Call,
+        pass: &Pass,
         body: &[u8],
         request: &str,
         account: &str,
@@ -228,14 +350,7 @@ impl Api {
             anyhow::Ok((talk, about))
         };
         // Whoever was signed out meanwhile gets nothing of it.
-        let looks = || async {
-            match self.still_known(&call.bearer, request).await {
-                Ok(Ok(same)) if same == account => Ok(()),
-                Ok(Ok(_)) => Err(Err(Halt::Broken(anyhow::anyhow!("another account")))),
-                Ok(Err((said, _))) => Err(Ok(said)),
-                Err(halt) => Err(Err(halt)),
-            }
-        };
+        let looks = || self.still_asks(pass, request, account);
         let (talk, about) = match watched(begins, SPEAKING, looks).await {
             Ok(Some(begun)) => begun?,
             Ok(None) => {
@@ -247,29 +362,41 @@ impl Api {
         if let Some(said) = refused(&about)? {
             return Ok(said);
         }
-        let words = |name| about.get(name).and_then(Value::as_str).unwrap_or_default();
-        let size = about.get("size").and_then(Value::as_u64).unwrap_or(0);
-        let until = Instant::now() + SENDING;
-        Ok(Said {
-            status: StatusCode::OK,
-            kind: words("kind").to_owned(),
-            body: Content::Pieces(
-                Pieces {
-                    size: Some(size),
-                    taken: passed_on(talk, size, until),
-                    until: Some(until),
-                }
-                .into(),
-            ),
-            extra: vec![files::attachment(words("name"))],
-            sign_in: None,
-        })
+        let mut said = recording(talk, &about, Duration::ZERO, ());
+        let name = about.get("name").and_then(Value::as_str);
+        said.extra.push(files::attachment(name.unwrap_or_default()));
+        Ok(said)
+    }
+}
+
+/// A recording that is passed on as fast as it is taken, for `SENDING` and as much `longer` as that is.
+/// What it `keeps` is let go of at its end.
+pub(in crate::api) fn recording(
+    talk: Talk,
+    about: &Value,
+    longer: Duration,
+    keeps: impl Send + 'static,
+) -> Said {
+    let kind = about.get("kind").and_then(Value::as_str);
+    let size = about.get("size").and_then(Value::as_u64).unwrap_or(0);
+    let until = Instant::now() + SENDING + longer;
+    let pieces = Pieces {
+        size: Some(size),
+        taken: passed_on(talk, size, until, keeps),
+        until: Some(until),
+    };
+    Said {
+        status: StatusCode::OK,
+        kind: kind.unwrap_or_default().to_owned(),
+        body: Content::Pieces(pieces.into()),
+        extra: Vec::new(),
+        sign_in: None,
     }
 }
 
 /// What `work` comes to, or nothing when it takes longer than `longest`. `looks` is asked again and
 /// again meanwhile, and once more at the end: its error comes first.
-async fn watched<T, E, Look>(
+pub(in crate::api) async fn watched<T, E, Look>(
     work: impl Future<Output = T>,
     longest: Duration,
     looks: impl Fn() -> Look,
@@ -292,7 +419,12 @@ where
 
 /// Passes `size` bytes on as fast as they are taken, so that little of them is held here. The talk,
 /// and with it the account's one place, ends when the last of them was sent or nobody takes more.
-fn passed_on(mut talk: Talk, size: u64, until: Instant) -> mpsc::Receiver<Bytes> {
+fn passed_on(
+    mut talk: Talk,
+    size: u64,
+    until: Instant,
+    keeps: impl Send + 'static,
+) -> mpsc::Receiver<Bytes> {
     let (pieces, taken) = mpsc::channel(1);
     tokio::spawn(async move {
         let passes = async {
@@ -318,13 +450,22 @@ fn passed_on(mut talk: Talk, size: u64, until: Instant) -> mpsc::Receiver<Bytes>
         }
         drop(pieces); // without its last word the reply ends as a broken one
         talk.over().await;
+        drop(keeps);
     });
     taken
 }
 
-/// A socket on which a computer is listened to.
+/// Who is listened to, on a computer or on the page.
+pub struct Speaker {
+    pub api: Arc<Api>,
+    pub pass: Pass,
+    pub request: String,
+    pub account: String,
+}
+
+/// A socket on which somebody is listened to.
 pub struct Voice {
-    guest: Guest,
+    speaker: Speaker,
     talk: Talk,
     waits_for_its_name: bool,
 }
@@ -352,10 +493,13 @@ impl From<anyhow::Error> for Stop {
     }
 }
 
-impl Guest {
-    /// What listens to this computer, or what is said when nothing does.
-    pub(super) async fn voice(self, path: &str, query: &str) -> Result<Voice, Result<Said, Halt>> {
-        let waits_for_its_name = path == WAKE_LISTEN;
+impl Speaker {
+    /// What listens here, or what is said when nothing does.
+    pub async fn voice(
+        self,
+        waits_for_its_name: bool,
+        query: &str,
+    ) -> Result<Voice, Result<Said, Halt>> {
         let talk = if waits_for_its_name {
             self.talk(Question::WakeEar {
                 request: &self.request,
@@ -366,20 +510,18 @@ impl Guest {
             self.dictation(query == "request=1").await
         };
         // It may have been signed out while the models were loaded.
-        let same = self.api.still_known(&self.bearer, &self.request).await;
-        match same.map_err(Err)? {
-            Ok(account) if account == self.account => {}
-            Ok(_) => return Err(Err(Halt::HandOn)),
-            Err((said, _)) => return Err(Ok(said)),
-        }
+        let same = self
+            .api
+            .still_asks(&self.pass, &self.request, &self.account);
+        same.await?;
         match talk {
             Ok(Ok(talk)) => Ok(Voice {
-                guest: self,
+                speaker: self,
                 talk,
                 waits_for_its_name,
             }),
             Ok(Err(said)) => Err(Ok(said)),
-            Err(_) => Err(Err(Halt::HandOn)),
+            Err(_) => Err(Ok(silent())),
         }
     }
 
@@ -388,6 +530,9 @@ impl Guest {
             request: &self.request,
             profile: &self.account,
             ends_by_itself,
+            // The page names the kept recording when it sends the request. A computer sends only the
+            // words.
+            keeps: matches!(self.pass, Pass::Browser(_)),
         })
         .await
     }
@@ -407,7 +552,7 @@ impl Guest {
 
     /// Whether its account may still use Jarvis from here.
     fn is_signed_in(&self) -> bool {
-        matches!(self.api.may_use(&self.bearer), Ok(Some(account)) if account == self.account)
+        self.api.is_here(&self.pass, &self.account)
     }
 }
 
@@ -418,15 +563,15 @@ impl Voice {
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
         let Self {
-            guest,
+            speaker,
             talk,
             waits_for_its_name,
         } = self;
-        let guest = Arc::new(guest);
-        let same = Arc::clone(&guest);
+        let speaker = Arc::new(speaker);
+        let same = Arc::clone(&speaker);
         let mut client = Client::new(client, move || same.is_signed_in());
         let stop = if waits_for_its_name {
-            client.wait_for_its_name(&guest, talk).await
+            client.wait_for_its_name(&speaker, talk).await
         } else {
             client.say(&json!({"type": "ready"}));
             let asks = Asks::Page;
@@ -588,7 +733,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
     }
 
     /// Listens for the wake word, and to the request after it, again and again.
-    async fn wait_for_its_name(&mut self, guest: &Guest, mut ear: Talk) -> Stop {
+    async fn wait_for_its_name(&mut self, speaker: &Speaker, mut ear: Talk) -> Stop {
         loop {
             let rest = match self.waited(&mut ear).await {
                 Ok(rest) => rest,
@@ -597,7 +742,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                     return stop;
                 }
             };
-            let said = match guest.dictation(true).await {
+            let said = match speaker.dictation(true).await {
                 Ok(Ok(talk)) => self.dictate(talk, rest, Asks::AfterTheWakeWord).await,
                 Ok(Err(refused)) => {
                     self.say(&json!({"type": "error", "error": words_of(&refused)}));
@@ -614,9 +759,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
 
     /// Waits for the wake word, and returns the sound that came after it.
     async fn waited(&mut self, ear: &mut Talk) -> Result<BytesMut, Stop> {
-        let vad = FINDS_SPEECH.map(|name| (name, LIMITS.at("speech_burst").at(name).number()));
-        let vad = BTreeMap::from(vad);
-        self.say(&json!({"type": "ready", "mode": "wake", "vad": vad}));
+        self.say(&json!({"type": "ready", "mode": "wake", "vad": finds_speech()}));
         let mut burst = Burst::default();
         let mut gone = Instant::now() + WAKE_IDLE;
         let mut tell = Instant::now() + ALIVE;
@@ -673,7 +816,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                 let last = last.await?;
                 self.look().await?;
                 match (last.get("final"), last.get("error")) {
-                    (Some(words), _) => json!({"type": "final", "text": words, "clip": ""}),
+                    (Some(words), _) => {
+                        let clip = last.get("clip").and_then(Value::as_str).unwrap_or_default();
+                        json!({"type": "final", "text": words, "clip": clip})
+                    }
                     (None, error) => json!({"type": "error", "error": error}),
                 }
             }
@@ -1112,7 +1258,7 @@ mod tests {
     async fn a_reply_that_nobody_takes_ends_with_its_time() {
         let (talk, mut python) = Talk::pair();
         let until = Instant::now() + SENDING;
-        let mut taken = passed_on(talk, 9, until);
+        let mut taken = passed_on(talk, 9, until, ());
         python.say(json!({}), b"abc").await.unwrap();
         python.say(json!({}), b"def").await.unwrap();
         python.say(json!({}), b"ghi").await.unwrap();

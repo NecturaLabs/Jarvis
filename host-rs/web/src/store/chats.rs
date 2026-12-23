@@ -71,6 +71,13 @@ pub struct Kept {
     pub cold: Option<String>,
 }
 
+/// How a page names a reply of a chat.
+pub enum Which {
+    OfRequest(String),
+    /// Its number, as older pages know it.
+    Turn(u32),
+}
+
 impl Chats {
     fn new(folder: PathBuf) -> Self {
         Self {
@@ -258,6 +265,39 @@ impl Chats {
             ("type".to_owned(), kind.into()),
         ]);
         Ok(Some(event.into()))
+    }
+
+    /// The text of one saved reply, as it is read aloud, and the transcript of its chat.
+    pub fn reply(
+        &self,
+        key: &str,
+        which: &Which,
+        shown: &Shown,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        if !self.has_file() {
+            return Ok(None);
+        }
+        let replies =
+            "SELECT t.reply FROM turn t LEFT JOIN turn_link l ON l.turn = t.seq WHERE t.chat = ?1";
+        let named = "COALESCE(NULLIF(l.request, ''), 'legacy-' || t.seq) = ?2";
+        let reply: Option<String> = self.db.read(|db| {
+            match which {
+                Which::OfRequest(request) => db
+                    .prepare_cached(&format!("{replies} AND {named} ORDER BY t.seq LIMIT 1"))?
+                    .query_row(params![key, request], |row| row.get(0)),
+                Which::Turn(turn) => db
+                    .prepare_cached(&format!("{replies} ORDER BY t.seq LIMIT 1 OFFSET ?2"))?
+                    .query_row(params![key, turn], |row| row.get(0)),
+            }
+            .optional()
+        })?;
+        let Some(reply) = reply else {
+            return Ok(None);
+        };
+        let begun = self.begins(key)?;
+        begun
+            .map(|(_, session)| Ok((shown.reply(&reply)?, session)))
+            .transpose()
     }
 
     /// Deletes these chats and returns the ones that were there. What was said stays on the disk,

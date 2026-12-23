@@ -80,7 +80,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 15
+PROTOCOL: Final = 17
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -272,6 +272,9 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "wake_ear": front_speech.wake_ear,
     "vad_model": front_speech.vad_model,
     "speak": front_speech.speak,
+    "hear": front_speech.hear,
+    "sample": front_speech.sample,
+    "reply": front_speech.reply,
     "look_up": front_research.look_up,
 }
 

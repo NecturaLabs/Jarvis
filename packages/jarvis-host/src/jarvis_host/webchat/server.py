@@ -29,6 +29,7 @@ from jarvis_host.webchat import (
     gateway_workspace,
     listen,
     maintenance,
+    page_voice,
     run_control,
     runs,
     site_api,
@@ -92,8 +93,6 @@ from jarvis_host.webchat.speech import (
     MAX_DICTATIONS,
     MAX_WAKE_SESSIONS,
     VAD_SETTINGS,
-    SpeechBusyError,
-    SpeechError,
     audio_format,
 )
 from jarvis_host.webchat.steering import chat_effort_reply
@@ -108,7 +107,7 @@ from jarvis_host.webchat.writes import write_in_pieces
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from jarvis_host.webchat.auth import AuthStore, OAuthProvider
@@ -563,7 +562,7 @@ class Handler(HttpHandler):
         speech = self._site.chat.speech
         loaded = speech.vad_model_bytes() if speech is not None else None
         if loaded is None:
-            self._error(HTTPStatus.NOT_FOUND, "Silero VAD model is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["no_detector"])
             return
         raw, digest = loaded
         self._headers(
@@ -1304,27 +1303,20 @@ class Handler(HttpHandler):
         if user is None:
             return
         if speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["none"])
             return
         try:
             data = self._audio()
-            words, clip = speech.hear(self._history(self._profile(user)).file.parent, data)
-        except TimeoutError:
-            self._error(HTTPStatus.REQUEST_TIMEOUT, "The recording took too long to arrive.")
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and five minutes.")
-        except OSError as exc:  # the disk, or the connection: the error names no path
-            LOG.warning("A web recording could not be received or kept: %s", exc)
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't keep that recording.")
-        except SpeechBusyError:
-            self._error(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                "Wait for your previous recording to finish transcribing.",
+            answer = page_voice.transcribed(
+                speech, self._history(self._profile(user)).file.parent, data
             )
-        except SpeechError:
-            self._error(*speech.not_heard())
-        else:
-            self._json({"text": words, "clip": clip})
+        except TimeoutError:
+            answer = workspace_api.Answer.error(HTTPStatus.REQUEST_TIMEOUT, page_voice.SAID["slow"])
+        except ValueError:
+            answer = workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, page_voice.SAID["length"])
+        except OSError as exc:
+            answer = page_voice.not_kept(exc)
+        self._json(answer.body, answer.status)
 
     def _listen(self, *, request: bool) -> None:
         """Turn a person's speech into words while they say it, over a WebSocket.
@@ -1333,9 +1325,9 @@ class Handler(HttpHandler):
         """
         speech = self._site.chat.speech
         if not self._from_page() and self.headers.get_all("Origin") != [self._origin()]:
-            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            self._error(HTTPStatus.FORBIDDEN, page_voice.SAID["elsewhere"])
         elif (user := self._admitted()) and speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["none"])
         elif user and speech is not None:
             profile = self._profile(user)
             root = self._history(profile).file.parent
@@ -1357,9 +1349,9 @@ class Handler(HttpHandler):
         """Server-side VAD-gated wake-listen and STT over one WebSocket (Jarvis Web)."""
         speech = self._site.chat.speech
         if not self._from_page() and self.headers.get_all("Origin") != [self._origin()]:
-            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            self._error(HTTPStatus.FORBIDDEN, page_voice.SAID["elsewhere"])
         elif (user := self._admitted()) and speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["none"])
         elif user and speech is not None:
             profile = self._profile(user)
             root = self._history(profile).file.parent
@@ -1432,19 +1424,21 @@ class Handler(HttpHandler):
         """Send a short WAV preview for a voice in the catalogue."""
         speech = self._site.chat.speech
         if speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is unavailable.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["no_samples"])
             return
         try:
             (voice_id,) = parse_qs(query, max_num_fields=4).get("voice", [])
         except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose a voice to preview.")
+            self._error(HTTPStatus.BAD_REQUEST, page_voice.SAID["choose"])
             return
-        try:
-            wav = speech.preview_voice(voice_id)
-        except SpeechError:
-            self._error(HTTPStatus.NOT_FOUND, "This voice could not be previewed.")
-            return
-        self._send(HTTPStatus.OK, "audio/wav", wav)
+        self._sound(page_voice.sample(speech, voice_id))
+
+    def _sound(self, answer: workspace_api.Answer) -> None:
+        """Send a recording, or why there is none."""
+        if answer.body is None:
+            self._send(answer.status, answer.mime, answer.data)
+        else:
+            self._json(answer.body, answer.status)
 
     def _speak(self, profile: str, body: dict[str, object]) -> None:
         """Send one saved reply of a chat, spoken in the profile's voice."""
@@ -1452,48 +1446,26 @@ class Handler(HttpHandler):
         history = self._history(profile)
         found = run_control.speak_reply(history, body)
         if speech is None or found is None:
-            self._error(HTTPStatus.NOT_FOUND, "This reply could not be found.")
+            self._error(HTTPStatus.NOT_FOUND, page_voice.SAID["no_reply"])
             return
-        key, reply = found
-        if body.get("stream") is True:
-            if (wanted := audio_format(body.get("audio", "wav"))) is None:
-                self._error(HTTPStatus.BAD_REQUEST, "Invalid audio format.")
-                return
-            root, session, opus = history.file.parent, history.session(key), wanted == "opus"
-            self._speak_pieces(speech.reply_audio(root, session, reply, opus=opus))
+        (key, reply), root = found, history.file.parent
+        if body.get("stream") is not True:
+            self._sound(page_voice.whole_reply(speech, root, history.session(key), reply))
             return
-        try:
-            audio = speech.say(history.file.parent, history.session(key), reply)
-        except SpeechBusyError:
-            self._error(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                "Wait for your previous reply audio to finish loading.",
-            )
+        if (wanted := audio_format(body.get("audio", "wav"))) is None:
+            self._error(HTTPStatus.BAD_REQUEST, page_voice.SAID["format"])
             return
-        except SpeechError:
-            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't speak this reply.")
-            return
-        self._send(HTTPStatus.OK, "audio/wav", audio)
-
-    def _speak_pieces(self, events: Iterator[dict[str, object]]) -> None:
-        """Stream a saved reply's speech as it is ready (`Speech.reply_audio`), then `done`."""
+        opus = wanted == "opus"
+        events = page_voice.read_aloud(speech, root, history.session(key), reply, opus=opus)
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-        try:
-            for piece in events:
-                self._event("audio", **piece)
-            self._event("done")
-        except SpeechBusyError:
-            self._event("error", error="Wait for your previous reply audio to finish loading.")
-        except SpeechError:
-            self._event("error", error="Jarvis couldn't speak this reply.")
-        except OSError:  # the page went away: what was spoken is kept for the next play
-            return
-        finally:
-            if self._chunked:
-                self._chunked = False
-                with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
-                    self.wfile.write(b"0\r\n\r\n")
-                    self.wfile.flush()
+        with contextlib.closing(events):
+            try:
+                for event in events:
+                    self._line(event)
+            except OSError:  # the page went away: what was spoken is kept for the next play
+                return
+            finally:
+                self._end_stream()
 
     def _event(self, kind: str, /, **values: object) -> None:
         self._line(runs.event_line({"type": kind, **values}))
