@@ -9,7 +9,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import urlsplit
 
 from jarvis import config, contract, logfiles
@@ -18,7 +18,7 @@ from jarvis_host import enginelink, services, stratalog
 from jarvis_host.app import strata_model, switched_off
 from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.settingscheck import compare_in_background
-from jarvis_host.webchat import front
+from jarvis_host.webchat import behind, front
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import start_sweeper
@@ -49,7 +49,7 @@ _LIMITS: dict[str, int] = contract.LIMITS["web_server"]
 MAX_SLOTS = _LIMITS["slots"]
 # The longest one command may be allowed to run (the worker checks it too).
 MAX_COMMAND_S = _LIMITS["command_s"]
-type Listener = Server | TlsHttp3Server | front.FrontServer
+type Listener = Server | TlsHttp3Server | front.FrontServer | behind.Behind
 
 DRAIN_S = 20.0  # how long a restart waits for running requests to be set aside
 
@@ -59,7 +59,7 @@ def _origin(value: str) -> str:
     canonical = value == f"{parts.scheme}://{parts.netloc.lower()}"
     secure = parts.scheme == "https" or (parts.scheme == "http" and parts.hostname == "127.0.0.1")
     if not canonical or not secure or not parts.hostname or "@" in parts.netloc:
-        msg = "Use a canonical HTTPS site origin or an HTTP origin on 127.0.0.1."
+        msg = _SAID["site_origin"]
         raise argparse.ArgumentTypeError(msg)
     return value
 
@@ -122,6 +122,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tls-cert", type=Path, help="PEM certificate chain for HTTPS/HTTP3")
     parser.add_argument("--tls-key", type=Path, help="PEM private key for HTTPS/HTTP3")
+    # `jarvis-web` holds the address and started this process, with a socket to it.
+    parser.add_argument("--behind", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
@@ -130,9 +132,9 @@ def main() -> None:
     parser = _parser()
     args = parser.parse_args()
     if not 1 <= args.port <= MAX_PORT or not 1 <= args.slots <= MAX_SLOTS:
-        parser.error(f"Use port 1 to {MAX_PORT} and 1 to {MAX_SLOTS} inference slots.")
+        parser.error(_SAID["ports"].format(port=MAX_PORT, slots=MAX_SLOTS))
     if not 1 <= args.command_seconds <= MAX_COMMAND_S:
-        parser.error(f"Use 1 to {MAX_COMMAND_S} seconds for a command.")
+        parser.error(_SAID["seconds"].format(seconds=MAX_COMMAND_S))
     changes = (
         (args.allow, False, True),
         (args.revoke, False, False),
@@ -145,7 +147,7 @@ def main() -> None:
     if providers == (
         args.local or change is not None or bool(args.tier) or args.usage or resetting
     ):
-        parser.error("Choose --local, OAuth credentials, or an allowlist command.")
+        parser.error(_SAID["choose"])
     if args.owner and (change is None or not change[2]):
         parser.error("--owner requires --allow or --allow-google.")
     os.umask(0o077)
@@ -270,7 +272,7 @@ def _load_auth[T: OAuthProvider](
         return provider.load(path, origin, store)
     except AuthError, OSError, ValueError:
         name = provider.__name__.removesuffix("Auth")
-        msg = f"The private {name} credentials file could not be read."
+        msg = _SAID["credentials"].format(provider=name)
         raise AuthError(msg) from None
 
 
@@ -278,9 +280,9 @@ def _tls_paths(
     parser: argparse.ArgumentParser, args: argparse.Namespace, origin: str
 ) -> tuple[Path, Path] | None:
     if bool(args.tls_cert) != bool(args.tls_key):
-        parser.error("--tls-cert and --tls-key must be given together.")
+        parser.error(_SAID["both_tls"])
     if args.https and args.tls_cert:
-        parser.error("Use either --https or --tls-cert/--tls-key, not both.")
+        parser.error(_SAID["one_tls"])
     if args.tls_cert and args.tls_key:
         return args.tls_cert, args.tls_key
     if args.https:
@@ -327,7 +329,12 @@ def drain_on_term(site: Site, server: Listener) -> None:
             duration_ms=ms_since(began),
         )
 
+    begun = threading.Event()
+
     def on_term(_signal: int, _frame: object) -> None:
+        if begun.is_set():  # systemd and the program in front may both say so
+            return
+        begun.set()
         # The listener's loop runs on this thread: stopping it must be done from another.
         threading.Thread(target=stop, name="jarvis-web-drain", daemon=True).start()
 
@@ -344,17 +351,21 @@ def with_engine(sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig) -
     return answers
 
 
-def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired together here
-    parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore
-) -> None:
-    began = time.perf_counter()
-    setup_logging("web")
-    stratalog.move_when_full()
+class Made(NamedTuple):
+    """The site to serve and what it is served with."""
+
+    site: Site
+    cfg: config.Config
+    tls: tuple[Path, Path] | None
+    disks: Workspaces | None
+
+
+def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> Made:
     scheme = "https" if args.https or args.tls_cert or args.tls_key else "http"
     loopback = f"{scheme}://127.0.0.1:{args.port}"
     origin = args.origin or loopback
     if origin != loopback and (origin.startswith("http:") or args.local):
-        parser.error(f"The HTTP origin must be {loopback}.")
+        parser.error(_SAID["http_origin"].format(origin=loopback))
     tls_pair = _tls_paths(parser, args, origin)
     try:
         discord = _load_auth(DiscordAuth, args.discord, origin, store)
@@ -362,14 +373,14 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
     except AuthError as exc:
         parser.error(str(exc))
     if (discord or google) and not args.workspaces:
-        parser.error("Web sign-in requires isolated workspaces.")
+        parser.error(_SAID["isolated"])
     if bool(args.workspaces) != bool(args.fuse2fs):
-        parser.error("--workspaces and --fuse2fs must be given together.")
+        parser.error(_SAID["both_disks"])
     disks = Workspaces(args.workspaces, args.fuse2fs) if args.workspaces and args.fuse2fs else None
     cfg = config.load()
     spotify = cfg.spotify.client_id if args.spotify else ""
     if args.spotify and (not spotify or not (discord or google) or disks is None):
-        parser.error("--spotify requires isolated profiles, sign-in and a configured Spotify app.")
+        parser.error(_SAID["spotify"])
     setup = (
         Sandbox(
             disks,
@@ -385,7 +396,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
     sandbox = with_engine(setup, cfg.webchat, cfg.tools) if setup is not None else None
     key = services.read_key(cfg)
     if not key:
-        parser.error("The installed Jarvis configuration has no Strata key.")
+        parser.error(_SAID["no_key"])
     sweep(args.state_dir)  # pictures left waiting while the service was down
     old = forgetting(cfg.logging.keep_days)
     start_sweeper(args.state_dir / "profiles", threading.Event(), old)
@@ -417,21 +428,39 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
         usage=usage,
         tools=cfg.tools,
     )
+    return Made(site, cfg, tls_pair, disks)
+
+
+def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> None:
+    began = time.perf_counter()
+    link = behind.link_of_program() if args.behind else None
+    if args.behind and link is None:
+        parser.error("--behind is for the program jarvis-web, which starts this.")
+    setup_logging("web")
+    stratalog.move_when_full()
+    made = _made(parser, args, store)
     try:
-        bound = listener(args.port, site, tls_pair, cfg.webchat)
-        with speech_wanted(cfg), bound as server:
-            if site.chat.speech is not None:
-                site.chat.speech.warm()
-            protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""
-            print(f"Jarvis Chat is listening at {site.origin}{protocols}", flush=True)
+        if link is None:
+            bound = listener(args.port, made.site, made.tls, made.cfg.webchat)
+        else:
+            bound = behind.Behind(made.site, link, port=args.port, secure=made.tls is not None)
+        with speech_wanted(made.cfg), bound as server:
+            if made.site.chat.speech is not None:
+                made.site.chat.speech.warm()
+            if link is None:  # else the program says it
+                protocols = _SAID["protocols"] if made.tls is not None else ""
+                print(
+                    _SAID["listening"].format(origin=made.site.origin, protocols=protocols),
+                    flush=True,
+                )
             log_start(began)
             compare_in_background()
-            drain_on_term(site, server)
-            front.resume(site)
+            drain_on_term(made.site, server)
+            front.resume(made.site)
             server.serve_forever()
     finally:
-        if disks is not None:
-            disks.close()
+        if made.disks is not None:
+            made.disks.close()
 
 
 if __name__ == "__main__":

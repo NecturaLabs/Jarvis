@@ -440,7 +440,73 @@ def _accounts(site: Site) -> dict[str, object] | None:
     }
 
 
-class FrontServer:
+class Relay:
+    """The Python server behind the program: it answers what comes over the socket between them."""
+
+    def __init__(self, backend: Server) -> None:
+        """Answer with `backend`, which holds no address of its own."""
+        self._backend = backend
+
+    @property
+    def site(self) -> Site:
+        """The site served."""
+        return self._backend.site
+
+    def relay(self, link: socket.socket) -> None:
+        """Take what comes over `link` until its other end closes."""
+        while True:
+            try:
+                said, sockets, _, _ = socket.recv_fds(link, LARGEST_QUESTION, 1)
+            except OSError:
+                break
+            if not said:
+                break
+            if sockets:
+                os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
+            if sockets and not said.startswith(REQUEST):
+                held = socket.socket(fileno=sockets[0])
+                question = json.loads(said)
+                hold = HOLDS[question["what"]]
+                self._answer(held.close, hold, self.site, question, held)
+            elif sockets:
+                request = Handed(fileno=sockets[0])
+                request.request_id = said.partition(b" ")[2].decode("ascii", "replace")
+                self._take(request)
+            elif not said.startswith(REQUEST):
+                question = json.loads(said)
+                refuse = functools.partial(_say, link, question, None)
+                self._answer(refuse, self._tell, link, question)
+            else:  # no descriptor was left for its socket: the client's connection ends
+                LOG.error("A web request came without its socket: too many files are open.")
+
+    def _take(self, request: socket.socket) -> None:
+        request.settimeout(HEAD_S)
+        try:
+            self._backend.process_request(request, (LOOPBACK, 0))
+        except OSError, RuntimeError:  # no thread to be had: this request alone fails
+            LOG.exception("A web request could not be taken.")
+            self._backend.shutdown_request(request)
+
+    @staticmethod
+    def _answer[*Given](
+        refuse: Callable[[], None], answer: Callable[[*Given], None], *given: *Given
+    ) -> None:
+        """Answer a question of the program on a thread of its own."""
+        teller = threading.Thread(target=answer, args=given, name="jarvis-web-answer", daemon=True)
+        try:
+            teller.start()
+        except RuntimeError:  # no thread to be had
+            refuse()
+
+    def _tell(self, link: socket.socket, question: dict[str, object]) -> None:
+        answer: object = None  # without one the program hands the request on
+        try:
+            answer = ANSWERS[str(question["what"])](self.site, question)
+        finally:
+            _say(link, question, answer)
+
+
+class FrontServer(Relay):
     """The running program with the Python server behind it, used as either server is alone."""
 
     def __init__(
@@ -454,8 +520,8 @@ class FrontServer:
 
         A program that cannot be started raises `FrontError`.
         """
+        super().__init__(backend)
         self._path = path
-        self._backend = backend
         self._listeners = listeners
         self._tls = tls
         self._bound: tuple[str, int] = listeners[0].getsockname()
@@ -465,11 +531,6 @@ class FrontServer:
         self._link, self._process = self._start()
         self._ended = threading.Event()  # that `serve_forever` is not running
         self._ended.set()
-
-    @property
-    def site(self) -> Site:
-        """The site served."""
-        return self._backend.site
 
     @property
     def server_address(self) -> tuple[str, int]:
@@ -562,32 +623,8 @@ class FrontServer:
 
     def _relay(self) -> bool:
         """Take requests until the program ends; return whether it did so by itself."""
-        link = self._link
-        while True:
-            try:
-                said, sockets, _, _ = socket.recv_fds(link, LARGEST_QUESTION, 1)
-            except OSError:
-                break
-            if not said:
-                break
-            if sockets:
-                os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
-            if sockets and not said.startswith(REQUEST):
-                held = socket.socket(fileno=sockets[0])
-                question = json.loads(said)
-                hold = HOLDS[question["what"]]
-                self._answer(held.close, hold, self.site, question, held)
-            elif sockets:
-                request = Handed(fileno=sockets[0])
-                request.request_id = said.partition(b" ")[2].decode("ascii", "replace")
-                self._take(request)
-            elif not said.startswith(REQUEST):
-                question = json.loads(said)
-                refuse = functools.partial(_say, link, question, None)
-                self._answer(refuse, self._tell, link, question)
-            else:  # no descriptor was left for its socket: the client's connection ends
-                LOG.error("A web request came without its socket: too many files are open.")
-        link.close()
+        self.relay(self._link)
+        self._link.close()
         code = end(self._process, LAST_S)
         with self._lock:
             if self._stopping:
@@ -601,32 +638,6 @@ class FrontServer:
             exit=code,
         )
         return True
-
-    def _take(self, request: socket.socket) -> None:
-        request.settimeout(HEAD_S)
-        try:
-            self._backend.process_request(request, (LOOPBACK, 0))
-        except OSError, RuntimeError:  # no thread to be had: this request alone fails
-            LOG.exception("A web request could not be taken.")
-            self._backend.shutdown_request(request)
-
-    @staticmethod
-    def _answer[*Given](
-        refuse: Callable[[], None], answer: Callable[[*Given], None], *given: *Given
-    ) -> None:
-        """Answer a question of the program on a thread of its own."""
-        teller = threading.Thread(target=answer, args=given, name="jarvis-web-answer", daemon=True)
-        try:
-            teller.start()
-        except RuntimeError:  # no thread to be had
-            refuse()
-
-    def _tell(self, link: socket.socket, question: dict[str, object]) -> None:
-        answer: object = None  # without one the program hands the request on
-        try:
-            answer = ANSWERS[str(question["what"])](self.site, question)
-        finally:
-            _say(link, question, answer)
 
     def _start_again(self) -> bool:
         """Start the program again; return whether it runs, or no longer has to."""
