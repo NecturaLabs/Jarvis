@@ -35,6 +35,7 @@ from jarvis.operations import (
     OperationError,
     OperationRefusedError,
     Result,
+    UncertainOutcomeError,
     current_request,
     inert,
 )
@@ -1048,7 +1049,14 @@ class ProcessOps:
         pid, program, start = int(bound["pid"]), str(bound["program"]), int(bound["started"])
         request = self._owner_request()
         self._listed(request, pid)
-        ended = self.end(pid, program, start, force=bool(bound["force"]), foreign=request.foreign)
+        force, foreign = bool(bound["force"]), request.foreign
+        try:
+            ended = self.end(pid, program, start, force=force, foreign=foreign)
+        except UncertainOutcomeError as exc:
+            # Said here, and not by the caller: the program's name is not Jarvis's own words.
+            log.warning("a stop may or may not have gone through: %s", exc)
+            text = wording.line(wording.UNCERTAIN, str(exc))
+            return Result(text, Origin.PROCESS, ok=False, uncertain=True)
         if ended:
             return Result(f"{program} has ended.", Origin.PROCESS)
         return Result(

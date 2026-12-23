@@ -69,6 +69,7 @@
 /packages/jarvis-host/src/jarvis_host/media/                 @Nectura
 /packages/jarvis-host/src/jarvis_host/pc/                    @Nectura
 /packages/jarvis-host/src/jarvis_host/pc/processes.py        @Nectura
+/packages/jarvis-host/src/jarvis_host/pc/rustprocesses.py    @Nectura
 /packages/jarvis-host/src/jarvis_host/wakeclips.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/privacy.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/hostprogram.py         @Nectura
@@ -85,6 +86,7 @@
 /packages/jarvis-host/src/jarvis_host/childlog.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/stratalog.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura
+/packages/jarvis-host/src/jarvis_host/rustartifacts.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/settingscheck.py       @Nectura
 /deploy/                                       @Nectura
 /cli-rs/                                       @Nectura

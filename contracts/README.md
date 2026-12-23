@@ -47,7 +47,7 @@ How each side reads them:
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-desktop` `desktop.json`, `tools-processes` `processes.json`, `settings` `settings.json`,
-  `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, `reports` `limits.json` and `choices.json`, and `services` `services.json`. The programs of `host-rs/` carry
+  `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its

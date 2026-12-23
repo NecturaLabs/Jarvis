@@ -76,7 +76,7 @@ impl<A> Pc<A> {
             write(one, root);
         }
         let socket = root.join("socket");
-        serve(self.windows.clone(), &socket);
+        serve(self.windows.clone(), &socket, Duration::ZERO);
         json!({
             "processes": root,
             "user": USER,
@@ -148,14 +148,15 @@ fn write(one: &Process, folder: &Path) {
     symlink(one.exe.as_ref().unwrap_or(&itself), folder.join("exe")).unwrap();
 }
 
-/// Answers for `windows` as Hyprland does, or closes without an answer.
-fn serve(windows: Option<Vec<Value>>, socket: &Path) {
+/// Answers for `windows` as Hyprland does after that time, or closes without an answer.
+fn serve(windows: Option<Vec<Value>>, socket: &Path, after: Duration) {
     let server = UnixListener::bind(socket).unwrap();
     thread::spawn(move || {
         while let Ok((mut stream, _)) = server.accept() {
             let mut asked = [0; 9];
             stream.read_exact(&mut asked).unwrap();
             assert_eq!(&asked, b"j/clients");
+            thread::sleep(after);
             if let Some(windows) = &windows {
                 let answer = serde_json::to_vec(windows).unwrap();
                 stream.write_all(&answer).unwrap();
@@ -226,7 +227,7 @@ fn processes_are_stopped_as_the_shared_cases_say() {
 struct Orbit {
     child: Child,
     place: Value,
-    _folder: Folder,
+    folder: Folder,
 }
 
 impl Orbit {
@@ -251,7 +252,7 @@ impl Orbit {
         Self {
             place: pc.write(&folder.0.join("proc")),
             child,
-            _folder: folder,
+            folder: folder,
         }
     }
 
@@ -342,6 +343,21 @@ fn a_process_is_told_nothing_once_nobody_waits_for_it() {
         let late = said.is_null() || said["failed"]["note"] == "Nothing was stopped.";
         assert!(late && orbit.runs(), "{said}");
     }
+}
+
+#[test]
+fn a_process_is_told_nothing_when_the_look_at_it_took_too_long() {
+    let mut orbit = Orbit::new("slow", WAITS);
+    let socket = orbit.folder.0.join("slow-socket");
+    serve(Some(vec![]), &socket, Duration::from_millis(300));
+    orbit.place["socket"] = json!(socket);
+    let up = fs::read_to_string("/proc/uptime").unwrap(); // the clock that `until` is of
+    let now: f64 = up.split(' ').next().unwrap().parse().unwrap();
+
+    let said = orbit.stop(json!({}), now + 0.15);
+
+    assert_eq!(said["failed"]["note"], "Nothing was stopped.", "{said}");
+    assert!(orbit.runs());
 }
 
 #[test]

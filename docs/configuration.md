@@ -226,14 +226,18 @@ The timer checks daily with up to two hours of randomized delay. Update attempts
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
 
+An update starts again only what ran before it. When the model server or the voice service ran and does not come
+back, the update tries it again, then names it and exits 1.
+
 A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
 `jarvisctl doctor` warns when Strata's signed update feed offers a newer engine or Control, and
-`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`:
+`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`
+while the model server runs (with the server off they wait, because Strata's test loads the model):
 it waits until no request is being answered, stops the voice and Strata services while Strata
 installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
 were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
 uses, keeping the engine before one that Strata could not fully test and any version with a model of yours in it. A failed Strata update is
-reported and audited and does not stop Jarvis's own update. None of this runs with
+reported and audited and does not stop Jarvis's own update, which also tries a model server again that did not come back. None of this runs with
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves
 out hashing the model files and looking for updates, which only add notes and take seconds.
@@ -589,8 +593,14 @@ Both units are written by `jarvisctl setup`; their text is `jarvis_unit` and `st
   is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
   running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
   the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
-  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
-  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped, or
+  that nobody started since login, stays off, and nothing starts while a switch of modes holds the mode lock.
+- With Strata off, a changed setting or an update restarts the voice service without it. Jarvis then says
+  that its model is turned off when you ask it something; `jarvisctl start` turns it on. Users of Jarvis Web and of
+  the terminal client on another computer read only that Jarvis cannot answer now.
+- Jarvis Web starts no Strata by itself, but a unit of yours for `jarvisctl webchat serve` that has
+  `Wants=jarvis-strata.service` does with each start and restart. To leave Strata off, restart it with
+  `systemctl --user restart --job-mode=ignore-requirements jarvis-webchat`.
 - Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
   leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units (`systemd-run --user`). For optional checks with the model
@@ -1419,6 +1429,7 @@ After its sources change, it is not used until there is a new build.
 | `memory` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` keeps, finds and forgets long-term memories, in the same file. Before it first changes that file it leaves a copy beside it, `memory.sqlite.jarvis-before-first-change`, which goes with the first memory you correct or forget, or after 30 days. A file of yours at that name is not replaced: there is no copy then, and Jarvis names the file when you forget something. Only `jarvisctl forget --everything` deletes it, with everything else of that name. A request waits at most a quarter of a second for its memories and then goes on without them. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. The Memories page of Jarvis Web follows this setting too. `jarvisctl memory` works on the same file either way. |
 | `commands` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` runs the shell commands of [`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder of [`[coding.shell]`](#codingshell-commands-in-a-project-folder), with the same limits and the same sandbox, in a second `jarvis-tools` of their own. Whose request may run one stays with Python. Without a usable program Python runs them. When the program ends with a command, the command is ended too and not run again, and Jarvis says that what it did is not known. A command kept in the background ends with the program as well. |
 | `processes` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the running programs, says which of them are never stopped, and stops one. Watching one stays on Python, and so does which of them a request was shown. Without a usable program Python does it all. A stop that got no answer is not made again. |
+| `artifacts` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes, changes, shows and deletes what Jarvis saves under `artifacts/`. In Jarvis Web, Python still saves and deletes the files. Without a usable program Python does all of it, except the pages of reports and plans, which always need the program. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web
@@ -1647,7 +1658,7 @@ In code, whatever the model says:
   `dconf-service`, the accessibility bus, `gvfs*`, `mako`, `swayosd-server`, `hyprsunset`, `walker`,
   `elephant`, `fcitx5`, Omarchy's own `omarchy-*` helpers, Voxtype and Strata. A name is checked in full
   (a program's executable, or a script's file name), not only its first 15 characters. The list, with the
-  reason for each, is in `packages/jarvis-host/src/jarvis_host/pc/processes.py`.
+  reason for each, is in `contracts/processes.json`.
 
 ## Reminders and scheduled requests
 

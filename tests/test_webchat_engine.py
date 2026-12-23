@@ -27,7 +27,7 @@ from webchat_engine import (
     with_model,
 )
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 
     from jarvis.model import StrataModel
     from jarvis_host.webchat.engine import EngineSandbox
+
+type Side = Literal["python", "rust"]
 
 
 def test_a_request_reads_writes_and_runs_in_the_workspace(
@@ -603,6 +605,145 @@ def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
     _ask(sandbox, profile, answers, words, turn=turn, resume=kept, **more)
     last = [m["content"] for m in model.asked[-1] if m["role"] == "tool"][-1]
     assert "refused: only a web page or other outside text named it" in last, last
+
+
+@pytest.mark.parametrize(
+    ("web", "side"), [("rust", "python"), ("rust", "rust"), ("python", "python")]
+)
+def test_a_report_is_made_changed_and_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, web: Side, side: Side
+) -> None:
+    require_tools()
+    tools = ToolsConfig(web=web, artifacts=side, spotify="python", program=str(TOOLS))
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
+    profile.mkdir(parents=True)
+    workspace = sandbox.workspaces.mount("p1")
+    path = "artifacts/research/tides.html"
+    section = {"name": "Answer", "icon": "summary", "content": "High at **noon**."}
+    report = {"title": "Tides", "category": "research", "kind": "report", "sections": [section]}
+    model = ListModel(
+        [
+            called("artifact_create", "make", **report),
+            called("artifact_update", "change", path=path, status="Checked"),
+            called("artifact_list", "show", path=path),
+            said("It is saved."),
+        ]
+    )
+    reply, steps, _ = _ask(
+        sandbox, profile, with_model(monkeypatch, model), "Save a report on the tides."
+    )
+
+    assert "It is saved." in reply
+    outcomes = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert outcomes == ["done"] * 3
+    page = (workspace / path).read_text(encoding="utf-8")
+    assert "High at <strong>noon</strong>." in page
+    assert "Checked" in page
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert section["content"] in results[2]
+
+
+REPORT = "artifacts/research/tide.html"
+
+
+def _on_a_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sections: list[dict[str, str]],
+    side: Side,
+    *calls: dict[str, object],
+) -> tuple[list[str], str, str]:
+    """Make a report, then ask for `calls` in a request of their own.
+
+    Returns what the model was told, and the page before and after.
+    """
+    require_tools()
+    tools = ToolsConfig(web="rust", artifacts=side, spotify="python", program=str(TOOLS))
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
+    profile.mkdir(parents=True)
+    page = sandbox.workspaces.mount("p1") / REPORT
+    report = {"title": "Tide", "category": "research", "kind": "report", "sections": sections}
+    model = ListModel([called("artifact_create", "make", **report), *[said("Saved.")] * 4])
+    _ask(sandbox, profile, with_model(monkeypatch, model), "Save a report on the tide.")
+    before = page.read_text(encoding="utf-8")
+    model = ListModel([*calls, *[said("Done.")] * 4])
+    _ask(sandbox, profile, with_model(monkeypatch, model), f"Change the report {REPORT}.")
+    told = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    return told, before, page.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("side", ["python", "rust"])
+def test_a_report_shown_after_a_refusal_takes_the_same_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: Side
+) -> None:
+    section = {"name": "Answer", "icon": "summary", "content": "High at noon."}
+    change = {"path": REPORT, "status": "Checked"}
+    told, _, after = _on_a_report(
+        tmp_path,
+        monkeypatch,
+        [section],
+        side,
+        called("artifact_update", "early", **change),
+        called("artifact_list", "show", path=REPORT),
+        called("artifact_update", "again", **change),
+    )
+
+    assert "Show what it holds" in told[0]
+    assert "High at noon." in told[1]
+    assert "Checked" in after
+
+
+@pytest.mark.parametrize("side", ["python", "rust"])
+def test_a_long_report_is_changed_only_where_it_was_shown_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: Side
+) -> None:
+    names = [f"Part {number}" for number in range(6)]
+    sections = [
+        {"name": name, "icon": "findings", "content": f"Words of {name}. " * 500} for name in names
+    ]
+    change = {"path": REPORT, "sections": [{"name": "Part 5", "content": "Short."}]}
+    told, before, after = _on_a_report(
+        tmp_path,
+        monkeypatch,
+        sections,
+        side,
+        called("artifact_list", "show", path=REPORT),
+        called("artifact_update", "early", **change),
+        called("artifact_list", "one", path=REPORT, section="Part 5"),
+        called("artifact_update", "again", **change),
+    )
+
+    assert "Words of" not in told[0]  # what it was about to lose is not said to have been shown
+    assert all(name in told[0] for name in names)
+    assert "Show the whole section" in told[1]
+    assert sections[5]["content"].strip() in told[2]
+    assert "Words of Part 5" in before
+    assert "Words of Part 5" not in after
+    assert sections[4]["content"].strip() in after
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "artifacts/html/x.html",
+        " artifacts/html/x.html",
+        "artifacts/html/x.html ",
+        "./artifacts/html/x.HTM\n",
+        " /workspace/artifacts/html/x.html",
+    ],
+)
+def test_the_engine_writes_no_page_among_the_artifacts(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    sandbox, profile = place
+    page = {"path": path, "content": "<p>x</p>"}
+    model = ListModel([called("write_file", **page), *[said("It was refused.")] * 3])
+    _, steps, _ = _ask(sandbox, profile, with_model(monkeypatch, model), "Make a page.")
+
+    assert [step["outcome"] for step in steps if step["kind"] == "tool_done"] == ["blocked"]
+    results = [m["content"] for m in model.asked[1] if m["role"] == "tool"]
+    assert contract.TEXTS["artifacts"]["page"] in results[0]
+    assert not (sandbox.workspaces.mount("p1") / "artifacts").exists()
 
 
 def test_a_command_gets_nothing_of_this_pc_but_the_workspace(

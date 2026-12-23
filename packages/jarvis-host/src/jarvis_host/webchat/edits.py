@@ -9,7 +9,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis.artifacts import MAX_ARTIFACT_BYTES, artifact_extension, slugify, validate_artifact_path
+from jarvis.artifacts import (
+    CHANGED,
+    MAX_ARTIFACT_BYTES,
+    artifact_extension,
+    slugify,
+    stamp,
+    validate_artifact_path,
+)
 from jarvis.client import document_tools, documents, office, pdf
 from jarvis.grounding import workspace_source
 from jarvis.operations import (
@@ -18,7 +25,6 @@ from jarvis.operations import (
     Result,
     UncertainOutcomeError,
     current_request,
-    inert,
 )
 from jarvis.textfiles import text_encoding
 from jarvis_host.pc.files import MAX_READ_BYTES, open_regular
@@ -38,6 +44,7 @@ MAX_DEPTH = 48
 MAX_COPIES = 256
 STALE = "stale_revision: the file changed. Read it again before editing."
 PARTIAL = "incomplete_read: read all parts of the current file first."
+UNSHOWN = "incomplete_read: show what it holds with artifact_list and its path first."
 REMOVALS = {
     "controls": r"<(?:button|input|select|textarea|a)\b",
     "handlers": r"\bon[A-Z]\w*|addEventListener",
@@ -45,12 +52,6 @@ REMOVALS = {
     "fields": r"(?:name=|[\w\"']+:)",
     "tests": r"\b(?:test\w*|assert|expect|it)\b",
 }
-
-
-def fully_delivered(result: Result, body: str) -> bool:
-    """Match the entire payload, never a copy of its prefix inside the wrapper or note."""
-    data = inert(result.text)
-    return body == data or body.startswith(f'<data origin="{result.origin.value}">{data}</data>')
 
 
 class ReviewRequiredError(OperationRefusedError):
@@ -232,10 +233,27 @@ class Edits:
         else:
             self.reads.setdefault(path, revision)
 
-    def _current(self, path: Path) -> str:
+    def show(self, op: Operation, args: dict[str, Any]) -> Result:
+        """List the artifacts, or show one, which counts as read once the model has all of it.
+
+        A file that the engine read with `read_file` counts too (`read_by_engine`).
+        """
+        if "path" not in args:
+            return op.run(args)
+        path = self._writable(str(args["path"]))
+        revision = _revision(path)
+        result = op.run(args)
+
+        def delivered(body: str) -> None:
+            if result.delivered is not None and result.delivered(body) is True:
+                self.reads[path] = revision
+
+        return replace(result, delivered=delivered)
+
+    def _current(self, path: Path, unread: str) -> str:
         read = self.reads.get(path)
         if read is None:
-            raise OperationRefusedError(PARTIAL, category="incomplete")
+            raise OperationRefusedError(unread, category="incomplete")
         if read != _revision(path):
             raise OperationRefusedError(STALE, category="stale")
         return read
@@ -299,12 +317,14 @@ class Edits:
             created = workspaces.create_file(self.root, rel, data)
             self.reads[path] = str(created["revision"])
             return Result(f"Created {rel}.")
-        rev = self._current(path)
+        unread = UNSHOWN if op.name.startswith("artifact_") else PARTIAL
+        rev = _revision(path) if "built" in args else self._current(path, unread)
         if op.name == "artifact_delete":
             workspaces.delete_file(self.root, rel, revision=rev)
             self.reads.pop(path, None)
             return Result(f"Deleted {rel}.")
-        return self._change(path, rev, args)
+        change = self._rebuild if "built" in args else self._change
+        return change(path, rev, args)
 
     def _target(self, name: str, args: dict[str, Any]) -> Path:
         if name == "artifact_create":
@@ -319,6 +339,23 @@ class Edits:
         path = self._writable(raw)
         self._check_name(path)
         return path
+
+    def _rebuild(self, path: Path, rev: str, args: dict[str, Any]) -> Result:
+        """Save the new page of a report, made from the one that is still there.
+
+        It needs no review: `ArtifactOps` had the model see the report, and what a change does not
+        name stays as it was.
+
+        Raises:
+            OperationRefusedError: the file changed since the page was made.
+        """
+        rel = str(path.relative_to(self.root))
+        old = _content(path, rev)
+        if stamp(old.decode("utf-8", "replace")) != args["built"]:
+            raise OperationRefusedError(CHANGED, category="stale")
+        workspaces.update_file(self.root, rel, args["content"].encode(), revision=rev)
+        self.reads.pop(path, None)  # what was read is no longer there
+        return Result(f"Changed {rel}.")
 
     def _change(self, path: Path, rev: str, args: dict[str, Any]) -> Result:
         rel = str(path.relative_to(self.root))

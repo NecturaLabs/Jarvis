@@ -13,12 +13,11 @@ from jarvis.operations import (
     OperationError,
     OperationRefusedError,
     Result,
-    UncertainOutcomeError,
     request_scope,
 )
 from jarvis.policy import Origin
 from jarvis_host.pc.desktopapps import application_dirs
-from jarvis_host.pc.processes import ProcessOps
+from jarvis_host.pc.processes import ProcessOps, Window
 from jarvis_host.pc.rustprocesses import WITHIN_S, RustProcesses, process_ops
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
@@ -58,6 +57,7 @@ def _ops(
     proc: FakeProc,
     stopper: FakeStopper | None = None,
     spawns: CallerSpawns = SPAWNS,
+    windows: list[Window] | None = None,
 ) -> RustProcesses:
     return RustProcesses(
         script.link,
@@ -65,7 +65,7 @@ def _ops(
         proc=proc.root,
         uid=OWNER,
         self_pid=SELF,
-        windows=list,
+        windows=lambda: windows or [],
         stopper=stopper or FakeStopper(),
         clock=lambda: NOW,
         ticks_per_s=TICKS,
@@ -194,6 +194,19 @@ def test_the_program_learns_which_windows_a_call_may_close(program: Make, proc: 
         assert call["args"].items() >= (_LISTED | heard).items()
 
 
+def test_python_spares_the_users_windows_too_when_there_is_no_program(
+    program: Make, proc: FakeProc
+) -> None:
+    stopper = FakeStopper()
+    theirs = [Window(4242, "Notes", "orbit", "3", address="0xa1", stable="a1")]
+    ops = _ops(_absent(program), proc, stopper, windows=theirs)
+
+    with pytest.raises(OperationRefusedError, match="PC audio"):
+        ops.end(4242, "orbit", 500_000, force=False, foreign=True)
+
+    assert not stopper.sent
+
+
 @pytest.mark.parametrize("before", [_FOUND, _MAY], ids=["check", "stop"])
 @pytest.mark.parametrize("kind", ["refused", "operation"])
 def test_what_the_program_does_not_stop_is_not_stopped_by_python(
@@ -216,9 +229,11 @@ def test_a_process_is_not_told_to_stop_again_when_the_program_ended_with_the_cal
 ) -> None:
     stopper = FakeStopper()
 
-    with pytest.raises(UncertainOutcomeError, match="orbit may or may not have been told"):
-        _stopped(_ops(program(f"{_MAY}hear()\n"), proc, stopper))
+    said = _stopped(_ops(program(f"{_MAY}hear()\n"), proc, stopper))
 
+    assert "orbit may or may not have been told" in said.text
+    # A program and its window choose their names, so they are nobody's words but theirs.
+    assert (said.ok, said.uncertain, said.origin) == (False, True, Origin.PROCESS)
     assert (stopper.opened, stopper.sent) == ([], [])
 
 
@@ -243,7 +258,7 @@ def test_a_process_that_is_gone_has_ended_though_the_program_did_not_say_so(
     monkeypatch.setattr(script.link, "call", asked)
 
     assert _stopped(ops).text == "orbit has ended."
-    assert stopper.sent == []
+    assert not stopper.sent
 
 
 def test_python_stops_it_when_there_is_no_program(program: Make, proc: FakeProc) -> None:

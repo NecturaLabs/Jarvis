@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rust_reports import artifact_ops
 
 from jarvis import config
-from jarvis.artifacts import ArtifactOps
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -86,7 +86,7 @@ def test_an_artifact_of_this_request_can_be_deleted_until_somebody_changes_it(
     tmp_path: Path,
 ) -> None:
     turn = _turn(tmp_path)
-    ops = turn.registry(Registry(ArtifactOps.operations_for(tmp_path)))
+    ops = turn.registry(Registry(artifact_ops(tmp_path)))
     create, delete = ops.get("artifact_create"), ops.get("artifact_delete")
     assert create
     assert delete
@@ -215,7 +215,7 @@ def test_a_full_review_list_never_drops_an_earlier_hold(
 ) -> None:
     monkeypatch.setattr(edits, "MAX_COPIES", 1)
     turn = _turn(tmp_path)
-    ops = turn.registry(Registry(ArtifactOps.operations_for(tmp_path)))
+    ops = turn.registry(Registry(artifact_ops(tmp_path)))
     create, update = ops.get("artifact_create"), ops.get("artifact_update")
     assert create
     assert update
@@ -313,7 +313,7 @@ def test_a_write_nobody_confirmed_holds_what_would_follow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]
 ) -> None:
     turn = _turn(tmp_path)
-    ops = turn.registry(Registry(ArtifactOps.operations_for(tmp_path)))
+    ops = turn.registry(Registry(artifact_ops(tmp_path)))
     create = ops.get("artifact_create")
     assert create
     save = edits.workspaces.create_file
@@ -517,16 +517,17 @@ def test_commands_keep_write_access_after_arbitrary_prose(tmp_path: Path) -> Non
 @pytest.mark.parametrize("length", [200, 201, 131072])
 def test_web_artifact_content_budget(tmp_path: Path, length: int) -> None:
     turn = _turn(tmp_path)
-    ops = turn.registry(Registry(ArtifactOps.operations_for(tmp_path)))
+    ops = turn.registry(Registry(artifact_ops(tmp_path)))
     create, update = ops.get("artifact_create"), ops.get("artifact_update")
     assert create
     assert update
     content = "א" * length
-    rel = "artifacts/html/page.html"
+    rel = "artifacts/notes/page.md"
     with request_scope(foreign=False, words="Create and edit the page"):
         create.run(
             validate_args(
-                create, {"title": "Page", "category": "html", "kind": "html", "content": content}
+                create,
+                {"title": "Page", "category": "notes", "kind": "markdown", "content": content},
             )
         )
         assert (tmp_path / rel).read_text() == content
@@ -537,13 +538,9 @@ def test_web_artifact_content_budget(tmp_path: Path, length: int) -> None:
 
 
 def test_web_artifact_parts_are_atomic(tmp_path: Path) -> None:
-    op = (
-        _turn(tmp_path)
-        .registry(Registry(ArtifactOps.operations_for(tmp_path)))
-        .get("artifact_create")
-    )
+    op = _turn(tmp_path).registry(Registry(artifact_ops(tmp_path))).get("artifact_create")
     assert op
-    path = tmp_path / "artifacts/html/page.html"
+    path = tmp_path / "artifacts/notes/page.md"
     with request_scope(foreign=False, words="Build a read-only dashboard"):
 
         def send(part: int, text: str, *, more: bool) -> None:
@@ -552,8 +549,8 @@ def test_web_artifact_parts_are_atomic(tmp_path: Path) -> None:
                     op,
                     {
                         "title": "Page",
-                        "category": "html",
-                        "kind": "html",
+                        "category": "notes",
+                        "kind": "markdown",
                         "content": text,
                         "part": part,
                         "more": more,
@@ -652,14 +649,14 @@ def test_explicit_site_target_never_falls_back_to_a_namesake(tmp_path: Path, tar
 
 def test_web_multipart_update_review_and_concurrent_change(tmp_path: Path) -> None:
     turn = _turn(tmp_path)
-    ops = turn.registry(Registry(ArtifactOps.operations_for(tmp_path)))
+    ops = turn.registry(Registry(artifact_ops(tmp_path)))
     create = ops.get("artifact_create")
     update = ops.get("artifact_update")
     assert create
     assert update
-    path = "artifacts/html/example.html"
+    path = "artifacts/notes/example.md"
     with request_scope(foreign=False, words="Create and update the page."):
-        create.run({"category": "html", "kind": "html", "title": "Example", "content": "old"})
+        create.run({"category": "notes", "kind": "markdown", "title": "Example", "content": "old"})
         update.run({"path": path, "part": 1, "content": "<main>", "more": True})
         last = {"path": path, "part": 2, "content": "New</main>", "more": False}
         with pytest.raises(OperationRefusedError, match="review="):
@@ -731,14 +728,14 @@ def test_the_goal_in_a_record_of_an_earlier_version_is_taken_up(tmp_path: Path) 
 
 def test_steer_discards_incomplete_artifact_and_keeps_replacement_separate(tmp_path: Path) -> None:
     turn = _turn(tmp_path)
-    op = turn.registry(Registry(ArtifactOps.operations_for(tmp_path))).get("artifact_create")
+    op = turn.registry(Registry(artifact_ops(tmp_path))).get("artifact_create")
     assert op
-    args = {"title": "Demo", "category": "html", "kind": "html"}
+    args = {"title": "Demo", "category": "notes", "kind": "markdown"}
     with request_scope(foreign=False, words="Create a page"):
         op.run({**args, "part": 1, "content": "abandoned", "more": True})
         turn.words_added()
         op.run({**args, "part": 1, "content": "new", "more": False})
-    assert (tmp_path / "artifacts/html/demo.html").read_text() == "new"
+    assert (tmp_path / "artifacts/notes/demo.md").read_text() == "new"
 
 
 def test_continued_goal_keeps_the_project_for_files_and_commands(tmp_path: Path) -> None:

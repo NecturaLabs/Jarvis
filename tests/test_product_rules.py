@@ -70,12 +70,10 @@ SUBPROCESS_FILES = {
     "`jarvisctl update` and `jarvisctl plugins` start (git, uv, systemctl, the updated Jarvis)",
     "jarvis_host/cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, "
     "and `systemctl --user show` for when a unit started",
-    "jarvis_host/cli/run.py": "`systemctl --user show` of the model server's unit, read by the "
-    "keeper that starts it again when it stopped",
     "jarvis_host/cli/setup.py": "`systemctl --user` to enable and start the units `jarvisctl "
     "setup` wrote, and `xdg-open` for the Spotify login link",
-    "jarvis_host/cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the "
-    "start, stop, restart and `reset-failed` the commands ask for",
+    "jarvis_host/cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, "
+    "`show`, and the start, stop, restart and `reset-failed` the commands ask for",
     "jarvis_host/audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and "
     "`playerctl` with the fixed arguments of `pc_volume` and `pc_media`",
     "jarvis_host/audio/mic.py": "pw-record, for the microphone and for each app stream `AppAudio` "

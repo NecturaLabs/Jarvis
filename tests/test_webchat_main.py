@@ -2,9 +2,11 @@
 
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
+from contextlib import closing
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -209,6 +211,8 @@ def test_preview_wires_unlimited_account_and_usage_recording(
         monkeypatch, tmp_path, "--local", "--workspaces", str(tmp_path / "ws"), "--fuse2fs", "test"
     )
     (site,) = sites
+    with closing(sqlite3.connect(site.artifact_store().file)) as db:  # nobody asked for it yet
+        assert db.execute("SELECT count(*) FROM built_since").fetchone() == (1,)
     assert site.chat.sandbox is not None
     assert site.chat.on_spent is not None
     assert site.chat.on_workspace_written is not None

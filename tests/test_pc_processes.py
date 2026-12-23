@@ -52,7 +52,7 @@ from jarvis_host.pc.processes import (
     hyprland_windows,
 )
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
-from jarvis_host.services import STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -620,9 +620,10 @@ def test_the_programs_protected_by_their_name_s_start(name: str) -> None:
 
 def test_the_jarvis_units_are_protected() -> None:
     assert set(PROTECTED_UNITS) == {
-        "jarvis.service",
-        "jarvis-speech.service",
-        "jarvis-strata.service",
+        JARVIS_UNIT,
+        SPEECH_UNIT,
+        STRATA_UNIT,
+        WEBCHAT_UNIT,
     }
 
 
@@ -835,7 +836,7 @@ def test_a_login_shell_is_never_listed(proc: FakeProc) -> None:
     assert "PID 1300" not in text
 
 
-@pytest.mark.parametrize("unit", ["jarvis.service", "jarvis-strata.service"])
+@pytest.mark.parametrize("unit", PROTECTED_UNITS)
 @pytest.mark.usefixtures("owner_request")
 def test_the_jarvis_units_processes_are_never_listed(proc: FakeProc, unit: str) -> None:
     cgroup = f"0::/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}"

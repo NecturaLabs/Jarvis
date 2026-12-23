@@ -49,9 +49,9 @@ use tokio::{
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
 pub const PROTOCOL: u32 = 3;
-/// The longest line Python may send: a query and an address are far shorter. As `LONGEST_LINE` in
-/// `jarvis_host/toolprogram.py`.
-const LONGEST_LINE: u64 = 256 * 1024;
+/// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
+/// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.
+const LONGEST_LINE: u64 = 1792 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
 const LONGEST_NAME: usize = 200;
@@ -547,6 +547,19 @@ impl Program {
         if jarvis_tools_processes::knows(&call.name) {
             let work = move || jarvis_tools_processes::call(&call.name, call.args, call.setting);
             // An empty one: it failed inside, and whether it stopped a process is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if jarvis_tools_artifacts::knows(&call.name) {
+            let Call {
+                name,
+                args,
+                setting,
+                stop,
+                ..
+            } = call;
+            let work = move || jarvis_tools_artifacts::call(&name, args, setting, &stop);
+            // An empty one: it failed inside, and what it did until then is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }

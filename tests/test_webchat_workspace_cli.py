@@ -18,9 +18,12 @@ from gateway_client import Computer
 from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
+from jarvis.contract import TEXTS
 from jarvis.model import ModelStatus, StrataModel
 from jarvis_host import enginelink
-from jarvis_host.webchat import workspace_api
+from jarvis_host.reports import MISSING, BuiltReports
+from jarvis_host.toolprogram import ToolProgram
+from jarvis_host.webchat import artifact_api, gateway_reports, workspace_api
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
@@ -523,6 +526,45 @@ def test_a_computer_writes_reads_renames_and_deletes_a_file(ws_server: Workspace
         gone = {"path": "next.txt", "revision": moved["revision"]}
         assert cli.post(base + "delete-if-current", json=gone).json() == {"deleted": "next.txt"}
         assert cli.get(base + "file", params={"path": "next.txt"}).status_code == 404
+
+
+def test_a_host_from_before_saves_nothing_of_a_report(
+    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without these two, the routes are what they were before a host built the pages.
+    monkeypatch.setattr(gateway_reports, "with_page", lambda _chat, _profile, body, **_more: body)
+    monkeypatch.setattr(
+        gateway_reports, "with_report", lambda _chat, _profile, answer, **_more: answer
+    )
+    base, path = "/gateway/v1/workspace/", "artifacts/plans/garden.html"
+    old = {"path": path, "content": "<p>Made before", "overwrite": False}
+    sections = [{"name": "Goal", "icon": "goal", "content": "A pond."}]
+    report = {"kind": "plan", "title": "Garden", "sections": sections}
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        made = cli.post(base + "create", json={"path": path, "report": report, "overwrite": False})
+        assert (made.status_code, made.json()["error"]) == (400, TEXTS["files"]["content"])
+        assert cli.get(base + "file", params={"path": path}).status_code == 404
+        assert cli.post(base + "create", json=old).status_code == 200
+        read = cli.get(base + "file", params={"path": path}).json()
+        change = {"path": path, "report": {"status": "Begun"}, "revision": read["revision"]}
+        changed = cli.post(base + "update", json=change)
+        assert (changed.status_code, changed.json()["error"]) == (400, TEXTS["files"]["content"])
+        assert cli.get(base + "file", params={"path": path}).json() == read
+
+
+def test_without_the_program_a_report_is_not_the_clients_fault(
+    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    none = BuiltReports(lambda: ToolProgram(tmp_path / "none"))
+    monkeypatch.setattr(artifact_api, "builder", lambda: none)
+    sections = [{"name": "Goal", "icon": "goal", "content": "A pond."}]
+    report = {"kind": "plan", "title": "Garden", "sections": sections}
+    body = {"path": "artifacts/plans/garden.html", "report": report}
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        made = cli.post("/gateway/v1/workspace/create", json=body)
+        assert (made.status_code, made.json()["error"]) == (503, MISSING)
+        read = cli.get("/gateway/v1/workspace/file", params={"path": body["path"]})
+        assert read.status_code == 404
 
 
 def test_internal_folders_cannot_be_requested_directly(ws_server: WorkspaceServer) -> None:

@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import pages from "@contracts/pages.json";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ArtifactFrame } from "../src/components/ArtifactFrame";
@@ -24,14 +22,4 @@ test("a document in a frame gets no right that reaches the page around it", () =
   expect(rights).toEqual(pages.document.rights);
   for (const right of ["allow-same-origin", "allow-top-navigation", "allow-forms", "allow-modals"])
     expect(rights?.some((has) => has.startsWith(right))).toBe(false);
-});
-
-test("the scripts of the shipped templates are the ones that may run", () => {
-  for (const name of ["report", "plan"]) {
-    const html = readFileSync(`${import.meta.dir}/../../packages/jarvis/src/jarvis/prompts/templates/artifact-${name}.html`, "utf8");
-    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((found) => found[1] ?? "");
-    expect(scripts).toHaveLength(1);
-    for (const script of scripts)
-      expect(pages.document.scripts).toContain(`sha256-${createHash("sha256").update(script).digest("base64")}`);
-  }
 });

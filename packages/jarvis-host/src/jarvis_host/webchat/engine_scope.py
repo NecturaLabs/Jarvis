@@ -141,7 +141,7 @@ class RequestLimits:
         """Return the `checked` answer for an edit or command of the engine."""
         asked = dict(args)
         if isinstance(path := asked.get("path"), str):
-            asked["path"] = path.removeprefix(f"{WORKSPACE}/")
+            asked["path"] = path.strip().removeprefix(f"{WORKSPACE}/")  # as the engine reads it
         try:
             with self._lock, handling(self.request):
                 allowed = self._checked().allow(name, asked)

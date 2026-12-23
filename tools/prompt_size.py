@@ -202,19 +202,19 @@ def sizes_for(
     return found
 
 
-def web_size(base: config.Config, program: Path) -> Sizes:
-    """Measure the system message and the schemas of a request of Jarvis Web, on its engine.
+def web_request(base: config.Config, program: Path, *, vision: bool = False) -> dict[str, Any]:
+    """Return the first request that Jarvis Web's engine sends to the model.
 
     It is offered a browser, whatever this computer has.
     """
-    captured: list[dict[str, Any]] = []
+    captured: list[str] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(
                 200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
             )
-        captured.append(json.loads(request.content))
+        captured.append(request.content.decode())
         choice = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
         return httpx.Response(200, content=f"data: {json.dumps(choice)}\n\ndata: [DONE]\n\n")
 
@@ -227,8 +227,22 @@ def web_size(base: config.Config, program: Path) -> Sizes:
                 transport=httpx.MockTransport(reply),
             )
             browser = Path("/usr/bin/true")
-            web_turn(model, [], "Hello", program=program, profile=root / "p1", browser=browser)
+            web_turn(
+                model,
+                [],
+                "Hello",
+                program=program,
+                profile=root / "p1",
+                browser=browser,
+                vision=vision,
+            )
     (body,) = captured
+    return json.loads(body)
+
+
+def web_size(base: config.Config, program: Path) -> Sizes:
+    """Measure the system message and the schemas of a request of Jarvis Web, on its engine."""
+    body = web_request(base, program)
     tools = body.get("tools", [])
     size = tokens(json.dumps(tools))
     everything = (GroupSize("all", len(tools), size),)

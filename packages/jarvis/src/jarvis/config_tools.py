@@ -12,8 +12,9 @@ class ToolsConfig(BaseModel):
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
-    windows and installed programs, `memory` long-term memory, `commands` shell commands, and
-    `processes` running programs. Empty `program`: the one built in the checkout's `host-rs/`.
+    windows and installed programs, `memory` long-term memory, `commands` shell commands,
+    `processes` running programs, and `artifacts` what Jarvis saves under `artifacts/`. Empty
+    `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -26,6 +27,7 @@ class ToolsConfig(BaseModel):
     memory: Literal["python", "rust"] = "python"
     commands: Literal["python", "rust"] = "python"
     processes: Literal["python", "rust"] = "python"
+    artifacts: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
@@ -40,4 +42,5 @@ class ToolsConfig(BaseModel):
             memory="python",
             commands="python",
             processes="python",
+            artifacts="python",
         )

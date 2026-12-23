@@ -122,7 +122,7 @@ impl<H: Host> Runtime<H> {
                 && !self.host.settings().denies("artifact_create")
             {
                 out.push_str(
-                    "\nFor detailed research reports or plans, write a local .md file on this PC with write_file; if the user explicitly asks for an artifact, load artifacts via use_tools and save a frontend-designed one-page sidebar-navigation HTML report on Jarvis Web with artifact_create (private by default unless visibility is specified). Answer quick single-fact lookups directly in chat.",
+                    "\nFor detailed research reports or plans, write a local .md file on this PC with write_file; if the user explicitly asks for an artifact, load artifacts via use_tools and save it on Jarvis Web with artifact_create as kind report or plan (private by default unless visibility is specified). Answer quick single-fact lookups directly in chat.",
                 );
             } else {
                 out.push_str(

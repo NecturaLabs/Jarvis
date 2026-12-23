@@ -17,7 +17,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis import contract
-from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES
 from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -28,6 +28,7 @@ from jarvis.operations import (
     Result,
     UncertainOutcomeError,
     current_request,
+    reached,
 )
 from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
 from jarvis.transcript import SESSION_ID
@@ -38,7 +39,6 @@ from jarvis_host.webchat.edits import (
     MAX_COPIES,
     Edits,
     ReviewRequiredError,
-    fully_delivered,
     scan,
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
@@ -470,6 +470,8 @@ class Proof:
             op = replace(op, run=partial(self._present, op))
         if op.name == "site_manage":
             return op
+        if op.name == "artifact_list":
+            return replace(op, run=partial(self.edits.show, op), concurrent=False)
         return self._guard(op)
 
     def _guard(self, op: Operation) -> Operation:
@@ -480,17 +482,17 @@ class Proof:
             desc = op.description
             if op.name == "artifact_create":
                 props.pop("overwrite", None)
-                desc = (
-                    "Save a requested artifact. Use workspace files for sites and chat for "
-                    "descriptions."
-                )
+                desc += " Only on request: a description or idea belongs in chat."
             else:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
-                desc += " Read all parts. Inspect removals and return the review code."
+                desc += (
+                    " Show it first (artifact_list). For a file, inspect removals and return the "
+                    "review code."
+                )
             props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
             props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
             props["more"] = {"type": "boolean"}
-            desc += " 256 KiB UTF-8. Start part=1, same target, more=true until last."
+            desc += " Content may come in parts: part=1 first, more=true until last."
             op = replace(
                 op,
                 parameters={**op.parameters, "properties": props},
@@ -595,7 +597,7 @@ class Proof:
         )
         inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
         artifact = name.startswith("artifact_") or target.is_relative_to(
-            self.edits.root / "artifacts"
+            self.edits.root / ARTIFACTS_DIR
         )
         if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
@@ -986,7 +988,7 @@ class Proof:
         def delivered(body: str) -> None:
             if result.delivered:
                 result.delivered(body)
-            if not check.revision or not fully_delivered(result, body):
+            if not check.revision or not reached(result, body):
                 return
             if result.truncated:
                 return

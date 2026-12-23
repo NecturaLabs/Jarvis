@@ -63,7 +63,8 @@
     "units": [
       ["jarvis.service", "Jarvis's voice service"],
       ["jarvis-strata.service", "the model server Jarvis thinks with"],
-      ["jarvis-speech.service", "the speech models Jarvis talks with"]
+      ["jarvis-speech.service", "the speech models Jarvis talks with"],
+      ["jarvis-webchat.service", "Jarvis Web, which other people may be using"]
     ],
     "rules": {
       "init": "PID 1, the system's service manager",

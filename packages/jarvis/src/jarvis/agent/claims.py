@@ -11,12 +11,13 @@ from jarvis.agent.constants import (
     MODEL_DOWN,
     MODEL_MISSING,
     MODEL_NO_ROOM,
+    MODEL_OFF,
     REMOTE_MODEL_DOWN,
 )
 from jarvis.contract import REPLIES
 from jarvis.jsonutil import obj
 from jarvis.memory import ANSWERED, HOW
-from jarvis.model import ModelMemoryError, ModelMissingError, RemoteModelError
+from jarvis.model import ModelMemoryError, ModelMissingError, ModelOffError, RemoteModelError
 from jarvis.operations import AGENT_ARGS
 
 if TYPE_CHECKING:
@@ -473,6 +474,8 @@ def model_failure(error: Exception) -> str:
         return REMOTE_MODEL_DOWN
     if isinstance(error, ModelMemoryError):
         return MODEL_NO_ROOM
+    if isinstance(error, ModelOffError):
+        return MODEL_OFF
     return MODEL_MISSING if isinstance(error, ModelMissingError) else MODEL_DOWN
 
 

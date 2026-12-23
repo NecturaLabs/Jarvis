@@ -189,10 +189,12 @@ def test_the_web_is_measured_by_a_request_of_its_engine(
     (web,) = json.loads(capsys.readouterr().out)
     assert web["channel"] == "web"
     assert web["tool_count"] > 0
-    assert 0 < web["tools"] <= 8000
+    assert 0 < web["tools"] <= 8600
     assert web["system_prompt"] > 0
+    # 750 more since 2026-12-23 (ADR 0085): the model gives the parts of a report or plan, where it
+    # read and wrote a page of about 10,000 tokens each.
     # Every tool and every guide's line. Keep details on demand.
-    assert web["first_call"] <= 10650
+    assert web["first_call"] <= 11350
 
 
 def test_client_size_measures_what_the_native_client_embeds(
