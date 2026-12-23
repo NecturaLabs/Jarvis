@@ -14,11 +14,14 @@ from typing import TYPE_CHECKING, Any, Literal
 from jarvis import (
     __version__,
     efforts,
+    offers,
+    operationdata,
     paths,
     replyguard,
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.audit import AuditLog
+from jarvis.contract import TEXTS
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -36,7 +39,6 @@ from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[usel
 from jarvis.pictures import PictureCache
 from jarvis.policy import OpClass
 from jarvis.ratelimit import ActionRate
-from jarvis.todos import NAME as TODO_NAME
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.toolgroups import USE_TOOLS
@@ -54,7 +56,7 @@ from jarvis_host import (
 )
 from jarvis_host import modes as mode_state
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
-from jarvis_host.media import download, rustmedia
+from jarvis_host.media import rustmedia
 from jarvis_host.pc import hearing
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
@@ -97,8 +99,6 @@ from jarvis_host.personaprompt import (
     persona_block,
     voice_note,
 )
-from jarvis_host.recording import NAME as RECORD_NAME
-from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
 from jarvis_host.rustabout import about_ops
 from jarvis_host.rustartifacts import artifact_operations
@@ -114,7 +114,7 @@ from jarvis_host.services import StrataSetupError, read_run_config, reads_pictur
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
 from jarvis_host.spotify.rustspotify import spotify_ops
-from jarvis_host.voices import SET_VOICE, with_voice
+from jarvis_host.voices import with_voice
 from jarvis_host.web import browser, browserops, preview
 from jarvis_host.web.online import web_ops
 from jarvis_host.web.ops import Found, WebOps
@@ -130,13 +130,16 @@ if TYPE_CHECKING:
     from jarvis_host.owner import OwnerDetails
     from jarvis_host.pc.watch import ScreenWatch
     from jarvis_host.persona import PersonaStore
+    from jarvis_host.recording import OutputRecorder
     from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.voices import VoiceControl
 
 
 log = logging.getLogger(__name__)
 
-CHARS_PER_REPLY_TOKEN = 8  # generous: the token cap, not this, keeps a reply to length
+CHARS_PER_REPLY_TOKEN: int = operationdata.INDEX["answer"][
+    "token_characters_most"
+]  # generous: the token cap, not this, keeps a reply to length
 WORDS_PER_TOKEN = 0.5  # a cautious count of English words a reply token holds
 
 type Channel = Literal["voice", "chat"]
@@ -677,9 +680,10 @@ def pc_audio_heard(config: Config) -> str:
     """Say whose audio PC audio is, as `audio.pc_audio_apps` sets it ("what discord plays")."""
     apps = list(config.audio.pc_audio_app_names)
     if not apps:
-        return "everything the PC plays"
-    names = ", ".join(apps[:-1]) + " and " + apps[-1] if len(apps) > 1 else apps[0]
-    return f"what {names} {'play' if len(apps) > 1 else 'plays'}"
+        return TEXTS["pc_audio"]["heard_all"]
+    if len(apps) == 1:
+        return TEXTS["pc_audio"]["heard_one"].format(apps=apps[0])
+    return TEXTS["pc_audio"]["heard_some"].format(apps=", ".join(apps[:-1]) + " and " + apps[-1])
 
 
 def _pc_audio_rule(config: Config, channel: Channel) -> str:
@@ -740,6 +744,30 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     return Limits.of(section, config.strata.context)
 
 
+def _offer(  # ruff: ignore[too-many-parameters] - what the flags are made from
+    config: Config,
+    front: str | None,
+    channel: Channel,
+    limits: Limits,
+    *,
+    coding: bool,
+    previews: bool,
+) -> offers.Offer:
+    """Return the tools that belong to `front` on `channel` under these settings.
+
+    The other flags of a rule say that something is there: without it no tool is made at all.
+    """
+    flags = {
+        "acts": previews or front != WEB_VIA,
+        "coding_shell": coding and front != WEB_VIA,  # the web has a shell of its own
+        "listen_to_pc": config.audio.listen_to_pc,
+        "routed": limits.tools == "routed",
+        "switches": switches_itself(config, channel),
+        "transcripts": config.privacy.transcripts,
+    }
+    return offers.offer(front, channel, frozenset(flag for flag, on in flags.items() if not on))
+
+
 def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
     config: Config,
     spotify: list[Operation],
@@ -765,15 +793,20 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     todos: TodoList | None = None,
     additional: Sequence[Operation] = (),
     reported_model: str | None = None,
-    web_turn: bool = False,
+    front: str | None = None,
     reloads: bool = True,
 ) -> Registry:
     """Return the operations for a channel, sized to its limits.
 
-    Apply `off` before computing groups and skill prerequisites. Both modes can share search
-    results, browser sessions and the chat's todo list. Web uses only shipped guides, with
-    preview actions restricted to the private session. A registry reset forgets search results.
+    Which of them `front` has, and their order, is in `contracts/operations/` (`offers`); None is
+    the channel as such. Apply `off` before computing groups and skill prerequisites. Both modes can
+    share search results, browser sessions and the chat's todo list. Web uses only shipped guides,
+    with preview actions restricted to the private session. A registry reset forgets search results.
     """
+    web_turn = front == WEB_VIA
+    offer = _offer(
+        config, front, channel, limits, coding=coding, previews="browser_preview" not in off
+    )
     room = limits.tool_text_chars - PAGE_HEADROOM
     pages = room if channel == "chat" else min(config.research.page_chars, room)
     web = config.model_copy(
@@ -817,7 +850,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             max_chars=limits.tool_text_chars,
             author=config.persona.name,
         )
-        if coding and channel == "chat"
+        if "run_command" in offer and not web_turn
         else None
     )
     ops = [
@@ -853,13 +886,13 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             HearingOps(
                 listening, heard=pc_audio_heard(config), max_chars=limits.tool_text_chars
             ).operations()
-            if channel == "voice" and config.audio.listen_to_pc
+            if "pc_audio_listen" in offer
             else []
         ),
-        *([audio_authority.operation()] if channel == "voice" and audio_authority else []),
-        *([quiet_operation()] if channel == "voice" else []),
-        *([recording.operation()] if channel == "voice" and recording is not None else []),
-        *([voice_control.operation()] if channel == "voice" and voice_control is not None else []),
+        *([] if audio_authority is None else [audio_authority.operation()]),
+        quiet_operation(),
+        *([] if recording is None else [recording.operation()]),
+        *([] if voice_control is None else [voice_control.operation()]),
         (persona or persona_store(config.tools, person=person)).operation(spoken=not web_turn),
         (notes or notes_store(config.tools, paths.notes_file(), person=person)).operation(),
         *memory.operations(),
@@ -867,17 +900,15 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         (forgetter or Forgetter()).operation(),
         *(
             [(transcripts or transcript_search(config.tools, web=web_turn)).operation(room=room)]
-            if config.privacy.transcripts
+            if "search_transcripts" in offer
             else []
         ),
+        *([todo_operation(todos or TodoList())] if "todo_write" in offer else []),
         *(
-            [
-                todo_operation(todos or TodoList()),
-                *artifact_operations(
-                    config.tools, files_boundary(config).workspace, limits.tool_text_chars
-                ),
-            ]
-            if channel == "chat"
+            artifact_operations(
+                config.tools, files_boundary(config).workspace, limits.tool_text_chars
+            )
+            if "artifact_create" in offer
             else []
         ),
         *sing_ops(config, channel, voice_running, speech_voice).operations(),
@@ -885,16 +916,18 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *([think] if (think := think_operation(limits)) is not None else []),
         *(
             [switch_operation(config, coding=coding, reloads=reloads)]
-            if switches_itself(config, channel)
+            if "switch_model" in offer
             else []
         ),
         no_action_operation(
             limits.reply_tokens * CHARS_PER_REPLY_TOKEN, allow_repeat=channel == "voice"
         ),
     ]
-    if web_turn and "browser_preview" in off:
-        off = {*off, "browser_act"}
-    ops = [online.addresses.withheld(op) for op in ops if op.name not in off]
+    ops = [
+        online.addresses.withheld(op)
+        for op in offer.kept((op.name, op) for op in ops)
+        if op.name not in off
+    ]
     offered = frozenset(op.name for op in ops)
     online.browser_offered = "browser_open" in offered
     ops = [
@@ -902,9 +935,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         for op in ops
         for fitted in (read_skill(offered) if op.name == "read_skill" else [op])
     ]
-    if limits.tools == "routed":
-        groups = [group.name for group in Registry(ops).groups()]
-        ops.insert(-1, use_tools_operation(groups))
+    if USE_TOOLS in offer:
+        ops.append(use_tools_operation([group.name for group in Registry(ops).groups()]))
+        ops = offer.kept((op.name, op) for op in ops)
     return Registry(
         ops,
         resets=(
@@ -925,38 +958,34 @@ def switches_itself(config: Config, channel: Channel) -> bool:
     return config.coding.chat.auto if channel == "chat" else config.coding.voice.auto
 
 
-# Operations offered only when their files or programs are installed (and the browser switched on),
-# known to `boundaries.classes` either way.
-INSTALLED_ONLY = frozenset({"read_skill", "os_skill", *browserops.NAMES})
-# ... and only while a setting turns them on (`audio.listen_to_pc`, `tools = "routed"`) or in the
-# voice service (the screen watches).
-SETTING_ONLY = frozenset(
+# Operations that `boundaries.classes` may name also while they are not offered: what they need is
+# not installed here, a setting turns them off, or only the voice service or coding mode has them.
+SOMETIMES = offers.needing(
     {
-        "pc_audio_listen",
-        AUDIO_AUTHORITY,
-        SWITCH_MODEL,
-        USE_TOOLS,
-        "pc_watch",
-        "pc_watches",
-        "pc_watch_stop",
-        RECORD_NAME,
-        SET_VOICE,
+        "authority",
+        "browser",
+        "coding_shell",
+        "listen_to_pc",
+        "os_guides",
+        "recording",
+        "routed",
+        "skills",
+        "switches",
+        "voice_control",
+        "watching",
     }
 )
-# ... and only in coding mode (`run_command`, which also needs `bwrap`).
-CODING_ONLY = frozenset({"run_command", "stop_command"})
 # Each way a channel's tools are offered: the voice, the chat, and the chat in coding mode.
 CHANNEL_VIEWS: tuple[tuple[Channel, bool], ...] = (
     ("voice", False),
     ("chat", False),
     ("chat", True),
 )
-# Tools whose result is a sound, and the voice-channel callers that cannot play one (`jarvisctl -p`
-# prints its reply): they are not offered there, so nothing is made only to be thrown away.
-MAKES_SOUND = frozenset({"sing"})
-SOUNDLESS = frozenset({"ask", "speech-test", "acp"})
-# Chat-style callers: typed requests answered in writing, with the chat's limits.
-WRITTEN = frozenset({"acp", "web"})
+
+
+def channel_of(front: str | None) -> Channel:
+    """Return the channel a front end uses; the voice service's own when it names none."""
+    return "chat" if front is not None and offers.FRONTS.get(front) == "chat" else "voice"
 
 
 def shared_turns(config: Config, via: str | None) -> Session | None:
@@ -993,15 +1022,6 @@ def _start_shared_conversation(session: Session) -> None:
             log.warning("the old turns file could not be removed: %s", exc)
 
 
-# Tools that show a picture in the browser chat, which `jarvisctl acp` has no place for.
-SHOWS_PICTURES = frozenset({"image_search", "show_image"})
-# Front ends that show the todo list: an ACP client's plan (`jarvisctl acp`) and the browser chat's
-# list above the reply, which carries a long run.
-SHOWS_TODOS = frozenset({"acp", "web"})
-# How Jarvis answers, not tools: never switched off.
-ALWAYS_OFFERED = frozenset({"no_action", "think_harder", "stay_quiet", USE_TOOLS})
-
-
 def switched_off(config: Config) -> set[str]:
     """Return the operations `boundaries.classes` sets to `deny`: they are not even offered."""
     return {name for name, cls in config.boundaries.classes.items() if cls == OpClass.DENY.value}
@@ -1022,9 +1042,7 @@ def unknown_overrides(config: Config, spotify: list[Operation]) -> list[str]:
         "site_manage",
         "workspace_download",
         "ask_owner",  # legacy: a config that switched the old chat window's picker off still loads
-        *INSTALLED_ONLY,
-        *SETTING_ONLY,
-        *CODING_ONLY,
+        *SOMETIMES,
     }
     for channel, coding in CHANNEL_VIEWS:
         registry = channel_registry(
@@ -1128,19 +1146,13 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
     """Return the operations an agent offers in a mode, without what is switched off.
 
     `config` is the mode's own (`mode_state.effective`). A tool switched off is not offered at all:
-    by `boundaries.classes`, by coding mode's `tools_off`, `sing` where the caller cannot play a
-    sound (`via`), the picture tools where it cannot show one (`jarvisctl acp`), the todo list
-    (`todo_write`) where nothing shows it (`SHOWS_TODOS`), `media_download` where none could say how
-    it ended (`jarvisctl -p`, `jarvisctl acp`), and `switch_model` where the agent cannot switch.
-    `reloads` says whether its switch loads a model.
+    by `boundaries.classes`, by coding mode's `tools_off`, one the caller (`via`) has no use for
+    (`offers`), and `switch_model` where the agent cannot switch. `reloads` says whether its switch
+    loads a model.
     """
     off: set[str] = {
         *switched_off(config),
         *(config.coding.tools_off if coding else ()),
-        *(MAKES_SOUND if via in SOUNDLESS else ()),
-        *(SHOWS_PICTURES if via == "acp" else ()),
-        *(() if via in SHOWS_TODOS else {TODO_NAME}),
-        *({download.NAME} if via in download.NO_NOTICE else ()),
     }
     if not can_switch:
         off.add(SWITCH_MODEL)
@@ -1167,7 +1179,7 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
         todos=todos,
         additional=additional,
         reported_model=reported_model,
-        web_turn=via == "web",
+        front=via,
         reloads=reloads,
         off=off,  # a tool switched off is not offered at all, nor counted in the router's groups
     )
@@ -1215,7 +1227,7 @@ def _check_overrides(config: Config, operations: list[Operation]) -> None:
             "fix the name or remove it"
         )
         raise SetupError(msg)
-    if core := sorted(switched_off(config) & ALWAYS_OFFERED):
+    if core := sorted(switched_off(config) & offers.ALWAYS):
         msg = (
             f"boundaries.classes switches off {', '.join(core)}, which is how Jarvis answers, "
             "not a tool; remove it"
@@ -1305,15 +1317,16 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     available = ops.operations()
     audit = _tagged_audit(via, session, config.privacy)
     _check_overrides(config, available)
-    channel: Channel = "chat" if via in WRITTEN else "voice"
+    channel = channel_of(via)
     from jarvis_host.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
 
     watch = (
         _screen_watch(config.tools, audit) if via in {None, VOICE_VIA} else None
     )  # only the voice's
-    elsewhere = via in {*WRITTEN, "ask"}  # the voice service says reminders; is one running?
+    # The voice service says reminders; is one running?
+    elsewhere = channel == "chat" or via == "ask"
     shared_profile = mode is not None and not mode_state.own_model(config)
-    todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
+    todos = TodoList() if channel == "chat" else None  # both modes share them: one conversation
     # Made before the agent, which is made below, after the operations.
     web_turn = via == WEB_VIA
     forgetter, transcripts = Forgetter(), transcript_search(config.tools, web=web_turn)

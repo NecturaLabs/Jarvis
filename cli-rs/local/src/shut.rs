@@ -5,8 +5,14 @@ use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 /// An accent is stored with its letter or apart from it, and both look the same.
+/// Windows takes both `/` and `\` between folders.
 fn one_form(name: &str) -> String {
-    name.nfc().collect()
+    let name = name.nfc();
+    if cfg!(windows) {
+        name.map(|c| if c == '\\' { '/' } else { c }).collect()
+    } else {
+        name.collect()
+    }
 }
 
 #[derive(Default)]

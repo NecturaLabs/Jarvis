@@ -3,6 +3,7 @@
   "operations": {
     "artifact_create": {
       "description": "Save a new artifact: a report or plan, whose page Jarvis designs from your sections, or Markdown notes or code in content. Findings or a comparison to keep or pass on is a report. Any other page is a Site (site_manage).",
+      "offered": {"channel": "chat", "when": ["workspace"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -56,6 +57,17 @@
         "required": ["title", "category", "kind"],
         "additionalProperties": false
       },
+      "web": {
+        "more": " Only on request: a description or idea belongs in chat. Content may come in parts: part=1 first, more=true until last.",
+        "properties": {
+          "overwrite": null,
+          "content": {"maxLength": "{limits.artifact.bytes}"},
+          "part": {"type": "integer", "minimum": 1, "maximum": "{limits.artifact.parts}"},
+          "more": {"type": "boolean"}
+        },
+        "verbatim": ["content"],
+        "hashed": ["content"]
+      },
       "summary": "save artifact {title}",
       "prepares": true,
       "audit_text": false,
@@ -64,6 +76,7 @@
     },
     "artifact_update": {
       "description": "Change an artifact by its path. Of a report or plan give only what changes, and of any other file its whole new content.",
+      "offered": {"channel": "chat", "when": ["workspace"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -109,6 +122,17 @@
         "required": ["path"],
         "additionalProperties": false
       },
+      "web": {
+        "more": " Show it first (artifact_list). For a file, inspect removals and return the review code. Content may come in parts: part=1 first, more=true until last.",
+        "properties": {
+          "review": {"type": "string", "pattern": "[0-9a-f]{16}"},
+          "content": {"maxLength": "{limits.artifact.bytes}"},
+          "part": {"type": "integer", "minimum": 1, "maximum": "{limits.artifact.parts}"},
+          "more": {"type": "boolean"}
+        },
+        "verbatim": ["content"],
+        "hashed": ["content"]
+      },
       "summary": "update artifact {path}",
       "prepares": true,
       "audit_text": false,
@@ -117,6 +141,7 @@
     },
     "artifact_list": {
       "description": "List saved artifacts, or show the one at path, or its section or part.",
+      "offered": {"channel": "chat", "when": ["workspace"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -132,6 +157,7 @@
     },
     "artifact_delete": {
       "description": "Delete one saved artifact under artifacts/ by its workspace path.",
+      "offered": {"channel": "chat", "when": ["workspace"]},
       "parameters": {
         "type": "object",
         "properties": {"path": {"type": "string", "pattern": "{path}"}},
@@ -145,6 +171,7 @@
     },
     "site_manage": {
       "description": "Build and host a web app, or a page that needs its own design, as a Site: list, inspect, stage the final build after checks, or resume an expired one ({limits.site.hours_default}h default, {limits.site.hours_max}h max).",
+      "offered": {"only_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -181,6 +208,7 @@
     },
     "workspace_download": {
       "description": "Download a user URL or search result to a new file, even after research.",
+      "offered": {"only_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {

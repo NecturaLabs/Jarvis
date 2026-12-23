@@ -3,6 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 
 use super::start::Budgets;
@@ -48,10 +49,8 @@ impl Lookups {
             reason = "a day at most, and never less than nothing"
         )]
         let more_s = more_s.max(0.0) as u64;
-        let state = State {
-            done: kept[0].as_u64().unwrap_or_default(),
-            is_thorough: kept[1] == true,
-        };
+        let (done, is_thorough) = <(u64, bool)>::deserialize(kept).unwrap_or_default();
+        let state = State { done, is_thorough };
         Self {
             most,
             deep,

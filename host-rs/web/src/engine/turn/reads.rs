@@ -32,6 +32,7 @@ use super::{
     kept::Kept,
     links::Links,
     made::{self, Made},
+    texts,
     videos::Watched,
 };
 use crate::{
@@ -101,6 +102,8 @@ struct Known {
     is_private: bool,
     /// The words added to it that the engine took.
     steers: Vec<String>,
+    /// What stands beside the user's words. The engine is given it again after a restart.
+    beside: Vec<String>,
     /// What was done, for the notes under the reply.
     work: Object,
 }
@@ -115,6 +118,7 @@ impl Known {
             is_private: kept("provenance")
                 .is_some_and(|it| it.get("private") == Some(&true.into())),
             steers: steers.to_vec(),
+            beside: checkpoint.get("beside").map(texts).unwrap_or_default(),
             work,
         }
     }
@@ -205,8 +209,6 @@ impl Reads {
         let checkpoint = asked.resume.clone().unwrap_or_default();
         let kept_of = |name: &str| checkpoint.get(name).unwrap_or(&Value::Null);
         let provenance = kept_of("provenance");
-        let seen = provenance["outside"].as_array().into_iter().flatten();
-        let seen = seen.filter_map(|it| Some(it.as_str()?.to_owned()));
         if !asked.pictures.is_empty() {
             outside.marked(PICTURE);
         }
@@ -230,7 +232,7 @@ impl Reads {
             is_stopping: false,
             stop,
             is_done: false,
-            seen: seen.collect(),
+            seen: texts(&provenance["outside"]).into_iter().collect(),
             beside,
             videos,
             links: Links::new(&asked.web_state),
@@ -308,7 +310,14 @@ impl Reads {
                 self.kept.recalled(&found["done"]["ids"]).await;
             }
         }
+        beside.retain(|text| !text.is_empty());
+        self.known.beside.clone_from(&beside);
         beside
+    }
+
+    /// The same of a request that goes on after a restart.
+    pub fn stood_beside(&self) -> Vec<String> {
+        self.known.beside.clone()
     }
 
     /// Answers a line. The reply, if it ends the request. `is_stopping`: only the last words count.
@@ -707,6 +716,7 @@ impl Reads {
         work.insert("asked".to_owned(), asked.into());
         for (name, value) in [
             ("steers", known.steers.clone().into()),
+            ("beside", known.beside.clone().into()),
             ("provenance", provenance),
             ("work", work.into()),
             ("heard", self.outside.rows()),

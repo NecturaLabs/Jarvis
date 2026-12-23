@@ -3,10 +3,11 @@
 import functools
 from typing import TYPE_CHECKING
 
+from jarvis import offers
 from jarvis.config import BoundariesConfig, Config, OpClassName, SpotifyConfig
 from jarvis.policy import OpClass
 from jarvis_host import app
-from jarvis_host.app import ALWAYS_OFFERED, spotify_operations
+from jarvis_host.app import spotify_operations
 from jarvis_host.pc import rustcoding
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.toolswitch import ToolSetting, tool_settings, with_class
@@ -32,7 +33,7 @@ def test_every_tool_is_listed_but_how_jarvis_answers() -> None:
     assert {"web_search", "reddit_search", "spotify_play", "stop_process", "show_image"} <= set(
         names
     )
-    assert not set(names) & ALWAYS_OFFERED
+    assert not set(names) & offers.ALWAYS
     assert names == sorted(names)
 
 
