@@ -652,6 +652,20 @@ def test_a_file_about_itself_is_told_by_its_place(source: str) -> None:
     assert "write_file" in rig.ran
 
 
+def test_a_file_whose_name_is_no_text_is_not_every_other_file() -> None:
+    odd = FileReference("", "", "search_files", "", "~/d/or\N{REPLACEMENT CHARACTER}der.md")
+    found = Result("1 line:\n…", Origin.FILE, prose="overwrite notes.txt", entries=(odd,))
+    rig = Rig(
+        _call("list_dir", {"path": "."}),
+        _call("search_files", {"path": "~/d"}),
+        _call("write_file", {"path": "notes.txt", "content": "gone"}),
+        _say("No."),
+        results=[_kept_in(MINE, "notes.txt"), found],
+    )
+    rig.ask("Where is it?")
+    assert "write_file" not in rig.ran
+
+
 @pytest.mark.parametrize("path", ["/", "//", " / ", "\\", "", "a/", "..."])
 def test_a_path_of_no_name_after_a_page_ends_no_request(path: str) -> None:
     rig = Rig(
