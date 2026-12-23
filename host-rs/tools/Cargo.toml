@@ -21,6 +21,7 @@ jarvis-schedule = { path = "../schedule" }
 jarvis-system = { path = "../system" }
 jarvis-tools-artifacts = { path = "../tools-artifacts" }
 jarvis-tools-desktop = { path = "../tools-desktop" }
+jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-media = { path = "../tools-media" }
 jarvis-tools-memory = { path = "../tools-memory" }
 jarvis-tools-pc = { path = "../tools-pc" }

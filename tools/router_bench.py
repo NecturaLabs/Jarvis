@@ -77,7 +77,7 @@ from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
-from jarvis_host import app, enginelink, services
+from jarvis_host import app, enginelink, osskills, services
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.screenshot import ScreenshotOps
@@ -1267,7 +1267,7 @@ def offering_everything() -> Generator[None]:
     """Offer the browser tools and a fixed set of Omarchy guides, whatever this machine has."""
     with (
         mock.patch.object(app.shutil, "which", _program),
-        mock.patch.object(app.osskills, "catalog", return_value=GUIDES),
+        mock.patch.object(osskills, "catalog", return_value=GUIDES),
     ):
         yield
 

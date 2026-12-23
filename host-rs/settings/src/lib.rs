@@ -4,7 +4,7 @@
 //! alike. `jarvis/config.py` read the file before. For one release it checks what this says
 //! (`jarvis_host/settingscheck.py`).
 
-mod address;
+pub mod address;
 mod check;
 pub mod definition;
 pub mod folders;
