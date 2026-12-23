@@ -88,7 +88,7 @@ from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
 from jarvis_host.web.found import Found
-from jarvis_host.webchat import download, shell, worker
+from jarvis_host.webchat import download, shell, webconfig
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.site_tools import SiteTools
 
@@ -1360,9 +1360,9 @@ def web_settings(base: config.Config, root: Path, variant: Variant) -> config.Co
     )
     with (
         mock.patch.object(config, "load", return_value=base),
-        mock.patch.object(worker, "web_files", return_value=files),
+        mock.patch.object(webconfig, "web_files", return_value=files),
     ):
-        return worker.web_config(
+        return webconfig.web_config(
             effort=variant.thinking, vision=variant.pictures, window=base.strata.context
         )
 
