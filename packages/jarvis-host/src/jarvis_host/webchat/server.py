@@ -325,7 +325,7 @@ class Handler(HttpHandler):
     def do_GET(self) -> None:  # ruff: ignore[non-lowercase-function-name] - BaseHTTPRequestHandler dispatch
         """Fetch static files, the profile or a chat."""
         if not self._origin():
-            self._error(HTTPStatus.MISDIRECTED_REQUEST, "Use the configured site address.")
+            self._error(HTTPStatus.MISDIRECTED_REQUEST, contract.TEXTS["voice"]["elsewhere"])
             return
         url = urlsplit(self.path)
         if asset := ASSETS.get(url.path):
@@ -780,7 +780,7 @@ class Handler(HttpHandler):
         if origin and self._post_cli():
             return
         if not origin or (self.headers.get_all("Origin") != [origin] and not self._from_page()):
-            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            self._error(HTTPStatus.FORBIDDEN, contract.TEXTS["voice"]["elsewhere"])
             return
         if self._post_special():
             return

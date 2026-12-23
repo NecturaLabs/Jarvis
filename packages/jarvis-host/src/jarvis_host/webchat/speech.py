@@ -673,7 +673,7 @@ class Speech:
         unavailable.
         """
         if self.cfg.audio.speech_server:
-            return HTTPStatus.SERVICE_UNAVAILABLE, "Speech is unavailable."
+            return HTTPStatus.SERVICE_UNAVAILABLE, contract.TEXTS["voice"]["no_samples"]
         return HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording."
 
 
