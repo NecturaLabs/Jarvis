@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, cast
 
-from .contract import REPLIES
+from .contract import MODEL_SERVER, REPLIES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -33,8 +33,8 @@ log = logging.getLogger(__name__)
 # The words a reply most often opens with out of eagerness, as the model writes them at a reply's
 # start. Each makes the model a little less likely to write it (`opener_bias`), not unable to:
 # the guard below still drops what gets through, and a request that needs the word still gets it.
-OPENERS = ("Sure", "Certainly", "Absolutely", "Definitely")
-OPENER_BIAS = -10.0
+OPENERS: Final[tuple[str, ...]] = tuple(MODEL_SERVER["openers"]["words"])
+OPENER_BIAS: Final[float] = MODEL_SERVER["openers"]["bias"]
 _SPACE = "\u0120"  # how a byte-level tokenizer writes the space before a word ("Ġ")
 
 # One word or two of eagerness, said before the answer: "Sure!", "Of course,", "Great question."

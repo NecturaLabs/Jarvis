@@ -758,7 +758,7 @@ fn no_answer(caller: &Caller, trouble: &Trouble) -> Said {
             let words = TEXTS.at(words).words();
             not_started(refused(caller, status, "upstream", words))
         }
-        Trouble::Lost => {
+        Trouble::Lost | Trouble::Elsewhere | Trouble::Untrusted => {
             let words = TEXTS.at("model_silent").words();
             refused(caller, StatusCode::BAD_GATEWAY, "upstream", words)
         }

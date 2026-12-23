@@ -23,7 +23,9 @@ hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-program = { path = "../program" }
+jarvis-services = { path = "../services" }
 jarvis-tools-web = { path = "../tools-web" }
+regex = "=1.13.2"
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -32,4 +34,6 @@ tokio = { version = "=1.54.2", features = ["macros", "net", "rt", "sync", "time"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]
+jarvis-settings = { path = "../settings" }
+tempfile = "=3.27.0"
 tokio = { version = "=1.54.2", features = ["io-util"] }
