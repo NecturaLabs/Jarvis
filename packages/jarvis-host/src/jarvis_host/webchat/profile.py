@@ -6,9 +6,9 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis.config_tools import ToolsConfig
 from jarvis_host import voices
 from jarvis_host.personaprompt import web_personality
@@ -19,6 +19,7 @@ from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
 from jarvis_host.webchat.profilefiles import checked, held
 
 NOT_DISCONNECTED = say("account", "not_disconnected")
+_VOICES: Final[dict[str, str]] = contract.VOICES["said"]  # `host-rs/web` has them too
 MAX_NAME = config.MAX_PERSONA_NAME
 MAX_PERSONALITY = config.MAX_PERSONALITY
 
@@ -86,15 +87,15 @@ def _voice_choice(voice: voices.Voice) -> dict[str, str]:
     """Return a voice as the settings list shows it: its name, engine, group and timbre."""
     about = voice.about.strip().rstrip(".")
     engine = voice.prefix.rstrip(":") or "custom"
-    languages = "Hebrew & English" if voice.prefix == voices.BLUETTS else "English"
+    languages = "bluetts_languages" if voice.prefix == voices.BLUETTS else "languages"
     return {
         "id": voice.setting,
         "name": voice.name,
         "engine": engine,
         "gender": voice.gender,
         "accent": voice.accent,
-        "languages": languages,
-        "group": f"{voice.accent} {voice.gender}" if voice.accent else "Custom voices",
+        "languages": _VOICES[languages],
+        "group": f"{voice.accent} {voice.gender}" if voice.accent else _VOICES["own_group"],
         "about": f"{about[:1].upper()}{about[1:]}." if about else "",
         "grade": voice.grade,
     }

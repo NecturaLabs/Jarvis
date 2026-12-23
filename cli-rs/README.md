@@ -43,6 +43,8 @@ Start in a disposable project and profile. With a configured gateway, interactiv
 `jarvis-rs acp` from an editor. Settings, trust and sessions saved by the retired Python
 CLI carry over.
 
+[`disks`](disks/README.md) reads how healthy the computer's drives are. Only the host's `pc_stats` uses it so far.
+
 The [engine](engine/README.md) carries out each request and asks the client for
 everything outside it. The voice agent and Jarvis Web will use the engine through
 [`jarvis-engine`](process/README.md), a separate program that is not in the client. The [terminal](terminal/README.md) keeps chat on a temporary screen and

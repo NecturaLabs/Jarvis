@@ -338,6 +338,42 @@ An event to a single page takes 0.06 ms longer than before: the work is in Pytho
 faster or the same. Before this step, when only the following was in Rust, an event took 0.18 ms to one page and 0.63 ms
 to 20, and the 200 events cost 15 ms of Python and 50 ms of Rust with 20 pages.
 
+## Amendment (2026-12-23): what an account sees of itself, and its pictures
+
+The program answers for an account's profile, its memories and instructions, the pictures people attach, and
+Diagnostics. The answers are the Python server's, and both servers use the same files.
+
+- **Settings.** The page changes three settings in the `config.toml` of the account, with the reader and writer that
+  `jarvisctl` uses (`host-rs/settings`). Comments and all other settings stay. Both servers save under the same lock.
+- **Memories** come from the store in `cli-rs/memory`, whatever `[tools] memory` says: that setting chooses who does it
+  for the model. An instruction or a memory goes only while it is as the page listed it. The audit log has the numbers.
+- **Folders.** A worker can write in an account's folder, so the program opens each step without following a link and works
+  in the open folder.
+- **Pictures** are decoded in the program by the `image` crate, whose decoders hold no C code. Only PNG,
+  JPEG, WebP, GIF and BMP are read, by what the bytes are and not by their name. The pixels are counted before any is decoded, at most
+  two pictures are decoded at once, and what is kept is a new file with nothing in it but the pixels. The sender's
+  session is looked at again once the picture is there. Pixels may differ by a rounding from what Pillow made; size, format and turn do not. Which
+  damaged files can still be shown may differ. A decoder has a limit of memory, and one that fails in any way refuses the picture.
+- **Diagnostics** shows what it showed. The program asks the search service itself whether it is up, at most every 15 seconds.
+- **Asked of the Python server:** whether speech works now and whether the model takes pictures. Its first message has the
+  voices of the owner's own and the usual personality, until the program reads those settings itself.
+- **A graphics driver that hangs** costs Diagnostics one second and the card's figures, not the whole answer.
+
+**What a request takes,** as the median of 30 rounds on a busy PC, each server in turn (8 rounds for the small picture, 5 for
+the photo):
+
+| | Python | Rust |
+|---|---|---|
+| Show the profile | 2.4 ms | 0.7 ms |
+| Change it | 3.3 ms | 0.6 ms |
+| List 50 of 300 memories | 2.3 ms | 0.9 ms |
+| Search them | 2.1 ms | 1.0 ms |
+| Diagnostics | 0.9 ms | 0.6 ms |
+| A picture of 800 × 600 | 12 ms | 3 ms |
+| A photo of 12 megapixels | 888 ms | 626 ms |
+
+Four pictures of 23.6 megapixels at once took the program to 559 MB, and it was back at 20 MB when they were kept.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

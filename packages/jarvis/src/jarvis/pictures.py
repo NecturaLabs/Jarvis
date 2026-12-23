@@ -27,14 +27,18 @@ from jarvis.posixutil import O_NOFOLLOW
 # (a 2560x1440 screenshot is 3,602 tokens, about 8 s on the card's reader).
 PICTURE_TOKENS: Final[int] = contract.SERVICES["profile"]["picture_tokens"]
 PATCH_PIXELS = 32  # one image token covers a square this many pixels wide (16-pixel patches, 2x2)
-MAX_SIDE = 2560  # pixels on the longest side: a 1440p screenshot at its own size
+_LIMITS: Final[dict[str, int]] = contract.LIMITS["picture"]  # `host-rs/web` keeps to them too
+_SAID: Final[dict[str, str]] = contract.TEXTS["picture"]
+MAX_SIDE: Final[int] = _LIMITS[
+    "side"
+]  # pixels on the longest side: a 1440p screenshot at its own size
 MAX_PIXELS = 40_000_000  # refused before decoding: a small file can claim a huge picture
 MAX_FILE_BYTES = 20 * 1024 * 1024
-MAX_PNG_BYTES = 3 * 1024 * 1024  # a picture still larger as PNG is a photo: sent as JPEG
-JPEG_QUALITY = 85
+# A picture still larger as PNG is a photo: sent as JPEG.
+MAX_PNG_BYTES: Final[int] = _LIMITS["png_bytes"]
+JPEG_QUALITY: Final[int] = _LIMITS["jpeg_quality"]
 FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "BMP")
 SUFFIXES = frozenset(f".{end}" for end in contract.FILES["pictures"])
-FORMATS_SAID = "PNG, JPEG, WebP, GIF or BMP"
 SHOWN_SIDE = 1024  # a picture shown in the chat: enough for a terminal's width
 KEPT_PICTURES = 50
 _EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg"}
@@ -85,13 +89,13 @@ def _decoded(data: bytes, name: str, max_pixels: int) -> Image.Image:
     Raises:
         PictureError: not a picture in `FORMATS`, too many pixels, or broken.
     """
-    too_large = f"{name} is too large to read (over {max_pixels // 1_000_000} million pixels)"
+    too_large = _SAID["too_large"].format(name=name, millions=max_pixels // 1_000_000)
     try:
         image = Image.open(io.BytesIO(data), formats=FORMATS)
     except Image.DecompressionBombError as exc:  # Pillow's own, larger limit, checked at open
         raise PictureError(too_large) from exc
     except (UnidentifiedImageError, ValueError, OSError) as exc:  # OSError: a header cut short
-        msg = f"{name} isn't a picture Jarvis reads ({FORMATS_SAID})"
+        msg = _SAID["unknown"].format(name=name)
         raise PictureError(msg) from exc
     width, height = image.size
     if width * height > max_pixels:
@@ -101,7 +105,7 @@ def _decoded(data: bytes, name: str, max_pixels: int) -> Image.Image:
         image.load()
         upright = ImageOps.exif_transpose(image)
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
-        msg = f"{name} is broken or cut short"
+        msg = _SAID["broken"].format(name=name)
         raise PictureError(msg) from exc
     return upright
 
