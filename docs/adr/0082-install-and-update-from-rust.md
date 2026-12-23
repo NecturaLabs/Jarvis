@@ -1,4 +1,4 @@
-# ADR 0082: Install, update and remove Jarvis from Rust, and never start what was stopped
+# ADR: Install, update and remove Jarvis from Rust, and never start what was stopped
 
 **Status:** proposed
 **Date:** 2026-12-23
