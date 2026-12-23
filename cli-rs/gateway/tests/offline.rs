@@ -861,6 +861,34 @@ fn bad_or_partial_reads_and_old_servers_never_allow_deletion() {
 }
 
 #[test]
+fn a_page_among_the_artifacts_is_no_plain_file() {
+    let (server, worker) = serve(1, |_, r, s| {
+        assert_eq!(r.body["path"], "site/garden.html");
+        reply(s, json!({"path":"site/garden.html","size":4}));
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    for path in [
+        "artifacts/plans/garden.html",
+        "artifacts/plans/more/garden.HTM",
+    ] {
+        for overwrite in [false, true] {
+            let args = json!({"path":path,"content":"<p>x","overwrite":overwrite});
+            let said = g.execute("workspace_write", &args, &RUN);
+            assert_eq!(said["reason"], "blocked", "{said}");
+            assert_eq!(said["dispatched"], false);
+            let text = said["text"].as_str().unwrap();
+            assert!(
+                text.contains("artifact_update") && !text.contains("too old"),
+                "{text}"
+            );
+        }
+    }
+    let args = json!({"path":"site/garden.html","content":"<p>x"});
+    assert_eq!(g.execute("workspace_write", &args, &RUN)["ok"], true);
+    worker.join().unwrap();
+}
+
+#[test]
 fn conflict_consumes_the_read_and_bad_receipt_is_uncertain() {
     let (server, worker) = serve(3, |i, _, s| match i {
         0 => reply(

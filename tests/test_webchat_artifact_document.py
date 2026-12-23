@@ -1,6 +1,5 @@
 """HTML artifacts as documents of their own: only the scripts of Jarvis's reports run (ADR 0070)."""
 
-import hashlib
 import json
 import os
 import re
@@ -253,14 +252,30 @@ def test_a_shared_report_holds_nothing_that_it_does_not_show(side: Side) -> None
 def test_a_forged_report_is_sent_as_our_code_builds_it(side: Side) -> None:
     sections = [{"name": "Answer", "icon": "summary", "content": "Text."}]
     page = rust_reports.reports().create({"kind": "report", "title": "Tide", "sections": sections})
-    ours, comment = page.split("\n<!-- jarvis-report ")
-    source = comment.partition('"report":')[2].removesuffix("} -->\n")
+    ours = rust_reports.shown(page)
     other = ours.replace("Text.", "Forged.<script>parent.x=1</script>")
-    known = hashlib.sha256((ours + source).encode()).hexdigest()
-    digest = hashlib.sha256((other + source).encode()).hexdigest()
-    assert known in comment
-    shared = _put(side, f"{other}\n<!-- jarvis-report {comment.replace(known, digest)}")
+    shared = _put(side, rust_reports.forged(page, other))
     assert _see(side, f"{shared}/document")[::2] == (200, ours.encode())
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+def test_a_page_larger_than_its_file_counts_as_it_is_sent(side: Side) -> None:
+    sections = [{"name": "Answer", "icon": "summary", "content": "Text."}]
+    page = rust_reports.reports().create({"kind": "report", "title": "Tide", "sections": sections})
+    ours, forged = rust_reports.shown(page), rust_reports.forged(page, "")
+    shared = _put(side, forged)
+    assert len(forged) < len(ours) / 2
+    asked = (
+        (f"{shared}/document", ""),
+        (_preview("public"), "tester"),
+        (f"/api/shared/artifact?id={shared[3:]}", ""),
+    )
+    for path, who in asked:
+        before = _sent(side)
+        said = _ask(side, get(path, who, extra=FRAMED)(side))
+        assert said[0][0].split()[1] == "200", path
+        assert b"Text." in said[1], path
+        assert _sent(side) - before == len(ours.encode()), path
 
 
 def test_a_file_that_is_longest_as_json_is_code_too(side: Side) -> None:

@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// What a change to a file or an artifact may say. Of a `report` more than its shape is read.
-pub const FIELDS: [&str; 13] = [
+pub const FIELDS: [&str; 14] = [
     "path",
     "name",
     "content",
@@ -42,6 +42,7 @@ pub const FIELDS: [&str; 13] = [
     "encoding",
     "revision",
     "version",
+    "complete",
     "overwrite",
     "recursive",
     "title",

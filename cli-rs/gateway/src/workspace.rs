@@ -20,6 +20,7 @@ use crate::{
 
 const MAX_PATH: usize = LIMITS.at("file_path").at("characters").whole();
 const NO_CONTENT: &str = TEXTS.at("files").at("content").words();
+const NO_PAGE: &str = TEXTS.at("artifacts").at("page").words();
 const MAX_DEPTH: usize = LIMITS.at("file_path").at("depth").whole();
 
 pub(crate) struct Revision {
@@ -357,6 +358,9 @@ impl Gateway {
             None => false,
             Some(v) => v.as_bool().ok_or_else(invalid_args)?,
         };
+        if !artifact && !deleting && path.starts_with("artifacts/") && kind(path) == "html" {
+            return Err(Failure::new("blocked", NO_PAGE));
+        }
         let report = if artifact && !deleting && kind(path) == "html" {
             Some(fields(name, args)?)
         } else if REPORT.iter().any(|field| args.get(field).is_some()) {

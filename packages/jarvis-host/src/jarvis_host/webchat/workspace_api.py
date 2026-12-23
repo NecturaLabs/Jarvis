@@ -314,7 +314,9 @@ def _decode_content(body: dict[str, object]) -> bytes | None:
     """Decode `content` from a create/update body (`utf-8` by default, or `base64`)."""
     content = body.get("content")
     encoding = body.get("encoding", "utf-8")
-    if not isinstance(content, str) or encoding not in {"utf-8", "base64"}:
+    if not isinstance(content, str) or not isinstance(encoding, str):
+        return None
+    if encoding not in {"utf-8", "base64"}:
         return None
     if encoding == "utf-8":
         return content.encode("utf-8")

@@ -145,7 +145,9 @@ class WorkspaceGateway:
             if answer.status == HTTPStatus.OK and answer.body and "revision" in answer.body:
                 answer.body["conditional_delete"] = True
             if url.path.endswith("/file"):
-                return gateway_reports.with_report(self.site.chat, auth, answer)
+                return gateway_reports.with_report(
+                    self.site.chat, auth, answer, meter=self._meter()
+                )
             return answer
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 

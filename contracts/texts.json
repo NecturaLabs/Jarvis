@@ -73,7 +73,7 @@
   "artifacts": {
     "none": "This artifact could not be found.",
     "create": "Give a title, a category, the content, and the kind markdown or code.",
-    "page": "A web page among the artifacts can only be a report or plan that artifact_create builds. Write any other page outside artifacts/ and host it as a Site.",
+    "page": "A web page among the artifacts can only be a report or plan: artifact_create builds one, and artifact_update changes it. Write any other page outside artifacts/ and host it as a Site.",
     "old_client": "This jarvis client is too old for reports and plans, so nothing was saved. Tell the user to run jarvis update and ask again. Do not save the page in another way or under another name.",
     "not_built": "This page is not a report or plan as Jarvis built it, so it cannot be changed here. Make a report or plan with artifact_create, or host the page as a Site.",
     "save": "Choose an artifact to save.",

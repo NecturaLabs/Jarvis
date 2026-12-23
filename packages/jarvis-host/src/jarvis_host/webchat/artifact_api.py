@@ -135,7 +135,9 @@ def _opened(  # ruff: ignore[too-many-parameters] - what it has to be, keyword-o
     revision: str | None = None,
     refuse: Callable[[int], workspace_api.Answer | None] = lambda _size: None,
 ) -> tuple[str, str, int] | workspace_api.Answer | None:
-    """Read an artifact: what it is, what is sent of it and how large its file is, None without one.
+    """Read an artifact: what it is, what is sent of it and what that counts, None without one.
+
+    The larger counts, its file or what is sent: a page is built anew from what the file holds.
 
     It has to be what was approved for `share`, and still the `revision`, when those are given.
     `refuse` is asked with the size of a page before that is built.
@@ -147,7 +149,8 @@ def _opened(  # ruff: ignore[too-many-parameters] - what it has to be, keyword-o
         text = raw.decode("utf-8")
         if artifact_kind(rel) == "html" and (refused := refuse(len(raw))):
             return refused
-        return *_as_shown(store, mount, rel, text), len(raw)
+        kind, shown = _as_shown(store, mount, rel, text)
+        return kind, shown, max(len(raw), len(shown.encode("utf-8")))
     except WorkspaceStaleError:
         status, words = HTTPStatus.CONFLICT, "changed"
     except UnicodeDecodeError:

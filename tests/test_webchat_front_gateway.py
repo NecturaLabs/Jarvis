@@ -450,6 +450,158 @@ def test_no_page_is_built_for_a_change_that_is_refused_in_any_case(
 
 
 @needs_reports
+def test_a_page_is_one_however_its_path_is_written(sides: tuple[Side, Side]) -> None:
+    for side in sides:
+        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+        note = files_of(side) / NOTE
+        note.parent.mkdir(parents=True)
+        note.write_text("<p>x")
+    before = [(files_of(side) / TIDES).read_text() for side in sides]
+    page = {"content": "<p>x"}
+    for end in ("/", "//", "///"):
+        for change, body in (
+            ("create", {"path": f"artifacts/research/x.html{end}"}),
+            ("create", {"path": f"artifacts/research/x.HTML{end}"}),
+            ("create", {"path": f"artifacts//research/x.htm{end}"}),
+            ("create", {"path": TIDES + end, "overwrite": True}),
+            ("update", {"path": TIDES + end, "revision": "NOW"}),
+        ):
+            step = _change(change, {**page, **body})
+            said = alike_on_both(sides, f"{change} {body}", step, handed_on=False)
+            assert " 400 " in said.splitlines()[0], body
+            assert "too old for reports and plans" in said, body
+        named = _change("rename", {"path": NOTE + end, "name": "b.html", "revision": "NOW"})
+        assert "can only be a report or plan" in alike_on_both(sides, end, named, handed_on=False)
+    # No file can be saved at these: they are told what any other is.
+    for path in ("artifacts/" + "d/" * 40 + "x.html", f"artifacts/{'x' * 5000}.html"):
+        said = alike_on_both(
+            sides, path[:20], _change("create", {**page, "path": path}), handed_on=False
+        )
+        assert contract.TEXTS["files"]["create_invalid"] in said
+    for side in sides:
+        assert not {path.name for path in files_of(side).rglob("*")} & {
+            "x.html",
+            "x.HTML",
+            "x.htm",
+            "b.html",
+        }
+    assert [(files_of(side) / TIDES).read_text() for side in sides] == before
+
+
+def _downloaded(side: Side) -> int:
+    """Return the bytes of the tester's downloads."""
+    with closing(sqlite3.connect(side.site.usage_store().file)) as db:
+        found = db.execute(
+            "SELECT download_used FROM account WHERE profile = ?", (side.kept["tester profile"],)
+        ).fetchone()
+    return int(found[0]) if found else 0
+
+
+@needs_reports
+def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side, Side]) -> None:
+    read = ask(f"{WORKSPACE}file?path={TIDES}")
+    for side in sides:
+        made = _change("create", {"path": TIDES, "report": {**_report(70_000), "status": "Größe"}})
+        assert " 200 " in words(side, made)
+    alike_on_both(sides, "read it", read, handed_on=False)
+    assert _downloaded(sides[0]) == _downloaded(sides[1])
+    before = _downloaded(sides[0])
+    file = json.loads(sides[0].send(read(sides[0])).partition(b"\r\n\r\n")[2])
+    report = json.dumps(file["report"], ensure_ascii=False, separators=(",", ":"))
+    size = len(file["content"].encode()) + len(report.encode())
+    assert len(report) > 70_000
+    assert _downloaded(sides[0]) - before == before == size
+    for side in sides:
+        usage, profile = side.site.usage_store(), side.kept["tester profile"]
+        most = usage.limits.download_bytes_per_hour
+        usage.record_transfer(profile, "download", most - _downloaded(side) - size + 1)
+    said = alike_on_both(sides, "one byte too many", read, handed_on=False)
+    assert " 429 " in said.splitlines()[0]
+    assert "word word" not in said
+
+
+@needs_reports
+def test_a_report_is_read_from_the_text_of_its_page_alone(sides: tuple[Side, Side]) -> None:
+    read = ask(f"{WORKSPACE}file?path={TIDES}")
+    for side in sides:
+        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    page = (files_of(sides[0]) / TIDES).read_text()
+    assert '"report"' in alike_on_both(sides, "as it was", read, handed_on=False)
+    ours = rust_reports.shown(page)
+
+    def forged(mark: str) -> bytes:
+        return rust_reports.forged(page, ours.replace("<head>", f"<head>{mark}")).encode()
+
+    bad = forged("\ufffd").replace("\ufffd".encode(), b"\xff")
+    for name, content in (("binary", forged("\0")), ("no text", bad)):
+        for side in sides:
+            (files_of(side) / TIDES).write_bytes(content)
+        said = alike_on_both(sides, name, read, handed_on=False)
+        assert " 200 " in said.splitlines()[0], name
+        assert '"report"' not in said, name
+    change = _change("update", {"path": TIDES, "report": CHECKED, "revision": "NOW"})
+    said = alike_on_both(sides, "change it", change, handed_on=False)
+    assert " 404 " in said.splitlines()[0]
+    assert {(files_of(side) / TIDES).read_bytes() for side in sides} == {bad}
+
+
+@needs_reports
+def test_a_file_behind_a_link_is_none_whatever_is_there(sides: tuple[Side, Side]) -> None:
+    for side in sides:
+        elsewhere = files_of(side, "owner") / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "there.html").write_text("a secret")
+        (files_of(side) / "artifacts").mkdir(exist_ok=True)
+        (files_of(side) / "artifacts/research").symlink_to(elsewhere)
+    answers = set()
+    for name in ("there", "nowhere"):
+        body = {"path": f"artifacts/research/{name}.html", "report": CHECKED, "revision": OLD}
+        said = alike_on_both(sides, name, _change("update", body), handed_on=False)
+        assert " 404 " in said.splitlines()[0], name
+        answers.add(said)
+    assert len(answers) == 1
+
+
+@pytest.mark.parametrize("size", [100, 70_000])
+def test_a_part_never_replaces_the_whole_file(sides: tuple[Side, Side], size: int) -> None:
+    for side in sides:
+        (files_of(side) / "long.txt").write_text("a" * 100_000)
+    body = {"path": "long.txt", "content": "b" * size, "revision": "NOW", "complete": False}
+
+    def save(side: Side) -> str:
+        now = file_revision((files_of(side) / "long.txt").lstat())
+        return post("/api/files/save", {**body, "revision": now}, "tester")(side)
+
+    for name, step in (("computer", _change("update", body)), ("page", save)):
+        said = alike_on_both(sides, name, step, handed_on=False)
+        assert " 409 " in said.splitlines()[0], name
+        assert "incomplete_read" in said, name
+    for side in sides:
+        assert (files_of(side) / "long.txt").read_text() == "a" * 100_000
+
+
+@pytest.mark.parametrize("encoding", [{}, [], ["utf-8"], None, 1, "latin-1"])
+def test_an_encoding_that_is_none_is_told_so(sides: tuple[Side, Side], encoding: object) -> None:
+    body = {"path": "a.txt", "content": "x", "encoding": encoding}
+    said = alike_on_both(sides, str(encoding), _change("create", body), handed_on=False)
+    assert " 400 " in said.splitlines()[0]
+    assert contract.TEXTS["files"]["content"] in said
+
+
+@needs_reports
+def test_the_encoding_beside_a_report_is_not_that_of_its_page(sides: tuple[Side, Side]) -> None:
+    more = {"path": TIDES, "encoding": "base64"}
+    for change, body in (
+        ("create", {**more, "report": REPORT}),
+        ("update", {**more, "report": CHECKED, "revision": "NOW"}),
+    ):
+        said = alike_on_both(sides, change, _change(change, body), handed_on=False)
+        assert " 200 " in said.splitlines()[0], change
+    for side in sides:
+        assert "Checked" in (files_of(side) / TIDES).read_text()
+
+
+@needs_reports
 @pytest.mark.parametrize("bad", ["NaN", "1e400", "9" * 400, "[" * 200 + "]" * 200, r'"\ud800"'])
 def test_a_report_nobody_can_read_leaves_the_builder_to_others(
     sides: tuple[Side, Side], bad: str
