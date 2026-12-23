@@ -112,10 +112,10 @@ fn written(text: &str) -> Option<(Written<'_>, usize)> {
     let letters = rest(at).iter().take_while(|it| it.is_ascii_alphabetic());
     let end = at + letters.count();
     let zone = &text[at..end];
-    let ends = match rest(end) {
-        [b'0'..=b'9' | b'_', ..] | [b'+' | b'-', b'0'..=b'9', ..] => false,
-        _ => true,
-    };
+    let ends = !matches!(
+        rest(end),
+        [b'0'..=b'9' | b'_', ..] | [b'+' | b'-', b'0'..=b'9', ..]
+    );
     let is_zone = |name: &str| name.eq_ignore_ascii_case(zone);
     let is_known =
         HOURS.iter().any(|(name, _)| is_zone(name)) || PLACES.iter().any(|(name, _)| is_zone(name));
