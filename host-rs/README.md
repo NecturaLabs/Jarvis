@@ -73,7 +73,11 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 
 | File | Holds |
 |---|---|
-| `host-rs/tools/src/lib.rs` | The private socket to Python and its messages |
+| `host-rs/tools/src/lib.rs` | The private socket to Python and its messages, and the calls under way by Python's number |
+| `host-rs/tools/src/ended.rs` | A call's one line in the log |
+| `toolbox/src/lib.rs` | `Toolbox`: begins calls, holds what outlives one, and waits for the end of everything when it is dropped |
+| `toolbox/src/answer.rs` | Which library does a call, and the answers of the smallest ones |
+| `toolbox/src/memory.rs` | Long-term memory as Python asks for it |
 | `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server, which may also be its clock and stand in for the programs it starts. Never installed. |
 | `tools-web/src/lib.rs` | `Web::call`, one tool call and its answer |
 | `tools-web/src/guard.rs` | Which addresses may be reached; which are public is in `cli-rs/outgoing` |
@@ -91,7 +95,7 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 | `tools-spotify/src/consent.rs` | The page at Spotify that asks the user, with `state` and PKCE, for every sign-in |
 | `tools-spotify/src/tokens.rs` | The saved login, made and renewed under the lock Python takes too |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
-| `host-rs/tools/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
+| `toolbox/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
@@ -174,7 +178,8 @@ and ends nothing; Python sends no number that JSON does not have, nothing nested
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
 `desktop.json`, `processes.json`, `schedule.json`, `about.json` and `skills.json`. The `tools-` libraries and
-`system` know nothing of the socket, so the engine can use them.
+`system` know nothing of the socket. A Rust program that needs the calls in its own process uses a `Toolbox`; the
+documentation of `toolbox/src/lib.rs` says what it must do.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.

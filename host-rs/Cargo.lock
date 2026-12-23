@@ -1379,10 +1379,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "jarvis-tools"
+name = "jarvis-toolbox"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "jarvis-documents",
  "jarvis-filter",
  "jarvis-gate",
@@ -1403,6 +1402,25 @@ dependencies = [
  "jarvis-tools-spotify",
  "jarvis-tools-web",
  "jiff",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "jarvis-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jarvis-program",
+ "jarvis-system",
+ "jarvis-toolbox",
+ "jarvis-tools-media",
+ "jarvis-tools-pc",
+ "jarvis-tools-processes",
+ "jarvis-tools-spotify",
+ "jarvis-tools-web",
  "serde",
  "serde_json",
  "tokio",
@@ -1495,6 +1513,7 @@ dependencies = [
  "jarvis-system",
  "jarvis-tools-web",
  "jiff",
+ "rusqlite",
  "rustix",
  "ruzstd",
  "serde",

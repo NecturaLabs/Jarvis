@@ -1265,6 +1265,30 @@
       "allow": ["read_skill"]
     },
     {
+      "id": "drive_health",
+      "group": "system",
+      "set": "typed",
+      "turns": ["Is my SSD wearing out, how healthy is it?"],
+      "expect": [{"tool": "pc_stats", "args": {"about": "disk_health"}}],
+      "allow": ["read_skill"]
+    },
+    {
+      "id": "drives_failing",
+      "group": "system",
+      "set": "typed",
+      "turns": ["Are any of my hard drives about to fail?"],
+      "expect": [{"tool": "pc_stats", "args": {"about": "disk_health"}}],
+      "allow": ["read_skill"]
+    },
+    {
+      "id": "drive_space",
+      "group": "system",
+      "set": "typed",
+      "turns": ["How much space is left on my disk?"],
+      "expect": [{"tool": "pc_stats", "args": {"about": "disks"}}],
+      "allow": ["read_skill"]
+    },
+    {
       "id": "list_downloads",
       "group": "files",
       "set": "typed",
@@ -2227,7 +2251,22 @@
       "group": "multi",
       "set": "typed",
       "turns": ["Is Firefox running? If it is, close it."],
-      "expect": [{"tool": "find_processes", "args": {"name": {"contains": "firefox"}}}, {"tool": "stop_process", "args": {"pid": 4242}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "find_processes", "args": {"name": {"contains": "firefox"}}},
+            {"tool": "pc_windows"}
+          ]
+        },
+        {
+          "any_of": [
+            {"tool": "stop_process", "args": {"pid": 4242}},
+            {"tool": "pc_window_close", "args": {"window": 1}},
+            {"tool": "pc_window_close", "args": {"program": {"contains": "firefox"}}}
+          ]
+        }
+      ],
+      "allow": ["find_processes", "pc_windows"]
     },
     {
       "id": "jazz_and_volume",

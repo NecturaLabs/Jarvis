@@ -273,7 +273,7 @@ impl Media {
         keep: usize,
         stop: &Stop,
     ) -> Result<Ran, Failed> {
-        let unit = self.unit(&format!("video-{what}"));
+        let unit = Self::unit(&format!("video-{what}"));
         let shows = video.opened.is_some();
         let input = video.opened.as_ref().map(File::try_clone).transpose()?;
         let job = Job {
