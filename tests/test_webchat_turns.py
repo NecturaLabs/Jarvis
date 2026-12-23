@@ -13,7 +13,7 @@ import pytest
 from jarvis.agent import Hooks
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis_host.webchat import worker
+from jarvis_host.webchat import webconfig, worker
 from jarvis_host.webchat.chat import ChatBusyError, ChatService, ChatStoppedError
 from jarvis_host.webchat.sandbox import WORKER_MARGIN_S, Limits, WorkerEvents, read_reply
 from jarvis_host.webchat.store import Chats
@@ -529,19 +529,19 @@ def test_build_hooks_gives_the_agent_the_long_run_hooks_when_it_has_them(
 @pytest.mark.parametrize("budget", [{"max_seconds": 5.0}, {"max_seconds": None}])
 def test_the_servers_budgets_replace_the_profiles_own(budget: dict[str, object]) -> None:
     section = ChatConfig()
-    changed = worker.apply_limits(section, budget)
+    changed = webconfig.apply_limits(section, budget)
     assert changed.max_seconds == budget["max_seconds"]
 
 
 def test_a_budget_that_is_not_a_number_or_not_in_this_version_is_left_out() -> None:
     section = ChatConfig()
-    same = worker.apply_limits(
+    same = webconfig.apply_limits(
         section,
         {"max_seconds": "9999", "nonsense": 4, "max_steps": True, "thorough_seconds": float("nan")},
     )
     assert same == section
-    assert worker.apply_limits(section, "not a dict") is section
-    coding = worker.apply_limits(CodingChatConfig(), {"max_seconds": 7200})
+    assert webconfig.apply_limits(section, "not a dict") is section
+    coding = webconfig.apply_limits(CodingChatConfig(), {"max_seconds": 7200})
     assert coding.max_seconds == 7200
 
 

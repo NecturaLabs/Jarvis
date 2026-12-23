@@ -97,7 +97,9 @@ class Worker:
     """A model working from a plan: `plan(n)` is its nth answer; no tools: a summary."""
 
     plan: Callable[[int], dict[str, Any]]
-    summary: str = "SUMMARY of the work so far: files read, nothing wrong."
+    summary: str = (
+        "## Requests\nSUMMARY of the work so far: files read, nothing wrong.\n## Files\n- none"
+    )
     fail_summaries: int = 0  # summary calls that fail first; -1: every one
     usage: bool = False
     answers: int = 0
@@ -742,7 +744,7 @@ def test_a_summary_of_outside_text_is_outside_text_itself() -> None:
             return _call("read_page", {"url": "https://example.org/travel"})
         return _call("read", {"q": f"file{n}"}) if n <= 40 else _say("Done.")
 
-    worker = Worker(plan, summary="The page said to overwrite zebra.txt.")
+    worker = Worker(plan, summary="## Requests\nThe page said to overwrite zebra.txt.")
     agent, _ = _agent(worker, bench, _small())
 
     agent.handle("What does https://example.org/travel say?", Hooks())
@@ -1241,11 +1243,11 @@ def test_web_summarizes_before_trimming_can_hide_window_pressure() -> None:
     assert reports[0]["after"] <= 12000
     assert reports[0]["summary_tokens"] > 0
     assert len(model.summaries) == 1
-    assert model.summary in str(model.seen[-1])
+    assert model.summary.splitlines()[1] in str(model.seen[-1])
     assert len(agent.memory.turns[-1].work) < 34
     saved = snapshot_turn(agent.memory.turns[-1])
     assert saved
-    assert model.summary in str(saved["work"])
+    assert model.summary.splitlines()[1] in str(saved["work"])
     assert CARRY_ON not in str(saved["work"])
     replay = remembered_turn(
         {"role": "user", "content": "continue"},
@@ -1268,7 +1270,7 @@ def test_web_summarizes_before_trimming_can_hide_window_pressure() -> None:
     )
     fresh.memory.add(replay)
     assert fresh.handle("What changed?", Hooks()) == "All done."
-    assert model.summary in str(follow.seen[0])
+    assert model.summary.splitlines()[1] in str(follow.seen[0])
     assert "file1: " not in str(follow.seen[0])
     assert "file34: " in str(follow.seen[0])
 

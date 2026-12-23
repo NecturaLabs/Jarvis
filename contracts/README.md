@@ -5,7 +5,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 
 | File | Holds |
 |---|---|
-| `limits.json` | How large and how long things may be, and which fields a computer’s model call may have. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
+| `limits.json` | How large and how long things may be, which fields a computer’s model call may have, by the type each must be, and how many chat sockets there are and for how long. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
 | `choices.json` | The values each option may have, in order, most with the label shown. |
 | `texts.json` | Sentences that more than one side says, or that one side recognizes when the other says it. Installed clients compare some of them, so reword one only if it is acceptable that an older client no longer recognizes it. |
 | `errors.json` | The error numbers an editor gets over ACP. |
@@ -28,7 +28,8 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `services.json` | What the host writes for systemd and Strata: the lines of each user unit, the numbers of the model server's profile, and the words of each refusal. `{name}` is filled in, and a line that is only `{name}` stands for a block of lines. Python and Rust both write from it. |
 | `programs.json` | The Rust programs of `host-rs/`, the files and folders they are built from, and which names inside those folders are left out. An installed Jarvis reads the new version's list before it updates, so the form of this file can only change in two steps. |
 | `media.json` | What Python and Rust share about downloading and watching videos: the limits, and the words of each answer and failure. |
-| `desktop.json` | What Python and Rust share about the desktop: the limits, how a game's window and a program's entry are told, and the words of the window list. |
+| `desktop.json` | What Python and Rust share about the desktop: the limits, how a game's window and a program's entry are told, and the words of the window list, of a screenshot, of what is opened and of what is done to a window. |
+| `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. `document` is what an HTML artifact may do in its frame, with the hashes of the scripts that may run and the tags that are left out. |
 | `files.json` | What Python and Rust share about the user's files: the names that stay shut, the limits, and the words of each answer and refusal. |
 | `serious.json` | Which shell commands are serious, by the names of programs and their options, and why, in words. |
 | `filters/` | What nobody but the owner may use web access for, one file each ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)): what the filter refuses, what stays allowed, what is said on a refusal, whether it has a switch, and its cases. `host-rs/filter` has every file of the folder built in, so a new filter is a new file. The model reads `refuses` and `allows`: measure a change with `tools/filter_bench.py`. |
@@ -41,7 +42,7 @@ How each side reads them:
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json` and `serious.json`, `tools-desktop` `desktop.json`, `settings` `settings.json`,
-  `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, and `services` `services.json`. The programs of `host-rs/` carry
+  `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, `reports` `limits.json` and `choices.json`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its

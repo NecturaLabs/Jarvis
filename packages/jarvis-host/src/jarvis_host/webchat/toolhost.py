@@ -41,7 +41,7 @@ from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
-from jarvis_host.webchat import download, shell, worker
+from jarvis_host.webchat import childio, download, shell, webconfig
 from jarvis_host.webchat.engine_scope import STOPPED
 from jarvis_host.webchat.engine_tools import failed
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
@@ -69,6 +69,10 @@ ENGINES = FILE_TOOLS | {
     "todo_write",
     "use_tools",
 }
+# Its tools of the same name do what a guide asks of these. `files` also needs the other two: it
+# explains the arguments of the tools here, so the engine is never sent to it.
+GUIDED = ("read_file", "write_file")
+FILES_GUIDE = "files"
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS = ("calculate", "run_command")
 # The engine's own tools by the operation whose setting holds for them too.
@@ -143,6 +147,14 @@ def definition(op: Operation) -> dict[str, object]:
         description=_OTHER_NAMES.sub(lambda m: RENAMED[m[0]], op.description),
     )
     return {**enginelink.definition(said, origin_of(op), group), "concurrent": op.concurrent}
+
+
+def _guides(op: Operation) -> Operation:
+    """Return `read_skill` without the guide to the file tools the engine does not have."""
+    names = op.parameters["properties"]["name"]
+    kept = [name for name in names["enum"] if name != FILES_GUIDE]
+    properties = {**op.parameters["properties"], "name": {**names, "enum": kept}}
+    return replace(op, parameters={**op.parameters, "properties": properties})
 
 
 @dataclass(slots=True)
@@ -296,7 +308,7 @@ class Inbox:
         Raises:
             ModelCancelledError: the request ended first.
         """
-        worker.emit(question)
+        childio.emit(question)
         answer = self.answers.get()
         if answer is None:
             raise ModelCancelledError
@@ -356,13 +368,13 @@ def program() -> config.ToolsConfig | None:
 
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     """Build the profile's operations for one request, as the Python worker does."""
-    cfg = worker.web_config(
+    cfg = webconfig.web_config(
         spotify=str(first.get("spotify", "")),
         search_url=str(first.get("search_url", "")),
         vision=first.get("vision") is True,
         videos=first.get("videos") is True,
         limits=first.get("limits"),
-        window=worker.served_window(first.get("window")),
+        window=webconfig.served_window(first.get("window")),
         effort=str(first.get("effort", "")),
         tools=program(),
     )
@@ -387,6 +399,8 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     def guarded(registry: Registry) -> Registry:
         """Keep every operation to run here, and leave out of the instructions what is not."""
         whole = proof.registry(registry)
+        if read := whole.get("read_skill"):
+            whole = whole.with_replaced([_guides(read)])
         kept.append(whole)
         return whole.without(FILE_TOOLS)
 
@@ -405,6 +419,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         ),
         web_owner=first.get("web_owner") is True,
         web_workspace_shell=True,
+        web_elsewhere=[name for name in GUIDED if cfg.boundaries.classes.get(name) != "deny"],
         mode="normal",
     )
     return ToolHost(
@@ -495,10 +510,10 @@ def _marked(request: Request, marks: Mapping[str, object]) -> None:
     request.lost_sources.update(lost)
 
 
-def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
+def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
     """Take the set-up and then calls, until the server's input ends."""
     first = json.loads(sys.stdin.readline())
-    worker.log_at(first.get("log_level"))
+    childio.log_at(first.get("log_level"))
     clock = Clock()
     videos = VideoRelay()
     watch.RELAY = videos.watch
@@ -534,8 +549,8 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
 
 def main() -> None:
     """Serve one request's tools, with a heartbeat, and log as the worker does."""
-    worker.log_to_server("web-tools")
-    beating = worker.start_heartbeat()
+    childio.log_to_server("web-tools")
+    beating = childio.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):
         try:
             serve()

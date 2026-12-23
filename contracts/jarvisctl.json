@@ -331,15 +331,12 @@
         },
         "uninstall": {
           "summary": "stop and remove Jarvis; your config, data and models stay",
-          "details": "Stops and disables Jarvis's user units and removes their files, the Python environment the installer made and its jarvisctl command link, as the install record lists them (an older install without one: the names Jarvis installs under). It prints all of it first and asks you to type yes. The source checkout, the workspace, Strata and Voxtype are never touched.",
+          "details": "Stops and disables Jarvis's user units and removes their files, the Python environment the installer made and its jarvisctl command link, as the install record lists them (an older install without one: the names Jarvis installs under). It prints all of it first and asks you to type yes. It never deletes your settings, data, models or voices, and says at the end where they are. The source checkout, the workspace, Strata and Voxtype are never touched.",
           "arguments": [
             {"options": ["--yes"], "help": "go on without asking"},
-            {"options": ["--remove-config"], "help": "also remove your config (~/.config/jarvis)"},
-            {
-              "options": ["--remove-data"],
-              "help": "also remove the state: memory, transcripts, the audit log and keys"
-            },
-            {"options": ["--remove-models"], "help": "also remove the model and voice files"}
+            {"options": ["--remove-config"], "hidden": true},
+            {"options": ["--remove-data"], "hidden": true},
+            {"options": ["--remove-models"], "hidden": true}
           ]
         }
       }

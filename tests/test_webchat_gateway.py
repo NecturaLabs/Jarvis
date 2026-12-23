@@ -795,18 +795,16 @@ def test_a_call_shows_the_model_only_pictures_it_holds(served: Served, content: 
 CASES = Path(__file__).parents[1] / "contracts/cases/model_calls.json"
 
 
-@pytest.mark.parametrize(
-    "case", [pytest.param(case, id=case["why"]) for case in json.loads(CASES.read_text("utf-8"))]
-)
-def test_a_call_goes_on_as_the_shared_cases_say(served: Served, case: dict[str, Any]) -> None:
+def test_a_call_goes_on_as_the_shared_cases_say(served: Served) -> None:
     limits = LIMITS.model_copy(update={"reply_tokens": 1000})
     gateway = Gateway(served.site.computers(), served.usage(), served.site.chat, limits)
-    sent = gateway.prepared(case["call"])
-    if sent is not None:
-        assert sent.pop("model") == "owner-model"
-    if "reasoning_effort" in case["call"] and sent is not None:
-        sent["reasoning_effort"] = case["sent"]["reasoning_effort"]  # the model's word for it
-    assert sent == case["sent"]
+    for case in json.loads(CASES.read_text("utf-8")):
+        sent = gateway.prepared(case["call"])
+        if sent is not None:
+            assert sent.pop("model") == "owner-model"
+        if sent is not None and "reasoning_effort" in sent:
+            sent["reasoning_effort"] = case["sent"]["reasoning_effort"]  # the model's word for it
+        assert sent == case["sent"], case["why"]
 
 
 def test_a_call_that_nests_too_deep_is_told_so(served: Served) -> None:
@@ -1066,6 +1064,28 @@ def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path)
             frames = run_turn(ws, 2, "next", stream=True)
             assert frames[0]["type"] == "start"
             assert frames[-1] == {"type": "done", "id": 2}
+
+
+def test_the_next_call_may_come_as_soon_as_one_is_done(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = listen.Link.send
+
+    def slowly(link: listen.Link, kind: str, **values: object) -> None:
+        send(link, kind, **values)
+        if kind in {"done", "result"}:  # the computer is faster than what is left to do here
+            assert not threading.Event().wait(0.1)
+
+    monkeypatch.setattr(listen.Link, "send", slowly)
+    with served.computer().chat("cancel,zlib") as ws:
+        ws.receive()
+        for key in (1, 2, 3):
+            ws.send_bytes(zlib.compress(json.dumps(generate(key, stream=True)).encode()))
+            assert said(finish_turn(ws, key)) == "Hi there"
+        served.strata.fail = 500
+        for key in (4, 5):
+            ws.send_json(generate(key, stream=True))
+            assert finish_turn(ws, key)[0]["status"] == 502
 
 
 @dataclass

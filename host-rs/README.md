@@ -8,8 +8,8 @@ Python uses a program of its checkout only while the checkout has the same sourc
 ([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), so
 build again after every change. A new crate or program goes on the list in `contracts/programs.json`, and a new
 crate also under `paths` in `.github/workflows/publish-host-programs.yml` when it lies outside `host-rs/`. That workflow
-publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-builds-of-the-rust-programs.md)). The programs share `program/`: their build scripts use `host-rs/program/src/build.rs`, and
-`host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
+publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-builds-of-the-rust-programs.md)). The programs share `program/`: their build scripts use `host-rs/program/src/build.rs`,
+`host-rs/program/src/address.rs` knows the owner's own networks, and `host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
 
 ## `web`: `jarvis-web`
 
@@ -32,12 +32,17 @@ Holds Jarvis Web's address in front of the Python server
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
+| `api/artifacts.rs` | The saved artifacts in a workspace: their owner lists, reads, makes, edits, deletes and shares them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/known.rs` | JSON of which only known fields are read |
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
+| `socket.rs` | WebSocket frames: messages in, texts out |
+| `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
+| `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
+| `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
@@ -77,6 +82,12 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
 | `tools-desktop/src/hyprland.rs`, `windows.rs` | Hyprland's socket, and the list of open windows |
+| `tools-desktop/src/screenshot.rs`, `picture.rs` | What is taken, saved and copied, and pixels scaled as Pillow does |
+| `tools-desktop/src/run.rs` | `grim` and `wl-copy`: their environment, time and output |
+| `tools-desktop/src/open.rs`, `page.rs`, `names.rs` | A program started where the user wants it, a web page given to their browser, and which program a name means |
+| `tools-desktop/src/change.rs` | A window shown, moved, made fullscreen or not, floated or closed, and read back |
+| `tools-desktop/src/caller.rs`, `failed.rs` | Whose request may act, and why a call did not do it |
+| `tools-desktop/src/going.rs` | Whether a call may still begin something |
 | `tools-desktop/src/entries.rs`, `steam.rs`, `game.rs` | Installed programs, Steam's games, and which window may be a game's |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
@@ -91,7 +102,12 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
+| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). No tool uses it yet. |
+| `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
+| `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
+| `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
+| `system/src/until.rs` | Until when a call may still change something |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
@@ -188,6 +204,7 @@ uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
 uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
 uv run pytest tests/test_rustfiles_program.py
+uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
@@ -195,6 +212,13 @@ the media tools and the file tools with `jarvis-tools` doing the work. `test_spo
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
-`contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow
+`contracts/cases/sources.json` holds the digest to one rule in both.
+
+`tools/engine_tests.py` runs every test of the Python agent with `jarvis-engine` working out the requests
+(`tests/on_engine.py`), in four parts side by side. `tests/on_engine_differs.json` names the tests where the engine is
+meant to do something else, with the reason and the tests that cover what it does. Those have to fail here, so take a
+test off the list once it passes.
+
+The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.

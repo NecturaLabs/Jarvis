@@ -108,6 +108,20 @@
     "html": "HTML",
     "code": "Code"
   },
+  "section_icon": {
+    "summary": "A summary",
+    "goal": "A goal and its scope",
+    "findings": "Findings",
+    "comparison": "A comparison",
+    "design": "A design",
+    "steps": "Next steps",
+    "phases": "Phases of work",
+    "files": "Files",
+    "risks": "Risks",
+    "checks": "Checks",
+    "questions": "Open questions",
+    "sources": "Methods and sources"
+  },
   "artifact_share": {
     "private": "Only you",
     "public": "Anyone with the link",
@@ -262,5 +276,17 @@
     "donut": {},
     "scatter": {}
   },
+  "web_writers": [
+    "artifact_create",
+    "artifact_delete",
+    "artifact_update",
+    "create_document",
+    "edit_document",
+    "redact_docx",
+    "redact_pdf",
+    "redact_xlsx",
+    "workspace_download",
+    "write_file"
+  ],
   "agent_format_on": ["1", "true", "yes", "on"]
 }

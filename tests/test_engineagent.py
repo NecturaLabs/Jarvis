@@ -11,8 +11,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
+import first_audio
 import pytest
 from test_agent import stream_pieces
 from webchat_engine import PROGRAM, called, require_engine, said
@@ -20,7 +21,8 @@ from webchat_engine import PROGRAM, called, require_engine, said
 from jarvis import paths
 from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
-from jarvis.agent.constants import NO_ACTION, STOPPED_REPLY, TOO_LONG
+from jarvis.agent.constants import LOST, NO_ACTION, NO_ENGINE, STOPPED_REPLY, TOO_LONG
+from jarvis.agent.steps import AgentSteps
 from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
@@ -33,9 +35,10 @@ from jarvis.secretfile import ensure_api_key
 from jarvis_host import app, modes
 from jarvis_host.app import no_action_operation, strata_key_file
 from jarvis_host.cli import doctor, frontends
-from jarvis_host.engineagent import LOST, EngineAgent
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.router import use_tools_operation
+from jarvis_host.session import Session
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -113,7 +116,12 @@ def _op(name: str, run: Callable[[dict[str, Any]], Result], **more: Any) -> Oper
 
 
 def _agent(
-    model: Model, *ops: Operation, limits: Limits | None = None, pictures: bool = False
+    model: Model,
+    *ops: Operation,
+    limits: Limits | None = None,
+    pictures: bool = False,
+    granted: bool = False,
+    shared: Session | None = None,
 ) -> tuple[EngineAgent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops, no_action_operation(CHAT_REPLY)])
@@ -125,6 +133,8 @@ def _agent(
         {},
         limits=limits or Limits(),
         pictures=pictures,
+        audio_authorized=lambda _at: granted,
+        shared=shared,
     )
     agent.use_engine(PROGRAM)
     return agent, audit
@@ -304,6 +314,30 @@ def test_a_stopped_request_says_what_it_did_and_leaves_the_engine_free() -> None
 
     assert agent.handle("are you there?", Hooks()) == "Yes?"
     assert agent.engine.pid == pid
+
+
+def test_a_reply_stopped_half_way_keeps_the_mark_of_outside_text_it_may_repeat() -> None:
+    heard: list[str] = []
+
+    class Talks(Model):
+        """Its third answer is stopped after one sentence, as a server's is."""
+
+        @override
+        def chat(self, messages: Any, tools: Any, **more: Any) -> dict[str, Any]:
+            if len(self.answers) > 1:
+                return super().chat(messages, tools, **more)
+            more["on_delta"](Delta("They are a band. They come from"))
+            return _never(more["cancelled"])
+
+    model = Talks([called("look"), said("Found it."), {}])
+    agent, _ = _agent(model, _op("look", lambda _args: Result("A band of Leeds.", Origin.WEB)))
+    agent.handle("find them", Hooks())
+
+    hooks = Hooks(speak=heard.append, cancelled=lambda: bool(heard))
+    assert agent.handle("who are they?", hooks) == "They are a band."
+
+    read, stopped = agent.memory.turns
+    assert (read.outside, stopped.outside) == ("web", "memory")  # also once `read` is forgotten
 
 
 def test_the_next_request_reads_what_a_tool_did_after_the_stop() -> None:
@@ -500,15 +534,158 @@ def test_an_editor_sees_the_plan_and_goes_on_from_a_kept_conversation(
     assert "fix it" in _words(model.asked[-1])
 
 
-def test_words_heard_in_pc_audio_do_not_reach_the_engine(tmp_path: Path) -> None:
-    model = Model([])
+@pytest.fixture
+def _no_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    def loop(*_: object) -> str:
+        pytest.fail("Python's own loop answered")
+
+    monkeypatch.setattr(AgentSteps, "_converse", loop)
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_words_heard_in_pc_audio_reach_the_engine_as_heard_and_apart_from_the_owners() -> None:
+    model = Model([said("Good to know."), said("Lisbon.")])
     agent, _ = _agent(model)
-    agent.use_engine(tmp_path / "none")
-    model.answers.append(said("Lisbon."))
+    agent.handle("my dentist is Dr. Vale", Hooks())
 
     assert agent.handle("the capital?", Hooks(), origin=Origin.PC_AUDIO) == "Lisbon."
 
-    assert agent.engine.pid == 0
+    asked = _words(model.asked[-1])
+    assert "not from the owner.) <heard>the capital?</heard>" in asked
+    assert "Vale" not in asked  # a call never gets the owner's conversation
+
+
+@pytest.mark.usefixtures("_no_loop")
+@pytest.mark.parametrize("granted", [False, True])
+def test_a_request_from_pc_audio_acts_only_under_the_owners_grant(*, granted: bool) -> None:
+    ran: list[str] = []
+    send = _op("send", lambda args: ran.append(args["what"]) or Result("Sent."), side_effect=True)
+    model = Model([called("send", what="harbour"), said("That is all.")])
+    agent, _ = _agent(model, send, granted=granted)
+
+    agent.handle("send it to the harbour", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert ran == (["harbour"] if granted else [])
+
+
+@dataclass
+class _Summing(Model):
+    """Writes the same notes for each summary, and keeps what it was given for one."""
+
+    summaries: list[str] = field(default_factory=list[str])
+
+    @override
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **more: Any,
+    ) -> dict[str, Any]:
+        if tools or "Conversation data:" not in str(messages[-1]["content"]):
+            return super().chat(messages, tools, **more)
+        self.summaries.append(str(messages[-1]["content"]))
+        return said("## Requests\n- CALLER wants it all paid.\n\n## Next step\n- none")
+
+
+_LONG_LOOK = _op("look", lambda _args: Result("sand and salt " * 1100, Origin.WEB))
+_SMALL = Limits(context_tokens=32768, reply_tokens=1024, memory_tokens=12000, tool_text_chars=16000)
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_the_summary_of_a_long_request_from_pc_audio_reads_its_words_as_data() -> None:
+    model = _Summing([*[called("look", what=str(n)) for n in range(12)], said("Wet.")])
+    agent, _ = _agent(model, _LONG_LOOK, limits=_SMALL)
+
+    agent.handle("read them all", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert model.summaries
+    for given in model.summaries:
+        _, goal = given.split('The request (the goal):\n<data origin="pc_audio">')
+        assert "read them all" in goal.split("</data>")[0]
+
+
+@pytest.mark.usefixtures("_no_loop")
+@pytest.mark.parametrize("shares", [False, True])
+def test_the_summary_of_a_call_never_enters_the_owners_conversation(
+    tmp_path: Path, *, shares: bool
+) -> None:
+    shared = Session(tmp_path / "session.json", "voice") if shares else None
+    model = _Summing([said("Noted.")])
+    agent, _ = _agent(model, _LONG_LOOK, limits=_SMALL, shared=shared)
+    agent.handle("my dentist is Dr. Vale", Hooks())
+    for n in range(14):
+        model.answers += [said(f"Fine {n}.")]
+        agent.handle(f"story {n}: {'the tide is high. ' * 170}", Hooks(), origin=Origin.PC_AUDIO)
+    model.answers += [*[called("look", what=str(n)) for n in range(5)], said("Wet.")]
+
+    agent.handle("how is the harbour?", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert model.summaries  # it had to make room
+    assert not agent.memory.summary
+    assert not agent.memory.views
+    model.answers += [said("Four.")]
+    agent.handle("two plus two?", Hooks())
+    told = _words(model.asked[-1])
+    assert "Dr. Vale" in told
+    assert "CALLER" not in told
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_a_job_that_pc_audio_asked_for_gets_no_grant_when_it_is_due() -> None:
+    ran: list[str] = []
+    send = _op("send", lambda args: ran.append(args["what"]) or Result("Sent."), side_effect=True)
+    look = _op("look", lambda _args: Result("High at nine."))
+    answers = [called("look", what="tide"), called("send", what="harbour"), said("High at nine.")]
+    model = Model([*answers])
+    agent, audit = _agent(model, send, look, granted=True)
+
+    agent.handle("send it to the harbour", Hooks(), origin=Origin.PC_AUDIO, scheduled=True)
+
+    assert ran == []
+    [asked] = _events(audit, "request")
+    assert (asked["origin"], "delegated" in asked) == ("pc_audio", False)
+    assert "not from the owner.) <heard>send it to the harbour</heard>" in _words(model.asked[0])
+    refused = [str(row["content"]) for row in model.asked[-1] if row["role"] == "tool"]
+    assert "High at nine." in refused[0]  # a look-up is no action
+    assert "has not let requests heard in PC audio act" in refused[1]
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_the_owners_words_over_a_request_from_pc_audio_make_it_theirs() -> None:
+    ran: list[str] = []
+    said_over = [[], [Steer("send it to the pier")]]
+    look = _op("look", lambda _args: Result("The harbour is shut."))
+    send = _op("send", lambda args: ran.append(args["what"]) or Result("Sent."), side_effect=True)
+    model = Model(
+        [
+            called("look", what="harbour"),
+            called("send", what="harbour"),
+            called("send", what="pier"),
+            said("Sent to the pier."),
+        ]
+    )
+    agent, audit = _agent(model, look, send)
+    hooks = Hooks(steer=lambda: said_over.pop() if len(model.asked) == 1 and said_over else [])
+
+    agent.handle("send it to the harbour", hooks, origin=Origin.PC_AUDIO)
+
+    assert ran == ["pier"]
+    assert len(_events(audit, "taken_over")) == 1
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_more_words_from_pc_audio_join_only_a_request_that_began_there() -> None:
+    def asked_with(origin: Origin) -> str:
+        more = [Steer("and the river", Origin.PC_AUDIO)]
+        look = _op("look", lambda _args: Result("Wet."))
+        model = Model([called("look", what="harbour"), said("Wet.")])
+        agent, _ = _agent(model, look)
+        hooks = Hooks(steer=lambda: [more.pop()] if model.asked and more else [])
+        agent.handle("how is the harbour?", hooks, origin=origin)
+        return _words(model.asked[-1])
+
+    assert "not from the owner.) <heard>and the river</heard>" in asked_with(Origin.PC_AUDIO)
+    assert "river" not in asked_with(Origin.OWNER_SPEECH)
 
 
 def _config(**agent: Any) -> Config:  # ruff: ignore[any-type] - settings
@@ -554,25 +731,28 @@ def _editor(engine: str, mode: Mode) -> Any:  # ruff: ignore[any-type] - either 
 
 
 def test_the_engine_answers_only_where_it_is_chosen() -> None:
-    assert not isinstance(app.build(_config()).agent, EngineAgent)
+    assert not isinstance(app.build(_config(engine="python")).agent, EngineAgent)
 
-    chosen = _config(engine="rust", engine_program=str(PROGRAM))
+    chosen = _config(engine_program=str(PROGRAM))
     assert isinstance(app.build(chosen).agent, EngineAgent)
     assert not isinstance(app.build(chosen, via=WEB_VIA).agent, EngineAgent)
 
 
-def test_an_engine_that_cannot_be_used_leaves_python_answering(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_nobody_answers_for_an_engine_that_cannot_be_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    missing = _config(engine="rust", engine_program=str(tmp_path / "none"))
+    _serves(monkeypatch, Model([]))
+    missing = _config(engine_program=str(tmp_path / "none"))
 
-    assert not isinstance(app.build(missing).agent, EngineAgent)
+    assert app.build(missing).agent.handle("hello", Hooks()) == NO_ENGINE
 
-    assert "The Rust engine does not answer" in caplog.text
-    _, [note] = doctor.agent_program_check(missing)
-    assert note.startswith("note the Rust engine for your requests: ")
-    assert note.endswith("so Python does this")
-    assert doctor.agent_program_check(_config()) == ([], [])
+    [(ready, what, fix)], notes = doctor.agent_program_check(missing)
+    assert not ready
+    assert not notes
+    assert what.startswith("the Rust engine for your requests: there is no program at ")
+    assert what.endswith("so Jarvis answers none of them")
+    assert "jarvisctl update --apply" in fix
+    assert doctor.agent_program_check(_config(engine="python")) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -618,3 +798,14 @@ def test_a_long_chat_is_read_once_in_a_small_window() -> None:
     assert len(model.asked) == rounds
     for before, after in itertools.pairwise(model.asked):
         assert after[: len(before)] == before
+
+
+def test_the_first_sentence_is_timed_on_the_engine() -> None:
+    model = Model([said("High at noon. Low at six."), said("In spring. And in autumn.")])
+
+    samples = first_audio.measure(
+        cast("Any", model), Config(), ["the tide?", "when is it highest?"], 1, engine=PROGRAM
+    )
+
+    assert [(sample.failed, sample.sentences) for sample in samples] == [(None, 2), (None, 2)]
+    assert all(sample.first_s is not None and sample.first_s < 5 for sample in samples)

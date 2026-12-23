@@ -1,6 +1,6 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
-use jarvis_contracts::{LIMITS, TEXTS};
-use jarvis_local::{Folders, ProfileDir, auditlog};
+use jarvis_contracts::{LIMITS, TEXTS, folders::Folders};
+use jarvis_local::{ProfileDir, auditlog};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use std::{
@@ -62,16 +62,11 @@ impl Profile {
         os: &str,
         lookup: impl Fn(&str) -> Option<PathBuf>,
     ) -> Result<Self, String> {
-        // Windows has no folder of its own for caches, so there it stands in the client's.
-        let cache = lookup("XDG_CACHE_HOME").filter(|folder| folder.is_absolute());
-        let in_state = os == "windows" && cache.is_none();
-        let user = Folders::of(home, os, lookup);
-        let (config, state) = (user.config.join("jarvis"), user.state.join("jarvis"));
-        let cache = if in_state {
-            state.join("Cache")
-        } else {
-            user.cache.join("jarvis")
-        };
+        let Folders {
+            config,
+            state,
+            cache,
+        } = Folders::of(home, os, lookup);
         let settings = load(&config)?;
         Ok(Self {
             config,

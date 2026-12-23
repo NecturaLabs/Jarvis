@@ -67,16 +67,21 @@ from jarvis_host.memoryprogram import store as memory_store
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
-from jarvis_host.pc.apps import AppOps, PageOps
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.rustdesktop import installed_programs, window_ops
+from jarvis_host.pc.rustdesktop import (
+    app_ops,
+    installed_programs,
+    page_ops,
+    screenshot_ops,
+    window_ops,
+)
 from jarvis_host.pc.rustfiles import file_ops
-from jarvis_host.pc.screenshot import ScreenshotOps, save_folder
+from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.stats import StatsOps
 from jarvis_host.pc.volume import VolumeOps
@@ -375,10 +380,12 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     via: str | None = None,
     reported_model: str | None = None,
     web_owner: bool = False,
+    elsewhere: Collection[str] = (),
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
     Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
+    `elsewhere` names tools the model has that another program runs: a guide may need them too.
     """
     web = via == WEB_VIA
     user_audience = web
@@ -416,7 +423,9 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         skill
         for skill in skills.usable(
             skills.guides(extra.skills, web=web),
-            None if registry is None else lambda tool: registry.get(tool) is not None,
+            None
+            if registry is None
+            else lambda tool: tool in elsewhere or registry.get(tool) is not None,
         )
         if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
@@ -733,11 +742,12 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *processes.operations(),
         *windows.operations(),
-        *ScreenshotOps(
-            windows, save_folder(home or Path.home(), os.environ), shown_pictures=shown
+        *screenshot_ops(
+            config.tools, windows, save_folder(home or Path.home(), os.environ), shown
         ).operations(),
         *([] if watching is None else watching.operations()),
-        *AppOps(
+        *app_ops(
+            config.tools,
             config.apps.programs,
             installed=(
                 functools.partial(installed_programs, config.tools)
@@ -745,7 +755,7 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
                 else None
             ),
         ).operations(),
-        *([] if address is None else PageOps(address).operations()),
+        *([] if address is None else page_ops(config.tools, address).operations()),
         *PowerOps().operations(),
         *ShellOps(
             config.shell,
@@ -1367,7 +1377,7 @@ def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> Audi
 def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
     """Return the voice service's screen watches, over the window tools and the screen capture."""
     windows = window_ops(tools)
-    shots = ScreenshotOps(windows, save_folder(Path.home(), os.environ))
+    shots = screenshot_ops(tools, windows, save_folder(Path.home(), os.environ))
     return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
 
 
@@ -1400,6 +1410,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     web_checks: Callable[[], str] = str,
     web_owner: bool = False,
     web_workspace_shell: bool = False,
+    web_elsewhere: Collection[str] = (),
     coding_only: Sequence[Operation] = (),
     conversation_mode: mode_state.Mode | None = None,
     mode_changed: Callable[[str], None] = lambda _mode: None,
@@ -1409,6 +1420,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
+    `web_elsewhere` are tools the program that asks the model has by itself.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1518,6 +1530,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             via=via,
             reported_model=reported_model,
             web_owner=web_owner,
+            elsewhere=web_elsewhere,
         )
         client = (
             model.with_mode_settings(cfg.model)

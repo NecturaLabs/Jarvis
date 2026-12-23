@@ -1,6 +1,7 @@
 //! Client data. Keep erase, export and uninstall scopes independent.
 use crate::{Profile, Reply, profile::private_dir};
 use anyhow::{Context, Result, ensure};
+use jarvis_contracts::folders::{FORGET_FIRST, Folders, NO_PURGE};
 pub use jarvis_engine::redacted;
 use jarvis_local::auditlog::AuditLog;
 use serde_json::{Value, json};
@@ -217,29 +218,24 @@ pub fn forget(p: &Profile, everything: bool) -> Result<Reply> {
         json!({"removed":removed}),
     ))
 }
-pub fn uninstall(p: &Profile, yes: bool, purge: bool, instruction: &str) -> Result<Reply> {
-    if purge && !yes {
-        return Ok(Reply::error(
-            2,
-            "FAIL pass --yes with --purge-state to remove saved sessions",
-        ));
-    }
-    let mut purged = vec![];
+/// Say how to remove the client. It deletes nothing itself, whatever it is given.
+pub fn uninstall(p: &Profile, purge: bool, instruction: &str) -> Reply {
     if purge {
-        let _guard = lock(&p.state.join("sessions.lock"))?;
-        erase(&p.state.join("sessions"), true, &mut purged)?;
-        erase(&p.cache.join("vad"), true, &mut purged)?;
+        return Reply::error(2, format!("FAIL {NO_PURGE}"));
     }
-    let mut report: Vec<_> = purged
-        .iter()
-        .map(|path| format!("ok   removed {}", jarvis_local::display_folder(path)))
-        .collect();
-    report.push(format!("note Remove the CLI with: {instruction}"));
-    Ok(Reply::fields(
+    let kept = Folders {
+        config: p.config.clone(),
+        state: p.state.clone(),
+        cache: p.cache.clone(),
+    };
+    Reply::fields(
         0,
-        report.join("\n"),
-        json!({"instruction":instruction,"purged":purged}),
-    ))
+        format!(
+            "note Remove the CLI with: {instruction}\n{}\n{FORGET_FIRST}",
+            kept.kept()
+        ),
+        json!({"instruction":instruction,"kept":[p.state,p.config,p.cache]}),
+    )
 }
 pub fn confirm(question: &str) -> bool {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {

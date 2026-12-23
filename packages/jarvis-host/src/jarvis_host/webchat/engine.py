@@ -29,6 +29,7 @@ from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat import toolhost
+from jarvis_host.webchat.attachments import UNREAD_PICTURES, attachment_note
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
@@ -54,18 +55,12 @@ from jarvis_host.webchat.sandbox import (
     write_within,
 )
 from jarvis_host.webchat.site_tools import INCOMPLETE
+from jarvis_host.webchat.taskcheck import site_complete
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.videos import TurnVideos
 from jarvis_host.webchat.web_state import clean_web_state
+from jarvis_host.webchat.webconfig import apply_limits, effort_limits, workspace_limits
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
-from jarvis_host.webchat.worker import (
-    UNREAD_PICTURES,
-    apply_limits,
-    attachment_note,
-    effort_limits,
-    site_complete,
-    workspace_limits,
-)
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:

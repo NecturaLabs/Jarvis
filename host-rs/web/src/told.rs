@@ -134,7 +134,7 @@ impl Told {
             ))
             .request(id)
             .code("method", method)
-            .code("route", &wanted.path)
+            .code("route", route(&wanted.path))
             .took(self.began.elapsed());
         match came_as {
             Some(first) => line.code("came_as", first),
@@ -196,6 +196,14 @@ impl Drop for Told {
         line.write();
         rest(false);
     }
+}
+
+/// An address as the log names it. What someone shared is known by its link, which stays out.
+fn route(path: &str) -> &str {
+    const SHARED: [(&str, &str); 3] = [("/a/", "/a/*"), ("/s/", "/s/*"), ("/sites/", "/sites/*")];
+    let mut shared = SHARED.iter();
+    let found = shared.find(|(begin, _)| path.starts_with(begin));
+    found.map_or(path, |(_, name)| name)
 }
 
 /// As `patterns.request` in the contract.

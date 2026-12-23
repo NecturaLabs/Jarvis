@@ -30,7 +30,7 @@ from jarvis import config, operations
 from jarvis.config_testers import TestersConfig
 from jarvis.model import StrataModel
 from jarvis.secretfile import read_api_key
-from jarvis_host.webchat import gateway, worker
+from jarvis_host.webchat import gateway, webconfig, worker
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.store import Message
@@ -396,7 +396,7 @@ def web(trial: Trial, project: Path, case: Row, effort: str) -> tuple[str, list[
     with (
         patch.dict(os.environ, env, clear=True),
         patch.object(config, "load", return_value=cfg),
-        patch.object(worker, "web_files", return_value=files),
+        patch.object(webconfig, "web_files", return_value=files),
         patch.object(Proof, "registry", isolated),
     ):
         stats: Row = {}
