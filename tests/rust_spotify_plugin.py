@@ -94,8 +94,16 @@ class _Sure(RustSpotifyOps):
         return self._run("spotify_playlists", {})
 
     @override
-    def _ask(self, name: str, step: str, args: dict[str, Any], *, reads: bool) -> dict[str, Any]:
-        said = super()._ask(name, step, args, reads=reads)
+    def _ask(
+        self,
+        name: str,
+        step: str,
+        args: dict[str, Any],
+        *,
+        reads: bool,
+        may_save: Callable[[], bool] = lambda: False,
+    ) -> dict[str, Any]:
+        said = super()._ask(name, step, args, reads=reads, may_save=may_save)
         if said is None:
             pytest.fail(f"the program has no answer to {name}")
         return said

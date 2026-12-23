@@ -430,7 +430,8 @@ def _hear(
 def _listen(
     engine: SpeechEngine, request: _Request, message: Mapping[str, object]
 ) -> Mapping[str, object]:
-    with engine.dictation(request=message.get("request") is True) as listening:
+    by_itself = message.get("request") is True
+    with engine.dictation(request=by_itself, stopped=request.stopped) as listening:
         request.reply(ready=True)
         size = 0
         while (sound := request.next()) is not None:

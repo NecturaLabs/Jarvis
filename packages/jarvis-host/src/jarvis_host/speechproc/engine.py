@@ -24,7 +24,7 @@ from jarvis_host.media import watch
 from jarvis_host.speechproc.bank import VoiceBank
 from jarvis_host.speechproc.base import NothingSpokenError
 from jarvis_host.speechproc.dictation import Dictation, LiveListening
-from jarvis_host.speechproc.turns import StoppedError, Turns
+from jarvis_host.speechproc.turns import POLL_S, StoppedError, Turns
 from jarvis_host.voicefallback import resolve_voice
 
 if TYPE_CHECKING:
@@ -87,6 +87,19 @@ class Ear:
         """Return the wake word that was heard last."""
         found = self._detector.take_detection()
         return found.model.replace("_", " ") if found is not None and found.model else "hey jarvis"
+
+
+class _EarsOf:
+    """What hears for one dictation (`dictation.Ears`), until it is stopped."""
+
+    def __init__(self, engine: SpeechEngine, stopped: Callable[[], bool]) -> None:
+        self._engine, self._stopped = engine, stopped
+
+    def live(self, samples: NDArray[np.int16]) -> str | None:
+        return self._engine.live(samples)
+
+    def hear_all(self, samples: NDArray[np.int16]) -> str:
+        return self._engine.hear_all(samples, self._stopped)
 
 
 class SpeechEngine:
@@ -244,13 +257,13 @@ class SpeechEngine:
         """Return the words of a recording, after the one before it (`hear_all`)."""
         return self.hear_all(samples_of(pcm))
 
-    def hear_all(self, samples: NDArray[np.int16]) -> str:
-        """Transcribe a recording, after the one before it.
+    def hear_all(self, samples: NDArray[np.int16], stopped: Callable[[], bool] = _never) -> str:
+        """Transcribe a recording, after the one before it, unless it is `stopped` first.
 
         Raises:
             HearingError: it could not be transcribed.
         """
-        with self._hearing:
+        with self._heard_next(stopped):
             if self._transcribe is None:
                 self._transcribe = _transcriber(self.cfg)
             try:
@@ -258,6 +271,23 @@ class SpeechEngine:
             except AudioError as exc:
                 log.warning("a web recording could not be transcribed: %s", exc)
                 raise HearingError from exc
+
+    @contextlib.contextmanager
+    def _heard_next(self, stopped: Callable[[], bool]) -> Generator[None]:
+        """Hold the one place to transcribe.
+
+        Raises:
+            StoppedError: `stopped()` turned true first.
+        """
+        while not self._hearing.acquire(timeout=POLL_S):
+            if stopped():
+                raise StoppedError
+        try:
+            if stopped():
+                raise StoppedError
+            yield
+        finally:
+            self._hearing.release()
 
     def hear_video(self, pcm: bytes, timeout_s: float) -> str:
         """Return the words of a piece of a video's sound, in any language.
@@ -287,8 +317,13 @@ class SpeechEngine:
             self._hearing.release()
 
     @contextlib.contextmanager
-    def dictation(self, *, request: bool) -> Generator[LiveListening]:
+    def dictation(
+        self, *, request: bool, stopped: Callable[[], bool] | None = None
+    ) -> Generator[LiveListening]:
         """Listen while something is said; a `request` ends by itself after a pause.
+
+        Once `stopped()` is true, nothing of it is transcribed that still waits for its turn: then
+        `finish` raises a `StoppedError`.
 
         Raises:
             HearingError: the speech detection model can't be loaded.
@@ -300,7 +335,7 @@ class SpeechEngine:
             log.warning("speech detection can't be loaded: %s", type(exc).__name__)
             raise HearingError from exc
         clean = cleaner(self.cfg.data_dir) if audio.clean_speech else None
-        dictation = Dictation(self, vad, audio.vad_threshold, clean)
+        dictation = Dictation(_EarsOf(self, stopped or _never), vad, audio.vad_threshold, clean)
         yield LiveListening(dictation, audio, request=request)
 
     @contextlib.contextmanager
