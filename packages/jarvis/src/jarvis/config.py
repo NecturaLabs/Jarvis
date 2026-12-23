@@ -60,7 +60,7 @@ if TYPE_CHECKING:
 
 SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 
-PC_SPEAKERS = "the PC speakers"
+PC_SPEAKERS: str = contract.TEXTS["pc_audio"]["speakers"]
 PC_AUDIO_SETTING = "audio.listen_to_pc"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "deny"]
@@ -600,7 +600,7 @@ class AudioConfig(_Section):
             return PC_SPEAKERS
         if len(apps) == 1:
             return apps[0]
-        return f"one of the monitored apps ({', '.join(apps)})"
+        return contract.TEXTS["pc_audio"]["apps"].format(apps=", ".join(apps))
 
     @property
     def vad_exit_threshold(self) -> float:

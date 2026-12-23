@@ -288,6 +288,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl speed`, `voice`, `language`, `tools NAME on|off`, `pc-audio` and `wake` answer in about 10 ms where they took
+  about half a second. They leave the rest of your settings file as you wrote it, and languages added by
+  two commands at the same moment both stay. A blend with less than half a percent of a voice is refused: it was saved, and
+  Jarvis could not speak with it.
 - The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
   `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
   numbers, and a sum that cannot be worked out says why in the same words.
@@ -1411,6 +1415,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of

@@ -149,16 +149,21 @@ impl Program {
     }
     /// The same. An error is the result of a call that the other side never got.
     fn send(&self, call: &Call<'_>) -> Result<Value, Value> {
-        let ask = self.question(call, 0)?;
+        let ask = self.question(self.link.call().as_deref(), call, 0)?;
         self.pose(ask).map(|id| self.answer(&id))
     }
-    /// The question that a call is, or why it is not asked. `following` is how many more calls the
+    /// The question that the model's call `id` is, or why it is not asked. `following` is how many more calls the
     /// other side gets before it may begin with any of them.
-    fn question(&self, call: &Call<'_>, following: usize) -> Result<Value, Value> {
+    fn question(
+        &self,
+        id: Option<&str>,
+        call: &Call<'_>,
+        following: usize,
+    ) -> Result<Value, Value> {
         if self.link.cancel.load(Ordering::Acquire) {
             return Err(stopped());
         }
-        let ask = json!({"call":self.link.call(),"approved":self.link.approved(),"name":call.name,"args":call.args,
+        let ask = json!({"call":id,"approved":self.link.approved(),"name":call.name,"args":call.args,
             "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic,"following":following});
         if !Link::fits("tool_call", &ask) {
             return Err(json!({"ok":false,"started":false,"reason":"too_large",
@@ -491,16 +496,20 @@ impl Tools for Program {
         }
         Ok(result)
     }
-    fn ahead(&mut self, calls: &[Call<'_>]) {
+    fn begins(&mut self, call: &str) {
+        let call = Some(call).filter(|call| !call.is_empty());
+        self.link.running(call.map(str::to_owned));
+    }
+    fn ahead(&mut self, calls: &[(&str, Call<'_>)]) {
         self.begun.clear();
         let mut asks = vec![];
-        for call in calls {
+        for (id, call) in calls {
             let (new, outside) = self.untold(call.outside);
             let call = Call {
                 outside: &outside,
                 ..*call
             };
-            let ask = self.question(&call, calls.len());
+            let ask = self.question(Some(id), &call, calls.len());
             if ask.is_ok() {
                 self.told.extend(new);
             }
@@ -840,9 +849,7 @@ impl Store for Program {
         Ok(())
     }
     fn checkpoint(&mut self, state: Value) {
-        let running = state["progress"]["running"].as_str().map(str::to_owned);
-        let acts = running.is_some();
-        self.link.running(running);
+        let acts = state["progress"]["running"].is_string();
         let fields = json!({"state":state});
         if acts {
             // Were it lost, the action would run again after a restart.
