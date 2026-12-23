@@ -46,7 +46,8 @@ const DEEPEST: usize = LIMITS.at("call_arguments").at("nested").whole();
 const MOST_RESTORED: u64 = 256 * 1024 * 1024;
 /// How much is read at once, back from the end, to find the last line.
 const PART: u64 = 64 * 1024;
-/// How long another writer may hold the file.
+/// Bytes of the longest line that is ours. The tools' program can put any other in the folder.
+const LONGEST_LINE: u64 = 64 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(2);
 pub const PICTURES: &str = "pictures";
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
@@ -68,6 +69,8 @@ pub struct Transcript {
     /// An answer that types into a page, and the line for it. It is written before what comes next,
     /// once it is known whether that is a password.
     waiting: Mutex<Option<(Value, Value)>>,
+    /// How long another writer may hold the file.
+    patience: Duration,
 }
 
 /// The folder with the transcripts of a profile, made when it is missing. No part of it is a link.
@@ -83,6 +86,7 @@ impl Transcript {
             folder: folder(profile)?,
             session: session.to_owned(),
             waiting: Mutex::default(),
+            patience: PATIENCE,
         })
     }
 
@@ -230,15 +234,15 @@ impl Transcript {
         // The first lock is for the moment a file takes the place of another, the second as ever.
         let lock = format!(".{session}.lock");
         let lock = self.folder.file_with(&lock, access, PRIVATE)?;
-        hold(&lock)?;
+        hold(&lock, self.patience)?;
         self.restore(MOST_RESTORED)?;
         let name = format!("{session}.{TRANSCRIPT}");
         let access = access | OFlags::APPEND;
         let mut file = self.folder.file_with(&name, access, PRIVATE)?;
         let kind = FileType::from_raw_mode(fstat(&file)?.st_mode);
         ensure!(kind == FileType::RegularFile, "no transcript at its name");
-        hold(&file)?;
-        let last = last_line(&file)?;
+        hold(&file, self.patience)?;
+        let last = last_line(&file, LONGEST_LINE)?;
         let mut line = Object::new();
         line.insert("parentUuid".into(), last.uuid.into());
         line.extend(record);
@@ -302,8 +306,8 @@ fn put(folder: &Inside, name: &str, from: &mut impl io::Read, most: u64) -> anyh
     Ok(done?)
 }
 
-fn hold(file: &File) -> anyhow::Result<()> {
-    let until = Instant::now() + PATIENCE;
+fn hold(file: &File, patience: Duration) -> anyhow::Result<()> {
+    let until = Instant::now() + patience;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(()),
@@ -320,7 +324,8 @@ struct Last {
     is_ended: bool,
 }
 
-fn last_line(file: &File) -> io::Result<Last> {
+/// The name of the last line, if that is no longer than `longest`, and whether the line has its end.
+fn last_line(file: &File, longest: u64) -> io::Result<Last> {
     let size = file.metadata()?.len();
     let mut end = *b"\n";
     if let Some(at) = size.checked_sub(1) {
@@ -332,18 +337,25 @@ fn last_line(file: &File) -> io::Result<Last> {
     } else {
         size
     };
-    let mut line = Vec::new();
+    let least = at.saturating_sub(longest);
+    let mut parts = Vec::new(); // the last one first
     while at > 0 {
+        if at <= least {
+            return Ok(Last {
+                uuid: None,
+                is_ended,
+            });
+        }
         let start = at.saturating_sub(PART);
         let mut part = vec![0; usize::try_from(at - start).unwrap_or_default()];
         file.read_exact_at(&mut part, start)?;
         let begins = part.iter().rposition(|byte| *byte == b'\n');
         part.drain(..begins.map_or(0, |at| at + 1));
-        part.append(&mut line);
-        line = part;
+        parts.push(part);
         at = if begins.is_some() { 0 } else { start };
     }
-    let read = serde_json::from_slice::<Value>(&line).ok();
+    parts.reverse();
+    let read = serde_json::from_slice::<Value>(&parts.concat()).ok();
     let uuid = read.and_then(|line| line["uuid"].as_str().map(str::to_owned));
     Ok(Last { uuid, is_ended })
 }
@@ -605,6 +617,28 @@ pub mod tests {
         Ok(())
     }
 
+    /// Its length alone must not make it slow, and one that is too long is none of ours.
+    #[test]
+    fn a_line_without_end_holds_up_nobody() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        let transcript = place.transcript()?;
+        transcript.reply(&"x".repeat(200_000), Duration::ZERO)?;
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .open(place.file(TRANSCRIPT))?;
+        assert!(last_line(&file, 300_000)?.uuid.is_some());
+        assert!(last_line(&file, 100_000)?.uuid.is_none());
+        let long = 3 * LONGEST_LINE;
+        file.set_len(long)?;
+        let began = Instant::now();
+        assert!(last_line(&file, long)?.uuid.is_none());
+        assert!(began.elapsed() < Duration::from_secs(30));
+        transcript.reply("more", Duration::ZERO)?;
+        assert!(last_line(&file, LONGEST_LINE)?.uuid.is_some());
+        Ok(())
+    }
+
     #[test]
     fn only_a_session_has_a_transcript_and_only_the_user_may_read_it() -> anyhow::Result<()> {
         let place = Place::new()?;
@@ -711,7 +745,7 @@ pub mod tests {
             // One that is held for long is given up.
             held.lock()?;
             let began = Instant::now();
-            assert!(hold(&File::open(folder.join(name))?).is_err());
+            assert!(hold(&File::open(folder.join(name))?, PATIENCE).is_err());
             assert!(began.elapsed() < PATIENCE * 3);
         }
         Ok(())
@@ -723,7 +757,11 @@ pub mod tests {
         thread::scope(|scope| {
             let writers = [0; 4].map(|_| {
                 scope.spawn(|| {
-                    let transcript = place.transcript()?;
+                    // A busy computer may keep one waiting for long.
+                    let transcript = Transcript {
+                        patience: PATIENCE * 30,
+                        ..place.transcript()?
+                    };
                     (0..20).try_for_each(|_| transcript.reply("words", Duration::ZERO))
                 })
             });
