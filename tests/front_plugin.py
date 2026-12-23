@@ -178,6 +178,7 @@ def _set(self: Server, name: str, value: object) -> None:
 _CLOCK = "it moves the clock of the Python server"
 _LIMIT = "it lowers a limit of the Python server"
 _LINE = "it watches the line of the Python server"
+_SITES = "it changes how the Python server releases a site"
 # What these change in the Python server, the program does not have.
 OF_PYTHON = {
     "test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days": _CLOCK,
@@ -192,6 +193,9 @@ OF_PYTHON = {
     "test_a_sign_out_or_revoke_drops_the_queue_before_it_stops_the_run": _LINE,
     "test_a_browser_is_signed_out_before_its_messages_are_dropped": _LINE,
     "test_logout_cancels_only_its_own_session_request": _LINE,
+    # `test_webchat_front_releases.py` checks what is refused, and that the old page stays.
+    "test_actual_serving_failure_rolls_back_before_readers_switch": _SITES,
+    "test_failed_or_ambiguous_relay_has_no_receipt_or_effect": _SITES,
 }
 
 
