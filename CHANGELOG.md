@@ -1348,6 +1348,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A report that the terminal client reads counts for the hour's downloads only when it is sent.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.

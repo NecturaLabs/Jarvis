@@ -515,9 +515,11 @@ def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side,
         usage, profile = side.site.usage_store(), side.kept["tester profile"]
         most = usage.limits.download_bytes_per_hour
         usage.record_transfer(profile, "download", most - _downloaded(side) - size + 1)
+    full = [_downloaded(side) for side in sides]
     said = alike_on_both(sides, "one byte too many", read, handed_on=False)
     assert " 429 " in said.splitlines()[0]
     assert "word word" not in said
+    assert [_downloaded(side) for side in sides] == full  # nothing was sent, so nothing counts
 
 
 @needs_reports

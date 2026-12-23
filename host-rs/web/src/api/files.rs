@@ -73,6 +73,13 @@ const BUSY: (u16, &str) = (409, text("busy"));
 pub(super) const UNREADABLE: (u16, &str) = (404, text("unreadable"));
 const NO_SUCH_CONTENT: (u16, &str) = (400, text("content"));
 
+/// What goes with a file that is read, and its name in the answer. It counts together with the text:
+/// both are sent, or neither.
+pub(super) type Beside = (
+    &'static str,
+    fn(&Inside, &Map<String, Value>) -> Option<Value>,
+);
+
 /// What a file is that was read or changed, or why it was not.
 pub(super) type Changed = Result<Result<Map<String, Value>, Said>, Halt>;
 
@@ -324,6 +331,16 @@ impl Api {
 
     /// A folder's files, or the start of one file.
     pub(super) fn files(&self, asked: &Asked<'_>, profile: &str, lists: bool) -> Answer {
+        self.files_with(asked, profile, lists, None)
+    }
+
+    pub(super) fn files_with(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        lists: bool,
+        beside: Option<Beside>,
+    ) -> Answer {
         if !self.has_workspaces()? {
             return Ok(shown(asked, no(UNAVAILABLE)));
         }
@@ -350,7 +367,7 @@ impl Api {
                 list
             }),
             (false, _) => {
-                let read = self.read_from(asked, profile, &root, path, LARGEST_PREVIEW)?;
+                let read = self.read_from(asked, profile, &root, path, LARGEST_PREVIEW, beside)?;
                 return Ok(changed(asked, read));
             }
         };
@@ -372,7 +389,7 @@ impl Api {
         limit: usize,
     ) -> Changed {
         match self.workspace(profile, false)?.0 {
-            Access::Folder(root, _) => self.read_from(asked, profile, &root, path, limit),
+            Access::Folder(root, _) => self.read_from(asked, profile, &root, path, limit, None),
             Access::Refused(why) => Ok(Err(no(why))),
         }
     }
@@ -384,6 +401,7 @@ impl Api {
         root: &Inside,
         path: &str,
         limit: usize,
+        beside: Option<Beside>,
     ) -> Changed {
         let mut read = match workspace::preview(root, path, limit) {
             Ok(read) => read,
@@ -391,13 +409,27 @@ impl Api {
             Err(_) => return Ok(Err(no(UNREADABLE))),
         };
         let bytes = read["content"].as_str().map_or(0, str::len);
-        let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+        let count = |bytes: usize, counts: bool| {
+            let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+            self.meter(asked, profile, Way::Down, bytes, counts)
+        };
+        let more = match beside {
+            Some((name, beside)) => {
+                if let Some(refused) = count(bytes, false)? {
+                    return Ok(Err(refused));
+                }
+                beside(root, &read).map(|part| (name, part))
+            }
+            None => None,
+        };
+        let with = more.as_ref().map_or(0, |(_, part)| part.to_string().len());
         let is_whole = read["truncated"] == json!(false) && read["binary"] == json!(false);
         read.insert("complete".to_owned(), is_whole.into());
-        if let Some(refused) = self.meter(asked, profile, Way::Down, bytes, true)? {
+        if let Some(refused) = count(bytes + with, true)? {
             return Ok(Err(refused));
         }
         read.insert("versions".to_owned(), json!([1, 2]));
+        read.extend(more.map(|(name, part)| (name.to_owned(), part)));
         if asked.is_from_computer() && read.contains_key("revision") {
             read.insert("conditional_delete".to_owned(), true.into());
         }

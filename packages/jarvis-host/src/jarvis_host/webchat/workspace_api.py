@@ -8,6 +8,7 @@ traversal and never follows a symlink. Each function returns an `Answer` the ser
 import base64
 import binascii
 import functools
+import json
 import math
 import threading
 import time
@@ -48,6 +49,9 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.usage import TransferDirection, UsageStore
     from jarvis_host.webchat.workspaces import Download
+
+    # What goes with a file in the mounted workspace, by the names it gets in the answer.
+    type Beside = Callable[[Path, dict[str, object]], dict[str, object]]
 
 TEXTS: dict[str, str] = contract.TEXTS["files"]
 UNAVAILABLE = TEXTS["unavailable"]
@@ -148,12 +152,16 @@ def _workspace_read(mount: Path, path: str, rel: str, totals: str) -> dict[str, 
 def files(
     chat: ChatService,
     profile: str,
-    path: str,
-    query: str,
+    target: str,
     *,
     meter: Meter | None = None,
+    beside: Beside | None = None,
 ) -> Answer:
-    """List a folder (`/api/files`) or preview a file (`/api/file`) of the profile's workspace."""
+    """List a folder (`/api/files`) or preview a file (`/api/file`) of the profile's workspace.
+
+    `target` is the path of the request with its query.
+    """
+    path, _, query = target.partition("?")
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
     params = _params(query, "path", "totals")
@@ -170,15 +178,30 @@ def files(
     if is_list and "folders" not in data:
         data["used"] = chat.sandbox.workspaces.used(profile)
         data["size"] = WORKSPACE_BYTES
-    if not is_list and meter is not None:
-        content = data.get("content")
-        size = len(content.encode("utf-8")) if isinstance(content, str) else 0
-        if refused := meter.charge(profile, "download", size):
-            return refused
+    more = {} if is_list or meter is None else _counted(meter, profile, mount, data, beside)
+    if isinstance(more, Answer):
+        return more
     if not is_list:
         data["complete"] = not (data.get("truncated") or data.get("binary"))
     data["versions"] = [1, 2]
-    return Answer(HTTPStatus.OK, data)
+    return Answer(HTTPStatus.OK, data | more)
+
+
+def _counted(
+    meter: Meter, profile: str, mount: Path, file: dict[str, object], beside: Beside | None
+) -> dict[str, object] | Answer:
+    """Count the text of a file and what goes beside it, together: both are sent, or neither."""
+    content, more = file.get("content"), {}
+    size = len(content.encode("utf-8")) if isinstance(content, str) else 0
+    if beside is not None:
+        if refused := meter.charge(profile, "download", size, count=False):
+            return refused  # without the work
+        more = beside(mount, file)
+        parts = (
+            json.dumps(part, ensure_ascii=False, separators=(",", ":")) for part in more.values()
+        )
+        size += sum(len(part.encode("utf-8")) for part in parts)
+    return meter.charge(profile, "download", size) or more
 
 
 CONDITIONAL = 2
