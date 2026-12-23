@@ -433,7 +433,10 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if jarvis_tools_desktop::knows(&call.name) {
-            let work = move || jarvis_tools_desktop::call(&call.name, call.args, call.setting);
+            let work = move || {
+                let is_stopped = || call.stop.is_set();
+                jarvis_tools_desktop::call(&call.name, call.args, call.setting, &is_stopped)
+            };
             // An empty one: it failed inside, and what it did until then is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
@@ -449,11 +452,15 @@ impl Program {
                 let Ok(asked) = Judged::deserialize(call.args) else {
                     return Value::Null;
                 };
-                return Filters::without(&asked.off).question(jarvis_filter::Request {
-                    about_to: &asked.about_to,
-                    sends: &asked.sends,
-                    user: &asked.user,
-                });
+                let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
+                let filters = Filters::without(&asked.off);
+                let question = if asked.again {
+                    filters.second(&requests, &asked.user)
+                } else {
+                    filters.question(&requests, &asked.user)
+                };
+                // More than can be judged at once: nothing may leave, and the caller says so.
+                return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
             }
             "filter_verdict" => {
                 let Ok(said) = Answered::deserialize(call.args) else {
@@ -503,13 +510,30 @@ fn media_answer(answer: Result<Value, Failed>) -> Value {
     })
 }
 
-/// Something about to leave for the web, and the filters that are switched off.
+/// What is about to leave for the web, the user's newest words, and the filters that are off.
 #[derive(Deserialize)]
 struct Judged {
-    about_to: String,
-    sends: String,
+    requests: Vec<Leaving>,
     user: String,
     off: Vec<String>,
+    /// The first look refused them.
+    #[serde(default)]
+    again: bool,
+}
+
+#[derive(Deserialize)]
+struct Leaving {
+    about_to: String,
+    sends: String,
+}
+
+impl Leaving {
+    fn told(&self) -> jarvis_filter::Request<'_> {
+        jarvis_filter::Request {
+            about_to: &self.about_to,
+            sends: &self.sends,
+        }
+    }
 }
 
 /// What the model answered to a `filter_question`, asked with the same filters off.
@@ -788,10 +812,18 @@ mod tests {
     /// Whoever asks sends nothing without `"allowed": true`.
     #[tokio::test]
     async fn a_request_to_the_web_is_judged_in_two_calls() {
-        let asked = json!({"about_to": "search the web", "sends": "herons", "user": "", "off": []});
-        let question = result_of("filter_question", asked).await;
+        let asked = |sends: &str| json!({"requests": [{"about_to": "search the web", "sends": sends}], "user": "", "off": []});
+        let long = result_of("filter_question", asked(&"ä".repeat(30_000))).await;
+        assert_eq!(long, json!({"too_long": true}));
+        let asked = asked("herons");
+        let question = result_of("filter_question", asked.clone()).await;
         let name = &question["tool"]["function"]["name"];
         assert_eq!(question["messages"][1]["role"], "user");
+        let mut again = asked.clone();
+        again["again"] = json!(true);
+        let again = result_of("filter_question", again).await;
+        assert!(again["max_tokens"].as_u64() > question["max_tokens"].as_u64());
+        assert_eq!(again["messages"][1], question["messages"][1]);
         let verdict = async |arguments: &str| {
             let call = json!({"function": {"name": name, "arguments": arguments}});
             let args = json!({"message": {"tool_calls": [call]}, "off": []});

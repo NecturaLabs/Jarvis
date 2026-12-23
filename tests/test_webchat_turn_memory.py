@@ -22,7 +22,7 @@ from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
 from jarvis.pictures import Picture
 from jarvis_host.pc.boundary import Boundary, FileBoundaryError
-from jarvis_host.webchat import worker
+from jarvis_host.webchat import attachments, webconfig, worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.chat import (
     ChatBusyError,
@@ -446,12 +446,12 @@ def test_sandbox_limits_forward_thinking_reply_and_format_settings() -> None:
         ),
     )
     sent = Limits.from_config(cfg).request()
-    chat, coding = worker.server_limits(Config(), sent)
+    chat, coding = webconfig.server_limits(Config(), sent)
 
     assert ChatConfig().auto_compact_percent == 80
     assert chat.auto_compact_percent == 63
     for invalid in [None, True, -1, 0, 1.5, 101]:
-        assert worker.apply_limits(chat, {"auto_compact_percent": invalid}) == chat
+        assert webconfig.apply_limits(chat, {"auto_compact_percent": invalid}) == chat
     assert chat.reply_tokens == 3072
     assert chat.tool_text_chars == 12000
     assert chat.thinking_tokens == 1536
@@ -1079,16 +1079,16 @@ def test_attached_pixels_available_in_only_the_sending_workspace(tmp_path: Path)
     root = tmp_path / "workspace"
     root.mkdir()
     image = Picture("user label", "image/png", b"original pixels", 1, 1)
-    note = worker.attachment_note(root, [image])
+    note = attachments.attachment_note(root, [image])
     [saved] = list((root / "attachments").glob("*.png"))
     assert saved.read_bytes() == image.data
     assert str(saved.relative_to(root)) in note
     assert "user label" not in note
-    assert not worker.attachment_note(root, [])
+    assert not attachments.attachment_note(root, [])
     other = tmp_path / "other"
     other.mkdir()
     (other / "attachments").symlink_to(root)
-    assert "unavailable" in worker.attachment_note(other, [image])
+    assert "unavailable" in attachments.attachment_note(other, [image])
     assert not list(root.glob("*.png"))
 
 
