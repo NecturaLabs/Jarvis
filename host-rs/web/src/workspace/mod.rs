@@ -44,6 +44,8 @@ pub enum Wrong {
     /// It is missing, a link, or no file.
     Io,
     Exists,
+    /// Other changes held its folder all the time.
+    Busy,
     /// The file is no longer the one that was read.
     Stale,
     TooLarge,
@@ -55,6 +57,7 @@ impl From<io::Error> for Wrong {
     fn from(error: io::Error) -> Self {
         match error.kind() {
             io::ErrorKind::AlreadyExists => Self::Exists,
+            io::ErrorKind::TimedOut => Self::Busy,
             _ => Self::Io,
         }
     }

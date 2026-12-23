@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import ssl
 import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -41,6 +42,7 @@ from waiting import settle, wait_until
 
 from jarvis import contract, logfiles
 from jarvis.config import ModelConfig
+from jarvis.files import alone_in, write_atomic_bytes
 from jarvis.model import StrataModel
 from jarvis_host.reports import BuiltReports
 from jarvis_host.toolprogram import CRASHES, ToolProgram
@@ -497,6 +499,54 @@ def _downloaded(side: Side) -> int:
     return int(found[0]) if found else 0
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("update", {"content": "mine"}),
+        ("rename", {"name": "moved.txt"}),
+        ("delete-if-current", {}),
+    ],
+)
+def test_a_change_waits_for_the_one_before(
+    sides: tuple[Side, Side], path: str, body: dict[str, object]
+) -> None:
+    change = _change(path, {"path": "edit.txt", "revision": "NOW", **body})
+    for side in sides:
+        file = files_of(side) / "edit.txt"
+        with ThreadPoolExecutor(1) as pool:
+            with alone_in(file.parent):  # as a tool that is at work there
+                late = pool.submit(words, side, change)
+                assert not wait([late], 0.5).done
+                write_atomic_bytes(file, b"the first change")
+            assert " 409 " in late.result(10).splitlines()[0]
+        assert file.read_bytes() == b"the first change"
+        assert not (file.parent / "moved.txt").exists()
+
+
+def test_a_folder_that_stays_held_is_said_to_be_busy(sides: tuple[Side, Side]) -> None:
+    change = _change("update", {"path": "edit.txt", "revision": "NOW", "content": "mine"})
+    folders = [files_of(side) for side in sides]
+    before = [(folder / "edit.txt").read_bytes() for folder in folders]
+    with alone_in(folders[0]), alone_in(folders[1]), ThreadPoolExecutor(2) as pool:
+        said = list(pool.map(words, sides, [change, change]))
+    for answer in said:
+        assert " 409 " in answer.splitlines()[0]
+        assert contract.TEXTS["files"]["busy"] in answer
+    assert [(folder / "edit.txt").read_bytes() for folder in folders] == before
+
+
+def test_a_whole_folder_is_deleted_after_the_change_in_it(sides: tuple[Side, Side]) -> None:
+    delete = _change("delete", {"path": "Sub", "recursive": True})
+    for side in sides:
+        folder = files_of(side) / "Sub"
+        with ThreadPoolExecutor(1) as pool:
+            with alone_in(folder / "deeper"):
+                late = pool.submit(words, side, delete)
+                assert not wait([late], 0.5).done
+            assert " 200 " in late.result(10).splitlines()[0]
+        assert not folder.exists()
+
+
 @needs_reports
 def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side, Side]) -> None:
     read = ask(f"{WORKSPACE}file?path={TIDES}")
@@ -515,9 +565,11 @@ def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side,
         usage, profile = side.site.usage_store(), side.kept["tester profile"]
         most = usage.limits.download_bytes_per_hour
         usage.record_transfer(profile, "download", most - _downloaded(side) - size + 1)
+    full = [_downloaded(side) for side in sides]
     said = alike_on_both(sides, "one byte too many", read, handed_on=False)
     assert " 429 " in said.splitlines()[0]
     assert "word word" not in said
+    assert [_downloaded(side) for side in sides] == full  # nothing was sent, so nothing counts
 
 
 @needs_reports

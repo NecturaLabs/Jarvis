@@ -368,6 +368,19 @@ impl Edit {
             return Err(Error::stale());
         }
         let project = Dir::open(&local.root, false)?;
+        // The tools of the host hold only the folder of the file, so it is held here as well. Two
+        // folders are always taken in the order of their paths, that of a folder before those of the
+        // folders in it, so that no two programs wait for each other.
+        #[cfg(unix)]
+        let mut first = None;
+        #[cfg(unix)]
+        if *parent < *local.root
+            && let Some(folder) = absent(Dir::open(parent, false))?
+            && folder.identity()? != project.identity()?
+        {
+            folder.lock_folder()?;
+            first = Some(folder);
+        }
         #[cfg(unix)]
         project.lock_project()?;
         #[cfg(windows)]
@@ -384,6 +397,13 @@ impl Edit {
             }
             Ok(())
         })?;
+        // A second lock of one folder would wait for the first.
+        #[cfg(unix)]
+        match &first {
+            Some(first) if first.identity()? != dir.identity()? => return Err(Error::stale()),
+            None if dir.identity()? != project.identity()? => dir.lock_folder()?,
+            _ => {}
+        }
         if trust::chain(parent)? != chain {
             return Err(Error::stale());
         }
