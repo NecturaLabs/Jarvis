@@ -409,6 +409,28 @@ def _symbols(
     return {"symbols": list(engine.symbols(wire.text_of(message, "voice"), _text(message)))}
 
 
+def _sounds(
+    engine: SpeechEngine, request: _Request, message: Mapping[str, object]
+) -> Mapping[str, object]:
+    names = message.get("names")
+    if not isinstance(names, list):
+        raise wire.GarbledError
+    names = cast("list[object]", names)
+    if len(names) > wire.MAX_NAMES:
+        raise _TooBigError
+    whole = [name for name in names if isinstance(name, str)]
+    if len(whole) < len(names):
+        raise wire.GarbledError
+    if any(len(name) > wire.NAME_CHARS for name in whole):
+        raise _TooBigError
+    sounds: list[str] = []
+    for sound in engine.sounds(whole):
+        sounds.append(sound)
+        if request.stopped():
+            raise StoppedError
+    return {"sounds": sounds}
+
+
 def _clean(engine: SpeechEngine, request: _Request, _: Mapping[str, object]) -> None:
     if sound := engine.clean(request.sound()):
         request.reply(sound)
@@ -465,6 +487,7 @@ _DOES: dict[str, _Do] = {
     "speak": _speak,
     "timed": _timed,
     "symbols": _symbols,
+    "sounds": _sounds,
     "clean": _clean,
     "hear": _hear,
     "listen": _listen,

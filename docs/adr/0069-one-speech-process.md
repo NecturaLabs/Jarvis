@@ -50,6 +50,8 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
 - `speak` (`voice`, `fallback`, `language`, `speed`, `text`) answers with sound in pieces, `{"id", "bytes", "rate"}`. `load`
   (`voice`, `speed`, `language`) makes a voice ready. `timed` (`voice`, `text`, `speed`) gives a Kokoro voice's sound, then its
   `symbols`, `frames` and `lead`, for each chunk; `symbols` (`voice`, `text`) the phonemes alone, in its last answer.
+- `sounds` (`names`) answers with how each name sounds, as phonemes, so that a name heard wrongly is found by ear. It
+  takes 50 names of 200 characters (`names_heard` in `contracts/limits.json`). Added 2026-12-23.
 - `hear` and `clean` take sound in pieces and then `{"id", "end": true}`. They answer with `words`, or with the sound
   cleaned. `video_s` in a `hear` is the time limit for a video's sound.
 - `listen` and `wake` answer `"ready": true`, then each piece of sound with `"heard": true`: with `words` and `ended`, or

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from jarvis_host import espeak
 from jarvis_host.audio import AudioError, Vad, foreign_language
 from jarvis_host.audio.base import FRAME
 from jarvis_host.audio.clean import for_hearing
@@ -21,6 +22,7 @@ from jarvis_host.audio.wake import WakeWord
 from jarvis_host.audioerror import HearingError
 from jarvis_host.cli.common import VAD_MODEL, wake_files
 from jarvis_host.media import watch
+from jarvis_host.speechproc import wire
 from jarvis_host.speechproc.bank import VoiceBank
 from jarvis_host.speechproc.base import NothingSpokenError
 from jarvis_host.speechproc.dictation import Dictation, LiveListening
@@ -245,6 +247,12 @@ class SpeechEngine:
     def symbols(self, voice: str, text: str) -> tuple[str, ...]:
         """Return the phoneme symbols a Kokoro voice says `text` with."""
         return self._kokoro(voice).symbols(text)
+
+    @staticmethod
+    def sounds(names: Sequence[str]) -> Iterator[str]:
+        """Yield how each of `names` sounds, as phonemes, so that names are told apart by ear."""
+        for name in names:
+            yield espeak.sounds(name)[: wire.SOUND_CHARS]
 
     # --- hearing --------------------------------------------------------------------------------
 

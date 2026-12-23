@@ -241,6 +241,78 @@ def test_what_is_no_request_ends_its_connection_alone(path: Path, said: bytes) -
         assert other.ask("status")["done"] is True
 
 
+def test_names_come_back_as_they_sound(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("jarvis_host.espeak.sounds", lambda name: name.lower() * 600)
+    names = ["Neil", "Kneel \0 \u05d0"]
+    with serving(path), _client(path) as client:
+        assert client.ask("sounds", {"names": names})["sounds"] == [
+            ("neil" * 600)[: wire.SOUND_CHARS],
+            ("kneel \0 \u05d0" * 600)[: wire.SOUND_CHARS],
+        ]
+        assert client.ask("sounds", {"names": []})["sounds"] == []
+
+
+def test_as_many_names_as_may_be_asked_fit_into_one_answer(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis_host.espeak.sounds", lambda _name: "\u02d0" * 9999)
+    names = ["\U0001d49e" * wire.NAME_CHARS] * wire.MAX_NAMES
+    with serving(path), _client(path) as client:
+        said = client.ask("sounds", {"names": names})["sounds"]
+        assert said == ["\u02d0" * wire.SOUND_CHARS] * wire.MAX_NAMES
+
+
+@pytest.mark.parametrize(
+    "names",
+    [["a"] * (wire.MAX_NAMES + 1), ["a" * (wire.NAME_CHARS + 1)], "Neil", ["Neil", 7], None],
+)
+def test_names_that_are_too_many_too_long_or_none_are_refused(
+    path: Path, monkeypatch: pytest.MonkeyPatch, names: object
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr("jarvis_host.espeak.sounds", asked.append)
+    with serving(path), _client(path) as client:
+        with pytest.raises(OSError):  # ruff: ignore[pytest-raises-too-broad] - which kind depends on what is wrong
+            client.ask("sounds", {"names": names})
+        assert not asked
+        assert client.ask("status")["done"] is True
+
+
+def test_names_nobody_waits_for_are_not_worked_out(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked, began, goes_on = list[str](), threading.Event(), threading.Event()
+
+    def sounds(name: str) -> str:
+        asked.append(name)
+        began.set()
+        assert goes_on.wait(10)
+        return name
+
+    monkeypatch.setattr("jarvis_host.espeak.sounds", sounds)
+    with serving(path), _raw(path) as sock:
+        sock.sendall(_hello() + b'{"id":1,"do":"sounds","names":["a","b","c"]}\n')
+        assert _said(sock)["hello"] == wire.NAME
+        assert began.wait(5)
+        sock.sendall(b'{"id":1,"cancel":true}\n')
+        goes_on.set()
+        assert _said(sock) == {"id": 1, "error": "stopped", "message": ""}
+    assert asked == ["a"]
+
+
+def test_names_that_cannot_be_worked_out_are_an_error_and_not_the_end(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def breaks(_name: str) -> str:
+        raise ImportError
+
+    monkeypatch.setattr("jarvis_host.espeak.sounds", breaks)
+    with serving(path), _client(path) as client:
+        with pytest.raises(SpeechFailedError):
+            client.ask("sounds", {"names": ["Neil"]})
+        assert client.ask("status")["done"] is True
+
+
 @pytest.mark.parametrize(
     "hello",
     [{"as": "root"}, {"data_dir": "relative"}, {"audio": {"vad_threshold": 9}}, {"audio": 5}],
