@@ -55,14 +55,15 @@ TWO_AT_ONCE = [{"content": name, "status": "in_progress"} for name in "ab"]
 VERSION = f"{NAME} 0.1.0 protocol {PROTOCOL}"
 # Plays one plan a request: says each step, or waits for a message of the kind a step names.
 ENGINE = f"""#!{sys.executable}
-import json, os, pathlib, signal, sys
+import json, os, pathlib, select, signal, sys
 if sys.argv[1:] == ["--version"]:
     print("{VERSION}")
     sys.exit()
 here = pathlib.Path(__file__)
 plans, heard = json.loads(here.with_name("plans").read_text()), here.with_name("heard").open("w")
+lines = open(0, "rb", buffering=0)  # nothing read ahead, which "holds" would not see
 def read():
-    line = sys.stdin.readline()
+    line = lines.readline().decode()
     if not line:
         sys.exit()
     heard.write(line); heard.flush()
@@ -78,6 +79,9 @@ for plan in plans:
         if "wait" in step:
             while (last := read())["type"] != step["wait"]:
                 pass
+        elif "holds" in step:  # for an answer that is not to come yet
+            if select.select([lines], [], [], step["holds"])[0]:
+                read()
         elif "dies" in step:
             os._exit(3)
         elif "hangs" in step:
@@ -185,9 +189,19 @@ def _asks(*tools: str, key: str = "q1", **more: Any) -> list[Step]:  # ruff: ign
 def _calls(name: str, key: str = "t1", **args: object) -> list[Step]:
     return [
         _event("call", id=f"m-{key}", name=name, args=args),
-        {"type": "tool_call", "id": key, "call": f"m-{key}", "name": name, "args": args},
+        _call(name, key, **args),
         {"wait": "tool_result"},
     ]
+
+
+def _call(name: str, key: str, **args: object) -> Step:
+    call = {"id": key, "call": f"m-{key}", "name": name, "args": args}
+    return {"type": "tool_call", "following": 0, **call}
+
+
+def _before(following: int, call: Step) -> Step:
+    """Say that so many calls come after this one that begin together with it."""
+    return {**call, "following": following}
 
 
 def _event(kind: str, **more: object) -> Step:
@@ -271,6 +285,54 @@ def test_a_call_is_decided_run_and_audited_here(tmp_path: Path) -> None:
     assert not unknown["ok"]
     assert [event["op"] for event in run.events("tool_result")] == ["play"]
     assert [call.op for call in shown if call.text is not None] == ["play"]
+
+
+def test_nothing_runs_before_all_calls_that_begin_together_are_decided(tmp_path: Path) -> None:
+    """However long the second call is on its way, the first one's result does not come before."""
+    plan = [
+        _before(2, _call("look", "t1", what="tides")),
+        {"holds": 0.5},
+        _before(1, _call("nothing", "t2")),
+        {"holds": 0.5},
+        _call("look", "t3", what="winds"),
+        *[{"holds": 3.0}] * 3,  # for the three results
+        _ends("Calm."),
+    ]
+    look = _op("look", lambda args: Result(args["what"], Origin.WEB), concurrent=True)
+    run = _plays(tmp_path, plan, ops=[look])
+
+    assert run.agent.handle("tides and winds?", Hooks()) == "Calm."
+
+    told = [event["event"] for event in run.audit.events if event.get("op") == "look"]
+    assert told == ["tool_call", "tool_call", "tool_result", "tool_result"]
+    assert sorted(result["text"] for result in run.results() if result["ok"]) == ["tides", "winds"]
+    assert len(run.results()) == 3
+
+
+@pytest.mark.parametrize("how", ["stop", "loss"])
+def test_a_call_whose_neighbours_never_came_does_not_run(how: str, tmp_path: Path) -> None:
+    ran: list[object] = []
+
+    def look(args: dict[str, Any]) -> Result:
+        ran.append(args)
+        return Result("Calm.")
+
+    ending: dict[str, list[Step]] = {
+        "stop": [{"wait": "stop"}, {"wait": "tool_result"}, _ends(outcome="stopped")],
+        "loss": [{"dies": True}],
+    }
+    plan = [_before(1, _call("look", "t1")), {"holds": 0.3}, *ending[how]]
+    run = _plays(tmp_path, plan, ops=[_op("look", look, concurrent=True)])
+
+    def cancelled() -> bool:
+        return how == "stop" and bool(run.events("tool_call"))
+
+    run.agent.handle("tides?", Hooks(cancelled=cancelled))
+
+    assert not ran
+    [end] = run.events("tool_result")
+    assert end["ok"] is False
+    assert [result["reason"] for result in run.results()] == ["cancelled"] * (how == "stop")
 
 
 def test_what_a_page_said_is_checked_here_before_an_action(tmp_path: Path) -> None:

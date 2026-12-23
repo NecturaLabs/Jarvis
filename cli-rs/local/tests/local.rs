@@ -153,6 +153,7 @@ fn exact_edit_needs_current_complete_read_and_restore_checks_postimage() {
     );
     let first = call(&mut l, "read_file", json!({"path":"code","lines":1}));
     assert_eq!(first["text"], "old\r\n");
+    assert_eq!(first["whole"], false);
     assert_eq!(call(&mut l, "write_file", edit())["ok"], false);
     let second = call(
         &mut l,
@@ -160,6 +161,7 @@ fn exact_edit_needs_current_complete_read_and_restore_checks_postimage() {
         json!({"path":"code","offset":first["next_offset"],"revision":first["revision"]}),
     );
     assert_eq!(second["text"], "keep\r\n");
+    assert_eq!(second["whole"], true); // both pages together
     let done = call(&mut l, "write_file", edit());
     assert_eq!(
         done["change"],

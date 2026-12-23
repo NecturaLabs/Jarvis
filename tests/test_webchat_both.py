@@ -686,6 +686,121 @@ def test_an_artifact_is_made_changed_listed_and_deleted(web: Program) -> None:
     assert "tide-notes.md" in _results(model)[1]
 
 
+TIDES = "artifacts/notes/tides.md"
+
+
+def _earlier(web: Program, text: str) -> Path:
+    """An artifact that an earlier request made."""
+    file = web.files() / TIDES
+    file.parent.mkdir(parents=True)
+    file.write_text(text)
+    return file
+
+
+def _update(key: str, content: str) -> Callable[[object], dict[str, Any]]:
+    """Update the artifact with the code that the last answer named, if it named one."""
+
+    def answer(messages: Any) -> dict[str, Any]:  # ruff: ignore[any-type] - as `ListModel` has it
+        code = re.search(r"review=(\w+)", messages[-1]["content"])
+        more = {"review": code[1]} if code else {}
+        return called("artifact_update", key, path=TIDES, content=content, **more)
+
+    return answer
+
+
+def test_an_earlier_artifact_is_changed_and_deleted_once_it_was_read(web: Program) -> None:
+    file = _earlier(web, "High at noon.\n")
+    read = {"path": TIDES}
+
+    def deleted(_messages: object) -> dict[str, Any]:
+        assert file.read_text() == "Low at six.\n"
+        return called("artifact_delete", "d1", path=TIDES)
+
+    model = ListModel(
+        [
+            _update("u1", "Low at six.\n"),
+            called("read_file", "r1", **read),
+            _update("u1", "Low at six.\n"),  # the very call that was refused
+            _update("u2", "Low at six.\n"),
+            deleted,
+            said("Changed, and then deleted."),
+        ]
+    )
+    web.ask(model, "Change my artifact tides.md to say low at six, then delete it.")
+    unread, _, looked, changed, gone = _results(model)
+    assert "read all parts" in unread
+    assert "Review 2 removed or changed lines" in looked or "Review 1 removed" in looked
+    assert f"Changed {TIDES}" in changed
+    assert f"Deleted {TIDES}" in gone
+    assert not file.exists()
+
+
+def test_an_artifact_somebody_else_changed_must_be_read_again(web: Program) -> None:
+    file = _earlier(web, "High at noon.\n")
+
+    def meanwhile(_messages: object) -> dict[str, Any]:
+        file.write_text("The user's own.\n")
+        return called("artifact_delete", "d1", path=TIDES)
+
+    def again(_messages: object) -> dict[str, Any]:
+        assert file.read_text() == "The user's own.\n"
+        return called("read_file", "r2", path=TIDES)
+
+    model = ListModel(
+        [
+            called("read_file", "r1", path=TIDES),
+            meanwhile,
+            again,
+            called("artifact_delete", "d2", path=TIDES),
+            said("Deleted."),
+        ]
+    )
+    web.ask(model, "Delete my artifact tides.md.")
+    _, refused, seen, gone = _results(model)
+    assert "the file changed" in refused
+    assert "The user's own." in seen
+    assert f"Deleted {TIDES}" in gone
+
+
+def test_an_artifact_read_in_part_stays_as_it_is_until_the_rest_was_read(web: Program) -> None:
+    line = "The tide is high at noon and low at six, and the harbour is calm.\n"
+    file = _earlier(web, line * 500)
+    before = file.read_text()
+
+    def rest(messages: list[dict[str, Any]]) -> dict[str, Any]:
+        """Read on from where the last page ended, until there is no more."""
+        assert file.read_text() == before
+        pages = [m["content"] for m in messages if m["role"] == "tool"]
+        more = re.search(r"from_line=(\d+)(?:, from_char=(\d+))?|offset=(\d+)", pages[-1])
+        if more is None:
+            return called("artifact_delete", "d2", path=TIDES)
+        model.answers.insert(0, rest)
+        where = {"offset": int(more[3])} if more[3] else {"from_line": int(more[1])}
+        if more[2]:
+            where["from_char"] = int(more[2])
+        return called("read_file", f"r{len(pages)}", path=TIDES, **where)
+
+    def first_again(messages: list[dict[str, Any]]) -> dict[str, Any]:
+        assert "read all parts" in messages[-1]["content"]
+        page = next(m for m in messages if m["role"] == "tool")
+        return rest([page])
+
+    model = ListModel(
+        [
+            called("read_file", "r0", path=TIDES),
+            called("artifact_delete", "d1", path=TIDES),
+            first_again,
+            said("Deleted."),
+        ]
+    )
+    web.ask(model, "Delete my artifact tides.md.")
+    results = _results(model)
+    assert "read all parts" in results[1]
+    assert len(results) > 3
+    assert f"Deleted {TIDES}" in results[-1]
+    assert not file.exists()
+
+
 @pytest.mark.parametrize("folder", [" in the folder site", ""])
 def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folder: str) -> None:
     page = "<!doctype html><title>Tides</title><p>High at noon.</p>"

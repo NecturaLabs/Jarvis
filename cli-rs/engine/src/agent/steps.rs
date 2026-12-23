@@ -1441,10 +1441,14 @@ impl<H: Host> Runtime<H> {
                     .duration_since(tool_started)
                     .as_secs_f64();
                 let text: String = raw_text.chars().take(20000).collect();
-                ui.emit(json!({"type":"result","id":uid,"name":name,"ok":ok,
+                let mut event = json!({"type":"result","id":uid,"name":name,"ok":ok,
                     "outcome":display_outcome(&receipt),"reason":receipt["reason"],
                     "exit_code":result["exit_code"],"text":redacted(&text),
-                    "seconds":(seconds * 10.).round() / 10.}));
+                    "seconds":(seconds * 10.).round() / 10.});
+                if kind == "read_file" && ok && result["whole"] == true && length <= room {
+                    event["read"] = json!({"path":result["path"],"revision":result["revision"]});
+                }
+                ui.emit(event);
             }
             let interrupted = self.abilities.progress && cancel.load(Ordering::Acquire);
             if !self.abilities.progress {

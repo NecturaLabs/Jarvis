@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation, Result
     from jarvis.pictures import Picture
 
-PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
+PROTOCOL: Final = 2  # `VERSION` in cli-rs/process/src/messages.rs
 NAME: Final = "jarvis-engine"
 BUILT = hostprogram.BUILT / NAME
 LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB

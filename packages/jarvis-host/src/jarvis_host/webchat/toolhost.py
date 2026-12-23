@@ -33,6 +33,7 @@ from jarvis.agent.calls import think_harder
 from jarvis.agent.constants import MAX_SIDE_BY_SIDE, THINK_HARDER
 from jarvis.agent.limits import Limits
 from jarvis.agent.longrun import heard_again, take_in
+from jarvis.callgate import ApprovedCall
 from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
@@ -102,6 +103,8 @@ ORIGINS = {
     "search_transcripts": Origin.TRANSCRIPT,
     "see_pictures": Origin.PICTURE,
 }
+# Why a call never ran that may be made as it is once the file was read, or read again.
+_READ_FIRST = frozenset({"incomplete", "stale"})
 NO_LIMIT_S = 86_400.0
 
 
@@ -162,6 +165,17 @@ def _guides(op: Operation) -> Operation:
     kept = [name for name in names["enum"] if name != FILES_GUIDE]
     properties = {**op.parameters["properties"], "name": {**names, "enum": kept}}
     return replace(op, parameters={**op.parameters, "properties": properties})
+
+
+@dataclass(frozen=True, slots=True)
+class Refused:
+    """A call that does not run, and the result it has all the same."""
+
+    op: Operation | None
+    result: Result
+
+
+type Decided = ApprovedCall | Refused
 
 
 @dataclass(slots=True)
@@ -227,15 +241,45 @@ class ToolHost:
             reply = self.sites.deliver(reply, output, verify=lambda: self.verified(reply))
         return {"reply": reply, **output}
 
-    def call(self, given: str, raw: object) -> dict[str, object]:
-        """Run one call and return its result; what goes wrong is a result too."""
+    def decide(self, given: str, raw: object, read: str = "") -> Decided:
+        """Decide one call and log it; `carry_out` runs it. What goes wrong is a result too.
+
+        `read` is the revision at which the engine read all of the file the call changes.
+        """
         name = NAMES.get(given, given)
         op = None if name in ENGINES else self.registry.get(name)
+        if self.clock.over():
+            return Refused(op, Result(STOPPED, ok=False, category="cancelled"))
         with self.lock:
             admitted = self._admitted(name, op, raw)
-        result = admitted if isinstance(admitted, Result) else self._run(*admitted)
+        if isinstance(admitted, Result):
+            return Refused(op, admitted)
+        op, args = admitted
+        if read:
+            self.proof.edits.read_by_engine(str(args.get("path", "")), read)
+        digest = action_hash(op.name, args)
+        try:
+            args = args if op.prepare is None else op.prepare(dict(args))
+            digest = action_hash(op.name, args)
+            self.jarvis.audit.record(
+                "tool_call", op=op.name, args=audit_args(op, args), action=digest
+            )
+            if op.side_effect:
+                self.request.ran(op.name, args)
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - reported to the model
+            return Refused(op, self._failed(exc, op, args, digest))
+        return ApprovedCall(op, args, digest)
+
+    def carry_out(self, decided: Decided) -> dict[str, object]:
+        """Run a call that was allowed, unless it must end by now, and return its result."""
+        if self.clock.over():  # while others were decided, or while it waited its turn
+            if isinstance(decided, ApprovedCall):
+                op, digest = decided.op.name, decided.digest
+                self.jarvis.audit.record("tool_result", op=op, action=digest, ok=False)
+            return failed(STOPPED, started=False, reason="cancelled")
+        result = decided.result if isinstance(decided, Refused) else self._run(decided)
         with self.lock:
-            return self._answer(result, op)
+            return self._answer(result, decided.op)
 
     def _admitted(
         self, name: str, op: Operation | None, raw: object
@@ -252,25 +296,17 @@ class ToolHost:
         refused = self.jarvis.agent.outside_refused(op, args, self.request)
         return (op, args) if refused is None else refused
 
-    def _run(self, op: Operation, args: dict[str, Any]) -> Result:
-        audit, digest = self.jarvis.audit, action_hash(op.name, args)
+    def _failed(self, exc: Exception, op: Operation, args: dict[str, Any], digest: str) -> Result:
+        failed = failure(exc, op, args, web=True)
+        self.jarvis.audit.record(failed.event, op=op.name, action=digest, **failed.fields)
+        return failed.result
 
-        def carried_out() -> Result:
-            nonlocal args, digest
-            if op.prepare is not None:
-                args = op.prepare(dict(args))
-                digest = action_hash(op.name, args)
-            audit.record("tool_call", op=op.name, args=audit_args(op, args), action=digest)
-            if op.side_effect:
-                self.request.ran(op.name, args)
-            return op.run(args)
-
+    def _run(self, call: ApprovedCall) -> Result:
+        audit, op, args, digest = self.jarvis.audit, call.op, call.args, call.digest
         try:
-            result = carried_out()
+            result = op.run(args)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - reported to the model
-            failed = failure(exc, op, args, web=True)
-            audit.record(failed.event, op=op.name, action=digest, **failed.fields)
-            return failed.result
+            return self._failed(exc, op, args, digest)
         entry: dict[str, object] = {
             "event": "tool_result",
             "op": op.name,
@@ -297,7 +333,10 @@ class ToolHost:
             notes.append(op.first_note)
         if result.delivered is not None:
             result.delivered(result.text)
-        return enginelink.told(result, op, notes)
+        told = enginelink.told(result, op, notes)
+        if not result.ok and result.category in _READ_FIRST:
+            told["retry"] = True
+        return told
 
 
 @dataclass(slots=True)
@@ -465,6 +504,10 @@ class Calls:
     wake: Callable[[], None]  # ends the wait for the next message
     _marks: dict[str, Any] = field(default_factory=dict[str, Any])  # as last noted
     _under_way: set[Future[None]] = field(default_factory=set[Future[None]])
+    # Look-ups that begin together, by context, until the last one of them is decided.
+    _decided: list[tuple[contextvars.Context, str, Decided]] = field(
+        default_factory=list[tuple[contextvars.Context, str, Decided]]
+    )
 
     def settle(self) -> None:
         """Wait for the look-ups under way.
@@ -476,7 +519,11 @@ class Calls:
             one.result()
 
     def run(self, call: dict[str, Any]) -> None:
-        """Run a call after those before it, or begin a look-up beside its neighbours."""
+        """Run a call after those before it, or begin a look-up beside its neighbours.
+
+        `following` calls come after it that begin together with it: none of them runs before all
+        are decided, so what one of them reads never counts against another.
+        """
         beside = self.host.beside(str(call.get("name", "")))
         heard, marks = objs(call.get("heard")), obj(call.get("marks"))
         if not beside or heard or marks != self._marks:  # a look-up under way may be reading them
@@ -489,15 +536,28 @@ class Calls:
         seconds = call.get("seconds")
         left = float(seconds) if isinstance(seconds, int | float) else NO_LIMIT_S
         timed = Timed(str(call.get("id", "")), time.monotonic() + left)
+        context = contextvars.copy_context()
         if beside:
-            context = contextvars.copy_context()
             context.run(_BESIDE.set, timed)
-            look_up = self.pool.submit(context.run, self._answered, call)
+        else:
+            self.clock.alone = timed
+        question = str(call.get("id", ""))
+        name, read = str(call.get("name", "")), str(call.get("read") or "")
+        decided = context.run(self.host.decide, name, call.get("args"), read)
+        if not beside:
+            self._answered(question, decided)
+            return
+        self._decided.append((context, question, decided))
+        if not call.get("following"):
+            self.begin()
+
+    def begin(self) -> None:
+        """Begin the look-ups that are decided, side by side."""
+        decided, self._decided = self._decided, []
+        for context, question, one in decided:
+            look_up = self.pool.submit(context.run, self._answered, question, one)
             self._under_way.add(look_up)
             look_up.add_done_callback(self._failed)
-            return
-        self.clock.alone = timed
-        self._answered(call)
 
     def _failed(self, look_up: Future[None]) -> None:
         """End the program if a look-up has no result to tell, as a fault in any call does."""
@@ -505,14 +565,11 @@ class Calls:
             self.clock.stopped.set()
             self.wake()
 
-    def _answered(self, call: dict[str, Any]) -> None:
-        if self.clock.over():  # while it waited its turn
-            result = failed(STOPPED, started=False, reason="cancelled")
-        else:
-            result = self.host.call(str(call.get("name", "")), call.get("args"))
+    def _answered(self, question: str, decided: Decided) -> None:
+        result = self.host.carry_out(decided)
         with self.host.lock:  # the server keeps the state it is told last
             state = snapshot_web_state(self.host.found)
-            self.emit({"result": {"id": call.get("id"), **result, "web_state": state}})
+            self.emit({"result": {"id": question, **result, "web_state": state}})
 
 
 def _marked(request: Request, marks: Mapping[str, object]) -> None:

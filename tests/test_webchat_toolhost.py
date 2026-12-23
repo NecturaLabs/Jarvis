@@ -20,6 +20,7 @@ from test_web_browser import FakeAgentBrowser, FakeProxy, Timers
 from test_web_browser import Page as ShownPage
 
 from jarvis import config
+from jarvis.audit import AuditLog
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -431,6 +432,45 @@ def test_look_ups_run_side_by_side_and_what_follows_waits(
     host.next("scope")
     host.send(scoped={"label": "CHANGE", "task": {"words": "Save the tides."}})
     assert host.next("result")["id"] == "after"
+
+
+def test_no_look_up_runs_before_all_that_begin_with_it_are_decided(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches, noted = _searches(monkeypatch), list[tuple[str, object]]()
+    real = AuditLog.record
+
+    def record(self: AuditLog, event: str, **about: Any) -> None:  # ruff: ignore[any-type] - passed on
+        if event in {"tool_call", "tool_result"}:
+            noted.append((event, about.get("ok")))
+        real(self, event, **about)
+
+    monkeypatch.setattr(AuditLog, "record", record)
+    host = serve()
+    host.next("ready")
+    searches.go.set()  # whatever begins is over at once
+
+    def send(query: str, following: int) -> None:
+        call = {"id": query, "name": "web_search", "args": {"query": query}}
+        host.send(call={**call, "following": following})
+
+    send("tides", 2)
+    send("wind", 1)
+    time.sleep(0.3)
+    assert searches.began.empty()
+    assert noted == [("tool_call", None)] * 2
+    host.send(cancel="wind")
+    send("sun", 0)
+    ended = {result["id"]: result for result in (host.next("result") for _ in range(3))}
+    assert {searches.began.get(timeout=20) for _ in range(2)} == {"tides", "sun"}
+    assert searches.began.empty()
+    assert (ended["wind"]["ok"], ended["wind"]["started"]) == (False, False)
+    assert ended["tides"]["ok"]
+    assert ended["sun"]["ok"]
+    assert noted[:3] == [("tool_call", None)] * 3
+    assert sorted(noted[3:], key=str) == [
+        ("tool_result", False), ("tool_result", True), ("tool_result", True),
+    ]  # fmt: skip
 
 
 def test_of_two_look_ups_only_the_withdrawn_or_late_one_ends(
