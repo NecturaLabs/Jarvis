@@ -1374,6 +1374,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     via: str | None = None,
     session: str = "",
     units: mode_state.Units | None = None,
+    model_off: Callable[[], bool] | None = None,
     listening: Listening | None = None,
     pc_enabled: Callable[[], bool] | None = None,
     recording: OutputRecorder | None = None,
@@ -1394,6 +1395,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     """Assemble the agent from the config.
 
     `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
+    `model_off` says whether the model server was turned off, so that a request can say so.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
     `web_elsewhere` are tools the program that asks the model has by itself.
@@ -1410,6 +1412,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     units = None if mode is not None or own_mode or paths.profile() == paths.SANDBOX else units
     if model_client is None:
         config, key, model = _agent_model(config)
+        if model_off is not None and not model.remote:
+            model = replace(model, server_off=model_off)
     else:
         model, key = model_client, ""
     privacy.expire_kept(config.privacy)

@@ -40,6 +40,7 @@ MADE: tuple[str, ...] = tuple(contract.CHOICES["artifact_made"])
 BUILT = frozenset({"report", "plan"})  # whose page `Reports` writes
 TYPED = tuple(kind for kind in KINDS if kind in MADE)  # what a person can write in the page
 MAX_ARTIFACT_BYTES: int = contract.LIMITS["artifact"]["bytes"]
+_FILE: dict[str, Any] = {"type": "string", "maxLength": MAX_ARTIFACT_BYTES}
 MAX_LIST = 200
 MAX_SHOWN: int = contract.LIMITS["report"]["all_bytes"]  # characters of one, as long as a report
 _SLUG_MAX: int = contract.LIMITS["artifact"]["slug_characters"]
@@ -429,7 +430,7 @@ class ArtifactOps:
                             "enum": [name for name in CATEGORIES if name != "html"],
                         },
                         "kind": {"type": "string", "enum": list(MADE)},
-                        "content": {"type": "string", "minLength": 1},
+                        "content": {**_FILE, "minLength": 1},
                         "language": {"type": "string", "pattern": _LANG_PATTERN},
                         **_report_fields(new=True),
                         "overwrite": {"type": "boolean"},
@@ -455,7 +456,7 @@ class ArtifactOps:
                     "type": "object",
                     "properties": {
                         "path": {"type": "string", "pattern": _PATH_PATTERN},
-                        "content": {"type": "string", "minLength": 1},
+                        "content": {**_FILE, "minLength": 1},
                         "title": {"type": "string", "maxLength": _TITLE_MAX},
                         **_report_fields(new=False),
                     },

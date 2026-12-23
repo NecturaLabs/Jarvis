@@ -20,6 +20,7 @@ from jarvis.agent.constants import (
     MODEL_DOWN,
     MODEL_MISSING,
     MODEL_NO_ROOM,
+    MODEL_OFF,
     REMOTE_MODEL_DOWN,
 )
 from jarvis.efforts import KNOWN, Routing
@@ -183,7 +184,9 @@ def _pictures(raw: object) -> list[Picture]:
 
 # What the agent says when the model cannot answer: about the service's machine, not the person's
 # request, so the web chat says it is under maintenance instead.
-MODEL_UNAVAILABLE = frozenset({MODEL_DOWN, REMOTE_MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM})
+MODEL_UNAVAILABLE = frozenset(
+    {MODEL_DOWN, REMOTE_MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM, MODEL_OFF}
+)
 
 
 def web_reply(reply: str) -> str:
