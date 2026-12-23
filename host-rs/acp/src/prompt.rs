@@ -50,7 +50,7 @@ impl Server {
                     "session": session.id,
                 }));
             }
-            let stops = session.state().stops;
+            let stops = session.stops();
             let (server, shown) = (Arc::clone(self), id.clone());
             self.start("acp-announcement", id, move || {
                 server.show(&shown, &session, note, stops);
@@ -100,7 +100,7 @@ impl Server {
         if session.is_closed() {
             return self.error(id, &Wrong::no_session());
         }
-        if state.stops != stops || self.closing.is_set() {
+        if session.stops() != stops || self.closing.is_set() {
             return self.stopped(id, CANCELLED);
         }
         if session.run().is_some() {
@@ -141,19 +141,26 @@ impl Server {
         if !run.cancel.is_set() {
             return Err(Wrong::busy());
         }
+        if state.waiting >= MOST_WAITING {
+            return Err(Wrong::busy());
+        }
+        state.waiting += 1;
         let done = Arc::new(Latch::default());
         let before = state.clearing.replace(Arc::clone(&done));
         drop(state);
         let (server, cleared, end) = (Arc::clone(self), id.clone(), Arc::clone(&done));
+        let waits = Arc::clone(&session);
         let is_started = self.start("acp-clear-wait", id, move || {
             run.finished.wait(server.limits.stopped);
             if let Some(before) = before {
                 before.wait(server.limits.stopped);
             }
-            server.attempt(&cleared, || server.clear_now(&cleared, &session));
+            waits.state().waiting -= 1;
+            server.attempt(&cleared, || server.clear_now(&cleared, &waits));
             end.set();
         });
         if !is_started {
+            session.state().waiting -= 1;
             done.set();
         }
         Ok(())
@@ -195,19 +202,20 @@ impl Server {
         if session.is_closed() {
             return Err(Wrong::no_session());
         }
-        if self.closing.is_set() || stops.is_some_and(|stops| stops != state.stops) {
+        let had_waited = stops.is_some();
+        let stops = stops.unwrap_or_else(|| session.stops());
+        if self.closing.is_set() || stops != session.stops() {
             self.stopped(id, CANCELLED);
             return Ok(());
         }
         let run = session.run();
-        if stops.is_none() {
+        if !had_waited {
             let clearing = state.clearing.clone().filter(|clearing| !clearing.is_set());
             if clearing.is_some() || run.as_ref().is_some_and(|run| run.cancel.is_set()) {
                 if state.waiting >= MOST_WAITING {
                     return Err(Wrong::busy());
                 }
                 state.waiting += 1;
-                let stops = state.stops;
                 drop(state);
                 let (server, later, waits) = (Arc::clone(self), id.clone(), Arc::clone(session));
                 let is_started = self.start("acp-prompt-wait", id, move || {
@@ -229,8 +237,10 @@ impl Server {
         if run.is_some() {
             return Err(Wrong::busy());
         }
-        let run = Arc::new(Run::default());
-        session.set_run(Some(Arc::clone(&run)));
+        let Some(run) = session.begin(stops) else {
+            self.stopped(id, CANCELLED);
+            return Ok(());
+        };
         drop(state);
         let (server, answered) = (Arc::clone(self), id.clone());
         let (of, now) = (Arc::clone(session), Arc::clone(&run));

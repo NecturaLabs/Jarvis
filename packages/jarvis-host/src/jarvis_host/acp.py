@@ -316,7 +316,7 @@ class _Session:
     agents: dict[str, AgentSession] = field(default_factory=dict[str, AgentSession])
     synced: float = field(default_factory=time.time)  # when its memory last matched the store
     clearing: threading.Event | None = None  # the latest `/clear` waiting for a stopped request
-    deferred: int = 0  # prompts waiting for a stopped request or a `/clear` (`MAX_DEFERRED`)
+    deferred: int = 0  # prompts, `/clear` too, waiting for a stopped request (`MAX_DEFERRED`)
 
     def keep(self, note: Announcement | Delivery) -> None:
         """Keep this copy of the announcement for the next reply."""
@@ -1009,7 +1009,7 @@ class AcpServer:
 
     @staticmethod
     def _defer(session: _Session) -> None:
-        """Count a prompt that will wait for a stopped request; the caller holds `session.lock`.
+        """Count a prompt or `/clear` that will wait for a stopped request (`session.lock` held).
 
         Raises:
             _Rpc: `MAX_DEFERRED` prompts of this session already wait.
@@ -1024,7 +1024,7 @@ class AcpServer:
         """Answer a prompt the model never sees: Jarvis's own pushed message, or `/clear`.
 
         Raises:
-            _Rpc: `/clear` while a request runs that is not stopped.
+            _Rpc: `/clear` while a request runs that is not stopped, or `MAX_DEFERRED` wait.
         """
         if (note := self._announced(blocks)) is not None:
             # Jarvis's own message, pushed into the thread: shown, never given to the model, and
@@ -1045,6 +1045,7 @@ class AcpServer:
             if run is not None:
                 if not run.cancel.is_set():
                     raise _Rpc(BUSY, _ERRORS["busy"])
+                self._defer(session)
                 previous, done = session.clearing, threading.Event()
                 session.clearing = done  # a prompt that comes now waits for this clear
         if run is None or done is None:
@@ -1067,13 +1068,18 @@ class AcpServer:
 
         A `/clear` before this one goes first, and a prompt sent after it waits for `done`.
         """
+        run.finished.wait(CANCEL_WAIT_S)
+        if previous is not None:
+            previous.wait(CANCEL_WAIT_S)
+        with session.lock:
+            session.deferred -= 1  # as in `_prompt_later`
         try:
-            run.finished.wait(CANCEL_WAIT_S)
-            if previous is not None:
-                previous.wait(CANCEL_WAIT_S)
             self._clear(request_id, session)
         except _Rpc as exc:
             self._error(request_id, exc.code, exc.message)
+        except Exception:
+            log.exception("a clear failed")
+            self._error(request_id, INTERNAL_ERROR, _ERRORS["failed"])
         finally:
             done.set()
 

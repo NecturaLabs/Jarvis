@@ -138,7 +138,7 @@ impl Store {
                 if name.strip_prefix(session) == Some(".json") {
                     settings.insert(session.to_owned(), written);
                 }
-            } else if is_left(&name) && found.modified().is_ok_and(is_stale) {
+            } else if is_left(&name) && found.is_file() && found.modified().is_ok_and(is_stale) {
                 remove(&path)?;
             }
         }
@@ -277,8 +277,30 @@ mod tests {
         }
         let new = ".jarvis-ba9876543210.json.k3j_x9a2.tmp";
         write(&store, new, stale - 120);
+        // No writer makes these. They are left, and the sessions beyond the most go all the same.
+        let (folder, link) = (
+            ".jarvis-ba9876543210.json.a000000b.tmp",
+            ".jarvis-ba9876543210.json.a111111b.tmp",
+        );
+        fs::create_dir(store.folder.join(folder)).unwrap();
+        let old = File::open(store.folder.join(folder)).unwrap();
+        old.set_modified(SystemTime::now() - Duration::from_secs(stale))
+            .unwrap();
+        std::os::unix::fs::symlink(store.folder.join("none"), store.folder.join(link)).unwrap();
+        for number in 0..=store.most {
+            write(&store, &format!("jarvis-00000000000{number}.json"), 90);
+        }
         store.prune().unwrap();
-        let kept = others.into_iter().chain([new.into()]).collect();
+        for number in 1..=store.most {
+            fs::remove_file(
+                store
+                    .folder
+                    .join(format!("jarvis-00000000000{number}.json")),
+            )
+            .unwrap();
+        }
+        let more = [new, folder, link].map(String::from);
+        let kept = others.into_iter().chain(more).collect();
         assert_eq!(names(&store), kept);
     }
 

@@ -73,12 +73,20 @@ pub struct Session {
     pub id: String,
     /// The project folder it was opened in, or "".
     pub folder: String,
-    /// Set under the writer's lock, so that nothing is written of it after.
+    /// Looked at under the writer's lock, so that nothing of it follows an answer that came after.
     pub is_closed: AtomicBool,
-    /// Changed only with `state` held. It has a lock of its own, as an agent that forgets while `state`
-    /// is held tells of its list of tasks.
-    run: Mutex<Option<Arc<Run>>>,
+    /// A lock of its own, held for a moment and never while something is written: a stop waits for
+    /// nobody, and an agent that forgets while `state` is held tells of its list of tasks.
+    now: Mutex<Now>,
     state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct Now {
+    /// Begun and released only with `state` held.
+    run: Option<Arc<Run>>,
+    /// How often the app stopped the session.
+    stops: u64,
 }
 
 pub struct State {
@@ -87,13 +95,11 @@ pub struct State {
     /// By mode. The one of `mode` is among them.
     pub agents: Vec<(String, Arc<dyn Agent>)>,
     pub notes: Vec<Note>,
-    /// How often the app stopped it.
-    pub stops: u64,
     /// When its memory last matched the kept files, in seconds since 1970.
     pub synced: f64,
     /// The last `/clear` that waits for a stopped request.
     pub clearing: Option<Arc<Latch>>,
-    /// Prompts that wait for a stopped request or a `/clear`.
+    /// Prompts, `/clear` too, that wait for a stopped request.
     pub waiting: usize,
 }
 
@@ -131,7 +137,7 @@ impl Session {
             id,
             folder,
             is_closed: AtomicBool::new(false),
-            run: Mutex::default(),
+            now: Mutex::default(),
             state: Mutex::new(state),
         }
     }
@@ -141,11 +147,31 @@ impl Session {
     }
 
     pub fn run(&self) -> Option<Arc<Run>> {
-        lock(&self.run).clone()
+        lock(&self.now).run.clone()
     }
 
-    pub fn set_run(&self, run: Option<Arc<Run>>) {
-        *lock(&self.run) = run;
+    pub fn stops(&self) -> u64 {
+        lock(&self.now).stops
+    }
+
+    /// Begins a request, unless the session was stopped since it had been stopped so often.
+    pub fn begin(&self, stops: u64) -> Option<Arc<Run>> {
+        let mut now = lock(&self.now);
+        if now.stops != stops {
+            return None;
+        }
+        let run = Arc::<Run>::default();
+        now.run = Some(Arc::clone(&run));
+        Some(run)
+    }
+
+    /// Stops its request, and those that wait.
+    pub fn stop(&self) {
+        let mut now = lock(&self.now);
+        now.stops += 1;
+        if let Some(run) = &now.run {
+            run.cancel.set();
+        }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -155,9 +181,7 @@ impl Session {
     /// The request is over, and the next may begin.
     pub fn release(&self, run: &Arc<Run>) {
         let state = self.state();
-        if self.run().is_some_and(|now| Arc::ptr_eq(&now, run)) {
-            self.set_run(None);
-        }
+        lock(&self.now).run.take_if(|now| Arc::ptr_eq(now, run));
         drop(state);
         run.finished.set();
     }

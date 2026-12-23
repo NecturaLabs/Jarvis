@@ -5,12 +5,14 @@ conversations; `JARVIS_ACP_SEED` where they begin.
 """
 
 import functools
+import io
 import json
 import os
 import queue
 import random
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
@@ -534,6 +536,57 @@ def test_nothing_the_program_starts_has_the_apps_input_or_output(
         for one in (process / "fd").iterdir():
             flags = (process / "fdinfo" / one.name).read_text(encoding="utf-8").split()[3]
             assert int(one.name) < 3 or int(flags, 8) & os.O_CLOEXEC, one.readlink()
+
+
+# Nobody reads
+
+
+def test_a_stop_and_the_end_do_not_wait_for_an_app_that_reads_nothing(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(RustServer, "folders", tmp_path_factory, raising=False)
+    agent, begun = KeptAgent(), threading.Event()
+
+    def much(_words: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        begun.set()
+        _called(hooks.draft)("x" * 1_000_000)  # more than the pipe holds
+        return "done"
+
+    agent.script = much
+    server = RustServer(lambda _session, _mode: agent, io.StringIO(), more={"close_s": 0.3})
+    into, back = server.program.stdin, server.program.stdout
+    assert into is not None
+    assert back is not None
+    with into, back:
+        into.write(b'{"id": 1, "method": "session/new"}\n')
+        into.flush()
+        session = json.loads(back.readline())["result"]["sessionId"]
+        params = {"sessionId": session, "prompt": [text("go")]}
+        into.write(json.dumps({"id": 2, "method": "session/prompt", "params": params}).encode())
+        into.write(b"\n")
+        into.flush()
+        assert begun.wait(WAIT_S)
+        time.sleep(0.2)  # the pipe is full now
+        stop = {"method": "session/cancel", "params": {"sessionId": session}}
+        into.write(json.dumps(stop).encode() + b"\n")
+        into.close()
+        try:
+            assert server.program.wait(WAIT_S) == 0
+        finally:
+            server.kill()
+
+
+@pytest.mark.parametrize("folder", ["/work/\\ud800x", "\\udc00/work", "/work\\ufdd0"])
+def test_a_folder_with_half_a_character_is_none(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    monkeypatch.setattr(RustServer, "folders", tmp_path_factory, raising=False)
+    monkeypatch.setattr(test_acp, "AcpServer", RustServer)
+    agent = Talker()
+    with Client(agent) as client:
+        client.line(f'{{"id": 1, "method": "session/new", "params": {{"cwd": "{folder}"}}}}')
+        client.response(1)
+    assert not [turn for turn in agent.turns if turn[0] == "folder"]
 
 
 # Ended in the middle

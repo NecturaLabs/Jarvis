@@ -16,6 +16,7 @@ import logging
 import operator
 import os
 import re
+import stat
 import time
 from typing import TYPE_CHECKING
 
@@ -194,14 +195,18 @@ def _expired(store: Path, session: str) -> bool:
 def _remove_temps(store: Path, older_than_s: float | None) -> None:
     """Delete the temp files `write_atomic` left in `store`, all or those older than `older_than_s`.
 
-    A writer renames its temp file within moments, so the age keeps a live one safe.
+    A writer renames its temp file within moments, so the age keeps a live one safe. No writer makes
+    a link or a folder: those are left, and no link is followed.
     """
     now = time.time()
     for path in store.glob(".*.tmp"):
         if not _TEMP.fullmatch(path.name):
             continue
         try:
-            if older_than_s is None or now - path.stat().st_mtime >= older_than_s:
+            found = path.lstat()
+            if not stat.S_ISREG(found.st_mode):
+                continue
+            if older_than_s is None or now - found.st_mtime >= older_than_s:
                 path.unlink(missing_ok=True)
         except FileNotFoundError:  # its writer finished meanwhile
             continue

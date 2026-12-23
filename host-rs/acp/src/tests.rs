@@ -390,6 +390,45 @@ fn a_chunk_waiting_to_write_is_dropped_after_cancel() {
 }
 
 #[test]
+fn a_stop_waits_neither_for_the_writer_nor_for_the_session() {
+    let mut app = App::new(|played, _, reply| {
+        played.begun.set();
+        while !reply.is_stopped() {
+            thread::yield_now();
+        }
+        played.go.set();
+        "late".into()
+    });
+    let session = app.open();
+    let request = app.prompt(&session, "go");
+    app.played.begun.wait(LONG);
+    let server = Arc::clone(app.server());
+    // As while an announcement is shown to an app that does not read.
+    let (state, writer) = (session.state(), lock(&server.out));
+    app.send(&json!({"method": "session/cancel", "params": {"sessionId": session.id}}));
+    app.played.go.wait(LONG);
+    assert!(session.run().unwrap().cancel.is_set());
+    drop((state, writer));
+    assert_eq!(app.ended(request), "cancelled");
+    assert_eq!(app.said(), "");
+}
+
+#[test]
+fn a_request_that_waited_does_not_begin_after_a_stop() {
+    let mut app = App::new(|_, _, _| String::new());
+    let session = app.open();
+    let before = session.stops();
+    session.stop();
+    assert!(session.begin(before).is_none());
+    assert!(session.run().is_none());
+    let run = session.begin(before + 1).unwrap();
+    session.stop();
+    assert!(run.cancel.is_set());
+    session.release(&run);
+    assert!(session.run().is_none());
+}
+
+#[test]
 fn a_worker_flushing_announcements_does_not_hold_off_cancel() {
     let mut app = App::new(|_, _, _| "Done.".into());
     let session = app.open();

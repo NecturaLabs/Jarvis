@@ -81,6 +81,8 @@ pub struct Setup {
     /// Where sessions are kept for `session/load`.
     pub kept: Option<PathBuf>,
     pub news: Option<Arc<dyn News>>,
+    /// Also when nothing is to be sent: without it a prompt that only looks like an announcement goes to
+    /// the agent as the user's words.
     pub pushes: Option<Arc<dyn Pushes>>,
     pub limits: Limits,
 }
@@ -218,7 +220,7 @@ impl Server {
             close();
         }
         for session in self.sessions() {
-            self.stop(&session, false);
+            session.stop();
         }
         self.crew.wait(self.limits.close);
     }
@@ -265,18 +267,6 @@ impl Server {
         is_sent
     }
 
-    pub fn stop(&self, session: &Session, close: bool) {
-        let mut state = session.state();
-        let _alone = lock(&self.out);
-        if close {
-            session.is_closed.store(true, Ordering::Release);
-        }
-        state.stops += 1;
-        if let Some(run) = session.run() {
-            run.cancel.set();
-        }
-    }
-
     // What is asked.
 
     fn message(self: &Arc<Self>, line: &str) {
@@ -296,7 +286,7 @@ impl Server {
             if method == "session/cancel"
                 && let Some(session) = self.found(&params.shown("sessionId"))
             {
-                self.stop(&session, false);
+                session.stop();
             }
             return; // a notification gets no answer
         };
@@ -332,7 +322,8 @@ impl Server {
             "session/prompt" => self.prompt(id, params)?,
             "session/close" => {
                 let session = self.session(params)?;
-                self.stop(&session, true);
+                session.is_closed.store(true, Ordering::Release);
+                session.stop();
                 self.remove(&session);
                 self.result(id, &json!({}));
             }
@@ -476,7 +467,6 @@ impl Server {
             agents: vec![(mode.clone(), agent)],
             mode,
             notes: Vec::new(),
-            stops: 0,
             synced,
             clearing: None,
             waiting: 0,
@@ -491,7 +481,6 @@ impl Server {
         for session in self.sessions() {
             let _state = session.state();
             if session.run().is_none() {
-                let _alone = lock(&self.out);
                 session.is_closed.store(true, Ordering::Release);
                 self.remove(&session);
                 return Ok(());
@@ -765,7 +754,9 @@ impl<'a> Params<'a> {
 /// The whole path of the project folder a session is opened in, else "". The model is told of it, so one
 /// that holds a line break or never ends counts as none.
 fn folder(params: Params<'_>) -> String {
-    let folder = params.get("cwd").and_then(Raw::words).unwrap_or_default();
+    let folder = params.get("cwd").filter(|folder| folder.words().is_some());
+    // With half a character, which cannot be printed, instead of the mark that `words` puts there.
+    let folder = folder.map(Raw::text).unwrap_or_default();
     let is_one = folder.starts_with('/')
         && folder.chars().count() <= LONGEST_FOLDER
         && folder.chars().all(is_printable);

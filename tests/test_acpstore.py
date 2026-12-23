@@ -76,6 +76,35 @@ def test_prune_removes_only_temp_files_old_enough_not_to_be_a_writers(tmp_path: 
     assert other.exists()
 
 
+def test_a_sweep_takes_files_alone_and_none_ends_it(tmp_path: Path) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    age = acpstore.STALE_TEMP_S + 60
+    mine = _temp(tmp_path, "mine.txt", age)
+    stale = [_temp(store, name, age) for name in STORE_TEMPS]
+    # No writer makes any of these, whatever its name.
+    links = {
+        "0": mine,
+        "1": tmp_path / "none",
+        "2": store / ".jarvis-ba9876543210.json.a222222b.tmp",
+    }
+    for digit, leads in links.items():
+        (store / f".jarvis-ba9876543210.json.a{digit * 6}b.tmp").symlink_to(leads)
+    folder = store / ".jarvis-ba9876543210.json.a333333b.tmp"
+    folder.mkdir()
+    then = time.time() - age
+    os.utime(folder, (then, then))
+    others = sorted({*store.iterdir()} - {*stale})
+
+    acpstore.prune(store)
+    assert sorted(store.iterdir()) == others
+
+    _temp(store, STORE_TEMPS[0])
+    acpstore.forget_kept(store)
+    assert sorted(store.iterdir()) == sorted([*others, store / acpstore.FORGOTTEN])
+    assert mine.exists()
+
+
 def test_forget_kept_stamps_when_it_forgot_and_leaves_the_stamp_for_the_next_time(
     tmp_path: Path,
 ) -> None:
