@@ -15,6 +15,7 @@ pub mod request;
 pub mod room;
 pub mod run;
 mod said;
+pub mod server;
 pub mod setup;
 pub mod start;
 pub mod tool;

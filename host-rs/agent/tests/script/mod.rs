@@ -9,10 +9,11 @@ use std::{
 };
 
 use jarvis_agent::{
-    model::{Model, NoAnswer, Patience, Piece},
+    model::{Model, Patience, Piece},
     tool::{self, Done, Failed, Group},
 };
 use jarvis_gate::Args;
+use jarvis_model::fault::{Fault, Kind};
 use jarvis_system::scope::Stop;
 use serde_json::{Value, json};
 
@@ -35,7 +36,16 @@ impl Group for Script {
     }
 }
 
-pub type Answers = Box<dyn FnOnce(&Stop, Duration) -> Result<Value, NoAnswer> + Send>;
+/// No answer, for this reason.
+pub fn fault(kind: Kind) -> Fault {
+    Fault {
+        kind,
+        is_remote: false,
+        text: "made up".into(),
+    }
+}
+
+pub type Answers = Box<dyn FnOnce(&Stop, Duration) -> Result<Value, Fault> + Send>;
 
 /// Gives one answer after the other, and keeps what it was asked.
 pub struct Scripted {
@@ -55,7 +65,7 @@ impl Model for Scripted {
         patience: Patience,
         stop: &Stop,
         hear: Option<&mut (dyn FnMut(Piece<'_>) + Send)>,
-    ) -> Result<Value, NoAnswer> {
+    ) -> Result<Value, Fault> {
         self.asked.lock().unwrap().push(body.clone());
         let next = self.answers.lock().unwrap().pop_front();
         let answer = next.expect("it was asked too often")(stop, patience.answer)?;
@@ -112,13 +122,13 @@ pub fn replies(words: &str) -> Answers {
     calls(&[("no_action", json!({"reply": words}))])
 }
 
-pub fn waits(stop: &Stop, within: Duration) -> Result<Value, NoAnswer> {
+pub fn waits(stop: &Stop, within: Duration) -> Result<Value, Fault> {
     let until = Instant::now() + within;
     while !stop.is_set() {
         if Instant::now() > until {
-            return Err(NoAnswer::Lost);
+            return Err(fault(Kind::Lost));
         }
         thread::sleep(Duration::from_millis(2));
     }
-    Err(NoAnswer::Stopped)
+    Err(fault(Kind::Stopped))
 }
