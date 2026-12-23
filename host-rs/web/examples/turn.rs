@@ -17,12 +17,16 @@ mod door;
 mod engine;
 #[path = "../src/files.rs"]
 mod files;
+#[path = "../src/hardware.rs"]
+mod hardware;
 #[path = "../src/head.rs"]
 mod head;
 #[path = "../src/link.rs"]
 mod link;
 #[path = "../src/pages/mod.rs"]
 mod pages;
+#[path = "../src/pictures.rs"]
+mod pictures;
 #[path = "../src/plain.rs"]
 mod plain;
 #[path = "../src/query.rs"]

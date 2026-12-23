@@ -48,7 +48,7 @@ pub(crate) struct Stock {
 }
 
 impl Catalogue {
-    fn said(&self, name: &str, about: &[(&str, &str)]) -> String {
+    pub fn said(&self, name: &str, about: &[(&str, &str)]) -> String {
         filled(self.said[name].as_str().unwrap_or_default(), about)
     }
 }

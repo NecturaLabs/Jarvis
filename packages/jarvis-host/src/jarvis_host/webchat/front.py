@@ -1,10 +1,10 @@
 """Let the Rust program `jarvis-web` hold Jarvis Web's address (ADR 0070).
 
 The program serves the page's files, the public status and what an account sees and changes of
-itself: signing in and out, its devices, settings, use, saved chats and files (for its computers,
-too), and the owner's pages. Every other request comes back here on a socket of its own and is
-answered as if its client had connected to it. The two talk over a private pair of sockets: when
-either ends, the other reads its end.
+itself: signing in and out, its devices, settings, profile, memories, use, saved chats and files
+(for its computers, too), its pictures, Diagnostics and the owner's pages. Every other request comes
+back here on a socket of its own and is answered as if its client had connected to it. The two talk
+over a private pair of sockets: when either ends, the other reads its end.
 
 The listening sockets stay open here. While the program is started again, new connections wait in
 them, and when it cannot be started the Python server serves the same address.
@@ -30,11 +30,12 @@ from urllib.parse import urlsplit
 import certifi
 
 from jarvis import contract, logfiles
-from jarvis.config import SpotifyConfig
+from jarvis.config import SAVE_LOCK_WAIT_S, PersonaConfig, SpotifyConfig
 from jarvis.logline import event
 from jarvis.model import REMOTE_CONNECT_S
 from jarvis_host import espeak, hostprogram
 from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
+from jarvis_host.personaprompt import web_personality
 from jarvis_host.webchat import (
     devices,
     filterswitch,
@@ -80,7 +81,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 15
+PROTOCOL: Final = 16
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -251,6 +252,17 @@ def _large_download(_site: Site, question: dict[str, object], held: socket.socke
             workspace_api.LARGE.free(profile)
 
 
+def _speech(site: Site, question: dict[str, object]) -> dict[str, object]:
+    """Say whether there is speech and works now, and whether the model takes pictures."""
+    speech = site.chat.speech
+    works: dict[str, object] = {"there": speech is not None, "pictures": site.chat.vision_enabled()}
+    if speech is not None:
+        works |= {"speaks": speech.can_speak(), "wakes": speech.wake_available()}
+        if question["hears"]:
+            works["hearing"] = speech.hearing()
+    return works
+
+
 # What the program may ask, which only this process's memory can tell or change.
 ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "status": lambda site, _question: public_status(site.chat, closed=maintenance.on(site.root)),
@@ -262,6 +274,7 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "workspace": _workspace,
     "wake_info": front_speech.wake_info,
     "voice": front_speech.voice,
+    "speech": _speech,
 }
 
 # What it may ask with a socket: something kept for it until that closes.
@@ -332,6 +345,24 @@ def _spotify(link: SpotifyLink | None) -> dict[str, object] | None:
     }
 
 
+def _profile(site: Site) -> dict[str, object]:
+    """Return what a profile page needs of the owner's settings: of a voice, only what it shows."""
+    audio = site.chat.speech.cfg.audio if site.chat.speech else None
+    shown = {"accent", "gender", "about"}
+    return {
+        "audio": {
+            name: {"voices": {key: one.model_dump(include=shown) for key, one in voices.items()}}
+            for name, voices in (
+                ("bluetts", audio.bluetts.voices if audio else {}),
+                ("pockettts", audio.pockettts.voices if audio else {}),
+            )
+        },
+        "usual": PersonaConfig().personality,
+        "shown": web_personality(PersonaConfig()),
+        "wait_s": SAVE_LOCK_WAIT_S,
+    }
+
+
 def prepare(site: Site) -> bool:
     """Make the tables of the accounts, and return whether the program may answer for them.
 
@@ -384,6 +415,8 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "terms": TERMS_VERSION,
         "limits": usage.limits.model_dump(),
         "settings": webprefs.CHOICES,
+        "profile": _profile(site),
+        "diagnostics": {"search": site.services.search_url},
         "patterns": contract.PATTERNS,
         "discord": provider(site.auth, DiscordAuth.user_url),
         "google": provider(site.google),

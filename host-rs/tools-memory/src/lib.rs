@@ -7,7 +7,7 @@
 //! one line inside marks, and one saved beside outside text comes back as outside text.
 
 mod facts;
-mod notes;
+pub mod notes;
 mod request;
 mod sessions;
 #[cfg(test)]

@@ -12,7 +12,7 @@ mod names;
 mod programs;
 mod protected;
 mod report;
-mod sensors;
+pub mod sensors;
 mod stats;
 mod stop;
 mod table;

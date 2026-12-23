@@ -165,6 +165,8 @@ where
                 } else {
                     told.failed(CUT);
                 }
+                // Of a body that is far too long not all is waited for.
+                let unread = unread.min(door.largest_body(true, &wanted.path));
                 drain(&mut client, unread, api::patience(&wanted.path, unread)).await;
                 return Ok(());
             }
@@ -232,7 +234,9 @@ async fn write_reply(
     watches: bool,
 ) -> io::Result<bool> {
     let reason = match reply.status {
-        StatusCode::PAYLOAD_TOO_LARGE => "Content Too Large", // its name since RFC 9110
+        // Their names since RFC 9110.
+        StatusCode::PAYLOAD_TOO_LARGE => "Content Too Large",
+        StatusCode::UNPROCESSABLE_ENTITY => "Unprocessable Content",
         status => status.canonical_reason().unwrap_or_default(),
     };
     let mut head = format!("HTTP/1.1 {} {reason}\r\n", reply.status.as_str());
