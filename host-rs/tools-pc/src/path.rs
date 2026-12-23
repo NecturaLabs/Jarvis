@@ -6,7 +6,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     os::unix::ffi::OsStrExt as _,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// Its parts, without empty ones and `.`. A path from the root begins with `/`, or `//` for exactly
@@ -37,6 +37,21 @@ const STEPS: usize = 200_000;
 /// so does one that leads on without an end: whoever opens the path then meets a link and refuses it.
 pub fn real(path: &Path) -> PathBuf {
     follow(path, &mut HashMap::new(), &mut Vec::new()).0
+}
+
+/// An absolute path without its `.` and `..`, by its names alone.
+pub fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::from("/");
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => plain.push(name),
+            Component::ParentDir => {
+                plain.pop();
+            }
+            _ => {}
+        }
+    }
+    plain
 }
 
 /// Where links lead, kept from one path to the next: each of many that lead to one another is then

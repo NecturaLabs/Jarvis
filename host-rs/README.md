@@ -51,7 +51,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
-| `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
+| `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
@@ -81,7 +81,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-web/src/client.rs`, `wire.rs` | HTTP/1.1 and HTTP/2, TLS, names and sockets |
 | `tools-web/src/proxy.rs` | The only way out of a download's sandbox: public addresses, a credential and one count of bytes |
 | `tools-web/src/body.rs` | A body up to its limit, decompressed |
-| `tools-web/src/page.rs` | One page or picture, a checked redirect at a time, and cookies |
+| `tools-web/src/page.rs` | One page, picture or file, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
 | `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
 | `tools-spotify/src/lib.rs` | `Spotify::call`, one step of one operation, and what an account's calls share |
@@ -112,6 +112,8 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `gate/src/web/check.rs`, `words.rs` | The check of what the user's words allow in a web chat: what the model is asked, and its answer bound to those words |
 | `gate/src/web/allow.rs`, `instruction.rs` | An edit, a command or a standing instruction held to them |
 | `gate/src/wire.rs` | A call as Python tells it, also for the comparison in use (`[tools] gate`); what cannot be read is refused |
+| `tools-about/src/lib.rs`, `about.rs` | `call`, one call about Jarvis itself, and what it says of how it is set up. `Web` is all that Jarvis Web is told |
+| `tools-about/src/files.rs`, `hide.rs` | Jarvis's own settings files, a fixed list by name, and what is left out of them |
 | `tools-guides/src/lib.rs` | `call`, one call about the guides the model reads: all of them, their list in the prompt, or a part of one |
 | `tools-guides/src/shipped.rs`, `own.rs`, `plugins.rs`, `market.rs`, `omarchy.rs` | The four kinds: Jarvis's own, the user's, the enabled plugins' with the marketplaces that list them, and Omarchy's |
 | `tools-guides/src/opened.rs`, `front.rs`, `json.rs` | Folders and files opened without following a link, a guide's head, and JSON as Python takes it |
@@ -170,7 +172,7 @@ raise `PROTOCOL` and the number in `contracts/doctor.json`, which Python reads, 
 and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
-`desktop.json`, `processes.json`, `schedule.json` and `skills.json`. The `tools-` libraries and
+`desktop.json`, `processes.json`, `schedule.json`, `about.json` and `skills.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:

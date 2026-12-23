@@ -60,6 +60,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
+- The program `jarvis-tools` can say what Jarvis is and how it is set up, and read its own settings files for the model.
+  It is off by default: set `about = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
@@ -305,6 +307,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
+  secret in quotes is left out to its last word, and so is all under a heading such as `[credentials]`, a value on the
+  line after its key, and what is called `pass`, `cookie` or `password2`. A folder in the place of such a file is said
+  to be no file.
+- A file that Jarvis Web fetches for you is saved only when all of it came, and a site that answers too slowly is given
+  up after 30 seconds.
 - `jarvisctl doctor` looks at every part at the same time, and reads a model file whole only when it is new or changed
   since the last look; before, it read all of them each time. A service, a program or a drive that hangs costs a
   limited time, and is named. The doctor also works when the Python part of Jarvis does not run, which it then says.
@@ -1454,6 +1462,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When a site sends a download in Jarvis Web on to an address that cannot be read, Jarvis says that the download failed.
 - A site that holds a report or plan of Jarvis no longer carries what the report was made from in a hidden comment.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.
 - A watch on a program that cannot be checked any more names the program instead of the screen.

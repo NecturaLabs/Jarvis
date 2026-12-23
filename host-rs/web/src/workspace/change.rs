@@ -172,11 +172,41 @@ pub fn create(root: &Inside, path: &str, data: &[u8], overwrite: bool) -> Done<M
             }
         }
     }
-    let staged = Staged::new(&folder, Mode::RUSR | Mode::WUSR, data)?;
+    new(&folder, &parts, data, || false)
+}
+
+/// Makes a file that is not there yet, with the folders it is in, unless `is_stopped` says so in the
+/// moment before it gets its name.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for the engine, which nothing calls yet")
+)]
+pub fn create_unless(
+    root: &Inside,
+    path: &str,
+    data: &[u8],
+    is_stopped: impl Fn() -> bool,
+) -> Done<Map<String, Value>> {
+    let parts = to_write(path)?;
+    let (_, above) = parts.split_last().ok_or(Wrong::Value)?;
+    new(&made(root, above)?, &parts, data, is_stopped)
+}
+
+fn new(
+    folder: &Inside,
+    parts: &[String],
+    data: &[u8],
+    is_stopped: impl Fn() -> bool,
+) -> Done<Map<String, Value>> {
+    let name = parts.last().ok_or(Wrong::Value)?;
+    let staged = Staged::new(folder, Mode::RUSR | Mode::WUSR, data)?;
     let _alone = folder.alone()?;
+    if is_stopped() {
+        return Err(Wrong::Io);
+    }
     folder.link(&staged.name, name)?;
     drop(staged);
-    written(&folder, &parts)
+    written(folder, parts)
 }
 
 /// Puts `data` in place of a file, one that is still as `expected` when that is said.
@@ -454,6 +484,18 @@ mod tests {
         let gone = || delete(&root, "a", false, None);
         held(&path, gone, || assert!(path.join("a").exists())).unwrap();
         assert!(!path.join("a").exists());
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_stopped_while_it_is_written_does_not_get_its_name() {
+        let (path, root) = place();
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        let order = std::sync::atomic::Ordering::SeqCst;
+        let new = || create_unless(&root, "a", b"new", || stopped.load(order));
+        let done = held(&path, new, || stopped.store(true, order));
+        assert_eq!(done.err(), Some(Wrong::Io));
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), 0);
         std::fs::remove_dir_all(path).unwrap();
     }
 
