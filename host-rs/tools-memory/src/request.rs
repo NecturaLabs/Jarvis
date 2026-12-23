@@ -5,7 +5,7 @@
 
 use std::{fs, os::unix::fs::MetadataExt as _, path::Path};
 
-use jarvis_settings::folders::Folders;
+use jarvis_settings::folders::{Folders, real};
 use serde_json::Value;
 
 use crate::{Failed, facts::refused};
@@ -48,6 +48,8 @@ pub struct Facts {
     asker: Asker,
     /// Outside text came into it, or into the conversation it remembers.
     outside: bool,
+    /// PC audio played just before it, so what was heard may not have been the user.
+    pub overlap: bool,
     /// It was told already that nothing is kept.
     pub told_empty: bool,
 }
@@ -58,6 +60,7 @@ impl Facts {
         Some(Self {
             asker: Asker::read(said)?,
             outside: fact("outside")?,
+            overlap: fact("overlap")?,
             told_empty: fact("told_empty")?,
         })
     }
@@ -76,6 +79,12 @@ impl Facts {
     pub fn own(self, what: &str) -> Result<(), Failed> {
         let asked = self.asker.own();
         asked.map_err(|because| Failed::refused(refused(&format!("{what}{because}"))))
+    }
+
+    /// What it was instead of the user's own request, if that is known.
+    pub fn instead(self) -> &'static str {
+        let because = self.asker.own().err().unwrap_or_default();
+        because.trim_start_matches('_')
     }
 
     /// Whether what it saves is marked as saved beside outside text.
@@ -111,18 +120,24 @@ impl Whose {
     }
 
     /// Whether `file` may be theirs. The path alone says nothing: a call for an account never gets
-    /// the owner's file, whatever the way that leads there.
+    /// the owner's file, whatever the way that leads there, and one for the owner no account's.
     pub fn may_use(self, file: &Path) -> bool {
-        self == Self::Owner
-            || Folders::of_user().is_some_and(|folders| self.may_have(file, &folders))
+        match self {
+            Self::Owner => !is_of_account(file),
+            Self::Account => {
+                Folders::of_user().is_some_and(|folders| self.may_have(file, &folders))
+            }
+        }
     }
 
-    /// The same for the user with these folders.
+    /// The same for the user with these folders, for what Jarvis keeps and for the settings.
     pub fn may_have(self, file: &Path, folders: &Folders) -> bool {
-        let own = folders.state.join("jarvis-host");
-        // The sandbox is the owner's trial of Jarvis, with memories of its own.
-        let owns = [own.join("sandbox"), own];
-        self == Self::Owner || !owns.iter().any(|own| is_in(file, own))
+        self == Self::Owner
+            || ![&folders.state, &folders.config].iter().any(|home| {
+                let own = home.join("jarvis-host");
+                // The sandbox is the owner's trial of Jarvis, with files of its own.
+                is_in(file, &own.join("sandbox")) || is_in(file, &own)
+            })
     }
 }
 
@@ -142,4 +157,14 @@ fn is_in(file: &Path, own: &Path) -> bool {
             .flatten()
             .flatten()
             .any(|one| same(file, &one.path()))
+}
+
+/// Whether `file` is where Jarvis Web keeps those of an account, in `profiles/<account>`
+/// (`jarvis_host/webchat/profile.py`, `runs.py`).
+fn is_of_account(file: &Path) -> bool {
+    let file = real(file);
+    let mut above = file.ancestors().skip(1);
+    let mut name = || above.next().and_then(Path::file_name)?.to_str();
+    let (app, kind, _account, all) = (name(), name(), name(), name());
+    app == Some("jarvis") && matches!(kind, Some("state" | "config")) && all == Some("profiles")
 }

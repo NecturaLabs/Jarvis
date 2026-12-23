@@ -65,8 +65,49 @@ def known(request: Request | None) -> dict[str, bool]:
     return {
         **asker(request),
         "outside": bool(request.outside),
+        "overlap": request.pc_overlap,
         "told_empty": EMPTY in request.told,
     }
+
+
+def ask(  # ruff: ignore[too-many-parameters] - what one call says
+    program: ToolProgram,
+    name: str,
+    args: dict[str, Any],
+    file: Path,
+    *,
+    person: str,
+    stopped: str,
+    **more: str,
+) -> dict[str, Any] | None:
+    """Return what the program did with a private `file` of `person` for the running request.
+
+    None when Python must do it, and empty when nobody knows: it was sent and got no answer. What
+    the program refused, or could not do, is raised as Python raises it. `stopped` is what is said
+    of a request that ended first, and `more` goes with the call.
+    """
+    request = current_request()
+    asked = {
+        "args": args,
+        "request": known(request),
+        "whose": "account" if person == "user" else "owner",
+        **more,
+    }
+    try:
+        said = program.call(
+            name,
+            asked,
+            session=SESSION,
+            within=WITHIN_S,
+            setting={"file": str(file.absolute())},
+            stopped=None if request is None else request.cancelled,
+        )
+    except TimeoutError:
+        return {}
+    if not said:
+        return said
+    raise_failed(said, stopped)
+    return said["done"]
 
 
 def raise_failed(said: dict[str, Any], stopped: str) -> None:

@@ -81,7 +81,6 @@ LIST: Final = "contracts/programs.json"  # what `host-rs/` builds, and from what
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
 # How to reach the user's systemd, and the time zone where it is not the PC's own.
 SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ")
-STATE: Final = "XDG_STATE_HOME"
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
 # The same for one that may be renewing a Spotify login: a new token that is not saved is lost.
@@ -251,13 +250,17 @@ def start(
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
 
     With `session` it can start scopes with the user's systemd and tell the time (`SESSION`), and
-    knows where the user's state is, so that it can tell their files from an account's. With
-    `answers` it writes to its standard output, which is then the same socket. `also` is added to
-    its environment. A file that cannot be started raises `OSError`.
+    knows where the user's folders are (`FOLDERS`), so that it can tell their files from an
+    account's and read their settings as this process does. With `answers` it writes to its
+    standard output, which is then the same socket. `also` is added to its environment. A file
+    that cannot be started raises `OSError`.
     """
     env = {name: os.environ[name] for name in SESSION if session and name in os.environ}
     if session:
-        env[STATE] = str(paths.xdg_state_home())
+        env["HOME"] = str(Path.home())
+        env["XDG_CONFIG_HOME"] = str(paths.xdg_config_home())
+        env["XDG_DATA_HOME"] = str(paths.xdg_data_home())
+        env["XDG_STATE_HOME"] = str(paths.xdg_state_home())
     env.update(also)
     said = ChildLog(path.name, trusted=True)
     try:

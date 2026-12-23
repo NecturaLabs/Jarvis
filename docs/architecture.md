@@ -31,14 +31,14 @@ See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 Paths are relative to either Python package.
 
-- `contracts/` holds once what client, host and page share (ADR 0068).
-- [`cli-rs/`](../cli-rs/README.md) is the Rust terminal client ([0065](adr/0065-native-client.md)). Its agent is
-  [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
+- `contracts/` holds what client, host and page share (ADR 0068).
+- [`cli-rs/`](../cli-rs/README.md) is the Rust terminal client ([0065](adr/0065-native-client.md)). Its agent,
+  [`engine/`](../cli-rs/engine/README.md), runs in [`process/`](../cli-rs/process/README.md) for
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
-- [`host-rs/`](../host-rs/README.md) has `jarvis-web` for the web
-  (0070), `jarvis-tools` for tools (0072).
+- [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools` (0072).
 - `client/`: `document_tools.py`, `documents.py`, `document_create.py`,
-  `forms.py`, `pdf.py`, `office.py`; `research.py`: gateway lookups.
+  `forms.py`, `pdf.py`, `office.py`, `sought.py`, `rustdocuments.py`;
+  `research.py`: gateway lookups.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
   `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
 
@@ -165,7 +165,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `voices.py`, `voicefallback.py` | Voice catalogue (`jarvisctl voice`) and language fallback. | List missing voices; play audio. |
 | `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
-| `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
+| `persona.py`, `rustpersona.py` | `set_persona`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py`, `rustnotes.py` | `remember` and `NotesStore`: the owner's standing instructions. | Keep anything else; change a rule. |
 | `longterm/cli.py` | `jarvisctl memory` without `host-rs/ctl`. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py`, `rustmemory.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve another's request; give a memory as instructions. |

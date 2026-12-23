@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::LazyLock};
 
 use jarvis_contracts::{CHOICES, TEXTS};
 use regex_lite::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
 type Object = Map<String, Value>;
@@ -73,8 +73,8 @@ pub enum Line {
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct ToolCall {
     pub id: String,
-    /// The model's own name of the call.
-    #[serde(default)]
+    /// The model's own name of the call, or "" when the engine makes it by itself.
+    #[serde(default, deserialize_with = "or_none")]
     pub call: String,
     pub name: String,
     pub args: Object,
@@ -99,6 +99,10 @@ pub struct Finish {
     pub receipts: Vec<Object>,
     #[serde(default)]
     pub proof: Object,
+}
+
+fn or_none<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or_default())
 }
 
 /// Reads a line about `request`. None for one that asks nothing. Once the engine was told to stop,
@@ -403,6 +407,15 @@ mod tests {
         };
         assert!(key(LONGEST_KEY));
         assert!(!key(LONGEST_KEY + 1));
+    }
+
+    #[test]
+    fn a_call_that_the_engine_makes_by_itself_has_no_name_of_the_models() {
+        let fields = json!({"id": "q1", "name": "x", "args": {}, "following": 0, "call": null});
+        let Ok(Some(Line::ToolCall(call))) = read(&said("tool_call", &fields), "r1", false) else {
+            panic!("it is one");
+        };
+        assert_eq!(call.call, "");
     }
 
     #[test]

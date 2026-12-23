@@ -29,6 +29,7 @@ hyper-util = { version = "=0.1.22", features = ["tokio"] }
 idna = "=1.1.0"
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
+jarvis-gate = { path = "../gate" }
 jarvis-local = { path = "../../cli-rs/local" }
 jarvis-outgoing = { path = "../../cli-rs/outgoing" }
 jarvis-program = { path = "../program" }

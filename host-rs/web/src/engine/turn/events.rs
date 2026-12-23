@@ -7,7 +7,7 @@ use jarvis_contracts::{CHOICES, Json, LIMITS, TEXTS};
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use super::super::calls::Written;
+use super::{super::calls::Written, steps::Steps};
 use crate::{shown::Shown, store::usage::Spent};
 
 type Object = Map<String, Value>;
@@ -56,14 +56,16 @@ pub struct Unheard;
 
 pub struct Events {
     to: mpsc::Sender<TurnEvent>,
-    shown: std::sync::Arc<Shown>,
+    pub(super) shown: std::sync::Arc<Shown>,
     context: Option<(Object, Instant)>,
     progress: Option<Instant>,
     /// Steps told so far, and their numbers.
     steps: u64,
     ticks: u64,
     bytes: usize,
-    thoughts: u64,
+    /// The number of the last step.
+    pub(super) count: u64,
+    pub(super) open: Steps,
 }
 
 fn number(value: Option<&Value>, least: i64) -> Option<i64> {
@@ -126,7 +128,8 @@ impl Events {
             steps: 0,
             ticks: 0,
             bytes: 0,
-            thoughts: 0,
+            count: 0,
+            open: Steps::default(),
         }
     }
 
@@ -161,17 +164,17 @@ impl Events {
     /// The thinking of one answer, and how long it took.
     pub async fn thought(&mut self, text: &str, took: Duration) -> Result<(), Unheard> {
         let text = jarvis_settings::words::strip(text);
-        if text.is_empty() || self.thoughts >= MOST_STEPS {
+        if text.is_empty() || self.count >= MOST_STEPS {
             return Ok(());
         }
-        self.thoughts += 1;
+        self.count += 1;
         let clean = self.shown.cut(text, LONGEST_THOUGHT).unwrap_or_default();
         if clean.is_empty() || clean.chars().count() > LONGEST_THOUGHT + NOTE {
             return Ok(());
         }
         let step = named([
             ("kind", "thought".into()),
-            ("step_id", self.thoughts.into()),
+            ("step_id", self.count.into()),
             ("text", clean.into()),
             (
                 "seconds",
@@ -286,9 +289,60 @@ pub fn stats(tokens: f64, seconds: f64, context: Option<(&Object, bool, usize)>)
     stats
 }
 
+/// What the check of the user's words tells of itself.
+pub fn intent(metrics: &Object) -> Option<Object> {
+    const FIELDS: [&str; 6] = [
+        "status",
+        "finish",
+        "calls",
+        "elapsed_ms",
+        "prompt_tokens",
+        "completion_tokens",
+    ];
+    const STATUSES: [&str; 10] = [
+        "read",
+        "command",
+        "shell",
+        "files",
+        "change",
+        "cutoff",
+        "invalid",
+        "cancelled",
+        "timeout",
+        "failed",
+    ];
+    let status = metrics.get("status").and_then(Value::as_str)?;
+    if !STATUSES.contains(&status) {
+        return None;
+    }
+    let kept = metrics.iter();
+    let kept = kept.filter(|(name, value)| {
+        let is_number = number(Some(value), 0).is_some();
+        FIELDS.contains(&name.as_str()) && (value.is_string() || is_number)
+    });
+    let kept: Object = kept
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    ["status", "finish"]
+        .iter()
+        .all(|name| kept.contains_key(*name))
+        .then_some(kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_check_of_the_words_tells_only_what_is_known() {
+        let told = |status: &str| {
+            let metrics = json!({"status": status, "finish": "stop", "calls": 2, "more": 1});
+            intent(metrics.as_object().unwrap()).map(Value::from)
+        };
+        let whole = json!({"status": "read", "finish": "stop", "calls": 2});
+        assert_eq!(told("read"), Some(whole));
+        assert_eq!(told("what they wrote"), None);
+    }
 
     fn events() -> (Events, mpsc::Receiver<TurnEvent>) {
         let told = json!({"private": ["/srv/secret"], "receipt_label": "Done", "receipt": "^$"});

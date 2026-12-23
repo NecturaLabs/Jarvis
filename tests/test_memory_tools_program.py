@@ -98,6 +98,7 @@ class Known:
     scheduled: bool
     outside: set[str]
     told: set[str]
+    pc_overlap: bool
     cancelled: Callable[[], bool] = field(default=lambda: False)
 
 
@@ -109,6 +110,7 @@ def _known(facts: tuple[bool, ...]) -> Known:
         scheduled,
         outside={"web"} if outside else set(),
         told={EMPTY} if told else set(),
+        pc_overlap=outside,  # both of its values come up, and it is no reason to refuse a memory
     )
 
 

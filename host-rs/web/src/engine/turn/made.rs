@@ -1,0 +1,223 @@
+//! The calls that the model made for a request, by its own answers and not by what the engine says of
+//! them, and how they ended.
+
+use std::collections::{BTreeMap, HashMap};
+
+use jarvis_program::pyjson::dumps;
+use jarvis_tools_web::service::json as read_json;
+use serde_json::{Map, Value, json};
+
+use super::super::{
+    lines::{category, exit_code},
+    told::Receipts,
+};
+
+type Object = Map<String, Value>;
+
+/// A call as the model wrote it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made {
+    pub name: String,
+    pub args: Object,
+}
+
+#[derive(Default)]
+pub struct Calls {
+    made: HashMap<String, Made>,
+    /// Those of the last answer that did not begin yet, in their order.
+    unstarted: Vec<String>,
+    /// How many of each name have not ended. A result beyond them is of no call.
+    unended: HashMap<String, usize>,
+    /// Those that began and whose end nobody told, each with its name on the page.
+    running: Vec<(String, String)>,
+    /// The files the engine read whole, each with the revision it had.
+    whole: BTreeMap<String, String>,
+    /// How many ended in each way.
+    outcomes: BTreeMap<&'static str, u64>,
+    pub receipts: Receipts,
+}
+
+fn arguments(function: &Value) -> Object {
+    let read = function["arguments"]
+        .as_str()
+        .filter(|text| !text.is_empty());
+    match read.and_then(|text| read_json(text.as_bytes())) {
+        Some(Value::Object(args)) => args,
+        _ => Object::new(),
+    }
+}
+
+impl Calls {
+    /// Takes the calls of an answer. Those of the one before it that never began are forgotten.
+    pub fn answered(&mut self, answer: &Value) {
+        self.unstarted.clear();
+        let calls = answer["tool_calls"].as_array().into_iter().flatten();
+        for call in calls.filter(|call| call.is_object()) {
+            let key = call["id"].as_str().unwrap_or_default();
+            let name = call["function"]["name"].as_str().unwrap_or_default();
+            let made = Made {
+                name: name.to_owned(),
+                args: arguments(&call["function"]),
+            };
+            self.waits(key, made);
+        }
+    }
+
+    fn waits(&mut self, key: &str, made: Made) {
+        self.made.insert(key.to_owned(), made);
+        self.unstarted.push(key.to_owned());
+        *self.unended.entry(key.to_owned()).or_default() += 1;
+    }
+
+    /// The call `key`, if it is to end now.
+    pub fn ends(&mut self, key: &str) -> Option<Made> {
+        let unended = self.unended.get_mut(key).filter(|count| **count > 0)?;
+        *unended -= 1;
+        self.made.get(key).cloned()
+    }
+
+    /// The call `key`, if it is to begin now.
+    pub fn starts(&mut self, key: &str) -> Option<Made> {
+        let at = self.unstarted.iter().position(|it| it == key)?;
+        self.unstarted.remove(at);
+        self.made.get(key).cloned()
+    }
+
+    pub fn runs(&mut self, key: &str, op: &str) {
+        self.running.push((key.to_owned(), op.to_owned()));
+    }
+
+    /// Notes how a call ended, by the engine's `result` event.
+    pub fn ended(&mut self, key: &str, made: &Made, event: &Object) {
+        self.running.retain(|(running, _)| running != key);
+        let how = category(event);
+        *self.outcomes.entry(how).or_default() += 1;
+        self.receipts
+            .ended(&made.name, &made.args, how, exit_code(event));
+        if made.name == "read_file"
+            && how == "ok"
+            && let Some(read) = event.get("read")
+            && let (Some(path), Some(seen)) = (read["path"].as_str(), read["revision"].as_str())
+        {
+            self.whole.insert(path.to_owned(), seen.to_owned());
+        }
+    }
+
+    /// Those whose end nobody told. Nobody knows what they did.
+    pub fn lost(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.running)
+    }
+
+    pub fn outcomes(&self) -> Object {
+        let outcomes = self.outcomes.iter();
+        outcomes
+            .map(|(how, count)| ((*how).to_owned(), (*count).into()))
+            .collect()
+    }
+
+    /// What a checkpoint keeps, for `restore`.
+    pub fn kept(&self) -> Object {
+        let open = self.unstarted.iter().filter_map(|key| {
+            let Made { name, args } = self.made.get(key)?;
+            Some((key.clone(), json!([name, dumps(&args.clone().into())])))
+        });
+        let open: Object = open.collect();
+        let kept = [
+            ("receipts", self.receipts.kept()),
+            ("read", json!(self.whole)),
+            ("open", open.into()),
+        ];
+        kept.map(|(name, value)| (name.to_owned(), value))
+            .into_iter()
+            .collect()
+    }
+
+    /// Takes back what `kept` gave before a restart.
+    pub fn restore(&mut self, kept: &Value) {
+        self.receipts.restore(&kept["receipts"]);
+        for (path, seen) in kept["read"].as_object().into_iter().flatten() {
+            if let Some(seen) = seen.as_str() {
+                self.whole.insert(path.clone(), seen.to_owned());
+            }
+        }
+        for (key, call) in kept["open"].as_object().into_iter().flatten() {
+            let call = call.as_array().map(Vec::as_slice);
+            if let Some([Value::String(name), args @ Value::String(_)]) = call {
+                let made = Made {
+                    name: name.clone(),
+                    args: arguments(&json!({"arguments": args})),
+                };
+                self.waits(key, made);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(calls: &[(&str, &str, &str)]) -> Value {
+        let calls = calls.iter().map(
+            |(key, name, args)| json!({"id": key, "function": {"name": name, "arguments": args}}),
+        );
+        json!({"tool_calls": calls.collect::<Value>()})
+    }
+
+    fn event(value: Value) -> Object {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn only_a_call_of_the_last_answer_begins_and_only_once() {
+        let mut calls = Calls::default();
+        calls.answered(&answer(&[
+            ("a", "read_file", r#"{"path": "x"}"#),
+            ("b", "run_command", "no"),
+        ]));
+        assert_eq!(calls.starts("a").unwrap().args["path"], "x");
+        assert_eq!(calls.starts("a"), None);
+        assert_eq!(calls.starts("c"), None);
+        calls.answered(&answer(&[("d", "calculate", "")]));
+        assert_eq!(calls.starts("b"), None);
+        assert!(calls.ends("b").unwrap().args.is_empty());
+        assert_eq!(calls.ends("b"), None);
+        // Another call of the same name.
+        calls.answered(&answer(&[("b", "calculate", "")]));
+        assert_eq!(calls.ends("b").unwrap().name, "calculate");
+    }
+
+    #[test]
+    fn a_call_without_an_end_is_lost_and_a_restart_knows_what_waits() {
+        let mut calls = Calls::default();
+        let args = r#"{"path": "é"}"#;
+        calls.answered(&answer(&[
+            ("a", "read_file", args),
+            ("b", "write_file", args),
+        ]));
+        let made = calls.starts("a").unwrap();
+        calls.runs("a", "read_file");
+        let read = json!({"path": "/workspace/é", "revision": "r1"});
+        calls.ended("a", &made, &event(json!({"outcome": "ok", "read": read})));
+        let kept = Value::from(calls.kept());
+        assert_eq!(
+            kept["open"],
+            json!({"b": ["write_file", "{\"path\": \"\\u00e9\"}"]})
+        );
+        assert_eq!(kept["read"], json!({"/workspace/é": "r1"}));
+        let mut again = Calls::default();
+        again.restore(&kept);
+        assert_eq!(Value::from(again.kept()), kept);
+        let made = again.starts("b").unwrap();
+        again.runs("b", "write_file");
+        assert_eq!(again.lost(), [("b".to_owned(), "write_file".to_owned())]);
+        again.runs("b", "write_file");
+        again.ended(
+            "b",
+            &made,
+            &event(json!({"outcome": "failed", "reason": "stale"})),
+        );
+        assert!(again.lost().is_empty());
+        assert_eq!(Value::from(again.outcomes()), json!({"stale": 1}));
+    }
+}
