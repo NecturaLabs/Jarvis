@@ -20,20 +20,27 @@ letter or an accent in a page's copy does not hide it. A look-alike from another
 import re
 import unicodedata
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+
+from jarvis import contract
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     from jarvis.operations import Heard, Request
 
+_COMPARED: Final[dict[str, int]] = contract.GATE["compared"]
 # Characters (in plain form) a value needs before it is compared: a shorter one is in any text.
-MIN_VALUE = 4
-RUN_WORDS = 4  # a value of this many words or more is also looked for in runs of this many
-MAX_KEPT = 200_000  # characters of outside text a request keeps to compare with, the newest
+MIN_VALUE: Final = _COMPARED["characters"]
+RUN_WORDS: Final = _COMPARED[
+    "words"
+]  # a value of this many words or more is also looked for in runs of this many
+MAX_KEPT: Final = _COMPARED[
+    "kept"
+]  # characters of outside text a request keeps to compare with, the newest
 # Letters a word may run on past what it shares with another and still be that word ("shut" and
 # "shuts", "delete" and "deleting"); "down" and "download" are two words.
-ENDING = 3
+ENDING: Final = _COMPARED["ending"]
 
 _DROPPED = frozenset({"Cf", "Cc"})  # zero width and soft characters, controls
 _SCHEME = re.compile(r"\b(?:https?|ftp)://(?:www\.)?|\bwww\.", re.IGNORECASE)

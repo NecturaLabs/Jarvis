@@ -1,0 +1,177 @@
+{
+  "about": "What decides whether a tool call may run, the same in Python (`jarvis.callgate`, `grounding`, `wording`) and in Rust (`host-rs/gate`): the lists of tools a rule is about, how words are compared, and what is said of a refusal. `{names}` are filled in.",
+  "tools": {
+    "heard_never_changes": [
+      "pc_volume",
+      "spotify_change_volume",
+      "spotify_set_volume"
+    ],
+    "heard_reads_bare": [
+      "pc_volume"
+    ],
+    "by_effect": [
+      "pc_power",
+      "pc_volume",
+      "spotify_change_volume",
+      "spotify_set_volume"
+    ],
+    "sandbox_never": [
+      "spotify_change_volume",
+      "spotify_set_volume"
+    ],
+    "sandbox_caller_reads": [
+      "calculate",
+      "pc_stats",
+      "pc_volume",
+      "stay_quiet",
+      "time_now",
+      "weather"
+    ],
+    "sandbox_playback": [
+      "spotify_next",
+      "spotify_now_playing",
+      "spotify_pause",
+      "spotify_play",
+      "spotify_previous",
+      "spotify_queue",
+      "spotify_repeat",
+      "spotify_resume",
+      "spotify_seek",
+      "spotify_shuffle"
+    ],
+    "typing": {
+      "browser_act": "text"
+    }
+  },
+  "compared": {
+    "characters": 4,
+    "words": 4,
+    "ending": 3,
+    "kept": 200000,
+    "heard": 1000000,
+    "audited": 300
+  },
+  "origins": {
+    "trusted": [
+      "owner_speech",
+      "system",
+      "tool_status"
+    ],
+    "remembered": [
+      "memory",
+      "memory-own",
+      "memory-private",
+      "memory-process"
+    ]
+  },
+  "reasons": {
+    "volume": "volume, heard in PC audio",
+    "serious_heard": "serious, heard in PC audio",
+    "serious_overlap": "serious, PC audio just played",
+    "serious_scheduled": "serious, scheduled",
+    "ungranted": "heard without the owner's grant",
+    "sandbox": "not available in the sandbox",
+    "sandbox_caller": "not available to PC audio in the sandbox",
+    "private": "private text, heard in PC audio",
+    "not_grounded": "not grounded in the owner's words",
+    "after_outside": "after outside text",
+    "check_failed": "its check failed"
+  },
+  "refused": {
+    "volume": {
+      "text": "Refused: the volume is the owner's alone to change, and this request was heard in PC audio. Say so in a few words."
+    },
+    "serious_heard": {
+      "text": "Refused: only the owner's own request can do this, and this request was heard in PC audio. Say that only the owner can ask for this.",
+      "spoken": "Only the owner can ask me for that."
+    },
+    "serious_overlap": {
+      "text": "Refused: this can be done only on the owner's own request, and PC audio played just before this one, so it may have been a caller's voice from the speakers. Say so, and that the owner can ask again once the PC is quiet.",
+      "spoken": "Your PC was playing audio just then, so I can't be sure that was you. Ask again once it's quiet."
+    },
+    "serious_scheduled": {
+      "text": "Refused: a scheduled request cannot do this, since nobody is there to be sure it is wanted. Say what was not done, and that the owner can ask for it themselves.",
+      "spoken": "A scheduled request can't do that; ask me yourself."
+    },
+    "ungranted": {
+      "text": "Refused: the owner has not let requests heard in PC audio act, and this one was heard there. Say that only the owner can ask for this.",
+      "spoken": "Only the owner can ask me for that."
+    },
+    "sandbox": {
+      "text": "Refused: this is not available in the sandbox. Say so in a few words."
+    },
+    "sandbox_caller": {
+      "text": "Refused: PC audio can use only what stays inside the sandbox, and this tool reaches the PC. Say that only the owner can ask for this.",
+      "spoken": "Only the owner can ask me for that."
+    },
+    "private": {
+      "text": "Refused: this request read private text from the PC, and what a caller heard in PC audio asked for may not go into a search that leaves the PC. Say that, and that the owner can ask in their own words.",
+      "spoken": "That would send something private off this PC, so I won't search for it."
+    },
+    "switched_off": {
+      "text": "Refused: the owner's boundaries do not allow this. Tell the owner it is switched off in their settings.",
+      "spoken": "That one is switched off in your settings."
+    },
+    "target": {
+      "text": "Refused: what this call acts on came from {source} this request read, not from the owner's own words. Say that, and that the owner can say it themselves if they want it.",
+      "spoken": "That came from {source}, not from you; say it yourself if you want it."
+    },
+    "effect": {
+      "text": "Refused: this effect came from {source} this request read, not from the owner's own words. Say that, and that the owner can say it themselves if they want it.",
+      "spoken": "That came from {source}, not from you; say it yourself if you want it."
+    },
+    "web": {
+      "text": "Refused: the requested target or effect came from outside data."
+    },
+    "later": {
+      "text": "Refused: this request to carry out later is not in the owner's own words, and text that came from {source} is in this request. Say that, and that the owner can ask for it in their own words.",
+      "spoken": "That isn't in your words, and text from {source} came in, so I won't set it. Ask me in your own words."
+    },
+    "limit": {
+      "text": "Refused: {limit} actions in {span} is the most the owner allows, so this was not run. Do not retry it now.",
+      "spoken": "That's {limit} actions in {span}, the most I take, so I didn't do that one. Ask again in a few minutes."
+    }
+  },
+  "sources": {
+    "web": "a web page",
+    "file": "a file",
+    "shell": "a command's output",
+    "process": "a program or window name",
+    "picture": "a picture",
+    "pc_audio": "PC audio",
+    "spotify": "Spotify",
+    "transcript": "an earlier session",
+    "os_skill": "a guide",
+    "plugin_skill": "a plugin's skill",
+    "other": "outside text"
+  },
+  "owner": {
+    "only": "only the owner's own request can {action}{why}. {step}",
+    "why": {
+      "heard": "this request was heard in PC audio",
+      "overlap": "PC audio played just before this request",
+      "outside": "this request read outside text",
+      "scheduled": "this request was scheduled earlier"
+    },
+    "step": {
+      "ask": "Tell the owner they can ask for it themselves.",
+      "heard": "Say that only the owner can ask for this.",
+      "overlap": "Say the PC was playing audio just then, so it may not have been the owner, and that they can ask again once it is quiet.",
+      "outside": "Tell the owner it was not done because this request read that first, and that asking for it again on its own will do it.",
+      "remembered": "Tell the owner it was not done because the conversation read outside text earlier, and that it can be done once the conversation is forgotten."
+    },
+    "read": {
+      "web": "a web page",
+      "file": "a file",
+      "picture": "a picture",
+      "spotify": "Spotify's results",
+      "process": "a program list",
+      "shell": "command output",
+      "os_skill": "a skill",
+      "plugin_skill": "a skill",
+      "pc_audio": "PC audio",
+      "transcript": "an earlier conversation"
+    },
+    "earlier": "earlier turns of the conversation"
+  }
+}
