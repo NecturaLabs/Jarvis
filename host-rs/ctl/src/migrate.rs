@@ -9,7 +9,7 @@ use jarvis_services::{
 };
 use jarvis_settings::folders::{Folders, pure};
 
-use crate::{change::Call, door::Answer, line::Asked};
+use crate::{change::Call, doctor::printable, door::Answer, line::Asked};
 
 /// Does it. `None` for Python, when something there cannot be read.
 pub fn answer(call: Call, asked: &Asked) -> Option<Answer> {
@@ -37,13 +37,13 @@ pub fn answer(call: Call, asked: &Asked) -> Option<Answer> {
             "moves_copied"
         };
         for item in &copied {
-            call.check(&sentence(name, &[("item", item.clone())]), None);
+            call.check(&printable(&sentence(name, &[("item", item.clone())])), None);
         }
         for (item, why) in &failed {
             let what = sentence("moves_failed", &[("item", item.clone())]);
             match call.agent {
                 true => call.warn(&format!("{what}: {why}")),
-                false => call.check(&what, Some(why)),
+                false => call.check(&printable(&what), Some(&printable(why))),
             }
         }
         if copied.is_empty() && failed.is_empty() {
