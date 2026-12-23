@@ -22,7 +22,7 @@ uv run jarvisctl webchat serve --local --state-dir /path/to/preview-state
 ~~~
 
 Nobody signs in there: whoever reaches the address is let in. It is therefore bound to this PC, answers only to
-`127.0.0.1` and `localhost`, and takes no `--origin` of another name and no `--page`.
+`127.0.0.1`, and takes no `--origin` of another name and no `--page`.
 
 For direct HTTPS on loopback, add `--https` and use `https://127.0.0.1:8765`.
 The listener serves HTTP/3 on UDP and HTTPS with HTTP/2 or HTTP/1.1 on TCP on the same port.
