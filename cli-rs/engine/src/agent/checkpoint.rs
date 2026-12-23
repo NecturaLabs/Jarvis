@@ -281,9 +281,10 @@ impl<H: Host> Runtime<H> {
         let mut overheard = asked.overheard.is_some();
         let mut steers = since.steers;
         steers.retain(|steer| steer.joins(&mut overheard));
-        let mut added = String::new();
+        let mut request = asked.input.to_owned();
+        let mut heard = Heard::of(asked.overheard.is_some(), &self.heard_parts, asked.input);
         for steer in &steers {
-            added.push_str(&format!("\n{}", notes::kept(steer, &self.abilities.person)));
+            heard.join(&mut request, steer, &self.abilities.person);
         }
         self.begin_turn(asked.typed);
         self.attached(&asked);
@@ -295,13 +296,12 @@ impl<H: Host> Runtime<H> {
         let saved = match self.readable(snapshot, &steers, &read) {
             Ok(saved) => saved,
             Err(why) => {
-                let words = format!("{}{added}", asked.input);
                 let state = Turn {
                     outside: asked.references.to_vec(),
                     ..Turn::default()
                 };
                 self.record(
-                    &words,
+                    &request,
                     "Failed before it finished.",
                     &[],
                     &state,
@@ -312,6 +312,7 @@ impl<H: Host> Runtime<H> {
         };
         let mut progress = saved.progress;
         progress.state.given = self.given.clone();
+        progress.state.read_afresh();
         progress.guard.given = self.given.clone();
         progress.guard.status.clone_from(&self.abilities.status);
         progress.speech.said(since.said);
@@ -323,7 +324,7 @@ impl<H: Host> Runtime<H> {
         let read = std::mem::take(&mut progress.state.outside);
         progress.state.outside = asked.references.to_vec();
         progress.state.overheard = asked.overheard.is_some();
-        progress.state.window.heard = Heard::of(progress.state.overheard, self.heard_parts);
+        progress.state.window.heard = heard;
         progress.state.heard = asked.overheard.unwrap_or_default().to_vec();
         for steer in &steers {
             self.count(&mut progress, steer);
@@ -332,7 +333,7 @@ impl<H: Host> Runtime<H> {
         // A call the model made before these gains nothing from them. The chat keeps them in any
         // case, as the request may end before the model reads them.
         self.late = late;
-        progress.request = format!("{}{added}", asked.input);
+        progress.request = request;
         progress.state.interactive_auto = self.interactive_auto();
         progress.given = asked.references.len();
         if progress.state.outside_cut {

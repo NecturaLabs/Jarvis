@@ -1374,11 +1374,8 @@ def web_tools(cfg: config.Config) -> tuple[Registry, str]:
     proof = Proof(
         files_boundary(cfg),
         root=root,
-        session="",
         run="a" * 32,
         words="",
-        resume=None,
-        recovering=False,
     )
     kept: list[Registry] = []
 

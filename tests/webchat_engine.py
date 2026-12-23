@@ -108,6 +108,9 @@ class ListModel:
     # The same when it looks a second time at what it refused; None: it says the same again.
     second: Callable[[list[str]], str | Exception] | None = None
     looked_again: list[dict[str, Any]] = field(default_factory=list)
+    pinned: list[bool] = field(
+        default_factory=list
+    )  # whether the model server is to keep its start
     limits: list[dict[str, Any]] = field(default_factory=list)  # what each of those was asked with
 
     def chat(
@@ -185,19 +188,16 @@ def engine_sandbox(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    engine: bool = True,
     search_url: str = "",
     tools: ToolsConfig | None = None,
 ) -> EngineSandbox:
     """An `EngineSandbox` whose every request the engine answers.
 
-    Without `engine` none has to be built: the test has the Python worker answer.
-
     `search_url` and `tools` are the server's own settings. A small script stands for the browser
     of its tools. Its sandbox is the real one, without the systemd scope around it that only limits
     memory.
     """
-    require_sandbox(engine=engine)
+    require_sandbox()
     monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
 
     def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
@@ -218,6 +218,7 @@ def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel
     def chat(asks: StrataModel, *args: Any, **more: Any) -> dict[str, Any]:  # ruff: ignore[any-type] - whatever is asked
         if more.get("require_tool") == "judge":
             more["temperature"] = asks.config.temperature
+        model.pinned.append(asks.pin_prefix)
         return model.chat(*args, **more)
 
     monkeypatch.setattr(StrataModel, "chat", chat)
