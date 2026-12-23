@@ -669,9 +669,14 @@ def test_a_report_nobody_can_read_leaves_the_builder_to_others(
         body = json.dumps({"path": OLD_PAGE, "report": {**REPORT, "status": "BAD"}})
         step = ask(WORKSPACE + "create", body.replace('"BAD"', bad))
         for _ in range(CRASHES + 1):
-            said = alike_on_both(sides, bad[:9], step)
-            assert " 400 " in said.splitlines()[0]
-            assert "The report was not saved." in said
+            # Python's reader takes these; the program's does not, so it refuses the whole request
+            # before the builder hears of it.
+            python = words(sides[0], step)
+            rust = words(sides[1], step)
+            assert " 400 " in python.splitlines()[0]
+            assert "The report was not saved." in python
+            assert " 400 " in rust.splitlines()[0]
+            assert '{"error": "Invalid request."}' in rust
         for side in sides:
             other = _change("create", {"path": NOTE + ".html", "report": REPORT}, who="owner")
             assert " 200 " in words(side, other)

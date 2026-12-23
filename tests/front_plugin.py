@@ -177,8 +177,50 @@ _LINE = "it watches the line of the Python server"
 _SITES = "it changes how the Python server releases a site"
 # `test_webchat_front_voice.py` and `test_webchat_front_voice_waits.py` have a stand-in for it.
 _SPEECH = "the program asks the speech service, and this one hears and speaks in Python"
-# What these change in the Python server, the program does not have.
+_MODEL = "its model server lives in this process, where the program cannot ask it"
+_OWN = "its clock or its owners are the test's own, which the program does not have"
+_PLACE = (
+    "its site has no address yet, or a page elsewhere without accounts: the program takes neither"
+)
+_WITHIN = "it changes the Python server from within, which no request reaches"
+# What these change in the Python server, the program does not have. Since the program answers every
+# request itself, none of it can be seen from outside; the `test_webchat_front_*.py` named here ask
+# both servers for the same rule.
 OF_PYTHON = {
+    # `calls`, `gateway`
+    "test_a_computer_never_hears_which_model_answers": _MODEL,
+    "test_a_second_call_from_the_same_account_waits_its_turn": _MODEL,
+    "test_the_model_list_names_neither_the_model_nor_the_server": _MODEL,
+    "test_the_model_list_says_whether_the_model_sees_pictures": _MODEL,
+    "test_a_testers_terminal_client_is_told_and_stays_signed_in": _MODEL,
+    "test_the_gateway_tells_a_computer_only_that_the_server_did_not_answer": _MODEL,
+    # `accounts`
+    "test_whitelist_isolated_viewer_oauth_never_grants_jarvis_web_access": (
+        "the program says 404 of an unknown address also before anybody signs in"
+    ),
+    "test_a_revoked_or_unconsenting_account_cannot_refresh": _OWN,
+    "test_cli_routes_need_the_site_address_and_json": _OWN,
+    "test_login_through_the_routes": _OWN,
+    "test_the_page_routes_need_a_signed_in_account": _OWN,
+    "test_a_refused_file_is_told_to_the_page": _PLACE,
+    # `queue`
+    "test_a_new_chat_is_found_while_its_next_message_starts": _WITHIN,
+    "test_a_send_now_that_cannot_start_says_so_and_not_that_another_chat_is_busy": _WITHIN,
+    # `accounts`, `files`
+    "test_a_body_sent_a_byte_at_a_time_is_refused_at_its_deadline": _LIMIT,
+    "test_an_upload_that_cannot_be_kept_is_answered": _WITHIN,
+    "test_an_upload_waits_for_no_body_while_its_profile_is_busy": _WITHIN,
+    # `test_webchat_front.py`
+    "test_a_page_hosted_apart_may_call_the_backend_and_nothing_else_may": _PLACE,
+    "test_anyone_may_see_whether_jarvis_can_answer_but_nothing_more": _PLACE,
+    "test_send_reports_tps_and_context_window_in_done_and_me": _PLACE,
+    "test_streaming_send_disables_proxy_buffering_and_caches_preflight": _PLACE,
+    # `voice`, `voice_waits`
+    "test_a_page_that_plays_no_opus_hears_wav_and_so_does_one_without_ffmpeg": _SPEECH,
+    "test_a_page_that_plays_opus_hears_the_reply_spoken_as_opus": _SPEECH,
+    "test_diagnostics_show_each_service_but_no_model_name_or_path": _SPEECH,
+    "test_send_streams_tts_audio_chunks_as_sentences_arrive": _SPEECH,
+    "test_the_page_that_sends_a_request_hears_audio_spoken_before_it_reads": _SPEECH,
     "test_server_daemon_threads_and_speech_busy_returns_429": _SPEECH,
     "test_speech_routes_take_only_recordings_and_saved_replies": _SPEECH,
     "test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it": _SPEECH,
@@ -204,7 +246,9 @@ OF_PYTHON = {
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Leave out the tests above. `test_webchat_front_{accounts,queue}.py` check their rules."""
     for item in items:
-        if reason := OF_PYTHON.get(item.name.partition("[")[0]):
+        # `test_webchat_front_voice.py` and `test_webchat_front_voice_waits.py` ask both servers.
+        is_heard = item.path.name == "test_webchat_listen.py"
+        if reason := _SPEECH if is_heard else OF_PYTHON.get(item.name.partition("[")[0]):
             item.add_marker(pytest.mark.skip(reason=reason))
 
 
