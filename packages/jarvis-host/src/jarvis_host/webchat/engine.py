@@ -609,6 +609,7 @@ class _Run:
                 "window": self.window,
                 "effort": self.effort,
                 "run_id": self.id,
+                "session": self.session,
                 "web_state": turn.previous if turn is not None else "",
                 "web_owner": self._owner(),
                 "sites": turn.sites if turn is not None else [],

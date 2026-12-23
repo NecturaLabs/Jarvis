@@ -176,6 +176,13 @@
     "topic_characters": 40,
     "kept": 100000
   },
+  "look_up": {
+    "bytes": 16384,
+    "at_once": 8,
+    "characters": 32000,
+    "answer_s": 240,
+    "reaches_s": 60
+  },
   "model_call": {
     "bytes": 25165824,
     "last_id": 2147483647,

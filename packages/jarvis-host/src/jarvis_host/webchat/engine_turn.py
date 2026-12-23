@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.agent.content import ON_THE_PC_VALUES
 from jarvis.agent.hooks import CallShown, Progress
@@ -89,7 +90,7 @@ RELAYED: Final = frozenset({"shown_image", "caption", "watch"})
 CHECKS_AT_ONCE: Final = 4  # the engine asks one at a time
 ORIGINS: Final = frozenset(origin.value for origin in Origin)
 _PRIVATE: Final = frozenset(origin.value for origin in PRIVATE_ORIGINS)
-UNCHECKED: Final = "Not run: what this request may change could not be checked."
+UNCHECKED: Final = contract.TEXTS["request"]["unchecked"]
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive", "cancel"})
 _BROKE: Final = frozenset({"invalid_start", "ended"})  # no reply: `without_reply` raises for these
 # What the audit log keeps of an argument only as a digest.

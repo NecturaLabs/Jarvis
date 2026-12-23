@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, BinaryIO, cast
 
+from jarvis import contract
 from jarvis.jsonutil import obj
 from jarvis.memory import NOTED
 
@@ -604,7 +605,7 @@ _WORKING = {
     "tool_failed": "Thinking",
     "model_call": "Thinking",
     "request_compacting": "Compacting the run's notes",
-    "memory_summarizing": "Compacting the conversation",
+    "memory_summarizing": contract.TEXTS["compaction"]["running"],
     "request_compacted": "Thinking",
     "memory_summarized": "Thinking",
 }

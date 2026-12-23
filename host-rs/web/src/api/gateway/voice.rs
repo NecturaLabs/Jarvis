@@ -182,7 +182,7 @@ impl Api {
     }
 
     /// The account whose computer asks, or what it is told and which account it is of.
-    async fn still_known(
+    pub(super) async fn still_known(
         self: &Arc<Self>,
         bearer: &str,
         request: &str,

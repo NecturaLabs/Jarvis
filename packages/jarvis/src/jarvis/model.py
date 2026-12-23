@@ -622,6 +622,11 @@ class StrataModel:
         routing = self.efforts if self.efforts_of is None else self.efforts_of()
         return routing.route(level)
 
+    def bias(self) -> Mapping[str, float]:
+        """Return the `logit_bias` of a request now, empty for an engine that refused one."""
+        bias = self.logit_bias if self.bias_of is None else self.bias_of()
+        return bias if bias and not self._unbiased.refused(self.served_file()) else {}
+
     def with_mode_settings(self, cfg: ModelConfig) -> StrataModel:
         """Return a copy of this client with `cfg`'s sampling and request timeout applied."""
         updated = self.config.model_copy(
@@ -950,8 +955,7 @@ class StrataModel:
         )
         if temperature is not None and temperature != "model":
             body["temperature"] = temperature
-        bias = self.logit_bias if self.bias_of is None else self.bias_of()
-        if bias and not self._unbiased.refused(self.served_file()):
+        if bias := self.bias():
             body["logit_bias"] = dict(bias)
         if thinking is None:
             body["reasoning_effort"] = "none"

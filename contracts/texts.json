@@ -205,11 +205,18 @@
     "not_started": "Jarvis could not start that message. It waits first in the queue: try again."
   },
   "compaction": {
+    "running": "Compacting the conversation",
     "too_little": "There is too little conversation to save space by compacting.",
     "failed": "Summary failed. Kept the previous context.",
     "cancelled": "Compaction was cancelled.",
     "busy": "Wait for the current reply to finish before compacting.",
     "restarting": "Jarvis is restarting. Try compacting again in a moment."
+  },
+  "look_up": {
+    "invalid": "Invalid web request.",
+    "busy": "Web tools busy.",
+    "disabled": "Web tool disabled by host.",
+    "reddit_disabled": "Reddit read disabled by host."
   },
   "web_failure": {
     "lookup": "Could not complete the web lookup. Check the query or public URL.",
@@ -275,6 +282,8 @@
     "discord": "Enter a numeric Discord user ID."
   },
   "request": {
+    "unchecked": "Not run: what this request may change could not be checked.",
+    "unread_pictures": "The pictures sent with this message could not be read, so there is nothing to look at. Attach them again.",
     "added": "(The user adds, while you work on this request:)",
     "note": "(Jarvis's note, not the user's words, while you work on this request:)",
     "heard_more": "(More was heard in PC audio, while you work on this request:)",

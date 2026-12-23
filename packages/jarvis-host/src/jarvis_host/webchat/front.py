@@ -37,6 +37,8 @@ from jarvis_host import espeak, hostprogram
 from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.webchat import (
     devices,
+    filterswitch,
+    front_research,
     front_speech,
     maintenance,
     run_control,
@@ -78,7 +80,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 14
+PROTOCOL: Final = 15
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -209,12 +211,15 @@ def _thaw(site: Site, question: dict[str, object]) -> bool:
 
 def _model_words(site: Site, question: dict[str, object]) -> dict[str, object]:
     """Return the model's name, and its own word for a thinking effort."""
-    # The computer's look-ups are judged by these words of its user (ADR 0079).
-    site.research.filter.recent.said(str(question["computer"]), str(question["words"]))
+    # The computer's look-ups are judged by these words of its user (ADR 0079). A question of the
+    # judge has none.
+    if (computer := question["computer"]) is not None:
+        site.research.filter.recent.said(str(computer), str(question["words"]))
     model, effort = site.chat.model, question["effort"]
     return {
         "model": model.config.model,
         "effort": None if effort is None else model.route_effort(str(effort)),
+        "bias": dict(model.bias()),
     }
 
 
@@ -267,6 +272,7 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "wake_ear": front_speech.wake_ear,
     "vad_model": front_speech.vad_model,
     "speak": front_speech.speak,
+    "look_up": front_research.look_up,
 }
 
 
@@ -387,6 +393,10 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "google_pictures": GOOGLE_AVATAR_ORIGIN,
         "user_agent": USER_AGENT,
         "model": _model(site.chat.model),
+        "research": {
+            "denied": sorted(site.research.denied),
+            "filters": str(filterswitch.file().absolute()),
+        },
         "spotify": _spotify(site.spotify),
         "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
     }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sentTime } from "../src/lib/sentTime";
+import { messageSentAt, sentTime } from "../src/lib/sentTime";
 
 const now = new Date(2026, 11, 9, 12, 0);
 const morning = new Date(2026, 11, 9, 4, 54).getTime();
@@ -17,4 +17,10 @@ test("the 24-hour clock counts to 23 with no AM or PM, in the title too", () => 
   expect(short).toBe("16:54");
   expect(full).toBe("Wednesday, December 9, 2026 at 16:54");
   expect(sentTime(morning, now, "en-US", "24h").short).toBe("04:54");
+});
+
+test("a message whose reply is taken up again keeps the time it was sent", () => {
+  expect(messageSentAt(undefined, 9_000)).toBe(9_000);
+  expect(messageSentAt({ startedAt: 5 }, 9_000)).toBe(5_000);
+  expect(messageSentAt({ startedAt: 5, sent: 4_200 }, 9_000)).toBe(4_200);
 });

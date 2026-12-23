@@ -49,6 +49,11 @@ export function sentTime(
   return { short, full, iso: when.toISOString() };
 }
 
+/** When a message went out: also after a reload, when the page takes up a reply that is under way. */
+export function messageSentAt(attach: { sent?: number; startedAt: number } | undefined, now = Date.now()): number {
+  return attach ? attach.sent ?? attach.startedAt * 1000 : now;
+}
+
 /** One shared formatter per list, including compact views and refresh receipts. */
 export function useWorkspaceTime(): { format: (at: number | Date) => string } {
   const clock = React.useContext(TimeFormatContext);

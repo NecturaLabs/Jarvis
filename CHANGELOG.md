@@ -25,6 +25,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
   allowed, and so does what is unclear; what is refused is looked at a second time first. Your own requests are not judged. `jarvisctl webchat filter` lists both and
   switches the one about violence off or on; the one about minors is always on.
+- When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
@@ -57,6 +58,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
+- With the same setting `jarvis-tools` also finds what was said in earlier sessions and reads one back
+  (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
+  answers only the user's own request and gives up after 20 seconds.
+- `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
+  `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
 - `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
   `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
@@ -65,7 +71,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
-  holds the client's voice connections, too, while the speech models stay in Python. It signs accounts in at Spotify
+  holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
+  look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
+  model server off, a look-up that must be checked first is refused at once. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
   restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
@@ -1412,6 +1420,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
   an answer is rounded once, and `965.% - 3` takes the percentage. Long sums of large fractions take a moment.

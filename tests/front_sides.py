@@ -29,6 +29,7 @@ from jarvis_host.webchat import artifact_api, front
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontServer
+from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -199,6 +200,7 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
     before: Side | None = None,
     sandbox: EngineSandbox | None = None,
     spotify: str = "",
+    research: ResearchGateway | None = None,
 ) -> Generator[Side]:
     """Run one server on accounts of its own, behind the Rust program or not.
 
@@ -224,6 +226,7 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
         google=google,
         usage=usage,
         spotify=_link(store, spotify, rust=rust),
+        research=research or ResearchGateway(),
     )
     backend = entry.listener(0, site, None, WebchatConfig(server="python"))
     assert isinstance(backend, Server)

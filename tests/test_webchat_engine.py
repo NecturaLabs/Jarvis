@@ -570,6 +570,23 @@ def test_a_command_contacts_a_site_only_when_it_is_judged_harmless(
     )
 
 
+def test_a_search_of_earlier_chats_leaves_out_the_one_in_progress(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = place
+    model = ListModel([called("search_transcripts", query="harbour"), said("There is none.")])
+    answers = with_model(monkeypatch, model)
+    _ask(
+        sandbox,
+        profile,
+        answers,
+        "What did I say of the harbour?",
+        session="20261222-101600-bbbbbb",
+    )
+    (result,) = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert "No earlier session searched mentions 'harbour'" in result
+
+
 def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
     place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

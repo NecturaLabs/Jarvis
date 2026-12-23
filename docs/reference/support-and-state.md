@@ -42,7 +42,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `statefile.py`
 
-**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version; a file that cannot be read is set aside before a write or `remove` takes its name, which fails when it cannot be moved. The move is one rename, so processes at it together lose nothing; `set_aside_copies` finds a file's copies, an earlier release's names too. Must not hold what a file means.
+**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version; a file that cannot be read is set aside before a write or `remove` takes its name, which fails when it cannot be moved. The move is one rename, so processes at it together lose nothing; `look` moves nothing, for a reader without the file's lock; `set_aside_copies` finds a file's copies, an earlier release's names too. Must not hold what a file means.
 
 ### `privacy.py`
 
@@ -288,7 +288,7 @@ chat saves its own in `chat-conversation.json`. Session transcripts are in `tran
 Jarvis's own JSON state files go through `statefile.StateFile`: owner-only, never through a link, size-capped,
 written atomically with mode 0600 and a `version`. A file without one is read as version 1; a damaged one, or
 one a newer Jarvis wrote, is set aside as `<name>.bad-<UTC time>` (the newest three kept) and Jarvis starts
-from the default, except where the table says it is kept in place. One that cannot be read (not private, a link,
+from the default, except where the table says otherwise. One that cannot be read (not private, a link,
 not text) stays until Jarvis writes or removes it, and is set aside first; when it cannot be moved, the write
 fails. `jarvisctl forget --everything` deletes a file's copies with it, and `/forget all` and `privacy.keep_days`
 those of the conversations.
@@ -299,7 +299,7 @@ those of the conversations.
 | `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
 | `acp-sessions/<session>.json` (a kept session's model and effort) | `acp.py` | 1 | set aside |
 | `schedule.json` | `schedule.py`, `host-rs/schedule/` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
-| `notes.json` | `notes.py` | 1 | set aside |
+| `notes.json` | `notes.py`, `host-rs/tools-memory/src/notes.rs` | 1 | set aside by the next change, under the lock |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
 | `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |

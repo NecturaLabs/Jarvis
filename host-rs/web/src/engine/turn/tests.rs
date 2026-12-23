@@ -1,0 +1,522 @@
+//! Whole requests with a small script for the engine. What the real one does is held to Python in
+//! `tests/test_webchat_turn_program.py`.
+
+use std::{ffi::OsString, fs};
+
+use jarvis_system::folder::Private;
+use tokio::sync::Notify;
+
+use super::{
+    super::{
+        model::tests::{Does, Stand, served},
+        sandbox, shut,
+    },
+    *,
+};
+
+const RUN: &str = "r";
+const PATIENCE: Duration = Duration::from_secs(20);
+/// It waits for the request, and has `say` to write a line of it.
+const BEGINS: &str = r#"
+say() { printf '{"request": "r", %s}\n' "$1"; }
+take() { read -r line && printf '%s\n' "$line" >> "$HEARD"; }
+take; take
+"#;
+/// Tools that only say what they are.
+const TOOLS: &str = r#"read -r line; echo '{"ready": {"prompt": "You are Jarvis.", "tools": []}}'; cat > /dev/null"#;
+const DONE: &str = r#"say '"type": "finish", "outcome": "completed", "reply": "At noon."'"#;
+
+struct Scripts {
+    engine: String,
+    is_usable: bool,
+}
+
+fn shell(script: &str) -> Vec<OsString> {
+    ["/bin/sh", "-c", script].map(Into::into).to_vec()
+}
+
+impl Programs for Scripts {
+    fn is_usable(&self) -> bool {
+        self.is_usable
+    }
+
+    fn engine(&self, asked: &TurnAsked, deny: Vec<String>) -> Later<'_, anyhow::Result<Prepared>> {
+        let heard = asked.profile.join("heard");
+        let script = format!("HEARD='{}'{BEGINS}{}", heard.display(), self.engine);
+        let workspace = asked.workspace.clone();
+        Box::pin(async move {
+            Ok(Prepared {
+                command: shell(&script),
+                tmp: fs::File::open("/dev/null")?.into(),
+                shared: Private::new(&std::env::temp_dir(), "jarvis-web-")?,
+                shut: shut::Shut::new(&deny, &workspace)?.told(),
+                may_run: true,
+            })
+        })
+    }
+
+    fn tools(&self, _asked: &TurnAsked) -> Starts {
+        Box::new(|| {
+            Box::pin(async {
+                let nowhere = fs::File::options().write(true).open("/dev/null")?;
+                sandbox::start(&shell(TOOLS), None, nowhere.into()).await
+            })
+        })
+    }
+}
+
+/// A line in which the model is free, or never is and others are before.
+#[derive(Default)]
+struct Line {
+    is_busy: bool,
+    left: Notify,
+}
+
+impl calls::Turns for Line {
+    fn want(&self) {}
+
+    fn turn(&self) -> Later<'_, ()> {
+        if self.is_busy {
+            Box::pin(self.left.notified())
+        } else {
+            Box::pin(async {})
+        }
+    }
+
+    fn leaves(&self) {}
+}
+
+impl Turns for Line {
+    fn ahead(&self, told: Option<usize>) -> Later<'_, usize> {
+        if told.is_none() {
+            Box::pin(async { 2 })
+        } else {
+            Box::pin(std::future::pending())
+        }
+    }
+}
+
+struct Place {
+    folder: Private,
+    server: Server,
+    stop: watch::Sender<bool>,
+}
+
+fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
+    let kind = |event: &TurnEvent| match event {
+        TurnEvent::Step(_) => "step",
+        TurnEvent::Context(_) => "context",
+        TurnEvent::Compacted(_) => "compacted",
+        TurnEvent::Todos(_) => "todos",
+        TurnEvent::Steered(_) => "steered",
+        TurnEvent::ModelWait(_) => "model_wait",
+        TurnEvent::Checkpoint(..) => "checkpoint",
+        TurnEvent::Spent(_) => "spent",
+    };
+    events.iter().map(kind).collect()
+}
+
+impl Place {
+    async fn new(engine: &str) -> Self {
+        let folder = Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
+        for name in ["p1/config/jarvis", "p1/state/jarvis", "files"] {
+            fs::create_dir_all(folder.path().join(name)).unwrap();
+        }
+        let answer = json!({
+            "choices": [{"delta": {"content": "At noon."}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 3},
+        });
+        let answer = format!("data: {answer}\n\ndata: [DONE]\n\n");
+        let stand = Stand::new([Does::Says(200, answer)], 1 << 20).await;
+        let told = json!({"private": [], "receipt_label": "Done", "receipt": "^$"});
+        let home = folder.path().join("home");
+        let server = Server {
+            programs: Arc::new(Scripts {
+                engine: engine.to_owned(),
+                is_usable: true,
+            }),
+            model: Arc::new(stand.client(served(&json!({})), false)),
+            described: Described::default(),
+            limits: Limits {
+                shell_s: 60,
+                ..Limits::default()
+            },
+            shown: Arc::new(Shown::new(serde_json::from_value(told).unwrap()).unwrap()),
+            folders: jarvis_settings::folders::Folders {
+                config: home.join("config"),
+                state: home.join("state"),
+                data: home.join("data"),
+                home,
+            },
+            setup: Object::new(),
+            log_level: "INFO".to_owned(),
+        };
+        Self {
+            folder,
+            server,
+            stop: watch::Sender::new(false),
+        }
+    }
+
+    fn asked(&self) -> TurnAsked {
+        TurnAsked {
+            profile: self.folder.path().join("p1"),
+            workspace: self.folder.path().join("files"),
+            request: RUN.to_owned(),
+            logged: String::new(),
+            account: String::new(),
+            session: "20261222-101500-aaaaaa".to_owned(),
+            words: "When is high water?".to_owned(),
+            history: Vec::new(),
+            summary: None,
+            pictures: Arc::new([]),
+            effort: String::new(),
+            sees: false,
+            window: None,
+            resume: None,
+            goes_on: false,
+            web_state: String::new(),
+            sites: json!([]),
+            is_owner: false,
+        }
+    }
+
+    /// The end of a request and what was told of it. With `stops_at` it is stopped at that event.
+    async fn ends(&self, asked: TurnAsked, stops_at: Option<&str>) -> (TurnEnd, Vec<TurnEvent>) {
+        self.ends_in(Line::default(), asked, stops_at).await
+    }
+
+    async fn ends_in(
+        &self,
+        line: Line,
+        asked: TurnAsked,
+        stops_at: Option<&str>,
+    ) -> (TurnEnd, Vec<TurnEvent>) {
+        let (events, mut told) = mpsc::channel(4);
+        let mut seen = Vec::new();
+        let follows = async {
+            while let Some(mut event) = told.recv().await {
+                if let TurnEvent::Checkpoint(_, kept) = &mut event {
+                    let (nobody, _) = tokio::sync::oneshot::channel();
+                    let _ = std::mem::replace(kept, nobody).send(());
+                }
+                seen.push(event);
+                if kinds(&seen).last().copied() == stops_at {
+                    self.stop.send_replace(true);
+                }
+            }
+        };
+        let turns = Arc::new(line);
+        let works = turn(&self.server, asked, events, turns, self.stop.subscribe());
+        let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
+            .await
+            .unwrap();
+        (end, seen)
+    }
+
+    /// What the engine was told, from its first line.
+    fn heard(&self) -> Vec<Value> {
+        let heard = fs::read_to_string(self.folder.path().join("p1/heard")).unwrap();
+        heard
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+fn failed(why: Why) -> TurnEnd {
+    TurnEnd::Failed { why, memory: None }
+}
+
+#[tokio::test]
+async fn a_request_ends_with_the_engines_reply() {
+    let place = Place::new(&format!(
+        r#"say '"type": "checkpoint", "id": "s1", "state": {{"at": 1}}'
+        take
+        say '"type": "model_call", "id": "m1", "body": {{"stream": true, "messages": []}}'
+        take
+        {DONE}"#
+    ))
+    .await;
+    let (end, told) = place.ends(place.asked(), None).await;
+    let TurnEnd::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(reply.text, "At noon.");
+    assert_eq!(kinds(&told), ["checkpoint", "checkpoint", "spent"]);
+    let [
+        TurnEvent::Checkpoint(first, _),
+        TurnEvent::Checkpoint(next, _),
+        TurnEvent::Spent(spent),
+    ] = &told[..]
+    else {
+        panic!("{told:?}");
+    };
+    assert_eq!(
+        (&first["state"], &first["version"]),
+        (&Value::Null, &json!(CHECKPOINT))
+    );
+    assert_eq!(
+        (&next["state"], &next["run"]),
+        (&json!({"at": 1}), &json!(RUN))
+    );
+    assert_eq!((spent.prompt, spent.completion, spent.cached), (9, 3, 0));
+    let heard = place.heard();
+    let kinds: Vec<_> = heard.iter().map(|line| &line["type"]).collect();
+    assert_eq!(kinds, ["hello", "start", "saved", "model_result"]);
+    assert_eq!(heard[1]["parts"][0]["text"], "When is high water?");
+}
+
+#[tokio::test]
+async fn nothing_that_acts_gets_a_yes() {
+    let place = Place::new(&format!(
+        r#"say '"type": "check", "id": "k1", "name": "run_command", "args": {{"command": "ls"}}'
+        take
+        say '"type": "tool_call", "id": "q1", "call": "c1", "following": 0, "name": "x", "args": {{}}'
+        take
+        say '"type": "approve", "id": "a1", "call": "c", "hash": "h", "action": {{"kind": "edit"}}'
+        take
+        {DONE}"#
+    ))
+    .await;
+    place.ends(place.asked(), None).await;
+    let heard = place.heard();
+    assert_eq!(
+        (&heard[2]["id"], &heard[2]["ok"]),
+        (&json!("k1"), &json!(false))
+    );
+    assert_eq!(heard[3]["result"]["ok"], false);
+    assert_eq!(heard[3]["result"]["started"], false);
+    assert_eq!(
+        (&heard[4]["hash"], &heard[4]["answer"]),
+        (&json!("h"), &json!("deny"))
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_request_keeps_what_the_engine_says_was_done() {
+    let place = Place::new(
+        r#"say '"type": "checkpoint", "state": {"at": 1}'
+        take
+        say '"type": "finish", "outcome": "stopped", "turn": {"request": "When?", "reply": ""}'"#,
+    )
+    .await;
+    let (end, _) = place.ends(place.asked(), Some("checkpoint")).await;
+    // It was stopped before the engine had its request, or while it worked on it.
+    assert!(matches!(end, TurnEnd::Stopped { .. }), "{end:?}");
+
+    let place = Place::new(
+        r#"say '"type": "event", "event": {"type": "context", "used": 5, "window": 10}'
+        take
+        say '"type": "finish", "outcome": "stopped", "turn": {"request": "When?", "reply": ""}'"#,
+    )
+    .await;
+    let (end, _) = place.ends(place.asked(), Some("context")).await;
+    let TurnEnd::Stopped {
+        memory: Some(memory),
+    } = end
+    else {
+        panic!("{end:?}");
+    };
+    assert_eq!(
+        (&memory["request"], &memory["unfinished"]),
+        (&json!("When?"), &json!("stopped"))
+    );
+    assert_eq!(place.heard()[2]["type"], "stop");
+}
+
+#[tokio::test]
+async fn an_engine_that_does_not_hear_a_stop_is_ended() {
+    let place = Place::new(
+        r#"say '"type": "event", "event": {"type": "context", "used": 5, "window": 10}'
+        sleep 600"#,
+    )
+    .await;
+    let began = Instant::now();
+    let (end, _) = place.ends(place.asked(), Some("context")).await;
+    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert!(began.elapsed() < LAST_WORDS * 4);
+}
+
+#[tokio::test]
+async fn an_engine_that_breaks_leaves_no_reply() {
+    for (engine, why) in [
+        ("exit 0", Why::Model),
+        (
+            r#"say '"type": "finish", "outcome": "failed", "code": "ended"'"#,
+            Why::Model,
+        ),
+        ("echo no line of ours; sleep 9", Why::Workspace),
+        (
+            r#"echo '{"request": "x", "type": "alive"}'; sleep 9"#,
+            Why::Workspace,
+        ),
+        (
+            r#"say '"type": "finish", "outcome": "failed", "code": "invalid_start"'"#,
+            Why::Workspace,
+        ),
+    ] {
+        let place = Place::new(engine).await;
+        let (end, _) = place.ends(place.asked(), None).await;
+        assert_eq!(end, failed(why), "{engine}");
+    }
+}
+
+#[tokio::test]
+async fn an_engine_that_only_says_it_is_there_ends_with_the_requests_time() {
+    let place = Place::new(r#"while :; do say '"type": "alive"'; sleep 0.05; done"#).await;
+    let (asked, (events, mut told)) = (place.asked(), mpsc::channel(4));
+    let line = Arc::new(Line::default());
+    let mut run = Run::new(&place.server, &asked, events, line, place.stop.subscribe());
+    run.limit = Duration::from_millis(300);
+    let keeps = async {
+        while let Some(event) = told.recv().await {
+            if let TurnEvent::Checkpoint(_, kept) = event {
+                let _ = kept.send(());
+            }
+        }
+    };
+    let (end, ()) = timeout(PATIENCE, async { tokio::join!(run.reply(), keeps) })
+        .await
+        .unwrap();
+    assert_eq!(end, Err(Ends::Failed(Why::Model)));
+}
+
+#[tokio::test]
+async fn no_record_goes_where_a_link_leads() {
+    for name in ["", "checks", "transcripts", "transcripts/pictures"] {
+        let place = Place::new(DONE).await;
+        let away = place.folder.path().join("away");
+        fs::create_dir(&away).unwrap();
+        let state = place.folder.path().join("p1/state/jarvis");
+        fs::remove_dir(&state).unwrap();
+        let link = state.join(name);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let link = link.components().collect::<PathBuf>();
+        std::os::unix::fs::symlink(&away, link).unwrap();
+        assert_eq!(
+            place.ends(place.asked(), None).await.0,
+            failed(Why::Workspace),
+            "{name}"
+        );
+        assert!(fs::read_dir(&away).unwrap().next().is_none(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_that_nobody_follows_ends() {
+    let place = Place::new("sleep 600").await;
+    let (events, told) = mpsc::channel(1);
+    drop(told);
+    let turns = Arc::new(Line::default());
+    let works = turn(
+        &place.server,
+        place.asked(),
+        events,
+        turns,
+        place.stop.subscribe(),
+    );
+    let end = timeout(PATIENCE, works).await.unwrap();
+    assert_eq!(end, TurnEnd::Stopped { memory: None });
+}
+
+#[tokio::test]
+async fn nothing_starts_for_what_cannot_be_answered() {
+    let mut place = Place::new(DONE).await;
+    let told = |text: &str| {
+        TurnEnd::Reply(Box::new(Replied {
+            text: text.to_owned(),
+            ..Replied::default()
+        }))
+    };
+    let mut cut = place.asked();
+    cut.goes_on = true;
+    assert_eq!(place.ends(cut, None).await.0, told(INTERRUPTED));
+    let mut other = place.asked();
+    other.resume = json!({"version": 1}).as_object().cloned();
+    assert_eq!(place.ends(other, None).await.0, told(INTERRUPTED));
+    let mut unseen = place.asked();
+    unseen.pictures = Arc::new([Picture {
+        name: "image".to_owned(),
+        mime: "image/png".to_owned(),
+        data: vec![0],
+    }]);
+    assert_eq!(place.ends(unseen, None).await.0, told(UNREAD_PICTURES));
+    place.server.programs = Arc::new(Scripts {
+        engine: DONE.to_owned(),
+        is_usable: false,
+    });
+    assert_eq!(place.ends(place.asked(), None).await.0, failed(Why::Model));
+    assert!(!place.folder.path().join("p1/heard").exists());
+    assert!(
+        !place
+            .folder
+            .path()
+            .join("p1/state/jarvis/audit.jsonl")
+            .exists()
+    );
+}
+
+fn waits(is_busy: bool) -> (Arc<Line>, Waits, mpsc::UnboundedReceiver<Option<usize>>) {
+    let (told, hears) = mpsc::unbounded_channel();
+    let line = Arc::new(Line {
+        is_busy,
+        ..Line::default()
+    });
+    let waits = Waits {
+        turns: line.clone(),
+        told,
+        waited: Mutex::default(),
+        held: watch::Sender::new(None),
+    };
+    (line, waits, hears)
+}
+
+#[tokio::test]
+async fn only_a_long_wait_for_the_model_is_told() {
+    let (_, short, mut hears) = waits(false);
+    calls::Turns::turn(&short).await;
+    assert!(hears.try_recv().is_err());
+
+    let (line, long, mut hears) = waits(true);
+    let frees = async {
+        assert_eq!(hears.recv().await, Some(Some(2)));
+        line.left.notify_one();
+        assert_eq!(hears.recv().await, Some(None));
+    };
+    tokio::join!(calls::Turns::turn(&long), frees);
+    assert!(long.waited() >= TOLD_AFTER);
+}
+
+#[tokio::test]
+async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
+    let place = Place::new(
+        r#"say '"type": "steered", "ids": ["1"]'
+        say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'
+        take; exit 0"#,
+    )
+    .await;
+    let line = Line {
+        is_busy: true,
+        ..Line::default()
+    };
+    let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
+    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    let [_, TurnEvent::Steered(taken), TurnEvent::ModelWait(ahead)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((*taken, *ahead), (0, Some(2)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_never_gives_the_model_back_is_noticed() {
+    let (_, waits, _) = waits(false);
+    let long = HOLDS + Duration::from_secs(1);
+    assert!(timeout(long, waits.is_held_too_long()).await.is_err());
+    calls::Turns::turn(&waits).await;
+    calls::Turns::leaves(&waits);
+    assert!(timeout(long, waits.is_held_too_long()).await.is_err());
+    calls::Turns::turn(&waits).await;
+    assert!(timeout(HOLDS / 2, waits.is_held_too_long()).await.is_err());
+    assert!(timeout(long, waits.is_held_too_long()).await.is_ok());
+}

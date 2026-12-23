@@ -99,6 +99,8 @@
 /packages/jarvis-host/src/jarvis_host/besidegate.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/memoryprogram.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/rustmemory.py          @Nectura
+/packages/jarvis-host/src/jarvis_host/rustnotes.py           @Nectura
+/packages/jarvis-host/src/jarvis_host/rustsessions.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/rustguides.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/settingscheck.py       @Nectura
 /deploy/                                       @Nectura
