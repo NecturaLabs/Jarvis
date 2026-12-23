@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import threading
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
@@ -13,6 +15,7 @@ from jarvis.config import Config, ResearchConfig, ToolsConfig
 from jarvis.operations import ArgumentError, validate_args
 from jarvis_host.app import switched_off
 from jarvis_host.reader.lookups import is_denied_thread, operation, run
+from jarvis_host.reader.pages import Pages
 from jarvis_host.web.found import Found
 from jarvis_host.webchat.gateway_filter import LookupFilter
 
@@ -55,13 +58,15 @@ class ResearchGateway:
             _refuse(exchange, HTTPStatus.SERVICE_UNAVAILABLE, "busy")
             return
         try:
-            self._lookup(name, exchange, asker)
+            with contextlib.closing(Pages()) as pages:  # it starts with a page
+                self._lookup(name, exchange, asker, pages)
         finally:
             self._slots.release()
 
-    def _lookup(self, name: str, exchange: Exchange, asker: Asker) -> None:
+    def _lookup(self, name: str, exchange: Exchange, asker: Asker, pages: Pages) -> None:
         found = Found()
-        op = operation(self.research, self.tools, name, found)
+        turn = functools.partial(pages.page, stopped=lambda: False)
+        op = operation(self.research, self.tools, name, found, turn=turn)
         try:
             raw = exchange.read_json(max_bytes=_LIMITS["bytes"])
             # Anything but a plain false is a request of people in a call (ADR 0078).
