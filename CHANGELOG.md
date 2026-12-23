@@ -318,6 +318,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
+- The Rust program behind `jarvisctl` also starts, stops and restarts Jarvis and copies the host's older files
+  (`migrate-paths`). They take about 75 ms where they took 400, beside what systemd needs. Python still answers when the
+  settings are wrong or the program is damaged. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
+  short is copied again the next time. The new folders are private.
 - Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
   is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
   its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
@@ -1482,6 +1486,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
+  starts it again. Before, only a request in normal mode was.
+- An answer that holds a rare line separator (U+2028, U+2029 or U+0085) arrives whole.
+- A request whose connection drops right after the model's engine refused a token bias is tried again.
 - `jarvisctl plugins review` shows a plugin repository that waits when none was downloaded before. It said that Git was
   not installed.
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl

@@ -56,8 +56,12 @@ pub struct Told {
 pub enum Trouble {
     /// Nothing was sent: there was no connection.
     Unreached,
-    /// There is no answer, or the server is not one to ask.
+    /// There is no answer.
     Lost,
+    /// Its name leads to an address that is not on a private network. Nothing was sent.
+    Elsewhere,
+    /// The certificates it is to be known by cannot be read. Nothing was sent.
+    Untrusted,
 }
 
 pub struct Model {
@@ -182,6 +186,14 @@ impl Model {
         idle.pop().map(|(_, sender)| sender)
     }
 
+    /// What the server said, without the key should it repeat that.
+    pub fn without_key(&self, said: &str) -> String {
+        match self.key.strip_prefix("Bearer ") {
+            Some(key) if !key.is_empty() => said.replace(key, "[key]"),
+            _ => said.to_owned(),
+        }
+    }
+
     /// Keeps the connection of an answer that was read to its end.
     pub fn keep(&self, reply: Reply) {
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
@@ -197,7 +209,7 @@ impl Model {
             _ => Vec::new(),
         };
         if self.is_remote && !are_private(&found) {
-            return Err(Trouble::Lost);
+            return Err(Trouble::Elsewhere);
         }
         // These and no others: a name may lead elsewhere a moment later.
         let mut reached = None;
@@ -212,7 +224,7 @@ impl Model {
         let Some(trust) = &self.trust else {
             return begin(stream).await;
         };
-        let connector = trust.connector().map_err(|_| Trouble::Lost)?;
+        let connector = trust.connector().map_err(|_| Trouble::Untrusted)?;
         let name = ServerName::try_from(self.host.clone()).map_err(|_| Trouble::Lost)?;
         let stream = timeout(self.connect, connector.connect(name, stream)).await;
         begin(stream.ok().and_then(Result::ok).ok_or(Trouble::Unreached)?).await
@@ -264,6 +276,19 @@ impl Reply {
             whole.extend_from_slice(&piece);
         }
         Ok(whole)
+    }
+
+    /// The rest of the body, of which no more than `most` bytes are read, and whether that is all.
+    pub async fn up_to(&mut self, most: usize) -> Result<(Vec<u8>, bool), Trouble> {
+        let mut whole = Vec::new();
+        while let Some(piece) = self.piece().await? {
+            let room = most - whole.len();
+            whole.extend_from_slice(&piece[..piece.len().min(room)]);
+            if piece.len() > room {
+                return Ok((whole, false));
+            }
+        }
+        Ok((whole, true))
     }
 }
 
@@ -323,6 +348,16 @@ mod tests {
         }
         assert!(model("ftp://127.0.0.1/").is_err());
         assert!(model("/v1").is_err());
+    }
+
+    #[test]
+    fn what_the_server_says_never_holds_the_key() {
+        let mut told = model("http://127.0.0.1/v1").unwrap();
+        told.key = "Bearer s3cret-key".to_owned();
+        let said = told.without_key("no user has s3cret-key, not \"Bearer s3cret-key\"");
+        assert_eq!(said, "no user has [key], not \"Bearer [key]\"");
+        told.key = "Bearer ".to_owned();
+        assert_eq!(told.without_key("no key"), "no key");
     }
 
     #[test]
