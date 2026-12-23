@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.store import Chats
 
-MAX_STEERS = 8  # words added to one request
+MAX_STEERS: int = contract.LIMITS["run"]["steers"]  # words added to one request
 
 
 @dataclass(slots=True)
@@ -111,9 +111,8 @@ def steer_reply(
     """Answer `/api/steer`; `steered` False: the browser sends the words as the next request."""
     words = body.get("message")
     if not isinstance(words, str) or not words.strip() or len(words) > max_input:
-        return {
-            "error": f"Enter a message of up to {max_input:,} characters."
-        }, HTTPStatus.BAD_REQUEST
+        words = contract.TEXTS["message"]["words"].format(most=f"{max_input:,}")
+        return {"error": words}, HTTPStatus.BAD_REQUEST
     return {"steered": steer(words.strip())}, HTTPStatus.OK
 
 

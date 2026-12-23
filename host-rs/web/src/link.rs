@@ -3,7 +3,8 @@
 //! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
 //! sockets to serve. This program says it is ready, then sends a packet with one socket and an ID for
 //! each request the Python server is to answer, or a question with a number. The answer is that
-//! number, a space and JSON. Some questions come with a socket instead (`Link::hold`, `turn`, `talk`).
+//! number, a space and JSON. Some questions come with a socket instead (`Link::hold`, `follow`, `talk`),
+//! and so does each that the Python server asks (`runs::asked`).
 //! When either end goes, the other reads the end of the socket.
 
 use std::{
@@ -33,7 +34,7 @@ use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
     net::UnixStream,
     runtime::Handle,
-    sync::oneshot,
+    sync::{oneshot, watch},
     time::timeout,
 };
 
@@ -45,7 +46,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 13;
+pub const PROTOCOL: u32 = 14;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -87,6 +88,8 @@ pub struct Accounts {
     pub devices: PathBuf,
     pub usage: PathBuf,
     pub artifacts: PathBuf,
+    /// How many requests may use the model at once.
+    pub slots: usize,
     pub sites: sites::Told,
     /// Is there while the site serves its owners alone.
     pub maintenance: PathBuf,
@@ -153,47 +156,35 @@ type Answer = oneshot::Sender<Bytes>;
 pub enum Question<'a> {
     /// What `/api/status` says.
     Status,
-    /// What the service can do, with the account's running request once it accepted the terms.
-    /// `opens` asks for the assistant's name, too.
+    /// What the service can do, and for whom accepted the terms. `opens` asks for the assistant's name,
+    /// too.
     Abilities {
         profile: Option<&'a str>,
         opens: bool,
     },
-    /// Drops what a browser session queued and stops what it runs.
-    EndSession { profile: &'a str, session: &'a str },
-    /// Drops all that these accounts queued and stops what they run.
-    StopProfiles { profiles: &'a [String] },
-    /// Stops what an account runs. What waits stays.
-    StopProfile { profile: &'a str },
     /// How names sound, as phonemes.
     Sounds { names: &'a [String] },
-    /// The chats whose messages wait, and the one with a running request.
-    Chats { profile: &'a str },
-    /// What runs and waits in a chat. Its transcript is restored first when it is `cold`, which the
-    /// log tells of `request`.
-    Chat {
+    /// Restores a chat's transcript for its next request, which the log tells of `request`.
+    Thaw {
         request: &'a str,
         profile: &'a str,
-        chat: &'a str,
-        cold: Option<&'a str>,
+        session: &'a str,
     },
     /// Whether accounts have workspaces. The model server is not asked for that.
     Workspaces,
     /// Where an account's workspace is, and how much is in it when that `counts`.
     Workspace { profile: &'a str, counts: bool },
-    /// Where it is, to change it: asked with a socket, which `Link::hold` explains.
-    WorkspaceChange { profile: &'a str },
-    /// The next turn of the model for a computer's call, asked with a socket too (`Link::turn`). The
-    /// answer has the model's name, and its own word for the effort.
-    ModelTurn {
-        profile: &'a str,
+    /// The model's name, and its own word for a thinking effort.
+    Model {
         effort: Option<&'a str>,
         /// The computer's look-ups are judged by these words of its user (ADR 0079).
         computer: &'a str,
         words: &'a str,
     },
-    /// A place for a large download of an account, also asked with a socket.
+    /// A place for a large download of an account, asked with a socket, which `Link::hold` explains.
     LargeDownload { profile: &'a str },
+    /// A piece of a request's work: asked with a socket, which `runs::turn` explains.
+    Work,
     /// Whether a wake word can be listened for, and how the client finds speech.
     WakeInfo,
     /// Why nothing can be spoken here, or nothing.
@@ -216,13 +207,6 @@ pub enum Question<'a> {
     },
     /// What listens for the wake word for an account.
     WakeEar { request: &'a str, profile: &'a str },
-    /// Whether an account has a request in line or running.
-    Holds { profile: &'a str },
-    /// Forgets what waits in deleted chats. The answer names those where something did.
-    DropQueues {
-        profile: &'a str,
-        chats: &'a [String],
-    },
 }
 
 #[derive(Serialize)]
@@ -239,8 +223,7 @@ struct Round {
     next: Vec<Answer>,
 }
 
-/// What the Python server keeps for this program until this is dropped: a workspace to change, or
-/// a place for a large download.
+/// What the Python server keeps for this program until this is dropped: a place for a large download.
 pub struct Held(StdUnixStream);
 
 impl Drop for Held {
@@ -252,17 +235,8 @@ impl Drop for Held {
     }
 }
 
-/// A turn of the model, given back when this is dropped.
-pub struct Turn(UnixStream);
-
-impl Turn {
-    /// Gives it back, and waits a moment until the Python server has it.
-    pub async fn over(mut self) {
-        if self.0.shutdown().await.is_ok() {
-            let _ = timeout(RELEASE, self.0.read(&mut [0])).await;
-        }
-    }
-}
+/// A question of the Python server, and the socket it is answered on.
+pub type FromPython = (Bytes, UnixStream);
 
 /// A talk about sound with the Python server, in the format of the speech process: lines of JSON,
 /// each with raw sound (`speechproc/wire.py`). Dropped, it ends there too.
@@ -324,8 +298,10 @@ impl Talk {
     }
 
     /// Ends it, and waits a moment until the Python server has let go of what was kept for it.
-    pub async fn over(self) {
-        Turn(self.socket).over().await;
+    pub async fn over(mut self) {
+        if self.socket.shutdown().await.is_ok() {
+            let _ = timeout(RELEASE, self.socket.read(&mut [0])).await;
+        }
     }
 }
 
@@ -336,6 +312,8 @@ pub struct Link {
     /// The questions without an answer yet, by their number.
     open: Mutex<HashMap<u64, Answer>>,
     status: Mutex<Round>,
+    /// The Python server is gone, or a packet of its could not be read.
+    is_over: watch::Sender<bool>,
 }
 
 impl Link {
@@ -348,12 +326,7 @@ impl Link {
             .context("jarvisctl starts this program, with a socket to it")?;
         let socket = StdUnixStream::from(socket);
         socket.set_nonblocking(true)?;
-        let link = Self {
-            socket: UnixStream::from_std(socket)?,
-            numbers: AtomicU64::new(1),
-            open: Mutex::default(),
-            status: Mutex::default(),
-        };
+        let link = Self::over(UnixStream::from_std(socket)?);
         let (said, sockets) = link.receive().await?;
         let spoken: Spoken = serde_json::from_slice(&said).context("unreadable first message")?;
         anyhow::ensure!(
@@ -362,6 +335,26 @@ impl Link {
         );
         let hello = serde_json::from_slice(&said).context("unreadable first message")?;
         Ok((link, hello, sockets))
+    }
+
+    fn over(socket: UnixStream) -> Self {
+        Self {
+            socket,
+            numbers: AtomicU64::new(1),
+            open: Mutex::default(),
+            status: Mutex::default(),
+            is_over: watch::channel(false).0,
+        }
+    }
+
+    /// A pair of ends, for a test in the place of the Python server.
+    #[cfg(test)]
+    pub fn pair() -> (Self, Self) {
+        use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+        let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
+        let ends = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None).unwrap();
+        let end = |end| Self::over(UnixStream::from_std(StdUnixStream::from(end)).unwrap());
+        (end(ends.0), end(ends.1))
     }
 
     pub async fn ready(&self) -> io::Result<()> {
@@ -395,10 +388,8 @@ impl Link {
         answer.ok()?.ok().filter(|answer| answer != "null")
     }
 
-    /// Asks for what is held until it is given back: an account's workspace, for one change while no
-    /// request of the account runs, or a place for a large download. The answer comes on a socket that
-    /// both ends keep meanwhile, so that it is free again however this program ends. Called on a
-    /// thread that may wait.
+    /// Asks for what is held until it is given back. The answer comes on a socket that both ends keep
+    /// meanwhile, so that it is free again however this program ends. Called on a thread that may wait.
     pub fn hold(&self, question: Question<'_>) -> anyhow::Result<(Value, Held)> {
         let (ours, theirs) = StdUnixStream::pair()?;
         ours.set_read_timeout(Some(LONGEST_ANSWER))?;
@@ -417,21 +408,18 @@ impl Link {
         Ok((serde_json::from_slice(&said)?, held))
     }
 
-    /// Waits in line for a turn of the model, for as long as that takes. Whoever stops waiting gives
-    /// the place up.
-    pub async fn turn(&self, question: Question<'_>) -> anyhow::Result<(Value, Turn)> {
+    /// Asks a question that is answered on a socket of its own, for as long as either end keeps it.
+    pub async fn follow(&self, question: Question<'_>) -> io::Result<UnixStream> {
         let (ours, theirs) = StdUnixStream::pair()?;
         ours.set_nonblocking(true)?;
         let words = serde_json::to_vec(&Asked { ask: 0, question })?;
         self.send(&words, Some(&theirs)).await?;
-        drop(theirs);
-        let mut turn = Turn(UnixStream::from_std(ours)?);
-        let mut said = Vec::new();
-        while said.last() != Some(&b'\n') {
-            let read = turn.0.read_buf(&mut said).await?;
-            anyhow::ensure!(read > 0, "no answer from the Python server");
-        }
-        Ok((serde_json::from_slice(&said)?, turn))
+        UnixStream::from_std(ours)
+    }
+
+    /// Waits until the Python server is gone.
+    pub async fn ended(&self) {
+        let _ = self.is_over.subscribe().wait_for(|is_over| *is_over).await;
     }
 
     /// Begins a talk about sound.
@@ -479,9 +467,18 @@ impl Link {
         }
     }
 
-    /// Hands each answer to who asked, until the Python server is gone.
-    pub async fn listen(&self) {
-        while let Ok((mut said, _)) = self.receive().await {
+    /// Hands each answer to who asked, and each question of the Python server to `asked`, until that is
+    /// gone.
+    pub async fn listen(&self, mut asked: impl FnMut(FromPython)) {
+        while let Ok((mut said, mut sockets)) = self.receive().await {
+            if let Some(socket) = sockets.pop() {
+                let socket = StdUnixStream::from(socket);
+                let socket = socket.set_nonblocking(true).map(|()| socket);
+                if let Ok(socket) = socket.and_then(UnixStream::from_std) {
+                    asked((said, socket));
+                }
+                continue;
+            }
             let Some(space) = said.iter().position(|byte| *byte == b' ') else {
                 continue;
             };
@@ -493,6 +490,7 @@ impl Link {
                 let _ = answer.send(said.slice(1..)); // who asked may have left
             }
         }
+        self.is_over.send_replace(true);
         lock(&self.open).clear();
     }
 

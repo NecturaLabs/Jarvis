@@ -44,6 +44,9 @@ _EXT_BY_MIME = {"image/png": ".png", "image/jpeg": ".jpg"}
 _MIME_BY_EXT = {ext: mime for mime, ext in _EXT_BY_MIME.items()}
 
 
+_GONE: str = contract.TEXTS["message"]["picture_gone"]
+
+
 class ImageUploadError(Exception):
     """The image upload could not be validated, stored, or attached to a turn.
 
@@ -215,7 +218,7 @@ def _dedupe_ids(ids: Sequence[str]) -> list[str]:
     unique: list[str] = []
     for raw_id in ids:
         if not _IMAGE_ID.fullmatch(raw_id):
-            msg = "Invalid image attachment."
+            msg = contract.TEXTS["message"]["picture"]
             raise ImageUploadError(msg)
         if raw_id not in unique:
             unique.append(raw_id)
@@ -230,7 +233,7 @@ def _locate(pending: Path, key: str) -> Path:
         candidate = pending / f"{key}{ext}"
         if not candidate.is_symlink() and candidate.is_file():
             return candidate
-    msg = "An attached image expired or could not be found. Attach it again."
+    msg = _GONE
     raise ImageUploadError(msg, reattach=True)
 
 
@@ -243,7 +246,7 @@ def _read_private(path: Path) -> bytes:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError as exc:
-        msg = "An attached image expired or could not be found. Attach it again."
+        msg = _GONE
         raise ImageUploadError(msg, reattach=True) from exc
     with os.fdopen(fd, "rb") as file:
         info = os.fstat(file.fileno())
