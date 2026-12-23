@@ -257,7 +257,8 @@ all in `test_transitions_local.py`.
   transitions `test_the_model_drive_coming_back_changes_the_answer_from_missing_to_waiting_to_a_reply` (the
   drive back, then the server).
 - `ask`, `chat`, F: agent `test_model_failure_becomes_spoken_apology` (the reply is "My model isn't answering
-  right now" instead of the missing-drive one).
+  right now" instead of the missing-drive one). With the server turned off it is "My model is turned off …", at once:
+  model-left-off `test_a_request_with_the_model_off_is_told_so_at_once_and_starts_nothing`.
 - `status`, F: control `test_an_unreachable_model_server_shows_unavailable`.
 - `pause`, `resume`, `unload`, F: the transitions tests listed under the missing drive, which fake a server
   that does not answer and so do not depend on why.

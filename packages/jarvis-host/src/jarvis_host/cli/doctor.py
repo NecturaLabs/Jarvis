@@ -499,7 +499,7 @@ def speech_process_checks(cfg: config.Config, *, no_service: bool) -> list[tuple
 
         client = SpeechClient(cfg, "tool")
         with contextlib.closing(client):
-            fix = f"systemctl --user restart {JARVIS_UNIT}, then jarvisctl logs"
+            fix = f"systemctl --user restart {SPEECH_UNIT}, then jarvisctl logs"
             checks.append((client.ready(), "speech process", fix))
     return checks
 

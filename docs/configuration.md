@@ -226,14 +226,18 @@ The timer checks daily with up to two hours of randomized delay. Update attempts
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
 
+An update starts again only what ran before it. When the model server or the voice service ran and does not come
+back, the update tries it again, then names it and exits 1.
+
 A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
 `jarvisctl doctor` warns when Strata's signed update feed offers a newer engine or Control, and
-`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`:
+`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`
+while the model server runs (with the server off they wait, because Strata's test loads the model):
 it waits until no request is being answered, stops the voice and Strata services while Strata
 installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
 were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
 uses, keeping the engine before one that Strata could not fully test and any version with a model of yours in it. A failed Strata update is
-reported and audited and does not stop Jarvis's own update. None of this runs with
+reported and audited and does not stop Jarvis's own update, which also tries a model server again that did not come back. None of this runs with
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves
 out hashing the model files and looking for updates, which only add notes and take seconds.
@@ -589,8 +593,14 @@ Both units are written by `jarvisctl setup`; their text is `jarvis_unit` and `st
   is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
   running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
   the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
-  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
-  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped, or
+  that nobody started since login, stays off, and nothing starts while a switch of modes holds the mode lock.
+- With Strata off, a changed setting or an update restarts the voice service without it. Jarvis then says
+  that its model is turned off when you ask it something; `jarvisctl start` turns it on. Users of Jarvis Web and of
+  the terminal client on another computer read only that Jarvis cannot answer now.
+- Jarvis Web starts no Strata by itself, but a unit of yours for `jarvisctl webchat serve` that has
+  `Wants=jarvis-strata.service` does with each start and restart. To leave Strata off, restart it with
+  `systemctl --user restart --job-mode=ignore-requirements jarvis-webchat`.
 - Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
   leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units (`systemd-run --user`). For optional checks with the model
