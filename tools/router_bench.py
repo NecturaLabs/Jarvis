@@ -949,12 +949,18 @@ class Shelf:
             self.saved[path] = json.dumps(report, ensure_ascii=False)
         return f"Updated artifact {path} ({len(self.saved[path].encode()):,} bytes)."
 
+    @staticmethod
+    def _kind(path: str, text: str) -> str:
+        """Return what a list says it is. A report is kept here as its fields."""
+        kind = artifact_kind(path)
+        return "code" if kind == "html" and not text.startswith("{") else kind
+
     def _list(self, args: dict[str, Any]) -> str:
         if path := args.get("path"):
             return self.saved.get(path, self._missing(path))
         under = f"artifacts/{args.get('category', '')}"
         return "\n".join(
-            f"- {path} ({artifact_kind(path)}, {len(text.encode()):,} bytes)"
+            f"- {path} ({self._kind(path, text)}, {len(text.encode()):,} bytes)"
             for path, text in self.saved.items()
             if path.startswith(under)
         )
