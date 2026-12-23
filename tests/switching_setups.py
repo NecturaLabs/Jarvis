@@ -56,6 +56,8 @@ if took "$here/kill" && [ "$(read -r left <"$here/kill" && echo "$left")" = 0 ];
   if [ "$when" = before ]; then kill -s "$signal" "$PPID"; else ends="kill -s $signal $PPID;"; fi
 fi
 trap "$ends echo >>'$here/ended'" EXIT
+# Who asked may be gone. Some shells would end at the first word to it, and leave out the trap.
+trap '' PIPE
 [ -f "$here/$1.does" ] && . "$here/$1.does"
 # The voice service is a unit beside the server, with a state and nothing else.
 case " $* " in
