@@ -130,8 +130,8 @@ health of the drives, which only Rust reads (`tests/test_tools_default.py`).
 ## Amendment (2026-12-23): whole look-ups
 
 `jarvis-tools` can also work out the whole answer of a web search, a page, a picture search and a Reddit thread
-(`[tools] web_answers`, off by default): which parts of a long page are given, how it is worded, and which results and
-pictures a conversation may name by number. It needs `web = "rust"`.
+(`[tools] web_answers`): which parts of a long page are given, how it is worded, and which results and pictures a
+conversation may name by number. It needs `web = "rust"`, and unlike the groups above it is off by default.
 
 - `jarvis_tools_web::answers` is one library for all callers. `Conversation` holds the links of one conversation. The
   trait `World` is what only the caller has: a page's text, the browser, the filters' verdict on an address no call
@@ -141,6 +141,8 @@ pictures a conversation may name by number. It needs `web = "rust"`.
   gives no number twice. What is lost with the program are the pages it read, cookies and Reddit's pauses.
 - When the program has no answer, Python does the call on the same links. Its calls and the program's never change
   the links at the same time. Before the program's next call it asks for the record again.
+- A call that is stopped gives up the pages it was reading ahead. What Python said with it, such as an address you
+  gave, is said again with the next call.
 - A question back has a number and is answered beside the others. While one is open, the program's time stands still.
 - Every sentence and limit of these answers is in `contracts/web.json`, for both languages.
 - `tests/test_web_answers_program.py` sends conversations over a made-up web through both languages and compares the

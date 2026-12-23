@@ -5,10 +5,12 @@ does is tested in `host-rs`, and with the web tools' own tests through `rust_web
 """
 
 import json
+import queue
 import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -33,6 +35,7 @@ from jarvis_host.toolprogram import (
     PROTOCOL,
     ToolProgram,
     UnsendableError,
+    Waiting,
     check,
     problem,
 )
@@ -1062,3 +1065,23 @@ def test_the_doctor_knows_every_tool_that_can_run_in_the_program() -> None:
 
     # `gate` judges the tools and is none; `program` is where the program lies.
     assert set(named) == ToolsConfig.model_fields.keys() - {"gate", "program"}
+
+
+def test_an_answer_at_the_last_moment_gives_the_program_its_time_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
+    waiting = Waiting(answers, time.monotonic() - 1, None, within=30.0)
+    waiting.begins()
+    ending: list[threading.Thread] = []
+
+    def ends_now() -> float:
+        if not ending:  # the question is answered while the time that is left is worked out
+            ending.append(thread := threading.Thread(target=waiting.ends))
+            thread.start()
+            thread.join(0.2)
+            threading.Timer(0.5, answers.put, [{"type": "tool_result"}]).start()
+        return time.monotonic()
+
+    monkeypatch.setattr(toolprogram, "time", SimpleNamespace(monotonic=ends_now))
+    assert waiting.next(lambda: None) == {"type": "tool_result"}

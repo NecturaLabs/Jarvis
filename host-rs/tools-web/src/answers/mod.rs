@@ -75,9 +75,9 @@ pub enum NotShown {
     Unkept(String),
 }
 
-/// What the owner set, what the channel offers, and what is known of the request.
+/// What the owner set, what the channel offers, and what is known of the request. A caller has to say all
+/// of it: what it leaves out could be a check.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
 pub struct Setting {
     /// Microseconds since 1970, and the seconds the user's clock is ahead of UTC.
     pub now: i64,
@@ -291,9 +291,10 @@ struct Named {
 }
 
 impl Conversation {
-    pub fn new(record: Record) -> Self {
+    /// Goes on with a record whose keeper has seen its changes up to `seen`.
+    pub fn new(record: Record, seen: u64) -> Self {
         Self {
-            found: Mutex::new(Found::new(record)),
+            found: Mutex::new(Found::new(record, seen)),
             ..Self::default()
         }
     }
@@ -529,4 +530,27 @@ fn brief(text: &str, limit: usize) -> String {
     cut.rsplit_once(' ')
         .map_or(cut, |(words, _)| words)
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_setting_that_does_not_say_all_is_none() {
+        let mut all = json!({
+            "now": 0, "ahead": 0, "twelve_hour": false, "uptime": 0.0, "service": "", "results": 1,
+            "page_chars": 1, "read_ahead": 0, "read_first": 0, "comments": 1, "checks_sources": true,
+            "knows_given": true, "offers_browser": false, "browses": false, "asks": true,
+            "outside": true, "words": "", "hears": false, "mine": [],
+        });
+        assert!(Setting::deserialize(&all).is_ok());
+        for check in ["asks", "knows_given", "checks_sources", "outside", "mine"] {
+            let value = all.as_object_mut().and_then(|all| all.remove(check));
+            assert!(Setting::deserialize(&all).is_err(), "{check}");
+            all[check] = value.into();
+        }
+    }
 }

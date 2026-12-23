@@ -129,7 +129,12 @@ impl Work {
             let Some(ahead) = self.found().begin(address, self.uptime()) else {
                 continue;
             };
-            let (work, address) = (self.clone(), address.to_owned());
+            // Without what holds the reads: a call that is given up then gives them up, too.
+            let work = Self {
+                aside: Arc::default(),
+                ..self.clone()
+            };
+            let address = address.to_owned();
             let ends = Ends(ahead);
             let read = async move {
                 if let Err(why) = work.read_anew(&address).await

@@ -505,6 +505,17 @@ class Given:
             self._seen = dict.fromkeys((*digests, *(self.new or ())))
             self.web = self.web or web
 
+    def news(self) -> list[str]:
+        """Return the digests the Rust program was not told of yet, as it is told of them now."""
+        with self._lock:
+            news, self.new = self.new or {}, {}
+        return list(news)
+
+    def unsaid(self, digests: Iterable[str]) -> None:
+        """Have the Rust program told these again, before what came since."""
+        with self._lock:
+            self.new = dict.fromkeys((*digests, *(self.new or ())))
+
     def clear(self) -> None:
         """Forget them all."""
         with self._lock:

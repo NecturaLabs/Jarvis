@@ -126,7 +126,7 @@ class _Running:
 
 
 @dataclass(slots=True)
-class _Waiting:
+class Waiting:
     """What a call waits for: its lines, until when, and what says that nobody wants it any more."""
 
     answers: queue.SimpleQueue[dict[str, Any] | None]
@@ -148,6 +148,12 @@ class _Waiting:
             self.until = max(self.until, time.monotonic() + self.within)
             self.asked -= 1
 
+    def _left(self) -> float:
+        """Return how long the program still has. While a question is open that is never nothing."""
+        with self.lock:
+            left = self.until - time.monotonic()
+            return max(left, CHECK_S) if self.asked else left
+
     def next(self, stop: Callable[[], None]) -> dict[str, Any] | None:
         """Return the next line, or None when the program has ended.
 
@@ -158,8 +164,7 @@ class _Waiting:
             OperationStoppedError: the call only reads, and is not wanted any more.
             TimeoutError: none came in time.
         """
-        while (left := self.until - time.monotonic()) > 0 or self.asked:
-            left = max(left, CHECK_S) if self.asked else left
+        while (left := self._left()) > 0:
             if self.stopped is not None and self.stopped():
                 if self.only_reads:
                     raise OperationStoppedError(_STOPPED)
@@ -250,7 +255,7 @@ class ToolProgram:
         if running is None:
             return None
         hung = False
-        waiting = _Waiting(answers, until, stopped, only_reads, within)
+        waiting = Waiting(answers, until, stopped, only_reads, within)
         stop = functools.partial(self._tell, running, type="stop", id=ident)
         try:
             while (said := waiting.next(stop)) is not None and said["type"] != "tool_result":
@@ -271,7 +276,7 @@ class ToolProgram:
     def _question(
         self,
         running: _Running,
-        waiting: _Waiting,
+        waiting: Waiting,
         name: str,
         said: dict[str, Any],
         back: Callable[[dict[str, Any]], dict[str, Any] | None] | None,

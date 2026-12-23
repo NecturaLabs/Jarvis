@@ -1311,6 +1311,34 @@ mod tests {
         })
     }
 
+    #[tokio::test]
+    async fn a_look_up_whose_request_has_ended_asks_nothing() {
+        let (say, mut lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, Arc::new(Systemd));
+        let links = json!({
+            "conversation": "0", "seen": 0, "given": [], "web": false, "challenges": [],
+        });
+        let web = json!({
+            "now": 0, "ahead": 0, "twelve_hour": false, "uptime": 0.0,
+            "service": "http://127.0.0.1:1", "results": 1, "page_chars": 900, "read_ahead": 0,
+            "read_first": 0, "comments": 1, "checks_sources": true, "knows_given": true,
+            "offers_browser": false, "browses": false, "asks": false, "outside": false, "words": "",
+            "hears": false, "mine": [],
+        });
+        let call = json!({
+            "type": "tool_call", "request": "0f3c5a7e", "id": "1", "name": "web_search",
+            "args": {"query": "kettle"}, "session": "s", "setting": {"links": links, "web": web},
+        });
+        for (stopped, first) in [(false, "look_up"), (true, "tool_result")] {
+            let mut call = call.clone();
+            call["stopped"] = stopped.into();
+            call["id"] = first.into();
+            program.take(serde_json::from_value(call).unwrap());
+            assert_eq!(lines.recv().await.unwrap().said["type"], first);
+        }
+    }
+
     async fn answer_of(name: &str, args: Value, setting: Value) -> Value {
         let (say, mut lines) = mpsc::unbounded_channel();
         let (_python, ours) = StdUnixStream::pair().unwrap();

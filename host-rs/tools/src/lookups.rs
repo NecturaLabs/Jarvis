@@ -91,6 +91,7 @@ impl Python {
         let words = why["words"].as_str();
         let kind = match why["kind"].as_str() {
             Some("no_text") => Kind::NoText,
+            Some("challenge") => Kind::Challenge,
             Some("not_sent") => Kind::NotSent,
             _ => Kind::Failed,
         };
@@ -239,6 +240,9 @@ pub async fn call(program: &Arc<Program>, call: Call) -> Value {
     let Ok(Set { links, web }) = Set::deserialize(call.setting) else {
         return Value::Null;
     };
+    if call.stop.is_set() {
+        return Value::Null; // nobody waits for it, so nothing is asked of the web
+    }
     let python = Arc::new(Python {
         program: program.clone(),
         request: call.request,
@@ -254,7 +258,7 @@ pub async fn call(program: &Arc<Program>, call: Call) -> Value {
     let conversation = place.get_or_try_init(async || {
         let mut said = python.ask("links", json!({})).await;
         let record = Record::deserialize(said["record"].take());
-        record.map(|record| Arc::new(Conversation::new(record)))
+        record.map(|record| Arc::new(Conversation::new(record, links.seen)))
     });
     let Ok(conversation) = conversation.await else {
         return Value::Null; // Python did not say what the conversation has, so it must answer itself

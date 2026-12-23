@@ -594,3 +594,118 @@ def test_marks_that_are_spelled_out_later_count_in_what_a_search_reads(
     _, read = said.split("(kettles.example):\n", 1)
     assert 0 < len(inert(read)) <= 900
     assert set(read) == {"<", ">"}
+
+
+def test_a_page_read_ahead_for_a_stopped_search_holds_up_no_later_read(net: Net) -> None:
+    release, stop = threading.Event(), threading.Event()
+
+    def held() -> httpx.Response:
+        stop.set()
+        assert release.wait(20)
+        return _page("Late words. " * 20)
+
+    _small_web(net, page=held)
+    ops = rust_ops(net, _config(), stopped=stop.is_set)
+    with pytest.raises(OperationStoppedError):
+        _run(ops, "web_search", query="kettle", read=1)
+    release.set()
+    stop.clear()
+
+    _small_web(net)
+    began = time.monotonic()
+    assert "citric acid" in _run(ops, "web_read", url=PAGE).text
+    assert time.monotonic() - began < contract.WEB["answers"]["ahead_wait_s"] / 2
+    assert ops.left == 0
+
+
+def test_after_a_crash_the_same_search_is_noted_too(net: Net) -> None:
+    _small_web(net)
+    found = Found()
+    ops = rust_ops(net, _config(), found=found)
+    _run(ops, "web_search", query="kettle")
+
+    os.kill(net.program.pid, signal.SIGKILL)
+    assert wait_until(lambda: not net.program.pid)
+
+    assert "\n2. T0" in _run(ops, "web_search", query="kettle").text
+    assert found.record()["listed"] == {"last": 2, "items": [(1, PAGE), (2, PAGE)]}
+    assert ops.left == 0
+
+
+def test_a_screen_the_browser_meets_during_a_look_up_is_not_forgotten(net: Net) -> None:
+    found, other = Found(), "https://tea.example/screen"
+
+    def meanwhile() -> httpx.Response:
+        with found.lock:
+            found.challenge(other)
+        return _page("Descale with citric acid. " * 20)
+
+    _small_web(net, page=meanwhile)
+    ops = rust_ops(net, _config(), found=found)
+    ops.check_sources = True
+    _run(ops, "web_read", url=PAGE)
+    assert found.record()["challenges"] == [other]
+
+    net.web.sent.clear()
+    with pytest.raises(OperationError, match="browser challenge"):
+        _run(ops, "web_read", url=other)
+    assert net.web.sent == []
+    assert ops.left == 0
+
+
+SECRET: Final = "https://kettles.example/f?token=9f8Kq2LmZ7xWv4TnR3bYc6HdJ1sGp5Ae"
+
+
+@pytest.mark.parametrize("by", ["file", "user"])
+def test_an_address_given_with_a_call_that_was_stopped_stays_given(
+    net: Net, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    def stops(*_args: object, **_more: object) -> None:
+        raise OperationStoppedError("stopped")
+
+    _small_web(net)
+    found = Found()
+    ops = rust_ops(net, _config(), found=found)
+    _run(ops, "web_read", url=PAGE)  # the program has the conversation from here on
+    with found.lock:
+        found.challenge("https://tea.example/screen")
+    if by == "file":
+        found.given.add(SECRET)
+    read = next(op for op in ops.operations() if op.name == "web_read")
+    words = f"read {SECRET}" if by == "user" else "read it"
+    with monkeypatch.context() as patch, request_scope(foreign=False, words=words):
+        patch.setattr(RustTools, "answered", stops)
+        with pytest.raises(OperationStoppedError):
+            run(read, {"url": SECRET})
+
+    _run(ops, "web_read", url=f"{PAGE}/2")
+    assert "citric acid" in _run(ops, "web_read", url=SECRET).text
+    assert found.record()["challenges"] == ["https://tea.example/screen"]
+    assert ops.left == 0
+
+
+def test_a_known_screen_that_python_is_led_to_is_told_as_one(
+    net: Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    away = httpx.Response(302, headers={"location": "https://tea.example/screen"})
+    _small_web(net, page=lambda: away)
+    monkeypatch.setattr(rustanswers, "public_client", lambda: net.client)
+    found = Found()
+    found.challenge("https://tea.example/screen")
+    ops = rust_ops(net, _config(), found=found)
+    ops.check_sources = True
+
+    said = ops.answer_program({"about": "page", "url": PAGE, "data": None}, None)
+    assert said["unread"]["kind"] == "challenge"
+
+
+def test_the_program_forgets_with_the_conversation(
+    net: Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _small_web(net)
+    ops = rust_ops(net, _config())
+    _run(ops, "web_search", query="kettle")
+    forgotten: list[str] = []
+    monkeypatch.setattr(net.program, "forget", forgotten.append)
+    ops.reset()
+    assert len(set(forgotten)) == 2  # the look-ups' own session, and that of single pages

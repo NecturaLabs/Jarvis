@@ -98,6 +98,7 @@ class Links:
         """Empty the links here, with no answer of the conversation before coming in between."""
         with self._state:
             self.renew()
+            self._tools.forget()
             yield
 
     @contextlib.contextmanager
@@ -157,9 +158,12 @@ class Links:
                     name, args, {"links": links, "web": web}, asked, stopped, within=WITHIN_S
                 )
             except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised below
+                self._unsaid(conversation, links)
                 first.put(exc)
             else:
                 self._take(conversation, said)
+                if not said:
+                    self._unsaid(conversation, links)
                 first.put(said)
 
         try:
@@ -182,14 +186,20 @@ class Links:
         with found.lock:
             challenges = [one for one in found.challenges if one not in self._challenges]
             self._challenges = frozenset(found.challenges)
-        given, found.given.new = found.given.new or {}, {}
         return {
             "conversation": str(self._conversation),
             "seen": self._seen,
-            "given": list(given),
+            "given": found.given.news(),
             "web": found.given.web,
             "challenges": challenges,
         }
+
+    def _unsaid(self, conversation: int, links: dict[str, Any]) -> None:
+        """Have the next call say again what this one may not have got to say."""
+        with self._state:
+            if conversation == self._conversation:
+                self._found.given.unsaid(links["given"])
+                self._challenges -= frozenset(links["challenges"])
 
     def _take(self, conversation: int, said: dict[str, Any] | None) -> None:
         """Take over the links of an answer, unless a newer answer came or they are of the past."""
@@ -198,9 +208,12 @@ class Links:
             return
         with self._state, self._found.lock:
             if conversation == self._conversation and links["revision"] > self._seen:
+                # The browser may have met more meanwhile.
+                unsaid = [one for one in self._found.challenges if one not in self._challenges]
                 self._found.load(links["record"])
                 self._seen = links["revision"]
                 self._challenges = frozenset(self._found.challenges)
+                self._found.challenge(*unsaid)
 
 
 class RustWebOps(WebOps):
@@ -301,9 +314,9 @@ class RustWebOps(WebOps):
         Raises:
             OperationError: the call failed or was refused, for the reason the program gives.
         """
-        if self.knows_given and name in _ADDRESSED:
+        if hears := self.knows_given and name in _ADDRESSED:
             self._found.given.keep(own_words())
-        began = time.monotonic()
+        began, said = time.monotonic(), None
         try:
             said = self._links.ask(
                 name,
@@ -314,6 +327,9 @@ class RustWebOps(WebOps):
             )
         except TimeoutError as exc:
             raise OperationError(_DOWN.get(name, _SAID["search"]["down"])) from exc
+        finally:
+            if hears and not said:  # the program may not have read them
+                self.addresses.listen()
         if not said:
             # One that had the call and ended: done again only when it had not had it for long.
             if said is not None and time.monotonic() - began > AGAIN_S:
@@ -404,7 +420,11 @@ class RustWebOps(WebOps):
         try:
             page = read()
         except PageError as exc:
-            kinds = ((NoTextError, "no_text"), (NotSentError, "not_sent"))
+            kinds = (
+                (ChallengeError, "challenge"),
+                (NoTextError, "no_text"),
+                (NotSentError, "not_sent"),
+            )
             kind = next((name for kind, name in kinds if isinstance(exc, kind)), "")
             unread = {"words": str(exc), "status": exc.status, "url": exc.url, "kind": kind}
             return {"unread": _whole(unread)}

@@ -192,10 +192,13 @@ pub struct Found {
 }
 
 impl Found {
-    pub fn new(record: Record) -> Self {
+    /// The changes are counted on from `seen`, which another program may have counted: none of these is
+    /// taken for one of those.
+    pub fn new(record: Record, seen: u64) -> Self {
         Self {
             given: Given::restored(record.given.iter().map(String::as_str)),
             record,
+            revision: seen + 1,
             ..Self::default()
         }
     }
@@ -508,7 +511,7 @@ mod tests {
         found.head("abc", "r/x: y");
         let name = found.picture(Image::at("t", "https://a.example/p.png", ""), true);
         let text = serde_json::to_string(&found.record()).unwrap();
-        let again = Found::new(serde_json::from_str(&text).unwrap());
+        let again = Found::new(serde_json::from_str(&text).unwrap(), 0);
         assert_eq!(serde_json::to_string(&again.record()).unwrap(), text);
         assert!(again.was_given("https://a.example/x") && again.is_searched(&name));
         assert_eq!(again.head_of("abc"), Some("r/x: y"));
