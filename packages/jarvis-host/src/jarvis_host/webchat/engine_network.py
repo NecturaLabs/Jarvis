@@ -20,7 +20,12 @@ from typing import TYPE_CHECKING, Final, Self
 from jarvis.logfiles import carrying
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat.outside_host import named_outside, read_outside
-from jarvis_host.webchat.shell import MAX_EGRESS_BYTES, MAX_EGRESS_CONNECTIONS, shut_note
+from jarvis_host.webchat.shell import (
+    MAX_EGRESS_BYTES,
+    MAX_EGRESS_CONNECTIONS,
+    ONLY_OUTSIDE,
+    shut_note,
+)
 from jarvis_host.webchat.webfilter import UNCHECKED
 
 if TYPE_CHECKING:
@@ -180,7 +185,7 @@ class CommandNetwork:
             if host not in asked:
                 asked[host] = named_outside(host, self.request) if outside else ""
             if asked[host]:
-                return "Only outside text named this host, not the user."
+                return ONLY_OUTSIDE
             if said := self._refused(host, command):
                 why[said] = None
             return said

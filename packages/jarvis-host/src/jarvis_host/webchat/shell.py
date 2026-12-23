@@ -126,15 +126,13 @@ def command_environment(home: str) -> dict[str, str]:
 
 MAX_NAMED = 3
 MAX_NAMED_CHARS = 60
-SHUT = (
-    "The connection to {} was refused: only a web page or other outside text named it, not the "
-    "user. The command's other connections stayed open. If the task needs this host, say so. The "
-    "user can ask for it in their next message."
-)
+SHUT = contract.TEXTS["command"]["shut"]
+ONLY_OUTSIDE = contract.TEXTS["command"]["only_outside"]
 
 
 def shut_note(hosts: list[str]) -> str:
     """Tell the model about refused hosts: a few, and a long one by its end. A page chose them."""
     shown = [h if len(h) <= MAX_NAMED_CHARS else f"…{h[-MAX_NAMED_CHARS:]}" for h in hosts]
     more = len(shown) - MAX_NAMED
-    return SHUT.format(", ".join(shown[:MAX_NAMED]) + (f" and {more} more" if more > 0 else ""))
+    named = ", ".join(shown[:MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
+    return SHUT.format(hosts=named)

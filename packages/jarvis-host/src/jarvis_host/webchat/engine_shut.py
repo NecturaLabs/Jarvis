@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
 from jarvis.filedefaults import deny_pattern, one_form
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.workspaces import TMP_DIR, WorkspaceError
@@ -28,10 +29,7 @@ if TYPE_CHECKING:
 MOST_MASKS: Final = 500  # each is a mount, and a sandbox with thousands starts slowly
 SCRATCH: Final = "/tmp"  # ruff: ignore[hardcoded-temp-file] - the sandbox's second view of `TMP_DIR`
 LINKS: Final = 40  # as many as Linux follows on one path
-UNMASKED: Final = (
-    "Not run: files.deny names more files and folders than a command can be kept from. "
-    "Work with the file tools, and tell the user that commands are off until fewer match."
-)
+UNMASKED: Final = contract.TEXTS["command"]["unmasked"]
 _WILDCARD: Final = re.compile(r"[*?\[]")
 
 
