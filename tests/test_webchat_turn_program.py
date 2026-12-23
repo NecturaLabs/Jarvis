@@ -356,10 +356,19 @@ def _kill_engine() -> None:
     pytest.fail("no engine works")
 
 
+def _works(process: int) -> bool:
+    """Whether it still runs. One that ended stays listed until somebody asks how."""
+    try:
+        said = Path(f"/proc/{process}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return said.rpartition(")")[2].split()[0] not in {"Z", "X"}
+
+
 def _wait_for_the_end_of(workers: list[int]) -> None:
     """Hold that nothing works on for a server that is gone."""
     until = time.monotonic() + 5
-    while there := [one for one in workers if Path(f"/proc/{one}").exists()]:
+    while there := [one for one in workers if _works(one)]:
         if time.monotonic() > until:
             pytest.fail(f"{len(there)} processes work on without their server")
         time.sleep(0.02)
