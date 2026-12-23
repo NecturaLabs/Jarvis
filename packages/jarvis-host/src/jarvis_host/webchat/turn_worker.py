@@ -10,9 +10,11 @@
 After that both sides write lines of JSON at any time, each with a `say`. The thread that does the
 work never writes to the socket: a second one sends what it said, a third takes what comes.
 
-It waits for the program in two places only, a turn of the model and a checkpoint, and with no lock
-held. The program answers both out of its own line and disk, never by asking here first. So a wait
-always ends (ADR 0070). When the program ends, the work stops, and saves nothing that the next
+It waits for the program with no lock held: for a turn of the model, for a checkpoint, and while the
+program does the engine's part of a reply (`turn_front.py`). The first two are answered out of the
+program's own line and disk, never by asking here first. The engine waits for this side only once
+its event is on the way here, and its checkpoints are answered as any other. So a wait always ends
+(ADR 0070). When the program ends, the work stops, and saves nothing that the next
 program will do again.
 
 A side that has nothing to say for `PING_S` says `here`. One that says nothing for `SILENT_S`, or
@@ -35,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, override
 
 from jarvis import contract
+from jarvis.jsonutil import unbroken_json
 from jarvis.logline import event
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host import stratalog
@@ -51,7 +54,7 @@ from jarvis_host.webchat.titles import infer_title
 from jarvis_host.webchat.weblog import run_labels, title_labels
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Iterator
     from typing import BinaryIO
 
     from jarvis_host.webchat.chat import ChatService
@@ -92,6 +95,7 @@ class _Program:
         self._ahead = 0
         self._asked = self._kept = 0  # checkpoints
         self._gone = False
+        self._told: queue.SimpleQueue[Asked | None] = queue.SimpleQueue()  # of the engine's part
         self.ticket = _Ticket(profile, "", threading.Event(), started=True, keeper=self)
         self.ticket.steering = _Steers(reads=partial(self.say, "reads"))
 
@@ -160,6 +164,7 @@ class _Program:
             with self._changed:
                 self._gone = True
                 self._changed.notify_all()
+            self._told.put(None)
 
     def _hear(self, said: Asked) -> None:
         ticket = self.ticket
@@ -170,6 +175,8 @@ class _Program:
                 ticket.asked, ticket.replaced = said["asked"], said["replaced"]
                 ticket.signed_out, ticket.cut = said["signed_out"], said["cut"]
                 ticket.stop.set()
+            case "told" | "watch" | "ended":
+                self._told.put(said)
             case what:
                 with self._changed:
                     if what == "turn":
@@ -187,6 +194,17 @@ class _Program:
             at = self._asked
             self.say("checkpoint", at=at, state=state)
             self._changed.wait_for(lambda: self._kept >= at or self._gone)
+
+    def follow(self, asked: Asked, server: Asked) -> Iterator[Asked]:
+        """Have the program do the engine's part of a reply, and yield what it says.
+
+        The last line says how it ended. There is none when the program is gone.
+        """
+        self.say("engine", asked=unbroken_json(asked), server=server)
+        while (said := self._told.get()) is not None:
+            yield said
+            if said["say"] == "ended":
+                return
 
     def want(self) -> None:
         """Join the line for a turn of the model."""

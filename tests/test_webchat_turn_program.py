@@ -88,7 +88,7 @@ for line in sys.stdin:
 """
 
 
-class _Strata(ThreadingHTTPServer):
+class Strata(ThreadingHTTPServer):
     """A model server that gives its answers in order and keeps each question as it came."""
 
     def __init__(self) -> None:
@@ -133,8 +133,13 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         pass
 
+    def do_GET(self) -> None:
+        """Say which model is loaded."""
+        loaded = {"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+        self._send(200, "application/json", json.dumps(loaded).encode())
+
     def do_POST(self) -> None:
-        strata = cast("_Strata", self.server)
+        strata = cast("Strata", self.server)
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if strata.judges is not None and _asks_for(json.loads(body), "verdict"):
             # How many calls are asked about at once is chance, so this counts nowhere.
@@ -387,7 +392,7 @@ class _Ends:
     by: str
     is_rust: bool
     workspace: Path
-    strata: _Strata
+    strata: Strata
     told: Told
     is_lost: threading.Event = field(default_factory=threading.Event)
     # What worked for the server that was lost, and what was there before it.
@@ -441,7 +446,7 @@ class _Ends:
         return left
 
 
-def _seen(told: Told, strata: _Strata) -> None:
+def _seen(told: Told, strata: Strata) -> None:
     told.asked = [_plain(body.decode()) for body in strata.asked]
     # How far an answer is depends on the moment it is looked at.
     told.events = [event for event in told.events if not _is_tick(event[1])]
@@ -519,7 +524,7 @@ def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one si
         **more,
     }
     loose, is_rust = given.pop("loose", False), reply is turn_program.reply
-    with _Strata() as strata, logfiles.request_labels(**LABELS):
+    with Strata() as strata, logfiles.request_labels(**LABELS):
         strata.answers, strata.judges = list(answers), given.pop("judges", None)
         strata.scope = given.pop("scope", None)
         strata.adds, stops = given.pop("adds", {}), given.pop("stops", None)

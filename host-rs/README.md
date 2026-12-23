@@ -52,7 +52,9 @@ Holds Jarvis Web's address in front of the Python server
 | `api/gateway/calls.rs`, `messages.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
-| `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
+| `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
+| `accounts/src/lib.rs`, `site.rs` | How those files are opened, made and changed, and what the owner switches with a file: maintenance and the web filters |
+| `store/` | The other files of accounts: computers, consent, settings, chats, artifacts and sites |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
 | `words.rs`, `query.rs` | Text and queries read exactly as Python does |
@@ -221,7 +223,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins`, `doctor`, `spotify-login`, `setup`, `start`, `stop`, `restart`, `uninstall`, `update` and `migrate-paths`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins`, `doctor`, `spotify-login`, `setup`, `start`, `stop`, `restart`, `uninstall`, `update`, `migrate-paths` and `webchat` but for `webchat serve`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
   --programs` asks it of a whole build that is kept beside a damaged one.
@@ -255,6 +257,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/setup.rs` | `setup` and `uninstall`, on the library `services`: the options, the question and the key at a terminal. Python gets a setup whose values it has other words for, before anything is written |
 | `ctl/src/update.rs` | `update` with all its options, for the timer's job too, on the library `services`. It goes on when the checkout, or the program itself, is replaced meanwhile. The new version checks itself, still in Python (`finish_update`) |
 | `ctl/src/spotify.rs` | `spotify-login`: the server on 127.0.0.1 that the browser comes back to, for one login. The consent page and the saved login are `tools-spotify`'s |
+| `ctl/src/webchat.rs` | `webchat`: who may enter Jarvis Web, tiers, use, maintenance and the web filters, by the rules in `accounts`; `serve` is Python's |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
 | `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
@@ -303,6 +306,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
 | `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |
+| `services/src/unfinished.rs` | The note by which the next `update` finishes one that was cut short; `unfinished.py` has the same |
 | `services/src/newer.rs`, `timer.rs` | A newer Strata, installed only while its server runs, and the timer of the daily update |
 | `services/src/apply.rs` | One update while the services are down, and the way back. What was stopped stays so |
 | `services/src/ran.rs` | Which services ran before an update, and which it still has to bring back |

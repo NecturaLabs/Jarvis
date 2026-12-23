@@ -6,12 +6,13 @@
 
 mod asked;
 mod early;
+pub mod engine;
 mod feed;
 mod files;
 pub mod inbox;
 mod journal;
 mod life;
-mod line;
+pub mod line;
 mod log;
 mod pictures;
 mod queue;

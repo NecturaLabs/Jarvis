@@ -27,6 +27,7 @@ mod status;
 mod strata;
 mod tools;
 mod update;
+mod webchat;
 mod wrap;
 
 use std::{

@@ -15,13 +15,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.secretfile import read_private, write_private_json
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator
 
 VERSION: Final = 1
+_OTHER: Final[str] = contract.UPDATES["said"]["note_version"]
 _BOOT = Path("/proc/sys/kernel/random/boot_id")
 _NAME = re.compile(r"[0-9a-fA-F]{40,}")  # of a commit or a build: words of a command, and paths
 
@@ -119,16 +120,14 @@ def read() -> Unfinished | None:
 def _read(whole: dict[str, Any]) -> Unfinished:
     left = Unfinished(tuple(whole["ran"]), None, whole["boot"])
     if whole["version"] != VERSION:
-        msg = "another version of Jarvis wrote it"
-        raise ValueError(msg)
+        raise ValueError(_OTHER)
     if (moves := whole["moves"]) is None:
         return left
     files = {name: Kept(**kept) for name, kept in moves["files"].items()}
     found = Moves(moves["before"], moves["target"], moves["programs_before"], files)
     names = (found.before, found.target, found.programs_before)
     if not all(_NAME.fullmatch(name) for name in names if name is not None):
-        msg = "it names no commit"
-        raise ValueError(msg)
+        raise ValueError(_OTHER)
     for kept in files.values():
         _ = kept.contents
     return Unfinished(left.ran, found, left.boot)

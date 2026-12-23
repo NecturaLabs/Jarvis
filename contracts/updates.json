@@ -102,6 +102,7 @@
     "finished": "finished the update to {target}",
     "note_cut_short": "warning: {what}",
     "note_unread": "what the last update was at cannot be read ({why}), so everything is brought to the commit that is checked out",
+    "note_version": "another version of Jarvis wrote it",
     "note_stays": "the note of this update stays ({why}), so the next one does it again",
     "not_started_again": "{unit} did not start again ({why})",
     "note_available": "note update available: {what}",

@@ -15,7 +15,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jarvis_program::pyjson;
 use serde::{Deserialize, Serialize};
 
-use crate::{files, place::Place, update::alone};
+use crate::{contract::of_updates, files, place::Place, update::alone};
 
 const VERSION: u64 = 1;
 
@@ -138,7 +138,7 @@ pub fn read(place: &Place) -> io::Result<Option<Unfinished>> {
     let left: Unfinished = serde_json::from_str(&text)?;
     match left.version == VERSION && left.is_plain() {
         true => Ok(Some(left)),
-        false => Err(io::Error::other("another version of Jarvis wrote it")),
+        false => Err(io::Error::other(of_updates("note_version", &[]))),
     }
 }
 

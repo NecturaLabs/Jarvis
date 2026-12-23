@@ -40,6 +40,8 @@ pub struct Line {
     pub archive: Archive,
     pub memory: Memory,
     pub unload: HashMap<String, String>,
+    /// What `webchat` says, but for `serve`.
+    pub webchat: HashMap<String, String>,
     /// What sets up, starts or changes the model server, which the sandbox never does.
     pub live_only: Refused,
     /// What waits on a person or has no end, and so no answer for an agent.
@@ -217,14 +219,20 @@ impl Command {
         let mut places = self.arguments.iter().filter(|one| one.options.is_empty());
         let next = places.find(|one| one.takes == Some(Takes::Any) || !filled(one))?;
         let needed = next.takes == Some(Takes::One);
-        let after_option = given.iter().any(|(name, _)| name.starts_with('-'));
-        ((needed || !after_option) && next.allows(word)).then_some((next, word))
+        let is_option = |(name, _): &(&str, _)| name.starts_with('-');
+        // Those after an option are fine, too, when they are the first.
+        let is_first = given.iter().all(is_option);
+        let stands_together = is_first || !given.iter().any(is_option);
+        ((needed || stands_together) && next.allows(word)).then_some((next, word))
     }
 }
 
 /// A line that is written out in full: its command, and the options with their values.
 pub struct Asked<'a> {
     pub command: &'a str,
+    /// For a command that has some.
+    pub action: Option<&'a str>,
+    of: &'static Command,
     given: Vec<(&'a str, Option<&'a str>)>,
 }
 
@@ -244,10 +252,21 @@ impl<'a> Asked<'a> {
         let mut words = words.iter().copied().peekable();
         while words.next_if(|word| is_agent(word)).is_some() {}
         let name = words.next()?;
-        let command = LINE.command(name)?;
+        let mut command = LINE.command(name)?;
+        let mut action = None;
+        if command.actions.is_some() {
+            while words.next_if(|word| is_agent(word)).is_some() {}
+            let named = words.next()?;
+            command = command.action(named)?;
+            action = Some(named);
+        }
         let mut given = Vec::new();
         while let Some(word) = words.next() {
             if is_agent(word) {
+                // An action has no option for an agent.
+                if action.is_some() {
+                    return None;
+                }
                 continue;
             }
             if !word.starts_with('-') {
@@ -281,6 +300,8 @@ impl<'a> Asked<'a> {
         }
         Some(Self {
             command: name,
+            action,
+            of: command,
             given,
         })
     }
@@ -295,17 +316,18 @@ impl<'a> Asked<'a> {
         given.find(|(name, _)| *name == option)?.1
     }
 
+    /// Whether all it needs is given.
+    pub fn is_whole(&self) -> bool {
+        let mut arguments = self.of.arguments.iter();
+        arguments.all(|one| match one.options.is_empty() {
+            true => one.takes != Some(Takes::One) || self.has(&one.name),
+            false => !one.required || one.options.iter().any(|option| self.has(option)),
+        })
+    }
+
     /// Whether all it needs is given, and nothing with a value that could be wrong.
     pub fn is_plain(&self) -> bool {
-        let Some(command) = LINE.command(self.command) else {
-            return false;
-        };
-        let mut arguments = command.arguments.iter();
-        let is_whole = arguments.all(|one| match one.options.is_empty() {
-            true => one.takes != Some(Takes::One),
-            false => !one.required || one.options.iter().any(|option| self.has(option)),
-        });
-        is_whole && command.actions.is_none() && self.given.iter().all(|(_, value)| value.is_none())
+        self.is_whole() && self.given.iter().all(|(_, value)| value.is_none())
     }
 
     /// All the values of an option, or the words in a place that takes several.

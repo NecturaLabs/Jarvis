@@ -97,7 +97,7 @@ def _program(
         )
     finally:
         for link in added:
-            link.unlink() if link.is_symlink() else shutil.rmtree(link)
+            shutil.rmtree(link) if link.is_dir() and not link.is_symlink() else link.unlink()
     assert list((checkout / "host-rs").rglob("*")) == []
     (checkout / "host-rs").rmdir()
     assert "panicked" not in done.stderr

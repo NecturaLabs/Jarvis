@@ -30,7 +30,7 @@ use crate::{
     line::{Asked, LINE, is_agent},
     logs, memory, migrate, overview, profile, setup, shown, spotify,
     status::{self, Settings},
-    tools, update,
+    tools, update, webchat,
 };
 
 /// Python in its environment.
@@ -136,6 +136,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "unload"
             | "doctor"
             | "spotify-login"
+            | "webchat"
             | "start"
             | "stop"
             | "restart"
@@ -192,7 +193,8 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
         name if agent && LINE.interactive.has(name) && !reads_records => {
             let said = LINE.interactive.said(name);
             let said = agent::told(name, Map::new(), &[said], REFUSED);
-            asked.is_plain().then_some(Answer::Said(said, REFUSED))
+            let is_right = asked.is_plain() || webchat::does(asked);
+            is_right.then_some(Answer::Said(said, REFUSED))
         }
         name if place.sandbox && LINE.live_only.has(name) => {
             Some(live_only(LINE.live_only.said(name), name, agent))
@@ -254,6 +256,7 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
         "forget" if asked.has("--everything") => forget::answer(place),
         "doctor" => doctor::answer(asked, agent, place.clone()),
         "memory" => memory::answer(asked, agent, place),
+        "webchat" => webchat::answer(asked, place),
         "spotify-login" => {
             let settings = status::settings(place)?;
             let answer = spotify::answer(asked, &settings, place, python)?;
