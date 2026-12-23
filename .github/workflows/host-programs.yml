@@ -28,8 +28,11 @@ on:
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
+      - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
+      - "packages/jarvis-host/src/jarvis_host/*persona.py"
+      - "packages/jarvis-host/src/jarvis_host/owner.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
@@ -37,6 +40,7 @@ on:
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
+      - "packages/jarvis/src/jarvis/client/*.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -52,6 +56,7 @@ on:
       - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
+      - "cli-rs/documents/**"
       - "cli-rs/engine/**"
       - "cli-rs/grounding/**"
       - "cli-rs/local/**"
@@ -64,6 +69,7 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/document.json"
       - "contracts/cases/schedule.json"
       - "contracts/cases/processes.json"
       - "contracts/cases/skills.json"
@@ -73,11 +79,14 @@ on:
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/notes.json"
+      - "contracts/cases/persona.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/voices.json"
+      - "contracts/cases/languages.json"
       - "contracts/cases/lifecycle.json"
       - "contracts/cases/services.json"
       - "contracts/cases/setup.json"
@@ -86,6 +95,9 @@ on:
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/settings.py"
+      - "packages/jarvis-host/src/jarvis_host/languages.py"
+      - "packages/jarvis-host/src/jarvis_host/voices.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
@@ -108,6 +120,8 @@ on:
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
+      - "tests/*persona*.py"
+      - "tests/test_owner.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
       - "tests/session_search_cases.py"
@@ -134,8 +148,11 @@ on:
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
+      - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
+      - "packages/jarvis-host/src/jarvis_host/*persona.py"
+      - "packages/jarvis-host/src/jarvis_host/owner.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
@@ -143,6 +160,7 @@ on:
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
+      - "packages/jarvis/src/jarvis/client/*.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -158,6 +176,7 @@ on:
       - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
+      - "cli-rs/documents/**"
       - "cli-rs/engine/**"
       - "cli-rs/grounding/**"
       - "cli-rs/local/**"
@@ -170,6 +189,7 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/document.json"
       - "contracts/cases/schedule.json"
       - "contracts/cases/processes.json"
       - "contracts/cases/skills.json"
@@ -179,14 +199,20 @@ on:
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/notes.json"
+      - "contracts/cases/persona.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/voices.json"
+      - "contracts/cases/languages.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/settings.py"
+      - "packages/jarvis-host/src/jarvis_host/languages.py"
+      - "packages/jarvis-host/src/jarvis_host/voices.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
@@ -209,6 +235,8 @@ on:
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
+      - "tests/*persona*.py"
+      - "tests/test_owner.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
       - "tests/session_search_cases.py"
@@ -380,6 +408,16 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q -p rust_processes_plugin -m "not local" tests/test_pc_processes.py
 
+      - name: The document tools' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_documents_plugin tests/test_client_office.py \
+            tests/test_client_pdf.py tests/test_document_cases.py
+          uv run --no-sync pytest -q tests/test_rustdocuments.py
+
       - name: Whether a call may run, by Python and by Rust, on the shared cases and random ones
         env:
           ASK: ${{ github.workspace }}/host-rs/target/release/examples/ask
@@ -425,6 +463,15 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q -p rust_notes_plugin -m "not local" tests/test_notes.py
           uv run --no-sync pytest -q tests/test_notes_program.py
+
+      - name: The style and the user's details, with the program at work and beside Python
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_persona_plugin -m "not local" tests/test_persona.py tests/test_owner.py
+          uv run --no-sync pytest -q tests/test_persona_program.py
 
       - name: The search of earlier sessions, with the program at work
         env:

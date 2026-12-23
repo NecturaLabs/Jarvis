@@ -1,7 +1,9 @@
 """`remember`: what the owner asks Jarvis to keep for good, outside any one conversation."""
 
 import contextlib
+import errno
 import fcntl
+import itertools
 import json
 import operator
 import os
@@ -15,6 +17,7 @@ from typing import Any
 import pytest
 from scripted_model import ScriptedModel, call, say
 
+from jarvis import statefile
 from jarvis.agent import PRIME_WORDS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import (
@@ -391,6 +394,48 @@ def test_only_a_change_sets_a_damaged_file_aside(tmp_path: Path) -> None:
     assert [p.read_text() for p in tmp_path.glob("notes.json.bad-*")] == ["{cut short"]
 
 
+@pytest.mark.parametrize("args", [{"note": "Never sing."}, {"remove": 1}])
+@pytest.mark.parametrize("which", [1, 2])
+def test_a_change_loses_no_note_when_a_reading_fails_for_a_moment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: dict[str, object], which: int
+) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["One.", "Two."])
+    op = store.operation()
+    assert op.prepare is not None
+    held = op.prepare(args)
+    read, turns = statefile.read_private, itertools.count(1)
+
+    def fails(path: Path) -> str | None:
+        if next(turns) == which:
+            raise OSError(errno.EMFILE, "too many")
+        return read(path)
+
+    monkeypatch.setattr(statefile, "read_private", fails)
+    with request_scope(foreign=False):
+        assert op.run(held).ok
+
+    assert store.notes() == (["Two."] if "remove" in args else ["One.", "Two.", "Never sing."])
+
+
+def test_forgetting_listed_notes_goes_by_a_reading_that_worked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["One.", "Two."])
+    read, errors = statefile.read_private, iter([OSError(errno.EMFILE, "too many")])
+
+    def fails(path: Path) -> str | None:
+        for error in errors:
+            raise error
+        return read(path)
+
+    monkeypatch.setattr(statefile, "read_private", fails)
+
+    assert store.forget_listed([(1, "One.")]) == ([1], [])
+    assert store.notes() == ["Two."]
+
+
 @pytest.mark.parametrize("change", ["add", "clear"])
 def test_notes_that_could_not_be_read_are_kept_aside_when_the_notes_change(
     tmp_path: Path, change: str
@@ -497,7 +542,9 @@ def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
         path.chmod(0o600)
     op = NotesStore(path).operation()
     known = {"owner_asked": True, "foreign": False, "scheduled": False} | case.get("request", {})
-    request: Any = SimpleNamespace(outside=set(), told=set(), cancelled=lambda: False, **known)
+    request: Any = SimpleNamespace(
+        outside=set(), told=set(), pc_overlap=False, cancelled=lambda: False, **known
+    )
     said: object = "refused"
     assert op.prepare is not None
     with handling(request):

@@ -1,4 +1,8 @@
 {
+  "pc_audio": {
+    "speakers": "the PC speakers",
+    "apps": "one of the monitored apps ({apps})"
+  },
   "prompt": {
     "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
   },
