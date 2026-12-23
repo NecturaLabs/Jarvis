@@ -28,7 +28,7 @@ use crate::{Critical, Drive, Flaws, Health, Spare, Unknown, plain};
 /// More than what UDisks tells of hundreds of drives.
 const LARGEST: u64 = 16 << 20;
 /// How many drives are asked for at once.
-const AT_ONCE: usize = 8;
+const ASKED_TOGETHER: usize = 8;
 
 /// Where it is asked. A test has its own.
 pub struct Source {
@@ -148,7 +148,7 @@ impl Source {
             .collect();
         drives.sort_by_key(|(_, _, kept)| &kept.sort_key.data);
         let mut found = Vec::with_capacity(drives.len());
-        for some in drives.chunks(AT_ONCE) {
+        for some in drives.chunks(ASKED_TOGETHER) {
             let healths: Vec<Option<Health>> = thread::scope(|scope| {
                 let asked: Vec<_> = some
                     .iter()
