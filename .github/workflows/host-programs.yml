@@ -243,6 +243,7 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
+            tests/test_webchat_front_research.py \
             tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
             tests/test_webchat_front_spotify.py tests/test_webchat_front_voice.py \
             tests/test_webchat_front_voice_waits.py \

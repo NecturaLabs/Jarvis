@@ -436,6 +436,7 @@ impl Api {
             outcome: Outcome::Stopped,
             spent: None,
         };
+        self.look_ups.recent.said(&caller.computer.id, &call.words);
         let question = Question::ModelTurn {
             profile: &caller.computer.profile,
             effort: call.effort(),

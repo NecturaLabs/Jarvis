@@ -44,6 +44,8 @@ from jarvis_host.webchat.usage import Spent
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from jarvis_host.webchat.gateway_research import ResearchGateway
+
 pytestmark = needs_program
 REAL_NAME = "example4-teacher-v3-30B"
 USED = {
@@ -128,6 +130,8 @@ class Strata:
     go_on: threading.Event = field(default_factory=threading.Event)
     left: threading.Event = field(default_factory=threading.Event)
     address: str = ""
+    # Answers a question of the web filters, which is no call of a computer.
+    judge: Callable[[dict[str, Any]], tuple[int, bytes] | None] = lambda _body: None
 
     @contextmanager
     def serving(self, tls: ssl.SSLContext | None = None) -> Generator[None]:
@@ -175,6 +179,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self._keep(body)
+        if (verdict := self.strata.judge(body)) is not None:
+            self._send(*verdict, {})
+            return
         how = body["messages"][-1]["content"]
         if how == "lost":
             self.close_connection = True
@@ -244,13 +251,15 @@ class Pair:
 
 
 @contextmanager
-def model_pair(root: Path, *, rust: bool) -> Generator[Pair]:
+def model_pair(
+    root: Path, *, rust: bool, research: ResearchGateway | None = None
+) -> Generator[Pair]:
     """Run a server with a model server of its own, and three accounts with a computer each."""
     strata = Strata()
     with strata.serving():
         config = ModelConfig(base_url=strata.address, model="the-owners-own", request_timeout_s=5)
         model = StrataModel(config, "the owner's key", efforts=Routing(("low", "high")))
-        with serving(root, rust=rust, model=model) as side:
+        with serving(root, rust=rust, model=model, research=research) as side:
             for who in ("owner", "tester", "second"):
                 sign_in(side, who)
             yield Pair(side, strata)

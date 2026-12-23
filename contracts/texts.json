@@ -185,6 +185,12 @@
     "too_little": "There is too little conversation to save space by compacting.",
     "failed": "Summary failed. Kept the previous context."
   },
+  "look_up": {
+    "invalid": "Invalid web request.",
+    "busy": "Web tools busy.",
+    "disabled": "Web tool disabled by host.",
+    "reddit_disabled": "Reddit read disabled by host."
+  },
   "web_failure": {
     "lookup": "Could not complete the web lookup. Check the query or public URL.",
     "refused": "The site refused this page (HTTP 403). Use another source.",

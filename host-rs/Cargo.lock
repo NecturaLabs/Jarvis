@@ -1220,6 +1220,7 @@ dependencies = [
  "idna",
  "jarvis-contracts",
  "jarvis-filter",
+ "jarvis-outgoing",
  "jarvis-program",
  "jarvis-reports",
  "jarvis-secrets",

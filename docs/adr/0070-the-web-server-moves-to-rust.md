@@ -132,6 +132,17 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     A recording whose client is gone is not transcribed any more.
   - A spoken reply is passed on in pieces, within `speech.sending_s`. The account's place to speak is free when the
     last piece is out or the client has left.
+- The program also answers what a computer looks up on the web and on Reddit (`api/gateway/research.rs`).
+  - It lets the computer in, reads what is asked, has it judged ([ADR 0079](0079-two-uses-the-web-is-refused-for.md)) and
+    checks with `cli-rs/outgoing` what a search may carry. After the judgment it checks the sign-in once more.
+  - The look-up itself stays in Python. The requests already come from `jarvis-tools`, but how results are numbered and
+    worded is one rule with the requests of the page (`web/ops.py`), and Rust would need a second copy. The program asks
+    for one look-up over a socket in the format of the speech process, so that a process of its own can answer later.
+  - Python asks back, over the same socket, before a page sends it on to another site. Without an answer it goes nowhere.
+  - A computer that leaves ends its look-up, also while it waits for the model or is judged.
+  - Eight look-ups run at once, and both servers count the same eight (`contracts/limits.json`, `look_up`). What each may
+    be given is in `contracts/web.json` (`lookups`), for the client, the program and Python.
+  - The log names the address of the gateway, never what was looked up.
 - The program also has everything about an account's Spotify but the tools of a chat: the client's
   `/gateway/v1/spotify/*`, and the sign-in at Spotify that the page or the client begins.
   - It does the operations itself with the crate `tools-spotify` (ADR 0075) and starts no `jarvis-tools` for them.

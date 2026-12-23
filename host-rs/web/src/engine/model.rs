@@ -36,6 +36,8 @@ const NO_ANSWER: &str = SAID.at("no_answer").words();
 /// The engine's own limits for a reply and for thinking.
 const MOST_THINKING: u64 = 32_768;
 const MOST_TOKENS: u64 = 65_536 + MOST_THINKING;
+/// How long the model may take over a question of the filter, once it is this request's turn.
+const JUDGES: Duration = Duration::from_secs(20);
 /// Before the one retry when another machine dropped the connection.
 const PAUSE: Duration = Duration::from_millis(500);
 /// How long a server on this PC may take to come back, how often it is asked, and for how long.
@@ -181,6 +183,13 @@ impl Question {
             is_the_reply: false,
             patience: Some(patience),
         }
+    }
+
+    /// One of `jarvis_filter`, which holds the messages, the only tool and how long the answer may be.
+    pub fn of_the_filter(mut question: Value) -> Self {
+        let most = question["max_tokens"].as_u64().unwrap_or_default();
+        let (messages, tool) = (question["messages"].take(), question["tool"].take());
+        Self::of_ours(messages, tool, most, JUDGES)
     }
 
     fn body(&self, served: &Served, has_bias: bool) -> serde_json::Result<Bytes> {

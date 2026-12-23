@@ -315,6 +315,34 @@ def test_a_call_that_only_reads_is_left_when_it_is_stopped_and_the_program_goes_
     assert script.starts == 1
 
 
+def test_the_web_tools_leave_a_call_once_nobody_waits_for_it(
+    program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = program("""
+        while True: hear()
+    """)
+    monkeypatch.setattr(toolprogram, "shared", lambda _path: script.link)
+    http = _Web().client()
+    python = Clients(
+        search=Searxng("http://127.0.0.1:9", http),
+        weather=OpenMeteo(http),
+        reddit=ArcticShift(http),
+        pages=PageReader(http),
+    )
+    clients = chosen_clients(Config(), python, lambda: True)
+    began = time.monotonic()
+
+    for ask in (
+        lambda: clients.search.find("tides", limit=3),
+        lambda: clients.reddit.posts(["abc123"]),
+        lambda: clients.pages.read("https://tides.example/"),
+    ):
+        with pytest.raises(OperationStoppedError):
+            ask()
+
+    assert time.monotonic() - began < 5
+
+
 def test_closing_leaves_no_program_behind(
     program: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

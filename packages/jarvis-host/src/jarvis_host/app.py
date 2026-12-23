@@ -562,7 +562,7 @@ def voice_busy() -> bool:
     return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
 
 
-def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are optional, three keyword-only
+def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are optional, four keyword-only
     config: Config,
     shown: PictureCache | None = None,
     found: Found | None = None,
@@ -571,6 +571,7 @@ def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are opt
     deepens: bool = False,
     owner: OwnerDetails | None = None,
     memories: Callable[[str], list[str]] | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> WebOps:
     """Build the channel's web tools (`WebOps`). Its clients open nothing until they are used."""
     clients = Clients(
@@ -581,7 +582,7 @@ def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are opt
     )
     return WebOps(
         config,
-        rustclients.chosen_clients(config, clients),
+        rustclients.chosen_clients(config, clients, stopped),
         shown=shown,
         found=found,
         spoken=spoken,

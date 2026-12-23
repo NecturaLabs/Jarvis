@@ -395,6 +395,9 @@ pub fn unreadable(path: &str) -> Said {
     if gateway::is_call(path) {
         return gateway::no_call();
     }
+    if gateway::research::is_look_up(path) {
+        return gateway::research::invalid();
+    }
     let words = match path {
         "/api/files/create" => "Invalid workspace upload.",
         _ if path.starts_with("/device/") => "invalid_request",
@@ -424,7 +427,8 @@ pub struct Api {
     policy: String,
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
-    model: Option<gateway::model::Model>,
+    model: Option<Arc<gateway::model::Model>>,
+    look_ups: gateway::research::LookUps,
     /// Spotify for the accounts that link it, when the site offers that.
     music: Option<spotify::Music>,
     music_in_python: bool,
@@ -483,7 +487,12 @@ impl Api {
             page,
             policy,
             link,
-            model: accounts.model.map(TryInto::try_into).transpose()?,
+            model: accounts
+                .model
+                .map(TryInto::try_into)
+                .transpose()?
+                .map(Arc::new),
+            look_ups: gateway::research::LookUps::new(accounts.research),
             music_in_python: accounts.spotify_in_python,
             music: accounts
                 .spotify
@@ -566,6 +575,9 @@ impl Api {
         }
         if wanted.path == gateway::voice::SPEECH {
             return self.speech(wanted, &body, request).await;
+        }
+        if gateway::research::is_look_up(&wanted.path) {
+            return self.look_up(wanted, &body, request).await;
         }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
