@@ -1,6 +1,12 @@
 //! What a request makes of the engine's lines and the model's answers, and what the chat keeps of it.
 
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    io::{self, Read as _},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use jarvis_gate::Heard;
 use jarvis_program::{
@@ -12,6 +18,7 @@ use jarvis_secrets::{
     typed::{typed, untyped},
 };
 use jarvis_system::until::Until;
+use rustix::fs::OFlags;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
@@ -23,6 +30,7 @@ use super::{
         lines::{self, Line},
         model::completion,
         tools::{NoTools, Said},
+        transcript,
     },
     CHECKPOINT, Ends, Replied, TurnAsked, TurnEvent, Why,
     beside::{Beside, Ended, Now},
@@ -32,7 +40,7 @@ use super::{
     kept::Kept,
     links::Links,
     made::{self, Made},
-    texts,
+    resumed, texts,
     videos::Watched,
 };
 use crate::{
@@ -74,6 +82,12 @@ const INCOMPLETE: &str = jarvis_contracts::TEXTS
     .words();
 /// The longest change to a site.
 const LONGEST_CHANGE: usize = 4096;
+/// Bytes of a settings file of a profile.
+const MOST_SMALL: u64 = 1 << 20;
+/// Calls and checks of an engine that may use as many as it likes.
+const MOST_CALLS: u64 = 1_000_000;
+/// Those it may make beyond twice its budget, which it keeps itself.
+const MARGIN: u64 = 100;
 /// The tools that look at what was made.
 const LOOKS: [&str; 4] = jarvis_contracts::CHOICES.at("web_checks").list();
 /// The tools whose work leaves nothing behind that a note would tell of.
@@ -81,7 +95,8 @@ const TRANSIENT: [&str; 5] = jarvis_contracts::CHOICES.at("web_transient").list(
 /// What Jarvis says itself of a call.
 const STATUS: &str = "tool_status";
 const MEMORY: &str = "state/jarvis/memory.sqlite";
-const PERSONA: &str = "state/jarvis/persona.json";
+const STATE: &str = "state/jarvis";
+const PERSONA: &str = "persona.json";
 
 /// The words of a request that ended with none of the engine's.
 fn without_reply(code: &str, error: &str) -> Result<String, Ends> {
@@ -139,6 +154,8 @@ pub struct With {
     pub outside: Arc<Outside>,
     pub beside: Beside,
     pub videos: Watched,
+    /// The tool calls that the engine may make.
+    pub calls: Option<u64>,
     pub stop: watch::Receiver<bool>,
 }
 
@@ -184,6 +201,9 @@ pub struct Reads {
     made: made::Calls,
     /// What a restart needs to know beside the engine's own state.
     known: Known,
+    /// How many calls and checks it asked for, and how many no engine goes beyond.
+    calls: u64,
+    most_calls: u64,
     /// How many answers the model gave to the request.
     answers: u64,
     /// The tokens written, and in how long.
@@ -204,6 +224,7 @@ impl Reads {
             outside,
             mut beside,
             videos,
+            calls,
             stop,
         } = with;
         let checkpoint = asked.resume.clone().unwrap_or_default();
@@ -239,22 +260,34 @@ impl Reads {
             made,
             known: Known::of(&checkpoint, steers, began),
             outside,
+            calls: 0,
+            most_calls: calls.unwrap_or(MOST_CALLS) * 2 + MARGIN,
             answers: 0,
             written: (0.0, 0.0),
             context: None,
             checkpoint,
             memory: None,
         };
-        for row in rows.iter().flatten() {
-            reads.saw(heard::again(row));
+        // The texts stand in their order. Of the web's text that is not among them nobody knows when it came.
+        let texts = || rows.iter().flatten();
+        let is_unplaced = reads.seen.contains(WEB) && texts().all(|row| row["origin"] != WEB);
+        for row in texts() {
+            let has_web = is_unplaced || reads.outside.origins().contains(WEB);
+            reads.saw_after(heard::again(row), has_web);
         }
         reads
     }
 
     /// Takes in what the request read from outside, for the checks here and those of the tools.
     fn saw(&mut self, heard: Heard) {
+        let has_web = self.outside.origins().contains(WEB) || self.seen.contains(WEB);
+        self.saw_after(heard, has_web);
+    }
+
+    /// The same, where it is known whether text of the web was there before it.
+    fn saw_after(&mut self, heard: Heard, has_web: bool) {
         if heard::origin_gives_addresses(&heard.origin) {
-            self.links.gave(&heard.text);
+            self.links.read(&heard.text, has_web);
         }
         if let Some(row) = self.outside.saw(heard) {
             self.beside.hears(row);
@@ -291,7 +324,7 @@ impl Reads {
             // Later than this it is of no use, and it ends by itself.
             let until = Until::after(jarvis_tools_memory::recall_limit());
             let found = tokio::task::spawn_blocking(move || {
-                let kept = std::fs::read(profile.join(PERSONA)).ok();
+                let kept = small(&profile, STATE, PERSONA).ok();
                 let kept = kept.and_then(|it| serde_json::from_slice::<Value>(&it).ok());
                 let language = kept.map_or(Value::Null, |it| it["language"].clone());
                 jarvis_tools_memory::call(
@@ -333,6 +366,12 @@ impl Reads {
         let Some(read) = read else {
             return Ok(None);
         };
+        if matches!(read, Line::ToolCall(_) | Line::Check { .. }) {
+            self.calls += 1;
+            if self.calls > self.most_calls + self.beside.lookups.more_calls() {
+                return Err(self.not_the_engine()); // Each may leave a line in the audit log.
+            }
+        }
         match read {
             Line::ModelCall {
                 id,
@@ -374,7 +413,12 @@ impl Reads {
                 self.goes_on().await?;
             }
             Line::Steered { ids } => self.takes(ids.len()).await?,
-            Line::Event { event } => self.event(&event).await?,
+            Line::Event { mut event } => {
+                if let Some(Value::String(text)) = event.get_mut("text") {
+                    transcript::shorten(text); // No tool prints so much, and all of it is searched.
+                }
+                self.event(&event).await?;
+            }
             Line::Audit { event } => self.kept.decided(&event).await,
             Line::Checkpoint { state, id } => {
                 self.checkpoint = self.fresh(state.into());
@@ -425,13 +469,14 @@ impl Reads {
             .take(count)
             .cloned()
             .collect();
-        self.taken += fresh.len();
-        if !fresh.is_empty() {
-            self.beside.lookups.renewed();
-            // Whoever judges anew from now on has them.
-            self.outside.added(&fresh);
-            self.checks.added(&fresh);
+        if fresh.is_empty() {
+            return Ok(());
         }
+        self.taken += fresh.len();
+        self.beside.lookups.renewed();
+        // Whoever judges anew from now on has them.
+        self.outside.added(&fresh);
+        self.checks.added(&fresh);
         for words in fresh {
             self.beside.tools.added(&words);
             self.links.gave(&words);
@@ -723,6 +768,9 @@ impl Reads {
         ] {
             self.checkpoint.insert(name.to_owned(), value);
         }
+        if !resumed::fits(&self.checkpoint) {
+            return Err(self.not_the_engine()); // No restart could go on from it.
+        }
         Ok(self.events.keep(self.checkpoint.clone()).await?)
     }
 
@@ -771,7 +819,8 @@ impl Reads {
         let is_stopped = finish.outcome == "stopped" || finish.code == "revoked";
         let memory = if is_stopped || ["invalid_start", "ended"].contains(&&*finish.code) {
             let how = if is_stopped { "stopped" } else { "failed" };
-            self.memory = memory.map(|turn| lines::cut_short(turn, &finish.receipts, how));
+            let cut = memory.map(|turn| lines::cut_short(turn, &finish.receipts, how));
+            self.memory = cut.and_then(|turn| chat::kept_turn(&turn.into())); // It grew.
             None
         } else {
             memory
@@ -785,6 +834,7 @@ impl Reads {
         } else {
             without_reply(&finish.code, &finish.error)?
         };
+        let text = transcript::cut(&text);
         let turns = self.chat.get("turns").and_then(Value::as_array);
         let turns = turns.map_or(0, Vec::len) + 1;
         let context = self.context.as_ref();
@@ -927,6 +977,20 @@ fn audited(args: &Object, is_made_up: bool) -> Object {
     args.collect()
 }
 
+/// A file of the profile that its tools can write: never through a link, no pipe and nothing endless.
+pub fn small(profile: &Path, folder: &str, name: &str) -> io::Result<Vec<u8>> {
+    let file = Inside::open(profile, folder)?.file(name, OFlags::RDONLY)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut kept = Vec::new();
+    file.take(MOST_SMALL + 1).read_to_end(&mut kept)?;
+    if kept.len() as u64 > MOST_SMALL {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(kept)
+}
+
 /// Puts the pictures of a request into the workspace, and says where they are.
 async fn attached(asked: &TurnAsked) -> String {
     if asked.pictures.is_empty() {
@@ -956,6 +1020,23 @@ async fn attached(asked: &TurnAsked) -> String {
     });
     let names = names.await.unwrap_or_default();
     format!("\nAttached files in message order: {names}.")
+}
+
+#[cfg(test)]
+#[test]
+fn a_file_that_the_tools_left_is_read_only_when_it_is_a_small_one() {
+    let folder = jarvis_system::folder::Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
+    let at = |name: &str| folder.path().join(name);
+    std::fs::write(at("good"), "{}").unwrap();
+    std::fs::write(at("long"), vec![b' '; (1 << 20) + 1]).unwrap();
+    std::os::unix::fs::symlink(at("good"), at("link")).unwrap();
+    let pipe = rustix::fs::FileType::Fifo;
+    let mode = rustix::fs::Mode::RWXU;
+    rustix::fs::mknodat(rustix::fs::CWD, at("pipe"), pipe, mode, 0).unwrap();
+    assert_eq!(small(folder.path(), ".", "good").unwrap(), b"{}");
+    for name in ["long", "link", "pipe", "none"] {
+        assert!(small(folder.path(), ".", name).is_err(), "{name}");
+    }
 }
 
 fn own_name() -> String {
