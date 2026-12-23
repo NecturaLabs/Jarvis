@@ -100,11 +100,22 @@ fn lines(folder: &Path) -> io::Result<Vec<Value>> {
 }
 
 fn ask(home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
-    ask_with(home, tools, words, answers, stop)
+    ask_in(Mode::Normal, home, words, answers, stop)
+}
+
+/// `now` is the mode when the request has its turn. It was made ready in normal mode.
+fn ask_in(now: Mode, home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
+    ask_with((tools, now), home, words, answers, stop)
 }
 
 /// The same with other tools than those of the script.
-fn ask_with(home: &Home, groups: Groups, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
+fn ask_with(
+    (groups, now): (Groups, Mode),
+    home: &Home,
+    words: &str,
+    answers: Vec<Answers>,
+    stop: &Stop,
+) -> After {
     let model = Arc::new(Scripted {
         answers: Mutex::new(answers.into()),
         asked: Mutex::default(),
@@ -122,7 +133,7 @@ fn ask_with(home: &Home, groups: Groups, words: &str, answers: Vec<Answers>, sto
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
         groups,
         models: &move |_, _| Ok(Box::new(lent.clone())),
-        modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
+        modes: &Changes(&home.place, Mutex::new(now)),
         files: None,
     };
     let setup = jarvis.setup(Mode::Normal).unwrap();
@@ -305,6 +316,11 @@ fn home_with_browser() -> Home {
     home
 }
 
+fn ask_real(home: &Home, words: &str, answers: Vec<Answers>) -> After {
+    let tools = (groups::all as Groups, Mode::Normal);
+    ask_with(tools, home, words, answers, &Stop::default())
+}
+
 /// What the model read of each call.
 fn read(body: &Value) -> Vec<&str> {
     let messages = body["messages"].as_array().unwrap().iter();
@@ -323,7 +339,7 @@ fn a_password_is_typed_into_a_page_and_kept_nowhere() {
     ];
     let words = format!("Sign in on birds.example with {PASSWORD}");
     let home = home_with_browser();
-    let after = ask_with(&home, groups::all, &words, answers, &Stop::default());
+    let after = ask_real(&home, &words, answers);
     assert_eq!(after.reply.text, "You are signed in.");
     let read = read(after.asked.last().unwrap());
     assert!(read[1].contains("You wrote [password]"), "{}", read[1]);
@@ -348,7 +364,7 @@ fn a_page_stays_open_after_a_change_of_mode() {
     ];
     let home = home_with_browser();
     let words = "Write tea into the name on birds.example";
-    let after = ask_with(&home, groups::all, words, answers, &Stop::default());
+    let after = ask_real(&home, words, answers);
     assert_eq!(after.reply.text, "Written.");
     let read = read(after.asked.last().unwrap());
     assert!(read.last().unwrap().contains("You wrote tea"), "{read:?}");
@@ -365,13 +381,7 @@ fn a_page_sends_nothing_off_through_a_look_up() {
         replies("It is about tides."),
     ];
     let home = home_with_browser();
-    let after = ask_with(
-        &home,
-        groups::all,
-        "What is on birds.example?",
-        answers,
-        &Stop::default(),
-    );
+    let after = ask_real(&home, "What is on birds.example?", answers);
     assert_eq!(after.reply.outcome, "completed");
     let read = read(after.asked.last().unwrap());
     let refused = read[1..].iter().filter(|it| it.starts_with("Refused: "));
@@ -441,4 +451,43 @@ fn a_reply_is_said_as_often_as_the_user_asked_and_as_fits() {
     };
     assert_eq!(times("Hey.", 3), "Hey. Hey. Hey.");
     assert_eq!(times(&"a".repeat(900), 5).len(), 1801);
+}
+
+#[test]
+fn a_request_that_waited_for_a_change_of_mode_is_answered_in_the_new_one() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![replies("Hello.")];
+    let after = ask_in(Mode::Coding, &home, "Hello", answers, &Stop::default());
+    let answer = after
+        .transcript
+        .iter()
+        .find(|line| line["type"] == "assistant");
+    assert_eq!(answer.unwrap()["mode"], "coding");
+    let prompt = after.asked[0]["messages"][0]["content"].as_str().unwrap();
+    let setup = home.setup(Mode::Coding, false).unwrap();
+    assert!(prompt.starts_with(&setup.prompt.replace("1.2.3", "1")));
+}
+
+/// A page that was read names no target of its own, so the model may still choose one.
+#[test]
+fn what_a_page_did_not_name_is_refused_for_no_page() {
+    let home = Home::new(SETTINGS);
+    let plays = |what: &str| calls(&[("open_app", json!({"app": what}))]);
+    let looks = || calls(&[("weather", json!({"when": "now"}))]);
+    for (app, runs) in [("zathura", true), ("degrees", false)] {
+        let answers = vec![looks(), plays(app), replies("There.")];
+        let after = ask(
+            &home,
+            "Open something to read in",
+            answers,
+            &Stop::default(),
+        );
+        let refused = after
+            .audit
+            .iter()
+            .rfind(|line| line["event"] == "tool_rejected");
+        let is_refused = refused.is_some_and(|line| line["op"] == "open_app");
+        assert_eq!(is_refused, !runs, "{app}: {:?}", after.events());
+        fs::remove_file(Path::new(&home.place.state).join("audit.jsonl")).unwrap();
+    }
 }

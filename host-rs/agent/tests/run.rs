@@ -18,7 +18,7 @@ use jarvis_agent::{
     run::{Ended, Hears, Keeps, Works},
     setup::Setup,
     start::{Asked, Before},
-    tool::{self, Desk, Done, Failed, Group, How},
+    tool::{self, Desk, Done, Facts, Failed, Group, How},
     turn::{Remembered, Turn},
 };
 use jarvis_gate::Request;
@@ -131,6 +131,10 @@ impl Ask {
         answers: Vec<Answers>,
         acts: impl Fn(&tool::Asked<'_>) -> Result<Done, Failed> + Send + Sync + 'static,
     ) -> After {
+        self.with(answers, Script(Box::new(acts)))
+    }
+
+    fn with(self, answers: Vec<Answers>, group: impl Group + 'static) -> After {
         let home = Home::new(self.settings);
         let setup: Setup = home.setup(Mode::Normal, false).unwrap();
         let mut desk: Desk = home.desk(Arc::new(Nowhere::default()));
@@ -149,7 +153,7 @@ impl Ask {
             is_loaded: self.is_loaded,
         };
         let front = Front::default();
-        let groups: Vec<Box<dyn Group>> = vec![Box::new(Script(Box::new(acts)))];
+        let groups: Vec<Box<dyn Group>> = vec![Box::new(group)];
         let rules = Rules::of(&values, &home.place).unwrap();
         let works = Works {
             calls: Calls {
@@ -540,4 +544,70 @@ fn what_a_tool_failed_with_is_told_in_its_own_kind() {
     assert!(after.turn.is_uncertain);
     assert_eq!(after.line("tool_uncertain")["error"], "no answer came");
     assert!(after.read().starts_with("Uncertain"), "{}", after.read());
+}
+
+/// Tools of which something happens while the gate is told of a call.
+struct Told<F>(F, Script);
+
+impl<F: Fn(&tool::Asked<'_>) + Send + Sync> Group for Told<F> {
+    fn has(&self, _: &str) -> bool {
+        true
+    }
+
+    fn facts(&self, asked: &tool::Asked<'_>) -> Result<Facts, Failed> {
+        (self.0)(asked);
+        Ok(Facts::default())
+    }
+
+    fn run(&self, asked: &tool::Asked<'_>) -> Result<Done, Failed> {
+        self.1.run(asked)
+    }
+}
+
+#[test]
+fn a_call_made_again_is_kept_without_what_the_log_may_not_hold() {
+    let saves = || calls(&[("memory_save", json!({"text": "The door code is 4711."}))]);
+    let after = Ask::default().run(vec![saves(), saves(), replies("I noted it.")], |_| {
+        Ok(Done::of("Saved."))
+    });
+    let text = &after.line("tool_repeated")["args"]["text"];
+    assert_eq!(text["chars"], 22, "{text}");
+    assert_eq!(text, &after.line("tool_call")["args"]["text"]);
+}
+
+#[test]
+fn a_call_that_was_let_through_and_never_began_is_kept_as_that() {
+    let stop = Stop::default();
+    let stops = stop.clone();
+    let both = calls(&[("weather", json!({"when": "now"})), ("time_now", json!({}))]);
+    let ask = Ask {
+        stop,
+        ..Ask::default()
+    };
+    let group = Told(
+        move |_: &tool::Asked<'_>| stops.set(),
+        Script(Box::new(nothing)),
+    );
+    let after = ask.with(vec![both], group);
+    assert_eq!(after.line("tool_call")["op"], "weather");
+    let result = after.line("tool_result");
+    assert_eq!(
+        (&result["op"], &result["ok"]),
+        (&json!("weather"), &json!(false))
+    );
+    assert_eq!(result["action"], after.line("tool_call")["action"]);
+}
+
+#[test]
+fn a_check_that_breaks_ends_no_request_and_keeps_no_argument() {
+    let group = Told(
+        |_: &tool::Asked<'_>| panic!("a fault of the check"),
+        Script(Box::new(|_| Ok(Done::of("Mild.")))),
+    );
+    let asks = calls(&[("weather", json!({"place": "Home Street 5"}))]);
+    let after = Ask::default().with(vec![asks, replies("It is mild.")], group);
+    assert_eq!(after.finish()["reply"], "It is mild.");
+    let line = after.line("tool_call");
+    assert_eq!(line["serious"], "its check failed");
+    assert_eq!(line["args"]["place"]["chars"], 13, "{line}");
 }

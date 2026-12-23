@@ -6,6 +6,7 @@ Needs the built programs: `JARVIS_CTL_PROGRAM`, `JARVIS_ENGINE_PROGRAM` and `JAR
 import json
 import os
 import signal
+import subprocess
 import time
 from typing import TYPE_CHECKING, cast
 
@@ -223,6 +224,34 @@ def test_a_signal_stops_the_request_and_ends_the_program_as_itself(
     assert isinstance(last, dict)
     assert (last["event"], last["text"], last["stopped"]) == ("reply", "", True)
     assert "stopped" in str(done.side.transcript()[-1])
+
+
+def _takes_its_time(model: Model) -> dict[str, object]:
+    model.goes_on.wait(20)
+    return says("Hello.")
+
+
+@pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGHUP])
+def test_a_signal_that_it_is_started_to_ignore_stops_nothing(
+    environment: Path, tmp_path: Path, sent: signal.Signals
+) -> None:
+    """`nohup` has a program ignore a closed terminal, and a script has its jobs ignore Ctrl+C."""
+    side = Side("rs", tmp_path / "rs", environment)
+    with serving([_takes_its_time]) as model:
+        side.make(settings_of(), model.server_port, lambda _side: None)
+        before = signal.signal(sent, signal.SIG_IGN)
+        try:
+            started = side.start("-p", "Hello.")
+        finally:
+            signal.signal(sent, before)
+        with started:
+            assert model.is_asked.wait(20)
+            started.send_signal(sent)
+            with pytest.raises(subprocess.TimeoutExpired):
+                started.wait(0.3)
+            model.goes_on.set()
+            out, err = started.communicate(timeout=20)
+    assert (out, err, started.returncode) == (b"Hello.\n", b"", 0)
 
 
 def test_a_reader_that_left_is_told_by_the_exit_code(environment: Path, tmp_path: Path) -> None:

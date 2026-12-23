@@ -567,11 +567,14 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
 
     fn give_up(&mut self) {
         for (wanted, admitted) in std::mem::take(&mut self.deciding) {
-            let done = match admitted {
-                Admitted::Not(done) => done,
-                Admitted::Runs(..) => Done::not(crate::calls::said("stopped"), "cancelled"),
-            };
-            self.came(&wanted, None, done);
+            match admitted {
+                Admitted::Not(done) => self.came(&wanted, None, done),
+                // The audit log says already that it may run.
+                Admitted::Runs(ready, moment) => {
+                    let done = Done::not(crate::calls::said("stopped"), "cancelled");
+                    self.came(&wanted, Some((&ready, &moment)), done);
+                }
+            }
         }
     }
 
@@ -1061,7 +1064,11 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                 "tool_rejected",
                 json!({"reason": crate::tool::audited(words)}),
             ),
-            "duplicate" => ("tool_repeated", json!({"args": args})),
+            "duplicate" => {
+                let args = args.as_object().cloned().unwrap_or_default();
+                let args = self.works.calls.logged(name, &args);
+                ("tool_repeated", json!({"args": args}))
+            }
             "limit" => {
                 let limit = self.works.calls.setup.limits.max_tool_calls;
                 self.record("tool_budget", json!({"limit": limit}));

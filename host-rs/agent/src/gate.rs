@@ -12,6 +12,7 @@ use std::{
 use jarvis_gate::{Args, Call, Place, Profile, Room, Settings, Switch, Tool, decide, digest, kept};
 use jarvis_operations::Operation;
 use jarvis_records::{actions::Actions, bytes};
+use jarvis_settings::folders::real;
 use jarvis_system::inside::Inside;
 use serde_json::{Value, json};
 
@@ -91,8 +92,10 @@ impl Rules {
         audit: &Audit<'_>,
     ) -> Result<Ready, Refused> {
         let op = asked.tool;
-        let facts = group.facts(asked).unwrap_or_else(|_| Facts {
+        let facts = caught(|| group.facts(asked)).unwrap_or_else(|_| Facts {
             serious: UNCHECKED.into(),
+            // Nobody knows which of them the log may hold.
+            withheld: asked.args.keys().cloned().collect(),
             ..Facts::default()
         });
         let mut free = asked.args.clone();
@@ -294,7 +297,7 @@ impl Rules {
         };
         Some(Place {
             root: root.unwrap_or_default().into(),
-            at: real(&whole)?.to_str()?.into(),
+            at: real(&whole).to_str()?.into(),
         })
     }
 }
@@ -313,19 +316,6 @@ pub fn logged(tool: &Operation, group: &dyn Group, args: &Args, mut withheld: Ve
         ..Tool::default()
     };
     kept(&tool, args)
-}
-
-/// `os.path.realpath`: links are followed as far as there is something, and the rest is kept.
-fn real(path: &Path) -> Option<PathBuf> {
-    let mut rest = Vec::new();
-    let mut there = path.to_owned();
-    loop {
-        if let Ok(found) = there.canonicalize() {
-            return Some(rest.iter().rev().fold(found, |path, name| path.join(name)));
-        }
-        rest.push(there.file_name()?.to_owned());
-        there.pop();
-    }
 }
 
 /// A fault of a tool ends its call alone.
