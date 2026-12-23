@@ -3,22 +3,77 @@
 import contextlib
 import json
 import math
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jarvis import config, contract
 from jarvis.transcript import SESSION_ID
+from jarvis_host.webchat.chaterrors import ChatBusyError, ChatStoppedError
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
 from jarvis_host.webchat.runs import ProfileLease, Run
 from jarvis_host.webchat.store import chat_id
 from jarvis_host.webchat.wire import CHECKPOINT_VERSION, ENGINE_CHECKPOINT, clean_checkpoint
 
 if TYPE_CHECKING:
+    import threading
+    from collections.abc import Callable
     from pathlib import Path
 
     from jarvis_host.webchat.store import Chats
 
+_STOPS: dict[str, int] = contract.LIMITS["early_stop"]
 MAX_INPUT: int = contract.LIMITS["message"]["characters"]
+
+
+def _stop_file(folder: Path, request: str) -> Path:
+    return folder / f"{request}.stop"
+
+
+def _is_fresh(stop: Path) -> bool:
+    try:
+        return time.time() - stop.lstat().st_mtime < _STOPS["seconds"]
+    except OSError:
+        return False
+
+
+def keep_stop(folder: Path, request: str) -> None:
+    """Keep a stop that came before its request, over a slow line, also for after a restart.
+
+    `host-rs/web/src/runs/early.rs` reads and writes the same files.
+    """
+    with contextlib.suppress(OSError):  # it still holds until a restart
+        kept = [stop for stop in folder.glob("*.stop") if _is_fresh(stop)]
+        kept = sorted(kept, key=lambda stop: stop.lstat().st_mtime)[1 - _STOPS["account"] :]
+        for stop in folder.glob("*.stop"):
+            if stop not in kept:
+                stop.unlink(missing_ok=True)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _stop_file(folder, request).touch(0o600)
+
+
+def take_stop(folder: Path, request: str) -> bool:
+    """Return whether the request was stopped before it came. That stop is used up."""
+    stop = _stop_file(folder, request)
+    if not _is_fresh(stop):
+        return False
+    stop.unlink(missing_ok=True)
+    return True
+
+
+def wait_ended(ended: Callable[[float], bool], stop: threading.Event, wait_s: float) -> None:
+    """Wait until the work before this one `ended`, which itself waits as long as it is told.
+
+    Raises:
+        ChatStoppedError: `stop` was set meanwhile.
+        ChatBusyError: it did not end in `wait_s` seconds.
+    """
+    latest = time.monotonic() + wait_s
+    while not ended(0.2):
+        if stop.is_set():
+            raise ChatStoppedError
+        if time.monotonic() > latest:
+            raise ChatBusyError
 
 
 def read_meta(file: Path) -> dict[str, object] | None:
@@ -178,21 +233,32 @@ def discard_run(file: Path) -> None:
     discard_pictures(file)
 
 
+def cut_meta(file: Path, chats: Chats) -> dict[str, object] | str | None:
+    """Return a cut run's kept request to go on with, counted as one resume more.
+
+    A string is the chat in which its reply was saved before the cut. None gives the run up.
+    """
+    meta = read_meta(file)
+    if meta is None:
+        return None
+    chat, resumes = str(meta["chat"]), int(str(meta["resumes"]))
+    if chats.committed(chat, str(meta["request"])) or chats.has_reply(
+        chat, str(meta["session"]), int(str(meta["sent_ms"]))
+    ):
+        return chat
+    return None if resumes >= MAX_RESUMES else {**meta, "resumes": resumes + 1}
+
+
 def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resume] | str | None:
     """Under the profile lease, restore a cut run or return its already committed chat ID."""
-    meta = read_meta(file)
+    meta = cut_meta(file, chats)
     events = file.with_suffix(".ndjson")
-    saved = meta and (
-        chats.committed(str(meta["chat"]), str(meta["request"]))
-        or chats.has_reply(str(meta["chat"]), str(meta["session"]), int(str(meta["sent_ms"])))
-    )
-    if meta is None or saved or int(str(meta["resumes"])) >= MAX_RESUMES:
+    if not isinstance(meta, dict):
         events.unlink(missing_ok=True)
         events.with_suffix(".cursor").unlink(missing_ok=True)
         discard_pictures(file)
         file.unlink(missing_ok=True)
-        return str(meta["chat"]) if saved and meta else None
-    meta["resumes"] = int(str(meta["resumes"])) + 1
+        return meta
     run = Run.restore(
         events,
         chats.file.parent.name,
@@ -203,5 +269,4 @@ def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resum
         started_at=float(str(meta["started_at"])),
     )
     resume = Resume.from_meta(meta)
-    run.checkpoint = resume.checkpoint
     return run, meta, resume

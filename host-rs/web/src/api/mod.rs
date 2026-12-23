@@ -14,12 +14,14 @@ mod own;
 mod owner;
 mod places;
 pub mod room;
+mod send;
 mod shared;
 mod sign_in;
 pub mod sites;
 pub mod spotify;
 #[cfg(test)]
 mod tests;
+mod waiting;
 
 use std::{
     cell::OnceCell,
@@ -42,6 +44,7 @@ use tokio::{
 use crate::{
     door::{Call, Wanted},
     link::{Accounts, Link, Provider, Question},
+    runs::{Life, Stores},
     shown::Shown,
     store::{
         Db,
@@ -57,6 +60,7 @@ use crate::{
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
 };
+pub use chats::is_id;
 use known::Known;
 use oauth::{Exchange, Google};
 use room::{Patience, Place, Rooms};
@@ -325,6 +329,15 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, path) if document::is_document(path) => Anyone(Api::shared_document),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
+        (true, "/api/chats/compact") => Member(Api::compact_chat),
+        (true, "/api/send") => Member(Api::send),
+        (true, "/api/run/follow") => Member(Api::follow_run),
+        (true, "/api/stop") => Member(Api::stop_run),
+        (true, "/api/steer") => Member(Api::steer),
+        (true, "/api/queue/add") => Member(Api::queue_add),
+        (true, "/api/queue/edit") => Member(Api::queue_edit),
+        (true, "/api/queue/remove") => Member(Api::queue_remove),
+        (true, "/api/queue/send") => Member(Api::queue_send),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
         (true, "/api/chats/delete") => Member(Api::delete_chat),
         (true, "/api/chats/delete-many") => Member(Api::delete_chats),
@@ -358,6 +371,11 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         ) => Member(Api::change_account),
         _ => return gateway::route(is_post, path),
     })
+}
+
+/// Whether `path` is about a request that only this program knows of. Nobody else can answer it.
+fn is_of_a_request(path: &str) -> bool {
+    matches!(path, "/api/send" | "/api/steer" | "/api/stop") || path.starts_with("/api/queue/")
 }
 
 /// Whether `path` is asked by the terminal client, which has no cookie and no page.
@@ -404,12 +422,12 @@ pub fn unreadable(path: &str) -> Said {
 }
 
 pub struct Api {
-    access: Access,
+    access: Arc<Access>,
     consent: Consent,
     devices: Devices,
-    usage: Usage,
+    usage: Arc<Usage>,
     settings: Choices,
-    chats: Files,
+    chats: Arc<Files>,
     artifacts: Artifacts,
     hosting: sites::Hosting,
     shown: Shown,
@@ -435,6 +453,10 @@ pub struct Api {
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
+    /// The requests of accounts.
+    life: Arc<Life>,
+    /// Pages that follow a request.
+    pages: Arc<Semaphore>,
     /// Whether accounts have workspaces, once that was asked.
     has_workspaces: AtomicBool,
 }
@@ -448,23 +470,33 @@ impl Api {
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
         let db = |file, seconds| Db::new(file, Duration::from_secs(seconds));
+        let access = Arc::new(Access {
+            db: db(accounts.access, 5),
+            patterns: accounts.patterns.try_into()?,
+        });
+        let usage = Arc::new(Usage {
+            db: db(accounts.usage, 10),
+            limits: accounts.limits,
+        });
+        let chats = Arc::new(Files::new(accounts.profiles));
+        let stores = Stores {
+            access: Arc::clone(&access),
+            chats: Arc::clone(&chats),
+            usage: Arc::clone(&usage),
+            maintenance: accounts.maintenance.clone(),
+        };
         let roots = oauth::authorities(&accounts.certificates)?;
         Ok(Self {
-            access: Access {
-                db: db(accounts.access, 5),
-                patterns: accounts.patterns.try_into()?,
-            },
+            life: Life::new(Arc::clone(&link), stores, accounts.slots),
+            access,
             consent: Consent {
                 db: db(accounts.consent, 5),
                 version: accounts.terms,
             },
             devices: Devices(db(accounts.devices, 5)),
-            usage: Usage {
-                db: db(accounts.usage, 10),
-                limits: accounts.limits,
-            },
+            usage,
             settings: accounts.settings,
-            chats: Files::new(accounts.profiles),
+            chats,
             artifacts: Artifacts(db(accounts.artifacts, 10)),
             hosting: sites::Hosting::new(accounts.sites),
             shown: Shown::new(accounts.shown)?,
@@ -495,6 +527,7 @@ impl Api {
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
+            pages: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),
         })
     }
@@ -596,9 +629,11 @@ impl Api {
         let body = match call.length {
             Some(0) => Map::new(),
             // What is not a plain object is for the Python server to refuse.
-            Some(_) if body.len() <= LARGEST_BODY => {
-                serde_json::from_slice(body).map_err(|_| Halt::HandOn)?
-            }
+            Some(_) if body.len() <= LARGEST_BODY => match serde_json::from_slice(body) {
+                Ok(body) => body,
+                Err(_) if is_of_a_request(&wanted.path) => return Ok(unreadable(&wanted.path)),
+                Err(_) => return Err(Halt::HandOn),
+            },
             // As values many small ones would take many times their bytes, in Python as well.
             Some(_) => match Known::read(body, &files::FIELDS).and_then(gateway::with_report) {
                 Ok(body) => body,
@@ -644,6 +679,12 @@ impl Api {
         Ok(self.with_provider(user))
     }
 
+    /// Whether the browser is still signed in to the same account.
+    fn is_still(&self, asked: &Asked<'_>, user: &Identity) -> anyhow::Result<bool> {
+        let now = self.identity(asked)?;
+        Ok(now.is_some_and(|now| now.profile == user.profile))
+    }
+
     fn with_provider(&self, user: Option<Identity>) -> Option<Identity> {
         user.filter(|user| self.provider(user.provider()).is_some())
     }
@@ -686,7 +727,27 @@ impl Api {
     fn status(&self) -> anyhow::Result<Value> {
         let status = Handle::current().block_on(self.link.status());
         let status = status.ok_or_else(|| anyhow::anyhow!("no answer from the Python server"))?;
-        Ok(serde_json::from_slice(&status)?)
+        Ok(self.with_line(serde_json::from_slice(&status)?))
+    }
+
+    /// The public status with the line in it, which the Python server does not have.
+    fn with_line(&self, mut status: Value) -> Value {
+        let line = self.life.line.shown("");
+        status["line"] = json!({
+            "slots": line.slots, "running": line.running, "waiting": line.waiting,
+        });
+        status
+    }
+
+    /// The same for someone who is not known.
+    pub async fn public_status(&self) -> Option<Bytes> {
+        let status = serde_json::from_slice(&self.link.status().await?).ok()?;
+        Some(pyjson::dumps(&self.with_line(status)).into())
+    }
+
+    /// The requests of accounts, for what the Python server asks about them.
+    pub fn requests_of_accounts(&self) -> &Arc<Life> {
+        &self.life
     }
 
     fn settings(&self, user: &Identity) -> anyhow::Result<Map<String, Value>> {
@@ -697,8 +758,7 @@ impl Api {
     /// outlives the sign-out.
     fn end_session(&self, profile: &str, session: &str) -> Result<(), Halt> {
         self.access.close(session)?;
-        self.ask(Question::EndSession { profile, session })
-            .after_change()?;
+        self.life.end_session(profile, session);
         Ok(())
     }
 }

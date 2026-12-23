@@ -239,10 +239,12 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
+            tests/test_webchat_front_queue.py tests/test_webchat_front_runs.py \
             tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
-            tests/test_webchat_front_spotify.py tests/test_webchat_front_voice.py \
-            tests/test_webchat_front_voice_waits.py \
+            tests/test_webchat_front_socket.py tests/test_webchat_front_spotify.py \
+            tests/test_webchat_front_voice.py tests/test_webchat_front_voice_waits.py \
             tests/test_webchat_http3.py \
+            tests/test_webchat_line.py tests/test_webchat_changeover.py \
             tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')

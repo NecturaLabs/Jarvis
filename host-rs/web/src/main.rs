@@ -15,6 +15,7 @@ mod pages;
 mod plain;
 mod query;
 mod quic;
+mod runs;
 mod shown;
 mod socket;
 mod store;
@@ -85,7 +86,16 @@ async fn serve() -> anyhow::Result<()> {
         None => tokio::spawn(plain::accept(listener, connections, Arc::clone(&door))),
     };
     let udp = quic.map(|endpoint| tokio::spawn(tls::accept_quic(endpoint, Arc::clone(&door))));
-    link.listen().await;
+    let requests = door.requests_of_accounts();
+    if let Some(life) = &requests {
+        tokio::spawn(Arc::clone(life).resume());
+    }
+    link.listen(|asked| {
+        if let Some(life) = &requests {
+            tokio::spawn(Arc::clone(life).tell(asked));
+        }
+    })
+    .await;
     tcp.abort();
     if let Some(udp) = udp {
         udp.abort();
