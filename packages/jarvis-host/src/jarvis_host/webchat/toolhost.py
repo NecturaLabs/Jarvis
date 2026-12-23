@@ -26,6 +26,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Self
 
 from jarvis import config
@@ -45,7 +46,8 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import Origin, Verdict, action_hash, decide
+from jarvis.policy import GIVES_ADDRESSES, Origin, Verdict, action_hash, decide
+from jarvis.redact import typed_how
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
@@ -537,8 +539,10 @@ class Calls:
             self.begin()
         if not beside or heard or marks != self._marks:  # a look-up under way may be reading them
             self.settle()
-        for text in heard:
-            take_in(self.request, heard_again(text))
+        for row in heard:
+            take_in(self.request, text := heard_again(row))
+            if text.origin in GIVES_ADDRESSES:
+                self.host.found.given.from_work(text.text)
         if marks != self._marks:
             _marked(self.request, marks)
             self._marks = marks
@@ -554,7 +558,7 @@ class Calls:
         name, read = str(call.get("name", "")), str(call.get("read") or "")
         decided = context.run(self.host.decide, name, call.get("args"), read)
         if not beside:
-            self._answered(question, decided)
+            self._answered(question, decided, call)
             return
         self._decided.append((context, question, decided))
         if not call.get("following"):
@@ -574,11 +578,14 @@ class Calls:
             self.clock.stopped.set()
             self.wake()
 
-    def _answered(self, question: str, decided: Decided) -> None:
+    def _answered(
+        self, question: str, decided: Decided, action: Mapping[str, Any] = MappingProxyType({})
+    ) -> None:
         result = self.host.carry_out(decided)
         with self.host.lock:  # the server keeps the state it is told last
             state = snapshot_web_state(self.host.found)
-            self.emit({"result": {"id": question, **result, "web_state": state}})
+            how = typed_how(str(action.get("name", "")), obj(action.get("args")))
+            self.emit({"result": {"id": question, **result, **how, "web_state": state}})
 
 
 def _marked(request: Request, marks: Mapping[str, object]) -> None:

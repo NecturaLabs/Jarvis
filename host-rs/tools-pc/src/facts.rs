@@ -164,6 +164,9 @@ pub struct Git {
 /// What keeps a command from this PC's own services. The system's Python puts it up, inside.
 #[derive(Deserialize)]
 pub struct Fence {
+    /// Starts `bwrap` so that the script hears when it is gone: with a pipe whose writing end the
+    /// outer `bwrap` alone holds. The number of the other end becomes the script's last argument.
+    pub held: Vec<String>,
     pub python: String,
     /// The version of Landlock that it needs.
     pub landlock: u32,

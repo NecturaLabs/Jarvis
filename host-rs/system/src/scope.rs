@@ -264,9 +264,11 @@ fn run(job: Job, stop: &Stop, end: impl FnOnce(&str) -> bool) -> Result<Ran, Tro
     });
     let deadline = Instant::now() + job.limit;
     if let Err(trouble) = let_go(gate, stop, job.until, deadline) {
-        // It is one process until it is told to go on, so nothing else can be left.
+        // It is one process until it is told to go on, so nothing else can run on. Its scope can stay,
+        // empty, when it was made just as the process ended.
         let _ = child.kill();
         let _ = child.wait();
+        end(&job.unit);
         return Err(trouble);
     }
     let mut status = None;
@@ -363,13 +365,21 @@ fn wait(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
     child.try_wait().ok().flatten()
 }
 
-/// Kills everything in the scope and waits until the user manager has it no more. False when that
-/// was not seen in time.
+/// Kills everything in the scope and waits until the user manager has it no more. It is stopped as
+/// well: one whose launcher was killed as it was made stays, with nothing in it. False when its end was
+/// not seen in time.
 pub fn end(unit: &str) -> bool {
+    end_by(unit, ask)
+}
+
+/// `ask` asks the user manager, as [`ask`] does.
+fn end_by(unit: &str, ask: impl Fn(&[&str]) -> Option<(bool, String)>) -> bool {
     let scope = format!("{unit}.scope");
     let deadline = Instant::now() + END;
-    if ask(&["kill", "--signal=SIGKILL", &scope]).is_none() {
-        return false;
+    for how in [["kill", "--signal=SIGKILL"], ["stop", "--no-block"]] {
+        if ask(&[how[0], how[1], &scope]).is_none() {
+            return false;
+        }
     }
     while Instant::now() < deadline {
         match ask(&["show", "--property=ActiveState", "--value", &scope]) {
@@ -425,6 +435,8 @@ mod tests {
     struct Slow {
         folder: PathBuf,
         stop: Stop,
+        /// The scopes it was asked to end.
+        ended: Mutex<Vec<String>>,
     }
 
     impl Slow {
@@ -433,7 +445,11 @@ mod tests {
             let folder = std::env::temp_dir().join(folder);
             fs::create_dir_all(&folder).unwrap();
             let stop = Stop::default();
-            Self { folder, stop }
+            Self {
+                folder,
+                stop,
+                ended: Mutex::default(),
+            }
         }
 
         fn has(&self, name: &str) -> bool {
@@ -473,7 +489,11 @@ mod tests {
         /// Runs the job, does `meanwhile` while it waits for its scope, and makes that.
         fn run(&self, job: Job, meanwhile: impl FnOnce()) -> Result<Ran, Trouble> {
             let ran = thread::scope(|threads| {
-                let running = threads.spawn(|| run(job, &self.stop, |_| true));
+                let end = |unit: &str| {
+                    self.ended.lock().unwrap().push(unit.to_owned());
+                    true
+                };
+                let running = threads.spawn(move || run(job, &self.stop, end));
                 self.wait_for("waits");
                 meanwhile();
                 fs::write(self.folder.join("made"), "").unwrap();
@@ -489,6 +509,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.folder);
         }
+    }
+
+    /// The launcher can be killed just as its scope is made, and nothing is in that then.
+    #[test]
+    fn a_scope_that_was_left_empty_is_gone_at_once() {
+        let asked = Mutex::new(Vec::new());
+        let began = Instant::now();
+        let gone = end_by("jarvis-x", |args| {
+            let mut asked = asked.lock().unwrap();
+            asked.push(args[0].to_owned());
+            let stopped = asked.iter().any(|one| one == "stop");
+            Some((true, if stopped { "inactive" } else { "active" }.to_owned()))
+        });
+        assert!(gone && began.elapsed() < Duration::from_secs(5));
+        assert_eq!(*asked.lock().unwrap(), ["kill", "stop", "show"]);
     }
 
     #[test]
@@ -515,6 +550,8 @@ mod tests {
         assert!(!slow.has("began"));
         let launcher = format!("/proc/{}", live.pid());
         assert!(!Path::new(&launcher).exists(), "it still waits");
+        // The scope can be there without it: made while it ended, and empty.
+        assert_eq!(*slow.ended.lock().unwrap(), ["jarvis-test-slow"]);
 
         let slow = Slow::new("before");
         slow.stop.set();

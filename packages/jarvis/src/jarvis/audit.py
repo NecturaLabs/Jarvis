@@ -39,7 +39,7 @@ from jarvis.posixutil import (
     fchmod_if_supported,
     flock_exclusive,
 )
-from jarvis.redact import redact_value
+from jarvis.redact import named_plainly, redact_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+_NO_NAME = "(no name of a tool)"
 _RULES = contract.AUDIT  # `cli-rs/local/src/auditlog.rs` writes the same log by them
 MAX_BYTES: int = _RULES["log_bytes"]
 GENERATIONS: int = _RULES["older_logs"]  # kept beside the current one
@@ -276,6 +277,8 @@ class AuditLog:
 
         A watcher is given the event whole: it runs in this process and writes nothing down.
         """
+        if isinstance(op := fields.get("op"), str) and op and not named_plainly(op):
+            fields["op"] = _NO_NAME  # the model made it up, and may have hidden an address in it
         entry: dict[str, object] = {
             "ts": self._clock().isoformat(),
             "event": event,

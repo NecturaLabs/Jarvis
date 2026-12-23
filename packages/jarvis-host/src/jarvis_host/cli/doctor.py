@@ -772,6 +772,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "windows and programs": cfg.tools.desktop,
         "long-term memory": cfg.tools.memory,
         "commands": cfg.tools.commands,
+        "processes": cfg.tools.processes,
         "artifacts": cfg.tools.artifacts,
     }
     which = [name for name, side in chosen.items() if side == "rust"]

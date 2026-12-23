@@ -17,6 +17,7 @@ from jarvis.config_tools import ToolsConfig
 from jarvis.operations import (
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
     UncertainOutcomeError,
     request_scope,
 )
@@ -112,6 +113,18 @@ def test_the_program_is_given_the_boundary_and_the_limits(project: Path) -> None
     assert ran == []
 
 
+def test_looking_up_the_folder_ends_with_the_request(project: Path) -> None:
+    ops, program, _ = _made(project, bind_project={"done": str(project)})
+
+    with request_scope(foreign=False, cancelled=lambda: True) as request:
+        ops.folder(str(project))
+    ops.stop({"id": "abc"})
+
+    looked, stopped = (given for _, _, given in program.calls)
+    assert (looked["stopped"], looked["only_reads"]) == (request.cancelled, True)
+    assert (stopped["stopped"], stopped["only_reads"]) == (None, False)
+
+
 def test_python_does_all_of_it_when_there_is_no_program(project: Path) -> None:
     ops, _, ran = _made(project)
 
@@ -174,6 +187,46 @@ def test_a_command_in_the_background_is_the_programs_and_stopped_by_it(project: 
     assert start["whose"] == stop["whose"]
     assert (stop["id"], given["setting"]["max_background"]) == (job, 3)
     assert ran == []
+
+
+def _ending(*, ok: bool, acted: bool) -> dict[str, Any]:
+    return {"done": {"text": "x", "spoken": "", "ok": ok, "acted": acted}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "gone", "raised"),
+    [
+        (_ending(ok=True, acted=True), True, OperationStoppedError),
+        (_ending(ok=False, acted=False), True, OperationStoppedError),  # it had ended by itself
+        (_ending(ok=False, acted=True), True, UncertainOutcomeError),
+        ({}, True, OperationStoppedError),
+        ({}, False, UncertainOutcomeError),
+    ],
+    ids=["ended", "over before", "left", "program gone", "program gone, left"],
+)
+def test_a_stop_that_the_program_did_not_hear_in_time_ends_the_command(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Answer,
+    raised: type[Exception],
+    *,
+    gone: bool,
+) -> None:
+    # It answers that the command runs, in the moment before it is told of the stop.
+    ops, program, _ = _made(project, start_command=STARTED, stop_command=answer)
+    ended: list[str] = []
+    monkeypatch.setattr(shell, "end_scope", lambda unit: ended.append(unit) or gone)
+    asked = {"command": "serve it", "folder": str(project), "background": True}
+
+    with request_scope(foreign=False, cancelled=lambda: True), pytest.raises(raised):
+        ops.run(asked)
+
+    (_, start, _), (name, stop, _) = program.calls
+    assert name == "stop_command"
+    assert (stop["id"], stop["whose"]) == (start["id"], start["whose"])
+    assert ended == ([] if answer else [start["unit"]])
+    ops.reset()
+    assert len(program.calls) == 2  # nothing is kept of it
 
 
 @pytest.mark.parametrize(

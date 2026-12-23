@@ -34,6 +34,7 @@ from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
 from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
+from jarvis_host.web.outgoing import NO_DETAILS
 from jarvis_host.webchat.edits import (
     DOCUMENTS,
     MAX_COPIES,
@@ -198,7 +199,10 @@ _WEB_HELP = {
     ),
     "weather": ("Weather for the user's specified location. Ask if no place was given."),
     "web_search": "Search with keywords. Set read to fetch top results. Credit snippets as such.",
-    "web_read": "Open by URL or result. After a challenge use another source.",
+    "web_read": (
+        "Open by URL or result. After a challenge use another source. "
+        + NO_DETAILS.format(person="user")
+    ),
     "reddit_search": (
         "Find Reddit discussions. Restrict subreddit only when named. Read via reddit_read."
     ),

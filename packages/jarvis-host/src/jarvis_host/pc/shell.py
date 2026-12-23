@@ -52,6 +52,9 @@ SETPRIV: str = contract.SHELL["programs"]["setpriv"]
 ENV: str = contract.SHELL["programs"]["env"]
 SH: str = contract.SHELL["programs"]["sh"]
 PATH: str = contract.SHELL["path"]
+# Runs where the command will, once that is tied to Jarvis: the command starts only if Jarvis, whose
+# process ID is the first argument, has not ended before the tie was made.
+STILL_THERE = '[ "$PPID" = "$1" ] || exit 1; shift; exec "$@"'
 STOP_WAIT_S = 10.0
 CHECK_S = 0.25  # how often a running command checks whether its request was stopped
 # The longest status line, the note that output was cut and the agent's wrapper around a result.
@@ -125,7 +128,7 @@ def run_in_scope(
     import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
 
     process = subprocess.Popen(
-        argv,
+        tied(argv),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -181,17 +184,27 @@ def _drain(stream: IO[bytes] | None, kept: bytearray, keep: int) -> None:
             kept.extend(chunk[:room])
 
 
+def tied(argv: list[str]) -> list[str]:
+    """`argv`, killed with the thread that starts it, and so with Jarvis, from its first moment.
+
+    That thread has to stay for as long as the command may run.
+    """
+    still_there = [SH, "-c", STILL_THERE, "jarvis", str(os.getpid())]
+    return [SETPRIV, "--pdeathsig", "KILL", "--", *still_there, *argv]
+
+
 def start_in_scope(argv: list[str], pass_fds: tuple[int, ...]) -> subprocess.Popen[bytes]:
     """Start a background command's scope, its output and errors together on one pipe.
 
     It is given the open files `pass_fds`, by number.
 
-    The caller keeps it and ends its scope (`end_scope`); nothing here waits for it.
+    The caller keeps it and ends its scope (`end_scope`); nothing here waits for it. It ends with
+    the thread that calls this (`tied`).
     """
     import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
 
     return subprocess.Popen(
-        argv,
+        tied(argv),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -234,6 +247,7 @@ def end_scope(unit: str) -> bool:
 def _end_scope(unit: str) -> bool:
     """Kill every process in the scope, then wait until the user manager no longer has it.
 
+    It is stopped as well: one whose launcher was killed as it was made stays, with nothing in it.
     True once the manager answers that the scope is gone; False if it never does in time or
     cannot be asked, so the caller can say so.
     """
@@ -243,14 +257,15 @@ def _end_scope(unit: str) -> bool:
     deadline = time.monotonic() + STOP_WAIT_S
     env = launcher_environment()
     try:
-        subprocess.run(
-            [SYSTEMCTL, "--user", "kill", "--signal=SIGKILL", scope],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=STOP_WAIT_S,
-            check=False,
-            env=env,
-        )
+        for end in (["kill", "--signal=SIGKILL"], ["stop", "--no-block"]):
+            subprocess.run(
+                [SYSTEMCTL, "--user", *end, scope],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=STOP_WAIT_S,
+                check=False,
+                env=env,
+            )
         while time.monotonic() < deadline:
             shown = subprocess.run(
                 [SYSTEMCTL, "--user", "show", "--property=ActiveState", "--value", scope],

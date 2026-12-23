@@ -17,6 +17,7 @@ from jarvis.memory import PRIVATE_ORIGINS, answered_calls
 from jarvis.operations import REMEMBERED_PRIVATE, Result
 from jarvis.pictures import Picture
 from jarvis.policy import Origin, action_hash
+from jarvis.redact import untyped_message
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -65,7 +66,7 @@ def kept_work(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     PC audio, without the words.
     """
     work = answered_calls([copy.deepcopy(dict(message)) for message in messages])
-    work = [without_pictures(message) for message in work]
+    work = [untyped_message(without_pictures(message)) for message in work]
     for message in work:
         message.pop("reasoning_content", None)
         if message.get("role") == "tool" and str(message.get("content")).startswith(_HEARD):

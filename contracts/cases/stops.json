@@ -1,0 +1,1168 @@
+[
+  {
+    "about": "the process that was listed, and others by its number",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "Orbit.exe", "parent": 1459, "exe": "/x/wine", "args": ["C:\\o\\Orbit.exe"]},
+      {"pid": 4244, "command": "longer-name-tha", "parent": 1459, "exe": "/x/longer-name-than-it"}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], null],
+      [[4242, "orbit", 500001], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]],
+      [[4242, "Orbit", 500000], ["operation", "PID 4242 is no longer the Orbit that was listed.", "Nothing was stopped.", "process"]],
+      [[4241, "orbit", 500000], ["operation", "PID 4241 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]],
+      [[4243, "Orbit", 500000], null],
+      [[4243, "Orbit.exe", 500000], ["operation", "PID 4243 is no longer the Orbit.exe that was listed.", "Nothing was stopped.", "process"]],
+      [[4244, "longer-name-than-it", 500000], null],
+      [[4244, "longer-name-tha", 500000], ["operation", "PID 4244 is no longer the longer-name-tha that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "what is never stopped, though it was listed",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 3001, "command": "pipewire", "parent": 1459},
+      {"pid": 3002, "command": "gvfsd-fuse", "parent": 1459},
+      {"pid": 3003, "command": "bash", "parent": 1459, "args": ["-bash"]},
+      {"pid": 3004, "command": "x", "parent": 1459, "cgroup": "0::/a/session-3.scope"},
+      {"pid": 3005, "command": "x", "parent": 1459, "cgroup": "0::/a/jarvis-strata.service"},
+      {"pid": 3006, "command": "x", "parent": 1459, "users": [1000, 0, 1000, 1000]},
+      {"pid": 3007, "command": "x", "parent": 77777},
+      {"pid": 3008, "command": "x", "parent": 2},
+      {"pid": 901, "command": "tool", "parent": 900}
+    ],
+    "windows": [],
+    "asked": [
+      [[3001, "pipewire", 500000], ["refused", "PID 3001 is never stopped: the sound server: every program's sound and Jarvis's microphone.", "", "tool_status"]],
+      [[3002, "gvfsd-fuse", 500000], ["refused", "PID 3002 is never stopped: GNOME's virtual file systems: mounts, the trash and network shares.", "", "tool_status"]],
+      [[3003, "bash", 500000], ["refused", "PID 3003 is never stopped: the login shell of a session.", "", "tool_status"]],
+      [[3004, "x", 500000], ["refused", "PID 3004 is never stopped: it belongs to the login session itself: stopping it can end the desktop.", "", "tool_status"]],
+      [[3005, "x", 500000], ["refused", "PID 3005 is never stopped: the model server Jarvis thinks with.", "", "tool_status"]],
+      [[3006, "x", 500000], ["refused", "PID 3006 is never stopped: it runs as another user, or with another user's rights.", "", "tool_status"]],
+      [[3007, "x", 500000], ["refused", "PID 3007 is never stopped: another user started it (or its parent cannot be seen): a session's leader.", "", "tool_status"]],
+      [[3008, "x", 500000], ["refused", "PID 3008 is never stopped: a kernel thread, part of Linux itself.", "", "tool_status"]],
+      [[1, "systemd", 500000], ["refused", "PID 1 is never stopped: PID 1, the system's service manager.", "", "tool_status"]],
+      [[1356, "systemd", 500000], ["refused", "PID 1356 is never stopped: another user started it (or its parent cannot be seen): a session's leader.", "", "tool_status"]],
+      [[1454, "start-hyprland", 500000], ["refused", "PID 1454 is never stopped: it started the desktop session.", "", "tool_status"]],
+      [[1459, "Hyprland", 500000], ["refused", "PID 1459 is never stopped: the compositor: stopping it ends the desktop session.", "", "tool_status"]],
+      [[900, "jarvis", 500000], ["refused", "PID 900 is never stopped: Jarvis itself, or a program Jarvis runs inside (its terminal or shell).", "", "tool_status"]],
+      [[901, "tool", 500000], null]
+    ]
+  },
+  {
+    "about": "every program that is never stopped, by its name",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 10000, "command": "systemd", "parent": 1459, "exe": "/usr/bin/systemd"},
+      {"pid": 10001, "command": "(sd-pam)", "parent": 1459, "exe": "/usr/bin/(sd-pam)"},
+      {"pid": 10002, "command": "dbus-daemon", "parent": 1459, "exe": "/usr/bin/dbus-daemon"},
+      {"pid": 10003, "command": "dbus-broker", "parent": 1459, "exe": "/usr/bin/dbus-broker"},
+      {"pid": 10004, "command": "dbus-broker-lau", "parent": 1459, "exe": "/usr/bin/dbus-broker-launch"},
+      {"pid": 10005, "command": "pipewire", "parent": 1459, "exe": "/usr/bin/pipewire"},
+      {"pid": 10006, "command": "pipewire-pulse", "parent": 1459, "exe": "/usr/bin/pipewire-pulse"},
+      {"pid": 10007, "command": "wireplumber", "parent": 1459, "exe": "/usr/bin/wireplumber"},
+      {"pid": 10008, "command": "hyprland", "parent": 1459, "exe": "/usr/bin/hyprland"},
+      {"pid": 10009, "command": "start-hyprland", "parent": 1459, "exe": "/usr/bin/start-hyprland"},
+      {"pid": 10010, "command": "xwayland", "parent": 1459, "exe": "/usr/bin/xwayland"},
+      {"pid": 10011, "command": "uwsm", "parent": 1459, "exe": "/usr/bin/uwsm"},
+      {"pid": 10012, "command": "waybar", "parent": 1459, "exe": "/usr/bin/waybar"},
+      {"pid": 10013, "command": "quickshell", "parent": 1459, "exe": "/usr/bin/quickshell"},
+      {"pid": 10014, "command": "hyprlock", "parent": 1459, "exe": "/usr/bin/hyprlock"},
+      {"pid": 10015, "command": "hypridle", "parent": 1459, "exe": "/usr/bin/hypridle"},
+      {"pid": 10016, "command": "voxtype", "parent": 1459, "exe": "/usr/bin/voxtype"},
+      {"pid": 10017, "command": "voxtype-audio-b", "parent": 1459, "exe": "/usr/bin/voxtype-audio-bridge"},
+      {"pid": 10018, "command": "voxtype-osd-qui", "parent": 1459, "exe": "/usr/bin/voxtype-osd-quickshell"},
+      {"pid": 10019, "command": "strata", "parent": 1459, "exe": "/usr/bin/strata"},
+      {"pid": 10020, "command": "jarvis", "parent": 1459, "exe": "/usr/bin/jarvis"},
+      {"pid": 10021, "command": "xdg-desktop-por", "parent": 1459, "exe": "/usr/bin/xdg-desktop-portal"},
+      {"pid": 10022, "command": "xdg-desktop-por", "parent": 1459, "exe": "/usr/bin/xdg-desktop-portal-hyprland"},
+      {"pid": 10023, "command": "xdg-desktop-por", "parent": 1459, "exe": "/usr/bin/xdg-desktop-portal-gtk"},
+      {"pid": 10024, "command": "xdg-document-po", "parent": 1459, "exe": "/usr/bin/xdg-document-portal"},
+      {"pid": 10025, "command": "xdg-permission-", "parent": 1459, "exe": "/usr/bin/xdg-permission-store"},
+      {"pid": 10026, "command": "gnome-keyring-d", "parent": 1459, "exe": "/usr/bin/gnome-keyring-daemon"},
+      {"pid": 10027, "command": "polkit-gnome-au", "parent": 1459, "exe": "/usr/bin/polkit-gnome-authentication-agent-1"},
+      {"pid": 10028, "command": "hyprpolkitagent", "parent": 1459, "exe": "/usr/bin/hyprpolkitagent"},
+      {"pid": 10029, "command": "dconf-service", "parent": 1459, "exe": "/usr/bin/dconf-service"},
+      {"pid": 10030, "command": "at-spi-bus-laun", "parent": 1459, "exe": "/usr/bin/at-spi-bus-launcher"},
+      {"pid": 10031, "command": "at-spi2-registr", "parent": 1459, "exe": "/usr/bin/at-spi2-registryd"},
+      {"pid": 10032, "command": "mako", "parent": 1459, "exe": "/usr/bin/mako"},
+      {"pid": 10033, "command": "swayosd-server", "parent": 1459, "exe": "/usr/bin/swayosd-server"},
+      {"pid": 10034, "command": "hyprsunset", "parent": 1459, "exe": "/usr/bin/hyprsunset"},
+      {"pid": 10035, "command": "walker", "parent": 1459, "exe": "/usr/bin/walker"},
+      {"pid": 10036, "command": "elephant", "parent": 1459, "exe": "/usr/bin/elephant"},
+      {"pid": 10037, "command": "fcitx5", "parent": 1459, "exe": "/usr/bin/fcitx5"},
+      {"pid": 10038, "command": "gvfsx", "parent": 1459, "exe": "/usr/bin/gvfsx"},
+      {"pid": 10039, "command": "omarchy-x", "parent": 1459, "exe": "/usr/bin/omarchy-x"}
+    ],
+    "windows": [],
+    "asked": [
+      [[10000, "systemd", 500000], ["refused", "PID 10000 is never stopped: the service manager: stopping it ends the session.", "", "tool_status"]],
+      [[10001, "(sd-pam)", 500000], ["refused", "PID 10001 is never stopped: part of the user's service manager.", "", "tool_status"]],
+      [[10002, "dbus-daemon", 500000], ["refused", "PID 10002 is never stopped: the message bus the desktop's programs talk over.", "", "tool_status"]],
+      [[10003, "dbus-broker", 500000], ["refused", "PID 10003 is never stopped: the message bus the desktop's programs talk over.", "", "tool_status"]],
+      [[10004, "dbus-broker-launch", 500000], ["refused", "PID 10004 is never stopped: the message bus the desktop's programs talk over.", "", "tool_status"]],
+      [[10005, "pipewire", 500000], ["refused", "PID 10005 is never stopped: the sound server: every program's sound and Jarvis's microphone.", "", "tool_status"]],
+      [[10006, "pipewire-pulse", 500000], ["refused", "PID 10006 is never stopped: the sound server's PulseAudio side, which most programs play through.", "", "tool_status"]],
+      [[10007, "wireplumber", 500000], ["refused", "PID 10007 is never stopped: the sound server's session manager.", "", "tool_status"]],
+      [[10008, "hyprland", 500000], ["refused", "PID 10008 is never stopped: the compositor: stopping it ends the desktop session.", "", "tool_status"]],
+      [[10009, "start-hyprland", 500000], ["refused", "PID 10009 is never stopped: starts and watches the compositor.", "", "tool_status"]],
+      [[10010, "xwayland", 500000], ["refused", "PID 10010 is never stopped: shows every X11 program at once, Wine and Proton games among them.", "", "tool_status"]],
+      [[10011, "uwsm", 500000], ["refused", "PID 10011 is never stopped: the session manager that runs the compositor.", "", "tool_status"]],
+      [[10012, "waybar", 500000], ["refused", "PID 10012 is never stopped: the bar at the top of the screen.", "", "tool_status"]],
+      [[10013, "quickshell", 500000], ["refused", "PID 10013 is never stopped: Omarchy's shell: the bar and its widgets.", "", "tool_status"]],
+      [[10014, "hyprlock", 500000], ["refused", "PID 10014 is never stopped: the lock screen: stopping it would unlock the session.", "", "tool_status"]],
+      [[10015, "hypridle", 500000], ["refused", "PID 10015 is never stopped: locks the screen when the PC is left alone.", "", "tool_status"]],
+      [[10016, "voxtype", 500000], ["refused", "PID 10016 is never stopped: Omarchy's dictation, which Jarvis listens through.", "", "tool_status"]],
+      [[10017, "voxtype-audio-bridge", 500000], ["refused", "PID 10017 is never stopped: part of Omarchy's dictation.", "", "tool_status"]],
+      [[10018, "voxtype-osd-quickshell", 500000], ["refused", "PID 10018 is never stopped: part of Omarchy's dictation.", "", "tool_status"]],
+      [[10019, "strata", 500000], ["refused", "PID 10019 is never stopped: the model server Jarvis thinks with.", "", "tool_status"]],
+      [[10020, "jarvis", 500000], ["refused", "PID 10020 is never stopped: Jarvis itself.", "", "tool_status"]],
+      [[10021, "xdg-desktop-portal", 500000], ["refused", "PID 10021 is never stopped: the desktop portal: file pickers, screen sharing and screenshots.", "", "tool_status"]],
+      [[10022, "xdg-desktop-portal-hyprland", 500000], ["refused", "PID 10022 is never stopped: the desktop portal's Hyprland side: screen sharing.", "", "tool_status"]],
+      [[10023, "xdg-desktop-portal-gtk", 500000], ["refused", "PID 10023 is never stopped: the desktop portal's GTK side: file pickers and settings.", "", "tool_status"]],
+      [[10024, "xdg-document-portal", 500000], ["refused", "PID 10024 is never stopped: gives sandboxed apps the files they were handed.", "", "tool_status"]],
+      [[10025, "xdg-permission-store", 500000], ["refused", "PID 10025 is never stopped: keeps the permissions the desktop portal granted.", "", "tool_status"]],
+      [[10026, "gnome-keyring-daemon", 500000], ["refused", "PID 10026 is never stopped: the keyring that holds saved passwords and logins.", "", "tool_status"]],
+      [[10027, "polkit-gnome-authentication-agent-1", 500000], ["refused", "PID 10027 is never stopped: asks for the password when a program needs rights.", "", "tool_status"]],
+      [[10028, "hyprpolkitagent", 500000], ["refused", "PID 10028 is never stopped: asks for the password when a program needs rights.", "", "tool_status"]],
+      [[10029, "dconf-service", 500000], ["refused", "PID 10029 is never stopped: stores the desktop's and GTK programs' settings.", "", "tool_status"]],
+      [[10030, "at-spi-bus-launcher", 500000], ["refused", "PID 10030 is never stopped: the accessibility bus: screen readers and assistive tools.", "", "tool_status"]],
+      [[10031, "at-spi2-registryd", 500000], ["refused", "PID 10031 is never stopped: the accessibility registry: screen readers and assistive tools.", "", "tool_status"]],
+      [[10032, "mako", 500000], ["refused", "PID 10032 is never stopped: shows the desktop's notifications.", "", "tool_status"]],
+      [[10033, "swayosd-server", 500000], ["refused", "PID 10033 is never stopped: shows the volume and brightness pop-ups.", "", "tool_status"]],
+      [[10034, "hyprsunset", 500000], ["refused", "PID 10034 is never stopped: the night light.", "", "tool_status"]],
+      [[10035, "walker", 500000], ["refused", "PID 10035 is never stopped: the app launcher.", "", "tool_status"]],
+      [[10036, "elephant", 500000], ["refused", "PID 10036 is never stopped: the app launcher's data service.", "", "tool_status"]],
+      [[10037, "fcitx5", 500000], ["refused", "PID 10037 is never stopped: the input method: typing in other scripts and languages.", "", "tool_status"]],
+      [[10038, "gvfsx", 500000], ["refused", "PID 10038 is never stopped: GNOME's virtual file systems: mounts, the trash and network shares.", "", "tool_status"]],
+      [[10039, "omarchy-x", 500000], ["refused", "PID 10039 is never stopped: one of Omarchy's own desktop helpers: its watchers and launchers.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "every unit that is never stopped, and a login's scope",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 11000, "command": "x", "parent": 1459, "cgroup": "0::/a/jarvis.service"},
+      {"pid": 11001, "command": "x", "parent": 1459, "cgroup": "0::/a/jarvis-strata.service"},
+      {"pid": 11002, "command": "x", "parent": 1459, "cgroup": "0::/a/jarvis-speech.service"},
+      {"pid": 11003, "command": "x", "parent": 1459, "cgroup": "0::/a/session-3.scope"},
+      {"pid": 11004, "command": "x", "parent": 1459, "cgroup": "0::/a/session-\u0663.scope"},
+      {"pid": 11005, "command": "x", "parent": 1459, "cgroup": "0::/a/session-x.scope"},
+      {"pid": 11006, "command": "x", "parent": 1459, "cgroup": "0::/a/session-.scope"}
+    ],
+    "windows": [],
+    "asked": [
+      [[11000, "x", 500000], ["refused", "PID 11000 is never stopped: Jarvis's voice service.", "", "tool_status"]],
+      [[11001, "x", 500000], ["refused", "PID 11001 is never stopped: the model server Jarvis thinks with.", "", "tool_status"]],
+      [[11002, "x", 500000], ["refused", "PID 11002 is never stopped: the speech models Jarvis talks with.", "", "tool_status"]],
+      [[11003, "x", 500000], ["refused", "PID 11003 is never stopped: it belongs to the login session itself: stopping it can end the desktop.", "", "tool_status"]],
+      [[11004, "x", 500000], ["refused", "PID 11004 is never stopped: it belongs to the login session itself: stopping it can end the desktop.", "", "tool_status"]],
+      [[11005, "x", 500000], null],
+      [[11006, "x", 500000], null]
+    ]
+  },
+  {
+    "about": "what Jarvis itself runs in, and what started the desktop",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 1357, "command": "tmux", "parent": 1356},
+      {"pid": 1358, "command": "zsh", "parent": 1357},
+      {"pid": 900, "command": "jarvis", "parent": 1358},
+      {"pid": 1454, "command": "starter", "parent": 1455},
+      {"pid": 1455, "command": "greeter", "parent": 1356},
+      {"pid": 901, "command": "tool", "parent": 900}
+    ],
+    "windows": [],
+    "asked": [
+      [[1357, "tmux", 500000], ["refused", "PID 1357 is never stopped: Jarvis itself, or a program Jarvis runs inside (its terminal or shell).", "", "tool_status"]],
+      [[1358, "zsh", 500000], ["refused", "PID 1358 is never stopped: Jarvis itself, or a program Jarvis runs inside (its terminal or shell).", "", "tool_status"]],
+      [[900, "jarvis", 500000], ["refused", "PID 900 is never stopped: Jarvis itself, or a program Jarvis runs inside (its terminal or shell).", "", "tool_status"]],
+      [[1454, "starter", 500000], ["refused", "PID 1454 is never stopped: it started the desktop session.", "", "tool_status"]],
+      [[1455, "greeter", 500000], ["refused", "PID 1455 is never stopped: it started the desktop session.", "", "tool_status"]],
+      [[901, "tool", 500000], null]
+    ]
+  },
+  {
+    "about": "processes of others, of the kernel and of nobody",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 3001, "command": "x", "parent": 1459, "users": [1001, 1001, 1001, 1001]},
+      {"pid": 3002, "command": "x", "parent": 1459, "users": [1000, 1001, 1000, 1000]},
+      {"pid": 3003, "command": "x", "parent": 1459, "users": [1000, 1000, 0, 1000]},
+      {"pid": 3004, "command": "x", "parent": 1459, "users": [1000, 1000, 1000, 0]},
+      {"pid": 3005, "command": "x", "parent": 3001},
+      {"pid": 3006, "command": "x", "parent": 77777},
+      {"pid": 3007, "command": "x", "parent": 1459, "flags": 2097152},
+      {"pid": 3008, "command": "x", "parent": 1459, "status": ""},
+      {"pid": 3009, "command": "x", "parent": 1459, "state": "Z"},
+      {"pid": 3010, "command": "x", "parent": 1459, "state": "X"},
+      {"pid": 3011, "command": "x", "parent": 1459, "state": "T"}
+    ],
+    "windows": [],
+    "asked": [
+      [[3001, "x", 500000], ["refused", "PID 3001 is never stopped: it runs as another user, or with another user's rights.", "", "tool_status"]],
+      [[3002, "x", 500000], ["refused", "PID 3002 is never stopped: it runs as another user, or with another user's rights.", "", "tool_status"]],
+      [[3003, "x", 500000], ["refused", "PID 3003 is never stopped: it runs as another user, or with another user's rights.", "", "tool_status"]],
+      [[3004, "x", 500000], ["refused", "PID 3004 is never stopped: it runs as another user, or with another user's rights.", "", "tool_status"]],
+      [[3005, "x", 500000], ["refused", "PID 3005 is never stopped: another user started it (or its parent cannot be seen): a session's leader.", "", "tool_status"]],
+      [[3006, "x", 500000], ["refused", "PID 3006 is never stopped: another user started it (or its parent cannot be seen): a session's leader.", "", "tool_status"]],
+      [[3007, "x", 500000], ["refused", "PID 3007 is never stopped: a kernel thread, part of Linux itself.", "", "tool_status"]],
+      [[3008, "x", 500000], ["operation", "PID 3008 is no longer the x that was listed.", "Nothing was stopped.", "process"]],
+      [[3009, "x", 500000], null],
+      [[3010, "x", 500000], null],
+      [[3011, "x", 500000], null]
+    ]
+  },
+  {
+    "about": "the number was used again: by the same program, later",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459, "start": 500001}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "the number was used again: by another program in the same tick",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "notes", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "the number was used again: by another program, later",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "notes", "parent": 1459, "start": 900000}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "the number was used again: by one that is never stopped",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "pipewire", "parent": 1459, "start": 900000}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "the number was used again: by another user's",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459, "start": 900000, "users": [1001, 1001, 1001, 1001]}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "the number is nobody's now",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4243, "command": "orbit", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "the program was replaced within its process",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "notes", "parent": 1459, "exe": "/usr/bin/notes", "args": ["/usr/bin/notes"]}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "PID 4242 is no longer the orbit that was listed.", "Nothing was stopped.", "process"]]
+    ]
+  },
+  {
+    "about": "no window list",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": null,
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "the window list could not be read, so nothing was stopped.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "no windows",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "a fullscreen game elsewhere",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "4", "name": "4"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "beside a fullscreen game",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]],
+      [[4243, "orbit-helper", 500000], null],
+      [[5000, "game", 500000], null],
+      [[5001, "other", 500000], null]
+    ]
+  },
+  {
+    "about": "a child's window counts, and its child's",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4244, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 1}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]],
+      [[4243, "orbit-helper", 500000], ["refused", "orbit-helper has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]],
+      [[4244, "sh", 500000], ["refused", "sh has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "its own fullscreen window, and its child's",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "a", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2},
+      {"pid": 4243, "title": "", "class": "b", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2},
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null],
+      [[4243, "orbit-helper", 500000], ["refused", "orbit-helper has a window beside the fullscreen a, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "", "name": ""}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "", "name": ""}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit"},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit"},
+      {"pid": 5000, "title": "", "class": "quake", "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "x"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": 7, "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "4", "name": "4"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": 7}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "4", "name": "4"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "a workspace without a name could be any",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "special:x", "name": "special:x"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "special:x", "name": "special:x"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": true}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": false}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 0, "fullscreenClient": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": -1}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": "2"}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 1.5}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": null}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "odd values for fullscreen",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "org.omarchy.terminal", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "org.omarchy.terminal", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2, "tags": ["game*"]}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen org.omarchy.terminal, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "org.omarchy.terminal", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2, "tags": ["game"]}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen org.omarchy.terminal, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "org.omarchy.terminal", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2, "tags": ["games", "x"]}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "org.omarchy.terminal", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2, "contentType": "game"}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen org.omarchy.terminal, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "steam_app_12", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen steam_app_12, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen window, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "\u200b", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen window, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "a game a game a game a game a game a game a game a game a game ", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen a game a game a game a game a game a gam, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "which fullscreen windows are a game's, and what it is called",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "{program}", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen {program}, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "the first of several games beside its first window",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "", "class": "orbit", "workspace": {"address": "5", "name": "5"}},
+      {"pid": 4243, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2},
+      {"pid": 5001, "title": "", "class": "doom", "workspace": {"address": "5", "name": "5"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen doom, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "windows of nobody",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5000, "command": "game", "parent": 1459},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 0, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": -1, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 99999, "title": "", "class": "orbit", "workspace": {"address": "3", "name": "3"}},
+      {"pid": 5000, "title": "", "class": "quake", "workspace": {"address": "3", "name": "3"}, "fullscreen": 2}
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  }
+]

@@ -415,7 +415,9 @@ def test_text_for_a_button_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("kind", ["password", "hidden", "file"])
-def test_typing_into_a_password_field_is_refused(tmp_path: Path, kind: str) -> None:
+def test_typing_into_a_field_that_may_not_be_typed_into_is_refused(
+    tmp_path: Path, kind: str
+) -> None:
     # In the accessibility tree a password field is a plain textbox.
     page = Page(refs=dict(PAGE_REFS), attrs={("e2", "type"): kind})
     setup = Setup(tmp_path, page)

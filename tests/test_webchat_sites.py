@@ -923,13 +923,14 @@ def test_site_expiration_defaults_limits_and_resume_routes(
         assert "online again" in pub_expired.json()["error"]
 
         monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-        assert (
-            owner.post(
+        # A server reads it as it starts.
+        with _running(tmp_path) as off, off.page(off.owner_cookie) as held:
+            refused = held.post(
                 "/api/sites/update",
                 json={"id": row["id"], "revision": listed["revision"], "action": "resume"},
-            ).status_code
-            == 400
-        )
+            )
+            assert refused.status_code == 400
+            assert refused.json()["error"] == "New releases are disabled."
         monkeypatch.delenv("JARVIS_DISABLE_SITE_RELEASES")
         assert (
             owner.post(

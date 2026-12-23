@@ -37,6 +37,26 @@
     "forecast_days": 7,
     "place_choices": 10
   },
+  "outgoing": {
+    "long_code": 32,
+    "mixed_code": 24,
+    "unseen": [
+      "034F",
+      "115F-1160",
+      "17B4-17B5",
+      "180B-180F",
+      "2065",
+      "2800",
+      "3164",
+      "FE00-FE0F",
+      "FFA0",
+      "FFF0-FFF8",
+      "13441-13442",
+      "16FE4",
+      "1D159",
+      "E0000-E0FFF"
+    ]
+  },
   "proxy": {
     "head_bytes": 16384,
     "head_s": 2.0,

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis.web.page import NoTextError, Page, PageError, canonical, site_of
+from jarvis_host.web.outgoing import Given
 from jarvis_host.web.searxng import ImageHit
 
 if TYPE_CHECKING:
@@ -131,7 +132,9 @@ class Found:
     read: OrderedDict[str, tuple[float, Page]] = field(
         default_factory=OrderedDict[str, tuple[float, Page]]
     )
+    # Addresses named so far, the model's own too. `given` are the ones it did not put together.
     urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    given: Given = field(default_factory=Given)
     posts: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     # What a search listed for each post: "r/<subreddit>: <title>", for a read the archive's
     # post look-up refuses while its comments still come.
@@ -163,6 +166,18 @@ class Found:
     # Look-ups of one request may run side by side; this guards what they remember.
     lock: threading.Lock = field(default_factory=threading.Lock)
     conversation: int = 0  # counts forgettings, so a page read meanwhile is not kept
+
+    def take(self, conversation: int, *texts: str) -> None:
+        """Remember the addresses in texts of a search or a page, unless forgotten meanwhile."""
+        if conversation == self.conversation:
+            self.given.from_web(*texts)
+
+    def was_given(self, address: str) -> bool:
+        """Whether the conversation gave this very address, and the model did not make it up."""
+        if address in self.given:
+            return True
+        with self.lock:
+            return address in self.listed.items.values()
 
     def why_not(self, *addresses: str) -> str:
         """Return why one of `addresses`, which no call named, may not be reached, or ""."""
