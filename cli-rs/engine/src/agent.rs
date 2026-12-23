@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -41,7 +42,7 @@ use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 use jarvis_contracts::TEXTS;
 pub use notes::named;
-pub use notes::overheard;
+pub use notes::{heard_at, overheard};
 pub use receipts::display_outcome;
 use receipts::{
     denial, local_receipt, masked, public_receipt, steered_first, tool_event, tool_receipt,
@@ -157,8 +158,8 @@ pub struct Runtime<H> {
     pub proof: Value,
     pub context: usize,
     pub selected: Option<String>,
-    /// Some of the request was heard in what the computer plays, each part marked by `overheard`.
-    pub heard_parts: bool,
+    /// Where the request holds words that were heard in what the computer plays (`heard_at`).
+    pub heard_parts: Vec<Range<usize>>,
     /// When this process took the request up.
     started: Instant,
     /// When the last answer of the model was asked for.
@@ -192,7 +193,7 @@ impl<H: Host> Runtime<H> {
             proof: Value::Null,
             context: 49152,
             selected: None,
-            heard_parts: false,
+            heard_parts: vec![],
             started: Instant::now(),
             step_began: Instant::now(),
             before: Duration::ZERO,

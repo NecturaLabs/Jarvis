@@ -231,7 +231,7 @@ impl Window {
         let room = rt.summary_room().0;
         let lines = format_work_lines(&tail[..end], result_limit(tail[..end].iter(), room / 2));
         let earlier = rt.host.conversation().turns().last();
-        let brief = task_brief(request, self.heard, earlier, room / 6);
+        let brief = task_brief(request, &self.heard, earlier, room / 6);
         if lines.is_empty() {
             return false;
         }

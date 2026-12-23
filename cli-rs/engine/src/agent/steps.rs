@@ -186,8 +186,8 @@ impl<H: Host> Runtime<H> {
     pub(super) fn steer(&mut self, progress: &mut Progress, words: Vec<Steer>) {
         let mut overheard = progress.state.overheard;
         for steer in words.iter().filter(|steer| steer.joins(&mut overheard)) {
-            let words = notes::kept(steer, &self.abilities.person);
-            progress.request.push_str(&format!("\n{words}"));
+            let heard = &mut progress.state.window.heard;
+            heard.join(&mut progress.request, steer, &self.abilities.person);
         }
         self.pass_on(progress, words);
     }
@@ -249,7 +249,7 @@ impl<H: Host> Runtime<H> {
         match steer.origin {
             Origin::User if std::mem::take(&mut state.overheard) => {
                 // From here on the request is the user's, and only their words name a target.
-                state.window.heard = Heard::Parts;
+                state.window.heard.all = false;
                 state.outside.append(&mut state.heard);
             }
             Origin::PcAudio => {

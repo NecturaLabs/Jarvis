@@ -1304,6 +1304,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The Rust engine no longer loads the first part of a guide a second time when the model asks for it by number.
 - A request that the model server turns down ends at once. On the Rust engine it was sent again for over two minutes.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
+  That now also holds for a request that was heard in PC audio and that you took over.
 - A name in `files.deny` now also shuts a file whose name stores an accent apart from its letter, as some systems do.
 - Jarvis Web's instructions no longer name `browser_preview` when you have switched it off.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
