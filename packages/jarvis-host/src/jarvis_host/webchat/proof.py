@@ -17,7 +17,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis import contract
-from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES
+from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES, PAGE_REFUSED, artifact_kind
 from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -599,6 +599,8 @@ class Proof:
         artifact = name.startswith("artifact_") or target.is_relative_to(
             self.edits.root / ARTIFACTS_DIR
         )
+        if name == "write_file" and artifact and artifact_kind(target.name) == "html":
+            raise OperationRefusedError(PAGE_REFUSED, category="target")
         if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
                 "The site request did not include a separate artifact. Reply in chat.",
