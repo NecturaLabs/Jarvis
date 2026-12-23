@@ -1407,7 +1407,8 @@ def test_words_added_after_a_restart_are_taken_once(line: Line) -> None:
     )
     assert taken == [1]
     assert steering.left() == ()
-    assert line.saved[-1]["steers"] == ["Only today.", "And briefly."]
+    # The engine says so once its checkpoint holds them, so a restart from now on knows them too.
+    assert line.saved[-1]["steers"] == ["Only today.", "And briefly.", "In metres."]
     line.ask(
         {"wait": "steer"},
         {"type": "steered", "ids": ["1"]},
