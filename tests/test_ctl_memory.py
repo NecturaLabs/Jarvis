@@ -457,6 +457,9 @@ def test_a_copy_that_stays_and_a_log_that_cannot_be_written_are_told(
     assert code == 1
 
 
-def test_the_sandbox_is_left_to_python(environment: Path, state: Path) -> None:
+def test_the_sandbox_shows_its_own_memories(same: Callable[..., Left], state: Path) -> None:
     write_private(state / "profile", "sandbox\n")
-    assert _rust(environment, [], "")[2] == 7
+    MemoryStore(paths.sandbox_state_dir() / "memory.sqlite").save("The sandbox is made of oak.")
+    assert "made of oak" in same().out
+    assert "Okafor" not in same("search", "dentist", "--agent").out
+    assert len(same("forget", "1", "--yes").rows) == len(MEMORIES)

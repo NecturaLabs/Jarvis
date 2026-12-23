@@ -21,6 +21,8 @@ pub struct Facts {
     pub games: Games,
     /// What starts a program, before its own name.
     pub launch: Vec<String>,
+    /// The variable whose value tells what was started for somebody heard in what the PC plays.
+    pub mark: String,
     /// What gives a web page to the user's browser, before the page's address.
     pub page_launcher: Vec<String>,
     /// Where a program opens when the user names no place.
