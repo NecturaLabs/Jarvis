@@ -240,6 +240,8 @@ impl Jarvis<'_> {
                 place: self.place.clone(),
                 values: setup.values.clone(),
                 limits: setup.limits.clone(),
+                channel: self.front.channel(),
+                offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
                 request: audit.request.clone(),
                 stop: stop.within(),
             };
