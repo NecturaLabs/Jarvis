@@ -159,9 +159,8 @@ def test_only_a_front_end_that_shows_the_list_is_offered_it() -> None:
     for via in (None, "ask", "speech-test"):
         other = offered_registry(config, [], "voice", coding=False, via=via, can_switch=False)
         assert other.get("todo_write") is None, via
-    for via in ("acp", "web"):  # the client's plan, and the list above the browser's reply
-        shown = offered_registry(config, [], "chat", coding=False, via=via, can_switch=False)
-        assert shown.get("todo_write") is not None, via
+    shown = offered_registry(config, [], "chat", coding=False, via="web", can_switch=False)
+    assert shown.get("todo_write") is not None  # the list above the browser's reply
 
 
 def test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compacting() -> None:

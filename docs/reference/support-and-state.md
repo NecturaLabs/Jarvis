@@ -46,7 +46,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `privacy.py`
 
-**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips, the sandbox's transcripts too when run in live (called by `build`, so by the voice service, the chat, `jarvisctl -p` and `jarvisctl acp`; never the voice library), `forget_voice_library` deletes the voice library for the chat's `/forget all`, and `kept`, `present` and `forget_everything` are `jarvisctl forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
+**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, the old host editor sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips, the sandbox's transcripts too when run in live (called by `build`, so by the voice service and `jarvisctl -p`; never the voice library), `forget_voice_library` deletes the voice library for the chat's `/forget all`, and `kept`, `present` and `forget_everything` are `jarvisctl forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
 
 ### `logline.py`
 
@@ -127,8 +127,7 @@ and on one that is neither a daemon nor listed there (`JOINED_THREADS`) as alway
 The look-up threads are not daemon threads either: the agent's thread waits for them within the step, each bounded by its own deadline, and Python joins any left at exit.
 
 `jarvisctl spotify-login` in Python runs a loopback HTTP server on its
-own thread (`jarvis-spotify-login`) until the callback arrives; in Rust it has no thread of its own. `jarvisctl acp` runs its prompts, requests,
-announcements and pushes on `acp-*` threads. A command that shows the model loading draws on two
+own thread (`jarvis-spotify-login`) until the callback arrives; in Rust it has no thread of its own. A command that shows the model loading draws on two
 `jarvis-loadbar` threads and reads the journal on `jarvis-strata-lines`. The Azure helper reads its
 audio on `azure-wake-input`.
 
@@ -195,15 +194,9 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
 | `_Probes._lock` | The last probe of a remote model server. |
 | `LoadBar._lock` (`loadbar.py`) | The load step last read from the journal. |
-| `_CodingFirst._lock` (`cli/frontends.py`) | `jarvisctl acp --coding`: one check and switch to the coding model at a time. |
 | `_Notices._lock` | The voice service's own lines waiting to be said. |
 | `Hub._lock` (`announce.py`) | The recent announcements, their numbers and the subscribers. |
 | `Subscription._ready` (`Condition`) | One subscriber's queue, its dropped count and whether it closed. |
-| `_Session.lock` (`acp.py`) | One ACP session: its request, waiting announcements, agents, model, effort and counts. |
-| `AcpServer._write_lock` | Writing a message to standard output, and a session's closing against it. |
-| `AcpServer._threads_lock` | The list of request threads `close` joins. |
-| `AcpServer._push_ready` (`Condition`) | The queue of announcements to push and the push thread. |
-| `AcpServer._feed_lock` | The announcement feed being read. |
 | `TokenStore._lock` (`spotify/auth.py`) | This process's refresh and save of the Spotify login. Other processes, `jarvis-tools` too, are kept out by a lock on `<token file>.lock`. |
 | `Found.lock` (`web/ops.py`) | What the look-ups remember: addresses, pages, posts and pictures. |
 | `WebOps._finding_home` | Looking up the home place once. |
@@ -245,18 +238,16 @@ Where one lock is held while another is taken; take them in this order.
 | `PcHearing._changed` | `VoiceLoop._hearing`, through the request's `cancelled` check; `PcHearing._changed` is also taken again by its own holder | `PcHearing.listen`, `PcHearing.stop` |
 | `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `_load_voice` (`cli/run.py`) |
 | `Hub._lock` | `Subscription._ready` | `Hub.publish`, `subscribe` |
-| `_Session.lock` | `AcpServer._write_lock`, `AcpServer._threads_lock`, `AuditLog._lock` | `AcpServer._cancel`, `_evict_idle`, `_prompt`, `_answered_here`, `_show`, `_clear` |
-| `_CodingFirst._lock` | `AcpServer._write_lock` (the "waking up" line) and `AuditLog._lock` (the model switch's records, `modes.switch_model`) | `_CodingFirst.ready` |
 | `Browser._lock` | `EgressProxy._lock`, `_IN_USE_LOCK` | The browser's commands, `Browser._shut` |
 | `WebOps._finding_home` | `OpenMeteo._lock` | `WebOps._home_point` |
 
 An audit watcher (`AuditLog.watching`) runs on the recording thread, under whatever locks that thread
-holds; in `jarvisctl acp` it takes `AcpServer._write_lock`. `AuditLog`, `Transcript`, `ActionRate`,
+holds. `AuditLog`, `Transcript`, `ActionRate`,
 `TokenStore` and `Answering` take a file lock while holding their own lock.
 
 ## Voice and chat as two channels
 
-`jarvisctl run` (voice) and a written session (`jarvisctl acp`, Jarvis Web) are separate processes, each
+`jarvisctl run` (voice) and a written session (Jarvis Web) are separate processes, each
 with its own agent, memory, registry and limits (`[agent]` and `[chat]`, `[coding.voice]` and
 `[coding.chat]`); the Spotify login, the boundaries
 (`boundaries.classes`, the `max_actions` cap counted across processes), `[files]`, `[persona]`
@@ -266,8 +257,8 @@ and the model are shared on purpose. They never block each other unless the owne
   audit event it writes with `via` `voice` (`activity.VOICE_VIA`).
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
-  service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice
-  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `restart_when_pending` in `cli/run.py`); a
+  service that a setting needs is left as a note the voice
+  service acts on once idle (`restart_when_pending` in `cli/run.py`); a
   pause unloads the model only while holding off new requests and once none is answering in any process
   (`Controls._unload_when_idle`). A mode switch that restarts Strata still waits for every request
   (`modes.Answering`).
@@ -295,9 +286,8 @@ those of the conversations.
 
 | File (state folder) | Module | Version | Newer or unreadable file |
 |---|---|---|---|
-| `conversation.json`, `chat-conversation.json`, `acp-sessions/*.memory.json` | `memory.py` | 1 | set aside |
+| `conversation.json`, `chat-conversation.json` | `memory.py` | 1 | set aside |
 | `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
-| `acp-sessions/<session>.json` (a kept session's model and effort) | `acp.py` | 1 | set aside |
 | `schedule.json` | `schedule.py`, `host-rs/schedule/` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
 | `notes.json` | `notes.py`, `host-rs/tools-memory/src/notes.rs` | 1 | set aside by the next change, under the lock |
 | `persona.json` | `persona.py`, `host-rs/tools-memory/src/persona.rs` | 1 | set aside by the next change, under the lock |
@@ -314,11 +304,10 @@ long-term memory (`memory.sqlite`, a SQLite file with its own `user_version`: `l
 newer Jarvis wrote and leaves it in place), the
 token and key files (`secretfile.py`), the files Strata writes or reads (`strata-ready.json`, the run
 configs), and the plugins' `.seen.json` in the data folder, which reads anything but its exact shape as empty.
-Nor two small lists that processes share by locking the file itself and rewriting it in place, which the atomic
-replace `StateFile` writes with would break: `actions.json` (when the latest actions ran, `ratelimit.py`) and
-`t3-pushed.json` (which announcements went to which T3 Code project folder, `t3push.py`). Neither holds words of
-yours or a version. A damaged one counts as empty and is written again, not set aside; each process also keeps
-its own action count, so the cap never lifts. `jarvisctl forget --everything` deletes both.
+Nor a small list that processes share by locking the file itself and rewriting it in place, which the atomic
+replace `StateFile` writes with would break: `actions.json` (when the latest actions ran, `ratelimit.py`). It holds no words of
+yours and no version. A damaged one counts as empty and is written again, not set aside; each process also keeps
+its own action count, so the cap never lifts. `jarvisctl forget --everything` deletes it.
 
 ## Security-sensitive code
 

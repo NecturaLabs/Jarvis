@@ -22,7 +22,7 @@ holds transcripts too: the same rule applies.
   `request`, `result`, `note`, `args` or `reason` fields: whatever is printed enters a hosted model's context.
 - Group by request: a `request` event starts one; the `model_call`, `tool_call` and `tool_result` events after
   it with the same `via` belong to it, and `reply` ends it (`seconds` is the whole request).
-- `via` tells the channel (`voice`, `chat`, `acp`, `ask`); `origin` tells who spoke (`owner_speech`,
+- `via` tells the channel (`voice`, `web`, `ask`; older logs also `chat` and `acp`); `origin` tells who spoke (`owner_speech`,
   `pc_audio`, ...). Keep the owner's requests apart from PC audio and scheduled ones.
 
 ## Common questions

@@ -4,8 +4,7 @@
 
 use std::{
     collections::HashMap,
-    env,
-    path::{Path, PathBuf, absolute},
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
 };
@@ -29,14 +28,13 @@ const WITHIN: Duration = Duration::from_secs(10);
 /// The words of a settings file.
 const ORIGIN: &str = "file";
 /// The sections of the settings that something is told of.
-const TOLD: [&str; 9] = [
+const TOLD: [&str; 8] = [
     "persona",
     "audio",
     "strata",
     "model",
     "boundaries",
     "shell",
-    "acp",
     "privacy",
     "data_dir",
 ];
@@ -157,26 +155,6 @@ fn filled_in(desk: &Desk) -> Option<Value> {
     }))
 }
 
-/// Every folder that programs are looked for in, from wherever the one who looks is.
-fn search(place: &Place) -> String {
-    let folders = env::split_paths(&place.search).filter_map(|folder| {
-        let folder = if folder.as_os_str().is_empty() {
-            env::current_dir()
-        } else {
-            absolute(folder)
-        };
-        folder.ok()?.into_os_string().into_string().ok()
-    });
-    folders.collect::<Vec<_>>().join(":")
-}
-
-/// The folder of T3 Code.
-fn t3(place: &Place) -> PathBuf {
-    let set = env::var_os("T3CODE_HOME").filter(|set| !set.is_empty());
-    let folder = set.map_or_else(|| place.home().join(".t3"), PathBuf::from);
-    absolute(&folder).unwrap_or(folder)
-}
-
 pub struct Guides {
     library: Option<Arc<Library>>,
     session: String,
@@ -204,11 +182,6 @@ impl Guides {
             "write_roots": opened.write_roots,
             "workspace": opened.workspace,
         });
-        let program = settings["acp"]["t3_command"].as_str();
-        if let Some(program) = program.filter(|program| program.contains('/')) {
-            // The toolbox may be in another folder.
-            settings["acp"]["t3_command"] = json!(absolute(program).ok()?);
-        }
         let session = Some(&self.session).filter(|session| !session.is_empty());
         let transcripts = Path::new(&place.state).join("transcripts");
         Some(json!({
@@ -227,7 +200,6 @@ impl Guides {
             "state": place.state,
             "session": session.map(|session| transcripts.join(format!("{session}.jsonl"))),
             "model": null,
-            "t3": {"home": t3(place), "search": search(place)},
         }))
     }
 

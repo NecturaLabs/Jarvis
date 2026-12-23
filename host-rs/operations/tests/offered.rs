@@ -41,13 +41,7 @@ fn there(guides: Shelf) -> There {
     }
 }
 
-const FRONTS: [Front; 5] = [
-    Front::Voice,
-    Front::Ask,
-    Front::SpeechTest,
-    Front::Acp,
-    Front::Web,
-];
+const FRONTS: [Front; 4] = [Front::Voice, Front::Ask, Front::SpeechTest, Front::Web];
 const EVERYTHING: &str = "[audio]\nlisten_to_pc = true\n[shell]\nenabled = true\n[coding.shell]\nenabled = true\n\
                           [chat]\ntools = \"routed\"\nbrowser = true\n[agent]\nbrowser = true\n\
                           [spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\n";
@@ -59,8 +53,10 @@ fn every_definition_can_be_filled_in() {
     let there = there(Shelf::of_web());
     let mut seen = std::collections::BTreeSet::new();
     for coding in [false, true] {
-        for front in FRONTS {
-            let tools = offered(&Ask::of(front, coding, &settings, &there)).unwrap();
+        let chat = Ask::of_channel(Channel::Chat, coding, &settings, &there);
+        let fronts = FRONTS.map(|front| Ask::of(front, coding, &settings, &there));
+        for ask in fronts.into_iter().chain([chat]) {
+            let tools = offered(&ask).unwrap();
             assert_eq!(tools.last().unwrap().name, "no_action");
             for tool in tools {
                 let whole = tool.schema().to_string() + &tool.first_note;
@@ -84,7 +80,7 @@ fn a_tool_that_is_switched_off_is_not_offered_and_leaves_its_group() {
     );
     let there = there(Shelf::default());
     let names = |settings| {
-        let tools = offered(&Ask::of(Front::Acp, false, settings, &there)).unwrap();
+        let tools = offered(&Ask::of(Front::Web, false, settings, &there)).unwrap();
         let groups = groups(&tools);
         let names: Vec<_> = tools.into_iter().map(|tool| tool.name).collect();
         (names, groups)

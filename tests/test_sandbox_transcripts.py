@@ -70,7 +70,7 @@ def _seed_both() -> None:
 def _run(
     script: list[dict[str, Any]],
     *,
-    via: str = "acp",
+    via: str = "ask",
     origin: Origin = Origin.OWNER_SPEECH,
     scheduled: bool = False,
 ) -> ScriptedModel:
@@ -115,7 +115,7 @@ def test_the_sandbox_keeps_every_store_it_writes_in_its_own_state_folder(sandbox
     assert not paths.transcripts_dir().is_relative_to(paths.live_state_dir() / "transcripts")
 
 
-@pytest.mark.parametrize("via", ["acp", "voice"])
+@pytest.mark.parametrize("via", ["ask", "voice"])
 def test_the_sandbox_reads_nothing_of_lives_memory_notes_or_transcripts(
     sandbox: None, via: str
 ) -> None:

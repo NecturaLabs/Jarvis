@@ -76,8 +76,7 @@
       "test_agent_recall.py::test_a_memory_that_bears_on_the_owners_request_follows_its_words",
       "test_agent_recall.py::test_with_a_picture_the_memory_follows_the_words_in_the_text_part",
       "test_app.py::test_the_built_agent_recalls_what_bears_on_the_owners_request[voice]",
-      "test_app.py::test_the_built_agent_recalls_what_bears_on_the_owners_request[ask]",
-      "test_app.py::test_the_built_agent_recalls_what_bears_on_the_owners_request[acp]"
+      "test_app.py::test_the_built_agent_recalls_what_bears_on_the_owners_request[ask]"
     ]
   },
   {

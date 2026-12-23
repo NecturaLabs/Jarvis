@@ -42,8 +42,8 @@ class AgentModes:
     def restyle(self, chat: ChatConfig) -> None:
         """Build each mode's setup from `chat` from now on: what the chat's settings became.
 
-        The agent already has the change for the mode it is in (`Agent.set_thinking`,
-        `Agent.set_system`); this keeps it when the mode changes.
+        The agent already has the change for the mode it is in (`Agent.set_system`); this keeps it
+        when the mode changes.
         """
         self._chat = chat
         self._made.clear()
@@ -167,15 +167,13 @@ def voice_modes(
     switcher: mode_state.Switcher | None,
     setup: Callable[[mode_state.Mode, ChatConfig | None], Setup],
     *,
-    fixed: mode_state.Mode | None,
     pc_enabled: Callable[[], bool] | None,
     with_pc: Callable[[mode_state.Mode, bool], Setup],
 ) -> AgentModes | None:
     """Select the setup for each mode and the running voice service's PC input state."""
     if pc_enabled is not None:
-        if switcher is None and fixed is None:
-            fixed = "normal"
+        fixed: mode_state.Mode | None = "normal" if switcher is None else None
         return AgentModes(
             switcher, _pick_live_setup(pc_enabled, with_pc), fixed=fixed, live_setup=True
         )
-    return AgentModes(switcher, setup, fixed=fixed) if switcher is not None or fixed else None
+    return None if switcher is None else AgentModes(switcher, setup)

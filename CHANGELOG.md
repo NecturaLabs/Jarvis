@@ -1498,6 +1498,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
+  that starts `jarvisctl acp` has to start `jarvis acp` instead
+  ([ADR 0088](docs/adr/0088-the-terminal-client-is-the-only-acp-front.md)). `jarvisctl -p` stays.
+- Announcements no longer go into T3 Code, and Jarvis never runs its `t3` command or reads its folder. The `[acp]`
+  settings are gone, and the host no longer reads `chat.archive_keep`, which only `jarvisctl acp` used. A configuration
+  that still has them works and says that they can be removed.
+- The conversations that `jarvisctl acp` kept, in `~/.local/state/jarvis-host/acp-sessions/`, are deleted once they are
+  older than `privacy.keep_days`, or all at once by `jarvisctl forget --everything`. You may also delete the folder yourself.
 - The settings `engine` and `engine_accounts` under `[webchat]`, with the Python worker they chose. The Rust engine
   answers everyone in Jarvis Web. A configuration that still has them works and gives a warning that names them.
 - `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your

@@ -1,4 +1,4 @@
-"""Whole requests of the voice, `acp` and `-p` with the tools in Rust, as by default, and in Python.
+"""Whole requests of the voice and `-p`, with the tools in Rust, as by default, and in Python.
 
 `JARVIS_TOOLS_PROGRAM=<host-rs target>/release/jarvis-tools uv run pytest
 tests/test_tools_default.py`.
@@ -75,7 +75,7 @@ _MEANT: Final = {
     "temperatures, disks, disk health and uptime": "temperatures, disks and uptime",
     ', "disk_health"': "",
 }
-_FRONTS: Final = ("jarvis", "acp", "ask")
+_FRONTS: Final = ("jarvis", "ask")
 
 
 class _Player(ListModel):

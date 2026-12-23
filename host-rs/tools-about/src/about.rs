@@ -2,8 +2,6 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
-    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -56,7 +54,6 @@ pub struct Here {
     pub session: Option<PathBuf>,
     /// The model that answers, when it is not told from the settings.
     pub model: Option<String>,
-    pub t3: T3Place,
 }
 
 /// How much one request may do.
@@ -76,16 +73,6 @@ pub struct Limits {
 pub enum Detail {
     Condensed,
     Full,
-}
-
-/// Where T3 Code would be.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct T3Place {
-    /// Its folder.
-    pub home: PathBuf,
-    /// Where programs are looked for, as in `PATH`.
-    pub search: String,
 }
 
 #[derive(Deserialize)]
@@ -130,12 +117,6 @@ struct Folders {
     read_roots: Vec<String>,
     write_roots: Vec<String>,
     workspace: String,
-}
-
-#[derive(Deserialize)]
-struct Acp {
-    t3_command: String,
-    push_to_t3: bool,
 }
 
 #[derive(Deserialize)]
@@ -289,45 +270,6 @@ impl Privacy {
     }
 }
 
-/// Whether a program is there to run. None is started.
-fn runs(command: &str, search: &str) -> bool {
-    let is_there = |path: &Path| {
-        let found = fs::metadata(path);
-        found.is_ok_and(|found| !found.is_dir() && found.permissions().mode() & 0o111 != 0)
-    };
-    if command.contains('/') {
-        return is_there(Path::new(command));
-    }
-    let mut folders = search.split(':').filter(|folder| !folder.is_empty());
-    !command.is_empty() && folders.any(|folder| is_there(&Path::new(folder).join(command)))
-}
-
-impl Acp {
-    /// Whether T3 Code is on this computer and what is sent to it, and how to have it.
-    fn lines(&self, place: &T3Place) -> [String; 2] {
-        let there = runs(&self.t3_command, &place.search);
-        let pushing = yes(self.push_to_t3);
-        let pushing = [("pushing", &*pushing)];
-        if !there && !place.home.is_dir() {
-            let cannot = if self.push_to_t3 {
-                say("t3_none_pushing", &[])
-            } else {
-                String::new()
-            };
-            let plain = say("t3_none", &[("pushing", &cannot)]);
-            return [plain, say("t3_none_detail", &pushing)];
-        }
-        let state = match (self.push_to_t3, there) {
-            (true, true) => "t3_pushing",
-            (true, false) => "t3_cannot",
-            (false, true) => "t3_not_pushing",
-            (false, false) => "t3_would_fail",
-        };
-        let plain = say("t3", &[("state", &say(state, &[]))]);
-        [plain, say("t3_detail", &pushing)]
-    }
-}
-
 impl Here {
     fn section<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
         T::deserialize(self.settings.get(name)?).ok()
@@ -401,7 +343,6 @@ impl Here {
         let boundaries: Boundaries = self.section("boundaries")?;
         let shell: Shell = self.section("shell")?;
         let folders: Folders = self.section("files")?;
-        let acp: Acp = self.section("acp")?;
         let privacy: Privacy = self.section("privacy")?;
         let data = self.settings.get("data_dir")?.as_str()?;
         let strata = Strata::read(&self.settings, Mode::Normal)?;
@@ -418,7 +359,6 @@ impl Here {
         };
         let (model, model_details) = self.model(&strata);
         let (wake, wake_model) = audio.wake();
-        let [t3, t3_detail] = acp.lines(&self.t3);
         let program = [
             ("name", &*persona.name),
             ("version", &self.version),
@@ -438,7 +378,6 @@ impl Here {
             say("files_plain", &[("shell", &yes(shell.enabled))]),
             self.limits.line(),
             privacy.line(),
-            t3,
             say("asked", &[]),
             say("details", &[]),
             say("licence", &[]),
@@ -459,7 +398,6 @@ impl Here {
             ("data", data),
         ];
         lines.push(say("places", &about));
-        lines.push(t3_detail);
         if let Some(session) = self.session.as_ref().filter(|_| privacy.transcripts) {
             let folder = self.state.join("transcripts");
             let about = [
@@ -494,17 +432,5 @@ mod tests {
         let mut more = asked;
         more["model"] = "some-model".into();
         assert!(Web::deserialize(&more).is_err());
-    }
-
-    #[test]
-    fn a_program_is_looked_for_as_a_shell_does() {
-        let home = tempfile::tempdir().unwrap();
-        let path = home.path().join("t3");
-        let search = format!("/nonexistent:{}", home.path().display());
-        fs::write(&path, "").unwrap();
-        assert!(!runs("t3", &search));
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(runs("t3", &search) && runs(path.to_str().unwrap(), ""));
-        assert!(!runs("t3", "") && !runs("", &search) && !runs("/nonexistent/t3", &search));
     }
 }

@@ -344,7 +344,7 @@ impl Jarvis<'_> {
         let setup = works.calls.setup;
         let today = jiff::ZonedDateTime::now().date();
         let instructions =
-            setup.instructions(self.place, today, "") + &setup.earlier(self.place, session);
+            setup.instructions(self.place, today) + &setup.earlier(self.place, session);
         let persona = Path::new(&self.place.state).join("persona.json");
         let language = notes::language(&persona);
         let mut parts = vec![json!({"text": words, "origin": "user"})];

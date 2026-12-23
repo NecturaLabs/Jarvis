@@ -35,12 +35,13 @@ from jarvis.posixutil import (
 from jarvis.secretfile import private_folder
 from jarvis.statefile import StateFile
 from jarvis_host import services
-from jarvis_host.choices import MODES, Mode
+from jarvis_host.choices import MODES as MODES  # ruff: ignore[useless-import-alias] - re-export
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from jarvis.config import Config, RequestConfig
+    from jarvis_host.choices import Mode
 
 log = logging.getLogger(__name__)
 
@@ -216,23 +217,6 @@ def own_model(config: Config) -> bool:
 def model_name(config: Config, mode: Mode) -> str:
     """Return the name of the model `mode` serves, from its run config."""
     return services.model_name(effective(config, mode))
-
-
-def list_name(config: Config, mode: Mode) -> str:
-    """Return what a model list calls `mode`'s model, in a few words even when it is not ready."""
-    return services.model_title(effective(config, mode)) or f"{mode.capitalize()} model not ready"
-
-
-def model_titles(config: Config) -> dict[Mode, str]:
-    """Return each mode's `list_name`, for a list that may show nothing else about the mode.
-
-    When both come out the same, the mode goes first, so a name that is cut off still tells
-    them apart.
-    """
-    names: dict[Mode, str] = {mode: list_name(config, mode) for mode in MODES}
-    if len(set(names.values())) == len(names):
-        return names
-    return {mode: f"{mode.capitalize()} \N{MIDDLE DOT} {name}" for mode, name in names.items()}
 
 
 def mark_used(now: float | None = None) -> None:

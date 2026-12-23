@@ -143,7 +143,7 @@
     },
     "image_search": {
       "description": "Search for pictures of something to show the owner. Returns titles and an image_id for each; show one with show_image.",
-      "offered": {"channel": "chat", "not_to": ["acp"]},
+      "offered": {"channel": "chat"},
       "parameters": {
         "type": "object",
         "properties": {
@@ -168,7 +168,7 @@
     },
     "show_image": {
       "description": "Show the owner a picture that image_search or web_read returned, by its image_id. You can't see it yourself.",
-      "offered": {"channel": "chat", "not_to": ["acp"]},
+      "offered": {"channel": "chat"},
       "parameters": {
         "type": "object",
         "properties": {"image_id": {"type": "string", "minLength": 1, "maxLength": 12}},
@@ -182,7 +182,7 @@
     },
     "media_download": {
       "description": "Download a video, or only its sound, from a web address the owner gave, into Downloads. Runs in the background and says when done. No playlists or live.",
-      "offered": {"not_to": ["ask", "speech-test", "acp", "web"]},
+      "offered": {"not_to": ["ask", "speech-test", "web"]},
       "parameters": {
         "type": "object",
         "properties": {

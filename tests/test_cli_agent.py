@@ -129,8 +129,8 @@ def test_a_failed_command_says_so_and_carries_its_errors(
 
 @pytest.mark.parametrize(
     "argv",
-    [["acp"], ["-p", "hello"], ["logs"], ["run"], ["spotify-login"], ["forget", "--everything"]],
-    ids=["acp", "print", "logs", "run", "spotify-login", "forget"],
+    [["-p", "hello"], ["logs"], ["run"], ["spotify-login"], ["forget", "--everything"]],
+    ids=["print", "logs", "run", "spotify-login", "forget"],
 )
 def test_an_interactive_command_refuses_the_agent_format(
     argv: list[str], capsys: pytest.CaptureFixture[str]

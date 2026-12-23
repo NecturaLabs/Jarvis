@@ -17,7 +17,7 @@ from rust_relay import Nowhere, Relay
 
 from jarvis import profiles
 from jarvis.agent import Limits
-from jarvis_host import about, services, t3push
+from jarvis_host import about, services
 from jarvis_host.app import files_boundary
 from jarvis_host.rustabout import RustAboutOps
 
@@ -77,15 +77,6 @@ class SureOps(RustAboutOps):
         if said is None:
             pytest.fail(f"the program has no answer to {name}")
         ANSWERED.append(name)
-        return said
-
-    @override
-    def _here(self) -> dict[str, Any]:
-        said = super()._here()
-        if program := t3push.shutil.which("t3"):  # a test says so, whatever is there
-            path = self.folder / Path(program).name
-            path.touch(0o755)
-            said["t3"]["search"] = str(self.folder)
         return said
 
     @override

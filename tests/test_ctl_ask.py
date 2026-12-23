@@ -87,8 +87,6 @@ def keeps_old_files(side: Side) -> None:
             path.write_text("{}", encoding="utf-8")
             when = time.time() - age
             os.utime(path, (when, when))
-    # A conversation counts from its main file.
-    os.utime(state / "acp-sessions/jarvis-0123456789ab.conversation.json")
     elsewhere = side.root / "elsewhere"
     elsewhere.mkdir()
     (elsewhere / "own.wav").write_text("", encoding="utf-8")
