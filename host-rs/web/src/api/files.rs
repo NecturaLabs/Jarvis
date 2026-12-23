@@ -24,6 +24,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said, gateway};
 use crate::{
+    door::Call,
     link::{Held, Question},
     query::Query,
     store::{clock, inside::Inside, usage::Way},
@@ -597,7 +598,11 @@ fn access(told: &Value, held: Option<Held>) -> anyhow::Result<Access> {
 /// What a browser gets that asked for a page of its own: a refusal must not take the place of the
 /// page, and with it what is being written there.
 pub(super) fn shown(asked: &Asked<'_>, said: Said) -> Said {
-    if asked.call.navigates && said.status != StatusCode::OK {
+    shown_to(asked.call, said)
+}
+
+pub(super) fn shown_to(call: &Call, said: Said) -> Said {
+    if call.navigates && said.status != StatusCode::OK {
         Said::empty(StatusCode::NO_CONTENT, Vec::new())
     } else {
         said
@@ -654,7 +659,14 @@ fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePerm
             "application/octet-stream"
         }
         .to_owned(),
-        body: Content::Pieces { size, taken },
+        body: Content::Pieces(
+            super::Pieces {
+                size,
+                taken,
+                until: None,
+            }
+            .into(),
+        ),
         extra: vec![attachment(name)],
         sign_in: None,
     }

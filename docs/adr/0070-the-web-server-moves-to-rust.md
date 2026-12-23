@@ -115,6 +115,12 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - The Python server still gives each account one dictation and one detector, because the page's own go through it.
     They are free again before the client hears that a dictation is over.
   - The sound of a dictation waits in the client's socket while earlier sound is worked on, as before.
+  - Each answer of the speech models has a limit (`contracts/limits.json`, `listen.answer_s` and `speech.speaking_s`), and
+    so has opening them. While the program waits it also hears the client leave and checks the sign-in, and it checks
+    once more before it passes on words, the wake word or a reply. The Python server sees the closed socket and ends the
+    work. A model that hangs keeps the account's place for up to 30 seconds more.
+  - A spoken reply is passed on in pieces, within `speech.sending_s`. The account's place to speak is free when the
+    last piece is out or the client has left.
 - The program also has everything about an account's Spotify but the tools of a chat: the client's
   `/gateway/v1/spotify/*`, and the sign-in at Spotify that the page or the client begins.
   - It does the operations itself with the crate `tools-spotify` (ADR 0075) and starts no `jarvis-tools` for them.

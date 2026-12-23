@@ -30,7 +30,7 @@ use super::{
 };
 use crate::{
     api::{
-        Answer, Api, Content, Halt, LARGEST_BODY, Said,
+        Answer, Api, Content, Halt, LARGEST_BODY, Pieces, Said,
         known::{Known, all, can_be_read, length_in_python, nests_deeper},
     },
     door::Wanted,
@@ -804,7 +804,14 @@ impl Exchange for Http {
         if let (Some(first), Some(taken)) = (self.first.take(), self.taken.take()) {
             let mut said = whole(200, Bytes::new());
             "text/event-stream".clone_into(&mut said.kind);
-            said.body = Content::Pieces { size: None, taken };
+            said.body = Content::Pieces(
+                Pieces {
+                    size: None,
+                    taken,
+                    until: None,
+                }
+                .into(),
+            );
             said.extra = extra;
             let _ = first.send(said);
         }

@@ -10,17 +10,19 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use bytes::{Bytes, BytesMut};
 use http::StatusCode;
 use jarvis_contracts::{Json, LIMITS};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     runtime::Handle,
+    sync::mpsc,
     task::spawn_blocking,
-    time::{Instant, sleep_until},
+    time::{Instant, sleep_until, timeout, timeout_at},
 };
 
 use super::{Guest, TEXTS};
 use crate::{
-    api::{Answer, Api, Asked, Content, Halt, Said, files},
+    api::{Answer, Api, Asked, Content, Halt, Pieces, Said, files},
+    door::{Call, Wanted},
     link::{Question, Talk},
     socket::{Gone, NO_TEXT, NORMAL, Socket},
     store::{hex, sha256},
@@ -47,6 +49,13 @@ const IDLE: Duration = seconds(OWN.at("idle_s"));
 const WAKE_IDLE: Duration = seconds(WAKE.at("idle_s"));
 /// How often a client that waits for the wake word hears that the server is there.
 const ALIVE: Duration = seconds(WAKE.at("alive_s"));
+/// How long the models may take to open, or to answer a piece of sound.
+const ANSWER: Duration = seconds(OWN.at("answer_s"));
+/// How long a text may take to be spoken, and then to be sent.
+const SPEAKING: Duration = seconds(LIMITS.at("speech").at("speaking_s"));
+const SENDING: Duration = seconds(LIMITS.at("speech").at("sending_s"));
+const SIGNED_OUT: &str = "signed out";
+const NO_ANSWER: &str = "stopped listening";
 /// How often the sign-in is checked again.
 const CHECK: Duration = seconds(OWN.at("check_s"));
 const LONGEST_COMMAND: usize = OWN.at("text_bytes").whole();
@@ -62,6 +71,13 @@ const fn seconds(limit: Json) -> Duration {
     Duration::from_secs(limit.whole() as u64)
 }
 
+/// What is said when the speech models do not answer. Nothing is handed on then: the same server
+/// would let the client wait without end.
+fn silent() -> Said {
+    let words = TEXTS.at("speech_silent").words();
+    Said::error(StatusCode::SERVICE_UNAVAILABLE, words)
+}
+
 /// What the Python server refused, if it did.
 fn refused(answer: &Value) -> anyhow::Result<Option<Said>> {
     let Some(status) = answer.get("status").and_then(Value::as_u64) else {
@@ -75,7 +91,9 @@ fn refused(answer: &Value) -> anyhow::Result<Option<Said>> {
 impl Api {
     /// Whether a wake word can be listened for here, and how the client finds speech.
     pub(super) fn wake_info(&self, asked: &Asked<'_>, _: &str) -> Answer {
-        let info = self.ask(Question::WakeInfo)?;
+        let Ok(info) = self.ask(Question::WakeInfo) else {
+            return Ok(silent());
+        };
         let said = refused(&info)?.unwrap_or_else(|| Said::json(StatusCode::OK, &info));
         Ok(files::shown(asked, said))
     }
@@ -94,32 +112,18 @@ impl Api {
         Ok(files::shown(asked, said))
     }
 
-    /// A text spoken in the voice the account chose.
-    pub(super) fn speech(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        if let Some(said) = refused(&self.ask(Question::Voice)?)? {
-            return Ok(files::shown(asked, said));
-        }
-        let text = asked.words("text").unwrap_or_default();
-        let said = if strip(text).is_empty() || text.chars().count() > LONGEST_TEXT {
-            let words = TEXTS.at("no_words").words();
-            let words = words.replace("{most}", &LONGEST_TEXT.to_string());
-            Said::error(StatusCode::BAD_REQUEST, &words)
-        } else {
-            self.given(Question::Speak {
-                request: asked.request,
-                profile,
-                text: strip(text),
-                opus: asked.words("format") == Some("opus"),
-            })?
-        };
-        Ok(files::shown(asked, said))
-    }
-
     /// The bytes the Python server gives for a question, or what it says instead.
     fn given(&self, question: Question<'_>) -> anyhow::Result<Said> {
         Handle::current().block_on(async {
-            let mut talk = self.link.talk(question).await?;
-            let (about, _) = talk.answer().await?;
+            let begins = async {
+                let mut talk = self.link.talk(question).await?;
+                let (about, _) = talk.answer().await?;
+                anyhow::Ok((talk, about))
+            };
+            let Ok(begun) = timeout(ANSWER, begins).await else {
+                return Ok(silent());
+            };
+            let (mut talk, about) = begun?;
             if let Some(said) = refused(&about)? {
                 return Ok(said);
             }
@@ -128,7 +132,10 @@ impl Api {
             let size = usize::try_from(size)?;
             let mut whole = BytesMut::with_capacity(size);
             while whole.len() < size {
-                whole.extend_from_slice(&talk.answer().await?.1);
+                let Ok(more) = timeout(ANSWER, talk.answer()).await else {
+                    return Ok(silent());
+                };
+                whole.extend_from_slice(&more?.1);
             }
             Ok(Said {
                 status: StatusCode::OK,
@@ -139,6 +146,168 @@ impl Api {
             })
         })
     }
+}
+
+impl Api {
+    /// A text spoken in the voice the account chose. It ends when its computer leaves or is signed
+    /// out. With the account.
+    pub(in crate::api) async fn speech(
+        self: &Arc<Self>,
+        wanted: &Wanted,
+        body: &[u8],
+        request: &str,
+    ) -> (Answer, String) {
+        let Some(call) = &wanted.call else {
+            return (Err(Halt::HandOn), String::new());
+        };
+        let account = match self.still_known(&call.bearer, request).await {
+            Ok(Ok(account)) => account,
+            Ok(Err((said, account))) => return (Ok(files::shown_to(call, said)), account),
+            Err(halt) => return (Err(halt), String::new()),
+        };
+        let said = self.spoken(call, body, request, &account).await;
+        (said.map(|said| files::shown_to(call, said)), account)
+    }
+
+    /// The account whose computer asks, or what it is told and which account it is of.
+    async fn still_known(
+        self: &Arc<Self>,
+        bearer: &str,
+        request: &str,
+    ) -> Result<Result<String, (Said, String)>, Halt> {
+        let (api, bearer, request) = (Arc::clone(self), bearer.to_owned(), request.to_owned());
+        let known = spawn_blocking(move || api.known(&bearer, &request)).await;
+        let known = known.map_err(|_| Halt::HandOn)??;
+        Ok(known.map(|computer| computer.profile))
+    }
+
+    async fn spoken(
+        self: &Arc<Self>,
+        call: &Call,
+        body: &[u8],
+        request: &str,
+        account: &str,
+    ) -> Answer {
+        // What is not a plain object is for the Python server to refuse.
+        let body: Map<String, Value> = serde_json::from_slice(body).map_err(|_| Halt::HandOn)?;
+        let Some(voice) = self.link.ask(Question::Voice).await else {
+            return Ok(silent());
+        };
+        let voice: Value = serde_json::from_slice(&voice).map_err(|_| Halt::HandOn)?;
+        if let Some(said) = refused(&voice)? {
+            return Ok(said);
+        }
+        let words = |name: &str| body.get(name).and_then(Value::as_str).unwrap_or_default();
+        let text = words("text");
+        if strip(text).is_empty() || text.chars().count() > LONGEST_TEXT {
+            let words = TEXTS.at("no_words").words();
+            let words = words.replace("{most}", &LONGEST_TEXT.to_string());
+            return Ok(Said::error(StatusCode::BAD_REQUEST, &words));
+        }
+        let begins = async {
+            let speaks = Question::Speak {
+                request,
+                profile: account,
+                text: strip(text),
+                opus: words("format") == "opus",
+            };
+            let mut talk = self.link.talk(speaks).await?;
+            let (about, _) = talk.answer().await?;
+            anyhow::Ok((talk, about))
+        };
+        // Whoever was signed out meanwhile gets nothing of it.
+        let looks = || async {
+            match self.still_known(&call.bearer, request).await {
+                Ok(Ok(same)) if same == account => Ok(()),
+                Ok(Ok(_)) => Err(Err(Halt::Broken(anyhow::anyhow!("another account")))),
+                Ok(Err((said, _))) => Err(Ok(said)),
+                Err(halt) => Err(Err(halt)),
+            }
+        };
+        let (talk, about) = match watched(begins, SPEAKING, looks).await {
+            Ok(Some(begun)) => begun?,
+            Ok(None) => {
+                let words = TEXTS.at("unspoken").words();
+                return Ok(Said::error(StatusCode::SERVICE_UNAVAILABLE, words));
+            }
+            Err(answer) => return answer,
+        };
+        if let Some(said) = refused(&about)? {
+            return Ok(said);
+        }
+        let words = |name| about.get(name).and_then(Value::as_str).unwrap_or_default();
+        let size = about.get("size").and_then(Value::as_u64).unwrap_or(0);
+        let until = Instant::now() + SENDING;
+        Ok(Said {
+            status: StatusCode::OK,
+            kind: words("kind").to_owned(),
+            body: Content::Pieces(
+                Pieces {
+                    size: Some(size),
+                    taken: passed_on(talk, size, until),
+                    until: Some(until),
+                }
+                .into(),
+            ),
+            extra: vec![files::attachment(words("name"))],
+            sign_in: None,
+        })
+    }
+}
+
+/// What `work` comes to, or nothing when it takes longer than `longest`. `looks` is asked again and
+/// again meanwhile, and once more at the end: its error comes first.
+async fn watched<T, E, Look>(
+    work: impl Future<Output = T>,
+    longest: Duration,
+    looks: impl Fn() -> Look,
+) -> Result<Option<T>, E>
+where
+    Look: Future<Output = Result<(), E>>,
+{
+    tokio::pin!(work);
+    let ends = Instant::now() + longest;
+    loop {
+        let done = timeout_at(ends.min(Instant::now() + CHECK), &mut work).await;
+        looks().await?;
+        match done {
+            Ok(done) => return Ok(Some(done)),
+            Err(_) if Instant::now() < ends => {}
+            Err(_) => return Ok(None),
+        }
+    }
+}
+
+/// Passes `size` bytes on as fast as they are taken, so that little of them is held here. The talk,
+/// and with it the account's one place, ends when the last of them was sent or nobody takes more.
+fn passed_on(mut talk: Talk, size: u64, until: Instant) -> mpsc::Receiver<Bytes> {
+    let (pieces, taken) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let passes = async {
+            let mut left = size;
+            while left > 0 {
+                let (_, piece) = talk.answer().await.ok()?;
+                left = left.checked_sub(piece.len() as u64)?;
+                if piece.is_empty() {
+                    return None;
+                }
+                pieces.send(piece).await.ok()?;
+            }
+            pieces.send(Bytes::new()).await.ok()
+        };
+        tokio::select! {
+            passed = passes => {
+                if passed.is_some() {
+                    let _ = timeout_at(until, pieces.closed()).await;
+                }
+            }
+            () = pieces.closed() => {}
+            () = sleep_until(until) => {}
+        }
+        drop(pieces); // without its last word the reply ends as a broken one
+        talk.over().await;
+    });
+    taken
 }
 
 /// A socket on which a computer is listened to.
@@ -184,6 +353,13 @@ impl Guest {
         } else {
             self.dictation(query == "request=1").await
         };
+        // It may have been signed out while the models were loaded.
+        let same = self.api.still_known(&self.bearer, &self.request).await;
+        match same.map_err(Err)? {
+            Ok(account) if account == self.account => {}
+            Ok(_) => return Err(Err(Halt::HandOn)),
+            Err((said, _)) => return Err(Ok(said)),
+        }
         match talk {
             Ok(Ok(talk)) => Ok(Voice {
                 guest: self,
@@ -205,8 +381,15 @@ impl Guest {
     }
 
     async fn talk(&self, question: Question<'_>) -> anyhow::Result<Result<Talk, Said>> {
-        let mut talk = self.api.link.talk(question).await?;
-        let (first, _) = talk.answer().await?;
+        let begins = async {
+            let mut talk = self.api.link.talk(question).await?;
+            let (first, _) = talk.answer().await?;
+            anyhow::Ok((talk, first))
+        };
+        let Ok(begun) = timeout(ANSWER, begins).await else {
+            return Ok(Err(silent()));
+        };
+        let (talk, first) = begun?;
         Ok(refused(&first)?.map_or(Ok(talk), Err))
     }
 
@@ -274,6 +457,8 @@ struct Client<S> {
     text: Vec<u8>,
     /// What came right after some sound.
     next: Option<Result<Heard, Stop>>,
+    /// What came after that, when it is sound.
+    after: Option<Result<Heard, Stop>>,
     /// When the sign-in is checked again.
     check: Instant,
 }
@@ -285,6 +470,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             socket,
             text: Vec::new(),
             next: None,
+            after: None,
             check: Instant::now() + CHECK,
         }
     }
@@ -297,13 +483,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
     async fn hear(&mut self, until: Instant) -> Result<Heard, Stop> {
         loop {
             if Instant::now() >= self.check {
-                let is_signed_in = Arc::clone(&self.is_signed_in);
-                if !matches!(spawn_blocking(move || is_signed_in()).await, Ok(true)) {
-                    return Err(Stop::Because("signed out"));
-                }
-                self.check = Instant::now() + CHECK;
+                self.look().await?;
             }
             if let Some(next) = self.next.take() {
+                self.next = self.after.take();
                 return next;
             }
             tokio::select! {
@@ -313,6 +496,66 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             }
             if Instant::now() >= until {
                 return Ok(Heard::Nothing);
+            }
+        }
+    }
+
+    /// Whether it is still signed in: an error when not.
+    async fn look(&mut self) -> Result<(), Stop> {
+        let is_signed_in = Arc::clone(&self.is_signed_in);
+        if !matches!(spawn_blocking(move || is_signed_in()).await, Ok(true)) {
+            return Err(Stop::Because(SIGNED_OUT));
+        }
+        self.check = Instant::now() + CHECK;
+        Ok(())
+    }
+
+    /// Keeps what came while the models were asked, for `hear` to tell.
+    fn keep(&mut self, heard: Heard) {
+        if let (Some(Ok(Heard::Sound(sound))), Heard::Sound(more)) = (&mut self.next, &heard) {
+            sound.extend_from_slice(more);
+        } else if self.next.is_none() {
+            self.next = Some(Ok(heard));
+        } else {
+            self.after = Some(Ok(heard));
+        }
+    }
+
+    /// What the models say to `words` and `sound`, unless that takes longer than `longest`, or the
+    /// client leaves or is signed out first. Of what it says meanwhile a little is kept.
+    async fn asked(
+        &mut self,
+        talk: &mut Talk,
+        words: Value,
+        sound: &[u8],
+        longest: Duration,
+    ) -> Result<Value, Stop> {
+        let ends = Instant::now() + longest;
+        let answers = async {
+            talk.say(words, sound).await?;
+            Ok::<_, anyhow::Error>(talk.answer().await?.0)
+        };
+        tokio::pin!(answers);
+        loop {
+            let has_room = match &self.next {
+                None => true,
+                Some(Ok(Heard::Sound(sound))) => self.after.is_none() && sound.len() < AT_ONCE,
+                Some(_) => false,
+            };
+            let heard = tokio::select! {
+                biased;
+                answer = &mut answers => return Ok(answer?),
+                heard = piece(&mut self.socket, &mut self.text), if has_room => Some(heard),
+                () = sleep_until(ends.min(self.check)) => None,
+            };
+            if let Some(heard) = heard {
+                self.keep(heard?);
+            }
+            if Instant::now() >= ends {
+                return Err(Stop::Because(NO_ANSWER));
+            }
+            if Instant::now() >= self.check {
+                self.look().await?;
             }
         }
     }
@@ -388,13 +631,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                         gone = Instant::now() + WAKE_IDLE;
                         continue;
                     }
-                    ear.say(json!({}), &whole).await?;
-                    let (heard, _) = ear.answer().await?;
+                    let heard = self.asked(ear, json!({}), &whole, ANSWER).await?;
                     if let Some(error) = heard.get("error") {
                         self.say(&json!({"type": "error", "error": error}));
                         return Err(Stop::Because("stopped listening"));
                     }
                     if let Some(frame) = heard.get("frame").and_then(Value::as_u64) {
+                        self.look().await?;
                         let frame = usize::try_from(frame).unwrap_or(0);
                         self.say(&json!({"type": "wake", "phrase": heard.get("phrase")}));
                         return Ok(burst.after(whole, (frame + 1) * FRAME));
@@ -414,8 +657,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             End::Failed(error) => json!({"type": "error", "error": error}),
             End::Over(rest) => {
                 self.socket.flush().await?;
-                talk.say(json!({"end": true}), &rest).await?;
-                let (last, _) = talk.answer().await?;
+                let last = self.asked(&mut talk, json!({"end": true}), &rest, LATE);
+                let last = last.await?;
+                self.look().await?;
                 match (last.get("final"), last.get("error")) {
                     (Some(words), _) => json!({"type": "final", "text": words, "clip": ""}),
                     (None, error) => json!({"type": "error", "error": error}),
@@ -440,14 +684,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                     return Ok(End::Over(sound)); // what is heard at the end is all of it
                 }
                 size += sound.len();
-                talk.say(json!({}), &sound).await?;
+                let heard = self.asked(talk, json!({}), &sound, ANSWER).await?;
                 sound.clear();
-                let (heard, _) = talk.answer().await?;
                 if let Some(error) = heard.get("error") {
                     return Ok(End::Failed(error.clone()));
                 }
                 let words = heard.get("words").and_then(Value::as_str);
                 if let Some(words) = words.filter(|words| !words.is_empty() && *words != shown) {
+                    self.look().await?;
                     words.clone_into(&mut shown);
                     self.say(&json!({"type": "words", "text": words}));
                 }
@@ -709,6 +953,167 @@ mod tests {
         assert!((CHECK..CHECK * 2).contains(&began.elapsed()));
         drop(listened);
         sends.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn models_that_do_not_answer_are_given_up() {
+        let burst = [
+            frame(1, br#"{"type": "burst_start"}"#),
+            frame(2, &[1; FRAME]),
+        ]
+        .concat();
+        let sound = frame(2, &[1; 500]);
+        let stop = frame(1, br#"{"type": "stop"}"#);
+        for (says, wakes, longest) in [
+            (burst, true, ANSWER),
+            (sound, false, ANSWER),
+            (stop, false, LATE),
+        ] {
+            let (mut listened, mut computer, _) = client();
+            let (mut talk, _python) = Talk::pair();
+            computer.write_all(&says).await.unwrap();
+            let began = Instant::now();
+            let ended = if wakes {
+                listened.waited(&mut talk).await.map(drop)
+            } else {
+                listened.dictate(talk, BytesMut::new(), Asks::Page).await
+            };
+            assert_eq!(ended, Err(Stop::Because(NO_ANSWER)));
+            assert_eq!(began.elapsed().as_secs(), longest.as_secs());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_voice_that_does_not_answer_is_given_up_and_who_is_signed_out_hears_first() {
+        let (mut talk, mut python) = Talk::pair();
+        let began = Instant::now();
+        let done = watched(talk.answer(), SPEAKING, || async { Ok::<_, ()>(()) }).await;
+        assert!(matches!(done, Ok(None)));
+        assert_eq!(began.elapsed().as_secs(), SPEAKING.as_secs());
+
+        let looks = || async {
+            if began.elapsed() < SPEAKING + CHECK * 3 {
+                Ok(())
+            } else {
+                Err("signed out")
+            }
+        };
+        let done = watched(talk.answer(), SPEAKING, looks).await;
+        assert_eq!(done.err(), Some("signed out"));
+        assert_eq!(began.elapsed().as_secs(), (SPEAKING + CHECK * 3).as_secs());
+
+        python.say(json!({}), b"private").await.unwrap();
+        let done = watched(talk.answer(), SPEAKING, looks).await;
+        assert_eq!(done.err(), Some("signed out"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_leaves_or_is_signed_out_waits_for_no_model() {
+        let (mut listened, mut computer, _) = client();
+        let (mut talk, _python) = Talk::pair();
+        computer.write_all(&frame(2, &[1; 500])).await.unwrap(); // it is read, and then its end
+        drop(computer);
+        let ended = listened.asked(&mut talk, json!({}), b"", ANSWER).await;
+        assert_eq!(ended, Err(Stop::Gone));
+
+        let (mut listened, _computer, is_signed_in) = client();
+        let (mut talk, _python) = Talk::pair();
+        is_signed_in.store(false, Ordering::Relaxed);
+        let began = Instant::now();
+        let ended = listened.asked(&mut talk, json!({}), b"", ANSWER).await;
+        assert_eq!(ended, Err(Stop::Because(SIGNED_OUT)));
+        assert_eq!(began.elapsed().as_secs(), CHECK.as_secs());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn who_was_signed_out_since_the_last_look_is_told_nothing_that_was_heard() {
+        for (answer, wakes) in [
+            (json!({"words": "private"}), false),
+            (json!({"final": "private"}), false),
+            (json!({"frame": 0, "phrase": "private"}), true),
+        ] {
+            let (mut listened, mut computer, is_signed_in) = client();
+            let (mut talk, mut python) = Talk::pair();
+            let says = if wakes {
+                [
+                    frame(1, br#"{"type": "burst_start"}"#),
+                    frame(2, &[1; FRAME]),
+                ]
+                .concat()
+            } else if answer.get("final").is_some() {
+                frame(1, br#"{"type": "stop"}"#)
+            } else {
+                frame(2, &[1; 500])
+            };
+            computer.write_all(&says).await.unwrap();
+            let python = tokio::spawn(async move {
+                python.answer().await.unwrap();
+                is_signed_in.store(false, Ordering::Relaxed);
+                python.say(answer, &[]).await.unwrap();
+                python
+            });
+            let ended = if wakes {
+                listened.waited(&mut talk).await.map(drop)
+            } else {
+                listened.dictate(talk, BytesMut::new(), Asks::Page).await
+            };
+            assert_eq!(ended, Err(Stop::Because(SIGNED_OUT)));
+            drop(python.await.unwrap());
+            listened.socket.flush().await.unwrap();
+            assert!(!told(computer, listened).await.contains("private"));
+        }
+    }
+
+    #[tokio::test]
+    async fn what_comes_while_the_models_work_is_heard_after_it_in_its_order() {
+        let (mut listened, mut computer, _) = client();
+        let (mut talk, mut python) = Talk::pair();
+        for says in [
+            frame(2, b"ab"),
+            frame(2, b"cd"),
+            frame(1, br#"{"type": "stop"}"#),
+        ] {
+            computer.write_all(&says).await.unwrap();
+        }
+        let answers = tokio::spawn(async move {
+            python.answer().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            python.say(json!({"words": ""}), &[]).await.unwrap();
+            python
+        });
+        listened
+            .asked(&mut talk, json!({}), b"", ANSWER)
+            .await
+            .unwrap();
+        let until = Instant::now() + IDLE;
+        let Ok(Heard::Sound(sound)) = listened.hear(until).await else {
+            panic!("the sound is first");
+        };
+        assert_eq!(&sound[..], b"abcd");
+        let next = listened.hear(until).await;
+        assert!(matches!(next, Ok(Heard::Command(command)) if command == "stop"));
+        drop(answers.await.unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_that_nobody_takes_ends_with_its_time() {
+        let (talk, mut python) = Talk::pair();
+        let until = Instant::now() + SENDING;
+        let mut taken = passed_on(talk, 9, until);
+        python.say(json!({}), b"abc").await.unwrap();
+        python.say(json!({}), b"def").await.unwrap();
+        python.say(json!({}), b"ghi").await.unwrap();
+        assert_eq!(taken.recv().await.unwrap(), "abc");
+        assert!(python.answer().await.is_err(), "the talk is over");
+        assert!(Instant::now() >= until);
+        let mut rest = Vec::new();
+        while let Some(piece) = taken.recv().await {
+            rest.push(piece);
+        }
+        assert!(
+            rest.iter().all(|piece| !piece.is_empty()),
+            "it was not whole: {rest:?}"
+        );
     }
 
     #[test]

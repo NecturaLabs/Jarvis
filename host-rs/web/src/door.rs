@@ -190,7 +190,7 @@ impl Door {
                     }
                     match said.body {
                         Content::Whole(_) => told.answered(wanted, said.status),
-                        Content::Pieces { .. } => told.sending(wanted, said.status),
+                        Content::Pieces(_) => told.sending(wanted, said.status),
                     }
                     Answered::Reply(self.reply(wanted, said))
                 }
@@ -283,7 +283,7 @@ impl Door {
         let hello = &self.hello;
         let length = match &said.body {
             Content::Whole(body) => Some(body.len() as u64),
-            Content::Pieces { size, .. } => *size,
+            Content::Pieces(pieces) => pieces.size,
         };
         let caching = match length {
             Some(_) => "no-store",
@@ -340,7 +340,7 @@ fn bare(said: Said) -> Reply {
     ];
     headers.push(match &said.body {
         Content::Whole(body) => ("Content-Length", body.len().to_string()),
-        Content::Pieces { .. } => ("Transfer-Encoding", "chunked".to_owned()),
+        Content::Pieces(_) => ("Transfer-Encoding", "chunked".to_owned()),
     });
     headers.extend(said.extra);
     Reply {

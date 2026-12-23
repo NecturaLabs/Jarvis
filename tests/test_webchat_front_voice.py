@@ -92,11 +92,11 @@ def pairs(tmp_path: Path) -> Generator[tuple[Pair, Pair]]:
         serving(tmp_path / "python", rust=False) as python,
         serving(tmp_path / "rust", rust=True) as rust,
     ):
-        yield _with_speech(python, tmp_path), _with_speech(rust, tmp_path)
+        yield with_speech(python, tmp_path), with_speech(rust, tmp_path)
         assert not [head for head in rust.handed_on if head.startswith(b"GET /gateway/v1/")]
 
 
-def _with_speech(side: Side, folder: Path) -> Pair:
+def with_speech(side: Side, folder: Path) -> Pair:
     detector = _Detector()
     models = Models(
         lambda _s: "play some jazz",
@@ -463,7 +463,7 @@ def test_what_a_computer_asks_of_voice_is_answered_the_same(
         def fails(*_given: object, error: type[Exception] = error) -> bytes:
             raise error
 
-        monkeypatch.setattr(Speech, "say", fails)
+        monkeypatch.setattr(Speech, "spoken", fails)
         _alike(pairs, "POST", VOICE, "tester", {"text": "Hello."})
     monkeypatch.setattr(Speech, "can_speak", lambda _self: False)
     assert " 503 " in _alike(pairs, "POST", VOICE, "tester", {"text": "Hello."})

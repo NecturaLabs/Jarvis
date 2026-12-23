@@ -8,7 +8,7 @@ pub mod chat;
 mod messages;
 pub mod model;
 mod trust;
-mod voice;
+pub mod voice;
 
 use std::{
     sync::{Arc, atomic::AtomicBool},
@@ -79,6 +79,11 @@ pub fn is_call(path: &str) -> bool {
     path == COMPLETIONS
 }
 
+/// Whether its work ends when its computer leaves.
+pub fn ends_with_its_computer(path: &str) -> bool {
+    is_call(path) || path == voice::SPEECH
+}
+
 /// The most bytes a request for `path` may send.
 pub fn largest_body(path: &str) -> usize {
     match path {
@@ -126,7 +131,7 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "usage") => Api::own_usage,
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
-        (true, "chat/completions") | (false, "chat/ws" | "listen" | "wake-listen") => {
+        (true, "chat/completions" | "speech") | (false, "chat/ws" | "listen" | "wake-listen") => {
             |_, _, _| Err(Halt::HandOn)
         }
         (false, "spotify/status") => Api::spotify_status,
@@ -135,7 +140,6 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "spotify/action") => Api::spotify_action,
         (false, "wake") => Api::wake_info,
         (false, "vad/model") => Api::vad_model,
-        (true, "speech") => Api::speech,
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
         (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
         (false, "workspace/download") => Api::download,
@@ -261,7 +265,11 @@ impl Api {
     }
 
     /// The computer with an access token, or why it gets nothing and which account it is of.
-    fn known(&self, bearer: &str, request: &str) -> anyhow::Result<Result<Holder, (Said, String)>> {
+    pub(super) fn known(
+        &self,
+        bearer: &str,
+        request: &str,
+    ) -> anyhow::Result<Result<Holder, (Said, String)>> {
         let refused = |account: Option<&String>, status, kind, words| {
             told::refused(request, account, "gateway-call", kind);
             Said::json(status, &json!({"error": {"message": words, "type": kind}}))

@@ -58,6 +58,8 @@
     "no_call": "Send a chat completion.",
     "no_words": "Send non-empty text of at most {most} chars.",
     "no_socket": "No chat socket is available.",
+    "unspoken": "Jarvis could not speak that reply.",
+    "speech_silent": "Jarvis's speech is not answering. Try again shortly.",
     "running": "Another call from this account is still running.",
     "busy": "The server is busy. Try again shortly.",
     "model_unreached": "Could not connect to the model server.",

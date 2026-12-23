@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
-    time::timeout,
+    time::{timeout, timeout_at},
 };
 
 use crate::{
@@ -144,7 +144,7 @@ where
             Ok(Gathered::Whole) => {
                 let body = whole.slice(head..head + length);
                 let answer = door.answer(&wanted, body, &mut told);
-                if api::gateway::is_call(&wanted.path) {
+                if api::gateway::ends_with_its_computer(&wanted.path) {
                     tokio::select! {
                         answered = answer => answered,
                         () = left(&mut client) => return Ok(()),
@@ -159,7 +159,7 @@ where
         match answered {
             Answered::Reply(reply) => {
                 drop(whole); // its place is free while the answer is sent
-                let watches = api::gateway::is_call(&wanted.path);
+                let watches = api::gateway::ends_with_its_computer(&wanted.path);
                 if write_reply(&mut client, reply, watches).await? {
                     told.ok();
                 } else {
@@ -241,26 +241,44 @@ async fn write_reply(
     }
     head.push_str("\r\n");
     write(client, head.as_bytes()).await?;
-    let is_whole = match reply.body {
+    let until = match &reply.body {
+        Content::Pieces(pieces) => pieces.until,
+        Content::Whole(_) => None,
+    };
+    let sent = write_body(client, reply.body, watches);
+    let is_whole = match until {
+        Some(until) => timeout_at(until, sent).await??,
+        None => sent.await?,
+    };
+    client.shutdown().await?;
+    Ok(is_whole)
+}
+
+async fn write_body(
+    client: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    body: Content,
+    watches: bool,
+) -> io::Result<bool> {
+    Ok(match body {
         Content::Whole(body) => {
             write(client, &body).await?;
             true
         }
-        Content::Pieces { size, mut taken } => loop {
+        Content::Pieces(mut pieces) => loop {
             let piece = tokio::select! {
                 biased;
-                piece = taken.recv() => piece,
+                piece = pieces.taken.recv() => piece,
                 () = left(client), if watches => return Err(io::ErrorKind::ConnectionAborted.into()),
             };
             match piece {
                 None => break false,
                 Some(piece) if piece.is_empty() => {
-                    if size.is_none() {
+                    if pieces.size.is_none() {
                         write(client, LAST_CHUNK).await?;
                     }
                     break true;
                 }
-                Some(piece) if size.is_some() => write(client, &piece).await?,
+                Some(piece) if pieces.size.is_some() => write(client, &piece).await?,
                 Some(piece) => {
                     write(client, format!("{:x}\r\n", piece.len()).as_bytes()).await?;
                     write(client, &piece).await?;
@@ -268,9 +286,7 @@ async fn write_reply(
                 }
             }
         },
-    };
-    client.shutdown().await?;
-    Ok(is_whole)
+    })
 }
 
 /// Writes all of `bytes` to a client, as long as it goes on taking some.
@@ -414,6 +430,43 @@ impl Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Pieces;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_with_a_time_ends_with_it_though_the_client_goes_on_taking() {
+        let (pieces, taken) = tokio::sync::mpsc::channel(1);
+        let gives = tokio::spawn(async move {
+            while pieces.send(Bytes::from_static(&[0; 100])).await.is_ok() {}
+        });
+        let (mut server, mut client) = tokio::io::duplex(1);
+        let takes = tokio::spawn(async move {
+            let mut taken = 0;
+            while client.read(&mut [0]).await.is_ok_and(|read| read > 0) {
+                taken += 1;
+                tokio::time::sleep(STALL / 2).await;
+            }
+            taken
+        });
+        let began = tokio::time::Instant::now();
+        let reply = Reply {
+            status: StatusCode::OK,
+            headers: Vec::new(),
+            body: Content::Pieces(
+                Pieces {
+                    size: Some(1 << 20),
+                    taken,
+                    until: Some(began + STALL * 50),
+                }
+                .into(),
+            ),
+        };
+        let ended = write_reply(&mut server, reply, false).await;
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(began.elapsed().as_secs(), (STALL * 50).as_secs());
+        drop(server);
+        gives.await.unwrap(); // nothing is held for it any more
+        assert!(takes.await.unwrap() > 90, "it took some all the time");
+    }
 
     #[test]
     fn a_reply_that_is_not_whole_is_seen_however_it_is_cut_into_pieces() {

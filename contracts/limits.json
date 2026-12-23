@@ -103,6 +103,8 @@
   "speech": {
     "request_characters": 4000,
     "request_bytes": 16384,
+    "speaking_s": 120,
+    "sending_s": 120,
     "speed_min": 0.5,
     "speed_max": 3.0
   },
@@ -119,6 +121,7 @@
   },
   "listen": {
     "idle_s": 10,
+    "answer_s": 30,
     "late_s": 60,
     "check_s": 1,
     "text_bytes": 1024

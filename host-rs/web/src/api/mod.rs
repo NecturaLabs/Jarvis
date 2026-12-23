@@ -31,6 +31,7 @@ use tokio::{
     runtime::Handle,
     sync::{Semaphore, mpsc},
     task::spawn_blocking,
+    time::Instant,
 };
 
 use crate::{
@@ -85,12 +86,17 @@ const MAINTENANCE: &str = jarvis_contracts::TEXTS
 #[derive(Debug)]
 pub enum Content {
     Whole(Bytes),
-    /// It is made while it is sent. An empty piece says that nothing is missing: without one the
-    /// reply ends as a broken one.
-    Pieces {
-        size: Option<u64>,
-        taken: mpsc::Receiver<Bytes>,
-    },
+    /// It is made while it is sent.
+    Pieces(Box<Pieces>),
+}
+
+#[derive(Debug)]
+pub struct Pieces {
+    pub size: Option<u64>,
+    /// An empty one says that nothing is missing: without it the reply ends as a broken one.
+    pub taken: mpsc::Receiver<Bytes>,
+    /// When it ends as a broken one, however much is missing.
+    pub until: Option<Instant>,
 }
 
 impl<T: Into<Bytes>> From<T> for Content {
@@ -509,6 +515,9 @@ impl Api {
     ) -> (Answer, String) {
         if gateway::is_call(&wanted.path) {
             return self.call(wanted, body, request).await;
+        }
+        if wanted.path == gateway::voice::SPEECH {
+            return self.speech(wanted, &body, request).await;
         }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {

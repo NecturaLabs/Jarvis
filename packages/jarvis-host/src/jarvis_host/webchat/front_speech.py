@@ -10,21 +10,26 @@ refusal.
 from __future__ import annotations
 
 import contextlib
+import contextvars
+import functools
 import logging
+import select
+import socket
+import threading
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import wire
 from jarvis_host.webchat import gateway_voice, listen, wake_listen
-from jarvis_host.webchat.speech import SpeechBusyError, SpeechError
+from jarvis_host.webchat.speech import SpeechBusyError, SpeechError, Worker
 from jarvis_host.webchat.weblog import speech_timed
 from jarvis_host.webchat.workspace_api import Answer
 
 if TYPE_CHECKING:
-    import socket
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from jarvis_host.speechproc.base import Listening, WakeEar
@@ -33,6 +38,9 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 type Question = dict[str, object]
+PIECE = 64 * 1024  # of a recording that the program sends on as its client reads it
+SENDING_S: float = contract.LIMITS["speech"]["sending_s"]
+LEFT_S = 30.0  # how long work goes on that nobody waits for, before it is given up
 
 
 def _root(site: Site, question: Question) -> Path:
@@ -56,10 +64,93 @@ def voice(site: Site, _question: Question) -> dict[str, object]:
     return _refusal(speech) if isinstance(speech, Answer) else {}
 
 
+class Work(Worker):
+    """Does what a model does on threads of their own, so that this one sees the program leave.
+
+    The program closes its end when its client leaves, is signed out or has waited too long. The
+    account's place is given back once the work has ended, so that nobody can have more of it going
+    than places. Work that does not end by then either is left behind.
+    """
+
+    def __init__(self, held: socket.socket) -> None:
+        """Do it for whoever is at the other end of `held`."""
+        self._held = held
+
+    @override
+    def is_over(self) -> bool:
+        """Whether the program has closed its end."""
+        return _closed(self._held, 0)
+
+    @override
+    def do[T](self, work: Callable[[], T], late: Callable[[T], object] | None = None) -> T:
+        """Return what `work` does. `late` is told of what comes when nobody waits any more.
+
+        Raises:
+            ClosedError: the program is gone.
+        """
+        ours, theirs = socket.socketpair()
+        guard, came = threading.Lock(), list[T]()
+        raised: list[BaseException] = []
+        waits = True
+
+        def run() -> None:
+            with contextlib.closing(theirs):  # which tells that it is done
+                try:
+                    done = work()
+                except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised where it is waited for
+                    raised.append(exc)
+                    return
+                with guard:
+                    if waits:
+                        came.append(done)
+                        return
+                if late is not None:
+                    late(done)
+
+        context = contextvars.copy_context()
+        threading.Thread(
+            target=context.run, args=(run,), name="jarvis-web-speech", daemon=True
+        ).start()
+        with ours:
+            if not _closed(ours, None, unless=self._held) and not _closed(ours, LEFT_S):
+                with guard:
+                    waits = bool(came or raised)
+                if not waits:
+                    LOG.error("A speech model did not stop. Its work was left behind.")
+                    raise wire.ClosedError
+        if raised:
+            raise raised[0]
+        return came[0]
+
+    @override
+    @contextlib.contextmanager
+    def entered[T](self, opening: AbstractContextManager[T]) -> Generator[T]:
+        """Enter `opening` as work of its own; what is left behind is left once it has begun."""
+        given = self.do(opening.__enter__, lambda _given: opening.__exit__(None, None, None))
+        try:
+            yield given
+        finally:
+            opening.__exit__(None, None, None)
+
+
+def _closed(
+    mine: socket.socket, within: float | None, *, unless: socket.socket | None = None
+) -> bool:
+    """Wait until the other end of `mine` is closed; False when that of `unless` is first."""
+    waiting = select.poll()
+    waiting.register(mine, select.POLLRDHUP)
+    if unless is not None:
+        waiting.register(unless, select.POLLRDHUP)
+    over = {found for found, _ in waiting.poll(None if within is None else within * 1000)}
+    return mine.fileno() in over
+
+
 @contextlib.contextmanager
-def _line(question: Question, held: socket.socket) -> Generator[wire.Wire]:
+def _line(
+    question: Question, held: socket.socket, patience_s: float = wire.WRITE_S
+) -> Generator[wire.Wire]:
     """Talk over `held` until the program closes it, which is no failure."""
-    line = wire.Wire(held)
+    line = wire.Wire(held, patience_s)
     request, account = str(question["request"]), str(question["profile"])
     labels = logfiles.request_labels(channel="web", source="http", request=request, account=account)
     try:
@@ -76,8 +167,8 @@ def _give(line: wire.Wire, answer: Answer) -> None:
         return
     line.send({"kind": answer.mime, "name": answer.name, "size": len(answer.data)})
     whole = memoryview(answer.data)
-    for first in range(0, len(whole), wire.MAX_BYTES):
-        line.send({}, whole[first : first + wire.MAX_BYTES])
+    for first in range(0, len(whole), PIECE):
+        line.send({}, whole[first : first + PIECE])
 
 
 def vad_model(site: Site, question: Question, held: socket.socket) -> None:
@@ -87,14 +178,18 @@ def vad_model(site: Site, question: Question, held: socket.socket) -> None:
 
 
 def speak(site: Site, question: Question, held: socket.socket) -> None:
-    """Speak a text in the voice the account chose."""
-    with _line(question, held) as line:
+    """Speak a text in the voice the account chose, which has one place until that is sent."""
+    with _line(question, held, SENDING_S) as line:
         speech = gateway_voice.with_voice(site.chat.speech)
         if isinstance(speech, Answer):
             _give(line, speech)
             return
         text, opus = str(question["text"]), question["opus"] is True
-        _give(line, gateway_voice.spoken(speech, _root(site, question), text, want_opus=opus))
+        work, root = Work(held), _root(site, question)
+        spoken = gateway_voice.speaking(speech, root, text, want_opus=opus, worker=work)
+        with spoken as answer:
+            _give(line, answer)
+            _closed(held, SENDING_S)
 
 
 def dictation(site: Site, question: Question, held: socket.socket) -> None:
@@ -104,27 +199,29 @@ def dictation(site: Site, question: Question, held: socket.socket) -> None:
         if speech is None:
             line.send(_refusal(gateway_voice.wake_info(None)))
             return
+        by_itself = question["ends_by_itself"] is True
+        work, root = Work(held), _root(site, question)
         try:
-            by_itself = question["ends_by_itself"] is True
-            with speech.dictation(_root(site, question), request=by_itself) as listening:
+            opened = speech.dictation(root, request=by_itself, worker=work)
+            with opened as listening:
                 line.send({"ready": True})
-                _hear(line, speech, listening)
+                _hear(line, speech, listening, work)
         except SpeechBusyError:
             line.send(_refusal(Answer.error(*listen.BUSY)))
         except SpeechError:
             line.send(_refusal(Answer.error(*listen.DOWN)))
 
 
-def _hear(line: wire.Wire, speech: Speech, listening: Listening) -> None:
+def _hear(line: wire.Wire, speech: Speech, listening: Listening, work: Work) -> None:
     """Say what is heard while sound comes, and at its end all the words, or why there are none.
 
     Raises:
         WireError: the client is gone.
     """
     try:
-        _follow(line, listening)
+        _follow(line, listening, work)
         with speech_timed("dictate"):
-            words = listening.finish()
+            words = work.do(listening.finish)
     except wire.WireError:
         raise
     except (HearingError, OSError) as exc:
@@ -133,13 +230,13 @@ def _hear(line: wire.Wire, speech: Speech, listening: Listening) -> None:
         line.send({"final": words})
 
 
-def _follow(line: wire.Wire, listening: Listening) -> None:
+def _follow(line: wire.Wire, listening: Listening, work: Work) -> None:
     while True:
         message, sound = line.receive()
         listening.add(sound)
         if message.get("end"):
             return
-        heard = listening.hear()
+        heard = work.do(listening.hear)
         line.send({"words": heard.words, "ended": heard.ended})
 
 
@@ -151,9 +248,10 @@ def wake_ear(site: Site, question: Question, held: socket.socket) -> None:
             line.send(_refusal(gateway_voice.wake_info(None)))
             return
         try:
-            with speech.wake_session(_root(site, question)) as ear:
+            work = Work(held)
+            with speech.wake_session(_root(site, question), work) as ear:
                 line.send({"ready": True})
-                _wait(line, ear)
+                _wait(line, ear, work)
         except SpeechBusyError:
             line.send(_refusal(Answer.error(*wake_listen.WAKE_BUSY)))
         except SpeechError:
@@ -163,9 +261,9 @@ def wake_ear(site: Site, question: Question, held: socket.socket) -> None:
             line.send({"error": wake_listen.WAKE_LOST})
 
 
-def _wait(line: wire.Wire, ear: WakeEar) -> None:
+def _wait(line: wire.Wire, ear: WakeEar, work: Work) -> None:
     """Say of each piece of sound whether a wake word ended in it."""
     while True:
         _, sound = line.receive()
-        frame = ear.heard(sound)
+        frame = work.do(functools.partial(ear.heard, sound))
         line.send({} if frame is None else {"frame": frame, "phrase": ear.phrase()})

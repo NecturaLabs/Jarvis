@@ -11,6 +11,7 @@ Provides:
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -21,6 +22,7 @@ from jarvis_host.webchat import gateway_workspace, listen, wake_listen, workspac
 from jarvis_host.webchat.coldstore import opus_from_wav
 from jarvis_host.webchat.gateway import TEXTS, bearer
 from jarvis_host.webchat.speech import (
+    HERE,
     MAX_SPOKEN_CHARS,
     OPUS,
     WAV,
@@ -30,14 +32,14 @@ from jarvis_host.webchat.speech import (
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from email.message import Message
     from pathlib import Path
 
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.device_api import Standing
     from jarvis_host.webchat.devices import DeviceStore
-    from jarvis_host.webchat.speech import Speech
+    from jarvis_host.webchat.speech import Speech, Worker
 
 VAD_MODEL_ROUTE: Final = "/gateway/v1/vad/model"
 WAKE_INFO_ROUTE: Final = "/gateway/v1/wake"
@@ -179,20 +181,38 @@ class VoiceGateway:
 
 def spoken(speech: Speech, root: Path, text: str, *, want_opus: bool) -> workspace_api.Answer:
     """Speak `text` in the voice an account chose."""
-    try:
-        wav = speech.say(root, "", text.strip())
-    except SpeechBusyError:
-        return workspace_api.Answer.error(
-            HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already speaking a reply for you."
-        )
-    except SpeechError:
-        return workspace_api.Answer.error(
-            HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis could not speak that reply."
-        )
-    encoded = opus_from_wav(wav) if want_opus else None
-    if encoded is not None:
-        return workspace_api.Answer(HTTPStatus.OK, data=encoded, mime=OPUS, name="reply.ogg")
-    return workspace_api.Answer(HTTPStatus.OK, data=wav, mime=WAV, name="reply.wav")
+    with speaking(speech, root, text, want_opus=want_opus) as answer:
+        return answer
+
+
+@contextlib.contextmanager
+def speaking(
+    speech: Speech,
+    root: Path,
+    text: str,
+    *,
+    want_opus: bool,
+    worker: Worker = HERE,
+) -> Generator[workspace_api.Answer]:
+    """Give `text` spoken in the voice an account chose, and keep its place until the block ends."""
+    with contextlib.ExitStack() as place:
+        try:
+            wav = place.enter_context(speech.spoken(root, text.strip(), worker))
+        except SpeechBusyError:
+            answer = workspace_api.Answer.error(
+                HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already speaking a reply for you."
+            )
+        except SpeechError:
+            answer = workspace_api.Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, TEXTS["unspoken"])
+        else:
+            encoded = opus_from_wav(wav) if want_opus else None
+            answer = workspace_api.Answer(
+                HTTPStatus.OK,
+                data=wav if encoded is None else encoded,
+                mime=WAV if encoded is None else OPUS,
+                name="reply.wav" if encoded is None else "reply.ogg",
+            )
+        yield answer
 
 
 def _speech_request(read_body: Callable[[int], bytes]) -> tuple[str, bool] | workspace_api.Answer:

@@ -1274,6 +1274,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A computer that is signed out while Jarvis still listens, opens its speech models or speaks for it gets nothing of
+  that any more: no words, no wake word and no sound. A speech model that hangs no longer holds the terminal client's
+  connection and the account's place without end: each answer has a limit, and the work stops when the client leaves.
+- An account can have one spoken reply on its way to the terminal client at a time. It is sent in pieces, within two
+  minutes, so replies that nobody reads no longer fill the server's memory.
 - An account whose access was taken back while its Spotify sign-in was still open in a browser, begun from the terminal
   client, no longer saves that login.
 - A signed-in computer can no longer get an answer almost for free, with the model's real name in it, by asking for a

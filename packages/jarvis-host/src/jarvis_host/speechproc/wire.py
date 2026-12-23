@@ -103,11 +103,12 @@ class Wire:
     a message, and the next one goes on from there.
     """
 
-    def __init__(self, sock: socket.socket) -> None:
-        """Talk over `sock`, which this closes."""
+    def __init__(self, sock: socket.socket, patience_s: float = WRITE_S) -> None:
+        """Talk over `sock`, which this closes. A message may stay unread for `patience_s`."""
         super().__init__()
         sock.settimeout(0)
         self._sock = sock
+        self._patience_s = patience_s
         self._sending = threading.Lock()
         self._came = bytearray()
         self._head: Message | None = None  # a message whose sound has not all come
@@ -117,7 +118,7 @@ class Wire:
     def send(self, message: Mapping[str, object], sound: bytes | memoryview = b"") -> None:
         """Send one message, with its raw sound.
 
-        The other side gone, or leaving it unread for `WRITE_S`, is a `ClosedError`.
+        The other side gone, or leaving it unread too long, is a `ClosedError`.
 
         Raises:
             ValueError: the message or its sound is over a limit.
@@ -137,7 +138,7 @@ class Wire:
             try:
                 left = left[self._sock.send(left) :]
             except BlockingIOError:
-                if not self._ready(select.POLLOUT, WRITE_S):
+                if not self._ready(select.POLLOUT, self._patience_s):
                     raise ClosedError from None
             except OSError as exc:
                 raise ClosedError from exc
