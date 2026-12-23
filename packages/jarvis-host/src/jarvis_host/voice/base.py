@@ -157,7 +157,7 @@ class VoiceBase:
         after_sleep: Callable[[], None] = lambda: None,
         due: Callable[[], Sequence[Due]] = tuple,
         ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
-        begin: Callable[[Job], bool] = lambda _job: True,
+        begin: Callable[[Job], bool | None] = lambda _job: True,
         schedule_ready: Callable[[], bool] = lambda: True,
         watching: Watching | None = None,
         notices: Callable[[], list[str]] = list,
@@ -196,8 +196,8 @@ class VoiceBase:
         `due` takes the reminders and scheduled requests whose time came (`JobStore.take_due`);
         it is asked between every two frames, so it must be cheap. What it gives waits while the
         owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`); one
-        that `begin` says was cancelled meanwhile is not run (`JobStore.begin`, which also notes
-        the others started).
+        that `begin` refuses, as it was cancelled or begun meanwhile, is not run (`JobStore.begin`,
+        which also notes the others started), and one it knows nothing of counts as too late.
         `watching` makes the screen watches' checks, one at a time on a thread of their own, only
         while the loop is idle (nothing said or heard, not dictating or paused); the lines they
         make are said between requests.
@@ -273,6 +273,7 @@ class VoiceBase:
         self._screens = None if watching is None else ScreenChecks(watching)
         self._due_failed = False  # the last look at the due jobs failed (logged once)
         self._held: list[tuple[Due, float]] = []  # due jobs waiting for dictation to end, and when
+        self._cut_off: list[Job] = []  # those of them that a pause cut off, only to be told of
         self._held_notices: list[str] = []  # the service's own lines, waiting the same way
         self._asleep_s = asleep_s
         self._after_sleep = after_sleep

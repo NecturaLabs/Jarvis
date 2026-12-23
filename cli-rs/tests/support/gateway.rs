@@ -54,8 +54,17 @@ pub fn serve_with(
                 "/gateway/v1/spotify/action"
                 | "/gateway/v1/web/read"
                 | "/gateway/v1/web/search"
-                | "/gateway/v1/reddit/search" => {
+                | "/gateway/v1/reddit/search"
+                | "/gateway/v1/reddit/read"
+                | "/gateway/v1/sites/create"
+                | "/gateway/v1/sites/update" => {
                     calls.push(serde_json::from_slice(&bytes).unwrap());
+                    ("application/json", answers.remove(0).to_string())
+                }
+                path if path == "/gateway/v1/sites"
+                    || path.starts_with("/gateway/v1/workspace/file?") =>
+                {
+                    calls.push(json!({"asked":path}));
                     ("application/json", answers.remove(0).to_string())
                 }
                 "/gateway/v1/models" => (

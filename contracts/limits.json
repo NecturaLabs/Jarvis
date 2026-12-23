@@ -135,6 +135,9 @@
   },
   "speech": {
     "request_characters": 4000,
+    "request_bytes": 16384,
+    "speaking_s": 120,
+    "sending_s": 120,
     "speed_min": 0.5,
     "speed_max": 3.0
   },
@@ -149,10 +152,20 @@
     "pre_roll_s": 0.8,
     "hangover_s": 1.0
   },
+  "listen": {
+    "idle_s": 10,
+    "answer_s": 30,
+    "late_s": 60,
+    "check_s": 1,
+    "text_bytes": 1024
+  },
   "wake_listen": {
     "burst_s": 30,
     "after_burst_s": 10,
-    "ping_s": 60
+    "ping_s": 60,
+    "idle_s": 180,
+    "alive_s": 30,
+    "frame_samples": 1280
   },
   "memory": {
     "characters": 300,

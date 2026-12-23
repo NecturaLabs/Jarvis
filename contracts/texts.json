@@ -86,7 +86,10 @@
     "terms": "Accept the terms of use in the web chat first, then try again.",
     "paused": "The owner paused this account for now.",
     "no_call": "Send a chat completion.",
+    "no_words": "Send non-empty text of at most {most} chars.",
     "no_socket": "No chat socket is available.",
+    "unspoken": "Jarvis could not speak that reply.",
+    "speech_silent": "Jarvis's speech is not answering. Try again shortly.",
     "running": "Another call from this account is still running.",
     "busy": "The server is busy. Try again shortly.",
     "model_unreached": "Could not connect to the model server.",
@@ -292,6 +295,18 @@
     "revoked": "This account no longer has access. Ask the owner.",
     "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
     "paused": "The owner paused this account. Ask the owner."
+  },
+  "argument": {
+    "no_object": "arguments must be a JSON object",
+    "unknown": "unknown argument{name} (its arguments: {offered})",
+    "missing": "missing argument(s): {names}",
+    "text": "{name} must be a string",
+    "empty": "{name} must not be empty",
+    "short": "{name} must be at least {least} characters",
+    "long": "{name} is too long: at most {most} characters",
+    "one_of": "{name} must be one of {values}",
+    "whole": "{name} must be an integer",
+    "yes_no": "{name} must be true or false"
   },
   "receipt": {
     "label": "**Verification** ",

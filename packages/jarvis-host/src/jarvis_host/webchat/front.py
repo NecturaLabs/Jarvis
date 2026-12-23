@@ -24,18 +24,20 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, cast
 from urllib.parse import urlsplit
 
 import certifi
 
 from jarvis import contract, logfiles
+from jarvis.config import SpotifyConfig
 from jarvis.logline import event
 from jarvis.model import REMOTE_CONNECT_S
-from jarvis_host import hostprogram
-from jarvis_host.hostprogram import END_S, START_S, end
+from jarvis_host import espeak, hostprogram
+from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.webchat import (
     devices,
+    front_speech,
     maintenance,
     run_control,
     site_api,
@@ -71,6 +73,7 @@ if TYPE_CHECKING:
     from jarvis.config_webchat import WebchatConfig
     from jarvis.model import StrataModel
     from jarvis_host.webchat.auth import OAuthProvider
+    from jarvis_host.webchat.profile import SpotifyLink
     from jarvis_host.webchat.server import Site
 
 LOG = logging.getLogger(__name__)
@@ -187,6 +190,15 @@ def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
     return can
 
 
+def _sounds(_site: Site, question: dict[str, object]) -> list[str]:
+    """Return how names sound; none when that cannot be told, and spelling alone counts then."""
+    try:
+        return [espeak.sounds(name) for name in cast("list[str]", question["names"])]
+    except Exception:
+        LOG.exception("could not work out how names sound")
+        return []
+
+
 def _thaw(site: Site, question: dict[str, object]) -> bool:
     """Restore a chat's transcript, ready for its next request."""
     profile, request = str(question["profile"]), str(question["request"])
@@ -238,16 +250,23 @@ def _large_download(_site: Site, question: dict[str, object], held: socket.socke
 ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "status": lambda site, _question: public_status(site.chat, closed=maintenance.on(site.root)),
     "abilities": _abilities,
+    "sounds": _sounds,
     "thaw": _thaw,
     "model": _model_words,
     "workspaces": lambda site, _question: site.chat.sandbox is not None,
     "workspace": _workspace,
+    "wake_info": front_speech.wake_info,
+    "voice": front_speech.voice,
 }
 
 # What it may ask with a socket: something kept for it until that closes.
 HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]] = {
     "large_download": _large_download,
     "work": turn_worker.work,
+    "dictation": front_speech.dictation,
+    "wake_ear": front_speech.wake_ear,
+    "vad_model": front_speech.vad_model,
+    "speak": front_speech.speak,
 }
 
 
@@ -294,6 +313,17 @@ def resume(site: Site) -> None:
     )
     if resumed:
         event(LOG, "web.runs.resumed", "Requests a restart cut go on", runs=resumed)
+
+
+def _spotify(link: SpotifyLink | None) -> dict[str, object] | None:
+    """Return the app accounts link at Spotify, and how the operations behave for them."""
+    if link is None:
+        return None
+    return {
+        "client_id": link.client_id,
+        "setting": SpotifyConfig().model_dump(),
+        "stand_in": link.stand_in or None,
+    }
 
 
 def prepare(site: Site) -> bool:
@@ -357,6 +387,8 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "google_pictures": GOOGLE_AVATAR_ORIGIN,
         "user_agent": USER_AGENT,
         "model": _model(site.chat.model),
+        "spotify": _spotify(site.spotify),
+        "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
     }
 
 
@@ -508,7 +540,7 @@ class FrontServer:
             else:  # no descriptor was left for its socket: the client's connection ends
                 LOG.error("A web request came without its socket: too many files are open.")
         link.close()
-        code = end(self._process)
+        code = end(self._process, LAST_S)
         with self._lock:
             if self._stopping:
                 return False
@@ -592,7 +624,7 @@ class FrontServer:
         """Stop, and free the address."""
         self.shutdown()
         self._link.close()
-        end(self._process)
+        end(self._process, LAST_S)
         for listener in self._listeners:
             listener.close()
         if isinstance(self._alone, TlsHttp3Server):

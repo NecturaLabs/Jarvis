@@ -14,7 +14,7 @@ use tokio::{
     task::spawn_blocking,
 };
 
-use super::{AfterChange as _, Answer, Api, Asked, Content, Said, is_id};
+use super::{AfterChange as _, Answer, Api, Asked, Content, Pieces, Said, is_id};
 use crate::{
     runs::{Manner, NotStarted, Page, Refused, Send, new_id},
     store::access::Identity,
@@ -149,7 +149,14 @@ fn events(taken: mpsc::Receiver<Bytes>) -> Said {
     Said {
         status: StatusCode::OK,
         kind: EVENTS.to_owned(),
-        body: Content::Pieces { size: None, taken },
+        body: Content::Pieces(
+            Pieces {
+                size: None,
+                taken,
+                until: None,
+            }
+            .into(),
+        ),
         extra: Vec::new(),
         sign_in: None,
     }

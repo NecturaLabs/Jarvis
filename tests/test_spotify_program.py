@@ -27,7 +27,7 @@ from jarvis.operations import UncertainOutcomeError
 from jarvis.secretfile import write_private_json
 from jarvis_host.spotify.api import API, SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
-from jarvis_host.spotify.errors import SpotifyError
+from jarvis_host.spotify.errors import SpotifyAuthError, SpotifyError
 from jarvis_host.spotify.ops import QUEUED_LATELY
 from jarvis_host.spotify.rustspotify import RustSpotifyOps
 
@@ -65,6 +65,9 @@ class Spotify:
 
     def _renew(self, request: httpx.Request) -> httpx.Response:
         form = dict(urllib.parse.parse_qsl(request.content.decode()))
+        if form["grant_type"] == "authorization_code":
+            said = {"access_token": "acc-new", "refresh_token": "ref-new", "expires_in": 3600}
+            return httpx.Response(200, json=said)
         with self._lock:
             if form["refresh_token"] != self.refresh:
                 self.refused += 1
@@ -136,6 +139,29 @@ def test_both_sides_renew_one_login_and_never_lose_it(
     assert spotify.refused == 0
     assert spotify.renewals == rounds  # once each time, whoever was first
     assert file.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("may", [True, False])
+def test_the_program_asks_whether_a_new_login_may_be_saved(
+    tmp_path: Path, spotify: Spotify, relay: Relay[Any], may: bool
+) -> None:
+    file = tmp_path / "token.json"
+    _login(file)
+    ops, asked = _ops(relay, spotify, file), list[str]()
+
+    def may_save() -> bool:
+        asked.append(json.loads(file.read_text("utf-8"))["refresh_token"])
+        return may
+
+    if may:
+        assert ops.sign_in("http://127.0.0.1:1/callback", "c", "v", may_save)
+    else:
+        with pytest.raises(SpotifyAuthError):
+            ops.sign_in("http://127.0.0.1:1/callback", "c", "v", may_save)
+
+    assert asked == ["ref-0"], "once, right before the save"
+    held = json.loads(file.read_text("utf-8"))["refresh_token"]
+    assert held == ("ref-new" if may else "ref-0")
 
 
 def test_a_program_that_is_ended_saves_the_login_it_is_renewing(

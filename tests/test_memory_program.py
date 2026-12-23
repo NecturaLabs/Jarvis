@@ -11,17 +11,16 @@ import os
 import signal
 import sqlite3
 import threading
-from typing import TYPE_CHECKING, Never
+from typing import TYPE_CHECKING
 
 import pytest
-from rust_relay import RELAYED, Relay
+from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis import logfiles, logread
 from jarvis.longterm.store import ChangedError, MemoryStore, SecretError, StoreError, UnknownError
 from jarvis_host.memoryprogram import ProgramStore
 
 if TYPE_CHECKING:
-    import socket
     from collections.abc import Iterator
     from pathlib import Path
 
@@ -35,22 +34,6 @@ FACTS = (
     "The café on the corner opens at seven.",
     "The key of the shed hangs behind the door.",
 )
-
-
-class _Nothing:
-    """A network that no memory needs."""
-
-    @staticmethod
-    def resolve(host: str, port: int) -> list[str]:
-        raise OSError(host, port)
-
-    @staticmethod
-    def connect(address: str, port: int, name: str, offered: str) -> Never:
-        raise OSError(address, port, name, offered)
-
-    @staticmethod
-    def answer(connection: Never, stream: socket.socket) -> None:
-        raise OSError(connection, stream)
 
 
 @pytest.fixture(name="logs")
@@ -68,7 +51,7 @@ def _logs(tmp_path: Path) -> Iterator[Path]:
 @pytest.fixture(name="program")
 def _program(tmp_path: Path, logs: Path) -> Iterator[ToolProgram]:
     assert logs
-    relay = Relay(_Nothing(), tmp_path)
+    relay = Relay(Nowhere(), tmp_path)
     yield relay.program
     relay.close()
 

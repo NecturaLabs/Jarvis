@@ -3,6 +3,8 @@
 import email.utils
 import json
 import operator
+import shutil
+import threading
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -190,8 +192,20 @@ def test_a_login_gives_the_token_the_case_says(tmp_path: Path, case: dict[str, A
 
 @pytest.mark.parametrize("case", RULES["exchanges"], ids=operator.itemgetter("about"))
 def test_a_finished_login_is_saved_as_the_case_says(tmp_path: Path, case: dict[str, Any]) -> None:
-    path, accounts = tmp_path / "token.json", Service(list(case["grants"]))
+    path, accounts = tmp_path / "of an account" / "token.json", Service(list(case["grants"]))
+    path.parent.mkdir()
     _write(path, case["file"])
+    meanwhile = case.get("meanwhile")
+    forgets = threading.Thread(target=TokenStore("client", path).forget)
+
+    def may_save() -> bool:
+        if meanwhile == "taken away":
+            forgets.start()
+            forgets.join(0.2)
+            assert forgets.is_alive(), "it waits for the save"
+        elif meanwhile == "deleted":
+            shutil.rmtree(path.parent)
+        return meanwhile != "refused"
 
     failed = _failure(
         lambda: save_callback(
@@ -202,9 +216,13 @@ def test_a_finished_login_is_saved_as_the_case_says(tmp_path: Path, case: dict[s
             "v",
             http=accounts.client(),
             clock=lambda: 0.0,
+            may_save=may_save,
         )
     )
+    if meanwhile == "taken away":
+        forgets.join(5)
 
     assert failed == case.get("fails")
     assert _sent(accounts) == case["sent"]
     assert json.loads(read_private(path) or "null") == case["kept"]
+    assert path.parent.exists() == (meanwhile != "deleted")

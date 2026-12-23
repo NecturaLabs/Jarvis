@@ -26,8 +26,8 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.spotify.auth import authorize_callback, make_pkce
-from jarvis_host.spotify.errors import SpotifyError
-from jarvis_host.spotify.rustspotify import save_callback, spotify_ops
+from jarvis_host.spotify.errors import SpotifyError, say
+from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.webchat import gateway_workspace, workspace_api
 from jarvis_host.webchat.auth import FLOW_AGE, MAX_OAUTH_CODE, TOKEN, AuthError
 from jarvis_host.webchat.profile import NOT_DISCONNECTED, SpotifyLink, spotify_path
@@ -51,8 +51,8 @@ CLI_START_ROUTE: Final = "/spotify/cli"
 MAX_BODY: Final = 32_768
 _TICKET_PREFIX: Final = "cli-spotify-ticket:"
 _FLOW_PREFIX: Final = "cli-spotify-flow:"
-_UNCONFIGURED_MSG: Final = "Spotify is not configured on this server."
-_UNLINKED_MSG: Final = "Spotify is not connected. Run `jarvis spotify login` first."
+_UNCONFIGURED_MSG: Final = say("account", "unconfigured")
+_UNLINKED_MSG: Final = say("account", "unlinked")
 
 
 def begin_cli_ticket(link: SpotifyLink, profile: str) -> str:
@@ -84,6 +84,7 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
     browser_state: str,
     state: str,
     code: str,
+    may_link: Callable[[str], bool],
 ) -> bool:
     """Complete a CLI-initiated Spotify OAuth callback without a Jarvis Web session cookie.
 
@@ -91,7 +92,8 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
     not belong to a CLI flow.
 
     Raises:
-        AuthError: The callback does not match the browser or the stored flow.
+        AuthError: The callback does not match the browser or the stored flow, or the account may
+            not have a login (`SpotifyLink.save`).
     """
     if (
         not code
@@ -114,15 +116,7 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
         or not hmac.compare_digest(digest, hashlib.sha256(state.encode()).hexdigest())
     ):
         raise AuthError
-    root = site_root / "profiles" / profile
-    save_callback(
-        link.tools,
-        link.client_id,
-        spotify_path(root),
-        callback=callback,
-        code=code,
-        verifier=verifier,
-    )
+    link.save(site_root / "profiles" / profile, callback, code, verifier, may_link)
     return True
 
 
@@ -142,8 +136,7 @@ def _perform(link: SpotifyLink, root: Path, op_name: str, raw_args: object) -> R
         ops.api.hold(held[0], quota=held[1])
     op = {op.name: op for op in ops.operations()}.get(op_name)
     if op is None:
-        msg = f"Unknown Spotify operation: {op_name!r}."
-        raise ArgumentError(msg)
+        raise ArgumentError(say("account", "unknown", name=repr(op_name)))
     validated: dict[str, Any] = validate_args(op, raw_args)
     try:
         if op.prepare is not None:

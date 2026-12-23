@@ -69,8 +69,10 @@ _LOCAL_NAME = re.compile(
     r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\.(?:local|lan|internal|home\.arpa))(?![\w-])",
     re.IGNORECASE,
 )
-_KEY_LIKE = "it holds what looks like a key, a token, a password or a card number"
-_TOO_LONG = "it is too long to be checked"
+_RULES: Final = contract.WEB["outgoing"]  # `cli-rs/outgoing` holds an address to the same ones
+_SAID: Final[dict[str, str]] = _RULES["said"]
+_KEY_LIKE = _SAID["secret"]
+_TOO_LONG = _SAID["long"]
 
 
 def _spans(spans: Iterable[str]) -> frozenset[str]:
@@ -83,7 +85,7 @@ def _spans(spans: Iterable[str]) -> frozenset[str]:
 
 
 # What shows nothing though its category does not say so: a blank letter, a variation selector.
-_UNSEEN: Final = _spans(contract.WEB["outgoing"]["unseen"])
+_UNSEEN: Final = _spans(_RULES["unseen"])
 _LINES: Final = "\t\n\r"
 
 
@@ -270,9 +272,12 @@ def check_place(place: str) -> None:
 
 # Said to the model where it is told how to read a page, and no check.
 NO_DETAILS = "Never write the {person}'s details into an address."
-MAX_ADDRESS = 2000  # characters of the longest address that is remembered as given
-MAX_SHOWN = 4000  # characters of the longest one nobody gave that is looked at, as `_shown` has it
-_GIVEN = 500  # addresses remembered as given, the newest
+# Characters of the longest address that is remembered as given.
+MAX_ADDRESS: Final[int] = _RULES["given"]["characters"]
+# Characters of the longest one nobody gave that is looked at, as `_shown` has it.
+MAX_SHOWN: Final[int] = _RULES["shown_characters"]
+_GIVEN: Final[int] = _RULES["given"]["kept"]  # addresses remembered as given, the newest
+_READ: Final[int] = _RULES["given"]["text"]  # characters of a text whose addresses are given
 _STRIPPED = 4  # characters of punctuation behind an address that may not be its own
 _BEHIND = ".,;:!?)]}*_|~\\"
 # An address in a text: with its scheme, or a host and what is asked of it.
@@ -293,16 +298,16 @@ _CHECKSUM = re.compile(r"(?i)(?<=[^/]/)(?:[0-9a-f]{40}|[0-9a-f]{64})(?=/|$)")
 _CHANGE = re.compile(r"(?<=[A-Za-z])[0-9]|(?<=[0-9])[A-Za-z]")
 _UUID = re.compile(r"(?i)(?<![0-9a-z])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-z])")
 # Letters and digits in one run: a key, as in `looks_secret`.
-_LONG_CODE: Final[int] = contract.WEB["outgoing"]["long_code"]
+_LONG_CODE: Final[int] = _RULES["long_code"]
 # ... and in words that go from one to the other more than once, together.
-_MIXED_CODE: Final[int] = contract.WEB["outgoing"]["mixed_code"]
+_MIXED_CODE: Final[int] = _RULES["mixed_code"]
 _LOGIN = re.compile(r"[^:\n]*:[^\n]*@")  # a name and a password before the site
 # A run of 32 as `looks_secret` takes it, slashes and hyphens too, which changes at every fourth
 # character or more between letters and digits or from small letters to capitals: no words do.
 _RUN = re.compile(rf"[0-9A-Za-z+/_=-]{{{_LONG_CODE},}}")
 _TURN = re.compile(rf"{_CHANGE.pattern}|(?<=[a-z])[A-Z]")
 _DENSE = 4
-_CUT_OVER = 9  # parts of an address that may hold one key together
+_CUT_OVER: Final[int] = _RULES["parts"]  # parts of an address that may hold one key together
 _CARD_RUN = re.compile(r"[0-9]+(?:[^0-9A-Za-z]{1,3}[0-9]+)*")
 _CARD_GROUP = 4  # digits in each part of a card's number but the last; coordinates have fewer
 _CARD_BEGINS = re.compile(r"[3-6]|2(?:2[2-9]|[3-6]|7[01]|720)")
@@ -362,7 +367,7 @@ class Given:
 
     def read(self, *texts: str) -> None:
         """Remember the addresses written in texts."""
-        written = (way for text in texts for ways in _written(text[:MAX_KEPT]) for way in ways)
+        written = (way for text in texts for ways in _written(text[:_READ]) for way in ways)
         self.add(*(way for way in written if len(way) <= MAX_ADDRESS))
 
     def from_web(self, *texts: str) -> None:
@@ -434,8 +439,11 @@ def spelled(address: str) -> str:
     A slash at the end of the path stays: it may be another page.
     """
     one = canonical(address, fragment=True)
-    parts = urlsplit(one)
-    if not urlsplit(address).path.endswith("/") or parts.path.endswith("/"):
+    try:
+        asked, parts = urlsplit(address), urlsplit(one)
+    except ValueError:  # nothing opens it
+        return one
+    if not asked.path.endswith("/") or parts.path.endswith("/"):
         return one
     return parts._replace(path=f"{parts.path}/").geturl()
 
@@ -602,11 +610,7 @@ class Addresses:
             OperationRefusedError: it holds a secret, and nobody gave it.
         """
         if why := self.why(address):
-            msg = (
-                f"the address was not opened, because {why} and nothing in this conversation gave "
-                "it exactly so"
-            )
-            raise OperationRefusedError(msg)
+            raise OperationRefusedError(_SAID["opened"].format(why=why))
         return spelled(address) if self._found.was_given(address) else address
 
     @staticmethod

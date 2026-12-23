@@ -3,8 +3,8 @@
 //! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
 //! sockets to serve. This program says it is ready, then sends a packet with one socket and an ID for
 //! each request the Python server is to answer, or a question with a number. The answer is that
-//! number, a space and JSON. Some questions come with a socket instead (`Link::hold`, `Link::follow`), and
-//! so does each that the Python server asks (`runs::asked`).
+//! number, a space and JSON. Some questions come with a socket instead (`Link::hold`, `follow`, `talk`),
+//! and so does each that the Python server asks (`runs::asked`).
 //! When either end goes, the other reads the end of the socket.
 
 use std::{
@@ -23,7 +23,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -31,7 +31,7 @@ use rustix::net::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
-    io::Interest,
+    io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
     net::UnixStream,
     runtime::Handle,
     sync::{oneshot, watch},
@@ -39,7 +39,7 @@ use tokio::{
 };
 
 use crate::{
-    api::{gateway::model, sites},
+    api::{gateway::model, sites, spotify},
     shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
@@ -51,7 +51,10 @@ const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
 const LONGEST_ANSWER: Duration = Duration::from_secs(30);
+const RELEASE: Duration = Duration::from_secs(1);
 const LARGEST_PACKET: usize = 256 * 1024;
+/// What is read of a talk at once.
+const PIECE: usize = 64 * 1024;
 
 /// What the Python server says once, before anything else.
 #[derive(Deserialize)]
@@ -111,6 +114,10 @@ pub struct Accounts {
     pub user_agent: String,
     /// The model server. Without it the Python server asks it.
     pub model: Option<model::Told>,
+    /// Without it nobody can link Spotify.
+    pub spotify: Option<spotify::Told>,
+    /// The owner's setting leaves Spotify to the Python server.
+    pub spotify_in_python: bool,
 }
 
 /// A provider people sign in with. It has no `Debug`, which would show the secret.
@@ -155,6 +162,8 @@ pub enum Question<'a> {
         profile: Option<&'a str>,
         opens: bool,
     },
+    /// How names sound, as phonemes.
+    Sounds { names: &'a [String] },
     /// Restores a chat's transcript for its next request, which the log tells of `request`.
     Thaw {
         request: &'a str,
@@ -176,6 +185,28 @@ pub enum Question<'a> {
     LargeDownload { profile: &'a str },
     /// A piece of a request's work: asked with a socket, which `runs::turn` explains.
     Work,
+    /// Whether a wake word can be listened for, and how the client finds speech.
+    WakeInfo,
+    /// Why nothing can be spoken here, or nothing.
+    Voice,
+    /// The model that finds speech, asked with a socket as the three below are (`Link::talk`).
+    VadModel { request: &'a str, profile: &'a str },
+    /// A text spoken in the voice the account chose.
+    Speak {
+        request: &'a str,
+        profile: &'a str,
+        text: &'a str,
+        opus: bool,
+    },
+    /// The one dictation of an account.
+    Dictation {
+        request: &'a str,
+        profile: &'a str,
+        /// It is over when its speaker stops.
+        ends_by_itself: bool,
+    },
+    /// What listens for the wake word for an account.
+    WakeEar { request: &'a str, profile: &'a str },
 }
 
 #[derive(Serialize)]
@@ -206,6 +237,73 @@ impl Drop for Held {
 
 /// A question of the Python server, and the socket it is answered on.
 pub type FromPython = (Bytes, UnixStream);
+
+/// A talk about sound with the Python server, in the format of the speech process: lines of JSON,
+/// each with raw sound (`speechproc/wire.py`). Dropped, it ends there too.
+pub struct Talk {
+    socket: UnixStream,
+    read: BytesMut,
+}
+
+impl Talk {
+    fn new(socket: StdUnixStream) -> io::Result<Self> {
+        socket.set_nonblocking(true)?;
+        Ok(Self {
+            socket: UnixStream::from_std(socket)?,
+            read: BytesMut::new(),
+        })
+    }
+
+    /// Both ends of one.
+    #[cfg(test)]
+    pub fn pair() -> (Self, Self) {
+        let (one, other) = StdUnixStream::pair().unwrap();
+        (Self::new(one).unwrap(), Self::new(other).unwrap())
+    }
+
+    pub async fn say(&mut self, mut words: Value, sound: &[u8]) -> anyhow::Result<()> {
+        if !sound.is_empty() {
+            words["bytes"] = sound.len().into();
+        }
+        self.socket
+            .write_all(format!("{words}\n").as_bytes())
+            .await?;
+        Ok(self.socket.write_all(sound).await?)
+    }
+
+    /// The next answer, for as long as it takes, with its bytes.
+    pub async fn answer(&mut self) -> anyhow::Result<(Value, Bytes)> {
+        let mut seen = 0;
+        let line = loop {
+            if let Some(end) = self.read[seen..].iter().position(|byte| *byte == b'\n') {
+                break self.read.split_to(seen + end + 1);
+            }
+            seen = self.read.len();
+            self.more().await?;
+        };
+        let words: Value = serde_json::from_slice(&line)?;
+        let size = words.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+        let size = usize::try_from(size)?;
+        while self.read.len() < size {
+            self.more().await?;
+        }
+        Ok((words, self.read.split_to(size).freeze()))
+    }
+
+    async fn more(&mut self) -> anyhow::Result<()> {
+        self.read.reserve(PIECE);
+        let read = self.socket.read_buf(&mut self.read).await?;
+        anyhow::ensure!(read > 0, "the Python server ended the talk");
+        Ok(())
+    }
+
+    /// Ends it, and waits a moment until the Python server has let go of what was kept for it.
+    pub async fn over(mut self) {
+        if self.socket.shutdown().await.is_ok() {
+            let _ = timeout(RELEASE, self.socket.read(&mut [0])).await;
+        }
+    }
+}
 
 pub struct Link {
     /// Any connected Unix socket fits the type: this one keeps packets apart.
@@ -322,6 +420,14 @@ impl Link {
     /// Waits until the Python server is gone.
     pub async fn ended(&self) {
         let _ = self.is_over.subscribe().wait_for(|is_over| *is_over).await;
+    }
+
+    /// Begins a talk about sound.
+    pub async fn talk(&self, question: Question<'_>) -> anyhow::Result<Talk> {
+        let (ours, theirs) = StdUnixStream::pair()?;
+        let words = serde_json::to_vec(&Asked { ask: 0, question })?;
+        self.send(&words, Some(&theirs)).await?;
+        Ok(Talk::new(ours)?)
     }
 
     /// The public status as JSON, or `None` when the Python server could not tell it.

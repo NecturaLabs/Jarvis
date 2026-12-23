@@ -152,6 +152,13 @@ class Request:
             ):
                 self.answer(longest_s=max(0.0, ends - time.monotonic()))
 
+    def leave(self) -> None:
+        """Have the process stop, and end the line for whoever still waits on it."""
+        with contextlib.suppress(SpeechProcessError):
+            self.send({"cancel": True})
+        self.over = self.ends = True
+        self._line.close()
+
 
 _GONE = "the speech process ended during a request"
 
@@ -473,8 +480,14 @@ class RemoteEngine:
             return wire.text_of(asked.answer()[0], "words")
 
     @contextlib.contextmanager
-    def dictation(self, *, request: bool) -> Generator[RemoteListening]:
-        """Listen while something is said; a `request` ends by itself after a pause."""
+    def dictation(
+        self, *, request: bool, stopped: Callable[[], bool] | None = None
+    ) -> Generator[RemoteListening]:
+        """Listen while something is said; a `request` ends by itself after a pause.
+
+        The process finds out by itself that nobody waits any more, not by `stopped`.
+        """
+        del stopped
         with contextlib.closing(RemoteListening(self._client, request=request)) as listening:
             yield listening
 
@@ -515,6 +528,8 @@ class _Conversation:
         super().__init__()
         self._client, self._does, self._values = client, does, values
         self._open = contextlib.ExitStack()
+        self._guard = threading.Lock()
+        self._asking = self._over = False
         with _hearing():
             self._asked = self._begin()
 
@@ -532,20 +547,40 @@ class _Conversation:
     def _ask[Answer](self, ask: Callable[[], Answer]) -> Answer:
         """Return what `ask` does, asked once more of a process that comes back.
 
-        One that stays away, or ends again meanwhile, is a `HearingError`.
+        One that stays away, or ends again meanwhile, is a `HearingError`, and so is a `close`.
+
+        Raises:
+            LostError: the line is gone, which `_hearing` turns into that.
         """
         with _hearing():
+            with self._guard:
+                if self._over:
+                    raise LostError(_GONE)
+                self._asking = True
             try:
                 return ask()
             except LostError:
+                if self._over:  # `close` ended the line, not the process
+                    raise
                 log.info("the speech process ended while it listened: beginning again")
                 self._client.lost()
                 self._lost()
                 self._asked = self._begin()
+                if self._over:  # closed before there was this one to end
+                    raise
                 return ask()
+            finally:
+                with self._guard:
+                    self._asking = False
+                if self._over:  # what was begun again while it was closed
+                    self._open.close()
 
     def close(self) -> None:
-        """End the request."""
+        """End the request, also while another thread waits for its answer."""
+        with self._guard:
+            self._over = True
+            if self._asking:
+                self._asked.leave()
         with contextlib.suppress(OSError):
             self._open.close()
 

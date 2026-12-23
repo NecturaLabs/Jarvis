@@ -223,17 +223,14 @@ def _line(name: str, args: str, *, ok: bool) -> str:
     return f"{name} {args}".strip()[:LEDGER_LINE] + ("" if ok else " (failed)")
 
 
-def heard_row(heard: Heard, *, structural: bool = True) -> dict[str, object]:
-    """Return an outside text as a checkpoint keeps it; `heard_again` reads it.
-
-    `structural` says that a listing's names were kept apart from its text.
-    """
+def heard_row(heard: Heard) -> dict[str, object]:
+    """Return an outside text as a checkpoint keeps it; `heard_again` reads it."""
     row: dict[str, object] = {
         "origin": heard.origin,
         "text": heard.text,
         "listing": heard.listing,
     }
-    if structural and heard.listing:
+    if heard.listing:
         row.update(entries=[list(ref) for ref in heard.entries], prose=heard.prose)
     return row
 
@@ -946,13 +943,10 @@ class AgentLongRun(AgentUsage):
         ADR 0042), so a checkpoint is as private as the conversation: never logged.
         """
         request = turn.request
-        structural = request is not None and not request.printed
         held = {
             "outside": sorted(request.outside) if request else [],
             "first_outside": list(request.first_outside) if request else [],
-            "heard": [
-                heard_row(h, structural=structural) for h in (request.heard_text if request else [])
-            ],
+            "heard": [heard_row(h) for h in (request.heard_text if request else [])],
             "printed": sorted(request.printed) if request else [],
             "before": request.before if request else {},
             "turn_outside": turn.outside,

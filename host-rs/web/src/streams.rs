@@ -7,7 +7,7 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, request};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::unix::OwnedReadHalf,
-    time::timeout,
+    time::{timeout, timeout_at},
 };
 
 use crate::{
@@ -162,7 +162,7 @@ async fn answer_here(
         }
     }
     let answer = door.answer(&wanted, body.first.clone(), told);
-    Ok(if api::gateway::is_call(&wanted.path) {
+    Ok(if api::gateway::ends_with_its_computer(&wanted.path) {
         tokio::select! {
             answered = answer => answered,
             // Its place in line, or the model's reply, ends with it.
@@ -230,11 +230,30 @@ async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<bool> {
         headers,
         framing: match &reply.body {
             Content::Whole(body) => Framing::Length(body.len() as u64),
-            Content::Pieces { size, .. } => size.map_or(Framing::Chunked, Framing::Length),
+            Content::Pieces(pieces) => pieces.size.map_or(Framing::Chunked, Framing::Length),
         },
     };
     answer.head(head, false).await?;
-    match reply.body {
+    let until = match &reply.body {
+        Content::Pieces(pieces) => pieces.until,
+        Content::Whole(_) => None,
+    };
+    let sent = send_body(reply.body, answer);
+    let is_whole = match until {
+        Some(until) => timeout_at(until, sent).await.unwrap_or(Ok(false))?,
+        None => sent.await?,
+    };
+    if is_whole {
+        answer.end().await?;
+    } else {
+        answer.cut(Fault::Server);
+    }
+    Ok(is_whole)
+}
+
+/// Whether nothing was missing.
+async fn send_body(body: Content, answer: &mut impl Answer) -> io::Result<bool> {
+    match body {
         Content::Whole(mut body) => {
             while body.has_remaining() {
                 answer
@@ -242,16 +261,13 @@ async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<bool> {
                     .await?;
             }
         }
-        Content::Pieces { mut taken, .. } => loop {
+        Content::Pieces(mut pieces) => loop {
             let piece = tokio::select! {
-                piece = taken.recv() => piece,
+                piece = pieces.taken.recv() => piece,
                 () = answer.unwanted() => return Err(io::ErrorKind::ConnectionAborted.into()),
             };
             match piece {
-                None => {
-                    answer.cut(Fault::Server);
-                    return Ok(false);
-                }
+                None => return Ok(false),
                 Some(piece) if piece.is_empty() => break,
                 Some(mut piece) => {
                     while piece.has_remaining() {
@@ -262,7 +278,6 @@ async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<bool> {
             }
         },
     }
-    answer.end().await?;
     Ok(true)
 }
 
@@ -485,6 +500,7 @@ impl<R: AsyncRead + Unpin> Server<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Pieces;
 
     async fn read(reply: &[u8]) -> (io::Result<()>, Vec<u8>) {
         let mut server = Server::new(reply);
@@ -551,6 +567,63 @@ mod tests {
         assert_eq!(began.elapsed().as_secs(), 11);
         drain(Endless(PAUSE * 2), 1000).await;
         assert_eq!(began.elapsed().as_secs(), 11 + PAUSE.as_secs());
+    }
+
+    /// A client that makes room for a piece every second.
+    #[derive(Default)]
+    struct Drips {
+        taken: usize,
+        ended: Option<Fault>,
+    }
+
+    impl Answer for Drips {
+        async fn head(&mut self, _: ReplyHead, _: bool) -> io::Result<()> {
+            Ok(())
+        }
+
+        async fn piece(&mut self, _: Bytes) -> io::Result<()> {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.taken += 1;
+            Ok(())
+        }
+
+        async fn end(&mut self) -> io::Result<()> {
+            panic!("half a reply is not a whole one");
+        }
+
+        fn cut(&mut self, whose: Fault) {
+            self.ended = Some(whose);
+        }
+
+        async fn unwanted(&mut self) {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_with_a_time_ends_with_it_though_the_client_goes_on_taking() {
+        let (pieces, taken) = tokio::sync::mpsc::channel(1);
+        let gives = tokio::spawn(async move {
+            while pieces.send(Bytes::from_static(b"sound")).await.is_ok() {}
+        });
+        let began = tokio::time::Instant::now();
+        let reply = Reply {
+            status: StatusCode::OK,
+            headers: Vec::new(),
+            body: Content::Pieces(
+                Pieces {
+                    size: Some(1 << 20),
+                    taken,
+                    until: Some(began + Duration::from_millis(9_500)),
+                }
+                .into(),
+            ),
+        };
+        let mut client = Drips::default();
+        assert!(!send(reply, &mut client).await.unwrap());
+        assert_eq!((client.taken, client.ended), (9, Some(Fault::Server)));
+        assert!((9..=10).contains(&began.elapsed().as_secs()));
+        gives.await.unwrap(); // nothing is held for it any more
     }
 
     #[tokio::test]
