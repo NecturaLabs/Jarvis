@@ -1,6 +1,6 @@
 {
   "about": "Reminders and scheduled requests: what `jarvis_host/schedule.py` and `host-rs/schedule` share. `{…}` is filled in.",
-  "limits": {"jobs": 50, "text": 200, "in_minutes": 10080, "in_seconds": 3600, "seconds_under": 120, "every_minutes_min": 5, "every_minutes_max": 1440, "late_s": 600, "late_reminder_s": 21600, "says_late_s": 120, "minutes_under": 90, "result_keep_s": 86400, "results": 100, "origin": 32},
+  "limits": {"jobs": 50, "text": 200, "in_minutes": 10080, "in_seconds": 3600, "seconds_under": 120, "every_minutes_min": 5, "every_minutes_max": 1440, "late_s": 600, "late_reminder_s": 21600, "says_late_s": 120, "minutes_under": 90, "result_keep_s": 86400, "results": 100, "origin": 32, "wait_s": 5, "wait_due_s": 0.5, "pause_due_s": 10},
   "actions": ["remind", "do"],
   "repeats": ["none", "daily", "weekdays", "weekends", "weekly", "every"],
   "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
@@ -26,6 +26,7 @@
   },
   "unread": {
     "unreadable": "the saved reminders could not be read, so it is not known which there are, and none can be changed now. They are kept. Tell the owner that schedule.json in the state folder must be a file of their own that only they can read (chmod 600)",
+    "busy": "the saved reminders are in use by another program that does not let go of them, so it is not known which there are, and nothing was changed. Try once more in a minute, and tell the owner if it is still so",
     "newer": "the saved reminders are from a newer version, so it is not known which there are, and none can be changed now. Tell the owner to update"
   },
   "due": {

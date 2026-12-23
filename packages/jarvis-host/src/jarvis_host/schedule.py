@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FILE_VERSION = 1
-_LIMITS: Final[dict[str, int]] = contract.SCHEDULE["limits"]
+_LIMITS: Final[dict[str, Any]] = contract.SCHEDULE["limits"]
 _WRONG: Final[dict[str, str]] = contract.SCHEDULE["wrong"]
 _UNREAD: Final[dict[str, str]] = contract.SCHEDULE["unread"]
 _DUE: Final[dict[str, str]] = contract.SCHEDULE["due"]
@@ -66,6 +66,11 @@ LATE_S: Final = float(
 )  # later than this, a request or a repeating one is not done
 # A one-off reminder is still said this late.
 LATE_REMINDER_S: Final = float(_LIMITS["late_reminder_s"])
+# How long the file's lock is waited for: another program may have stopped while it holds it.
+WAIT_S: Final[float] = _LIMITS["wait_s"]
+WAIT_DUE_S: Final[float] = _LIMITS["wait_due_s"]  # by the voice, which hears nothing meanwhile
+PAUSE_DUE_S: Final[float] = _LIMITS["pause_due_s"]  # before the voice tries again after that
+_LOOK_S = 0.01  # between two tries for the lock
 POLL_S = 1.0  # how often the voice service looks at the jobs file
 # A run's result is listed this long after its job is gone.
 RESULT_KEEP_S: Final = float(_LIMITS["result_keep_s"])
@@ -392,16 +397,21 @@ class JobStore:
         self._seen: tuple[int, int, int] | None = None
         self._soonest: float | None = None
         self._looked = float("-inf")
+        self._busy_until = float("-inf")
         self._hands_off: str | None = None  # why the file as read must never be written over
         self._results: list[Ran] = []  # as the file held them at the last read
 
     @contextlib.contextmanager
-    def _locked(self) -> Generator[tuple[int, list[Job]]]:
+    def _locked(self, within: float | None = None) -> Generator[tuple[int, list[Job]]]:
+        """Hold the file's lock, and give the next free id and the jobs.
+
+        It is an `OperationError` when another program held it for `within` seconds, else `WAIT_S`.
+        """
         self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         lock = self._path.with_name(self._path.name + ".lock")
         fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            _lock(fd, WAIT_S if within is None else within)
             yield self._read()
         finally:
             os.close(fd)
@@ -573,7 +583,8 @@ class JobStore:
     def may_be_due(self) -> bool:
         """Check whether taking due jobs could find work, without taking any."""
         now = self._clock()
-        if 0 <= now - self._looked < POLL_S:  # a clock set back looks at once
+        # A clock set back looks at once.
+        if 0 <= now - self._looked < POLL_S or 0 < self._busy_until - now <= PAUSE_DUE_S:
             return False
         if self._changed() or (self._soonest is not None and now >= self._soonest):
             return True
@@ -585,11 +596,16 @@ class JobStore:
 
         It reads the file at most every `POLL_S` and only when it changed, so it is cheap to call
         between every two frames of sound.
+
+        While another program holds the file nothing is taken, which is an `OperationError`, and
+        for `PAUSE_DUE_S` nothing is due.
         """
         if not self.may_be_due():
             return []
         now = self._looked = self._clock()
-        with self._locked() as (free, jobs):
+        self._busy_until = now + PAUSE_DUE_S
+        with self._locked(WAIT_DUE_S) as (free, jobs):
+            self._busy_until = float("-inf")
             due = [Due(job, now - job.next) for job in jobs if job.next <= now]
             kept: list[Job] = []
             for job in jobs:
@@ -620,6 +636,24 @@ class JobStore:
             return False
         self._seen = None
         return True
+
+
+def _lock(fd: int, within: float) -> None:
+    """Take the lock on `fd`.
+
+    Raises:
+        OperationError: another program held it for `within` seconds.
+    """
+    until = time.monotonic() + within
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            if time.monotonic() >= until:
+                raise OperationError(f"{_UNREAD['busy']}.") from exc
+            time.sleep(_LOOK_S)
+        else:
+            return
 
 
 def _job(item: dict[str, Any]) -> Job:
@@ -858,7 +892,10 @@ class ScheduleOps:
         which = str(args.get("id", "")).strip().lower()
         if which == "all":
             return "cancel every reminder and scheduled request"
-        jobs, results = self._store.listing()
+        try:
+            jobs, results = self._store.listing()
+        except OperationError:
+            jobs, results = [], []
         held = [ran.job for ran in results if ran.outcome == "due"]  # taken, not yet run
         found = next((job for job in [*jobs, *held] if str(job.id) == which), None)
         if found is None:
