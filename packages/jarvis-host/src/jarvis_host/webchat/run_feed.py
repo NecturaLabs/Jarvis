@@ -18,6 +18,9 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.server import Site
 
 
+_PING = event_line({"type": "ping"})
+
+
 def feed(site: Site, question: dict[str, object], held: socket.socket) -> None:
     """Say which run a page follows, and send its events when the program has none of them yet.
 
@@ -42,7 +45,7 @@ def feed(site: Site, question: dict[str, object], held: socket.socket) -> None:
 
 
 def _send(run: Run, held: socket.socket) -> None:
-    sub = run.subscribe(None)
+    sub = run.relay()
     try:
         for line in run.backlog(sub.after, sub.high):
             held.sendall(line)
@@ -52,6 +55,8 @@ def _send(run: Run, held: socket.socket) -> None:
                 held.sendall(line)
             elif select.select([held], [], [], 0)[0]:  # it says nothing more: that is its end
                 return
+            else:  # so that the program knows that this process is well
+                held.sendall(_PING)
         if not sub.dropped:
             held.sendall(b"\n")
     finally:

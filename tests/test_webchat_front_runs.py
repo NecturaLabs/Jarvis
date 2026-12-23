@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import ssl
 import threading
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
@@ -11,11 +12,12 @@ from typing import TYPE_CHECKING, Any, Self, cast
 import httpx
 import pytest
 from front_files import Box, Workspaces
-from front_program import needs_program
+from front_program import needs_program, program
 from front_sides import Side, post, serving
 from waiting import settle, wait_until
 
-from jarvis_host.webchat import runs
+from jarvis_host.webchat import front, runs
+from jarvis_host.webchat.transport import ensure_self_signed_cert
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -200,13 +202,42 @@ def test_a_session_that_ended_gets_no_more_of_what_it_missed(
 ) -> None:
     monkeypatch.setattr(runs, "MEMORY_BYTES", 600)  # so the page reads the file
     for number in range(48):
-        _todo(running.run, f"{number} {'x' * 1024 * 1024}")
+        _todo(running.run, f"{number} {'x' * 700 * 1024}")
     with running.page() as page:
         assert page.next() is not None
         settle(0.3)  # what the page does not take yet waits on the way to it
         running.sign_out()
         settle(1.1)
         assert len(page.rest()) < 48
+
+
+def test_a_page_that_takes_events_slowly_gets_no_more_of_what_waits_in_memory(
+    running: _Running,
+) -> None:
+    for number in range(5):  # one is on its way in the program, and what the system takes
+        _todo(running.run, f"number {number} {'x' * 700 * 1024}")
+    with running.page() as page:
+        assert page.next() is not None
+        settle(0.3)
+        running.sign_out()
+        settle(1.1)
+        assert not any(words.startswith("number 4") for words in _words(page.rest()))
+
+
+def test_a_session_that_is_another_accounts_now_gets_no_more(running: _Running) -> None:
+    with running.page() as page:
+        assert page.next() is not None
+        with closing(sqlite3.connect(running.side.store.file)) as db, db:
+            db.execute(
+                "UPDATE email_session SET principal = (SELECT principal FROM email_account "
+                "WHERE profile = ?) WHERE principal IN "
+                "(SELECT principal FROM email_account WHERE profile = ?)",
+                (running.side.kept["owner profile"], running.side.kept["tester profile"]),
+            )
+        settle(1.1)
+        _todo(running.run, "last")
+        _todo(running.run, "too late")
+        assert "too late" not in _words(page.rest())
 
 
 def test_nobody_else_follows_a_run(running: _Running) -> None:
@@ -277,3 +308,58 @@ def test_pages_cost_the_python_server_one_thread_for_a_run(tmp_path: Path) -> No
         for page in pages:
             page.leave()
         assert wait_until(lambda: leaves(before))
+
+
+@needs_program
+def test_pages_that_come_and_go_leave_no_threads_behind(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=True) as server, ExitStack() as opened:
+        worker = _Worker(Workspaces(tmp_path / "files"))
+        server.site.chat.sandbox = cast("Sandbox", worker)
+        opened.callback(worker.ends.set)
+        send = {"message": "Will it rain?", "request": REQUEST}
+        with _Page(server, send, path="/api/send") as page:
+            assert page.next() is not None
+        run = server.site.chat.run_of(server.kept["tester profile"])
+        assert run is not None
+        running, before, most = _Running(server, run, worker), threading.active_count(), 0
+        for _ in range(40):  # nothing happens in the run meanwhile
+            with running.page() as page:
+                assert page.next() is not None
+            most = max(most, threading.active_count())
+        assert most <= before + 4
+
+
+@needs_program
+def test_there_are_only_so_many_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(front, "MAX_CONNECTIONS", 3)
+    cert, key = ensure_self_signed_cert(tmp_path / "tls", ("chat.example.test",))
+    with serving(tmp_path / "state", rust=False) as server, ExitStack() as opened:
+        worker = _Worker(Workspaces(tmp_path / "files"))
+        server.site.chat.sandbox = cast("Sandbox", worker)
+        opened.callback(worker.ends.set)
+        send = {"message": "Will it rain?", "request": REQUEST}
+        with _Page(server, send, path="/api/send") as page:
+            assert page.next() is not None
+        run = server.site.chat.run_of(server.kept["tester profile"])
+        assert run is not None
+        secure = opened.enter_context(front.serve_https(program(), 0, server.site, cert, key))
+        threading.Thread(target=secure.serve_forever, daemon=True).start()
+        head, _, words = post(FOLLOW, {"chat": run.chat}, "tester")(server).partition("\r\n\r\n")
+        headers = dict(line.split(": ", 1) for line in head.split("\r\n")[1:])
+        trusted = ssl.create_default_context(cafile=cert)
+        trusted.check_hostname = False
+        client = opened.enter_context(httpx.Client(http2=True, verify=trusted, trust_env=False))
+        url = f"https://127.0.0.1:{secure.port}{FOLLOW}"
+
+        def follow() -> None:
+            asked = client.build_request("POST", url, content=words.encode(), headers=headers)
+            page = client.send(asked, stream=True)
+            opened.callback(page.close)
+            assert page.http_version == "HTTP/2"
+            assert next(page.iter_lines()).startswith('{"type": "run"')
+
+        for _ in range(3):
+            follow()
+        before = threading.active_count()
+        follow()  # the Python server answers it, on threads of its own
+        assert threading.active_count() > before

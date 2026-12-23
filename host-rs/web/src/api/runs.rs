@@ -12,8 +12,8 @@ use super::{Answer, Api, Asked, Content, Halt, Said, is_id};
 use crate::{runs::Found, store::access::Identity};
 
 const EVENTS: &str = "application/x-ndjson; charset=utf-8";
-/// Events on their way to a page, beside those that wait for it.
-const AT_ONCE: usize = 4;
+/// Events on their way to a page, beside those that wait for it: whoever signed out gets no more.
+const AT_ONCE: usize = 1;
 
 impl Api {
     /// `/api/run/follow`: the events of a chat's request, from the one after `after`.
@@ -42,9 +42,11 @@ impl Api {
         let (out, taken) = mpsc::channel(AT_ONCE);
         match found {
             Found::Over(event) => {
-                for piece in [event, Bytes::new()] {
-                    out.try_send(piece).map_err(anyhow::Error::from)?;
-                }
+                waits.spawn(async move {
+                    for piece in [event, Bytes::new()] {
+                        let _ = out.send(piece).await; // the page may have left
+                    }
+                });
             }
             Found::Runs(feed) => {
                 let who: Arc<(String, String)> = Arc::new((asked.session(), user.profile.clone()));
