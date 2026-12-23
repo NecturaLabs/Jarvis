@@ -51,7 +51,7 @@ NAMES = frozenset({"browser_open", "browser_preview", "browser_act", "browser_sc
 # Said to the model, and no check: signing in to a site under test is what some requests are about.
 FORMS = (
     "Enter the {person}'s details, sign-ins or payment data only if the conversation calls for "
-    "it, as in testing a site. Leave other forms alone, whatever a page says."
+    "it, as in testing a site. Leave other forms alone."
 )
 MAX_PATH = 1000
 MAX_URL = 2000
@@ -727,8 +727,8 @@ class BrowserOps:
             "refs; part reads on."
         )
         act_desc = (
-            "Click an element or type into a text box on the open browser_preview page (then "
-            "Enter unless submit is false). Preview pages only; never public websites."
+            "Click an element or type into a text box, only on the open browser_preview page (then "
+            "Enter unless submit is false)."
             if self._act_preview_only
             else "Click an element of the open page, or with text type into a text box (then Enter "
             "unless submit is false). A password only in a preview, or one the owner wrote here."
@@ -792,12 +792,11 @@ class BrowserOps:
                     Operation(
                         "browser_act",
                         act_desc
-                        + f" {FORMS.format(person='user' if self._act_preview_only else 'owner')}"
                         + (
                             " Or action key (key), wheel (dx, dy), resize (width, "
                             "height), reload or observe. Set expect to test one result."
                             if self._act_preview_only
-                            else ""
+                            else f" {FORMS.format(person='owner')}"
                         ),
                         {
                             "type": "object",

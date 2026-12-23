@@ -556,7 +556,7 @@ impl Api {
                 serde_json::from_slice(body).map_err(|_| Halt::HandOn)?
             }
             // As values many small ones would take many times their bytes, in Python as well.
-            Some(_) => match Known::read(body, &files::FIELDS).and_then(Known::plain) {
+            Some(_) => match Known::read(body, &files::FIELDS).and_then(gateway::with_report) {
                 Ok(body) => body,
                 Err(_) => return Ok(unreadable(&wanted.path)),
             },

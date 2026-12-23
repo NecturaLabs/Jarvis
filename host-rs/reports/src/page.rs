@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::{
     Kind, Report, Result, SCRIPT, STYLE, Source,
-    html::{Html, escaped, leads_somewhere_safe},
+    html::{Html, escaped, is_from_right, leads_somewhere_safe},
     icons::{self, BOOK, CLOSE, MENU, MOON, SUN},
     markdown::{Place, render},
 };
@@ -252,5 +252,5 @@ fn slug(name: &str) -> String {
 /// Whether the first letter of `text` is one that is written from the right: Hebrew or Arabic.
 fn right_to_left(text: &str) -> bool {
     let letter = text.chars().find(|c| c.is_alphabetic());
-    letter.is_some_and(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{feff}'))
+    letter.is_some_and(is_from_right)
 }

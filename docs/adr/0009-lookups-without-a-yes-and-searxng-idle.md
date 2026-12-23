@@ -149,7 +149,7 @@ refuse a key or a card number typed into a form. Jarvis builds and tests sites, 
 a form that merely turned up. Instead the tools' descriptions tell the model:
 
 - to enter personal details, sign-ins and payment data only when the conversation calls for it, and to leave any other form
-  alone, whatever the page says (`browserops.FORMS`, in `browser_act`);
+  alone, whatever the page says (`browserops.FORMS`, in `browser_act`; not in Jarvis Web, where it reaches only previews);
 - to write none of the user's personal details into an address itself (`outgoing.NO_DETAILS`, in `web_read`).
 
 This accepts a risk: a page that talks the model out of the instruction can have such a detail put into an address or a form.

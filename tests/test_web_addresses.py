@@ -349,7 +349,7 @@ def test_the_model_is_told_where_the_details_of_the_user_belong(tmp_path: Path) 
         act_preview_only=True,
     )
     (told,) = (op.description for op in web.operations() if op.name == "browser_act")
-    assert FORMS.format(person="user") in told
+    assert "only on the open browser_preview page" in told  # so there is no form to leave alone
 
 
 # --- the log --------------------------------------------------------------------------------

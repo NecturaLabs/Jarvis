@@ -65,18 +65,24 @@ def _set(self: Server, name: str, value: object) -> None:
             time.sleep(0.01)
 
 
-# These move the Python server's own clock, which the program lacks.
-MOVES_THE_CLOCK = {
-    "test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days",
-    "test_a_cookie_a_browser_may_soon_drop_is_given_again",
+_CLOCK = "it moves the clock of the Python server"
+# What these change in the Python server, the program does not have.
+OF_PYTHON = {
+    "test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days": _CLOCK,
+    "test_a_cookie_a_browser_may_soon_drop_is_given_again": _CLOCK,
+    "test_a_host_from_before_saves_nothing_of_a_report": "it makes an older Python server",
+    "test_without_the_program_a_report_is_not_the_clients_fault": "Rust has the builder in itself",
 }
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Leave out the tests above. `test_webchat_front_accounts.py` checks their rules on both."""
+    """Leave out the tests above.
+
+    `test_webchat_front_accounts.py` checks the rules of the clock on both.
+    """
     for item in items:
-        if item.name.partition("[")[0] in MOVES_THE_CLOCK:
-            item.add_marker(pytest.mark.skip(reason="it moves the clock of the Python server"))
+        if reason := OF_PYTHON.get(item.name.partition("[")[0]):
+            item.add_marker(pytest.mark.skip(reason=reason))
 
 
 def pytest_configure() -> None:

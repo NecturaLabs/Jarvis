@@ -5,6 +5,23 @@ use std::{collections::HashMap, sync::LazyLock};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+/// Commands that are refused in some case, and how.
+#[derive(Deserialize)]
+pub struct Refused {
+    commands: Vec<String>,
+    said: String,
+}
+
+impl Refused {
+    pub fn has(&self, command: &str) -> bool {
+        self.commands.iter().any(|one| one == command)
+    }
+
+    pub fn said(&self, command: &str) -> String {
+        filled(&self.said, &[("command", command)])
+    }
+}
+
 /// `contracts/jarvisctl.json`.
 #[derive(Deserialize)]
 pub struct Line {
@@ -22,6 +39,10 @@ pub struct Line {
     pub archive: Archive,
     pub memory: Memory,
     pub unload: HashMap<String, String>,
+    /// What sets up, starts or changes the model server, which the sandbox never does.
+    pub live_only: Refused,
+    /// What waits on a person or has no end, and so no answer for an agent.
+    pub interactive: Refused,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
@@ -201,27 +222,25 @@ impl Command {
 /// A line that is written out in full: its command, and the options with their values.
 pub struct Asked<'a> {
     pub command: &'a str,
-    /// Whether an agent asks, by the option for it.
-    pub agent: bool,
     given: Vec<(&'a str, Option<&'a str>)>,
+}
+
+/// Whether a word asks for the answer for an agent.
+pub fn is_agent(word: &str) -> bool {
+    LINE.agent.options.iter().any(|option| option == word)
 }
 
 impl<'a> Asked<'a> {
     /// `None` for a line that needs more than this: short or wrong options, more words than it
     /// takes, values that look like options. Python reads those, and says what is wrong.
     pub fn read(words: &[&'a str]) -> Option<Self> {
-        let is_agent = |word: &str| LINE.agent.options.iter().any(|option| option == word);
         let mut words = words.iter().copied().peekable();
-        let mut agent = false;
-        while words.next_if(|word| is_agent(word)).is_some() {
-            agent = true;
-        }
+        while words.next_if(|word| is_agent(word)).is_some() {}
         let name = words.next()?;
         let command = LINE.command(name)?;
         let mut given = Vec::new();
         while let Some(word) = words.next() {
             if is_agent(word) {
-                agent = true;
                 continue;
             }
             if !word.starts_with('-') {
@@ -248,7 +267,6 @@ impl<'a> Asked<'a> {
         }
         Some(Self {
             command: name,
-            agent,
             given,
         })
     }
@@ -261,6 +279,19 @@ impl<'a> Asked<'a> {
     pub fn value(&self, option: &str) -> Option<&'a str> {
         let mut given = self.given.iter().rev();
         given.find(|(name, _)| *name == option)?.1
+    }
+
+    /// Whether all it needs is given, and nothing with a value that could be wrong.
+    pub fn is_plain(&self) -> bool {
+        let Some(command) = LINE.command(self.command) else {
+            return false;
+        };
+        let mut arguments = command.arguments.iter();
+        let is_whole = arguments.all(|one| match one.options.is_empty() {
+            true => one.takes != Some(Takes::One),
+            false => !one.required || one.options.iter().any(|option| self.has(option)),
+        });
+        is_whole && command.actions.is_none() && self.given.iter().all(|(_, value)| value.is_none())
     }
 
     /// All the values of an option, or the words in a place that takes several.

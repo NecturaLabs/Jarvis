@@ -7,9 +7,12 @@ import logging
 import os
 import stat
 import string
+import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -26,7 +29,6 @@ from jarvis_host.cli import main
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
     from types import TracebackType
 
     type ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
@@ -422,19 +424,33 @@ def test_the_handler_adds_no_thread(root: Path) -> None:
     assert during == before == threading.active_count()
 
 
+# In a process of its own: what other tests left running here also uses the processor, and may start
+# threads.
+IDLE = """
+import sys, threading, time
+from pathlib import Path
+from test_logfiles import at, handler_for, record
+
+handler = handler_for(Path(sys.argv[1]))
+handler.handle(record("start", created=at(1, 10)))
+started = time.process_time()
+time.sleep(0.4)
+print(time.process_time() - started < 0.05, threading.active_count())
+handler.close()
+"""
+
+
 def test_an_installed_handler_uses_no_cpu_and_starts_nothing_while_idle(root: Path) -> None:
-    threads = {t.ident for t in threading.enumerate()}
-    handler = handler_for(root)
-    handler.handle(record("start", created=at(1, 10)))
+    done = subprocess.run(
+        [sys.executable, "-c", IDLE, root],
+        env=dict(os.environ) | {"PYTHONPATH": str(Path(__file__).parent)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
 
-    started = time.process_time()
-    time.sleep(0.4)
-    idle_cpu = time.process_time() - started
-
-    assert idle_cpu < 0.05
-    # Nothing new: a thread another test left behind may end meanwhile; the handler started none.
-    assert {t.ident for t in threading.enumerate()} - threads == set()
-    handler.close()
+    assert (done.stdout, done.returncode) == ("True 1\n", 0), done.stderr
 
 
 def test_a_failing_write_never_raises_and_the_next_record_tries_again(
@@ -543,6 +559,12 @@ def test_setup_logging_twice_adds_no_second_file_handler(monkeypatch: pytest.Mon
     assert [e["msg"] for e in entries] == ["once"]
 
 
+def said_here() -> list[str]:
+    """The messages of the test's own logger. Threads other tests left behind may log as well."""
+    kept = [e for p in written(paths.logs_dir()) for e in lines(p)]
+    return [e["msg"] for e in kept if e["logger"] == "jarvis.test"]
+
+
 @pytest.mark.usefixtures("clean_root_logger")
 def test_the_config_sets_the_file_level_and_the_environment_overrides_it(
     monkeypatch: pytest.MonkeyPatch,
@@ -555,13 +577,13 @@ def test_the_config_sets_the_file_level_and_the_environment_overrides_it(
     logging.getLogger("jarvis.test").info("quiet")
     logging.getLogger("jarvis.test").warning("loud")
     assert config.load().logging.level == "warning"
-    first = [e["msg"] for p in written(paths.logs_dir()) for e in lines(p)]
+    first = said_here()
     assert first == ["loud"]
 
     monkeypatch.setenv("JARVIS_LOG_LEVEL", "debug")
     cli.setup_logging("run")
     logging.getLogger("jarvis.test").debug("measured")
-    again = [e["msg"] for p in written(paths.logs_dir()) for e in lines(p)]
+    again = said_here()
     assert "measured" in again
 
 
@@ -574,7 +596,7 @@ def test_a_broken_config_still_logs_with_the_defaults(monkeypatch: pytest.Monkey
     cli.setup_logging("run")
     logging.getLogger("jarvis.test").info("still written")
 
-    assert [e["msg"] for p in written(paths.logs_dir()) for e in lines(p)] == ["still written"]
+    assert said_here() == ["still written"]
 
 
 def test_a_process_name_is_made_safe_for_a_file_name(root: Path) -> None:
