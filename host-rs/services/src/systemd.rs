@@ -32,6 +32,16 @@ pub struct Systemd<'a> {
     pub place: &'a Place,
 }
 
+/// Why a unit does not run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Down {
+    /// Somebody stopped it, or never started it. One that did not end in time when it was stopped, and
+    /// was killed, was stopped too: systemd calls it failed.
+    TurnedOff,
+    /// It failed, or a condition of its own kept it from its last start.
+    ByItself,
+}
+
 pub(crate) fn has_speech(place: &Place) -> bool {
     Path::new(&format!("{}/{SPEECH}", place.unit_folder())).is_file()
 }
@@ -106,15 +116,29 @@ impl Systemd<'_> {
         matches!(&*self.state(unit), "active" | "activating" | "reloading")
     }
 
-    /// Whether somebody stopped the unit, or never started it: it is inactive, and no condition of its
-    /// own kept it from its last start.
-    pub fn turned_off(&self, unit: &str) -> bool {
-        let shown = "--property=LoadState,ActiveState,ConditionResult,ConditionTimestampMonotonic";
-        let said = self.asked(&["show", shown, unit]).unwrap_or_default();
+    /// Why the unit does not run. `None` while it runs or is being stopped, and when systemd does not
+    /// say.
+    pub fn down(&self, unit: &str) -> Option<Down> {
+        let shown = "--property=LoadState,ActiveState,Result,ConditionResult,\
+                     ConditionTimestampMonotonic";
+        let said = self.asked(&["show", shown, unit])?;
         let is = |what: &str| said.lines().any(|line| line == what);
         // systemd forgets a stopped unit that nothing needs, and then shows a check at the time 0.
         let refused = is("ConditionResult=no") && !is("ConditionTimestampMonotonic=0");
-        is("LoadState=loaded") && is("ActiveState=inactive") && !refused
+        let (inactive, failed) = (is("ActiveState=inactive"), is("ActiveState=failed"));
+        if !is("LoadState=loaded") || !(inactive || failed) {
+            return None;
+        }
+        let stopped = (inactive && !refused) || (failed && is("Result=timeout"));
+        Some(if stopped {
+            Down::TurnedOff
+        } else {
+            Down::ByItself
+        })
+    }
+
+    pub fn turned_off(&self, unit: &str) -> bool {
+        self.down(unit) == Some(Down::TurnedOff)
     }
 
     /// Clears the failed state of those units that are in it. Such a unit refuses to start once it

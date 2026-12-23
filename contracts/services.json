@@ -146,6 +146,7 @@
     "only_if_short": "\"$@\"; [ $? -eq 75 ] && exit 75; exit 0"
   },
   "mode_lock_s": 120,
+  "server_ready_s": 60,
   "modes": {
     "normal": "Everyday questions, web, music, PC",
     "coding": "Programming, tools and long tasks"

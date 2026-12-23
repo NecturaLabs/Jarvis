@@ -2730,7 +2730,7 @@ def test_startup_checks_for_expired_coding_mode_before_warming_the_model(
         monkeypatch,
         body,
         run=run,
-        switcher=SimpleNamespace(back_if_idle=back_if_idle, mend=lambda: None),
+        switcher=SimpleNamespace(back_if_idle=back_if_idle, mend_when_due=lambda: None),
     )
 
 

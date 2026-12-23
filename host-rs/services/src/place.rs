@@ -48,6 +48,8 @@ pub struct Place {
     pub mode_wait: Duration,
     /// How long to wait for another program that saves settings.
     pub save_wait: Duration,
+    /// How long a restarted model server may take to answer.
+    pub server_wait: Duration,
     pub(crate) folders: Folders,
 }
 
@@ -75,6 +77,7 @@ impl Place {
             cgroups: "/sys/fs/cgroup".into(),
             mode_wait: Duration::from_secs(CONTRACT.mode_lock_s),
             save_wait: Duration::from_secs(5),
+            server_wait: Duration::from_secs(CONTRACT.server_ready_s),
             folders: folders.clone(),
         })
     }

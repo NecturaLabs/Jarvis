@@ -51,8 +51,12 @@ CASES = int(os.environ.get("JARVIS_SWITCHING_CASES", "60"))
 USED = 5  # when coding mode was used, in the homes a test begins from
 CODING = json.dumps({"version": 1, "mode": "coding", "by": "owner", "used": USED, "load_s": {}})
 # What Python's log says at a terminal beside the command's own words: its client of the server
-# misses a tokenizer that the program does not need, and a file it cannot use has a new name.
-LOGGED = ("no bias against stock openers", "the file holding the saved mode")
+# misses a tokenizer that the program does not need. Of a file it cannot use each has its own words.
+LOGGED = (
+    "no bias against stock openers",
+    "the file holding the saved mode",
+    "WARNING jarvis: A state file could not be ",
+)
 MEASURED = {71.2, 33, 1e300}
 OFF_LINE = "The model server is off and stays off."
 
@@ -129,6 +133,7 @@ class Both:
                 name = re.sub(r"\.bad-.*", ".bad", f"{kind}/{path.relative_to(self.homes[kind])}")
                 files[name] = (_shown(path), path.stat().st_mode & 0o777)
         machine = self.machine
+        err = "".join(line for line in err.splitlines(keepends=True) if not line.startswith(LOGGED))
         if out.startswith("{"):  # for an agent: one line, with the warnings in it
             told = json.loads(out)
             for name in ("warnings", "errors", "notes", "stderr"):
@@ -159,10 +164,7 @@ class Both:
             patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
             code = start.main(words)
         said = capfd.readouterr()
-        err = "".join(
-            line for line in said.err.splitlines(keepends=True) if not line.startswith(LOGGED)
-        )
-        return self.left(code, said.out, err)
+        return self.left(code, said.out, said.err)
 
     @contextlib.contextmanager
     def running(
@@ -497,6 +499,52 @@ def test_a_server_turned_off_while_it_loads_stays_off(
     assert OFF_LINE in left.out
 
 
+@pytest.mark.parametrize("ends", [("inactive", "success"), ("failed", "timeout")])
+def test_a_server_that_takes_long_to_stop_is_not_started_again(
+    both: Both, capfd: pytest.CaptureFixture[str], ends: tuple[str, str]
+) -> None:
+    """One that somebody stops while it loads stops for up to 45 s, or is killed after them."""
+    both.make(STARTS["normal"])
+    stops: list[threading.Timer] = []
+
+    def ended() -> None:
+        both.machine.keep("result", ends[1])
+        both.machine.keep("state", ends[0])
+
+    def stopped() -> None:
+        both.machine.keep("state", "deactivating")
+        stops.append(threading.Timer(1, ended))
+        stops[-1].start()
+
+    both.machine.on_load = stopped
+
+    left = _same(both, capfd, "model", "coding")
+
+    for stop in stops:
+        stop.join(5)
+    assert (left.code, left.state, left.requests) == (0, ends[0], ["/v1/load"])
+    assert OFF_LINE in left.out
+    assert modes.current() == "coding"
+
+
+def test_a_server_that_systemd_says_nothing_of_is_not_started(
+    both: Both, capfd: pytest.CaptureFixture[str]
+) -> None:
+    both.make(STARTS["normal"])
+    both.machine.keep("daemon-reload.does", 'echo >"$here/mute"\necho inactive >"$here/state"')
+    # Until it was asked to restart it.
+    for verb in ("restart", "try-restart"):
+        both.machine.keep(f"{verb}.does", 'echo >"$here/spoke"')
+    for verb in ("is-active", "show"):
+        both.machine.keep(f"{verb}.does", '[ -f "$here/mute" ] && [ ! -f "$here/spoke" ] && exit 1')
+    both.taken()
+
+    left = _same(both, capfd, "model", "coding")
+
+    assert (left.code, left.state) == (0, "inactive")
+    assert OFF_LINE in left.out
+
+
 def test_a_server_that_goes_with_the_load_is_back_on_its_old_model(
     both: Both, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -507,6 +555,70 @@ def test_a_server_that_goes_with_the_load_is_back_on_its_old_model(
 
     assert (left.code, left.state) == (1, "active")
     assert _stands(both) == "normal"
+
+
+@pytest.mark.parametrize("damaged", ["{", '{"version": 9, "mode": "coding"}', "linked", "open"])
+def test_a_damaged_mode_file_is_kept_and_the_log_says_so(both: Both, damaged: str) -> None:
+    both.make(STARTS["asleep"])
+    file, elsewhere = paths.state_dir() / "mode.json", both.folder / "elsewhere"
+    if damaged == "linked":
+        elsewhere.write_text(CODING, encoding="utf-8")
+        file.unlink()
+        file.symlink_to(elsewhere)
+    elif damaged == "open":
+        file.write_text(CODING, encoding="utf-8")
+        file.chmod(0o644)
+    else:
+        file.write_text(damaged, encoding="utf-8")
+
+    done = ask_program(both.environment, "model", "coding")
+
+    assert done.returncode == 0, done
+    said = [line for line in done.stderr.splitlines() if "file=mode.json" in line]
+    assert said
+    assert all(line.startswith("WARNING jarvis: A state file could not be ") for line in said)
+    (kept,) = paths.state_dir().glob("mode.json.bad-*")
+    if damaged == "linked":
+        assert (kept.is_symlink(), elsewhere.read_text(encoding="utf-8")) == (True, CODING)
+    assert _stands(both) == "coding"
+
+
+@pytest.mark.parametrize("when", ["before", "at the restart"])
+@pytest.mark.parametrize("kind", ["config", "state", "units"])
+@pytest.mark.parametrize("side", ["rust", "python"])
+def test_a_folder_that_takes_no_file_leaves_one_mode_or_a_note(
+    both: Both, capfd: pytest.CaptureFixture[str], side: str, kind: str, when: str
+) -> None:
+    """As with a full disk: no new file can be written there."""
+    both.make(STARTS["normal"])
+    folder = both.homes[kind]
+    if kind == "state":  # the locks' files are there already, as after any request
+        for name in ("mode.lock", "mode-answering.lock", "audit.jsonl", "strata.log"):
+            (folder / name).touch(mode=0o600)
+    chmod = shutil.which("chmod", path="/usr/bin:/bin")
+    if when == "at the restart":
+        both.machine.keep("try-restart.does", f"{chmod} 0500 '{folder}'")
+    both.taken()
+    try:
+        if when == "before":
+            folder.chmod(0o500)
+            both.again = lambda: None  # it cannot go back to the start either
+        left = (
+            both.program("model", "coding")
+            if side == "rust"
+            else both.python(capfd, "model", "coding")
+        )
+    finally:
+        folder.chmod(0o700)
+        (both.machine.folder / "try-restart.does").unlink(missing_ok=True)
+
+    assert left.state == "active"
+    if when == "before":
+        assert (left.code, left.changes) == (1, [])
+        assert _stands(both) == "normal"
+    else:
+        assert left.code == (1 if kind == "state" else 0), left
+        _in_order(both, _stands(both))
 
 
 def test_two_switches_at_once_end_in_one_mode(both: Both) -> None:

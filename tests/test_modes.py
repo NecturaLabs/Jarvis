@@ -1,6 +1,7 @@
 """Coding mode: what it lays over the config, the state every process shares, and the switch."""
 
 import contextlib
+import itertools
 import json
 import os
 import threading
@@ -66,12 +67,17 @@ class _Units:
     restarts: int = 0
     off: bool = False  # somebody turned it off
     says_nothing: bool = False
+    stops: int = 0  # how often it is still stopping when somebody looks
 
     def active(self) -> bool:
         return self.running
 
     def turned_off(self) -> bool:
         return self.off
+
+    def stopping(self) -> bool:
+        self.stops = max(self.stops - 1, 0)
+        return self.stops > 0
 
     def silent(self) -> bool:
         return self.says_nothing
@@ -670,6 +676,34 @@ def test_a_killed_switch_is_mended_in_the_mode_in_force(tmp_path: Path) -> None:
     assert (done.mode, done.error, units.restarts) == ("normal", "", 1)
     assert (_served_model(), modes.read_state().pending) == ("q4.gguf", None)
     assert switcher.mend() is None
+
+
+def test_a_mend_that_fails_is_tried_again_ever_later(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    clock, units, server = _Clock(), _Units(), _Server(state=None)  # it never answers
+    switcher = _switcher(cfg, units, server, _Audit(), clock=clock)
+    note: dict[str, object] = {"mode": "normal", "pending": "coding", "version": 1}
+    write_private_json(modes.state_file(), note)
+    tried: list[float] = []
+
+    end = clock() + 6 * 3600
+    while clock() < end:  # as the voice service looks
+        before, began = units.restarts, clock()
+        switcher.mend_when_due()
+        tried += [began] * (units.restarts > before)
+        clock.sleep(60.0)
+
+    waits = [later - one for one, later in itertools.pairwise(tried)]
+    assert waits == sorted(waits)
+    assert max(waits) >= modes.MEND_MOST_S
+    assert len(tried) < 30
+    assert modes.read_state().pending is not None
+
+    server.state = "unloaded"  # it is well again
+    clock.sleep(modes.MEND_MOST_S)
+    switcher.mend_when_due()
+    assert modes.read_state().pending is None
 
 
 def test_a_killed_switch_is_mended_without_a_start_of_a_server_that_is_off(tmp_path: Path) -> None:

@@ -33,12 +33,11 @@ use crate::{
     runconfig::{model_name, model_title},
     server::Server,
     strata::{Mode, Role, Strata},
-    systemd::Systemd,
+    systemd::{Down, Systemd},
     units::{self, STRATA},
 };
 
-/// How long a restarted server may take to answer, and how often it is asked.
-const READY: Duration = Duration::from_secs(60);
+/// How often a restarted server is asked whether it answers.
 const AGAIN: Duration = Duration::from_millis(500);
 /// Only a thinking call without a limit of its own uses it, and Jarvis's have one. So a change of it
 /// alone restarts nothing.
@@ -447,12 +446,12 @@ impl<'a> Switcher<'a> {
 
     /// Restarts the server on the files there are now. `false` when systemd did not.
     ///
-    /// A server that is off stays off, also one that was turned off a moment ago: a plain `restart`
-    /// would start it. Only one that ended by itself is started by it.
+    /// A server that is off stays off, also one that was turned off a moment ago or is still stopping: a
+    /// plain `restart` would start it. Only one that surely ended by itself is started by it.
     fn restart_server(&mut self) -> bool {
         let talk = &mut *self.asker;
         self.systemd.run(&["daemon-reload"], talk);
-        let ended = !self.systemd.runs(STRATA) && !self.systemd.turned_off(STRATA);
+        let ended = self.systemd.down(STRATA) == Some(Down::ByItself);
         self.systemd.reset_failed(&[STRATA], talk);
         let verb = if ended { "restart" } else { "try-restart" };
         self.systemd.run(&[verb, STRATA], talk) == 0
@@ -460,7 +459,7 @@ impl<'a> Switcher<'a> {
 
     /// Waits until the restarted server answers.
     fn answers(&self, mode: Mode) -> Came {
-        let until = Instant::now() + READY;
+        let until = Instant::now() + self.place.server_wait;
         while self.now(mode).is_none() {
             if self.systemd.turned_off(STRATA) {
                 return Came::Off;
@@ -492,19 +491,27 @@ impl<'a> Switcher<'a> {
         if !(was_loaded || to == Mode::Coding) {
             return Came::Back(Load::None);
         }
-        let gone = |switcher: &Self| match switcher.systemd.turned_off(STRATA) {
-            true => Came::Off,
-            false => Came::Not,
-        };
         if !self.load(to) {
-            return gone(self);
+            return self.gone();
         }
         // The server's own word: a load that outlasted the request goes on in it. One that does not answer
         // any more serves no mode.
         match self.now(to).as_deref() {
-            None => gone(self),
+            None => self.gone(),
             Some("loaded") => Came::Back(Load::Done),
             Some(_) => Came::Back(Load::GoesOn),
+        }
+    }
+
+    /// What became of a server that serves no longer. One that is being stopped takes its time.
+    fn gone(&self) -> Came {
+        let until = Instant::now() + self.place.server_wait;
+        while self.systemd.state(STRATA) == "deactivating" && Instant::now() < until {
+            thread::sleep(AGAIN);
+        }
+        match self.systemd.turned_off(STRATA) {
+            true => Came::Off,
+            false => Came::Not,
         }
     }
 

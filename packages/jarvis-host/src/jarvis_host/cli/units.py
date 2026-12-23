@@ -23,7 +23,7 @@ class StrataUnits:
     def turned_off() -> bool:
         """Return whether the model server was turned off, so that it does not come by itself."""
         state = unit_shown(STRATA_UNIT)
-        return state is not None and state.turned_off
+        return state is not None and _stopped(state)
 
     @staticmethod
     def silent() -> bool:
@@ -31,16 +31,30 @@ class StrataUnits:
         return unit_state(STRATA_UNIT) == "unknown"
 
     @staticmethod
+    def stopping() -> bool:
+        """Return whether the model server is being stopped, which takes it up to 45 s."""
+        return unit_state(STRATA_UNIT) == "deactivating"
+
+    @staticmethod
     def restart() -> bool:
         """Reload the units and restart the model server; return whether systemd took it.
 
-        A plain `restart` would start one that was turned off a moment ago: only one that ended
-        by itself is started.
+        A plain `restart` would start one that was turned off a moment ago or is still stopping:
+        only one that surely ended by itself is started.
         """
         systemctl("daemon-reload")
-        ended = not StrataUnits.active() and not StrataUnits.turned_off()
+        state = unit_shown(STRATA_UNIT)
+        ended = state is not None and state.active in {"inactive", "failed"} and not _stopped(state)
         reset_failed(STRATA_UNIT)
         return systemctl("restart" if ended else "try-restart", STRATA_UNIT) == 0
+
+
+def _stopped(state: UnitState) -> bool:
+    """Whether somebody stopped the unit, or never started it.
+
+    One that did not end in time when it was stopped was killed, and systemd calls it failed.
+    """
+    return state.turned_off or (state.active == "failed" and state.result == "timeout")
 
 
 def systemctl(*args: str) -> int:

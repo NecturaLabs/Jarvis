@@ -953,6 +953,10 @@ class _Unit:
         return False
 
     @staticmethod
+    def stopping() -> bool:
+        return False
+
+    @staticmethod
     def silent() -> bool:
         return False
 

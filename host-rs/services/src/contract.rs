@@ -100,6 +100,8 @@ pub struct Contract {
     pub memory_check: MemoryCheck,
     /// How long a command waits for the lock that a switch of modes holds.
     pub mode_lock_s: u64,
+    /// How long a restarted model server may take to answer.
+    pub server_ready_s: u64,
     /// What each mode is for, as a list of models shows it.
     pub modes: HashMap<String, String>,
     pub sandbox: Machine,

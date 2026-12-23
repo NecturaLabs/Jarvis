@@ -247,7 +247,7 @@ def test_the_model_server_is_not_started_again_while_jarvis_is_paused(
 
     monkeypatch.setattr(cli_run.strataguard, "Keeper", FakeKeeper)
     monkeypatch.setattr(cli_run, "MODE_CHECK_S", 0.01)
-    switcher = SimpleNamespace(back_if_idle=lambda: None, mend=lambda: None)
+    switcher = SimpleNamespace(back_if_idle=lambda: None, mend_when_due=lambda: None)
     stop = threading.Event()
 
     class Loop:

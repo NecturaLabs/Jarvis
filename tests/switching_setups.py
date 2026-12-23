@@ -76,11 +76,12 @@ is-active)
   ;;
 show)
   case "$2" in --property=LoadState*) ;; *) exit 0 ;; esac
-  condition=yes since=0
+  condition=yes since=0 result=success
   [ -f "$here/refused" ] && condition=no since=77
+  [ -f "$here/result" ] && read -r result <"$here/result"
   echo LoadState=loaded
   echo "ActiveState=${state:-active}"
-  echo Result=success
+  echo "Result=$result"
   echo "ConditionResult=$condition"
   echo "ConditionTimestampMonotonic=$since"
   ;;

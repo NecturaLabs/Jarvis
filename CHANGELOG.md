@@ -408,7 +408,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
   All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
 - Switching the model while the model server is off no longer starts it. `jarvisctl model coding` then changes what the
-  server loads when you start it next, and says so. A server that you stop during a switch stays stopped.
+  server loads when you start it next, and says so. A server that you stop during a switch stays stopped, also when it
+  takes long to stop.
 - A switch of the model counts as soon as the restarted server answers, not after the whole load. If the command or the
   service ends while the model loads, the mode and the server stay on the same model. The voice service mends within a
   minute what a switch killed before that left behind. Ctrl+C while the model loads ends only the waiting.

@@ -14,6 +14,7 @@ Jarvis process answers a request (`Answering`).
 import contextlib
 import dataclasses
 import json
+import logging
 import math
 import os
 import threading
@@ -41,13 +42,17 @@ if TYPE_CHECKING:
 
     from jarvis.config import Config, RequestConfig
 
+log = logging.getLogger(__name__)
+
 # What each mode is for, as a model list shows it under the model's name.
 PURPOSE: dict[Mode, str] = contract.SERVICES["modes"]
 type By = Literal["owner", "model", "idle"]
 
 STATE_VERSION = 1  # mode.json: {"version", "mode", "by", "used", "load_s", "pending"}
-READY_S = 60.0  # how long a restarted model server may take to answer
+READY_S: float = contract.SERVICES["server_ready_s"]  # for a restarted model server to answer
 READY_POLL_S = 0.5
+MEND_AGAIN_S = 60.0  # after a mend that failed; doubled after each further one
+MEND_MOST_S = 900.0
 LOCK_S: float = contract.SERVICES["mode_lock_s"]  # how long a command waits for a switch
 LOCK_POLL_S = 0.05
 BUSY = services.said("switch_answering")
@@ -451,6 +456,10 @@ class Units(Protocol):
         """Return whether somebody turned the model server off, so that it stays off."""
         ...
 
+    def stopping(self) -> bool:
+        """Return whether the model server is being stopped."""
+        ...
+
     def silent(self) -> bool:
         """Return whether systemd does not say how the model server is."""
         ...
@@ -596,6 +605,8 @@ class Switcher:
         self._loaded = False  # whether the last restart ended with the model reported loaded
         self._loading = False  # whether it asked for a load that had not finished
         self._now = now
+        self._mend_wait = 0.0  # after the last mend, which failed
+        self._mend_at = -math.inf  # no mend by `mend_when_due` before this
 
     def needs_restart(self, to: Mode) -> bool:
         """Return whether switching to `to` changes what the model server runs.
@@ -792,7 +803,26 @@ class Switcher:
         state = read_state()
         if state.pending is None or self.config.strata.mode != "local":
             return None
-        return self.switch(state.mode, state.by, only_if=lambda: read_state().pending is not None)
+        # Never by the program (`rustswitching`), whoever had set the mode: no request asks for it.
+        return Switcher.switch(
+            self, state.mode, state.by, only_if=lambda: read_state().pending is not None
+        )
+
+    def mend_when_due(self) -> None:
+        """Mend as the voice service does each minute, waiting ever longer after one that failed.
+
+        A server that does not answer on the files of the mode in force either would else be
+        restarted each minute, and no request begins meanwhile.
+        """
+        if self._clock() < self._mend_at:
+            return
+        done = self.mend()
+        if done is None or done.error in {"", BUSY}:
+            self._mend_wait = 0.0
+            return
+        self._mend_wait = min(max(2 * self._mend_wait, MEND_AGAIN_S), MEND_MOST_S)
+        self._mend_at = self._clock() + self._mend_wait
+        log.warning("a switch that was killed could not be mended: %s", done.error)
 
     def idle(self) -> bool:
         """Whether coding mode went unused too long, so `back_if_idle` would leave it."""
@@ -882,10 +912,17 @@ class Switcher:
         # mode is put back, and the state is never left claiming a load that nothing carries on.
         loaded = server.status() if server.load() else None
         if loaded is None:
-            return "off" if self._units.turned_off() else "not"
+            return self._gone()
         self._loaded = loaded == "loaded"
         self._loading = not self._loaded
         return "back"
+
+    def _gone(self) -> Literal["off", "not"]:
+        """Return what became of a server that serves no longer. One being stopped takes a while."""
+        deadline = self._clock() + READY_S
+        while self._units.stopping() and self._clock() < deadline:
+            self._sleep(READY_POLL_S)
+        return "off" if self._units.turned_off() else "not"
 
     def _answers(self, server: Server) -> Literal["back", "off", "not"]:
         """Wait up to `READY_S` for the restarted server to answer, unless somebody turns it off."""

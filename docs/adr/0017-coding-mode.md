@@ -128,4 +128,8 @@ measured: the coding model on the reference machine, and how often the model cal
   service within a minute, writes the files of the saved mode again.
 - `jarvisctl model` and the model's `switch_model` (`[tools] switching`, off by default) also exist in Rust, on one
   implementation (`host-rs/services/src/switching.rs`) that takes the same locks and writes the same files as Python.
-  When systemd cannot say how the server is, Rust refuses the switch before it changes a file.
+  When systemd cannot say how the server is, either of them refuses the switch before it changes a file.
+- Only a server that surely ended by itself is started again. One that is still stopping, or that systemd killed because
+  its stop took too long, was stopped by somebody.
+- The voice service tries again when what it mends does not come back: after one minute, then after ever longer waits of
+  up to 15 minutes.
