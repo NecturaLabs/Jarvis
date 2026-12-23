@@ -14,7 +14,7 @@ fn main() -> ExitCode {
     if let Some(done) = jarvis_program::begin("jarvis-tools", version, PROTOCOL, sources) {
         return done;
     }
-    let served = serve(Place::here("/proc/self/exe"), |certificates| {
+    let served = serve(Place::here("/proc/self/exe", None), |certificates| {
         // The ones Python trusts.
         let roots = authorities(certificates).map_err(anyhow::Error::msg)?;
         Ok(Arc::new(System::new(roots)?))

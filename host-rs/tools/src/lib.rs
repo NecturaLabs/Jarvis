@@ -649,6 +649,7 @@ mod tests {
             runner: goes.clone(),
             pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
+            log: None,
         };
         let (mut python, theirs) = StdUnixStream::pair().unwrap();
         theirs.set_nonblocking(true).unwrap();
@@ -683,6 +684,7 @@ mod tests {
             runner: goes.clone(),
             pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
+            log: None,
         };
         let (python, theirs) = StdUnixStream::pair().unwrap();
         theirs.set_nonblocking(true).unwrap();
@@ -824,6 +826,7 @@ mod tests {
             runner,
             pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
+            log: None,
         };
         Arc::new(Program {
             toolbox: Toolbox::new(place, Arc::new(Fails)).unwrap(),

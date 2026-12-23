@@ -140,6 +140,9 @@ A Rust program that runs a request in its own process needs the same calls witho
   for its commands, its sandboxes and the saving of a renewed login, as before.
 - Two toolboxes in one process share no conversation, no command and no turn.
 - Whether a call may run stays with whoever makes it: a toolbox runs what it is given.
+- A toolbox takes the place its log lines go to from its caller, as the standard error of a command of the user's is
+  their terminal. `jarvisctl -p` and `jarvisctl acp` give it Jarvis's log files, in the form of
+  [ADR 0074](0074-one-log-format-for-every-program.md), once they use one.
 
 ## Related
 

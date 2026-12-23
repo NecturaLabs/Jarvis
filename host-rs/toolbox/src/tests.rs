@@ -181,6 +181,7 @@ impl jarvis_tools_spotify::Caller for Nobody {
 /// A toolbox with all that stands around it.
 struct Made {
     toolbox: Toolbox,
+    lines: Arc<Mutex<Vec<String>>>,
     sites: Arc<Sites>,
     runs: Arc<Runs>,
     pc: Arc<Slow>,
@@ -194,13 +195,17 @@ fn made() -> Made {
         begun: Mutex::default(),
     });
     let (sites, pc) = (Arc::new(Sites::default()), Arc::new(Slow::default()));
+    let lines = Arc::<Mutex<Vec<String>>>::default();
+    let log = lines.clone();
+    let log: log::Place = Arc::new(move |line| lock(&log).push(line.to_owned()));
     let place = Place {
         runner: runs.clone(),
         pc: pc.clone(),
-        ..Place::here("/nonexistent")
+        ..Place::here("/nonexistent", Some(log))
     };
     Made {
         toolbox: Toolbox::new(place, sites.clone()).unwrap(),
+        lines,
         sites,
         runs,
         pc,
@@ -417,6 +422,57 @@ fn more_calls_than_its_limit_wait_for_a_turn() {
     assert!(ended(waits).is_ok());
 }
 
+/// Reads a file that cannot be opened, which the log is told of.
+fn unopened(folders: &Private) -> Call {
+    let file = folders.path().join("socket");
+    let _ = std::os::unix::net::UnixListener::bind(&file).unwrap();
+    let boundary = json!({
+        "home": "/nonexistent", "read_roots": ["/"], "write_roots": [], "deny": [], "deny_paths": [],
+        "protected": [], "hidden_allow": [], "workspace": null, "workspace_given": null,
+        "opens_every_name": false,
+    });
+    let setting = json!({"boundary": boundary, "room": 4000});
+    call("read_file", json!({"path": file}), setting)
+}
+
+/// In a process of its own, as the panics are the whole process's. The standard error of a command of the
+/// user's is their terminal.
+#[test]
+fn the_log_of_each_goes_where_its_caller_says_and_nowhere_else() {
+    if std::env::var_os(ALONE).is_none() {
+        let name = "tests::the_log_of_each_goes_where_its_caller_says_and_nowhere_else";
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        assert_eq!(String::from_utf8_lossy(&child.stderr), "");
+        return;
+    }
+    log::quiet_panics("test");
+    let (one, other) = (made(), made());
+    let said = one.toolbox.answer(unopened(&one.folders)).unwrap();
+    assert!(said.get("failed").is_some(), "{said}");
+    one.pc.fails.store(true, Ordering::Release);
+    assert_eq!(one.toolbox.answer(measure()), Ok(json!({}))); // on a thread that may wait
+    let failed = one.toolbox.answer(page("fails.example")); // on one of the two
+    assert_eq!(failed, Err(Lost::Panicked));
+    let events = |of: &Made| -> Vec<Value> {
+        let lines = lock(&of.lines);
+        let events = lines.iter().map(|line| {
+            let line: Value = serde_json::from_str(line).unwrap();
+            line["event"].clone()
+        });
+        events.collect()
+    };
+    let expected = ["files.failed", "program.panicked", "program.panicked"];
+    assert_eq!(events(&one), expected);
+    assert!(events(&other).is_empty());
+    other.toolbox.answer(unopened(&other.folders)).unwrap();
+    assert_eq!((events(&one).len(), events(&other).len()), (3, 1));
+}
+
 const ALONE: &str = "JARVIS_TEST_ALONE";
 
 /// In a process of its own, whose threads and open files are nobody else's.
@@ -438,6 +494,7 @@ fn nothing_is_left_of_one_that_is_dropped() {
     let before = (count("task"), count("fd"));
     let Made {
         toolbox,
+        lines: _,
         sites,
         runs,
         pc,

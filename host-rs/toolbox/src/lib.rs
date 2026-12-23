@@ -10,8 +10,8 @@
 //! # use jarvis_system::scope::Stop;
 //! # use jarvis_toolbox::{Call, Caller, Place, Toolbox};
 //! # use jarvis_tools_web::wire::Wire;
-//! # fn example(wire: Arc<dyn Wire>, caller: Arc<dyn Caller>, is_over: &dyn Fn() -> bool) -> std::io::Result<()> {
-//! let toolbox = Toolbox::new(Place::here("/usr/lib/jarvis/jarvis-tools"), wire)?;
+//! # fn example(log: jarvis_program::log::Place, wire: Arc<dyn Wire>, caller: Arc<dyn Caller>, is_over: &dyn Fn() -> bool) -> std::io::Result<()> {
+//! let toolbox = Toolbox::new(Place::here("/usr/lib/jarvis/jarvis-tools", Some(log)), wire)?;
 //! let stop = Stop::default();
 //! let call = Call {
 //!     request: "0f3c5a7e".into(),
@@ -49,8 +49,9 @@
 //!   search. It may be this very program, by `/proc/self/exe`.
 //! - **Unwind.** A panic ends its own call and no other, which a profile with `panic = "abort"` undoes. A
 //!   panic's message may hold part of a request, so call `jarvis_program::quiet_panics` at the start.
-//! - **Say where the log goes.** The tools write lines to the standard error, from the level that
-//!   `jarvis_program::log::set_level` was given on.
+//! - **Say where the log goes.** Each line that a call writes is given to [`Place::log`], a panic's too once
+//!   the panics are quiet. `None` is the standard error, which only a program that Jarvis starts has for it: to
+//!   a user's own command it is their terminal. The level is the process's (`jarvis_program::log::set_level`).
 //! - **Keep the [`Caller`] apart from the toolbox.** A call holds its caller until it ends, so a caller
 //!   that owned the toolbox would have it dropped by its own work, which then waits for itself.
 //! - **Name the scopes.** The `unit` of a command is the caller's and must be the only one of its name.
@@ -82,7 +83,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jarvis_program::request;
+use jarvis_program::{log, request};
 use jarvis_system::scope::{Runner, Stop, Systemd};
 use jarvis_tools_media::{Media, bridge};
 use jarvis_tools_pc::{apart, commands::Commands};
@@ -111,17 +112,20 @@ pub struct Place {
     pub pc: Arc<dyn Pc>,
     /// A program that does what [`helped`] does, started for that.
     pub program: PathBuf,
+    /// Where the lines of the log go. Without it that is the standard error.
+    pub log: Option<log::Place>,
 }
 
 impl Place {
     /// This computer itself.
-    pub fn here(program: impl Into<PathBuf>) -> Self {
+    pub fn here(program: impl Into<PathBuf>, log: Option<log::Place>) -> Self {
         Self {
             networks: "/proc/net".into(),
             world: Arc::new(jarvis_tools_spotify::world::Computer::default()),
             runner: Arc::new(Systemd),
             pc: Arc::new(jarvis_tools_processes::Computer),
             program: program.into(),
+            log,
         }
     }
 }
@@ -311,6 +315,7 @@ impl Toolbox {
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("jarvis-toolbox")
+            .on_thread_start(move || log::write_to(place.log.clone()))
             .enable_all()
             .build()?;
         let held = Held {
