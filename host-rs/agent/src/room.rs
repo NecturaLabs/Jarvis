@@ -1,7 +1,9 @@
 //! How much of the model's window the conversation may take (`agent/base.py`, `_memory_budget`).
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jarvis_operations::{INDEX, Operation};
-use jarvis_program::pyjson::dumps;
+use jarvis_program::pyjson::{dumps, dumps_letters};
+use jarvis_services::picture_tokens;
 use serde_json::Value;
 
 use crate::limits::Limits;
@@ -10,6 +12,8 @@ use crate::limits::Limits;
 const AROUND: usize = 8;
 /// Tokens kept free, for the model's template and for what an estimate misses.
 const MARGIN: u64 = 512;
+/// The pixels along a square of a picture that is one token.
+const PATCH: u64 = 32;
 /// The results of tools for which there must be room beside the conversation.
 const RESULTS: u64 = 2;
 
@@ -20,6 +24,39 @@ fn of(letters: usize) -> u64 {
 /// A cautious count of the tokens that the model reads for a text.
 pub fn tokens(text: &str) -> u64 {
     of(text.chars().count())
+}
+
+/// About how many tokens a picture takes. A PNG says its size in its first bytes, and any other counts
+/// as the most that one takes.
+fn picture(address: &str) -> u64 {
+    let most = picture_tokens();
+    let start = address.strip_prefix("data:image/png;base64,");
+    let start = start.and_then(|data| STANDARD.decode(data.get(..32)?).ok());
+    let start = start.filter(|bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let side = |at: usize| {
+        let bytes = start.as_deref()?.get(at..at + 4)?;
+        Some(u64::from(u32::from_be_bytes(bytes.try_into().ok()?)).div_ceil(PATCH))
+    };
+    match (side(16), side(20)) {
+        (Some(wide), Some(high)) => (wide * high).clamp(1, most),
+        _ => most,
+    }
+}
+
+/// The same for a message, with its thinking, its calls and its pictures.
+pub fn cost(message: &Value) -> u64 {
+    let parts = message["content"].as_array().map_or(&[][..], Vec::as_slice);
+    let pictures = parts.iter().filter(|part| part["type"] == "image_url");
+    let pictures = pictures.map(|part| part["image_url"]["url"].as_str().unwrap_or_default());
+    let words = |value: &Value| value.as_str().map_or(0, |words| words.chars().count());
+    let between = parts.len().saturating_sub(1);
+    let text = parts.iter().map(|part| words(&part["text"])).sum::<usize>() + between;
+    let calls = message["tool_calls"]
+        .as_array()
+        .filter(|calls| !calls.is_empty());
+    let calls = calls.map_or(0, |_| dumps_letters(&message["tool_calls"]).chars().count());
+    of(text + words(&message["content"]) + words(&message["reasoning_content"]) + calls)
+        + pictures.map(picture).sum::<u64>()
 }
 
 /// The tokens for the conversation beside these `instructions` and `tools`, when the server counts

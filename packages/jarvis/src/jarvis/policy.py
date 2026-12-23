@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
+from jarvis import contract
 from jarvis.redact import TYPING, named_plainly
 
 if TYPE_CHECKING:
@@ -52,11 +53,9 @@ TRUSTED_ORIGINS = frozenset({Origin.SYSTEM, Origin.OWNER_SPEECH, Origin.TOOL_STA
 # Outside text from this PC itself: the owner's files, command output, program listings and the
 # skills they installed. Text from off the PC (a page, a message, a paste, a picture, PC audio, a
 # song's details, an earlier session read back) is not among them.
-ON_THE_PC = frozenset(
-    {Origin.FILE, Origin.SHELL, Origin.PROCESS, Origin.OS_SKILL, Origin.PLUGIN_SKILL}
-)
+ON_THE_PC = frozenset(map(Origin, contract.GATE["origins"]["on_the_pc"]))
 # What a file holds or a command printed: an address in it is given, as one in the owner's words is.
-GIVES_ADDRESSES = frozenset({Origin.FILE, Origin.SHELL})
+GIVES_ADDRESSES = frozenset(map(Origin, contract.GATE["origins"]["gives_addresses"]))
 
 
 class Classified(Protocol):

@@ -37,6 +37,7 @@ use std::{
 use arguments::{invalid_reason, validate};
 use begin::Begin;
 pub use begin::{Asked, Ran};
+pub use speech::partial_reply;
 pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;

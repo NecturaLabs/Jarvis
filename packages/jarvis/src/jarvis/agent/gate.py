@@ -168,12 +168,7 @@ class AgentGate(AgentWords):
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
         if group is None or (op.offered is not None and not op.offered()):
             return Result(_NO_SUCH_TOOL, ok=False)
-        return Result(
-            f"Not run: {op.name} is in the {group} group, which you were not offered yet. Call "
-            f'use_tools with groups ["{group}"] (with any other group the request needs), then '
-            "call it again in your next reply.",
-            ok=False,
-        )
+        return Result(CALLS["not_loaded"].format(tool=op.name, group=group), ok=False)
 
     def _offers_switch(self) -> bool:
         return self._registry.get(SWITCH_MODEL) is not None
@@ -360,7 +355,7 @@ class AgentGate(AgentWords):
                 hooks.call_shown(CallShown(name, untyped(name, cast("dict[str, Any]", asked)), ""))
             self._audit.record("tool_rejected", op=name, reason=str(exc))
             return Result(
-                wording.line(wording.NOT_RUN, str(exc), "Fix the arguments and call it again."),
+                wording.line(wording.NOT_RUN, str(exc), CALLS["fix_arguments"]),
                 category="invalid",
                 ok=False,
             )

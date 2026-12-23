@@ -88,6 +88,7 @@
     "logs.full": "Today's files passed the size limit, so only warnings are written, or nothing",
     "logs.model_log_moved": "The model server's log was full and moved to the log folder",
     "logs.model_log_kept": "It could not be moved: what kind of error stopped it",
+    "agent.audit.unwritten": "An event of the audit log could not be written: which, without its words",
     "agent.noted": "The agent noted a step in the audit log: which, without what was said",
     "tool.call.started": "A tool call was allowed and begins",
     "tool.call.refused": "A tool call was refused: why",
@@ -146,5 +147,27 @@
     "acp.announcement.unsure": "T3 Code did not say in time whether it took an announcement, which counts as sent",
     "gateway.call.ended": "A computer's model call ended: its wait, its tokens and how it ended",
     "sandbox.ended": "The sandbox of a message ended: its exit code"
-  }
+  },
+  "reasons": [
+    "class deny",
+    "class safe",
+    "after outside text",
+    "an address or markup",
+    "arguments are not JSON",
+    "claims a deed",
+    "environment changed",
+    "heard without the owner's grant",
+    "no sound on this channel",
+    "not available in the sandbox",
+    "not available to PC audio in the sandbox",
+    "not grounded in the owner's words",
+    "picture",
+    "private text, heard in PC audio",
+    "serious, PC audio just played",
+    "serious, heard in PC audio",
+    "serious, scheduled",
+    "style",
+    "too long",
+    "volume, heard in PC audio"
+  ]
 }

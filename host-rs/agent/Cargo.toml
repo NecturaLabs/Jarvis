@@ -11,11 +11,17 @@ publish = false
 workspace = true
 
 [dependencies]
+base64 = "=0.23.1"
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-engine = { path = "../../cli-rs/engine" }
+jarvis-engine-process = { path = "../../cli-rs/process" }
 jarvis-gate = { path = "../gate" }
+jarvis-local = { path = "../../cli-rs/local" }
+jarvis-model = { path = "../model" }
 jarvis-operations = { path = "../operations" }
 jarvis-program = { path = "../program" }
+jarvis-records = { path = "../records" }
+jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }

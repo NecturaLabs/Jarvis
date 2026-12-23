@@ -1,83 +1,38 @@
 //! Calls of the groups of tools, done by a toolbox that reaches no network.
 
+mod home;
+
 use std::{
-    fs, io,
-    net::{IpAddr, SocketAddr},
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
+use home::{Home, Nowhere};
 use jarvis_agent::{
     groups,
     tool::{Asked, Desk, Done, Failed, Given, How, Moment, Once, reported},
 };
 use jarvis_gate::{Args, Request};
-use jarvis_operations::{Front, Operation};
-use jarvis_services::{Mode, Place};
-use jarvis_settings::folders::Folders;
-use jarvis_system::scope::Stop;
-use jarvis_toolbox::Toolbox;
-use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
+use jarvis_operations::Operation;
+use jarvis_services::Mode;
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
-/// Reaches nobody, and counts who was to be reached.
-#[derive(Default)]
-struct Nowhere(AtomicUsize);
-
-impl Wire for Nowhere {
-    fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
-    }
-
-    fn open<'a>(&'a self, _: SocketAddr, _: Option<Secure<'a>>) -> Later<'a, io::Result<Opened>> {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
-    }
-}
-
-struct Home {
+struct Tools {
     desk: Desk,
     tools: Vec<Operation>,
     wire: Arc<Nowhere>,
-    _folder: TempDir,
+    _home: Home,
 }
 
-impl Home {
+impl Tools {
     fn new(settings: &str) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let folders = Folders {
-            home: folder.path().into(),
-            config: folder.path().join("config"),
-            state: folder.path().join("state"),
-            data: folder.path().join("data"),
-        };
-        let place = Place::new(&folders, false, Path::new("/usr/bin/python3")).unwrap();
-        fs::create_dir_all(&place.config).unwrap();
-        fs::create_dir_all(&place.state).unwrap();
-        fs::write(Path::new(&place.config).join("config.toml"), settings).unwrap();
-        let values = place.settings().unwrap().values;
-        let setup =
-            jarvis_agent::setup::Setup::of(Front::Ask, Mode::Normal, false, &values, &place, "1");
+        let home = Home::new(settings);
         let wire = Arc::new(Nowhere::default());
-        let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
-        let desk = Desk {
-            toolbox: Arc::new(Toolbox::new(here, wire.clone()).unwrap()),
-            place,
-            values,
-            request: "a".into(),
-            stop: Stop::default(),
-        };
         Self {
-            desk,
-            tools: setup.unwrap().tools,
+            desk: home.desk(wire.clone()),
+            tools: home.setup(Mode::Normal, false).unwrap().tools,
             wire,
-            _folder: folder,
+            _home: home,
         }
     }
 
@@ -114,7 +69,7 @@ fn moment(request: Request) -> Moment {
 
 #[test]
 fn the_figures_of_the_pc_are_worded_for_the_model_and_the_user() {
-    let home = Home::new("");
+    let home = Tools::new("");
     let done = home
         .call("pc_stats", json!({"about": "memory"}), Request::default())
         .unwrap();
@@ -126,7 +81,7 @@ fn the_figures_of_the_pc_are_worded_for_the_model_and_the_user() {
 
 #[test]
 fn spotify_says_in_its_own_words_why_it_could_not() {
-    let home = Home::new(
+    let home = Tools::new(
         "[spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\nplaylist_changes = true\n",
     );
     let failed = home

@@ -996,11 +996,17 @@ dependencies = [
 name = "jarvis-agent"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "jarvis-contracts",
  "jarvis-engine",
+ "jarvis-engine-process",
  "jarvis-gate",
+ "jarvis-local",
+ "jarvis-model",
  "jarvis-operations",
  "jarvis-program",
+ "jarvis-records",
+ "jarvis-secrets",
  "jarvis-services",
  "jarvis-settings",
  "jarvis-system",

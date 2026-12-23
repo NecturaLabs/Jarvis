@@ -31,7 +31,7 @@ pub const OWN: &str = "tool_status";
 /// How often a call that runs is looked at.
 const LOOK: Duration = Duration::from_millis(20);
 
-static GATE: LazyLock<Value> = LazyLock::new(|| {
+pub(crate) static GATE: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../contracts/gate.json")).expect("the gate's facts")
 });
 

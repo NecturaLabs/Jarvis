@@ -30,7 +30,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import operationdata
+from jarvis import contract, operationdata
 from jarvis.contract import TEXTS
 from jarvis.jsonutil import obj, objs
 from jarvis.policy import Origin
@@ -80,7 +80,7 @@ _MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MD_EMPHASIS = re.compile(r"(\*{1,3}|`+|(?<!\w)_{1,3})(\S(?:.*?\S)?)\1(?!\w)")
 # Text that stays on the PC. An earlier session's transcript (`transcript`) can also hold a page's
 # or a caller's words, so it is outside text too (`agent.OWNERS_DATA` leaves it out).
-PRIVATE_ORIGINS = frozenset({Origin.FILE, Origin.SHELL, Origin.PC_AUDIO, Origin.TRANSCRIPT})
+PRIVATE_ORIGINS = frozenset(map(Origin, contract.GATE["origins"]["private"]))
 
 
 def tokens(text: str) -> int:

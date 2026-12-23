@@ -62,7 +62,9 @@
     "switched": "You are in {mode} mode now; go on with the request.",
     "switch_too_late": "An action of this request was already tried, so it finishes in this mode. Finish it, and say the owner can ask for the switch in their next request.",
     "switch_blind": "Refused: the model of {mode} mode cannot see the picture this request came with. Go on in this mode.",
-    "not_switched": "The switch was not made: {why} Go on with the request in {mode} mode, and tell the owner the switch was not made and why."
+    "not_switched": "The switch was not made: {why} Go on with the request in {mode} mode, and tell the owner the switch was not made and why.",
+    "fix_arguments": "Fix the arguments and call it again.",
+    "not_loaded": "Not run: {tool} is in the {group} group, which you were not offered yet. Call use_tools with groups [\"{group}\"] (with any other group the request needs), then call it again in your next reply."
   },
   "endings": {
     "model_down": "My model isn't answering right now.",
