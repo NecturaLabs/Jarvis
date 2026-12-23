@@ -349,6 +349,11 @@ impl Links {
         let said = answer.and_then(|answer| answer.read(&down(name)));
         let mut said = said.inspect_err(|_| self.unsaid(&given))?;
         self.take(&mut said);
+        said["engines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .for_each(note_engines);
         if said["ok"] == true {
             let seen = std::mem::take(&mut *lock(&seen));
             return Ok((said, seen.into_values().collect()));
@@ -439,6 +444,25 @@ fn unanswered(error: &anyhow::Error) {
     log::Event::new(log::Level::Warning, "program.refused", line)
         .code("program", "jarvis-reader")
         .error(kind.map_or_else(|| "NoAnswer".into(), |kind| format!("{kind:?}")))
+        .write();
+}
+
+/// Logs which engines of a search gave results and which did not answer, so that one that refuses this
+/// PC is seen before all do.
+fn note_engines(engines: &Value) {
+    let names = |of: &str| {
+        let names = engines[of].as_array().into_iter().flatten();
+        let names = names.filter_map(Value::as_str);
+        let names: Vec<_> = names.map(|name| name.replace(' ', "-")).collect();
+        if names.is_empty() {
+            "none".into()
+        } else {
+            names.join(",")
+        }
+    };
+    log::Event::new(log::Level::Info, "web.search.answered", "A search ended")
+        .code("answered", names("answered"))
+        .code("silent", names("silent"))
         .write();
 }
 

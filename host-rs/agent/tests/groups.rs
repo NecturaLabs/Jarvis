@@ -26,10 +26,12 @@ use jarvis_agent::{
 use jarvis_engine::inert;
 use jarvis_gate::{Args, Request};
 use jarvis_operations::{Front, Operation};
+use jarvis_program::log;
 use jarvis_services::Mode;
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Trouble};
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Tools {
     desk: Desk,
@@ -882,6 +884,61 @@ impl Wire for Silent {
     fn open<'a>(&'a self, _: SocketAddr, _: Option<Secure<'a>>) -> Later<'a, io::Result<Opened>> {
         Box::pin(std::future::pending())
     }
+}
+
+/// A network with a SearXNG, of whose engines one does not answer.
+struct Sea;
+
+impl Wire for Sea {
+    fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+        Box::pin(async { Ok(vec![[127, 0, 0, 1].into()]) })
+    }
+
+    fn open<'a>(&'a self, _: SocketAddr, _: Option<Secure<'a>>) -> Later<'a, io::Result<Opened>> {
+        Box::pin(async {
+            let hit =
+                json!({"url": "https://birds.example/", "title": "Tides", "engines": ["one"]});
+            let body =
+                json!({"results": [hit], "unresponsive_engines": [["two words", "CAPTCHA"]]});
+            let body = body.to_string();
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length:";
+            let answer = format!("{head} {}\r\n\r\n{body}", body.len());
+            let (stream, mut site) = tokio::io::duplex(1 << 16);
+            tokio::spawn(async move {
+                let _ = site.read(&mut [0; 4096]).await;
+                let _ = site.write_all(answer.as_bytes()).await;
+            });
+            let stream = Box::new(stream);
+            Ok(Opened {
+                stream,
+                http2: false,
+            })
+        })
+    }
+}
+
+#[test]
+fn the_log_says_which_engines_of_a_search_answered() {
+    let mut home = Tools::new("");
+    home.desk = home.home.desk(Arc::new(Sea));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let kept = lines.clone();
+    log::write_to(Some(Arc::new(move |line| {
+        kept.lock()
+            .unwrap()
+            .push(serde_json::from_str::<Value>(line).unwrap());
+    })));
+    let query = json!({"query": "high tide"});
+    let found = home.call("web_search", query, Request::default()).unwrap();
+    log::write_to(None);
+    assert!(found.text.contains("Tides"), "{}", found.text);
+    let lines = lines.lock().unwrap();
+    let ended = lines
+        .iter()
+        .find(|line| line["event"] == "web.search.answered")
+        .unwrap();
+    assert_eq!(ended["answered"], "one");
+    assert_eq!(ended["silent"], "two-words");
 }
 
 #[test]

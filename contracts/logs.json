@@ -123,6 +123,7 @@
     "tools.line.unread": "A line to the tool program was not sent, or it could not read one: why",
     "engine.lost": "The engine ended without an answer, or did not stop",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
+    "web.search.answered": "A search ended: which engines gave results and which did not answer",
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",
     "web.run.not_started": "A message could not be taken in: what kind of error stopped it",
