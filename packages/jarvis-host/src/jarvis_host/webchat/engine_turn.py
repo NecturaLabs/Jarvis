@@ -87,7 +87,7 @@ ORIGINS: Final = frozenset(origin.value for origin in Origin)
 _PRIVATE: Final = frozenset(origin.value for origin in PRIVATE_ORIGINS)
 UNCHECKED: Final = "Not run: what this request may change could not be checked."
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive", "cancel"})
-_BROKE: Final = frozenset({"invalid_start", "ended"})  # no reply: `_failed` raises for these
+_BROKE: Final = frozenset({"invalid_start", "ended"})  # no reply: `without_reply` raises for these
 # What the audit log keeps of an argument only as a digest, as the Python worker's tools say.
 HASHED: Final = frozenset({"command", "content", "find"})
 LONGEST_ARGUMENT: Final = 1000
@@ -573,7 +573,7 @@ class EngineLines:
             self._origins.add(origin.value)
             heard = Heard(origin.value, text)
             self._saw(read_by_engine(name, heard, args) if ok else heard)
-        code = _category(event, outcome)
+        code = how_it_ended(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         self.receipts.ended(name, args, code, event.get("exit_code"))
         told = self.steps.call(CallShown(op, args, key, text=text, ok=ok))
@@ -693,13 +693,13 @@ class EngineLines:
         if stopped or code in _BROKE:
             if self.events.web_turn is not None and memory is not None:
                 how, open_ended = "stopped" if stopped else "failed", objs(message.get("receipts"))
-                self.events.web_turn.memory = _cut_short(memory, open_ended, how)
+                self.events.web_turn.memory = cut_short(memory, open_ended, how)
             if stopped:
                 raise ModelCancelledError
         if self.outcome == "completed":
             reply = str(message.get("reply", ""))
         else:
-            reply = _failed(code, str(message.get("error", "")))
+            reply = without_reply(code, str(message.get("error", "")))
         made, ms = self._written
         stats = {
             "outcomes": self._outcomes,
@@ -792,7 +792,7 @@ def read_by_engine(name: str, heard: Heard, args: Mapping[str, object]) -> Heard
     return heard._replace(listing=True, entries=tuple(entries), prose="\n".join(prose))
 
 
-def _cut_short(turn: dict[str, Any], receipts: list[dict[str, Any]], how: str) -> dict[str, Any]:
+def cut_short(turn: dict[str, Any], receipts: list[dict[str, Any]], how: str) -> dict[str, Any]:
     """Return the turn of a request cut short, with the calls that may have done something."""
     open_ended = [f"{r.get('op')} (unconfirmed)" for r in receipts if r.get("certain") is False]
     done = [part for part in (str(turn.get("actions") or ""),) if part]
@@ -800,7 +800,7 @@ def _cut_short(turn: dict[str, Any], receipts: list[dict[str, Any]], how: str) -
     return {**turn, "actions": ", ".join(named), "unfinished": how}
 
 
-def _failed(code: str, error: str) -> str:
+def without_reply(code: str, error: str) -> str:
     """Return what the user reads of a request that failed, as the Python worker words it.
 
     Raises:
@@ -843,7 +843,7 @@ def _arguments(function: Mapping[str, object]) -> dict[str, Any]:
         return {}
 
 
-def _category(event: Mapping[str, object], outcome: str) -> str:
+def how_it_ended(event: Mapping[str, object], outcome: str) -> str:
     """Return how a call ended in the chat's own words (`steps.CATEGORIES`)."""
     reason = str(event.get("reason") or "")
     reason = _REASONS.get(reason, reason)

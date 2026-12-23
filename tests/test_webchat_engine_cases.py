@@ -8,9 +8,18 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jarvis.model import ModelError
+from jarvis.operations import Heard
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn, marks
 from jarvis_host.webchat.engine_receipts import Receipts
+from jarvis_host.webchat.engine_turn import (
+    cut_short,
+    how_it_ended,
+    read_by_engine,
+    without_reply,
+)
 from jarvis_host.webchat.turn_memory import clean_summary
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from jarvis_host.webchat.store import Message
@@ -68,3 +77,30 @@ def test_what_a_chat_keeps_of_a_request_is_what_the_shared_cases_say() -> None:
         assert kept_summary(case["chat"], case["sent"]) == case["kept"], case["name"]
     for case in _cases("summaries"):
         assert clean_summary(case["raw"]) == case["clean"], case["name"]
+
+
+def test_a_listings_names_are_kept_apart_as_the_shared_cases_say() -> None:
+    for case in _cases("listings"):
+        heard = read_by_engine(case["name"], Heard("file", case["text"]), case["args"])
+        entries = [[entry.path, entry.spelling] for entry in heard.entries]
+        told = {"entries": entries, "prose": heard.prose} if heard.listing else None
+        assert told == case["told"], case
+
+
+def _ends(code: str, error: str) -> dict[str, str]:
+    try:
+        return {"told": without_reply(code, error)}
+    except WorkspaceError:
+        return {"raises": "start"}
+    except ModelError as exc:
+        return {"raises": "ended", "words": str(exc)}
+
+
+def test_a_call_and_a_request_end_as_the_shared_cases_say() -> None:
+    for case in _cases("categories"):
+        event = case["event"]
+        assert how_it_ended(event, str(event.get("outcome", ""))) == case["code"], case
+    for case in _cases("failures"):
+        assert _ends(case["code"], case["error"]) == case["ends"], case
+    for case in _cases("cut_short"):
+        assert cut_short(case["turn"], case["receipts"], case["how"]) == case["kept"], case

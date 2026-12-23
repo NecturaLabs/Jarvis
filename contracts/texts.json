@@ -1,5 +1,6 @@
 {
   "service": {
+    "interrupted": "This run was interrupted. I couldn't reconcile the last action with its checkpoint. I stopped without repeating it. Inspect the workspace before continuing.",
     "maintenance": "Jarvis is temporarily under maintenance. Please try again later.",
     "terms_first": "Accept the terms of use first."
   },
