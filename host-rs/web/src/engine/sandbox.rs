@@ -11,21 +11,28 @@ use std::{
     fs, io,
     os::fd::OwnedFd,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::mpsc,
+    process::{Child, Stdio},
+    sync::{Arc, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context as _;
 use command_fds::{CommandFdExt as _, FdMapping};
-use jarvis_system::folder::Private;
+use jarvis_contracts::TEXTS;
+use jarvis_system::{folder::Private, scope::launcher};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::{Pid, PidfdFlags, pidfd_open},
 };
 use serde_json::{Map, Value, json};
-use tokio::{io::AsyncWriteExt as _, net::unix::pipe, sync::oneshot, time::timeout};
+use tokio::{
+    io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
+    net::unix::pipe,
+    sync::oneshot,
+    task::spawn_blocking,
+    time::{timeout, timeout_at},
+};
 
 use super::{
     scratch::Scratch,
@@ -35,7 +42,7 @@ use super::{
 };
 use crate::store::inside::Inside;
 
-const BWRAP: &str = "/usr/bin/bwrap";
+pub const BWRAP: &str = "/usr/bin/bwrap";
 /// What this server puts there for one request.
 const SHARED: &str = "/run/jarvis";
 const STATE: &str = "/state";
@@ -51,13 +58,22 @@ const OPEN_FILES: u32 = 512;
 const LONGEST: usize = 90;
 /// The number under which the sandbox gets the folder for what is needed only for a while.
 const TMP_FD: i32 = 3;
+/// Said of a command when not all that the user shut can be kept from it.
+const UNMASKED: &str = TEXTS.at("command").at("unmasked").words();
+
+const BASH: &str = "/usr/bin/bash";
+/// Runs before the sandbox and becomes it. It closes every open file above the number in `$1`: one of
+/// this server's that was not made to end here would go along otherwise.
+const CLOSES: &str = r#"last=$1; shift
+for open in /proc/self/fd/*; do open=${open##*/}; [ "$open" -le "$last" ] || exec {open}>&-; done
+exec -- "$@""#;
 
 /// Git's defaults inside, and the sandbox's own loopback in place of this computer's hosts.
 const GITCONFIG: &str = include_str!("../../../../contracts/sandbox/gitconfig");
 const HOSTS: &str = include_str!("../../../../contracts/sandbox/hosts");
 
 /// The engine with its commands, all together.
-const SCOPE: [&str; 13] = [
+pub const SCOPE: [&str; 13] = [
     "/usr/bin/systemd-run",
     "--user",
     "--scope",
@@ -73,7 +89,7 @@ const SCOPE: [&str; 13] = [
     "--",
 ];
 /// The network too: the way out of a command leads through this server.
-const ISOLATED: [&str; 6] = [
+pub const ISOLATED: [&str; 6] = [
     "--unshare-all",
     "--die-with-parent",
     "--new-session",
@@ -81,16 +97,25 @@ const ISOLATED: [&str; 6] = [
     "--cap-drop",
     "ALL",
 ];
-const LINKS: [(&str, &str); 3] = [
+pub const LINKS: [(&str, &str); 3] = [
     ("/bin", "usr/bin"),
     ("/lib", "usr/lib"),
     ("/lib64", "usr/lib"),
 ];
-const TRUST: [&str; 2] = ["/etc/ssl", "/etc/ca-certificates"];
+pub const TRUST: [&str; 2] = ["/etc/ssl", "/etc/ca-certificates"];
 
 /// How long the engine may take to read a line, and to end once its input did.
 const READ: Duration = Duration::from_secs(10);
 const END: Duration = Duration::from_secs(2);
+/// How long one that was killed is waited for: a disk that hangs can hold it for good.
+const KILLED: Duration = Duration::from_secs(10);
+/// How long what a request needs may take to be made. A look at this computer's programs, which others
+/// may wait for too, takes up to a minute of it.
+const PREPARES: Duration = Duration::from_secs(90);
+/// An engine says that it is there every 10 seconds, whatever it does.
+const SILENT: Duration = Duration::from_secs(60);
+/// The longest line of the engine. A checkpoint may be 32 MiB.
+const LONGEST_LINE: usize = 34 * 1024 * 1024;
 
 /// What this computer lends to every sandbox.
 pub struct Lent {
@@ -107,19 +132,40 @@ pub struct Prepared {
     command: Vec<OsString>,
     tmp: OwnedFd,
     pub shared: Private,
-    /// Without it not all that the user shut could be kept from a command, so none may run.
-    pub may_run: bool,
+    /// What the user shut, as the engine takes it.
+    pub shut: Value,
+    /// Without it not all that the user shut could be kept from a command.
+    may_run: bool,
+}
+
+/// Does `work` on a thread that nobody else waits for, and gives it up after `limit`. What it came to
+/// goes then once it is done.
+async fn within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    let made = timeout(limit, spawn_blocking(work)).await;
+    made.context("it took too long")??
 }
 
 impl Lent {
-    /// Writes what one request's engine reads. It looks through the whole workspace, so it is no
-    /// work for a thread that others wait for.
-    pub fn prepare(
-        &self,
-        profile: &Path,
-        workspace: &Path,
-        shut: &Shut,
+    /// Makes what one request's engine reads. `deny` is the profile's own setting.
+    pub async fn ready(
+        self: &Arc<Self>,
+        profile: PathBuf,
+        workspace: PathBuf,
+        deny: Vec<String>,
     ) -> anyhow::Result<Prepared> {
+        let lent = self.clone();
+        within(PREPARES, move || {
+            let shut = Shut::new(&deny, &workspace)?;
+            lent.prepare(&profile, &workspace, &shut)
+        })
+        .await
+    }
+
+    /// It looks through the whole workspace and perhaps through this computer's programs.
+    fn prepare(&self, profile: &Path, workspace: &Path, shut: &Shut) -> anyhow::Result<Prepared> {
         let shared = shared()?;
         let filter = seccomp::program().context("no filter for this kind of computer")?;
         fs::write(shared.path().join("filter"), filter)?;
@@ -139,6 +185,7 @@ impl Lent {
             command: self.command(&folders, masks.options),
             tmp,
             shared,
+            shut: shut.told(),
             may_run: masks.is_all,
         })
     }
@@ -193,16 +240,17 @@ struct Folders<'a> {
     shared: &'a Path,
 }
 
+/// The words of a command.
 #[derive(Default)]
-struct Line(Vec<OsString>);
+pub struct Line(pub Vec<OsString>);
 
 impl Line {
-    fn add(&mut self, words: impl IntoIterator<Item = impl Into<OsString>>) -> &mut Self {
+    pub fn add(&mut self, words: impl IntoIterator<Item = impl Into<OsString>>) -> &mut Self {
         self.0.extend(words.into_iter().map(Into::into));
         self
     }
 
-    fn mount(&mut self, how: &str, from: &Path, to: &str) {
+    pub fn mount(&mut self, how: &str, from: &Path, to: &str) {
         self.add([how.as_ref(), from.as_os_str(), to.as_ref()]);
     }
 }
@@ -270,33 +318,80 @@ fn commands_file(is_there: impl Fn(&str) -> bool) -> Value {
     })
 }
 
-/// A running engine. Dropped, it is killed, and by its sandbox every command it started.
+/// A running engine, or its tools. Dropped, it is killed, and by its sandbox all that it started.
 pub struct Engine {
-    input: pipe::Sender,
-    pub output: pipe::Receiver,
-    keeper: mpsc::Sender<Duration>,
+    pub input: Input,
+    pub output: Lines,
+    pub keeper: Keeper,
+}
+
+/// Where a program reads. It takes no more once a line was not written whole: the next one would be read
+/// as the rest of that.
+pub struct Input(Option<pipe::Sender>);
+
+/// The lines that a program writes.
+pub struct Lines {
+    from: BufReader<pipe::Receiver>,
+    /// The start of a line.
+    begun: Vec<u8>,
+    longest: usize,
+    /// How long it may say nothing, if there is a limit, and since when it did.
+    silent: Option<Duration>,
+    heard: Instant,
+    ends: Option<Instant>,
+}
+
+/// Why nothing more is read. The program is to be ended then.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Cut {
+    /// It said nothing for too long: it hangs, or was stopped.
+    Silent,
+    /// The time that it had is over.
+    Late,
+    TooLong,
+    Lost,
+}
+
+/// Has a program run on. Dropped, it kills it.
+pub struct Keeper {
+    orders: mpsc::Sender<Duration>,
     ended: oneshot::Receiver<()>,
 }
 
 impl Prepared {
+    /// Why no command may run in this request, if so. The answer to every check of one.
+    #[must_use]
+    pub fn no_command(&self) -> Option<&'static str> {
+        (!self.may_run).then_some(UNMASKED)
+    }
+
     /// Starts the engine. Its log lines go to `said`.
     pub async fn start(&self, said: OwnedFd) -> io::Result<Engine> {
-        let (program, words) = self.command.split_first().ok_or(io::ErrorKind::NotFound)?;
-        let tmp = FdMapping {
-            parent_fd: self.tmp.try_clone()?,
-            child_fd: TMP_FD,
-        };
-        let mut command = Command::new(program);
-        command
-            .args(words)
-            .fd_mappings(vec![tmp])
-            .map_err(io::Error::other)?;
-        start(command, said).await
+        let mut engine = start(&self.command, Some(self.tmp.try_clone()?), said).await?;
+        engine.output.silent = Some(SILENT);
+        Ok(engine)
     }
 }
 
-async fn start(mut command: Command, said: OwnedFd) -> io::Result<Engine> {
-    command
+/// Starts a program with what `systemd-run` needs of this server's environment and none of its open
+/// files but `given`, which is its number `TMP_FD`.
+pub async fn start(
+    command: &[OsString],
+    given: Option<OwnedFd>,
+    said: OwnedFd,
+) -> io::Result<Engine> {
+    fs::metadata(command.first().ok_or(io::ErrorKind::NotFound)?)?;
+    let last = if given.is_some() { TMP_FD } else { 2 };
+    let given = given.map(|parent_fd| FdMapping {
+        parent_fd,
+        child_fd: TMP_FD,
+    });
+    let mut launcher = launcher(BASH);
+    launcher
+        .args(["-c", CLOSES, "jarvis", &last.to_string()])
+        .args(command)
+        .fd_mappings(given.into_iter().collect())
+        .map_err(io::Error::other)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(said);
@@ -307,8 +402,8 @@ async fn start(mut command: Command, said: OwnedFd) -> io::Result<Engine> {
     // starts it and stays until it has ended. A runtime's own thread might not.
     let thread = thread::Builder::new().name("jarvis-engine".into());
     thread.spawn(move || {
-        let started = command.spawn();
-        drop(command); // and with it this side's copies of what it was given
+        let started = launcher.spawn();
+        drop(launcher); // and with it this side's copies of what it was given
         let mut child = match started {
             Ok(child) => child,
             Err(error) => return drop(began.send(Err(error))),
@@ -326,10 +421,19 @@ async fn start(mut command: Command, said: OwnedFd) -> io::Result<Engine> {
     let (input, output) = begins.await.map_err(|_| gone())??;
     let (input, output) = input.zip(output).ok_or_else(gone)?;
     Ok(Engine {
-        input: pipe::Sender::from_owned_fd(input.into())?,
-        output: pipe::Receiver::from_owned_fd(output.into())?,
-        keeper,
-        ended,
+        input: Input(Some(pipe::Sender::from_owned_fd(input.into())?)),
+        output: Lines {
+            from: BufReader::new(pipe::Receiver::from_owned_fd(output.into())?),
+            begun: Vec::new(),
+            longest: LONGEST_LINE,
+            silent: None,
+            heard: Instant::now(),
+            ends: None,
+        },
+        keeper: Keeper {
+            orders: keeper,
+            ended,
+        },
     })
 }
 
@@ -343,29 +447,95 @@ fn wait(child: &Child, limit: Duration) {
 }
 
 impl Engine {
+    /// Ends its input, and it with it: by force when it takes too long. False when it was not seen to
+    /// end.
+    pub async fn end(self) -> bool {
+        drop((self.input, self.output));
+        self.keeper.end(END).await
+    }
+}
+
+impl Input {
     /// Sends a line. An error: it is gone, or does not read, and then it is to be ended.
     pub async fn write(&mut self, line: &[u8]) -> io::Result<()> {
-        timeout(READ, self.input.write_all(line)).await?
+        self.write_within(line, READ).await
     }
 
-    /// Ends its input, and it with it: by force when it takes too long.
-    pub async fn end(self) {
-        self.end_within(END).await;
+    async fn write_within(&mut self, line: &[u8], limit: Duration) -> io::Result<()> {
+        // It is back in its place only after a whole line, also when nobody waits for this any more.
+        let mut input = self.0.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        timeout(limit, input.write_all(line)).await??;
+        self.0 = Some(input);
+        Ok(())
+    }
+}
+
+impl Lines {
+    /// Reads no line longer than this.
+    pub fn no_longer(&mut self, than: usize) {
+        self.longest = than;
     }
 
-    async fn end_within(self, patience: Duration) {
-        drop((self.input, self.output));
-        let _ = self.keeper.send(patience);
-        let _ = self.ended.await;
+    /// Reads nothing after `at`: when the request has had its time, or a moment after it was stopped.
+    pub fn until(&mut self, at: Instant) {
+        self.ends = Some(at);
+    }
+
+    /// The next line with its end, or `None` when there are no more. Nothing is lost when it is given
+    /// up and asked again. What comes after the last end of a line is not one.
+    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, Cut> {
+        loop {
+            if self.ends.is_some_and(|ends| ends <= Instant::now()) {
+                return Err(Cut::Late);
+            }
+            let silent = self.silent.map(|silent| self.heard + silent);
+            let more = self.from.fill_buf();
+            let more = match silent.into_iter().chain(self.ends).min() {
+                Some(first) => match timeout_at(first.into(), more).await {
+                    Ok(more) => more,
+                    Err(_) if self.ends == Some(first) => return Err(Cut::Late),
+                    Err(_) => return Err(Cut::Silent),
+                },
+                None => more.await,
+            };
+            let more = more.map_err(|_| Cut::Lost)?;
+            if more.is_empty() {
+                return Ok(None);
+            }
+            self.heard = Instant::now();
+            let end = more.iter().position(|byte| *byte == b'\n');
+            let size = end.map_or(more.len(), |end| end + 1);
+            if self.begun.len() + size > self.longest {
+                return Err(Cut::TooLong);
+            }
+            self.begun.extend_from_slice(&more[..size]);
+            self.from.consume(size);
+            if end.is_some() {
+                return Ok(Some(std::mem::take(&mut self.begun)));
+            }
+        }
+    }
+}
+
+impl Keeper {
+    /// Returns once the program has ended: by force when that takes longer than `patience`. False when
+    /// it was not seen to end even so. Its thread then goes on waiting for it.
+    pub async fn end(self, patience: Duration) -> bool {
+        self.end_within(patience, KILLED).await
+    }
+
+    async fn end_within(self, patience: Duration, killed: Duration) -> bool {
+        let _ = self.orders.send(patience);
+        timeout(patience + killed, self.ended).await.is_ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::fs::symlink, time::Instant};
+    use std::os::{fd::AsRawFd as _, unix::fs::symlink};
 
     use jarvis_system::names::text;
-    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
+    use rustix::fs::{Mode, OFlags};
 
     use super::*;
 
@@ -421,7 +591,8 @@ mod tests {
         fs::write(workspace.join("a.key"), "")?;
         let shut = Shut::new(&["*.key".into()], &workspace)?;
         let ready = lent(place.path()).prepare(&profile, &workspace, &shut)?;
-        assert!(ready.may_run);
+        assert_eq!(ready.no_command(), None);
+        assert_eq!(ready.shut, json!({"names": ["*.key"], "paths": []}));
         let shared = ready.shared.path().to_owned();
         let commands: Value = serde_json::from_slice(&fs::read(shared.join("commands.json"))?)?;
         assert!(
@@ -429,7 +600,9 @@ mod tests {
                 .to_string()
                 .contains(&*text(place.path().as_os_str()))
         );
-        assert!(fs::metadata(shared.join("filter"))?.len() > 0);
+        // `seccomp.rs` holds the filter itself to what it must refuse.
+        let filter = seccomp::program().context("no filter")?;
+        assert_eq!(fs::read(shared.join("filter"))?, filter);
         assert!(profile.join("engine").is_dir());
         assert!(workspace.join(super::super::shut::TMP).is_dir());
         assert!(ready.command.contains(&"/workspace/a.key".into()));
@@ -441,6 +614,34 @@ mod tests {
         let refused = lent(place.path()).prepare(&profile, &workspace, &shut);
         assert!(refused.is_err());
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn no_command_may_run_when_more_is_shut_than_can_be_masked() -> anyhow::Result<()> {
+        let place = place()?;
+        let (profile, workspace) = (place.path().join("profile"), place.path().join("files"));
+        fs::create_dir(&profile)?;
+        fs::create_dir(&workspace)?;
+        for number in 0..=500 {
+            fs::write(workspace.join(format!("{number}.key")), "")?;
+        }
+        let lent = Arc::new(lent(place.path()));
+        let ready = lent.ready(profile, workspace, vec!["*.key".into()]).await?;
+        assert_eq!(ready.no_command(), Some(UNMASKED));
+        assert!(UNMASKED.starts_with("Not run: "));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn what_takes_too_long_to_make_is_given_up() {
+        let began = Instant::now();
+        let slow = || {
+            thread::sleep(Duration::from_millis(800));
+            Ok(())
+        };
+        assert!(within(Duration::from_millis(50), slow).await.is_err());
+        assert!(began.elapsed() < Duration::from_millis(700));
+        assert!(within(PREPARES, || Ok(())).await.is_ok());
     }
 
     /// With a script in place of the engine, in the real sandbox of this computer.
@@ -478,10 +679,8 @@ mod tests {
         let shut = Shut::new(&["*.key".into()], &workspace)?;
         let ready = lent.prepare(&profile, &workspace, &shut)?;
         let mut engine = ready.start(fs::File::open("/dev/null")?.into()).await?;
-        engine.write(b"hello\n").await?;
-        let mut told = String::new();
-        engine.output.read_to_string(&mut told).await?;
-        let told: Vec<_> = told.lines().collect();
+        engine.input.write(b"hello\n").await?;
+        let told = all(&mut engine.output).await;
         assert_eq!(told[0], "hello /workspace /state /tmp");
         assert_eq!(
             told[1],
@@ -498,27 +697,64 @@ mod tests {
             ]
         );
         assert_eq!(fs::read_to_string(workspace.join(".tmp/made"))?, "made\n");
-        engine.end().await;
+        assert!(engine.end().await);
         Ok(())
     }
 
     async fn shell(script: &str) -> io::Result<Engine> {
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", script]);
-        start(command, fs::File::open("/dev/null")?.into()).await
+        let command = ["/bin/sh", "-c", script].map(Into::into);
+        start(&command, None, fs::File::open("/dev/null")?.into()).await
+    }
+
+    /// The next line without its end.
+    async fn line(of: &mut Lines) -> String {
+        let line = of.next().await.unwrap().unwrap();
+        String::from_utf8(line).unwrap().trim_end().to_owned()
+    }
+
+    async fn all(of: &mut Lines) -> Vec<String> {
+        let mut all = Vec::new();
+        while let Ok(Some(line)) = of.next().await {
+            all.push(String::from_utf8(line).unwrap().trim_end().to_owned());
+        }
+        all
+    }
+
+    #[tokio::test]
+    async fn a_program_gets_no_open_file_and_little_of_the_environment() -> io::Result<()> {
+        // One that nobody made to end with this program, as one from another library could be.
+        let open = rustix::fs::open("/dev/null", OFlags::RDONLY, Mode::empty())?;
+        assert!(open.as_raw_fd() > TMP_FD);
+        const LISTS: &str = "for open in /proc/$$/fd/*; do [ -e $open ] && echo ${open##*/}; done";
+        let mut engine = shell(LISTS).await?;
+        assert_eq!(all(&mut engine.output).await, ["0", "1", "2"]);
+        // What it is given is there, whatever has its number here.
+        let command = ["/bin/sh", "-c", LISTS].map(Into::into);
+        let given = fs::File::open("/dev/null")?.into();
+        let said = fs::File::open("/dev/null")?.into();
+        let mut engine = start(&command, Some(given), said).await?;
+        assert_eq!(all(&mut engine.output).await, ["0", "1", "2", "3"]);
+
+        const TOLD: [&str; 3] = ["PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
+        const SHELLS: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
+        let mut engine = shell("env").await?;
+        let told = all(&mut engine.output).await;
+        assert!(told.iter().any(|line| line.starts_with("PATH=")));
+        for line in told {
+            let name = line.split('=').next().unwrap_or_default();
+            assert!(TOLD.contains(&name) || SHELLS.contains(&name), "{name}");
+        }
+        assert!(std::env::vars_os().any(|(name, _)| !TOLD.iter().any(|told| name == *told)));
+        Ok(())
     }
 
     #[tokio::test]
     async fn an_engine_is_told_and_read_and_ends_with_its_input() -> io::Result<()> {
         let mut engine = shell("read -r line; echo \"told $line\"; cat").await?;
-        engine.write(b"it\n").await?;
-        let mut line = String::new();
-        BufReader::new(&mut engine.output)
-            .read_line(&mut line)
-            .await?;
-        assert_eq!(line, "told it\n");
+        engine.input.write(b"it\n").await?;
+        assert_eq!(line(&mut engine.output).await, "told it");
         let began = Instant::now();
-        engine.end().await;
+        assert!(engine.end().await);
         assert!(began.elapsed() < END);
         Ok(())
     }
@@ -526,32 +762,133 @@ mod tests {
     #[tokio::test]
     async fn an_engine_that_does_not_end_is_killed() -> io::Result<()> {
         let mut engine = shell("echo $$; exec sleep 60").await?;
-        let mut line = String::new();
-        BufReader::new(&mut engine.output)
-            .read_line(&mut line)
-            .await?;
-        let process = Path::new("/proc").join(line.trim());
+        let process = Path::new("/proc").join(line(&mut engine.output).await);
         assert!(process.exists());
-        engine.end_within(Duration::from_millis(50)).await;
+        let Engine { input, keeper, .. } = engine;
+        assert!(keeper.end(Duration::from_millis(50)).await);
         assert!(!process.exists());
+        drop(input);
         // And one that nobody holds any more, at once.
         let Engine {
             mut output,
             input,
-            keeper,
-            ended,
+            keeper: Keeper { orders, ended },
         } = shell("exec sleep 60").await?;
-        drop(keeper);
-        assert!(ended.await.is_ok());
-        assert_eq!(output.read(&mut [0]).await?, 0);
+        drop(orders);
+        let ended = timeout(Duration::from_secs(15), ended).await;
+        assert!(ended.is_ok_and(|ended| ended.is_ok()));
+        assert_eq!(output.next().await, Ok(None));
         drop(input);
+        // And one that nothing ends, as when a disk hangs, is not waited for without end.
+        let (orders, _held) = mpsc::channel();
+        let (_never, ended) = oneshot::channel();
+        let keeper = Keeper { orders, ended };
+        let moment = Duration::from_millis(20);
+        assert!(!keeper.end_within(moment, moment).await);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_was_stopped_is_noticed_and_ended() -> io::Result<()> {
+        let mut engine = shell("echo $$; kill -STOP $$; echo never").await?;
+        let process = Path::new("/proc").join(line(&mut engine.output).await);
+        engine.output.silent = Some(Duration::from_millis(300));
+        assert_eq!(engine.output.next().await, Err(Cut::Silent));
+        assert!(process.exists());
+        assert!(engine.end().await);
+        assert!(!process.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_engine_has_its_limits_from_the_start() -> anyhow::Result<()> {
+        let shared = place()?;
+        let prepared = Prepared {
+            command: ["/bin/sh", "-c", "exec cat"].map(Into::into).into(),
+            tmp: fs::File::open(shared.path())?.into(),
+            shared,
+            shut: Value::Null,
+            may_run: true,
+        };
+        let engine = prepared.start(fs::File::open("/dev/null")?.into()).await?;
+        assert_eq!(engine.output.silent, Some(SILENT));
+        assert_eq!(engine.output.longest, LONGEST_LINE);
+        assert!(engine.end().await);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_line_has_a_longest_length_and_a_request_its_time() -> io::Result<()> {
+        let mut engine = shell("echo 1234; echo 12345; exec sleep 60").await?;
+        engine.output.no_longer(5);
+        assert_eq!(line(&mut engine.output).await, "1234");
+        assert_eq!(engine.output.next().await, Err(Cut::TooLong));
+
+        // Also when there is more to read.
+        let mut engine = shell("printf 'a\\nb\\n'; exec sleep 60").await?;
+        assert_eq!(line(&mut engine.output).await, "a");
+        assert!(!engine.output.from.fill_buf().await?.is_empty());
+        engine.output.until(Instant::now());
+        assert_eq!(engine.output.next().await, Err(Cut::Late));
+
+        // One that says nothing, and one that never stops saying something.
+        for script in ["exec sleep 60", "while :; do echo again; done"] {
+            let mut engine = shell(script).await?;
+            let began = Instant::now();
+            engine.output.until(began + Duration::from_millis(200));
+            let ends = loop {
+                match engine.output.next().await {
+                    Ok(Some(_)) => {}
+                    ends => break ends,
+                }
+            };
+            assert_eq!(ends, Err(Cut::Late), "{script}");
+            assert!(began.elapsed() < Duration::from_secs(10));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_line_that_was_begun_is_read_on_when_it_is_asked_again() -> io::Result<()> {
+        let mut engine = shell("printf be; read -r go; echo gun; printf cut").await?;
+        let first = timeout(Duration::from_millis(300), engine.output.next()).await;
+        assert!(first.is_err());
+        engine.input.write(b"go\n").await?;
+        assert_eq!(line(&mut engine.output).await, "begun");
+        // What a crash cut off is no line.
+        assert_eq!(engine.output.next().await, Ok(None));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn after_a_line_that_was_not_written_whole_nothing_more_is() -> io::Result<()> {
+        let mut engine = shell("exec sleep 60").await?;
+        let long = vec![b'x'; 1 << 20];
+        let began = Instant::now();
+        let limit = Duration::from_millis(200);
+        let written = engine.input.write_within(&long, limit).await;
+        assert_eq!(
+            written.map_err(|error| error.kind()),
+            Err(io::ErrorKind::TimedOut)
+        );
+        assert!(began.elapsed() < Duration::from_secs(8));
+        let next = engine.input.write(b"next\n").await;
+        assert_eq!(
+            next.map_err(|error| error.kind()),
+            Err(io::ErrorKind::BrokenPipe)
+        );
+
+        // The same when nobody waited for the end of the line.
+        let mut engine = shell("exec sleep 60").await?;
+        assert!(timeout(limit, engine.input.write(&long)).await.is_err());
+        assert!(engine.input.write(b"next\n").await.is_err());
         Ok(())
     }
 
     #[tokio::test]
     async fn an_engine_that_is_not_there_is_an_error() -> io::Result<()> {
         let said = fs::File::open("/dev/null")?.into();
-        assert!(start(Command::new("/none"), said).await.is_err());
+        assert!(start(&["/none".into()], None, said).await.is_err());
         Ok(())
     }
 }

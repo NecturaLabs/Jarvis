@@ -161,7 +161,7 @@ class FileReference(NamedTuple):
     spelling: str = ""
 
 
-def _place(path: str, root: str) -> str:
+def place_of(path: str, root: str) -> str:
     """Return where a write to `path` lands, "" when that cannot be told.
 
     As the file tools find it (`Boundary`): a path without a folder is in Jarvis's own, `root`, and
@@ -204,7 +204,7 @@ class Heard(NamedTuple):
         if not self.listing:
             return self.text
         root = self.entries[0].namespace if self.entries else ""
-        place = _place(path, root)
+        place = place_of(path, root)
         itself = bool(self.entries) and all(
             (place and place == ref.path) or (ref.source == "read_file" and path == ref.spelling)
             for ref in self.entries
@@ -989,14 +989,17 @@ class Registry:
         heard: Iterable[Callable[[str], None]] = (),
         gave: Iterable[Callable[[str], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
+        beside: Callable[[dict[str, Any], Result | None], None] | None = None,
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
         `leaves` end what they keep running once Jarvis leaves the mode they belong to. `heard` are
         told the owner's own words of each request, and `gave` what files and commands gave.
+        `beside` is told each decision of the gate, to compare it with Rust's (`[tools] gate`).
         """
         super().__init__()
         self.web_root = ""
+        self.beside = beside
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
         self._heard = tuple(heard)
@@ -1055,6 +1058,7 @@ class Registry:
             heard=self._heard,
             gave=self._gave,
             groups=self._groups,
+            beside=self.beside,
         )
         copied.web_root = web_root or self.web_root
         return copied

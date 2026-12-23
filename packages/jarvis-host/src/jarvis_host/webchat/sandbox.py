@@ -184,6 +184,15 @@ class Sandbox:
 type Process = subprocess.Popen[bytes]
 
 
+def session_environment() -> dict[str, str]:
+    """Return what `systemd-run --user` needs of this server's environment, and no more.
+
+    What starts a sandbox keeps its own variables, and a program inside can read them in `/proc`.
+    """
+    keep = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+    return {key: os.environ[key] for key in keep if key in os.environ}
+
+
 def open_sandbox(command: list[str], said: ChildLog, keep: Sequence[int] = ()) -> Process:
     """Start a sandbox whose input and output this server holds.
 
@@ -199,6 +208,7 @@ def open_sandbox(command: list[str], said: ChildLog, keep: Sequence[int] = ()) -
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=said.fileno(),
+            env=session_environment(),
         )
     except OSError:
         said.close()
@@ -239,11 +249,12 @@ def speech_wanted(cfg: config.Config) -> Generator[None]:
         "--",
         "/usr/bin/cat",
     ]
-    keep = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
-    environment = {key: os.environ[key] for key in keep if key in os.environ}
     try:
         held = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=environment
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            env=session_environment(),
         )
     except OSError as exc:
         log.warning("the speech process was not asked for: %s", exc)

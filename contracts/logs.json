@@ -35,11 +35,12 @@
       "program.started", "program.crashed", "program.failed", "program.refused", "program.panicked",
       "agent.noted",
       "model.call.ended", "tool.call.started", "tool.call.refused", "tool.call.ended",
-      "engine.request.ended"
+      "engine.request.ended",
+      "gate.differed", "gate.compare.failed", "gate.compare.skipped"
     ],
     "codes": [
       "outcome", "error", "cause", "reason", "what", "op", "tool", "verdict", "finish",
-      "version", "log_level", "program", "file"
+      "version", "log_level", "program", "file", "python", "rust"
     ],
     "numbers": [
       "duration_ms", "first_ms", "asked_ms", "elapsed_ms", "elapsed", "seconds", "window_s",
@@ -85,6 +86,9 @@
     "files.failed": "The system did not let Jarvis read, list, search or write a file: which of them and why",
     "commands.failed": "A shell command could not be started, or its scope was not seen to end: which of them and why",
     "commands.tools_left_out": "A folder of tools could not be opened, so a project's command went without it: why",
+    "gate.differed": "The gates in Python and in Rust decided differently about a call, and Python's holds: the tool and both reasons",
+    "gate.compare.failed": "The gate in Rust gave no answer to compare with Python's: the tool",
+    "gate.compare.skipped": "A call was not compared, as too many waited for it",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
     "tools.line.unread": "A line to the tool program was not sent, or it could not read one: why",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",

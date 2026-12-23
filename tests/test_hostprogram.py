@@ -36,6 +36,7 @@ def checkout(tmp_path: Path) -> Path:
         "tools-web/a",
         "engine/a",
         "filter/a",
+        "gate/a",
         "reports/a",
         "web/a",
     ):
@@ -44,6 +45,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/Cargo.toml",
         "cli-rs/contracts/src/lib.rs",
         "cli-rs/engine/a",
+        "cli-rs/grounding/a",
         "cli-rs/local/a",
         "cli-rs/log/src/lib.rs",
         "cli-rs/process/a",

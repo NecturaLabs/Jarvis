@@ -14,9 +14,9 @@ import math
 import re
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.config import FormatConfig
 from jarvis.operations import (
     Operation,
@@ -28,19 +28,21 @@ from jarvis.operations import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-MAX_CHARS = 300  # a spoken sum is far shorter
+_MOST: Final[dict[str, int]] = contract.CALCULATOR["most"]
+_SAID: Final[dict[str, str]] = contract.CALCULATOR["said"]
+MAX_CHARS = _MOST["characters"]  # a spoken sum is far shorter
 # No digits in it: a refusal that repeated a number would be read as its source.
 UNSOURCED = (
     "the numbers in that sum are not in what the user said or wrote, in a tool result or earlier"
     " in the conversation. If the user said them in words or showed them in a picture, make the"
     " same call again; if not, don't work out numbers you made up"
 )
-MAX_NODES = 200  # numbers, signs and calls in one expression
-MAX_DEPTH = 30  # brackets inside brackets
-MAX_BITS = 100_000  # the size of an exact number (about 30,000 digits)
-MAX_EXPONENT = 10_000
+MAX_NODES = _MOST["nodes"]  # numbers, signs and calls in one expression
+MAX_DEPTH = _MOST["brackets"]  # brackets inside brackets
+MAX_BITS = _MOST["bits"]  # the size of an exact number (about 30,000 digits)
+MAX_EXPONENT = _MOST["exponent"]
 NEAR_ONE = (Fraction(1, 2), Fraction(2))  # where a logarithm is worked out from the distance to 1
-MAX_FACTORIAL = 1000
+MAX_FACTORIAL = _MOST["factorial"]
 SIGNIFICANT = 10  # digits in an answer that is not a whole number
 EXACT_DIGITS = 20  # a whole number up to this long is given in full
 SNAP_ULPS = 4  # a sin, cos or tan this close to a whole number is that number
@@ -59,10 +61,10 @@ class UnreadableError(CalcError):
 
 def _real(value: float) -> float:
     if isinstance(value, complex) or math.isnan(value):
-        msg = "the answer is not a real number"
+        msg = _SAID["not_real"]
         raise CalcError(msg)
     if math.isinf(value):
-        msg = "the answer is too big to work out"
+        msg = _SAID["large"]
         raise CalcError(msg)
     return value
 
@@ -70,7 +72,7 @@ def _real(value: float) -> float:
 def _checked(value: Number) -> Number:
     if isinstance(value, Fraction):
         if max(value.numerator.bit_length(), value.denominator.bit_length()) > MAX_BITS:
-            msg = "the answer is too big to work out"
+            msg = _SAID["large"]
             raise CalcError(msg)
         return value
     return _real(value)
@@ -81,24 +83,25 @@ def _whole(value: Number, what: str) -> int:
         return value.numerator
     if isinstance(value, float) and value.is_integer():
         return int(value)
-    msg = f"{what} needs a whole number"
+    msg = _SAID["whole"].format(what=what)
     raise CalcError(msg)
 
 
 def _float_call(function: Callable[..., float], *args: Number) -> float:
     try:
-        return _real(function(*(float(arg) for arg in args)))
+        value = function(*(float(arg) for arg in args))
     except OverflowError as exc:
-        msg = "the answer is too big to work out"
+        msg = _SAID["large"]
         raise CalcError(msg) from exc
     except ValueError as exc:  # math domain error
-        msg = "the answer is not a real number"
+        msg = _SAID["not_real"]
         raise CalcError(msg) from exc
+    return _real(value)
 
 
 def _sqrt(x: Number) -> Number:
     if x < 0:
-        msg = "the square root of a negative number is not a real number"
+        msg = _SAID["root"]
         raise CalcError(msg)
     if isinstance(x, Fraction):
         top, bottom = math.isqrt(x.numerator), math.isqrt(x.denominator)
@@ -109,27 +112,28 @@ def _sqrt(x: Number) -> Number:
 
 def _log(x: Number, base: Number | None = None) -> Number:
     if x <= 0 or (base is not None and (base <= 0 or base == 1)):
-        msg = "that logarithm is not a real number"
+        msg = _SAID["log"]
         raise CalcError(msg)
-    if isinstance(base, Fraction) and _ln(base) == 0:
-        msg = "that logarithm's base is too close to 1 to work out"
+    if base is None:
+        return _real(_ln(x))
+    below = _ln(base)
+    if below == 0:
+        msg = _SAID["base"]
         raise CalcError(msg)
-    if base is not None and isinstance(x, Fraction) and isinstance(base, Fraction):
+    if isinstance(x, Fraction) and isinstance(base, Fraction):
         exact = _exact_log(x, base)
         if exact is not None:
             return exact
-    if isinstance(x, Fraction) and (base is None or isinstance(base, Fraction)):
-        return _real(_ln(x) / (1.0 if base is None else _ln(base)))
-    if base is None:
-        return _float_call(math.log, x)
-    return _float_call(math.log, x, base)
+    return _real(_ln(x) / below)
 
 
-def _ln(x: Fraction) -> float:
-    """The natural logarithm of a positive fraction of any size (math.log takes big integers).
+def _ln(x: Number) -> float:
+    """The natural logarithm of a positive number, a fraction of any size (math.log takes integers).
 
     Near 1 it is worked out from the distance to 1, which a difference of two logarithms loses.
     """
+    if isinstance(x, float):
+        return math.log(x)
     low, high = NEAR_ONE
     if low < x < high:
         return math.log1p(float(x - 1))
@@ -148,18 +152,18 @@ def _exact_log(x: Fraction, base: Fraction) -> Fraction | None:
 def _factorial(n: Number) -> Number:
     whole = _whole(n, "a factorial")
     if whole < 0:
-        msg = "a factorial needs a whole number of 0 or more"
+        msg = _SAID["factorial"]
         raise CalcError(msg)
     if whole > MAX_FACTORIAL:
-        msg = f"the factorial of more than {MAX_FACTORIAL} is too big to work out"
+        msg = _SAID["large_factorial"].format(most=MAX_FACTORIAL)
         raise CalcError(msg)
     return Fraction(math.factorial(whole))
 
 
 def _round(x: Number, places: Number | None = None) -> Number:
     digits = 0 if places is None else _whole(places, "rounding")
-    if not 0 <= digits <= SIGNIFICANT:
-        msg = f"rounding takes 0 to {SIGNIFICANT} places"
+    if not 0 <= digits <= _MOST["places"]:
+        msg = _SAID["places"].format(most=_MOST["places"])
         raise CalcError(msg)
     # Half away from zero, as calculators round: round(2.5) is 3, not Python's 2.
     scale = Fraction(10) ** digits
@@ -219,7 +223,7 @@ _cos = _trigonometric(math.cos)
 
 def _tan(x: Number) -> Number:
     if _cos(x) == 0:
-        msg = "undefined"
+        msg = _SAID["undefined"]
         raise CalcError(msg)
     return _trigonometric(math.tan)(x)
 
@@ -266,21 +270,21 @@ def _power(base: Number, exponent: Number) -> Number:
         power = exponent.numerator
         size = max(base.numerator.bit_length(), base.denominator.bit_length())
         if abs(power) > MAX_EXPONENT or size * abs(power) > MAX_BITS:
-            msg = "the answer is too big to work out"
+            msg = _SAID["large"]
             raise CalcError(msg)
         if base == 0 and power < 0:
-            msg = "you can't divide by zero"
+            msg = _SAID["zero"]
             raise CalcError(msg)
         return base**power
     if base < 0 and not float(exponent).is_integer():
-        msg = "a negative number to a fractional power is not a real number"
+        msg = _SAID["power"]
         raise CalcError(msg)
     return _float_call(math.pow, base, exponent)
 
 
 def _divide(op: ast.operator, left: Number, right: Number) -> Number:
     if right == 0:
-        msg = "you can't divide by zero"
+        msg = _SAID["zero"]
         raise CalcError(msg)
     if isinstance(op, ast.Div):
         return left / right
@@ -301,22 +305,17 @@ def _binary(op: ast.operator, left: Number, right: Number) -> Number:
         return left + right
     if isinstance(op, ast.Sub):
         return left - right
-    if isinstance(op, ast.Mult):
-        return left * right
-    msg = "only + - * / // % and powers are worked out"
-    raise CalcError(msg)
+    return left * right
 
 
 def _call(node: ast.Call) -> Number:
-    if not isinstance(node.func, ast.Name) or node.func.id not in _FUNCTIONS:
-        msg = f"there is no function {ast.unparse(node.func)!r} here"
+    name = ast.unparse(node.func)
+    if name not in _FUNCTIONS:
+        msg = _SAID["no_function"].format(name=repr(name))
         raise CalcError(msg)
-    if node.keywords or any(isinstance(arg, ast.Starred) for arg in node.args):
-        msg = "a function here takes plain numbers only"
-        raise CalcError(msg)
-    function, fewest, most = _FUNCTIONS[node.func.id]
+    function, fewest, most = _FUNCTIONS[name]
     if not fewest <= len(node.args) <= most:
-        msg = f"{node.func.id} takes {fewest} to {most} numbers"
+        msg = _SAID["takes"].format(name=name, fewest=fewest, most=most)
         raise CalcError(msg)
     return function(*(_value(arg) for arg in node.args))
 
@@ -332,7 +331,7 @@ def _written(text: str) -> Fraction:
     """
     found = _EXPONENT.search(text)
     if found and abs(int(found.group(1))) > MAX_EXPONENT:
-        msg = "the number is too big to work out"
+        msg = _SAID["large_number"]
         raise CalcError(msg)
     return Fraction(text)
 
@@ -340,13 +339,13 @@ def _written(text: str) -> Fraction:
 def _constant(value: object) -> Number:
     if isinstance(value, Fraction):  # a decimal `_parse` read from its digits
         return _checked(value)
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        msg = "only numbers are worked out"
+    if isinstance(value, bool) or not isinstance(value, int | float):  # True, False or None
+        msg = _SAID["name"].format(name=repr(repr(value)))
         raise CalcError(msg)
     if isinstance(value, int):
         return _checked(Fraction(value))
     if math.isinf(value):
-        msg = "the number is too big to work out"
+        msg = _SAID["large_number"]
         raise CalcError(msg)
     return _checked(Fraction(repr(value)))
 
@@ -363,7 +362,7 @@ def _value(node: ast.expr) -> Number:
         return _checked(_binary(node.op, _value(node.left), _value(node.right)))
     if isinstance(node, ast.Call):
         return _checked(_call(node))
-    msg = f"{ast.unparse(node)!r} is not arithmetic"
+    msg = _SAID["name"].format(name=repr(ast.unparse(node)))
     raise CalcError(msg)
 
 
@@ -374,36 +373,43 @@ def _postfix_factorials(text: str) -> str:
         CalcError: a `!` follows no number or bracket, or two follow each other (`5!!` is 15 as
             a double factorial but 120! read as two factorials, so it is not guessed).
     """
-    if "!!" in text:
-        msg = "a double factorial is not worked out here; write (5!)! for a factorial of one"
+    if re.search(r"! *!", text):
+        msg = _SAID["double"]
         raise CalcError(msg)
     while (mark := text.find("!")) != -1:
-        start = mark
-        if start > 0 and text[start - 1] == ")":
+        end = len(text[:mark].rstrip())
+        start = end
+        if text[:end].endswith(")"):
             depth = 0
-            for start in range(mark - 1, -1, -1):  # start is used after the loop
+            for start in range(end - 1, -1, -1):  # start is used after the loop
                 depth += {")": 1, "(": -1}.get(text[start], 0)
                 if depth == 0:
                     break
-            while start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
-                start -= 1  # the name of the function whose answer it is
-        else:
-            while start > 0 and (text[start - 1].isdigit() or text[start - 1] == "."):
-                start -= 1
-        if start == mark:
-            msg = "a factorial needs a number before the !"
+        # The number, the constant, or the function whose answer it is.
+        while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "._"):
+            start -= 1
+        if start == end:
+            msg = _SAID["mark"]
             raise CalcError(msg)
-        text = f"{text[:start]}factorial({text[start:mark]}){text[mark + 1 :]}"
+        text = f"{text[:start]}factorial({text[start:end]}){text[mark + 1 :]}"
     return text
 
 
-_NUMBER = r"(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+_NUMBER = (
+    r"(?:0[xX][\da-fA-F_]+|0[oObB][\d_]+"
+    r"|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?)"
+)
 # 15% is fifteen hundredths, and so is 15% + 80 (the % touches its number); 17 % 5, 17 % -5, 17%5
 # and 17 % pi are remainders. A % with no number, bracket or name after it can only be a
 # percentage. 7%-3 touches both sides and could be either, so it is refused.
-_PERCENT = re.compile(rf"({_NUMBER})(?:%(?!\s*[\d(.a-zA-Z_])|\s*%(?!\s*[-+\d(.a-zA-Z_]))")
+_PERCENT = re.compile(
+    rf"(?<![\w.])({_NUMBER})"
+    r"(?:%(?! *(?!mod\b)[\d(.a-zA-Z_])| *%(?! *(?!mod\b)[-+\d(.a-zA-Z_]))"
+)
 _PERCENT_MINUS = re.compile(rf"(?<![\w.])(?:{_NUMBER})%-(?=[\d(.a-zA-Z_])")
-_LEADING_ZERO = re.compile(r"(?<![\w.])0\d")  # 000 or 007: a thousands group read as a number
+_MOD = re.compile(r"(?:\b|(?<=\d))mod\b")
+# 000 or 007: a thousands group read as a number. The 05 of 1e-05 is none.
+_LEADING_ZERO = re.compile(r"(?<![\w.])(?<![\d.][eE][+-])0\d")
 _SPOKEN = {  # signs as people type or paste them
     "\u00d7": "*",  # multiplication sign
     "\u00b7": "*",  # middle dot
@@ -415,15 +421,51 @@ _SPOKEN = {  # signs as people type or paste them
 
 
 def _normalised(expression: str) -> str:
-    text = expression.strip()
+    text = re.sub(r"\s", " ", expression.strip())
     for said, written in _SPOKEN.items():
         text = text.replace(said, written)
-    text = re.sub(r"\bmod\b", "%", text)
     if _PERCENT_MINUS.search(text):
-        msg = "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3"
+        msg = _SAID["minus"]
         raise CalcError(msg)
     text = _PERCENT.sub(r"(\1/100)", text)
+    text = _MOD.sub("%", text)  # only now: 3 mod is no percentage
     return _postfix_factorials(text)
+
+
+def _is_read(node: ast.AST) -> bool:
+    """Tell whether `node` can be part of a sum; Python also reads 1 < 2 and 5(3)."""
+    match node:
+        case ast.BinOp(op=op):
+            return isinstance(
+                op, ast.Add | ast.Sub | ast.Mult | ast.Div | ast.FloorDiv | ast.Mod | ast.Pow
+            )
+        case ast.UnaryOp(op=op):
+            return isinstance(op, ast.USub | ast.UAdd)
+        case ast.Call():
+            return isinstance(node.func, ast.Name) and not node.keywords
+        case ast.Constant(value=value):
+            return value is None or isinstance(value, int | float)
+        case _:
+            parts = ast.Name | ast.Expression | ast.operator | ast.unaryop | ast.expr_context
+            return isinstance(node, parts)
+
+
+def _nodes(tree: ast.Expression) -> list[ast.AST]:
+    """Return what a sum is made of.
+
+    Raises:
+        UnreadableError: it is too much, or no sum.
+    """
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_NODES:
+        msg = _SAID["long"]
+        raise UnreadableError(msg)
+    for node in nodes:
+        if not _is_read(node):
+            is_comma = isinstance(node, ast.Tuple) and node.elts  # 1,000
+            msg = _SAID["comma" if is_comma else "unread"]
+            raise UnreadableError(msg)
+    return nodes
 
 
 def _nesting(text: str) -> int:
@@ -436,28 +478,24 @@ def _nesting(text: str) -> int:
 
 def _parse(expression: str) -> ast.expr:
     if len(expression) > MAX_CHARS:
-        msg = f"the expression is too long (more than {MAX_CHARS} characters)"
+        msg = _SAID["characters"].format(most=MAX_CHARS)
         raise UnreadableError(msg)
     text = _normalised(expression)
     if not text:
-        msg = "there is nothing to work out"
+        msg = _SAID["empty"]
         raise UnreadableError(msg)
     if _LEADING_ZERO.search(text):
-        msg = "a number can't start with a zero or hold a comma, so write 1000 and not 1,000"
+        msg = _SAID["comma"]
         raise UnreadableError(msg)
     if _nesting(text) > MAX_DEPTH:
-        msg = "the expression has too many brackets inside brackets"
+        msg = _SAID["brackets"]
         raise UnreadableError(msg)
     try:
         tree = ast.parse(text, mode="eval")
     except SyntaxError as exc:
-        msg = f'"{expression}" is not an expression that can be read'
+        msg = _SAID["unread"]
         raise UnreadableError(msg) from exc
-    nodes = list(ast.walk(tree))
-    if len(nodes) > MAX_NODES:
-        msg = "the expression is too long"
-        raise UnreadableError(msg)
-    for node in nodes:  # a float came from the digits written: take its value from them
+    for node in _nodes(tree):  # a float came from the digits written: take its value from them
         if isinstance(node, ast.Constant) and type(node.value) is float:
             written = ast.get_source_segment(text, node)
             if written and not math.isinf(node.value):
@@ -485,7 +523,7 @@ def _shown(value: Number) -> str:
         if value.denominator == 1 and abs(value.numerator) < 10**EXACT_DIGITS:
             return str(value.numerator)
         with localcontext() as exact:  # Decimal, not str or float: no size limit of either
-            exact.prec = SIGNIFICANT + 5
+            exact.prec = SIGNIFICANT  # rounded here, and only once
             quotient = Decimal(value.numerator) / Decimal(value.denominator)
         text = format(quotient, f".{SIGNIFICANT}g")
     else:
@@ -520,21 +558,30 @@ def evaluate(expression: str) -> str:
     except CalcError:
         raise
     except RecursionError as exc:
-        msg = "the expression is too long"
+        msg = _SAID["long"]
+        raise CalcError(msg) from exc
+    except ZeroDivisionError as exc:  # a float divided by a number that is 0 as one
+        msg = _SAID["small"]
         raise CalcError(msg) from exc
     except (OverflowError, ValueError) as exc:  # a float past its range, or a Python size limit
-        msg = "the answer is too big to work out"
+        msg = _SAID["large"]
         raise CalcError(msg) from exc
 
 
-def operations(config: FormatConfig | None = None) -> list[Operation]:
-    """Return `calculate`, writing answers as `config` says (groups of three by default)."""
+def operations(
+    config: FormatConfig | None = None, *, work_out: Callable[[str], str] | None = None
+) -> list[Operation]:
+    """Return `calculate`, writing answers as `config` says (groups of three by default).
+
+    `work_out` stands in for `evaluate`, and raises what that raises.
+    """
+    work_out = work_out or evaluate
     separator = (config or FormatConfig()).thousands_separator
 
     def calculate(args: dict[str, Any]) -> Result:
         expression = str(args["expression"]).strip()
         try:
-            value = evaluate(expression)
+            value = work_out(expression)
         except CalcError as exc:
             step = (
                 "Write it again correctly and call it again."

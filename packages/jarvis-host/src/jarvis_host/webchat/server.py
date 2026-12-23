@@ -538,8 +538,8 @@ class Handler(HttpHandler):
             )
             return
         if path in {"/api/files", "/api/file"}:
-            meter = workspace_api.Meter(self._site.usage_store())
-            self._workspace(workspace_api.files(self._site.chat, account, path, query, meter=meter))
+            meter, target = workspace_api.Meter(self._site.usage_store()), f"{path}?{query}"
+            self._workspace(workspace_api.files(self._site.chat, account, target, meter=meter))
             return
         try:
             found = run_control.chat_response(

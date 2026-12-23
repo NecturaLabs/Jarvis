@@ -54,6 +54,9 @@
     "seconds": 86400,
     "saved_characters": 640000
   },
+  "call_arguments": {
+    "nested": 100
+  },
   "file_path": {
     "characters": 512,
     "depth": 16

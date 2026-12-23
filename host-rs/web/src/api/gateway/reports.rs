@@ -1,18 +1,17 @@
 //! The reports and plans of the terminal client. It sends what a page is made from, and the page is built here,
 //! so a client of any age gets the design of today (ADR 0085). `webchat/gateway_reports.py` is the same in Python.
 
-use http::StatusCode;
 use jarvis_contracts::artifacts::{LARGEST, is_path, kind};
 use serde_json::{Map, Value, json};
 
 use super::super::{
-    Answer, Api, Asked, Content, Halt, Said,
+    Answer, Api, Asked, Halt, Said,
     artifacts::text,
     files::{Access, REVISION_MISSING, UNAVAILABLE, UPDATING, no, shown},
     known::Known,
 };
 use crate::{
-    store::usage::Way,
+    store::inside::Inside,
     workspace::{
         Done, Wrong,
         change::{renamed, saved},
@@ -149,35 +148,19 @@ impl Api {
         }))
     }
 
-    /// A file as before, and beside the page of a report what that was made from. Both count as
-    /// sent. A file that is shown as no text has none.
     pub(super) fn file_with_report(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let said = self.files(asked, profile, false)?;
-        let (StatusCode::OK, Content::Whole(file)) = (said.status, &said.body) else {
-            return Ok(said);
-        };
-        let mut file: Value = serde_json::from_slice(file).unwrap_or_default();
-        let (Some(path), Some(revision)) = (file["path"].as_str(), file["revision"].as_str())
-        else {
-            return Ok(said);
-        };
-        if !is_path(path) || kind(path) != "html" || file["binary"] == true {
-            return Ok(said);
-        }
-        let Access::Folder(root, _) = self.workspace(profile, false)?.0 else {
-            return Ok(said);
-        };
-        let page = download::whole(&root, path, LARGEST, Some(revision));
-        let page = page.ok().and_then(|page| String::from_utf8(page).ok());
-        let report = page.map(|page| asked_for("report_read", json!({"page": page}), FIELD));
-        let Some(Ok(report)) = report else {
-            return Ok(said);
-        };
-        let bytes = i64::try_from(report.to_string().len()).unwrap_or(i64::MAX);
-        if let Some(refused) = self.meter(asked, profile, Way::Down, bytes, true)? {
-            return Ok(shown(asked, refused));
-        }
-        file[FIELD] = report;
-        Ok(Said::json(StatusCode::OK, &file))
+        self.files_with(asked, profile, false, Some((FIELD, report_of)))
     }
+}
+
+/// What the page of a report was made from. A file that is shown as no text has none.
+fn report_of(root: &Inside, file: &Map<String, Value>) -> Option<Value> {
+    let path = file.get("path")?.as_str()?;
+    let revision = file.get("revision")?.as_str()?;
+    if !is_path(path) || kind(path) != "html" || file.get("binary") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let page = download::whole(root, path, LARGEST, Some(revision)).ok()?;
+    let page = String::from_utf8(page).ok()?;
+    asked_for("report_read", json!({"page": page}), FIELD).ok()
 }

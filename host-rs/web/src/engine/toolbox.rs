@@ -1,0 +1,212 @@
+//! The sandbox of the program that runs a request's other tools, `webchat/toolhost.py`: with the
+//! network and the profile's folders, and without a command of the user. `worker_command` of
+//! `webchat/sandbox.py` in Rust.
+//!
+//! It goes when those tools are in Rust.
+
+use std::{
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+};
+
+use super::{
+    sandbox::{BWRAP, ISOLATED, LINKS, Line, SCOPE, TRUST},
+    shut::WORKSPACE,
+    transcript::PICTURES,
+    usrview::{Computer, View},
+};
+use crate::store::inside::Inside;
+
+const MODULE: &str = "jarvis_host.webchat.toolhost";
+const PROGRAMS: &str = "/jarvis/bin";
+/// What it sees of the profile, a folder before those in it. Each is mounted by itself, so none can be
+/// replaced by a link for this server to follow.
+const SEEN: [&str; 8] = [
+    "home",
+    "data",
+    "config",
+    "config/jarvis",
+    "state",
+    "state/jarvis",
+    "state/jarvis/checks",
+    "state/jarvis/transcripts",
+];
+/// The most that a folder in memory may hold.
+const IN_MEMORY: &str = "134217728";
+
+/// Where the Python of the tools is on this computer, and what they use.
+pub struct Toolbox {
+    /// The packages `jarvis_host` and `jarvis`, each in its folder, and what both share.
+    pub host: PathBuf,
+    pub jarvis: PathBuf,
+    pub contracts: PathBuf,
+    /// The environment they run in.
+    pub python: PathBuf,
+    /// `agent-browser`, if it is here.
+    pub browser: Option<PathBuf>,
+    /// `jarvis-tools`, if it is built.
+    pub program: Option<PathBuf>,
+    pub resolver: PathBuf,
+}
+
+impl Toolbox {
+    /// The command that starts the tools for a request.
+    pub fn command(
+        &self,
+        profile: &Path,
+        workspace: &Path,
+        computer: &Computer,
+        view: &View,
+    ) -> io::Result<Vec<OsString>> {
+        // The tools see this whole folder. A link that leads elsewhere must not show them another.
+        if self.contracts.file_name() != Some("contracts".as_ref()) {
+            return Err(io::Error::other("it is not the contracts folder"));
+        }
+        let seen = SEEN.map(str::to_owned).into_iter();
+        let seen: Vec<_> = seen.chain([format!("{}/{PICTURES}", SEEN[7])]).collect();
+        for folder in &seen {
+            let mut at = Inside::root(profile)?;
+            for part in folder.split('/') {
+                at = at.folder(part)?;
+            }
+        }
+        let mut line = Line::default();
+        line.add(SCOPE).add([BWRAP]).add(ISOLATED);
+        line.add(["--share-net", "--ro-bind", "/usr", "/usr"]);
+        for (place, target) in LINKS {
+            line.add(["--symlink", target, place]);
+        }
+        line.add(view.of(computer).iter());
+        line.add(["--hostname", "jarvis-profile"]);
+        for (from, to) in [
+            (&self.host, "/jarvis/src"),
+            (&self.jarvis, "/jarvis/packages/jarvis/src"),
+            // The package's links into `contracts/` hold where both keep their places.
+            (&self.contracts, "/jarvis/contracts"),
+            (&self.python, "/jarvis/venv"),
+        ] {
+            line.mount("--ro-bind", from, to);
+        }
+        for (name, program) in [
+            ("agent-browser", &self.browser),
+            ("jarvis-tools", &self.program),
+        ] {
+            if let Some(program) = program {
+                line.mount("--ro-bind", program, &format!("{PROGRAMS}/{name}"));
+            }
+        }
+        line.mount("--ro-bind-try", &self.resolver, "/etc/resolv.conf");
+        for path in TRUST.into_iter().chain(["/etc/fonts", "/etc/localtime"]) {
+            line.add(["--ro-bind-try", path, path]);
+        }
+        line.add(["--proc", "/proc", "--dev", "/dev"]);
+        for place in ["/dev/shm", "/tmp"] {
+            line.add(["--size", IN_MEMORY, "--tmpfs", place]);
+        }
+        line.add(["--tmpfs", "/run"]);
+        for folder in seen {
+            line.mount(
+                "--bind",
+                &profile.join(&folder),
+                &format!("/profile/{folder}"),
+            );
+        }
+        line.mount("--bind", workspace, WORKSPACE);
+        line.add(["--chdir", WORKSPACE]);
+        let path = match self.browser {
+            Some(_) => format!("{PROGRAMS}:/usr/bin"),
+            None => "/usr/bin".to_owned(),
+        };
+        for (name, value) in [
+            ("HOME", "/profile/home"),
+            ("XDG_CONFIG_HOME", "/profile/config"),
+            ("XDG_STATE_HOME", "/profile/state"),
+            ("XDG_DATA_HOME", "/profile/data"),
+            ("XDG_RUNTIME_DIR", "/run/profile"),
+            ("PYTHONPATH", "/jarvis/src:/jarvis/packages/jarvis/src"),
+            ("PATH", &path),
+            // No sound.
+            ("PULSE_SERVER", "unix:/nonexistent"),
+            ("PIPEWIRE_REMOTE", "/nonexistent"),
+            ("LANG", "C.UTF-8"),
+        ] {
+            line.add(["--setenv", name, value]);
+        }
+        // `-P`: never code from the workspace.
+        line.add(["/jarvis/venv/bin/python", "-P", "-s", "-m", MODULE]);
+        Ok(line.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::symlink};
+
+    use jarvis_system::{folder::Private, names::text};
+
+    use super::{super::model::tests::cases, *};
+
+    fn toolbox(all: bool) -> Toolbox {
+        Toolbox {
+            host: "/packages/jarvis-host/src".into(),
+            jarvis: "/packages/jarvis/src".into(),
+            contracts: "/contracts".into(),
+            python: "/venv".into(),
+            browser: all.then(|| "/agent-browser".into()),
+            program: all.then(|| "/jarvis-tools".into()),
+            resolver: "/resolv.conf".into(),
+        }
+    }
+
+    #[test]
+    fn the_tools_sandbox_holds_what_pythons_does() -> anyhow::Result<()> {
+        for case in cases("toolbox")? {
+            let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
+            let profile = place.path().join("profile");
+            fs::create_dir(&profile)?;
+            let computer = Computer {
+                usr: place.path().join("usr"),
+                records: place.path().join("records"),
+                extra: vec![],
+                rea: None,
+            };
+            let view = View::default();
+            let toolbox = toolbox(case["all"] == true);
+            let command = toolbox.command(&profile, Path::new("/files"), &computer, &view)?;
+            let here = text(place.path().as_os_str());
+            let command: Vec<_> = command
+                .iter()
+                .map(|it| text(it).replace(&here, ""))
+                .collect();
+            assert_eq!(serde_json::json!(command), case["command"]);
+            assert!(profile.join("state/jarvis/transcripts/pictures").is_dir());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_link_in_the_profile_or_another_folder_starts_nothing() -> anyhow::Result<()> {
+        let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
+        let computer = Computer {
+            usr: place.path().join("usr"),
+            records: place.path().join("records"),
+            extra: vec![],
+            rea: None,
+        };
+        let view = View::default();
+        let command = |toolbox: &Toolbox| {
+            toolbox.command(place.path(), Path::new("/files"), &computer, &view)
+        };
+        let elsewhere = Toolbox {
+            contracts: "/etc".into(),
+            ..toolbox(false)
+        };
+        assert!(command(&elsewhere).is_err());
+        assert!(command(&toolbox(false)).is_ok());
+        fs::remove_dir(place.path().join("state/jarvis/checks"))?;
+        symlink("/etc", place.path().join("state/jarvis/checks"))?;
+        assert!(command(&toolbox(false)).is_err());
+        Ok(())
+    }
+}

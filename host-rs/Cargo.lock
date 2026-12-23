@@ -854,11 +854,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-gate"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex",
+ "jarvis-grounding",
+ "jarvis-program",
+ "jarvis-settings",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "jarvis-grounding"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "regex",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
 name = "jarvis-local"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "jarvis-contracts",
+ "jarvis-grounding",
  "jarvis-secrets",
  "jiff",
  "num-bigint",
@@ -901,6 +928,7 @@ dependencies = [
  "jarvis-secrets",
  "regex",
  "sha2",
+ "unicase",
  "unicode-normalization",
  "unicode-properties",
 ]
@@ -933,8 +961,11 @@ name = "jarvis-schedule"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "jarvis-program",
+ "jarvis-system",
  "jarvis-tools-web",
  "jiff",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -987,6 +1018,7 @@ dependencies = [
  "command-fds",
  "getrandom 0.4.4",
  "jarvis-contracts",
+ "jiff",
  "rustix",
  "serde",
  "serde_json",
@@ -1001,9 +1033,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "jarvis-filter",
+ "jarvis-gate",
+ "jarvis-local",
  "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",
+ "jarvis-schedule",
  "jarvis-system",
  "jarvis-tools-artifacts",
  "jarvis-tools-desktop",
@@ -1013,6 +1048,7 @@ dependencies = [
  "jarvis-tools-processes",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
+ "jiff",
  "rustls",
  "serde",
  "serde_json",
@@ -1147,6 +1183,7 @@ dependencies = [
  "idna",
  "jarvis-contracts",
  "jarvis-outgoing",
+ "jarvis-program",
  "jarvis-system",
  "jiff",
  "rcgen",
@@ -1180,7 +1217,9 @@ dependencies = [
  "httparse",
  "hyper",
  "hyper-util",
+ "idna",
  "jarvis-contracts",
+ "jarvis-filter",
  "jarvis-program",
  "jarvis-reports",
  "jarvis-secrets",

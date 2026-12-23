@@ -3,9 +3,9 @@
 import hashlib
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_AUDIT_TEXT = 300  # characters the audit log keeps of a reason, an error or a result
+# Characters the audit log keeps of a reason, an error or a result.
+MAX_AUDIT_TEXT: Final[int] = contract.GATE["compared"]["audited"]
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:

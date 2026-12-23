@@ -597,7 +597,9 @@ class _Run:
             ),
             {
                 "in_rust": [
-                    name for name in toolhost.GROUPS if getattr(self.sandbox.tools, name) == "rust"
+                    name
+                    for name in (*toolhost.GROUPS, toolhost.GATE)
+                    if getattr(self.sandbox.tools, name) != "python"
                 ],
                 "spotify": setup.spotify_client_id,
                 "search_url": setup.search_url,
