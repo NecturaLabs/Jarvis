@@ -115,7 +115,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `cli/data.py`
 
-**Owns.** `jarvisctl archive` and `jarvisctl forget`. `forget --everything` deletes only after its question was shown and answered: with an output that was closed before the start it refuses, and so does the Rust version with one that a program opened on the null device for reading too. `> /dev/null` in a shell is a choice, and it goes on.
+**Owns.** `jarvisctl archive` and `jarvisctl forget`. `forget --everything` deletes only after its question was shown and answered: with an output that was closed before the start, is full, has no reader or is open for reading only it refuses, and also with one that a program opened on the null device for reading too. `> /dev/null` in a shell is a choice, and it goes on.
 
 **Must not.** Delete while the voice service or a chat runs.
 
