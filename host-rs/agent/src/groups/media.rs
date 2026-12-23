@@ -143,13 +143,6 @@ struct Back {
     shown: Arc<Mutex<Vec<(String, String)>>>,
 }
 
-/// Notes a piece of sound or a picture that the watch goes on without.
-fn lost(event: &'static str, line: &'static str, why: impl std::fmt::Display) {
-    log::Event::new(log::Level::Warning, event, line)
-        .error(why)
-        .write();
-}
-
 /// The samples of a piece, when what the sandbox left there is a file that has them.
 fn samples(piece: Piece<'_>) -> Option<Vec<u8>> {
     let file = written(piece.file)?;
@@ -166,7 +159,11 @@ impl Answers for Back {
             let heard = self.speech.hear_video(&sound, piece.limit).await;
             let missed = "A piece of a video's sound was not transcribed";
             heard
-                .inspect_err(|error| lost("media.sound.unheard", missed, error))
+                .inspect_err(|error| {
+                    log::Event::new(log::Level::Warning, "media.sound.unheard", missed)
+                        .error(error)
+                        .write();
+                })
                 .ok()
         })
     }
@@ -184,7 +181,9 @@ impl Answers for Back {
             });
             let Ok(Ok(picture)) = made.await else {
                 let line = "A frame of a video could not be read as a picture";
-                lost("media.frame.unread", line, "Broken");
+                log::Event::new(log::Level::Warning, "media.frame.unread", line)
+                    .error("Broken")
+                    .write();
                 return false;
             };
             let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
