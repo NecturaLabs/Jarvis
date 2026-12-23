@@ -7,7 +7,6 @@
     "voice": "voice",
     "ask": "voice",
     "speech-test": "voice",
-    "acp": "chat",
     "web": "chat"
   },
   "flags": {

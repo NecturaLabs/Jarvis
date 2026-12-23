@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use jarvis_engine::inert;
 use jarvis_program::words::fill;
 use jarvis_settings::voices;
 use jarvis_tools_memory::{language_name, notes};
@@ -57,14 +56,6 @@ pub fn style(file: &Path) -> String {
         note.push_str(&fill(&said["language"], &[("language", language)]));
     }
     note
-}
-
-/// The project folder that the conversation is about. Its name is data, whatever it holds.
-pub fn folder(folder: &str) -> String {
-    match folder {
-        "" => String::new(),
-        folder => fill(&SAID.notes["folder"], &[("folder", &inert(folder))]),
-    }
 }
 
 /// The details in `[owner]`.

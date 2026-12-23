@@ -83,4 +83,4 @@ def reply(root: Path, body: dict[str, object], subject: str | None) -> Reply:
     except ValueError:
         return {"error": TEXTS["unknown_setting"]}, 400
     except OSError:
-        return {"error": "Could not save your settings. Try again."}, 500
+        return {"error": TEXTS["not_saved"]}, 500

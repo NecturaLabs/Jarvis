@@ -79,6 +79,14 @@ pub fn is_bare(path: &str) -> bool {
     matches!(path, USAGE | MODELS | COMPLETIONS) || research::is_look_up(path)
 }
 
+/// Whether nothing in its body counts.
+pub fn needs_no_body(path: &str) -> bool {
+    matches!(
+        path.strip_prefix(PREFIX),
+        Some("spotify/connect" | "spotify/disconnect")
+    )
+}
+
 /// Whether it is asked for a WebSocket.
 pub fn is_socket(path: &str) -> bool {
     matches!(path, CHAT | voice::LISTEN | voice::WAKE_LISTEN)
@@ -117,6 +125,12 @@ pub fn patience(path: &str, length: usize) -> Patience {
     )
 }
 
+/// What is said to a computer that asks for the model in another way than it is asked for.
+pub fn no_route() -> Said {
+    let error = json!({"error": {"message": "No such route.", "type": "not_found"}});
+    Said::json(StatusCode::NOT_FOUND, &error)
+}
+
 /// What is said to a body that is no model call, or does not come.
 pub fn no_call() -> Said {
     let words = TEXTS.at("no_call").words();
@@ -138,16 +152,24 @@ pub fn no_room(path: &str) -> Said {
     said
 }
 
+/// What is said to who asks for a chat without a plain handshake.
+const NO_HANDSHAKE: Json = TEXTS.at("no_handshake");
+
 pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
     let name = path.strip_prefix(PREFIX)?;
     Some(Route::Computer(match (is_post, name) {
         (false, "usage") => Api::own_usage,
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
-        (true, _) if research::is_look_up(path) => |_, _, _| Err(Halt::HandOn),
-        (true, "chat/completions" | "speech") | (false, "chat/ws" | "listen" | "wake-listen") => {
-            |_, _, _| Err(Halt::HandOn)
-        }
+        (true, _) if research::is_look_up(path) => |_, _, _| Err(Halt::misplaced()),
+        (true, "chat/completions" | "speech") => |_, _, _| Err(Halt::misplaced()),
+        // A plain handshake is answered elsewhere, too.
+        (false, "chat/ws") => |_, _, _| {
+            let error =
+                json!({"error": {"message": NO_HANDSHAKE.words(), "type": "invalid_request"}});
+            Ok(Said::json(StatusCode::BAD_REQUEST, &error))
+        },
+        (false, "listen" | "wake-listen") => |api, asked, _| Ok(api.no_handshake(asked)),
         (false, "spotify/status") => Api::spotify_status,
         (true, "spotify/connect") => Api::spotify_connect,
         (true, "spotify/disconnect") => Api::spotify_disconnect,
@@ -209,9 +231,8 @@ impl Api {
             return self.open_for_page(wanted, request).await;
         }
         let is_chat = wanted.path == CHAT;
-        let call = wanted.call.as_ref();
-        let Some(call) = call.filter(|_| !is_chat || self.model.is_some()) else {
-            return (Err(Err(Halt::HandOn)), String::new());
+        let Some(call) = &wanted.call else {
+            return (Err(Err(Halt::misplaced())), String::new());
         };
         let (api, bearer) = (Arc::clone(self), call.bearer.clone());
         let named = request.clone();
@@ -226,9 +247,12 @@ impl Api {
         let (account, is_owner) = match known.await {
             Ok(Ok(Ok(known))) => known,
             Ok(Ok(Err((said, account)))) => return (Err(Ok(said)), account),
-            _ => return (Err(Err(Halt::HandOn)), String::new()),
+            Ok(Err(error)) => return (Err(Err(error.into())), String::new()),
+            Err(error) => return (Err(Err(error.into())), String::new()),
         };
-        let opened = if is_chat {
+        let opened = if is_chat && self.model.is_none() {
+            Err(Err(Halt::HandOn)) // a test stands in for the model, in Python
+        } else if is_chat {
             let guest = Guest {
                 api: Arc::clone(self),
                 bearer: call.bearer.clone(),
@@ -325,7 +349,7 @@ impl Api {
 
     /// The model that answers, without its name or anything only the server needs.
     fn models(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let model = self.model.as_ref().ok_or(Halt::HandOn)?;
+        let model = self.model.as_ref().ok_or_else(Halt::misplaced)?;
         let listed = Handle::current().block_on(async {
             let begins = AtomicBool::default(); // it costs nothing
             let asked = model.ask(Method::GET, "/models", Bytes::new(), &begins);

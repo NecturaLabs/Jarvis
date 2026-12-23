@@ -1,7 +1,7 @@
 //! What this program answers about accounts: who is signed in, and what they may see and change.
 //!
-//! A request is checked in the order the Python server checks it. Until something is changed, a
-//! request that cannot be answered here is handed on, and the Python server answers it instead.
+//! A request is checked in the order the Python server checks it. One that cannot be answered ends its
+//! connection without an answer (`Halt`).
 
 mod artifacts;
 mod chats;
@@ -47,7 +47,7 @@ use serde_json::{Map, Value, json};
 use tokio::{
     runtime::Handle,
     sync::{Semaphore, mpsc},
-    task::spawn_blocking,
+    task::{JoinError, spawn_blocking},
     time::Instant,
 };
 
@@ -58,7 +58,7 @@ use crate::{
     shown::Shown,
     speech::Speech,
     store::{
-        Db,
+        About, Db, Refused,
         access::{Access, Identity},
         artifacts::Artifacts,
         chats::Files,
@@ -156,7 +156,7 @@ impl Said {
         }
     }
 
-    fn error(status: StatusCode, words: &str) -> Self {
+    pub fn error(status: StatusCode, words: &str) -> Self {
         Self::json(status, &json!({"error": words}))
     }
 
@@ -180,30 +180,38 @@ impl Said {
     }
 }
 
+/// Makes a file of any kind, for which it is looked at who asks before its body.
+const CREATE: &str = "/api/files/create";
+/// What is said of an address that is not there.
+pub const NOWHERE: &str = "Page not found.";
+
 /// Why there is no answer.
 #[derive(Debug)]
 pub enum Halt {
-    /// Nothing was changed: the Python server answers.
+    /// The Python server does this, by a setting (`tools.spotify`) or for a test that stands in for the
+    /// model or for who signs people in. Nothing else is left to it.
     HandOn,
-    /// Something was changed and the rest failed. The connection ends without an answer, as when
-    /// a request fails in the Python server.
+    /// It failed. The connection ends without an answer: nobody can say how far it came.
     Broken(anyhow::Error),
 }
 
 impl From<anyhow::Error> for Halt {
-    fn from(_: anyhow::Error) -> Self {
-        Self::HandOn
+    fn from(error: anyhow::Error) -> Self {
+        Self::Broken(error)
     }
 }
 
-/// For what comes after a change.
-trait AfterChange<T> {
-    fn after_change(self) -> Result<T, Halt>;
+impl From<JoinError> for Halt {
+    fn from(_: JoinError) -> Self {
+        // What a panic says may hold part of a request: its place is in the log already.
+        Self::Broken(anyhow::anyhow!("it panicked"))
+    }
 }
 
-impl<T> AfterChange<T> for anyhow::Result<T> {
-    fn after_change(self) -> Result<T, Halt> {
-        self.map_err(Halt::Broken)
+impl Halt {
+    /// A request came here that is another part's to answer.
+    fn misplaced() -> Self {
+        Self::Broken(anyhow::anyhow!("another part of the server answers this"))
     }
 }
 
@@ -212,22 +220,21 @@ type Answer = Result<Said, Halt>;
 /// Why the body of a request is not read.
 #[derive(Debug)]
 pub enum Turned {
-    /// The Python server says why.
-    HandOn,
+    Halt(Halt),
     /// There is no room for it. Whose it is, for the log, here and below.
     NoRoom(String),
     Said(Box<Said>, String),
 }
 
 impl From<anyhow::Error> for Turned {
-    fn from(_: anyhow::Error) -> Self {
-        Self::HandOn
+    fn from(error: anyhow::Error) -> Self {
+        Self::Halt(error.into())
     }
 }
 
 impl From<Halt> for Turned {
-    fn from(_: Halt) -> Self {
-        Self::HandOn
+    fn from(halt: Halt) -> Self {
+        Self::Halt(halt)
     }
 }
 
@@ -344,7 +351,7 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, path) if is_socket(path) => Anyone(Api::no_socket),
         // `Api::answer` has them answered elsewhere.
         (false, "/api/voice-preview") | (true, "/api/speak" | "/api/transcribe") => {
-            Member(|_, _, _| Err(Halt::HandOn))
+            Member(|_, _, _| Err(Halt::misplaced()))
         }
         (false, "/api/diagnostics") => Member(Api::diagnostics),
         (false, "/api/profile") => Member(Api::profile),
@@ -436,11 +443,6 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
     })
 }
 
-/// Whether `path` is about a request that only this program knows of. Nobody else can answer it.
-fn is_of_a_request(path: &str) -> bool {
-    matches!(path, "/api/send" | "/api/steer" | "/api/stop") || path.starts_with("/api/queue/")
-}
-
 /// Whether `path` is asked by the terminal client, which has no cookie and no page.
 pub fn is_for_computers(path: &str) -> bool {
     path.starts_with("/device/") || gateway::is_of_it(path)
@@ -475,6 +477,11 @@ pub fn is_form(path: &str) -> bool {
     path == shared::SIGN_OUT
 }
 
+/// Whether nothing in the body of `path` counts.
+pub fn needs_no_body(path: &str) -> bool {
+    is_form(path) || gateway::needs_no_body(path)
+}
+
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
 pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     if is_post && is_picture(path) {
@@ -490,19 +497,24 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     })
 }
 
-/// What is said to a body that does not come, or not in time.
-pub fn unreadable(path: &str) -> Said {
+/// What is said to a body that ends too early, or does not come in time.
+pub fn not_whole(path: &str, is_slow: bool) -> Said {
+    if is_picture(path) {
+        image::not_whole(is_slow)
+    } else if is_recording(path) {
+        voice::not_whole(is_slow)
+    } else {
+        unreadable(path)
+    }
+}
+
+/// What is said to a body that is not what is sent here.
+fn unreadable(path: &str) -> Said {
     if gateway::is_call(path) {
         return gateway::no_call();
     }
-    if is_picture(path) {
-        return image::too_slow();
-    }
     if gateway::research::is_look_up(path) {
         return gateway::research::invalid();
-    }
-    if is_recording(path) {
-        return voice::too_slow();
     }
     let words = match path {
         "/api/files/create" => "Invalid workspace upload.",
@@ -572,13 +584,14 @@ impl Api {
         most: usize,
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
-        let db = |file, seconds| Db::new(file, Duration::from_secs(seconds));
+        let db = |about, file, seconds| Db::of(about, file, Duration::from_secs(seconds));
         let access = Arc::new(Access {
-            db: db(accounts.access, 5),
+            db: db(About::Access, accounts.access, 5),
             patterns: accounts.patterns.try_into()?,
+            is_local: accounts.local,
         });
         let usage = Arc::new(Usage {
-            db: db(accounts.usage, 10),
+            db: db(About::Usage, accounts.usage, 10),
             limits: accounts.limits,
             actor: ON_THE_PAGE,
         });
@@ -605,16 +618,16 @@ impl Api {
             life: Life::new(Arc::clone(&link), stores, accounts.slots, engines),
             access,
             consent: Consent {
-                db: db(accounts.consent, 5),
+                db: db(About::Consent, accounts.consent, 5),
                 version: accounts.terms,
             },
-            devices: Devices(db(accounts.devices, 5)),
+            devices: Devices(db(About::Devices, accounts.devices, 5)),
             usage,
             settings: accounts.settings,
             settled: accounts.profile,
             diagnostics: diagnostics::Diagnostics::new(accounts.diagnostics, roots.clone())?,
             chats,
-            artifacts: Artifacts(db(accounts.artifacts, 10)),
+            artifacts: Artifacts(db(About::Artifacts, accounts.artifacts, 10)),
             hosting: sites::Hosting::new(accounts.sites),
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
@@ -672,10 +685,15 @@ impl Api {
         }
     }
 
-    /// Room for a body this large, or any of a computer: only for someone who may use the site now.
-    /// Otherwise the Python server says what is wrong. What `Turned` says for itself is the answer, and
-    /// the body is read by neither.
-    pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> Result<Place, Turned> {
+    /// Room for the body of a request, `request` in the log. Before a large one is read, or any of a
+    /// computer, it is looked at who asks. What `Turned` says is the answer, and the body is not read.
+    pub async fn takes(
+        self: &Arc<Self>,
+        wanted: &Wanted,
+        length: usize,
+        request: &str,
+    ) -> Result<Place, Turned> {
+        let is_wrong = wanted.call.as_ref().is_some_and(|call| call.is_wrong);
         if is_file(&wanted.path) {
             let (api, wanted) = (Arc::clone(self), wanted.clone());
             let taken = spawn_blocking(move || {
@@ -685,43 +703,61 @@ impl Api {
                     api.takes_picture(&wanted, length)
                 }
             });
-            return taken.await.unwrap_or(Err(Turned::HandOn));
+            return taken.await.map_err(Halt::from)?;
         }
         let is_from_computer = gateway::is_of_it(&wanted.path);
+        let is_known_first = is_from_computer || wanted.path == CREATE;
+        if is_wrong && !is_known_first {
+            let said = unreadable(&wanted.path);
+            return Err(Turned::Said(said.into(), String::new()));
+        }
         let is_small = length <= LARGEST_BODY;
-        if length == 0 || is_small && !is_from_computer {
+        if !is_wrong && (length == 0 || is_small && !is_from_computer) {
             return Ok(Place::default());
         }
-        let (api, wanted) = (Arc::clone(self), wanted.clone());
-        let admitted = spawn_blocking(move || {
-            let call = wanted.call.as_ref()?;
+        let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
+        spawn_blocking(move || {
+            let call = wanted.call.as_deref().ok_or_else(Halt::misplaced)?;
+            let turned = |said: Said, account| Err(Turned::Said(said.into(), account));
             let account = if is_from_computer {
-                api.may_use(&call.bearer).ok()??
-            } else {
-                let session = cookie(call.cookies.as_deref()?, SESSION_COOKIE, wanted.secure);
-                let user = api.browser(&hashed(session)).ok()??;
-                if api.refusal(&user).ok()?.is_some() {
-                    return None;
+                match api.known(&call.bearer, &request)? {
+                    Ok(computer) => computer.profile,
+                    Err((said, account)) => {
+                        let is_bare = gateway::is_bare(&wanted.path);
+                        let said = if is_bare {
+                            said
+                        } else {
+                            files::shown_to(call, said)
+                        };
+                        return turned(said, account);
+                    }
                 }
-                user.profile
+            } else {
+                match api.may_send(&wanted, call)? {
+                    Ok(account) => account,
+                    Err((said, account)) => return turned(said, account),
+                }
             };
-            let room = if gateway::is_call(&wanted.path) {
+            if is_wrong {
+                let is_speech = wanted.path == gateway::voice::SPEECH;
+                let first = is_speech.then(|| api.without_voice()).flatten();
+                let said = first.map(|said| files::shown_to(call, said));
+                return turned(said.unwrap_or_else(|| unreadable(&wanted.path)), account);
+            }
+            if is_small {
+                return Ok(Place::default());
+            }
+            let is_call = gateway::is_call(&wanted.path);
+            let room = if is_call {
                 &api.room.calls
             } else {
                 &api.room.files
             };
-            let place = if is_small {
-                Some(Place::default())
-            } else {
-                room.enter(account.clone(), api.access.is_owner(&account).ok()?)
-            };
-            Some((place, account))
-        });
-        match admitted.await.ok().flatten() {
-            None => Err(Turned::HandOn),
-            Some((Some(place), _)) => Ok(place),
-            Some((None, account)) => Err(Turned::NoRoom(account)),
-        }
+            let place = room.enter(account.clone(), api.access.is_owner(&account)?);
+            place.ok_or(Turned::NoRoom(account))
+        })
+        .await
+        .map_err(Halt::from)?
     }
 
     /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when
@@ -729,6 +765,24 @@ impl Api {
     ///
     /// The other half is the account of whoever asked, or "", for the log.
     pub async fn answer(
+        self: &Arc<Self>,
+        wanted: &Wanted,
+        body: Bytes,
+        request: &str,
+    ) -> (Answer, String) {
+        let (answer, account) = self.answer_of_part(wanted, body, request).await;
+        let answer = match answer {
+            // Its chats are not opened, whoever put something else in their place.
+            Err(Halt::Broken(why)) if why.is::<Refused>() => {
+                let words = "Your chats could not be read.";
+                Ok(Said::error(StatusCode::INTERNAL_SERVER_ERROR, words))
+            }
+            answer => answer,
+        };
+        (answer, account)
+    }
+
+    async fn answer_of_part(
         self: &Arc<Self>,
         wanted: &Wanted,
         body: Bytes,
@@ -752,7 +806,7 @@ impl Api {
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
             let Ok(_permit) = api.under_way.try_acquire() else {
-                return (Err(Halt::HandOn), String::new());
+                return (Ok(too_many()), String::new());
             };
             let account = OnceCell::new();
             let answer = api.answer_now(&wanted, &body, &request, &account);
@@ -773,30 +827,35 @@ impl Api {
         request: &str,
         account: &OnceCell<String>,
     ) -> Answer {
-        let call = wanted.call.as_ref().ok_or(Halt::HandOn)?;
-        let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
-        let body = match call.length {
-            Some(0) => Map::new(),
-            // What is not a plain object is for the Python server to refuse.
-            Some(_) if body.len() <= LARGEST_BODY => match serde_json::from_slice(body) {
-                Ok(body) => body,
-                Err(_) if is_of_a_request(&wanted.path) => return Ok(unreadable(&wanted.path)),
-                Err(_) => return Err(Halt::HandOn),
-            },
+        let call = wanted.call.as_ref().ok_or_else(Halt::misplaced)?;
+        let route = route(call.length.is_some(), &wanted.path).ok_or_else(Halt::misplaced)?;
+        let read = match call.length {
+            None | Some(0) => Ok(Map::new()),
+            Some(_) if body.len() <= LARGEST_BODY => {
+                serde_json::from_slice(body).map_err(anyhow::Error::from)
+            }
             // As values many small ones would take many times their bytes, in Python as well.
-            Some(_) => match Known::read(body, &files::FIELDS).and_then(gateway::with_report) {
-                Ok(body) => body,
-                Err(_) => return Ok(unreadable(&wanted.path)),
-            },
-            None => Map::new(),
+            Some(_) => Known::read(body, &files::FIELDS)
+                .map_err(anyhow::Error::from)
+                .and_then(|body| Ok(gateway::with_report(body)?)),
         };
+        let is_wrong = read.is_err();
         let asked = Asked {
             wanted,
             call,
-            body,
+            body: read.unwrap_or_default(),
             request,
             account,
         };
+        if is_wrong {
+            // Who asks comes first where it does before the body, too.
+            let refused = match route {
+                Route::Computer(_) => self.computer(&asked)?.err(),
+                Route::Member(_) if wanted.path == CREATE => self.member(&asked)?.err(),
+                _ => None,
+            };
+            return Ok(refused.unwrap_or_else(|| unreadable(&wanted.path)));
+        }
         match route {
             Route::Anyone(answer) => answer(self, &asked),
             Route::Computer(answer) => match self.computer(&asked)? {
@@ -823,11 +882,7 @@ impl Api {
 
     /// Who is signed in, with a provider the site still has.
     fn identity(&self, asked: &Asked<'_>) -> anyhow::Result<Option<Identity>> {
-        let session = asked.session();
-        if session.is_empty() {
-            return Ok(None);
-        }
-        let user = self.access.session(&session)?;
+        let user = self.access.session(&asked.session())?;
         if let Some(user) = &user {
             asked.account.get_or_init(|| user.profile.clone());
         }
@@ -842,14 +897,11 @@ impl Api {
 
     /// Who is signed in with what is kept of a browser's cookie.
     fn browser(&self, session: &str) -> anyhow::Result<Option<Identity>> {
-        if session.is_empty() {
-            return Ok(None);
-        }
         Ok(self.with_provider(self.access.session(session)?))
     }
 
     fn with_provider(&self, user: Option<Identity>) -> Option<Identity> {
-        user.filter(|user| self.provider(user.provider()).is_some())
+        user.filter(|user| self.access.is_local || self.provider(user.provider()).is_some())
     }
 
     /// Why someone who is signed in may not use the site now.
@@ -913,7 +965,7 @@ impl Api {
         &self.life
     }
 
-    fn settings(&self, user: &Identity) -> anyhow::Result<Map<String, Value>> {
+    fn settings(&self, user: &Identity) -> Map<String, Value> {
         settings::read(&self.chats.profiles.join(&user.profile), &self.settings)
     }
 
@@ -929,6 +981,12 @@ impl Api {
         self.life.end_session(profile, session);
         Ok(())
     }
+}
+
+/// What is said when as many requests are answered as there may be connections.
+fn too_many() -> Said {
+    let words = gateway::TEXTS.at("busy").words();
+    Said::error(StatusCode::SERVICE_UNAVAILABLE, words)
 }
 
 /// What someone is told whom the site turns away for now.

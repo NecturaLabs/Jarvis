@@ -1,4 +1,4 @@
-//! Which requests this program answers itself, and those answers.
+//! How a request is read, what is wrong with it, and its answer.
 
 use std::{io, mem, sync::Arc, time::Duration};
 
@@ -11,7 +11,7 @@ use tokio::{
 
 use crate::{
     api::{
-        self, Api, Content, Halt, Said, Turned,
+        self, Api, Content, Said, Turned,
         gateway::{self, Opened, chat},
         room::Place,
     },
@@ -27,15 +27,22 @@ use crate::{
 const STATUS: &str = "/api/status";
 /// Far past what the connections allow: it only counts, so that the last requests can be awaited.
 const REQUESTS: u32 = 1 << 20;
-/// A longer first line, or more headers, is for the Python server to refuse.
-const LONGEST_LINE: usize = 8 * 1024;
+/// What the log calls an address that is not there.
+const ELSEWHERE: &str = "/*";
+const LONGEST_METHOD: usize = 16;
 /// Past what a renewal takes at most. The Python server waits a little longer (`LAST_S`).
 const LAST_LOGIN: Duration = Duration::from_secs(25);
-const MOST_HEADERS: usize = 64;
+const MOST_HEADERS: usize = 100;
+/// What is said of a request that cannot be read.
+const INVALID: &str = "Invalid request.";
+/// How long a browser may keep the answer to a preflight.
+const PREFLIGHT_SECONDS: &str = "7200";
 
 /// A request for something this program serves, from a site address it answers to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wanted {
+    /// Its name for the log.
+    pub method: &'static str,
     pub path: String,
     pub secure: bool,
     pub from_page: bool,
@@ -66,6 +73,10 @@ pub struct Call {
     pub head: usize,
     /// How long its body is, when it sends one.
     pub length: Option<usize>,
+    /// Whether that body cannot be taken: too long, no JSON, or not said how long.
+    pub is_wrong: bool,
+    /// Whether the client waits to hear that its body is wanted.
+    pub waits: bool,
     /// What it says a picture or a recording is.
     pub kind: String,
     /// Whether the page asks: the browser says so of what changes something and of a WebSocket.
@@ -77,6 +88,17 @@ pub struct Call {
 }
 
 impl Wanted {
+    /// A request of which nothing is known.
+    fn unread() -> Self {
+        Self {
+            method: "OTHER",
+            path: String::new(),
+            secure: false,
+            from_page: false,
+            call: None,
+        }
+    }
+
     /// How long the head and the body are, when a body follows.
     pub fn body(&self) -> Option<(usize, usize)> {
         let call = self.call.as_ref()?;
@@ -89,10 +111,20 @@ impl Wanted {
 pub enum Look {
     /// Too little to tell.
     More,
-    /// This program answers it.
+    /// It is served.
     Own(Wanted),
-    /// The Python server answers it, whatever is wrong with it included.
-    HandOn,
+    /// All that can be said of it is known already.
+    Say(Wanted, Short),
+}
+
+/// An answer that needs no look at who asks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Short {
+    Said(StatusCode, &'static str),
+    /// A computer asks for the model or its use in another way than they are asked for.
+    NoRoute,
+    /// The browser asks whether the page, which is hosted apart, may send something here.
+    Preflight,
 }
 
 /// What `Door::answer` makes of a request.
@@ -117,24 +149,27 @@ pub struct Door {
     hello: Hello,
     files: Files,
     link: Arc<Link>,
-    api: Option<Arc<Api>>,
+    api: Arc<Api>,
     requests: Semaphore,
 }
 
 impl Door {
     pub fn new(mut hello: Hello, link: Arc<Link>) -> anyhow::Result<Self> {
+        let told = hello.accounts.take();
+        let accounts = told.ok_or_else(|| anyhow::anyhow!("nothing is told of the accounts"))?;
         let files = Files::new(mem::take(&mut hello.assets));
-        let accounts = hello.accounts.take();
-        let api = accounts
-            .map(|accounts| {
-                let (page, most) = (hello.page.clone(), hello.connections);
-                let policy = hello.content_security_policy.clone();
-                Api::new(accounts, page, policy, most, Arc::clone(&link)).map(Arc::new)
-            })
-            .transpose()?;
-        if let Some(api) = &api {
-            api.serves_requests();
-        }
+        let has_sign_in = accounts.discord.is_some() || accounts.google.is_some();
+        // Whoever reaches such a site is let in, so nothing but this PC may.
+        let is_of_this_pc =
+            hello.page.is_empty() && !has_sign_in && hello.hosts.iter().all(is_here);
+        anyhow::ensure!(
+            !accounts.local || is_of_this_pc,
+            "a site without accounts is for this PC alone"
+        );
+        let (page, most) = (hello.page.clone(), hello.connections);
+        let policy = hello.content_security_policy.clone();
+        let api = Arc::new(Api::new(accounts, page, policy, most, Arc::clone(&link))?);
+        api.serves_requests();
         Ok(Self {
             hello,
             files,
@@ -153,10 +188,9 @@ impl Door {
         self.hello.largest_body.max(own.unwrap_or_default())
     }
 
-    /// The requests of accounts, when this program answers for accounts.
-    pub fn requests_of_accounts(&self) -> Option<Arc<Life>> {
-        let api = self.api.as_ref()?;
-        Some(Arc::clone(api.requests_of_accounts()))
+    /// The requests of accounts.
+    pub fn requests_of_accounts(&self) -> Arc<Life> {
+        Arc::clone(self.api.requests_of_accounts())
     }
 
     /// Counts a request as under way until the permit is dropped.
@@ -173,9 +207,7 @@ impl Door {
     /// renewed is saved.
     pub async fn finish(&self, longest: Duration) {
         let _ = tokio::time::timeout(longest, self.requests.acquire_many(REQUESTS)).await;
-        if let Some(api) = &self.api {
-            let _ = tokio::time::timeout(LAST_LOGIN, api.settle()).await;
-        }
+        let _ = tokio::time::timeout(LAST_LOGIN, self.api.settle()).await;
     }
 
     /// Gives a request to the Python server: a socket to write it to and read the reply from.
@@ -189,18 +221,55 @@ impl Door {
 
     /// Decides from the first bytes of an HTTP/1.1 request who answers it.
     ///
-    /// Only a request that both servers would read the same way is this program's: of an address
-    /// it serves, whole, from a host of the site and, when it may change something, from the site
-    /// itself. Anything else is handed on as it came, so its answer cannot differ.
+    /// Only a request of an address it serves, from a host of the site and, when it may change
+    /// something, from the site itself, gets further than here.
     pub fn look(&self, read: &[u8]) -> Look {
-        look(&self.hello, &self.files, self.api.is_some(), read)
+        look(&self.hello, &self.files, read)
+    }
+
+    /// The answer to a request that goes no further than `look`.
+    pub fn short(&self, wanted: &Wanted, short: Short, told: &mut Told) -> Reply {
+        if wanted.path.is_empty() {
+            told.refused("malformed");
+        }
+        let mut reply = match short {
+            Short::Said(status, words) => self.in_full(wanted, Said::error(status, words)),
+            Short::NoRoute => bare(gateway::no_route()),
+            Short::Preflight => self.preflight(),
+        };
+        if !wanted.path.is_empty() {
+            told.answered(wanted, reply.status);
+        }
+        if wanted.method == "HEAD" {
+            reply.body = Content::Whole(Bytes::new()); // its length is still told
+        }
+        reply
+    }
+
+    /// Lets the page that is hosted apart send its JSON and recordings, and nothing else.
+    fn preflight(&self) -> Reply {
+        let headers = [
+            ("Access-Control-Allow-Origin", self.hello.page.as_str()),
+            ("Access-Control-Allow-Credentials", "true"),
+            ("Access-Control-Allow-Methods", "GET, POST"),
+            ("Access-Control-Allow-Headers", "Content-Type"),
+            ("Access-Control-Max-Age", PREFLIGHT_SECONDS),
+            ("Vary", "Origin"),
+            ("Content-Length", "0"),
+            ("Connection", "close"),
+        ];
+        Reply {
+            status: StatusCode::NO_CONTENT,
+            headers: headers.map(|(name, value)| (name, value.to_owned())).into(),
+            body: Content::Whole(Bytes::new()),
+        }
     }
 
     /// The answer to a request `look` gave this program, with the whole body it sent. One of `api`
     /// has a line in the log, as the Python server writes one for each request it answers.
     pub async fn answer(&self, wanted: &Wanted, body: Bytes, told: &mut Told) -> Answered {
-        if let (Some(api), Some(_)) = (&self.api, &wanted.call) {
-            let (answer, account) = api.answer(wanted, body, told.named(wanted).0).await;
+        if wanted.call.is_some() {
+            let (answer, account) = self.api.answer(wanted, body, told.named(wanted).0).await;
             told.account = account;
             return match answer {
                 Ok(said) => {
@@ -213,25 +282,19 @@ impl Door {
                     }
                     Answered::Reply(self.reply(wanted, said))
                 }
-                Err(Halt::HandOn) => Answered::HandOn,
-                Err(Halt::Broken(error)) => {
-                    told.unfinished(wanted, &error);
-                    Answered::Failed
-                }
+                Err(halt) => told.halted(wanted, halt),
             };
         }
         let found = if wanted.path == STATUS {
-            let status = match &self.api {
-                Some(api) => api.public_status().await,
-                None => self.link.status().await,
-            };
+            let status = self.api.public_status().await;
             status.map(|status| ("application/json".to_owned(), status))
         } else {
             let file = self.files.read(&wanted.path).await.ok();
             file.map(|(kind, bytes)| (kind.to_owned(), bytes))
         };
         let Some((kind, body)) = found else {
-            return Answered::HandOn;
+            told.unfinished(wanted, &anyhow::anyhow!("a file of the page is not there"));
+            return Answered::Failed;
         };
         let said = Said {
             status: StatusCode::OK,
@@ -245,11 +308,8 @@ impl Door {
 
     /// Lets a computer have a WebSocket, or says why not.
     pub async fn open(&self, wanted: &Wanted, told: &mut Told) -> Result<Opened, Answered> {
-        let (Some(api), Some(_)) = (&self.api, &wanted.call) else {
-            return Err(Answered::HandOn);
-        };
         let request = told.named(wanted).0.to_owned();
-        let (opened, account) = api.open(wanted, request).await;
+        let (opened, account) = self.api.open(wanted, request).await;
         told.account = account;
         match opened {
             Ok(opened) => {
@@ -260,7 +320,7 @@ impl Door {
                 told.answered(wanted, said.status);
                 Err(Answered::Reply(self.reply(wanted, said)))
             }
-            Err(Err(_)) => Err(Answered::HandOn),
+            Err(Err(halt)) => Err(told.halted(wanted, halt)),
         }
     }
 
@@ -271,12 +331,10 @@ impl Door {
         length: usize,
         told: &mut Told,
     ) -> Result<Place, Answered> {
-        let Some(api) = &self.api else {
-            return Ok(Place::default());
-        };
-        match api.takes(wanted, length).await {
+        let request = told.named(wanted).0.to_owned();
+        match self.api.takes(wanted, length, &request).await {
             Ok(place) => Ok(place),
-            Err(Turned::HandOn) => Err(Answered::HandOn),
+            Err(Turned::Halt(halt)) => Err(told.halted(wanted, halt)),
             Err(Turned::NoRoom(account)) => {
                 Err(Answered::Reply(self.no_room(wanted, account, told)))
             }
@@ -298,9 +356,9 @@ impl Door {
         self.reply(wanted, said)
     }
 
-    /// The answer to a client that is too slow with its body.
-    pub fn too_slow(&self, wanted: &Wanted, told: &Told) -> Reply {
-        let said = api::unreadable(&wanted.path);
+    /// The answer to a client that sends less of a body than it said, or is too slow with it.
+    pub fn not_whole(&self, wanted: &Wanted, is_slow: bool, told: &Told) -> Reply {
+        let said = api::not_whole(&wanted.path, is_slow);
         told.answered(wanted, said.status);
         self.reply(wanted, said)
     }
@@ -309,6 +367,11 @@ impl Door {
         if gateway::is_bare(&wanted.path) {
             return bare(said);
         }
+        self.in_full(wanted, said)
+    }
+
+    /// An answer with all the headers that a page needs.
+    fn in_full(&self, wanted: &Wanted, said: Said) -> Reply {
         let hello = &self.hello;
         let length = match &said.body {
             Content::Whole(body) => Some(body.len() as u64),
@@ -378,67 +441,88 @@ fn bare(said: Said) -> Reply {
     }
 }
 
-fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
-    const STARTS: [&[u8]; 2] = [b"GET /", b"POST /"];
-    if !STARTS
+/// The first line of a request: its method, what it asks for, and whether it speaks HTTP/1.1.
+fn first_line(line: &[u8]) -> Result<(&str, &str, bool), StatusCode> {
+    let line = std::str::from_utf8(line).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let words: Vec<_> = line.split(' ').collect();
+    let [method, target, version] = words[..] else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    let is_method = (1..=LONGEST_METHOD).contains(&method.len())
+        && method.bytes().all(|byte| byte.is_ascii_uppercase());
+    let is_target = target.starts_with('/') && target.bytes().all(|byte| byte.is_ascii_graphic());
+    let is_new = match version {
+        "HTTP/1.1" => true,
+        "HTTP/1.0" => false,
+        _ if version.starts_with("HTTP/") => return Err(StatusCode::HTTP_VERSION_NOT_SUPPORTED),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    if is_method && is_target {
+        Ok((method, target, is_new))
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+/// A method by its name in the log.
+fn method_of(method: &str) -> &'static str {
+    const KNOWN: [&str; 7] = ["GET", "POST", "OPTIONS", "HEAD", "PUT", "PATCH", "DELETE"];
+    let known = KNOWN.into_iter().find(|known| *known == method);
+    known.unwrap_or("OTHER")
+}
+
+/// Whether only this PC gets to a host: a name that others can have, too, is none.
+fn is_here((host, origin): &(String, String)) -> bool {
+    let name = host.rsplit_once(':').map_or(&**host, |(name, _)| name);
+    let is_of_it = ["http", "https"]
         .iter()
-        .any(|start| read.starts_with(&start[..read.len().min(start.len())]))
+        .any(|scheme| *origin == format!("{scheme}://{host}"));
+    is_of_it && matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
+    let bad = |status| Look::Say(Wanted::unread(), Short::Said(status, INVALID));
+    if read
+        .first()
+        .is_some_and(|first| !first.is_ascii_uppercase())
     {
-        return Look::HandOn;
+        return bad(StatusCode::BAD_REQUEST);
     }
     let Some(end) = read.iter().position(|byte| *byte == b'\n') else {
-        return if read.len() > LONGEST_LINE {
-            Look::HandOn
+        return if read.len() > LARGEST_HEAD {
+            bad(StatusCode::URI_TOO_LONG)
         } else {
             Look::More
         };
     };
-    let line = read[..end]
-        .strip_suffix(b" HTTP/1.1\r")
-        .filter(|line| line.iter().all(|byte| (b' '..=b'~').contains(byte)))
-        .and_then(|line| std::str::from_utf8(line).ok())
-        .and_then(|line| line.split_once(' '))
-        .filter(|(_, target)| !target.contains(' '));
-    let Some((method, target)) = line else {
-        return Look::HandOn;
+    let Some(line) = read[..end].strip_suffix(b"\r") else {
+        return bad(StatusCode::BAD_REQUEST);
     };
-    let is_post = method == "POST";
-    let before = target.split('#').next().unwrap_or_default();
-    let (path, query) = before.split_once('?').unwrap_or((before, ""));
-    let largest = api::largest_body(is_post, path).filter(|_| has_api);
-    let is_file = !is_post && (path == STATUS || files.has(path));
-    // Whoever changes something is told what a query means by the Python server.
-    let is_form = is_post && api::is_form(path);
-    let is_bare = (is_post && !is_form) || gateway::is_bare(path) || path == gateway::CHAT;
-    if (largest.is_none() && !is_file) || (is_bare && path != target) {
-        return Look::HandOn;
-    }
+    let (method, target, is_new) = match first_line(line) {
+        Ok(line) => line,
+        Err(status) => return bad(status),
+    };
     let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");
     let head = head.map(|at| at + 4);
-    // The parser drops a space at the end of a line, which the Python server takes for part of the
-    // value, and it lets a line end in a bare line feed.
-    let is_odd = |bytes: &[u8]| match bytes {
-        [b' ' | b'\t', b'\r'] => true,
-        [before, b'\n'] => *before != b'\r',
-        _ => false,
-    };
+    // The parser lets a line end in a bare line feed, which a proxy before this may read otherwise.
+    let is_odd = |bytes: &[u8]| matches!(bytes, [before, b'\n'] if *before != b'\r');
     if read[..head.unwrap_or(read.len())].windows(2).any(is_odd) {
-        return Look::HandOn;
+        return bad(StatusCode::BAD_REQUEST);
     }
-    let Some(head) = head else {
-        return if read.len() > LARGEST_HEAD {
-            Look::HandOn
-        } else {
-            Look::More
-        };
+    let is_long = head.unwrap_or(read.len()) > LARGEST_HEAD;
+    let head = match head {
+        _ if is_long => return bad(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE),
+        Some(head) => head,
+        None => return Look::More,
     };
     let mut headers = [httparse::EMPTY_HEADER; MOST_HEADERS];
     let mut request = httparse::Request::new(&mut headers);
-    if !matches!(
-        request.parse(&read[..head]),
-        Ok(httparse::Status::Complete(_))
-    ) {
-        return Look::HandOn;
+    match request.parse(&read[..head]) {
+        Ok(httparse::Status::Complete(_)) => {}
+        Err(httparse::Error::TooManyHeaders) => {
+            return bad(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
+        }
+        _ => return bad(StatusCode::BAD_REQUEST),
     }
     let all = |wanted: &str| -> Vec<&[u8]> {
         request
@@ -448,53 +532,99 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             .map(|header| header.value)
             .collect()
     };
-    let [host] = all("host")[..] else {
-        return Look::HandOn;
+    let is_post = method == "POST";
+    let before = target.split('#').next().unwrap_or_default();
+    let (path, query) = before.split_once('?').unwrap_or((before, ""));
+    let largest = api::largest_body(is_post, path);
+    let is_file = !is_post && (path == STATUS || files.has(path));
+    let is_bare = gateway::is_bare(path);
+    let mut wanted = Wanted {
+        method: method_of(method),
+        path: match largest.is_some() || is_file || is_bare {
+            true => path.to_owned(),
+            false => ELSEWHERE.to_owned(), // the log says no more of it
+        },
+        secure: false,
+        from_page: false,
+        call: None,
     };
+    if !matches!(method, "GET" | "POST" | "OPTIONS") {
+        return Look::Say(wanted, Short::Said(StatusCode::NOT_IMPLEMENTED, INVALID));
+    }
+    let foreign = const { jarvis_contracts::TEXTS.at("voice").at("elsewhere").words() };
     let mut hosts = hello.hosts.iter();
-    let Some((_, origin)) = hosts.find(|(known, _)| known.as_bytes() == host) else {
-        return Look::HandOn;
+    let known = match all("host")[..] {
+        [host] => hosts.find(|(known, _)| known.as_bytes() == host),
+        _ => None,
+    };
+    let Some((_, origin)) = known else {
+        let status = match method {
+            "GET" => StatusCode::MISDIRECTED_REQUEST,
+            _ => StatusCode::FORBIDDEN,
+        };
+        return Look::Say(wanted, Short::Said(status, foreign));
     };
     let from_page = !hello.page.is_empty() && all("origin") == [hello.page.as_bytes()];
-    if !all("expect").is_empty() {
-        return Look::HandOn;
+    wanted.secure = origin.starts_with("https://");
+    wanted.from_page = from_page;
+    if method == "OPTIONS" {
+        let asks = all("access-control-request-method");
+        let may = from_page && matches!(asks.first(), Some(&(b"GET" | b"POST")));
+        return Look::Say(
+            wanted,
+            match may {
+                true => Short::Preflight,
+                false => Short::Said(StatusCode::FORBIDDEN, foreign),
+            },
+        );
     }
     let is_ours = from_page || all("origin") == [origin.as_bytes()];
-    let mut length = None;
-    if is_post {
-        length = if is_form {
-            let is_empty = all("content-length") == [b"0"] && all("transfer-encoding").is_empty();
-            is_empty.then_some(0)
-        } else if api::is_file(path) {
-            one_length(&all) // `api` says what is wrong with it
+    // One with a query is not the address that a computer sends to.
+    let is_for_computers = path == target && api::is_for_computers(path);
+    if is_post && !is_ours && !(is_for_computers && (largest.is_some() || is_bare)) {
+        return Look::Say(wanted, Short::Said(StatusCode::FORBIDDEN, foreign));
+    }
+    let takes_query = match is_post {
+        true => api::is_form(path),
+        false => !is_bare,
+    };
+    if (largest.is_none() && !is_file) || (!takes_query && path != target) {
+        return Look::Say(
+            wanted,
+            match is_bare && !(is_post && path != target) {
+                true => Short::NoRoute,
+                false => Short::Said(StatusCode::NOT_FOUND, api::NOWHERE),
+            },
+        );
+    }
+    let (mut length, mut is_wrong) = (None, false);
+    if let Some(largest) = largest.filter(|_| is_post) {
+        let said = one_length(&all);
+        let whole = body_length(&all, largest);
+        length = Some(if api::is_file(path) {
+            said.unwrap_or_default() // `api` says what is wrong with it
+        } else if api::needs_no_body(path) {
+            said.filter(|said| *said <= largest).unwrap_or_default()
         } else {
-            largest.and_then(|largest| body_length(&all, largest))
-        };
-        if length.is_none() || (!is_ours && !api::is_for_computers(path)) {
-            return Look::HandOn;
-        }
+            is_wrong = whole.is_none();
+            whole.or(said).unwrap_or_default()
+        });
     }
     let first = |name: &str| all(name).first().map(|value| latin1(value));
     let mut upgrade = None;
-    if gateway::is_socket(path) {
-        upgrade = socket::accept(|name| first(name).filter(|_| all(name).len() == 1));
-        // A page has an origin, and only the client of this repository asks without one. The Python
-        // server tells the others so.
-        let is_odd = |name: &&str| !all(name).is_empty();
-        if upgrade.is_none()
-            || ["origin", "content-length", "transfer-encoding"]
-                .iter()
-                .any(is_odd)
-        {
-            return Look::HandOn;
+    if gateway::is_socket(path) || api::is_socket(path) {
+        // What is no plain handshake is told so by `api`. A page has an origin, and only the client of
+        // this repository asks a computer's address, without one.
+        let mut odd = vec!["content-length", "transfer-encoding"];
+        if gateway::is_socket(path) {
+            odd.push("origin");
         }
-    } else if api::is_socket(path) {
-        // What is no plain handshake is told so by `api`.
-        let has_body = ["content-length", "transfer-encoding"].map(|name| !all(name).is_empty());
         upgrade = socket::accept(|name| first(name).filter(|_| all(name).len() == 1))
-            .filter(|_| !has_body.contains(&true));
+            .filter(|_| is_new && (path != gateway::CHAT || path == target))
+            .filter(|_| odd.iter().all(|name| all(name).is_empty()));
     }
-    let call = largest.map(|_| {
+    let expects = first("expect").is_some_and(|said| said.eq_ignore_ascii_case("100-continue"));
+    wanted.call = largest.map(|_| {
         Box::new(Call {
             query: query.to_owned(),
             origin: origin.clone(),
@@ -510,6 +640,8 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             is_framed: first("sec-fetch-dest").as_deref() == Some("iframe"),
             head,
             length,
+            is_wrong,
+            waits: expects && is_new,
             kind: if api::is_file(path) {
                 kind(&all)
             } else {
@@ -520,12 +652,7 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             abilities: chat::Abilities::read(&first(chat::HEADER).unwrap_or_default()),
         })
     });
-    Look::Own(Wanted {
-        path: path.to_owned(),
-        secure: origin.starts_with("https://"),
-        from_page,
-        call,
-    })
+    Look::Own(wanted)
 }
 
 /// The length of a JSON body no longer than `largest`, said once and plainly.
@@ -589,6 +716,7 @@ mod tests {
 
     fn own(secure: bool, from_page: bool) -> Look {
         Look::Own(Wanted {
+            method: "GET",
             path: "/".to_owned(),
             secure,
             from_page,
@@ -599,7 +727,7 @@ mod tests {
     #[test]
     fn only_a_whole_plain_get_of_its_own_addresses_is_answered_here() {
         let (hello, files) = site();
-        let look = |request: &str| look(&hello, &files, true, request.as_bytes());
+        let look = |request: &str| look(&hello, &files, request.as_bytes());
         assert_eq!(
             look("GET /?link=failed HTTP/1.1\r\nHost: chat.test\r\n\r\n"),
             own(true, false)
@@ -608,31 +736,96 @@ mod tests {
             look("GET / HTTP/1.1\r\nhost: 127.0.0.1:8765\r\nOrigin: https://page.test\r\n\r\n"),
             own(false, true)
         );
-        for request in [
-            "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/none HTTP/1.1\r\n",
+        for same in [
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
-            "GET /\r\n",
-            "GET //chat.css HTTP/1.1\r\n",
-            "GET https://chat.test/ HTTP/1.1\r\n",
-            "GET / HTTP/1.1\r\n\r\n",
-            "GET / HTTP/1.1\r\nHost: other.test\r\n\r\n",
-            "GET / HTTP/1.1\r\nHost: chat.test\r\nHost: chat.test\r\n\r\n",
-            "GET / HTTP/1.1\r\nHost: chat.test\r\nExpect: 100-continue\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test \r\n\r\n",
-            "GET / HTTP/1.1\r\nHost: chat.test \n\r\n\r\n",
-            "GET / HTTP/1.1\r\nHost: chat.test\nX-A: 1\r\n\r\n",
-            "GET / HTTP/1.1\r\nHost: chat.test\r\nOrigin: https://page.test\t\r\n\r\n",
-            "GET / HTTP/1.1\r\nHost: chat.test\r\n folded: 1\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: chat.test\r\nExpect: 100-continue\r\n\r\n",
         ] {
-            assert_eq!(look(request), Look::HandOn, "{request:?}");
+            assert_eq!(look(same), own(true, false), "{same:?}");
         }
+        for (request, status) in [
+            ("GET / HTTP/1.1\r\nHost: chat.test \n\r\n\r\n", 400),
+            ("GET / HTTP/1.1\r\nHost: chat.test\nX-A: 1\r\n\r\n", 400),
+            (
+                "GET / HTTP/1.1\r\nHost: chat.test\r\n folded: 1\r\n\r\n",
+                400,
+            ),
+            ("GET / HTTP/1.1\r\nHost : chat.test\r\n\r\n", 400),
+            ("GET /\r\n", 400),
+            ("GET / HTTP/1.1\n", 400),
+            ("GET  / HTTP/1.1\r\n", 400),
+            ("GET /\u{e9} HTTP/1.1\r\n", 400),
+            ("GET https://chat.test/ HTTP/1.1\r\n", 400),
+            ("get / HTTP/1.1\r\n", 400),
+            ("\r\nGET / HTTP/1.1\r\n", 400),
+            ("\x16\x03\x01", 400),
+            ("GET / HTTP/2.0\r\n", 505),
+            ("HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n", 501),
+            ("PUT / HTTP/1.1\r\nHost: other.test\r\n\r\n", 501),
+            ("GET / HTTP/1.1\r\n\r\n", 421),
+            ("GET / HTTP/1.1\r\nHost: other.test\r\n\r\n", 421),
+            (
+                "GET / HTTP/1.1\r\nHost: chat.test\r\nHost: chat.test\r\n\r\n",
+                421,
+            ),
+            ("GET //chat.css HTTP/1.1\r\nHost: chat.test\r\n\r\n", 404),
+            ("GET /api/none HTTP/1.1\r\nHost: chat.test\r\n\r\n", 404),
+            ("GET /api/send HTTP/1.1\r\nHost: chat.test\r\n\r\n", 404),
+        ] {
+            assert_eq!(status_of(look(request)), status, "{request:?}");
+        }
+    }
+
+    /// The status of an answer that needs no look at who asks.
+    fn status_of(look: Look) -> u16 {
+        match look {
+            Look::Say(_, Short::Said(status, _)) => status.as_u16(),
+            Look::Say(_, Short::Preflight) => 204,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_the_page_that_is_hosted_apart_may_ask_what_it_may_send() {
+        let (hello, files) = site();
+        let look = |host: &str, headers: &str| {
+            let head = format!("OPTIONS /api/any HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n");
+            status_of(look(&hello, &files, head.as_bytes()))
+        };
+        let page = "Origin: https://page.test\r\n";
+        let post = "Access-Control-Request-Method: POST\r\n";
+        assert_eq!(look("chat.test", &format!("{page}{post}")), 204);
+        assert_eq!(
+            look(
+                "chat.test",
+                &format!("{page}{}", post.replace("POST", "GET"))
+            ),
+            204
+        );
+        for (host, headers) in [
+            ("other.test", format!("{page}{post}")),
+            ("chat.test", post.to_owned()),
+            ("chat.test", page.to_owned()),
+            ("chat.test", format!("{page}{page}{post}")),
+            ("chat.test", format!("Origin: https://chat.test\r\n{post}")),
+            ("chat.test", format!("Origin: null\r\n{post}")),
+            (
+                "chat.test",
+                format!("{page}{}", post.replace("POST", "PUT")),
+            ),
+        ] {
+            assert_eq!(look(host, &headers), 403, "{host} {headers:?}");
+        }
+        let mut alone = hello;
+        alone.page = String::new();
+        let head = format!("OPTIONS / HTTP/1.1\r\nHost: chat.test\r\nOrigin: \r\n{post}\r\n");
+        assert_eq!(status_of(super::look(&alone, &files, head.as_bytes())), 403);
     }
 
     #[test]
     fn a_change_is_taken_only_from_the_site_and_with_a_plain_body() {
         let (hello, files) = site();
-        let look = |request: &str| look(&hello, &files, true, request.as_bytes());
+        let look = |request: &str| look(&hello, &files, request.as_bytes());
         let post = |path: &str, headers: &str| {
             format!("POST {path} HTTP/1.1\r\nHost: chat.test\r\n{headers}\r\n{{}}")
         };
@@ -647,49 +840,88 @@ mod tests {
             assert_eq!(wanted.body(), Some((request.len() - 2, 2)));
         }
         assert!(matches!(look(&post("/device/start", body)), Look::Own(_)));
-        for (path, headers) in [
-            ("/api/consent", body.to_owned()),
-            ("/api/consent", format!("Origin: null\r\n{body}")),
+        let elsewhere = "Origin: http://127.0.0.1:8765\r\n";
+        for (path, headers, status) in [
+            ("/api/consent", body.to_owned(), 403),
+            ("/api/consent", format!("Origin: null\r\n{body}"), 403),
+            ("/api/consent", format!("{elsewhere}{body}"), 403),
+            ("/api/consent", format!("{ours}{ours}{body}"), 403),
+            ("/api/none", body.to_owned(), 403),
+            ("/api/none", format!("{ours}{body}"), 404),
+            ("/api/consent?x", format!("{ours}{body}"), 404),
+            ("/api/me", format!("{ours}{body}"), 404),
+            ("/device/start?x", body.to_owned(), 403),
+            ("/device/start?x", format!("{ours}{body}"), 404),
+            ("/gateway/v1/none", body.to_owned(), 403),
+        ] {
+            let said = status_of(look(&post(path, &headers)));
+            assert_eq!(said, status, "{path} {headers:?}");
+        }
+        let long = body.replace(": 2", ": 64001");
+        for (path, headers, length) in [
             (
                 "/api/consent",
-                format!("Origin: http://127.0.0.1:8765\r\n{body}"),
+                format!("{ours}{body}Content-Length: 2\r\n"),
+                0,
             ),
-            ("/api/consent", format!("{ours}{ours}{body}")),
-            ("/api/consent", format!("{ours}{body}Content-Length: 2\r\n")),
             (
                 "/api/consent",
                 format!("{ours}{body}Transfer-Encoding: chunked\r\n"),
+                0,
             ),
-            (
-                "/api/consent",
-                format!("{ours}{body}Expect: 100-continue\r\n"),
-            ),
-            ("/api/consent", format!("{ours}Content-Length: 2\r\n")),
+            ("/api/consent", format!("{ours}Content-Length: 2\r\n"), 2),
             (
                 "/api/consent",
                 format!("{ours}{}", body.replace("json", "jsonp")),
+                2,
             ),
             (
                 "/api/consent",
                 format!("{ours}{}", body.replace(": 2", ": +2")),
+                0,
             ),
             (
                 "/api/consent",
                 format!("{ours}{}", body.replace(": 2", ": 0")),
+                0,
             ),
-            (
-                "/api/consent",
-                format!("{ours}{}", body.replace(": 2", ": 64001")),
-            ),
-            ("/api/consent?x", format!("{ours}{body}")),
-            ("/api/me", format!("{ours}{body}")),
-            ("/device/start", body.replace(": 2", ": 4097")),
+            ("/api/consent", format!("{ours}{long}"), 64001),
+            ("/device/start", body.replace(": 2", ": 4097"), 4097),
+            ("/gateway/v1/speech", String::new(), 0),
         ] {
-            assert_eq!(
-                look(&post(path, &headers)),
-                Look::HandOn,
-                "{path} {headers:?}"
-            );
+            let Look::Own(wanted) = look(&post(path, &headers)) else {
+                panic!("{path} {headers:?}");
+            };
+            let call = wanted.call.unwrap();
+            assert!(call.is_wrong, "{path} {headers:?}");
+            assert_eq!(call.length, Some(length), "{path} {headers:?}");
+        }
+        for path in ["/artifact-auth/logout?a=b", "/gateway/v1/spotify/connect"] {
+            let Look::Own(wanted) = look(&post(path, ours)) else {
+                panic!("{path}");
+            };
+            let call = wanted.call.unwrap();
+            assert!(!call.is_wrong && call.length == Some(0), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_site_without_sign_in_has_only_hosts_of_this_pc() {
+        let is = |host: &str, origin: &str| is_here(&(host.to_owned(), origin.to_owned()));
+        for host in ["127.0.0.1:8765", "localhost:8765", "[::1]:8765"] {
+            assert!(is(host, &format!("http://{host}")));
+            assert!(is(host, &format!("https://{host}")));
+            assert!(!is(host, "https://chat.test"));
+        }
+        for host in [
+            "chat.test",
+            "localhost.chat.test:80",
+            "127.0.0.1.chat.test:80",
+            "127.0.0.2:80",
+            "0.0.0.0:80",
+            "",
+        ] {
+            assert!(!is(host, &format!("http://{host}")), "{host}");
         }
     }
 
@@ -698,7 +930,12 @@ mod tests {
         let (hello, files) = site();
         let look = |target: &str, headers: &str| {
             let head = format!("GET {target} HTTP/1.1\r\nHost: chat.test\r\n{headers}\r\n");
-            look(&hello, &files, true, head.as_bytes())
+            look(&hello, &files, head.as_bytes())
+        };
+        // It is answered, and gets no socket.
+        let is_plain = |target: &str, headers: &str| match look(target, headers) {
+            Look::Own(wanted) => wanted.call.unwrap().upgrade.is_none(),
+            other => panic!("{other:?}"),
         };
         let good = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
                     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
@@ -713,10 +950,9 @@ mod tests {
             "Transfer-Encoding: chunked\r\n",
             "Upgrade: websocket\r\n",
         ] {
-            let headers = format!("{good}{more}");
-            assert_eq!(look(gateway::CHAT, &headers), Look::HandOn, "{more}");
+            assert!(is_plain(gateway::CHAT, &format!("{good}{more}")), "{more}");
         }
-        assert_eq!(look(gateway::CHAT, ""), Look::HandOn);
+        assert!(is_plain(gateway::CHAT, ""));
         for path in ["listen", "wake-listen"] {
             let path = format!("/gateway/v1/{path}?request=1");
             let Look::Own(wanted) = look(&path, good) else {
@@ -727,9 +963,13 @@ mod tests {
                 (call.query.as_str(), call.upgrade),
                 ("request=1", accept.clone())
             );
-            assert_eq!(look(&path, ""), Look::HandOn);
+            assert!(is_plain(&path, ""));
+            assert!(is_plain(
+                &path,
+                &format!("{good}Origin: https://chat.test\r\n")
+            ));
         }
-        assert_eq!(look("/gateway/v1/chat/ws?a", good), Look::HandOn);
+        assert!(is_plain("/gateway/v1/chat/ws?a", good), "it takes no query");
         let Look::Own(wanted) = look("/", good) else {
             panic!("a page has no socket");
         };
@@ -741,17 +981,19 @@ mod tests {
         let (hello, files) = site();
         let whole = b"GET / HTTP/1.1\r\nHost: chat.test\r\n\r\n";
         for end in 0..whole.len() {
-            assert_eq!(
-                look(&hello, &files, true, &whole[..end]),
-                Look::More,
-                "{end}"
-            );
+            assert_eq!(look(&hello, &files, &whole[..end]), Look::More, "{end}");
         }
-        assert_eq!(look(&hello, &files, true, b"PUT"), Look::HandOn);
-        let long = [b"GET /".as_slice(), &[b'a'; LONGEST_LINE]].concat();
-        assert_eq!(look(&hello, &files, true, &long), Look::HandOn);
+        let long = [b"GET /".as_slice(), &[b'a'; LARGEST_HEAD]].concat();
+        assert_eq!(status_of(look(&hello, &files, &long)), 414);
         let many = [&whole[..16], &b"X-A: b\r\n".repeat(LARGEST_HEAD / 8)].concat();
-        assert_eq!(look(&hello, &files, true, &many), Look::HandOn);
+        assert_eq!(status_of(look(&hello, &files, &many)), 431);
+        let few = [
+            &whole[..16],
+            &b"X-A: b\r\n".repeat(MOST_HEADERS + 1),
+            b"\r\n",
+        ]
+        .concat();
+        assert_eq!(status_of(look(&hello, &files, &few)), 431);
     }
 
     #[test]
@@ -759,9 +1001,6 @@ mod tests {
         let (hello, files) = site();
         let twice = "Origin: https://page.test\r\n".repeat(2);
         let request = format!("GET / HTTP/1.1\r\nHost: chat.test\r\n{twice}\r\n");
-        assert_eq!(
-            look(&hello, &files, true, request.as_bytes()),
-            own(true, false)
-        );
+        assert_eq!(look(&hello, &files, request.as_bytes()), own(true, false));
     }
 }

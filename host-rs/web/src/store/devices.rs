@@ -11,6 +11,8 @@ use super::{Db, hashed, hex, limit, now, random, token};
 
 pub const CODE_SECONDS: i64 = limit("device_code", "valid_s");
 pub const POLL_SECONDS: i64 = limit("device_code", "poll_s");
+use crate::words::{is_printable, split};
+
 const SLOW_DOWN_SECONDS: i64 = limit("device_code", "slow_down_s");
 pub const ACCESS_SECONDS: i64 = limit("device_code", "token_s");
 const REFRESH_SECONDS: i64 = limit("computer", "refresh_s");
@@ -486,16 +488,12 @@ fn code() -> anyhow::Result<String> {
     Ok(letters)
 }
 
-/// What a computer says of itself, short: the Python server also drops what cannot be printed,
-/// so anything but plain letters is left to it (`plain`).
+/// What a computer says of itself, short and without what cannot be printed.
 fn field(words: &str) -> String {
-    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown = split(words).map(|word| word.chars().filter(|letter| is_printable(*letter)));
+    let shown = shown.map(String::from_iter).filter(|word| !word.is_empty());
+    let words = shown.collect::<Vec<_>>().join(" ");
     words.chars().take(FIELD_LETTERS).collect()
-}
-
-/// Whether `field` makes of these words what the Python server makes of them.
-pub fn plain(words: &str) -> bool {
-    words.bytes().all(|byte| (b' '..=b'~').contains(&byte))
 }
 
 #[cfg(test)]
@@ -515,6 +513,22 @@ mod tests {
             computer TEXT NOT NULL REFERENCES computer(id) ON DELETE CASCADE,
             expires INTEGER NOT NULL);
         CREATE TABLE miss (session TEXT NOT NULL, at INTEGER NOT NULL);";
+
+    #[test]
+    fn what_a_computer_says_of_itself_is_short_and_can_be_shown() {
+        for (said, shown) in [
+            ("  My \t PC\n", "My PC"),
+            ("a\u{202e}b \u{200b} c\0", "ab c"),
+            ("\u{7}", ""),
+            ("\u{e9}t\u{e9}", "\u{e9}t\u{e9}"),
+        ] {
+            assert_eq!(field(said), shown);
+        }
+        assert_eq!(
+            field(&"\u{e9}".repeat(FIELD_LETTERS + 1)).chars().count(),
+            FIELD_LETTERS
+        );
+    }
 
     #[test]
     fn a_code_is_allowed_once_and_a_token_used_twice_ends_its_computer() {

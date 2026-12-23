@@ -37,9 +37,12 @@ fn no(status: StatusCode, name: &str) -> Said {
     Said::error(status, SAID.at(name).words())
 }
 
-/// What is said to a body that takes too long.
-pub fn too_slow() -> Said {
-    no(StatusCode::REQUEST_TIMEOUT, "slow")
+/// What is said to a picture that takes too long to come, or comes in part.
+pub fn not_whole(is_slow: bool) -> Said {
+    match is_slow {
+        true => no(StatusCode::REQUEST_TIMEOUT, "slow"),
+        false => no(StatusCode::BAD_REQUEST, "kinds"),
+    }
 }
 
 /// Who sends pictures now, and who did lately.
@@ -102,7 +105,7 @@ impl Api {
         wanted: &Wanted,
         length: usize,
     ) -> Result<Place, Turned> {
-        let call = wanted.call.as_deref().ok_or(Halt::HandOn)?;
+        let call = wanted.call.as_deref().ok_or_else(Halt::misplaced)?;
         let account = match self.may_send(wanted, call)? {
             Ok(account) => account,
             Err((said, account)) => return Err(Turned::Said(said.into(), account)),
@@ -129,7 +132,7 @@ impl Api {
     }
 
     /// The account that asks, or the answer to someone who may not use the site now.
-    fn may_send(
+    pub(super) fn may_send(
         &self,
         wanted: &Wanted,
         call: &Call,
@@ -157,13 +160,13 @@ impl Api {
         request: &str,
     ) -> (Result<Said, Halt>, String) {
         let Ok(turn) = Arc::clone(&self.decoding).acquire_owned().await else {
-            return (Err(Halt::HandOn), String::new());
+            return (Err(Halt::misplaced()), String::new());
         };
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
             let _turn = turn;
             let Some(call) = wanted.call.as_deref() else {
-                return (Err(Halt::HandOn), String::new());
+                return (Err(Halt::misplaced()), String::new());
             };
             // Whoever signed out while it came may keep nothing here.
             let account = match api.may_send(&wanted, call) {

@@ -26,7 +26,7 @@ Holds Jarvis Web's address in front of the Python server
 | `plain.rs` | HTTP/1.1, and passing a connection on byte for byte |
 | `tls.rs` | TLS, HTTP/2 and HTTP/3 |
 | `quic.rs` | `quinn` as the `h3` crate wants it |
-| `streams.rs` | One HTTP/2 or HTTP/3 request passed on as HTTP/1.1 |
+| `streams.rs` | One HTTP/2 or HTTP/3 request, read as the same request over HTTP/1.1 |
 | `head.rs` | Request and reply heads |
 | `api/mod.rs` | Who may ask what about accounts, and the shape of an answer |
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
@@ -48,13 +48,14 @@ Holds Jarvis Web's address in front of the Python server
 | `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over a talk with `speech/` |
 | `speech/mod.rs`, `places.rs`, `sound.rs`, `kept.rs` | What an account has the speech models do, one thing of a kind at once; its recordings and spoken replies; WAV and Opus |
 | `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
-| `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
+| `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. `jarvis-reader` does the look-up over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/calls.rs`, `messages.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
 | `web/src/start.rs` | `jarvis-web serve`: this program first, with the Python server behind it for what only that one does |
+| `web/src/sweep.rs` | What `jarvis-web serve` tidies up every six hours: recordings that nobody sent, old logs, and chats that were quiet for a week, which it compresses |
 | `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page, which Python tells the program when Python is first |
 | `serving/src/certificate.rs` | The certificate the server makes for itself, kept while it is good for the site's name |
 | `accounts/src/lib.rs`, `site.rs` | How those files are opened, made and changed, and what the owner switches with a file: maintenance and the web filters |
@@ -194,24 +195,6 @@ documentation of `toolbox/src/lib.rs` says what it must do.
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
 
-## `acp`
-
-The protocol of `jarvisctl acp` ([ADR 0023](../docs/adr/0023-acp-front-end.md#amendment-2026-12-23-the-protocol-in-rust)):
-what an app such as T3 Code asks, and what it is told. Who answers a prompt is behind the traits in `lib.rs`. No
-program uses it yet but `jarvis-ctl`, which asks it for the providers of T3 Code that run Jarvis.
-
-| File | Holds |
-|---|---|
-| `acp/src/lib.rs` | What the protocol needs of others: agents, announcements, and a way into T3 Code |
-| `acp/src/server.rs` | One connection: its requests, its sessions with their modes, and the announcements |
-| `acp/src/prompt.rs` | A prompt from its first line to its answer: one at a time, `/clear`, stops, and what is kept |
-| `acp/src/reply.rs`, `steps.rs` | What is shown of a reply, and of the work beside it |
-| `acp/src/session.rs`, `store.rs` | One session, and the folder that keeps them, which Python shares |
-| `acp/src/blocks.rs` | A prompt's words and pictures, or why it is refused |
-| `acp/src/wire.rs`, `stdio.rs` | Lines of JSON with their limit, on standard input and output that nothing else can use |
-| `acp/src/feed.rs`, `t3.rs` | The announcements of the running voice service, and T3 Code's own command with the tag that proves a message |
-| `acp/examples/served.rs` | The server for `tests/rust_acp_plugin.py`, which plays everybody behind it. Never installed. |
-
 ## `ctl`: `jarvisctl`
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. The script
@@ -245,6 +228,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
 | `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |
 | `ctl/src/ask.rs` | `-p`: one request, typed or piped, answered in this process by `jarvis-agent`. Python still answers it unless `JARVIS_ASK_RUST=1` is set |
+| `ctl/src/pace.rs` | How a long answer of `-p` goes on, in lines on a terminal |
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
 | `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
 | `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |
@@ -313,6 +297,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
 | `services/src/environment.rs` | Whether everything in the Python environment came with Jarvis, and its removal |
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
+| `services/src/programs.rs` | Whether a Rust program can be used: it is there, whole, and of the version and sources that are wanted |
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
 | `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |

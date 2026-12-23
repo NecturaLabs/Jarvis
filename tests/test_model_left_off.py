@@ -21,10 +21,10 @@ import pytest
 from jarvis import config, paths
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.config import ChatConfig, Config, ModelConfig
+from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.operations import Registry
-from jarvis_host import acp, app, services
+from jarvis_host import app, services
 from jarvis_host.app import SetupError, no_action_operation
 from jarvis_host.cli import frontends, main
 from jarvis_host.cli import run as cli_run
@@ -262,10 +262,7 @@ def asked(systemd: _Systemd, monkeypatch: pytest.MonkeyPatch) -> list[object]:
 
     def build(_config: Config, **given: object) -> SimpleNamespace:
         found.append(given.get("model_off"))
-        agent = SimpleNamespace(
-            handle=lambda *_args, **_more: "Done.",
-            memory=SimpleNamespace(adopt=lambda _memory: None),
-        )
+        agent = SimpleNamespace(handle=lambda *_args, **_more: "Done.")
         return SimpleNamespace(agent=agent, todos=None)
 
     monkeypatch.setattr(frontends, "build", build)
@@ -280,36 +277,6 @@ def test_a_typed_question_asks_whether_the_model_was_turned_off(
     assert main(["-p", "hi"]) == 0
 
     assert asked == [StrataUnits.turned_off]
-
-
-@pytest.mark.parametrize(
-    ("options", "changed", "built"),
-    [([], False, 1), (["--coding"], False, 1), (["--coding"], True, 2)],
-)
-def test_an_editor_s_conversation_asks_whether_the_model_was_turned_off(
-    asked: list[object],
-    monkeypatch: pytest.MonkeyPatch,
-    options: list[str],
-    built: int,
-    *,
-    changed: bool,
-) -> None:
-    """Also once it is built anew because the settings changed."""
-
-    def serve(
-        _source: object, _out: object, make: Callable[[str], acp.AgentSession], **_more: object
-    ) -> int:
-        session = make("s1")
-        if changed:
-            config.save(Config(chat=ChatConfig(max_steps=7)))
-        session.handle("hi", Hooks())
-        return 0
-
-    monkeypatch.setattr(frontends, "_claim_stdio", lambda: (io.StringIO(), io.StringIO()))
-    monkeypatch.setattr(frontends.acp, "serve", serve)
-
-    assert main(["acp", *options]) == 0
-    assert asked == [StrataUnits.turned_off] * built
 
 
 @pytest.mark.usefixtures("systemd")
@@ -351,7 +318,7 @@ def test_a_request_in_either_mode_can_say_that_the_model_is_off(
     monkeypatch.setattr(app, "_agent_model", lambda cfg: (cfg, "key", client))
     monkeypatch.setattr(app, "strata_model", lambda _cfg, _key: client)
 
-    jarvis = app.build(Config(), via="acp", mode=mode, model_off=lambda: True)
+    jarvis = app.build(Config(), via="ask", units=StrataUnits(), model_off=lambda: True)
 
     assert jarvis.modes is not None
     served = jarvis.modes.setup(mode).model

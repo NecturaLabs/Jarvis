@@ -129,7 +129,9 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "reply_text",
         "ask_timeout_s",
         "history_size",
+        "archive_keep",
     ),
+    "acp": ("push_to_t3", "t3_command", "t3_provider"),  # `jarvisctl acp` is gone (ADR 0088)
     # Requests queue instead of the one; the speech process is always used.
     "audio": ("pc_audio_cooldown_s", "speech_process"),
     # `jarvis-tools` does it, whatever they say.
@@ -138,9 +140,9 @@ RETIRED: dict[str, tuple[str, ...]] = {
 }
 
 
-# Sections of the terminal client, in a file from before the host had a folder of its own. They are
-# not read here, and stay in the file.
-NOT_READ = ("client", "pc_audio")
+# Sections that are not read here, and stay in the file: the terminal client's, in a file from
+# before the host had a folder of its own, and the one that is gone (`RETIRED` names its keys).
+NOT_READ = ("client", "pc_audio", "acp")
 
 
 _WARNED: set[str] = set()

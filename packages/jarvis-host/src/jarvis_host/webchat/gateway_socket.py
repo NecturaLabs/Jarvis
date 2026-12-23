@@ -93,7 +93,7 @@ def serve(
     ):
         return (
             HTTPStatus.BAD_REQUEST,
-            gateway.error("Use the native chat WebSocket.", "invalid_request"),
+            gateway.error(gateway.TEXTS["no_handshake"], "invalid_request"),
             (),
         )
     access = gateway.bearer(headers)

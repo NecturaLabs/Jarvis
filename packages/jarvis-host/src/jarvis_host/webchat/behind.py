@@ -65,7 +65,7 @@ class Behind(front.Relay):
         site.artifact_store().prepare()
         self._link = link
         # From before its first request on, so that no moment has two that may start one.
-        site.chat.keeper = None if site.auth_store is None else ProgramLine(link)
+        site.chat.keeper = ProgramLine(link)
 
     def serve_forever(self) -> None:
         """Tell the program that it may serve, and answer what it hands on until one of them ends.

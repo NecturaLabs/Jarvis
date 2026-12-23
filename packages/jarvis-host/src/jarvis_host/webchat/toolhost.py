@@ -475,7 +475,6 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         web_owner=first.get("web_owner") is True,
         web_workspace_shell=True,
         web_elsewhere=[name for name in GUIDED if cfg.boundaries.classes.get(name) != "deny"],
-        mode="normal",
     )
     # The server keeps the chat's transcript. A search of earlier chats leaves this one out.
     jarvis.agent.memory.session = str(first.get("session", ""))

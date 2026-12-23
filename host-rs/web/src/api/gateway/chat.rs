@@ -267,7 +267,8 @@ impl Chat {
             .guest
             .api
             .admitted(&self.guest.bearer, &self.guest.request)
-            .await?;
+            .await
+            .ok()?;
         let (caller, warned): (Caller, _) = match admitted {
             Ok(admitted) => admitted,
             Err((said, _)) => {

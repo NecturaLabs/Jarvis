@@ -3,7 +3,8 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Literal, override
+from types import SimpleNamespace
+from typing import Any, Literal, cast, override
 
 import httpx
 import pytest
@@ -12,7 +13,7 @@ from test_pc_windows import FakeDesktop
 from with_tools import with_tools
 
 from jarvis import __version__, paths
-from jarvis.agent import NO_ACTION, SWITCH_MODEL, THINK_HARDER, Agent, Hooks, Limits
+from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import (
     CHAT_MEMORY_FLOOR,
@@ -994,62 +995,6 @@ def test_the_pronouns_follow_the_voice_jarvis_speaks_in_now(tmp_path: Path) -> N
     assert "your pronouns are he/him" in self_note(config, persona, control)
 
 
-def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no_file() -> None:
-    ensure_api_key(strata_key_file())
-    config = Config(spotify=SpotifyConfig(client_id="id"))
-
-    acp = build(config, via="acp", session="s1").agent
-    registry = channel_registry(config, [], channel_limits(config, "chat"), "chat")
-    chat = system_prompt(config, "chat", registry=registry)
-
-    names = acp._registry.names()  # what the model is given
-    # The chat's written style, without the picture rule: an ACP client is not offered the tools.
-    picture_rule = [
-        line for line in chat.splitlines() if "image_search" in line
-    ]  # what the model is told
-    assert len(picture_rule) == 1
-    assert "image_search" not in acp._system  # what the model is told
-    acp_lines = acp._system.splitlines()  # what the model is told
-    assert "The owner types to you in a coding app's thread; replies show as Markdown." in acp_lines
-    assert "The owner types to you in a chat window; replies show as Markdown." in (
-        chat.splitlines()  # what the model is told
-    )
-    assert not [line for line in acp_lines if line.startswith("  name it, don't describe it")]
-    assert acp._memory_file is None  # one conversation per session
-    assert acp._shared is None  # ADR 0035
-    assert not {"sing", "show_image", "image_search"} & set(names)
-    assert {"show_image", "image_search"} <= set(registry.names())  # the chat channel has them
-
-
-def test_a_fixed_coding_agent_is_the_coding_chat_and_leaves_the_mode_file_alone() -> None:
-    ensure_api_key(strata_key_file())
-    config = Config(spotify=SpotifyConfig(client_id="id"))
-    assert not modes.state_file().exists()
-
-    coding = build(config, via="acp", session="s1", mode="coding").agent
-    plain = build(config, via="acp", session="s2").agent
-
-    code = system_prompt(
-        modes.effective(config, "coding"),
-        "chat",
-        coding=True,
-        registry=coding._registry,  # an ACP agent's tools, no pictures
-        via="acp",
-    )
-    assert coding._system == code  # the coding prompt part
-    assert "You are in coding mode" in code
-    assert plain._system == system_prompt(
-        config, "chat", registry=plain._registry, via="acp"
-    )  # none for the normal one
-    limits = coding._limits  # the coding overlay on [chat]
-    assert limits.max_steps == config.coding.chat.max_steps
-    assert limits.reply_tokens == config.coding.chat.reply_tokens
-    assert coding._memory_file is None  # still its own conversation
-    assert SWITCH_MODEL not in coding._registry.names()  # it stays put
-    assert modes.current() == "normal"
-    assert not modes.state_file().exists()  # building and asking never wrote the owner's mode
-
-
 @pytest.mark.parametrize(("reply_tokens", "part"), [(8192, 12250), (65536, 20000)])
 def test_the_coding_prompt_says_how_much_one_write_carries_as_the_write_enforces_it(
     reply_tokens: int, part: int
@@ -1071,73 +1016,22 @@ def test_the_coding_prompt_says_how_much_one_write_carries_as_the_write_enforces
     assert "{part_chars}" not in code
 
 
-def test_a_fixed_coding_agent_drops_what_coding_mode_switches_off() -> None:
+def test_an_agent_drops_what_coding_mode_switches_off() -> None:
     ensure_api_key(strata_key_file())
     config = Config(spotify=SpotifyConfig(client_id="id"))
     names = build(
-        config, via="acp", session="s1"
+        config, via="ask", session="s1"
     ).agent._registry.names()  # what the model is given
     victim = next(name for name in names if name.startswith(("web", "fetch", "search")))
     coding = config.model_copy(update={"coding": CodingConfig(tools_off=[victim])})
 
-    fixed = build(coding, via="acp", session="s2", mode="coding").agent
-    plain = build(coding, via="acp", session="s3").agent
+    units = cast("modes.Units", SimpleNamespace())  # a server that no test here asks for anything
+    modes_of = build(coding, via="ask", session="s2", units=units).modes
+    assert modes_of is not None
+    plain = build(coding, via="ask", session="s3").agent
 
-    assert victim not in fixed._registry.names()  # switched off in coding mode
+    assert victim not in modes_of.setup("coding").registry.names()  # switched off in coding mode
     assert victim in plain._registry.names()  # the normal mode keeps it
-
-
-def test_a_fixed_coding_request_holds_the_answering_mark_and_refreshes_coding_idle_time(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    ensure_api_key(strata_key_file())
-    modes.state_file().parent.mkdir(parents=True, exist_ok=True)
-    modes.state_file().write_text('{"mode":"coding","used":1}', encoding="utf-8")
-    modes.state_file().chmod(0o600)  # as Jarvis writes it
-    config = Config(agent=PYTHON, tools=GATE, coding=CodingConfig(back_after_s=60))
-    run = tmp_path / "coding.json"
-    config = config.model_copy(
-        update={"strata": config.strata.model_copy(update={"coding_run_config": run})}
-    )
-    assert modes.idle_too_long(config, now=100)
-    free_during_chat: list[bool] = []
-
-    class Model(_Model):
-        remote = False
-
-        @override
-        def chat(
-            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **_: object
-        ) -> dict[str, Any]:
-            self.seen.append(messages)
-            del tools
-            with modes.nobody_answering() as free:
-                free_during_chat.append(free)
-            return _tool(NO_ACTION, {"reply": "Hello there."})
-
-    model = Model([])
-
-    def fake_model(_cfg: Config, _key: str) -> Model:
-        return model
-
-    monkeypatch.setattr(app_module, "strata_model", fake_model)
-    monkeypatch.setattr(app_module, "mode_model", fake_model)
-    agent = build(config, via="acp", mode="coding").agent
-
-    assert agent.handle("hello", Hooks()) == "Hello there."
-    assert free_during_chat
-    assert not any(free_during_chat)
-    assert modes.read_state().used > 1
-    with modes.nobody_answering() as free:
-        assert free
-
-
-def test_a_fixed_same_model_coding_agent_budgets_for_the_normal_context() -> None:
-    ensure_api_key(strata_key_file())
-    config = Config(coding=CodingConfig(context=65536))
-    agent = build(config, via="acp", mode="coding").agent
-
-    assert agent._limits.context_tokens == config.strata.context  # the request budget
 
 
 def test_the_chat_prompt_follows_the_response_format() -> None:
@@ -1374,7 +1268,7 @@ def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch()
     assert build(config).watch is not None
     assert build(config, via=VOICE_VIA).watch is not None  # as `jarvisctl run` builds it
     assert build(config, via="ask").watch is None
-    assert build(config, via="acp").watch is None
+    assert build(config, via="ask").watch is None
 
 
 def test_a_setting_that_switched_off_the_old_chat_windows_picker_still_loads() -> None:
@@ -1389,7 +1283,7 @@ def test_a_setting_for_a_watch_tool_is_known_where_the_chat_does_not_offer_it() 
     assert unknown_overrides(config, []) == []
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "acp"])
+@pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
 def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
@@ -1409,7 +1303,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     assert channel_registry(config, [], limits, channel).get("remember") is not None
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "acp"])
+@pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
 def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
@@ -1430,7 +1324,7 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     assert f'<data origin="saved_memory">- [1] {time.strftime("%Y-%m-%d")}: {fact}</data>' in listed
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "ask", "acp"])
+@pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
 def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
@@ -1816,7 +1710,7 @@ def test_the_audit_log_keeps_words_as_the_privacy_setting_says(
         privacy=PrivacyConfig(audit_text=words),  # "full" or "digest"
     )
 
-    jarvis = build(config, via="acp", session="s1")
+    jarvis = build(config, via="ask", session="s1")
     jarvis.audit.record("request", text="remember the milk")
 
     log = paths.audit_file().read_text(encoding="ascii")
@@ -1833,7 +1727,7 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     Transcript(paths.transcripts_dir(), "chat").user(
         earlier, "x", origin="owner_speech", words="plan the garden beds"
     )
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via="acp")
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
     model = ScriptedModel([say("Done.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 

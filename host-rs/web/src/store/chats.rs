@@ -14,8 +14,8 @@ pub use jarvis_records::{COLD, TRANSCRIPT, TRANSCRIPTS, is_session, new_session}
 use rusqlite::{OptionalExtension as _, Row, Transaction, params, types::ValueRef};
 use serde_json::{Map, Value, json};
 
-use super::{Db, inside::Inside, limit, nanos};
-use crate::shown::Shown;
+use super::{About, Db, inside::Inside, limit, nanos};
+use crate::shown::{Shown, as_kept};
 
 /// The most chats listed, and the most deleted at once.
 pub const MOST_CHATS: usize = LIMITS.at("chat").at("listed").whole();
@@ -78,7 +78,11 @@ pub enum Which {
 impl Chats {
     fn new(folder: PathBuf) -> Self {
         Self {
-            db: Db::of_profile(folder.join("chat.sqlite3"), Duration::from_secs(5)),
+            db: Db::of(
+                About::Chats,
+                folder.join("chat.sqlite3"),
+                Duration::from_secs(5),
+            ),
             folder,
         }
     }
@@ -167,14 +171,19 @@ impl Chats {
         let Some(rows) = read else {
             return Ok(None);
         };
-        // One from before chats had a transcript gets its name from the Python server.
-        let session = rows.session.as_deref();
-        let session = session.ok_or_else(|| anyhow::anyhow!("a chat without a transcript"))?;
+        // One from before chats had a transcript gets its name now.
+        let session = match rows.session.clone() {
+            Some(session) => session,
+            None => match self.begins(key)? {
+                Some((_, session)) => session,
+                None => return Ok(None), // deleted meanwhile
+            },
+        };
         let is_cold = Inside::open(&self.folder, TRANSCRIPTS).is_ok_and(|transcripts| {
             !transcripts.has(&format!("{session}.{TRANSCRIPT}"))
                 && transcripts.has_file(&format!("{session}.{COLD}"))
         });
-        let cold = is_cold.then(|| session.to_owned());
+        let cold = is_cold.then_some(session);
         Ok(Some(Kept {
             messages: rows.messages(shown)?,
             title: rows.title,
@@ -185,11 +194,7 @@ impl Chats {
     }
 
     /// What a kept chat is called, and the transcript its requests go into. An older chat gets one.
-    /// An account that never had a chat has no file yet.
     pub fn begins(&self, key: &str) -> anyhow::Result<Option<(String, String)>> {
-        if !self.has_file() {
-            return Ok(None);
-        }
         let title: Option<String> = self.db.read(|db| {
             db.prepare_cached("SELECT title FROM chat WHERE id = ?")?
                 .query_row([key], |row| row.get(0))
@@ -209,17 +214,10 @@ impl Chats {
     }
 
     pub fn has(&self, key: &str) -> anyhow::Result<bool> {
-        if !self.has_file() {
-            return Ok(false);
-        }
         self.db.read(|db| {
             db.prepare_cached("SELECT 1 FROM chat WHERE id = ?")?
                 .exists([key])
         })
-    }
-
-    fn has_file(&self) -> bool {
-        self.folder.join("chat.sqlite3").symlink_metadata().is_ok()
     }
 
     /// The end of a request whose reply was kept, as its page would have heard it.
@@ -229,9 +227,6 @@ impl Chats {
         request: &str,
         shown: &Shown,
     ) -> anyhow::Result<Option<Value>> {
-        if !self.has_file() {
-            return Ok(None);
-        }
         let kept = self.db.read(|db| {
             let kept = "SELECT t.reply, s.turn IS NOT NULL, \
                 (SELECT COUNT(*) FROM turn WHERE chat = t.chat AND seq < t.seq), \
@@ -271,9 +266,6 @@ impl Chats {
         which: &Which,
         shown: &Shown,
     ) -> anyhow::Result<Option<(String, String)>> {
-        if !self.has_file() {
-            return Ok(None);
-        }
         let replies =
             "SELECT t.reply FROM turn t LEFT JOIN turn_link l ON l.turn = t.seq WHERE t.chat = ?1";
         let named = "COALESCE(NULLIF(l.request, ''), 'legacy-' || t.seq) = ?2";
@@ -501,7 +493,7 @@ impl Rows {
                 answer["deferred_steps"] = true.into();
             }
             if let Some(site) = self.sites.get(&seq) {
-                let site: Value = serde_json::from_str(site)?;
+                let site = as_kept(site);
                 if site.is_object() {
                     answer["site"] = site;
                 }

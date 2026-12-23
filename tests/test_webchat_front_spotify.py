@@ -283,11 +283,15 @@ def test_a_call_that_is_no_plain_object_or_too_large_is_refused_alike(servers: P
     for name, body in {
         "no JSON": "{",
         "a list": "[]",
-        "no number": '{"op": "spotify_pause", "args": NaN}',
         "too large": json.dumps({"op": "spotify_pause", "more": "a" * 33_000}),
         "as large as it may be": json.dumps({"op": "spotify_pause"}).ljust(32_768),
     }.items():
         servers.same(name, ask(ACTION, body))
+    rust = servers.sides[1]
+    heard = len(servers.music[1].heard)
+    none = ask(ACTION, '{"op": "spotify_pause", "args": NaN}')  # only Python reads that at all
+    assert words(rust.send(none(rust)).decode()) == {"error": "Invalid request."}
+    assert len(servers.music[1].heard) == heard
 
 
 def test_what_spotify_refuses_is_told_alike_and_a_limit_holds(servers: Pair) -> None:
@@ -562,7 +566,7 @@ def test_what_is_not_plainly_the_accounts_own_request_is_for_the_short_list(
     servers.link()
     reply = servers.same("callers", act("spotify_set_volume", {"percent": 5}, callers=callers))
     assert words(reply)["ok"] is False
-    assert len(servers.sides[1].handed_on) == 1
+    assert servers.sides[1].handed_on == []
     assert servers.music[1].heard == []
 
 

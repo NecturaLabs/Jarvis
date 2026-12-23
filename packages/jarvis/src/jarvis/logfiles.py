@@ -135,7 +135,7 @@ def request_labels(
 ) -> Generator[dict[str, str]]:
     """Label every log record made inside with a request id, its channel and its source.
 
-    `channel` is where the request came from (voice, chat, web, acp, ask) and `source` how it was
+    `channel` is where the request came from (voice, web) and `source` how it was
     given (mic, pc, typed, job). The id is `request` when it is one (the page made it), else that of
     the request this one is part of, else a new one. The session is added with `label` once the
     request's transcript is open.

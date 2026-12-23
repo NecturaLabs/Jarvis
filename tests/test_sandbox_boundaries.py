@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from announcement_feed import subscribe
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import config, paths, profiles
@@ -19,7 +20,6 @@ from jarvis.config import AgentConfig, Config, ToolsConfig
 from jarvis.secretfile import ensure_api_key
 from jarvis_host import announce, control
 from jarvis_host.app import build, files_boundary, strata_key_file
-from jarvis_host.cli import frontends as cli_frontends
 from jarvis_host.cli import lifecycle as cli_lifecycle
 from jarvis_host.cli import main
 from jarvis_host.cli import profile as cli_profile
@@ -113,7 +113,7 @@ def test_in_the_sandbox_restart_restarts_the_voice_service_and_writes_nothing_of
     assert calls == [("restart", JARVIS_UNIT)]
 
 
-def test_in_the_sandbox_the_chat_and_acp_cannot_switch_the_model_server_mode(
+def test_in_the_sandbox_nobody_can_switch_the_model_server_mode(
     sandbox: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del sandbox
@@ -129,55 +129,6 @@ def test_in_the_sandbox_the_chat_and_acp_cannot_switch_the_model_server_mode(
 
     assert "shares the model server" in line
     assert said == []
-
-
-def test_in_the_sandbox_no_front_end_offers_coding_mode(sandbox: None) -> None:
-    del sandbox
-    cfg = Config()
-
-    assert [c.id for c in cli_frontends.acp_models(cfg, coding_first=True)] == ["normal"]
-
-
-def test_in_live_the_front_ends_still_offer_both_modes() -> None:
-    config.save(Config())
-
-    assert next(iter(cli_frontends.acp_models(Config(), coding_first=True))).id == "coding"
-
-
-def test_in_the_sandbox_a_coding_acp_session_is_a_normal_one(
-    sandbox: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del sandbox
-    config.save(Config())
-    made: dict[str, Any] = {}
-
-    def serve(*_args: object, **known: object) -> int:
-        made.update(known)
-        made["args"] = _args
-        return 0
-
-    monkeypatch.setattr(cli_frontends.acp, "serve", serve)
-    monkeypatch.setattr(cli_frontends, "_claim_stdio", lambda: (None, None))
-    monkeypatch.setattr(cli_frontends, "setup_logging", lambda _name: None)
-    sessions: list[str] = []
-    monkeypatch.setattr(
-        cli_frontends,
-        "_NormalSession",
-        lambda _cfg, _sid: sessions.append("normal") or SimpleNamespace(),
-    )
-    monkeypatch.setattr(
-        cli_frontends,
-        "_CodingSession",
-        lambda *_a: sessions.append("coding") or SimpleNamespace(),
-    )
-
-    cli_frontends.cmd_acp(argparse.Namespace(coding=True))
-    make = made["args"][2]
-    make("one")
-    make("two", "coding")
-
-    assert sessions == ["normal", "normal"]
-    assert [c.id for c in made["models"]] == ["normal"]
 
 
 # --- #7: a switch that never finished is finished ------------------------------------------------
@@ -355,7 +306,7 @@ def test_read_jarvis_file_reads_nothing_of_lives_through_a_link_in_the_sandbox(
     live_file = paths.live_config_dir() / "config.toml"
     live_file.write_text('[persona]\nname = "LiveSecretName"\n', encoding="utf-8")
     paths.config_file().symlink_to(live_file)  # made after the process started
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via="acp")
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
     model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jarvis.agent, "_model", model)
@@ -368,7 +319,7 @@ def test_read_jarvis_file_reads_nothing_of_lives_through_a_link_in_the_sandbox(
 def test_the_sandbox_reads_its_own_config_with_read_jarvis_file(sandbox: None) -> None:
     del sandbox
     paths.config_file().write_text('[persona]\nname = "BoxName"\n', encoding="utf-8")
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via="acp")
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
     model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jarvis.agent, "_model", model)
@@ -435,7 +386,7 @@ def test_a_subscriber_of_the_same_environment_gets_the_announcements(running: st
     server = control.ControlServer(lambda _command: {}, hub=hub)
     server.start()
     try:
-        feed = control.subscribe(server.path, timeout=5.0)
+        feed = subscribe(server.path, timeout=5.0)
         assert feed is not None
         hub.publish("Reminder: tea", announce.REMINDER)
         assert next(feed).text == "Reminder: tea"

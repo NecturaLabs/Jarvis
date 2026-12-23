@@ -100,9 +100,6 @@ SUBPROCESS_FILES = {
     "suspend|reboot|poweroff` or `uwsm stop`, and `systemctl --user stop` of that timer, fixed "
     "argument lists, for `pc_power`, serious, refused unless the owner asked (ADR 0033, ADR 0041, "
     "the owner's request, 2026-11-29)",
-    "jarvis_host/t3push.py": "T3 Code's own `t3 thread list` and `t3 thread send`, with fixed "
-    "argument lists and the words on standard input, to show an announcement in the thread that "
-    "runs `jarvisctl acp` (ADR 0023, the owner's request, 2026-11-26)",
     "jarvis_host/web/browser.py": "`agent-browser`, headless, with fixed options and only the "
     "commands its action policy allows, every connection through web/proxy.py (ADR 0016)",
 }
@@ -328,6 +325,15 @@ def scan_operation_names(path: str, source: str) -> list[Finding]:
     return findings
 
 
+def scan_t3_code(path: str, source: str) -> list[Finding]:
+    """Flag T3 Code's own command, by name, path or command line, and its folder in the home."""
+    return [
+        Finding(path, line, "names T3 Code's `t3` command or folder; Jarvis uses neither.")
+        for line, text in _strings(ast.parse(source))
+        if re.search(r"(?:^|/)t3(?:$|\s)|(?:^|/)\.t3(?:$|/)", text)
+    ]
+
+
 def _all_source_files() -> list[tuple[str, Path]]:
     found: list[tuple[str, Path]] = []
     for pkg, root in SOURCES:
@@ -350,6 +356,25 @@ def _report(findings: list[Finding]) -> str:
 
 
 # --- each scanner, on snippets --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'subprocess.run(["t3", "thread", "list"])',
+        'shutil.which("t3")',
+        'PROGRAM = "/usr/bin/t3"',
+        'LINE = "t3 thread send abc -"',
+        'home / ".t3" / "userdata"',
+        'Path("~/.t3/userdata/settings.json")',
+    ],
+)
+def test_t3_codes_command_and_folder_are_flagged(source: str) -> None:
+    assert [f.line for f in scan_t3_code("jarvis_host/app.py", source)] == [1]
+
+
+def test_other_words_with_t3_in_them_pass() -> None:
+    assert scan_t3_code("jarvis_host/app.py", 'x = ["t30", "resnet34", "T3 Code", "a.t3x"]') == []
 
 
 @pytest.mark.parametrize(
@@ -561,6 +586,17 @@ def test_the_tree_imports_httpcore_only_in_the_guard() -> None:
 def test_the_tree_starts_programs_only_from_the_launchers() -> None:
     findings = _scan_tree(scan_subprocess)
     assert not findings, _report(findings)
+
+
+def test_the_tree_never_uses_t3_codes_command_or_folder() -> None:
+    findings = _scan_tree(scan_t3_code)
+    assert not findings, _report(findings)
+    rust = [
+        *(REPOSITORY / "host-rs").glob("*/src/**/*.rs"),
+        REPOSITORY / "contracts" / "programs.json",
+    ]
+    used = r'new\("(?:[^"]*/)?t3"\)|"(?:[^"]*/)?t3 |"(?:[^"]*/)?\.t3["/]'
+    assert [file.name for file in rust if re.search(used, file.read_text("utf-8"))] == []
 
 
 def test_the_tree_names_no_hosted_service() -> None:

@@ -174,6 +174,10 @@ fn settings_file(profile: &Path, folders: &Folders) -> Result<Map<String, Value>
     Ok(parse(&text, folders)?.values)
 }
 
+fn folders() -> anyhow::Result<Folders> {
+    Folders::of_user().ok_or_else(|| anyhow::anyhow!("no home folder"))
+}
+
 impl Api {
     /// Every voice there is to choose from.
     fn voices(&self) -> impl Iterator<Item = Voice> {
@@ -189,8 +193,10 @@ impl Api {
     }
 
     pub(super) fn profile(&self, _: &Asked<'_>, user: &Identity) -> Answer {
-        let folders = Folders::of_user().ok_or(super::Halt::HandOn)?;
-        let usual = parse("", &folders).map_err(|_| super::Halt::HandOn)?.values;
+        let folders = folders()?;
+        let usual = parse("", &folders)
+            .map_err(|_| anyhow::anyhow!("the usual settings cannot be read"))?
+            .values;
         let Ok(settings) = settings_file(&self.folder_of(user), &folders) else {
             let words = SAID.at("unread").words();
             return Ok(Said::error(StatusCode::CONFLICT, words));
@@ -214,13 +220,13 @@ impl Api {
     }
 
     pub(super) fn change_profile(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        let folders = Folders::of_user().ok_or(super::Halt::HandOn)?;
+        let folders = folders()?;
         if self.save_profile(&asked.body, user, &folders).is_err() {
             let words = SAID.at("invalid").words();
             return Ok(Said::error(StatusCode::BAD_REQUEST, words));
         }
         // It is saved: a note of it that fails takes nothing back.
-        super::AfterChange::after_change(self.access.did(&user.profile, "Updated settings"))?;
+        self.access.did(&user.profile, "Updated settings")?;
         Ok(Said::json(StatusCode::OK, &json!({})))
     }
 

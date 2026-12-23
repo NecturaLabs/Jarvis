@@ -129,6 +129,7 @@
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",
     "web.run.not_started": "A message could not be taken in: what kind of error stopped it",
+    "web.chats.compressed": "Chats that were quiet for a week were compressed: how many, and how many could not be",
     "web.chats.not_deleted": "Chats could not be deleted: what kind of error stopped it",
     "web.run.started": "A message left the line and its answer begins: how long it waited",
     "web.run.ended": "The answer to a message ended: how, how long, and how long it waited for the model",
@@ -154,10 +155,6 @@
     "web.speech.ended": "A recording was transcribed, or words were spoken: how long it took",
     "web.speech.left": "A speech model did not stop after its reader had left: its work goes on for nobody",
     "web.speech.not_kept": "A spoken reply could not be kept: it is spoken again the next time",
-    "acp.request.failed": "A request of a coding app failed: the kind of error",
-    "acp.session.not_kept": "A session of a coding app could not be kept or read: the kind of error",
-    "acp.announcement.kept": "An announcement could not be sent into T3 Code, so the next reply shows it",
-    "acp.announcement.unsure": "T3 Code did not say in time whether it took an announcement, which counts as sent",
     "gateway.call.ended": "A computer's model call ended: its wait, its tokens and how it ended",
     "sandbox.ended": "The sandbox of a message ended: its exit code"
   },

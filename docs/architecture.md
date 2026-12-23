@@ -174,9 +174,6 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py`, `rustsessions.py` | `Transcript`: each session in JSON Lines; `search_transcripts`. | Send it anywhere; read the session in progress back. |
 | `announce.py`, `statusbell.py` | What it says unasked; a ring when the status changes. | Notify the desktop; write to disk. |
-| `t3push.py` | `T3Push`: announcements into T3 Code through `t3`. | Run more than `t3` with fixed arguments. |
-| `acp.py` | `jarvisctl acp`: Jarvis as an ACP agent on stdio (ADR 0023). | Write non-protocol output; make a second agent. |
-| `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
 | `artifacts.py`, `rustartifacts.py` | `artifact_*` tools: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
 | `posixutil.py` | POSIX file flags, permissions and locks on every OS. | Drop POSIX security checks on Linux/macOS. |
@@ -193,7 +190,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 The [CLI](reference/chat.md) (`cli-rs/`) serves the terminal and editors. Shell commands run locally.
 The gateway receives conversations and tool results and checks device access to web research,
-speech, Spotify and remote files. Host `jarvisctl acp` uses Strata directly and stores sessions separately.
+speech, Spotify and remote files.
 
 ### PC operations
 
@@ -260,7 +257,7 @@ Short threads speak, watch barge-in, warm models, transcribe early and look up; 
 
 ## Voice and terminal sessions
 
-The Omarchy service and `jarvisctl acp` use the host model directly. The inline terminal and
+The Omarchy service and `jarvisctl -p` use the host model directly. The inline terminal and
 `jarvis acp` keep their sessions on the client. Neither receives requests from the voice daemon.
 
 ## Where state lives

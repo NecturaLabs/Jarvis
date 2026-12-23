@@ -150,7 +150,6 @@ def test_who_gets_no_socket_is_told_the_same(tmp_path: Path) -> None:
             side.site.usage_store().pause(side.kept["tester profile"], paused=True, actor="x")
             answers.append(ask())
             side.site.usage_store().pause(side.kept["tester profile"], paused=False, actor="x")
-            handed_on = len(side.handed_on)
             answers += [
                 ask(f"{CHAT}?a=1"),
                 ask(extra="Origin: https://chat.example.test\r\n"),
@@ -163,9 +162,8 @@ def test_who_gets_no_socket_is_told_the_same(tmp_path: Path) -> None:
                 ask(Sec_WebSocket_Key="c2hvcnQ="),
                 ask(f"{CHAT}/more"),
             ]
-            if rust:  # what is no handshake of the client's is refused as before
-                assert not handed_on
-                assert len(side.handed_on) == 10
+            if rust:
+                assert not side.handed_on
             said_by.append(answers)
     assert said_by[1] == said_by[0]
     statuses = [answer.split()[1] for answer in said_by[1]]

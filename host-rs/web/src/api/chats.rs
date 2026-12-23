@@ -2,12 +2,12 @@
 
 use http::StatusCode;
 use jarvis_contracts::{CHOICES, Json, LIMITS};
+use jarvis_records::transcript::Transcript;
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
 use super::{Answer, Api, Asked, Said};
 use crate::{
-    link::Question,
     query::Query,
     store::{access::Identity, chats::MOST_CHATS},
     told,
@@ -70,18 +70,15 @@ impl Api {
             let steps = chats.activity(key, request, &self.shown)?;
             return Ok(Said::json(StatusCode::OK, &json!({"steps": steps})));
         }
-        Ok(
-            match self.chat_of(asked, user, key, query.is("paged", "1"))? {
-                Some(chat) => Said::json(StatusCode::OK, &chat),
-                None => missing(),
-            },
-        )
+        Ok(match self.chat_of(user, key, query.is("paged", "1"))? {
+            Some(chat) => Said::json(StatusCode::OK, &chat),
+            None => missing(),
+        })
     }
 
     /// A chat as the page opens it: its messages and settings, its request and its queue.
     pub(super) fn chat_of(
         &self,
-        asked: &Asked<'_>,
         user: &Identity,
         key: &str,
         paged: bool,
@@ -92,13 +89,10 @@ impl Api {
         let profile = &user.profile;
         let read = || self.chats.of(profile).get(key, paged, &self.shown);
         let mut kept = read()?;
-        // Opening a quiet chat gets it ready for its next request.
+        // Opening a quiet chat gets it ready for its next request, which restores it, too.
         if let Some(session) = kept.as_ref().and_then(|kept| kept.cold.as_deref()) {
-            self.ask(Question::Thaw {
-                request: asked.request,
-                profile,
-                session,
-            })?;
+            let thawed = Transcript::of(&self.chats.profiles.join(profile), session);
+            let _ = thawed.and_then(|transcript| transcript.thaw());
         }
         let going_on = self.life.going_on(profile, key);
         let mut told = Handle::current().block_on(going_on);
@@ -181,10 +175,13 @@ impl Api {
             let words = words.replace("{most}", &LONGEST_TITLE.to_string());
             return Ok(Said::error(StatusCode::BAD_REQUEST, &words));
         };
-        Ok(if self.chats.of(&user.profile).rename(key, &title)? {
-            Said::json(StatusCode::OK, &json!({"chat": key, "title": title}))
-        } else {
-            Said::error(StatusCode::NOT_FOUND, TEXTS.at("missing").words())
+        Ok(match self.chats.of(&user.profile).rename(key, &title) {
+            Ok(true) => Said::json(StatusCode::OK, &json!({"chat": key, "title": title})),
+            Ok(false) => Said::error(StatusCode::NOT_FOUND, TEXTS.at("missing").words()),
+            Err(_) => Said::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                TEXTS.at("not_renamed").words(),
+            ),
         })
     }
 

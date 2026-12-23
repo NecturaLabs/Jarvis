@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
-    time::{timeout, timeout_at},
+    time::{Instant, timeout, timeout_at},
 };
 
 use crate::{
@@ -32,6 +32,10 @@ use crate::{
 
 /// How long a client may stay silent before its request is whole.
 const SILENCE: Duration = Duration::from_secs(10);
+/// How long the head of a request may take as a whole.
+const LONGEST_HEAD: Duration = Duration::from_secs(30);
+/// How long to wait for the rest of a request that is refused by its head.
+const LAST_BYTES: Duration = Duration::from_millis(500);
 /// How long a client may take nothing of its reply.
 pub const STALL: Duration = Duration::from_secs(60);
 const PIECE: usize = 64 * 1024;
@@ -69,34 +73,34 @@ pub async fn next(listener: &TcpListener) -> TcpStream {
     }
 }
 
-/// Answers the one request of a connection, or lets the Python server answer it.
+/// Answers the one request of a connection.
 pub async fn serve<S>(mut client: S, door: &Door) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut read = BytesMut::with_capacity(4096);
-    let wanted = loop {
-        match door.look(&read) {
-            Look::Own(wanted) => break Some(wanted),
-            Look::HandOn => break None,
-            Look::More => {}
+    let wanted = match head(&mut client, &mut read, |read| door.look(read)).await? {
+        Look::Own(wanted) => wanted,
+        Look::Say(wanted, short) => {
+            let mut told = Told::new(Via::Http1);
+            let reply = door.short(&wanted, short, &mut told);
+            write_reply(&mut client, reply, false).await?;
+            if !wanted.path.is_empty() {
+                told.ok();
+            }
+            // What still comes of its body is dropped, so that the answer is not lost with it.
+            drain(&mut client, PIECE, Patience::new(LAST_BYTES, LAST_BYTES)).await;
+            return Ok(());
         }
-        match timeout(SILENCE, client.read_buf(&mut read)).await {
-            Ok(Ok(0)) if read.is_empty() => return Ok(()),
-            Ok(Ok(0)) => break None,
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => return Err(error),
-            Err(_) => return Ok(()),
-        }
+        Look::More => return Ok(()), // the client is gone, or too slow
     };
     let under_way = door.enter().await;
     let mut told = Told::new(Via::Http1);
     let mut whole = Bytes::new();
-    if let Some(wanted) = &wanted
-        && let Some(call) = &wanted.call
+    if let Some(call) = &wanted.call
         && let Some(accept) = &call.upgrade
     {
-        match door.open(wanted, &mut told).await {
+        match door.open(&wanted, &mut told).await {
             Ok(opened) => {
                 drop(under_way); // each turn is, and not the time between them
                 read.advance(call.head);
@@ -111,73 +115,98 @@ where
                 told.ok();
                 return Ok(());
             }
-            Err(_) => return pass_on(client, &read, door, &mut told).await,
+            Err(Answered::Failed) => return client.shutdown().await,
+            Err(Answered::HandOn) => return pass_on(client, &read, door, &mut told).await,
         }
     }
-    if let Some(wanted) = wanted {
-        let (head, length) = wanted.body().unwrap_or_default();
-        let mut patience = api::patience(&wanted.path, length);
-        let mut unread = 0;
-        let gathered = match door.takes(&wanted, length, &mut told).await {
-            Ok(mut place) => {
-                let size = head + length;
-                let gathered =
-                    gather(&mut client, &mut read, size, &mut place, &mut patience).await?;
-                if matches!(gathered, Gathered::NoRoom) {
-                    unread = size.saturating_sub(read.len());
-                    read = BytesMut::new();
-                    let refused = door.no_room(&wanted, place.account(), &mut told);
-                    Err(Answered::Reply(refused))
-                } else {
-                    whole = place.hold(read.split().freeze());
-                    Ok(gathered)
-                }
+    let (head, length) = wanted.body().unwrap_or_default();
+    let mut patience = api::patience(&wanted.path, length);
+    let mut unread = 0;
+    let gathered = match door.takes(&wanted, length, &mut told).await {
+        Ok(mut place) => {
+            let size = head + length;
+            if read.len() < size && wanted.call.as_ref().is_some_and(|call| call.waits) {
+                write(&mut client, b"HTTP/1.1 100 Continue\r\n\r\n").await?;
             }
-            Err(answered) => {
-                unread = head.saturating_add(length).saturating_sub(read.len());
-                whole = read.split().freeze();
-                Err(answered)
+            let gathered = gather(&mut client, &mut read, size, &mut place, &mut patience).await?;
+            if matches!(gathered, Gathered::NoRoom) {
+                unread = size.saturating_sub(read.len());
+                read = BytesMut::new();
+                let refused = door.no_room(&wanted, place.account(), &mut told);
+                Err(Answered::Reply(refused))
+            } else {
+                whole = place.hold(read.split().freeze());
+                Ok(gathered)
             }
-        };
-        let answered = match gathered {
-            Err(answered) => answered,
-            Ok(Gathered::Whole) => {
-                let body = whole.slice(head..head + length);
-                let answer = door.answer(&wanted, body, &mut told);
-                if api::ends_with_its_client(&wanted.path) {
-                    tokio::select! {
-                        answered = answer => answered,
-                        () = left(&mut client) => return Ok(()),
-                    }
-                } else {
-                    answer.await
-                }
-            }
-            Ok(Gathered::Short | Gathered::NoRoom) => Answered::HandOn,
-            Ok(Gathered::Slow) => Answered::Reply(door.too_slow(&wanted, &told)),
-        };
-        match answered {
-            Answered::Reply(reply) => {
-                drop(whole); // its place is free while the answer is sent
-                let watches = api::ends_with_its_client(&wanted.path);
-                if write_reply(&mut client, reply, watches).await? {
-                    told.ok();
-                } else {
-                    told.failed(CUT);
-                }
-                // Of a body that is far too long not all is waited for.
-                let unread = unread.min(door.largest_body(true, &wanted.path));
-                drain(&mut client, unread, api::patience(&wanted.path, unread)).await;
-                return Ok(());
-            }
-            Answered::Failed => return client.shutdown().await,
-            Answered::HandOn => {}
         }
+        Err(answered) => {
+            unread = head.saturating_add(length).saturating_sub(read.len());
+            whole = read.split().freeze();
+            Err(answered)
+        }
+    };
+    let answered = match gathered {
+        Err(answered) => answered,
+        Ok(Gathered::Whole) => {
+            let body = whole.slice(head..head + length);
+            let answer = door.answer(&wanted, body, &mut told);
+            if api::ends_with_its_client(&wanted.path) {
+                tokio::select! {
+                    answered = answer => answered,
+                    () = left(&mut client) => return Ok(()),
+                }
+            } else {
+                answer.await
+            }
+        }
+        Ok(cut) => {
+            let is_slow = matches!(cut, Gathered::Slow);
+            Answered::Reply(door.not_whole(&wanted, is_slow, &told))
+        }
+    };
+    match answered {
+        Answered::Reply(reply) => {
+            drop(whole); // its place is free while the answer is sent
+            let watches = api::ends_with_its_client(&wanted.path);
+            if write_reply(&mut client, reply, watches).await? {
+                told.ok();
+            } else {
+                told.failed(CUT);
+            }
+            // Of a body that is far too long not all is waited for.
+            let unread = unread.min(door.largest_body(true, &wanted.path));
+            drain(&mut client, unread, api::patience(&wanted.path, unread)).await;
+            return Ok(());
+        }
+        Answered::Failed => return client.shutdown().await,
+        Answered::HandOn => {}
     }
     if whole.is_empty() {
         whole = read.freeze();
     }
     pass_on(client, &whole, door, &mut told).await
+}
+
+/// Reads until `look` knows what the request is. `More` when the client left before that, or took too
+/// long.
+async fn head(
+    client: &mut (impl AsyncRead + Unpin),
+    read: &mut BytesMut,
+    look: impl Fn(&[u8]) -> Look,
+) -> io::Result<Look> {
+    let ends = Instant::now() + LONGEST_HEAD;
+    loop {
+        let known = look(read);
+        if known != Look::More {
+            return Ok(known);
+        }
+        let patience = SILENCE.min(ends.saturating_duration_since(Instant::now()));
+        match timeout(patience, client.read_buf(read)).await {
+            Ok(Ok(1..)) => {}
+            Ok(Err(error)) => return Err(error),
+            Ok(Ok(0)) | Err(_) => return Ok(Look::More),
+        }
+    }
 }
 
 /// Waits until a client that has sent its whole request is gone.
@@ -470,6 +499,24 @@ mod tests {
         drop(server);
         gives.await.unwrap(); // nothing is held for it any more
         assert!(takes.await.unwrap() > 90, "it took some all the time");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_head_that_comes_a_byte_at_a_time_is_not_waited_for_without_end() {
+        let (mut server, mut client) = tokio::io::duplex(64);
+        tokio::spawn(async move {
+            while client.write_all(b"a").await.is_ok() {
+                tokio::time::sleep(SILENCE - Duration::from_secs(1)).await;
+            }
+        });
+        let began = tokio::time::Instant::now();
+        let look = |read: &[u8]| match read.len() {
+            ..1000 => Look::More,
+            _ => panic!("nobody waits for so long"),
+        };
+        let found = head(&mut server, &mut BytesMut::new(), look).await;
+        assert_eq!(found.unwrap(), Look::More);
+        assert_eq!(began.elapsed(), LONGEST_HEAD);
     }
 
     #[test]

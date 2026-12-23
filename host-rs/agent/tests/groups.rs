@@ -18,15 +18,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use home::{Home, Nowhere};
+use home::{Home, Nowhere, of_chat};
 use jarvis_agent::{
     groups,
-    setup::Setup,
     tool::{Asked, Desk, Done, Failed, Given, Group, How, Moment, Once, reported},
 };
 use jarvis_engine::inert;
 use jarvis_gate::{Args, Request};
-use jarvis_operations::{Front, Operation};
+use jarvis_operations::{Channel, Operation};
 use jarvis_program::log;
 use jarvis_services::Mode;
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Trouble};
@@ -95,13 +94,10 @@ impl Tools {
             "[shell]\nenabled = true\n[files]\nwrite_roots = []\n[coding]\nwrite_roots = [\"~/Projects\"]\n",
         );
         fs::create_dir_all(home.folder.path().join("Projects/tea")).unwrap();
-        let settings = home.place.settings().unwrap().values;
-        let (front, mode) = (Front::Acp, Mode::Coding);
-        let setup = Setup::of(front, mode, false, &settings, &home.place, "1").unwrap();
+        let (values, tools) = of_chat(Mode::Coding, &home);
         let wire = Arc::new(Nowhere::default());
         let mut desk = home.desk_with(wire.clone(), runs.clone());
-        desk.values = setup.values;
-        let tools = setup.tools;
+        desk.values = values;
         (
             Self {
                 desk,
@@ -147,15 +143,13 @@ impl Tools {
         std::os::unix::fs::symlink("/usr/bin/false", programs.join("agent-browser")).unwrap();
         home.place.search = programs.into();
         home.place.python = scripts.join("reader.py").display().to_string();
-        let settings = home.place.settings().unwrap().values;
-        let (front, mode) = (Front::Acp, Mode::Coding);
-        let setup = Setup::of(front, mode, false, &settings, &home.place, "1").unwrap();
+        let (values, tools) = of_chat(Mode::Coding, &home);
         let wire = Arc::new(Nowhere::default());
         let mut desk = home.desk(wire.clone());
-        desk.values = setup.values;
+        desk.values = values;
         Self {
             desk,
-            tools: setup.tools,
+            tools,
             wire,
             home,
         }
@@ -194,11 +188,8 @@ impl Tools {
     /// Those of a chat window.
     fn of_chat(settings: &str) -> Self {
         let mut home = Self::new(settings);
-        let settings = home.home.place.settings().unwrap().values;
-        let (front, mode) = (Front::Acp, Mode::Normal);
-        let setup = Setup::of(front, mode, false, &settings, &home.home.place, "1");
-        home.tools = setup.unwrap().tools;
-        home.desk.channel = front.channel();
+        home.tools = of_chat(Mode::Normal, &home.home).1;
+        home.desk.channel = Channel::Chat;
         home
     }
 

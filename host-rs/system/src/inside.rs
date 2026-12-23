@@ -168,6 +168,11 @@ impl Inside {
         Ok(renameat(&self.0, name, &to.0, name)?)
     }
 
+    /// Moves what is at `name`, a folder too, to another folder and under a name of its own there.
+    pub fn give_as(&self, name: impl Arg, to: &Self, new: &str) -> io::Result<()> {
+        Ok(renameat(&self.0, name, &to.0, new)?)
+    }
+
     /// Gives a file another name here, in place of what has it.
     pub fn rename(&self, name: &str, new: &str) -> io::Result<()> {
         Ok(renameat(&self.0, name, &self.0, new)?)

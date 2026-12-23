@@ -14,7 +14,7 @@ mod journal;
 mod life;
 pub mod line;
 mod log;
-mod pictures;
+pub mod pictures;
 mod queue;
 mod run;
 mod titles;

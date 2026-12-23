@@ -10,12 +10,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Halt, POLICY, SIGN_IN_FIRST, Said, files,
+    Answer, Api, Asked, Halt, POLICY, SIGN_IN_FIRST, Said, files,
     releases::{Made, Wish},
 };
 use crate::{
     store::{
-        Db,
+        About, Db,
         sites::{Action, Change, HOURS, Refused, Site, Sites, TEXTS},
         usage::Way,
     },
@@ -58,7 +58,7 @@ pub struct Hosting {
 
 impl Hosting {
     pub fn new(told: Told) -> Self {
-        let db = Db::new(told.file.clone(), Duration::from_secs(10));
+        let db = Db::of(About::Sites, told.file.clone(), Duration::from_secs(10));
         Self {
             sites: Sites::new(db),
             told,
@@ -380,7 +380,7 @@ impl Api {
         let missing = || plain(StatusCode::NOT_FOUND, words("missing"));
         let sites = &self.hosting.sites;
         let path = asked.wanted.path.strip_prefix(PREFIX);
-        let path = path.ok_or(Halt::HandOn)?;
+        let path = path.ok_or_else(Halt::misplaced)?;
         let (id, rest) = match path.split_once('/') {
             Some((id, rest)) => (id, Some(rest)),
             None => (path, None),
@@ -422,7 +422,7 @@ impl Api {
         }
         let kind = kind(&path);
         if kind == HTML {
-            sites.opened(id).after_change()?;
+            sites.opened(id)?;
         }
         let policy = self.hosting.told.policy.replace("{site}", id);
         Ok(Said {

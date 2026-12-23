@@ -1,9 +1,9 @@
-//! What lies around Jarvis: who can read what it keeps, its workspace, the Spotify login, T3 Code,
-//! the user's guides, an older config file, and what is newer.
+//! What lies around Jarvis: who can read what it keeps, its workspace, the Spotify login, the
+//! user's guides, an older config file, and what is newer.
 
 use std::{
     collections::{BTreeSet, HashMap},
-    env, fs,
+    fs,
     os::unix::fs::PermissionsExt as _,
     path::Path,
     path::PathBuf,
@@ -11,7 +11,6 @@ use std::{
     time::SystemTime,
 };
 
-use jarvis_acp::providers;
 use jarvis_contracts::AUDIT;
 use jarvis_services::{
     lifecycle::Talk,
@@ -24,7 +23,7 @@ use jarvis_services::{
     update::{self, Last},
     workspace,
 };
-use jarvis_settings::{newest, words::quoted as repr};
+use jarvis_settings::newest;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -197,9 +196,9 @@ pub fn migration(known: &Known) -> Part {
     part
 }
 
-/// How to talk to Jarvis from T3 Code, and the user's own guides.
+/// The user's own guides.
 pub fn around(known: &Known) -> Part {
-    let mut part = t3(known);
+    let mut part = Part::default();
     let folder = format!("{}/skills", known.place.config);
     let (count, left_out) = jarvis_tools_guides::own_guides(Path::new(&folder));
     if count > 0 {
@@ -213,34 +212,6 @@ pub fn around(known: &Known) -> Part {
     if left_out.len() > most {
         let more = (left_out.len() - most).to_string();
         part.note("skills_left_out", &[("count", &more)]);
-    }
-    part
-}
-
-fn t3(known: &Known) -> Part {
-    let acp = &known.values["acp"];
-    let command = text(&acp["t3_command"]);
-    let pushes = acp["push_to_t3"] == true;
-    let home = env::var_os("T3CODE_HOME").filter(|home| !home.is_empty());
-    let home = home.map_or_else(|| known.home.join(".t3"), PathBuf::from);
-    let (is_set_up, runs) = (home.is_dir(), known.finds(command));
-    let mut part = Part::default();
-    if is_set_up {
-        let program = known.found("jarvisctl");
-        let program = program.map(|path| path.display().to_string());
-        let program = program.as_deref().unwrap_or("jarvisctl");
-        part.note("t3_here", &[("program", program)]);
-    } else if !runs && !pushes {
-        part.note("t3_missing", &[]);
-    }
-    if pushes && !runs {
-        let why = say("t3_no_program", &[("program", command)]);
-        part.notes.push(why);
-    }
-    let provider = text(&acp["t3_provider"]);
-    if pushes && is_set_up && !provider.is_empty() && !providers(&home).contains(provider) {
-        let why = say("t3_no_provider", &[("provider", &repr(provider))]);
-        part.notes.push(why);
     }
     part
 }

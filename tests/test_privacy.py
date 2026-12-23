@@ -218,9 +218,8 @@ def test_what_is_older_than_the_days_kept_is_deleted_and_the_rest_stays() -> Non
 
     gone = privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW)
 
-    assert (
-        gone == 7
-    )  # a chat, a session, the two conversation files, the history, a picture, a recording
+    # A chat, a session's two files, two conversation files, the history, a picture, a recording.
+    assert gone == 8
     for name, path in made.items():
         assert path.exists() is not name.startswith("old"), name
     assert _chats() == ["new chat"]
@@ -371,7 +370,7 @@ def _everything_kept() -> dict[str, Path]:
         "ledger": _file(paths.workspace_ledger_file(), 1),
         "actions": _file(paths.actions_file(), 1),
         "authority": _file(paths.audio_authority_file(), 1),
-        "pushed": _file(paths.t3_pushed_file(), 1),
+        "pushed": _file(state / "t3-pushed.json", 1),
         "spotify": _file(paths.spotify_token_file(), 1),
     }
     kept = {
@@ -588,7 +587,7 @@ def _state_files() -> tuple[Path, ...]:
         paths.workspace_ledger_file(),
         paths.actions_file(),
         paths.audio_authority_file(),
-        paths.t3_pushed_file(),
+        paths.state_dir() / "t3-pushed.json",
     )
 
 

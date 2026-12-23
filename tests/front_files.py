@@ -25,8 +25,6 @@ if TYPE_CHECKING:
 
 STAMP = 1_766_000_001
 
-HANDED_ON = "handed on: "
-
 
 @dataclass
 class Workspaces:
@@ -218,9 +216,9 @@ def words(side: Side, step: Step) -> str:
     return alike(f"{head}\r\n\r\n{said}")
 
 
-def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on: bool) -> str:
-    """Take a step on both servers, check that they answer alike and who answered, and return it."""
-    before, began = len(sides[1].handed_on), time.monotonic()
+def alike_on_both(sides: tuple[Side, Side], name: str, step: Step) -> str:
+    """Take a step on both servers, check that they answer alike by themselves, and return it."""
+    began = time.monotonic()
     python, rust = (words(side, step) for side in sides)
     # The second was asked later, so it may have less to wait for: by that time and no more.
     waits = [re.search(r"(?<=\r\nRetry-After: )\d+", said) for said in (python, rust)]
@@ -230,7 +228,7 @@ def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on:
             rust = rust[: waits[1].start()] + waits[0][0] + rust[waits[1].end() :]
     assert (name, rust) == (name, python)  # so that a failure shows where they differ
     assert python.startswith("HTTP/1.1 "), name
-    assert (len(sides[1].handed_on) > before) == handed_on, name
+    assert not sides[1].handed_on, name
     return python
 
 

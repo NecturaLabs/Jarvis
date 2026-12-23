@@ -188,7 +188,7 @@ class Hooks:
     input_recording: str = ""  # basename of a saved microphone WAV, for the local audit only
     condensed: Callable[[str], None] = lambda _note: None
     # Each audit event of the request as it is recorded: a front end that shows no audit log of
-    # its own (a coding app) shows the calls made and their results with it.
+    # its own shows the calls made and their results with it.
     recorded: Callable[[dict[str, object]], None] | None = None
     # Each call as it is decided and once it ran (`CallShown`), and the model's thinking of each
     # answer that had any: for a front end that shows the work in full (the web chat).

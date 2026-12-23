@@ -299,7 +299,7 @@ def _shares(side: Side) -> dict[str, list[tuple[object, ...]]]:
 
 def test_every_step_with_artifacts_is_the_same_on_both(sides: tuple[Side, Side]) -> None:
     assert len(dict(STEPS)) == len(STEPS)
-    said = {name: alike_on_both(sides, name, step, handed_on=False) for name, step in STEPS}
+    said = {name: alike_on_both(sides, name, step) for name, step in STEPS}
     python, rust = (_shares(side) for side in sides)
     assert rust == python
     assert python["shares"]
@@ -324,7 +324,7 @@ def test_a_new_file_does_not_inherit_who_may_see_it(sides: tuple[Side, Side]) ->
         ),
         ("create over it", _change("create", _new("Kept", overwrite=True))),
     ):
-        said = alike_on_both(sides, name, step, handed_on=False)
+        said = alike_on_both(sides, name, step)
         assert " 200 " in said, name
     assert '"mode": "private"' in said
     assert '"whitelist": []' in said
@@ -343,15 +343,15 @@ def test_artifacts_without_a_workspace_are_refused_alike(sides: tuple[Side, Side
         workspaces = lend(side, files_of(side).parent)
         workspaces.mounted = False
     for name, step in steps:
-        assert " 503 " in alike_on_both(sides, f"no disk: {name}", step, handed_on=False)
+        assert " 503 " in alike_on_both(sides, f"no disk: {name}", step)
     keep = _change("share", _share(mode="private"))
-    assert " 200 " in alike_on_both(sides, "keep", keep, handed_on=False)
+    assert " 200 " in alike_on_both(sides, "keep", keep)
 
 
-def test_a_file_name_that_is_no_text_is_for_python(sides: tuple[Side, Side]) -> None:
+def test_a_file_name_that_is_no_text_is_left_out_alike(sides: tuple[Side, Side]) -> None:
     for side in sides:
         (files_of(side) / os.fsdecode(b"artifacts/notes/\xff")).write_text("odd")
-    assert " 200 " in alike_on_both(sides, "list", LIST, handed_on=True)
+    assert " 200 " in alike_on_both(sides, "list", LIST)
 
 
 def test_the_hour_has_a_limit_on_artifacts_too(sides: tuple[Side, Side]) -> None:
@@ -365,21 +365,21 @@ def test_the_hour_has_a_limit_on_artifacts_too(sides: tuple[Side, Side]) -> None
         ("create much", _change("create", _new(**much))),
         ("save much", _change("save", {"path": LAUNCH, "revision": "NOW", **much})),
     ):
-        assert " 429 " in alike_on_both(sides, name, step, handed_on=False), name
+        assert " 429 " in alike_on_both(sides, name, step), name
 
 
 def test_a_large_artifact_is_read_for_an_account_alone(sides: tuple[Side, Side]) -> None:
     large = _new(content="x" * MAX_BODY)
     for who, status in (("", " 401 "), ("second", " 403 ")):
         step = _change("create", large, who)
-        assert status in alike_on_both(sides, f"create as {who}", step, handed_on=True)
+        assert status in alike_on_both(sides, f"create as {who}", step)
     for what in ("create", "save"):
         small = _change(what, {})
 
         def over(side: Side, step: Step = small) -> str:
             return step(side).replace("Length: 2\r", f"Length: {MAX_EDIT_BODY + 1}\r")
 
-        assert " 400 " in alike_on_both(sides, f"{what} too much", over, handed_on=True)
+        assert " 400 " in alike_on_both(sides, f"{what} too much", over)
 
 
 def test_a_change_that_cannot_be_kept_has_no_answer(sides: tuple[Side, Side]) -> None:

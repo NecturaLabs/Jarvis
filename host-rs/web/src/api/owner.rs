@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use super::{AfterChange as _, Answer, Api, Asked, Said};
+use super::{Answer, Api, Asked, Said};
 use crate::{
     store::{
         access::{Identity, Kept},
@@ -21,16 +21,18 @@ use crate::{
 const ACCOUNT: jarvis_contracts::Json = jarvis_contracts::TEXTS.at("account");
 const CHANGES_SHOWN: i64 = 50;
 
-fn not_the_owner() -> Said {
-    let words = TEXTS.at("owner_only").words();
-    Said::error(StatusCode::FORBIDDEN, words)
-}
-
 fn bad(words: &str) -> Said {
     Said::error(StatusCode::BAD_REQUEST, words)
 }
 
 impl Api {
+    fn not_the_owner(&self) -> Said {
+        if self.access.is_local {
+            return Said::error(StatusCode::NOT_FOUND, TEXTS.at("local").words());
+        }
+        Said::error(StatusCode::FORBIDDEN, TEXTS.at("owner_only").words())
+    }
+
     fn list(&self) -> anyhow::Result<Value> {
         let listed = self.access.listed()?;
         let entries: Vec<_> = listed.into_iter().map(|person| person.entry).collect();
@@ -41,14 +43,14 @@ impl Api {
 
     pub(super) fn access(&self, _: &Asked<'_>, user: &Identity) -> Answer {
         if !user.owner {
-            return Ok(not_the_owner());
+            return Ok(self.not_the_owner());
         }
         Ok(Said::json(StatusCode::OK, &self.list()?))
     }
 
     pub(super) fn allow(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         if !user.owner {
-            return Ok(not_the_owner());
+            return Ok(self.not_the_owner());
         }
         let (Some(provider), Some(account)) = (asked.words("provider"), asked.words("account"))
         else {
@@ -61,7 +63,7 @@ impl Api {
                 _ => "Choose Google or Discord.",
             }));
         };
-        let mut list = self.list().after_change()?;
+        let mut list = self.list()?;
         let mut said = json!({"id": id, "already_approved": already});
         for part in ["entries", "providers"] {
             said[part] = list[part].take();
@@ -71,7 +73,7 @@ impl Api {
 
     pub(super) fn revoke(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         if !user.owner {
-            return Ok(not_the_owner());
+            return Ok(self.not_the_owner());
         }
         let target = asked.words("id").or_else(|| asked.words("account"));
         let (Some(provider), Some(target)) = (asked.words("provider"), target) else {
@@ -94,14 +96,14 @@ impl Api {
             self.life.stop_profile(profile);
         }
         for result in signed_out {
-            result.after_change()?;
+            result?;
         }
-        Ok(Said::json(StatusCode::OK, &list.after_change()?))
+        Ok(Said::json(StatusCode::OK, &list?))
     }
 
     pub(super) fn accounts(&self, user: &Identity) -> Answer {
         if !user.owner {
-            return Ok(Said::error(StatusCode::NOT_FOUND, "Page not found."));
+            return Ok(Said::error(StatusCode::NOT_FOUND, super::NOWHERE));
         }
         let mut rows = Vec::new();
         for person in self.access.listed()? {
@@ -167,12 +169,7 @@ impl Api {
         if !wrong.is_empty() {
             return Ok(bad(wrong));
         }
-        match self.accounts(user) {
-            Err(super::Halt::HandOn) => Err(super::Halt::Broken(anyhow::anyhow!(
-                "an account was changed and the page could not be read"
-            ))),
-            page => page,
-        }
+        self.accounts(user)
     }
 
     fn set_tier(&self, profile: &str, tier: Option<&str>) -> anyhow::Result<&'static str> {

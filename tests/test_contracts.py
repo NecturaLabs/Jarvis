@@ -7,7 +7,6 @@ import json
 import operator
 import os
 import re
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
 
@@ -229,7 +228,7 @@ def test_a_message_unlike_the_contract_is_found(
     assert messages.problem("run", kind, message) == wrong
 
 
-def test_numbers_dates_and_notes_read_as_in_the_client_and_on_the_page() -> None:
+def test_numbers_and_notes_read_as_in_the_client_and_on_the_page() -> None:
     words = json.loads((CONTRACTS / "cases/words.json").read_text(encoding="utf-8"))
 
     for count, text in words["tokens"]:
@@ -237,9 +236,6 @@ def test_numbers_dates_and_notes_read_as_in_the_client_and_on_the_page() -> None
             assert activity.progress_parts("reply", count, 0).tokens == text
     for seconds, text in words["wait"]:
         assert usage.in_words(seconds) == text
-    for case in words["said"]:
-        at, now = (datetime.fromisoformat(case[name]) for name in ("at", "now"))
-        assert activity.when_said(at, now, UTC, twelve_hour=case["clock"] == "12h") == case["text"]
     for case in words["note"]:
         trace = steps.StepTrace()
         trace.observe(case["event"])

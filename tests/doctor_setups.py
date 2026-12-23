@@ -33,7 +33,7 @@ CLOSED = 9009  # nothing listens there
 WAKE = ("hey_jarvis", "yo_jarvis", "hey_you")
 PROGRAMS = (
     "voxtype", "playerctl", "wpctl", "pw-record", "pw-play", "pw-cat", "pw-dump", "agent-browser",
-    "grim", "ffmpeg", "t3", "jarvisctl", "wl-copy", "wl-paste", "hyprctl", "tesseract", "slurp",
+    "grim", "ffmpeg", "jarvisctl", "wl-copy", "wl-paste", "hyprctl", "tesseract", "slurp",
     "omarchy", "omarchy-shell", "git", "strata", "wtype", "nmcli", "bluetoothctl",
 )  # fmt: skip
 CHROMES = (
@@ -227,7 +227,6 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
             "client_id": any_of.choice(("", "a" * 32)),
             "playlist_changes": often(0.5),
         },
-        "acp": {"push_to_t3": often(0.3), "t3_provider": any_of.choice(("", "jarvis", "x'y"))},
         "persona": {"tone": any_of.choice(("", "", "dry"))},
         "update": {"auto": often(0.3)},
         "webchat": {
@@ -321,10 +320,6 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
         manual.write_text(said, encoding="utf-8")
         manual.chmod(any_of.choice((0o600, 0o644, 0o666)))
         guides.chmod(any_of.choice((0o700, 0o700, 0o755, 0o775)))
-    if often(0.4):
-        t3 = touch(home / ".t3" / "userdata" / "settings.json")
-        entry = {"config": {"commandPath": "/x/jarvisctl", "commandArgs": ["acp"]}}
-        t3.write_text(json.dumps({"providerInstances": {"jarvis": entry}}), encoding="utf-8")
     for unit in (services.STRATA_UNIT, services.SPEECH_UNIT, "jarvis-update.timer"):
         if often(0.5):
             touch(services.unit_dir() / unit)

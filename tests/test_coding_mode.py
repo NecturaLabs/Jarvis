@@ -29,7 +29,7 @@ from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.transcript import Transcript
 from jarvis.web.page import PageReader
-from jarvis_host import cli, modes, services
+from jarvis_host import modes, services
 from jarvis_host import paths as host_paths
 from jarvis_host.app import (
     AgentModes,
@@ -800,23 +800,6 @@ def test_the_switch_line_says_only_what_the_server_reported(
     assert said in capsys.readouterr().out
 
 
-@pytest.mark.usefixtures("installed")
-def test_a_switch_stopped_by_only_if_is_not_reported_as_already_there(
-    stopped_server: list[tuple[str, ...]],
-) -> None:
-    # The state is out of step (a killed switch's note) with its mode the one asked for: the
-    # request was cancelled before the switch, which is not "Already in normal mode".
-    cfg = config.load()
-    modes._write_state(modes.State("normal", pending="coding"))
-    said: list[str] = []
-
-    line = cli.switch_model(cfg, "normal", said.append, "chat", only_if=lambda: False)
-
-    assert not line
-    assert (said, stopped_server) == ([], [])
-    assert modes.read_state().pending == "coding"  # nothing was changed
-
-
 @pytest.mark.usefixtures("stopped_server")
 def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Config) -> None:
     assert main(["model", "coding"]) == 0
@@ -1087,7 +1070,7 @@ def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
-    built = build(cfg, via="acp", units=_Unit(), model_off=lambda: True)
+    built = build(cfg, via="ask", units=_Unit(), model_off=lambda: True)
 
     assert built.modes is not None
     assert built.switcher is not None
@@ -1164,9 +1147,14 @@ def test_both_modes_of_one_jarvis_drive_the_same_browser(
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
     monkeypatch.setattr("jarvis_host.app.shutil.which", which)
     monkeypatch.setattr("jarvis_host.app.browser.Browser", Session)
-    cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
+    cfg = installed.model_copy(
+        update={
+            "spotify": config.SpotifyConfig(client_id="id"),
+            "agent": config.AgentConfig(browser=True),
+        }
+    )
 
-    built = build(cfg, via="acp", units=_Unit())
+    built = build(cfg, via="ask", units=_Unit())
     assert built.modes is not None
     before = len(made)  # the normal mode's, and those of the checks of the config (never started)
     coding = built.modes.setup("coding")
@@ -1195,7 +1183,7 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
 
     # The stand-ins above are for Python's clients.
     config = installed.model_copy(update={"tools": ToolsConfig(web="python")})
-    built = build(config, via="acp", units=_Unit())
+    built = build(config, via="ask", units=_Unit())
     assert built.modes is not None
     normal = built.modes.setup("normal").registry
     coding = built.modes.setup("coding").registry

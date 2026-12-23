@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, override
 import httpx
 import numpy as np
 import pytest
+from announcement_feed import subscribe
 from waiting import wait_until
 
 from jarvis import statusbell
@@ -1446,7 +1447,7 @@ def test_subscribe_streams_each_announcement_until_the_client_closes() -> None:
     hub = announce.Hub()
     server = _serving_announcements(hub)
     try:
-        feed = control.subscribe(server.path, timeout=WAIT_S)
+        feed = subscribe(server.path, timeout=WAIT_S)
         assert feed is not None
         hub.publish("Reminder: tea", announce.REMINDER)
         hub.publish("Mail is waiting", announce.WATCH)
@@ -1467,7 +1468,7 @@ def test_subscribe_with_after_replays_what_the_service_remembers() -> None:
         hub.publish(text, announce.REMINDER)
     server = _serving_announcements(hub)
     try:
-        feed = control.subscribe(server.path, after=1, timeout=WAIT_S)
+        feed = subscribe(server.path, after=1, timeout=WAIT_S)
         assert feed is not None
         hub.publish("d", announce.REMINDER)
 
@@ -1483,7 +1484,7 @@ def test_a_subscriber_that_cannot_keep_up_loses_its_oldest_lines_and_is_told() -
         hub.publish(f"line {number}", announce.WATCH)
     server = _serving_announcements(hub)
     try:
-        feed = control.subscribe(server.path, after=0, timeout=WAIT_S)  # all five, room for two
+        feed = subscribe(server.path, after=0, timeout=WAIT_S)  # all five, room for two
         assert feed is not None
 
         assert [next(feed).text for _ in range(2)] == ["line 4", "line 5"]
@@ -1516,22 +1517,22 @@ def test_only_so_many_subscribers_stream_at_once(monkeypatch: pytest.MonkeyPatch
     hub = announce.Hub()
     server = _serving_announcements(hub)
     try:
-        first = control.subscribe(server.path, timeout=WAIT_S)
+        first = subscribe(server.path, timeout=WAIT_S)
         assert first is not None
-        assert control.subscribe(server.path, timeout=WAIT_S) is None
+        assert subscribe(server.path, timeout=WAIT_S) is None
         first.close()
     finally:
         server.close()
 
 
 def test_subscribe_is_none_when_no_jarvis_runs(tmp_path: Path) -> None:
-    assert control.subscribe(tmp_path / "none.sock", timeout=0.2) is None
+    assert subscribe(tmp_path / "none.sock", timeout=0.2) is None
 
 
 def test_closing_the_server_ends_a_stream() -> None:
     hub = announce.Hub()
     server = _serving_announcements(hub)
-    feed = control.subscribe(server.path, timeout=WAIT_S)
+    feed = subscribe(server.path, timeout=WAIT_S)
     assert feed is not None
 
     server.close()
@@ -1551,7 +1552,7 @@ def test_a_subscribe_from_another_user_is_refused_like_every_request(
     hub = announce.Hub()
     server = _serving_announcements(hub)
     try:
-        assert control.subscribe(server.path, timeout=WAIT_S) is None
+        assert subscribe(server.path, timeout=WAIT_S) is None
         assert hub.subscribers() == 0
     finally:
         server.close()
@@ -1709,7 +1710,7 @@ def test_a_stream_without_status_neither_listens_for_the_bell_nor_sends_one() ->
     server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)
     server.start()
     try:
-        feed = control.subscribe(server.path, timeout=WAIT_S)
+        feed = subscribe(server.path, timeout=WAIT_S)
         assert feed is not None
         assert wait_until(lambda: hub.subscribers() == 1, WAIT_S)
         assert bell.listeners() == 0

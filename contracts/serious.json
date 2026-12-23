@@ -47,13 +47,13 @@
     "jarvis_files": ["jarvis_host/cli", "jarvis_host/cli/__main__.py"],
     "jarvis_reports": ["doctor", "help", "status"],
     "jarvis_commands": [
-      "acp", "archive", "doctor", "forget", "help", "hush", "language", "logs", "memory", "migrate-paths",
+      "archive", "doctor", "forget", "help", "hush", "language", "logs", "memory", "migrate-paths",
       "model", "pause", "pc-audio", "plugins", "profile", "restart", "resume", "run", "say", "setup",
       "speech", "speech-test", "speed", "spotify-login", "start", "status", "stop", "tools", "uninstall",
       "unload", "update", "voice", "wake", "webchat"
     ],
     "jarvis_client_commands": [
-      "ask", "chat", "listen", "login", "logout", "server", "spotify", "trust", "usage"
+      "acp", "ask", "chat", "listen", "login", "logout", "server", "spotify", "trust", "usage"
     ],
     "jarvis_starters": ["pipx", "python", "uv", "uvx"],
     "strict_runners": ["pipx", "uv"],

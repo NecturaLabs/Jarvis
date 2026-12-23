@@ -223,13 +223,8 @@ def _asked() -> dict[str, Callable[[str], Callable[[Side], bytes | str]]]:
     return asked
 
 
-# Python reads this itself for now, as every request of the page with such a head.
-LEFT = f"{TRANSCRIBE} no length"
-
-
 def test_every_answer_is_the_same_whoever_asks(pairs: tuple[Pair, Pair]) -> None:
     asked = _asked()
-    del asked[LEFT]
     statuses: dict[str, dict[str, int]] = {}
     for who in ("", "second", "gone", "tester"):
         for name, step in asked.items():
@@ -268,19 +263,8 @@ def test_without_speech_each_address_has_its_own_words(tmp_path: Path) -> None:
         for side in (python, rust):
             chats = Chats(_root(side) / "chat.sqlite3")
             chats.add(CHAT, "Two", "Say it.", SAID, 1)
-        asked = _asked()
-        del asked[LEFT]
-        for name, step in asked.items():
+        for name, step in _asked().items():
             _alike((pairs[0], pairs[1]), step("tester"), ("no speech", name))
-
-
-def test_what_the_program_leaves_to_python_is_answered_the_same(tmp_path: Path) -> None:
-    with (
-        signed_in(tmp_path / "python", voices(tmp_path / "data"), rust=False) as python,
-        signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as rust,
-    ):
-        assert _status(_alike((python, rust), _asked()[LEFT]("tester"), LEFT)) == 400
-        assert len(_of_page(rust.side)) == 1
 
 
 def test_failures_of_speech_are_said_the_same(pairs: tuple[Pair, Pair]) -> None:
@@ -778,11 +762,10 @@ def test_a_recording_that_does_not_come_is_given_up(pairs: tuple[Pair, Pair]) ->
     assert reply.startswith(b"HTTP/1.1 408 ")
     assert b"The recording took too long to arrive." in reply
     assert time.monotonic() - began < 10
-    # One that stops halfway is Python's to refuse, as every such request is for now.
     replies = [
         _whole(_send(pair.side, _recording(pair.side, "tester")[:-1000], halfway=True))
         for pair in pairs
     ]
     assert replies[1] == replies[0]
     assert _status(replies[1]) == 400
-    rust.handed_on.clear()
+    assert not rust.handed_on

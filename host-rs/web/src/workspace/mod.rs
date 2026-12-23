@@ -52,8 +52,6 @@ pub enum Wrong {
     /// The file is no longer the one that was read.
     Stale,
     TooLarge,
-    /// The Python server says what happens: a name here is no Unicode.
-    Unsure,
 }
 
 impl From<io::Error> for Wrong {
@@ -151,7 +149,8 @@ fn entries(root: &Inside, parts: &[&str]) -> Done<(Vec<Entry>, bool)> {
         if found.len() >= MOST_LISTED {
             return Ok((sorted(found), true));
         }
-        let name = String::from_utf8(name).map_err(|_| Wrong::Unsure)?;
+        // One that is no Unicode is seen, and cannot be asked for.
+        let name = String::from_utf8_lossy(&name).into_owned();
         let path = match prefix.as_str() {
             "" => name.clone(),
             prefix => format!("{prefix}/{name}"),

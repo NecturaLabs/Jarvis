@@ -19,7 +19,7 @@ from rust_relay import RELAYED, Nowhere, Relay
 from jarvis import profiles
 from jarvis.agent import Limits
 from jarvis.config import Config
-from jarvis_host import about, services, t3push
+from jarvis_host import about, services
 from jarvis_host.app import files_boundary
 
 if TYPE_CHECKING:
@@ -67,15 +67,6 @@ class Ops(about.AboutOps):
             for name, path in self.named.items()
             if path != Path() and not self._refused(Path(os.path.realpath(path)))
         ]
-
-    @override
-    def _here(self) -> dict[str, Any]:
-        said = super()._here()
-        if program := t3push.shutil.which("t3"):  # a test says so, whatever is there
-            path = self.folder / Path(program).name
-            path.touch(0o755)
-            said["t3"]["search"] = str(self.folder)
-        return said
 
     @override
     def _folders(self) -> dict[str, Any]:

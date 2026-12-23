@@ -143,7 +143,7 @@ def rename_chat(history: Chats, body: dict[str, object]) -> tuple[dict[str, str]
         found = history.rename(key, title)
     except sqlite3.Error:
         LOG.exception("Could not update a chat database.")
-        return {"error": "Jarvis couldn't rename that chat."}, HTTPStatus.INTERNAL_SERVER_ERROR
+        return {"error": TEXTS["not_renamed"]}, HTTPStatus.INTERNAL_SERVER_ERROR
     if not found:
         return {"error": TEXTS["missing"]}, HTTPStatus.NOT_FOUND
     return {"chat": key, "title": title}, HTTPStatus.OK

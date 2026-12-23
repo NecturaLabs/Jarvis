@@ -16,6 +16,7 @@ mod logs;
 mod memory;
 mod migrate;
 mod overview;
+mod pace;
 mod performance;
 mod plugins;
 mod private;

@@ -13,14 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use home::{Home, Nowhere};
+use home::{Home, Nowhere, of_chat};
 use jarvis_agent::{
     groups,
-    setup::Setup,
     tool::{Asked, Desk, Done, Facts, Failed, Given, Group, How, Moment, Once, reported},
 };
 use jarvis_gate::Request;
-use jarvis_operations::{Channel, Front, Operation};
+use jarvis_operations::{Channel, Operation};
 use jarvis_records::{new_session, transcript::Transcript};
 use jarvis_services::Mode;
 use serde_json::{Value, json};
@@ -46,13 +45,11 @@ impl Chat {
     fn at(home: Home, session: &str) -> Self {
         let wire = Arc::new(Nowhere::default());
         let mut desk = home.desk(wire.clone());
-        let values = home.place.settings().unwrap().values;
-        let (front, mode) = (Front::Acp, Mode::Normal);
-        let setup = Setup::of(front, mode, false, &values, &home.place, "1.2.3").unwrap();
-        desk.offered = setup.tools.iter().map(|tool| tool.name.clone()).collect();
+        let tools = of_chat(Mode::Normal, &home).1;
+        desk.offered = tools.iter().map(|tool| tool.name.clone()).collect();
         Self {
             groups: groups::all(&desk.values, &desk.place, session),
-            tools: setup.tools,
+            tools,
             _home: home,
             desk,
             wire,

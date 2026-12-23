@@ -5453,30 +5453,6 @@ def test_words_the_owner_adds_while_it_works_are_remembered_with_the_request() -
     assert any("will it rain" in r and "and the weekend" in r for r in remembered)
 
 
-def test_the_thinking_effort_can_change_between_requests() -> None:
-    model = ScriptedModel([_say("One."), _say("Two."), _say("Three.")])
-    agent, _ = _agent(model, [])
-
-    agent.handle("one", NO_HOOKS)
-    agent.set_thinking(
-        ChatConfig(thinking="medium", thinking_tokens=300, thinking_raised_tokens=300)
-    )
-    agent.handle("two", NO_HOOKS)
-    agent.set_thinking(ChatConfig(thinking="none"))
-    agent.handle("three", NO_HOOKS)
-
-    assert model.thinking == [None, Thinking("medium", 300), None]
-
-
-def test_the_effort_the_next_request_starts_at_is_known_for_the_mode_the_agent_is_in() -> None:
-    agent, _ = _agent(ScriptedModel([]), [])
-
-    assert agent.thinking_effort("normal") == "none"
-    agent.set_thinking(ChatConfig(thinking="medium"))
-    assert agent.thinking_effort("normal") == "medium"
-    assert agent.thinking_effort("coding") is None  # another mode's is in its config
-
-
 # --- how much of a request later requests keep (memory_detail) ---------------------------------
 
 FULL = Limits(memory_detail="full")
@@ -6322,8 +6298,6 @@ def test_the_prompt_is_read_ahead_only_when_what_a_request_starts_with_changed()
     agent.set_system("You are Jarvis, briefer.")
     assert agent.prime_if_changed() is True
     assert agent.prime_if_changed() is False  # read once
-    agent.set_thinking(AgentConfig(thinking="low"))
-    assert agent.prime_if_changed() is True
 
 
 def test_a_new_day_reads_the_prompt_ahead_of_the_request() -> None:

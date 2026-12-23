@@ -18,7 +18,7 @@ TEXTS: Final[dict[str, str]] = contract.TEXTS["accounts"]
 
 def _owner_store(store: AuthStore | None, user: Identity) -> AuthStore | Reply:
     if store is None:
-        return {"error": "Access management is unavailable in local preview."}, HTTPStatus.NOT_FOUND
+        return {"error": TEXTS["local"]}, HTTPStatus.NOT_FOUND
     if not user.owner:
         return {"error": TEXTS["owner_only"]}, HTTPStatus.FORBIDDEN
     return store

@@ -9,7 +9,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
-  accounts and trusts the certificate authorities of your system. `start = "python"` under `[webchat]` goes back.
+  accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
+  compresses quiet chats. `start = "python"` under `[webchat]` goes back.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -323,6 +324,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
+  an account is missing or from an earlier version. A request that is not written as the standards have it is
+  refused, and the head of one has to come within 30 seconds. `--local` no longer takes `--page`.
 - The audit log keeps the words of a note (`remember`) only as their length and SHA-256, as it does for long-term
   memories. The request that asked for the note is still in it as you said it.
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
@@ -1501,6 +1505,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The settings `calculate`, `documents` and `about` under `[tools]`, with the Python code they chose. The program
   `jarvis-tools` works out every sum, makes every document of Jarvis Web and says what Jarvis is. A configuration that still has them works and gives a
   warning that names them.
+- `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
+  that starts `jarvisctl acp` has to start `jarvis acp` instead
+  ([ADR 0088](docs/adr/0088-the-terminal-client-is-the-only-acp-front.md)). `jarvisctl -p` stays.
+- Announcements no longer go into T3 Code, and Jarvis never runs its `t3` command or reads its folder. The `[acp]`
+  settings are gone, and the host no longer reads `chat.archive_keep`, which only `jarvisctl acp` used. A configuration
+  that still has them works and says that they can be removed.
+- The conversations that `jarvisctl acp` kept, in `~/.local/state/jarvis-host/acp-sessions/`, are deleted once they are
+  older than `privacy.keep_days`, or all at once by `jarvisctl forget --everything`. You may also delete the folder yourself.
 - The settings `engine` and `engine_accounts` under `[webchat]`, with the Python worker they chose. The Rust engine
   answers everyone in Jarvis Web. A configuration that still has them works and gives a warning that names them.
 - `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your
