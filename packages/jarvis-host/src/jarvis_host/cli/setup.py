@@ -1,7 +1,9 @@
 """`jarvisctl setup` and `jarvisctl spotify-login`: the config, the Strata profile and the units."""
 
 import contextlib
+import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -402,6 +404,23 @@ def _unseen(terminal: TextIO, ask: Callable[[], None]) -> Generator[None]:
             signal.signal(number, signal.SIG_DFL)
 
 
+@contextlib.contextmanager
+def _signalled() -> Generator[int]:
+    """Yield a file that can be read once a signal came, also one from before it was looked at.
+
+    Python runs a handler between its own steps. A signal in the moment before a read begins would
+    wait for a line that may never be typed.
+    """
+    news, tell = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    before = signal.set_wakeup_fd(tell, warn_on_full_buffer=False)
+    try:
+        yield news
+    finally:
+        signal.set_wakeup_fd(before)
+        os.close(news)
+        os.close(tell)
+
+
 def _typed_key() -> str:
     """Read one line from the terminal, which does not show what is typed meanwhile.
 
@@ -410,9 +429,14 @@ def _typed_key() -> str:
     """
     with _TTY.open(encoding="utf-8") as terminal, _TTY.open("w", encoding="utf-8") as prompt:
         try:
-            with _unseen(
-                terminal, lambda: print(said("key_prompt"), file=prompt, end="", flush=True)
+            with (
+                _signalled() as news,
+                _unseen(
+                    terminal, lambda: print(said("key_prompt"), file=prompt, end="", flush=True)
+                ),
             ):
+                while terminal not in select.select([terminal, news], [], [])[0]:
+                    os.read(news, 64)
                 return terminal.readline(KEY_INPUT_LIMIT + 2)
         except termios.error as exc:
             raise config.ConfigError(said("key_no_echo")) from exc

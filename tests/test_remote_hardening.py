@@ -730,8 +730,10 @@ def test_the_tty_prompt_reads_the_key_unechoed_and_restores_echo(
 
 # Run as the leader of a session of its own, as a shell is: starts the prompt in front of the
 # terminal, says each time whether the terminal shows what is typed, and brings it back once.
+# Given a signal, the prompt gets it in the moment before it waits: `map` leaves Python no step
+# between the two in which it would run the handler.
 _SHELL = """
-import fcntl, os, resource, signal, sys, termios, time
+import fcntl, functools, operator, os, resource, select, signal, sys, termios, time
 
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 signal.signal(signal.SIGTTOU, signal.SIG_IGN)
@@ -739,9 +741,13 @@ asker = os.fork()
 if not asker:
     os.setpgid(0, 0)
     os.tcsetpgrp(0, os.getpid())
-    signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+    for number in signal.SIGTTOU, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT:
+        signal.signal(number, signal.SIG_DFL)  # a shell has a job behind it ignore some
     resource.setrlimit(resource.RLIMIT_CORE, (1, 1))  # one byte: no dump, which takes long
     from jarvis_host.cli import setup
+    if sys.argv[1:]:
+        kill, wait = functools.partial(os.killpg, os.getpid(), int(sys.argv[1])), select.select
+        select.select = lambda *on: [*map(operator.call, (kill, functools.partial(wait, *on)))][1]
     print("key", setup._read_remote_key(), file=sys.stderr, flush=True)
     os._exit(0)
 
@@ -750,7 +756,7 @@ def shown():
     return bool(termios.tcgetattr(0)[3] & termios.ECHO)
 
 
-while shown():
+while not sys.argv[1:] and shown():
     time.sleep(0.01)
 print("asks", asker, file=sys.stderr, flush=True)
 _, status = os.waitpid(asker, os.WUNTRACED)
@@ -767,11 +773,11 @@ print("ended", os.waitstatus_to_exitcode(status), shown(), file=sys.stderr, flus
 
 
 @contextlib.contextmanager
-def _asked_in_a_shell() -> Generator[tuple[int, Callable[[], str]]]:
+def _asked_in_a_shell(*given: str) -> Generator[tuple[int, Callable[[], str]]]:
     """Yield the keys of a terminal where the prompt waits, and what reads the next line of news."""
     master, slave = os.openpty()
     shell = subprocess.Popen(
-        [sys.executable, "-c", _SHELL],
+        [sys.executable, "-c", _SHELL, *given],
         stdin=slave,
         stdout=slave,
         stderr=subprocess.PIPE,
@@ -798,6 +804,12 @@ def test_a_signal_at_the_key_prompt_ends_it_and_the_terminal_shows_typing_again(
         asker = int(news().removeprefix("asks "))
         os.kill(asker, number)
         assert news() == f"ended {-number} True"
+
+
+def test_a_signal_right_before_the_key_prompt_waits_ends_it_too() -> None:
+    with _asked_in_a_shell(str(signal.SIGTERM.value)) as (_keys, news):
+        assert news().startswith("asks ")
+        assert news() == f"ended {-signal.SIGTERM} True"
 
 
 def test_a_prompt_that_is_stopped_shows_typing_until_it_goes_on() -> None:
