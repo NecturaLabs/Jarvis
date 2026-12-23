@@ -17,8 +17,8 @@ CASES: dict[str, Any] = json.loads(
 @pytest.mark.parametrize("case", CASES["filled"])
 def test_a_definition_is_filled_in_as_the_cases_say(case: dict[str, Any]) -> None:
     given = case["given"]
-    read = operationdata._read(case["raw"])
-    made = read.fill(given) if isinstance(read, operationdata._Open) else read
+    read = operationdata.parts_of(case["raw"])
+    made = read.fill(given) if isinstance(read, operationdata.Open) else read
     assert json.dumps(made) == json.dumps(case["is"])
 
 
