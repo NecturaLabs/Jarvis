@@ -36,10 +36,11 @@ from jarvis.agent.narration import asks_thorough
 from jarvis.agent.turn import REPEATED, TurnState
 from jarvis.callgate import PATH_ARG, ApprovedCall
 from jarvis.failures import MAX_AUDIT_TEXT
-from jarvis.grounding import printed_paths, read_path
+from jarvis.grounding import printed_paths, read_path, unprinted
 from jarvis.jsonutil import obj
 from jarvis.memory import PRIVATE_ORIGINS
 from jarvis.operations import (
+    FileReference,
     OperationError,
     OperationStoppedError,
     Result,
@@ -303,15 +304,34 @@ class AgentCalls(AgentGate):
 
     def _printed(self, name: str, call: dict[str, Any], body: str) -> set[str] | None:
         """Return the paths Jarvis itself printed with a result: a listing's, a read file's own."""
-        if name in PRINTS_PATHS:
-            return printed_paths(name, body)
-        if name != READ_FILE:
+        if (path := self._file_read(name, call)) is not None:
+            return read_path(path)
+        return printed_paths(name, body) if name in PRINTS_PATHS else None
+
+    def _file_read(self, name: str, call: dict[str, Any]) -> str | None:
+        """Return the path of the one file a call read, as the model wrote it."""
+        if name not in {READ_FILE, "artifact_list"}:
             return None
         try:
-            args = self._arguments(obj(call.get("function")))
+            path = obj(self._arguments(obj(call.get("function")))).get(PATH_ARG)
         except ValueError, TypeError, RecursionError:
             return None
-        return read_path(obj(args).get(PATH_ARG))
+        return path if isinstance(path, str) else None
+
+    def _besides(
+        self, name: str, call: dict[str, Any], result: Result, body: str
+    ) -> tuple[tuple[FileReference, ...], str]:
+        """Return what of a result Jarvis printed itself, and the outside text besides it.
+
+        A path it printed may be acted on, unless that text names it too: the lines of a file, also
+        those a search shows, are for anyone to write (ADR 0042).
+        """
+        if (path := self._file_read(name, call)) is not None:
+            prose = result.prose if result.entries else body
+            return (FileReference(path, "", READ_FILE, "", path),), prose
+        if result.entries:
+            return result.entries, result.prose
+        return (), unprinted(name, body) if name in PRINTS_PATHS else ""
 
     def _remember_source(
         self, request: Request, call: dict[str, Any], result: Result, body: str, cap: int
@@ -341,7 +361,14 @@ class AgentCalls(AgentGate):
                 prose=result.prose if structural else "",
             )
         else:
-            request.saw(result.origin.value, body, printed=self._printed(name, call, body))
+            entries, prose = self._besides(name, call, result, body)
+            request.saw(
+                result.origin.value,
+                body,
+                printed=self._printed(name, call, body),
+                entries=entries,
+                prose=prose,
+            )
 
     def _delivered_outcome(
         self, turn: TurnState, call: dict[str, Any], result: Result, text: str, body: str

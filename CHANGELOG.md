@@ -41,6 +41,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
   Steam games and web pages, and change the PC's volume, media players and power. It is off by default: set
   `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also list your running programs and stop the one you mean. Python still watches them. It is off by
+  default: set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - `jarvis-tools` can also keep, find and forget long-term memories, in the same file and with the same answers
@@ -49,8 +51,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   days. A request waits at most a quarter of a second for its memories.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
-  (the terminal client's requests for them, too), saved and shared artifacts and the owner's pages. It passes the
-  terminal client's model calls to the model server, on the same PC or on your network, also those over the client's
+  (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
+  shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
+  calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. The
   Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
@@ -1364,6 +1367,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
+  server and its speech models before.
+- The first request in Jarvis Web after a start no longer reads every file of Jarvis's Python packages to find the
+  compiled ones. On a busy disk that took more than half a minute.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
@@ -1404,6 +1411,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   after Jarvis has read a page also an e-mail address, a phone number or a private address.
 - A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
   When a stopped command was not seen to end, Jarvis says that something of it may still be running.
+- A command in the background that you stop while it starts ends at once, and is never said to run. When it was not seen
+  to end, Jarvis says that something of it may still be running.
+- A server that `run_command` keeps in the background runs until it is stopped, its time is over or Jarvis ends, from
+  whichever window you asked for it.
+- When Jarvis is killed, the command it runs ends with it, and a `run_command` begins only once that is sure. What a
+  `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
@@ -2184,6 +2197,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- After Jarvis read a file, a listing or a page, a change to a file that you did not name is compared with everything it
+  read, also the lines of a search and the text of files it listed or opened. In a request that read more than 200,000
+  characters, only what you named is changed ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md), amended).
 - A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
   the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
   password of several words are masked to their end, too. A login that a long line of the log was cut in is masked

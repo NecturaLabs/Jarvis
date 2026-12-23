@@ -7,7 +7,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -39,6 +39,9 @@ from jarvis_host.pc.shell import (
     launcher_environment,
     run_in_scope,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 HOME = Path("/home/owner")
 ON = ShellConfig(enabled=True, timeout_s=20, memory_max_mib=512, cpu_percent=150, tasks_max=64)
@@ -690,6 +693,57 @@ def test_a_command_that_is_stopped_before_it_has_a_scope_never_starts(
     assert not began.exists()
 
 
+@pytest.mark.parametrize(
+    "start",
+    ["run_in_scope({command}, 'jarvis-shell-t', 60, 9)", "start_in_scope({command}, ())"],
+    ids=["waited for", "in the background"],
+)
+def test_a_command_ends_with_a_jarvis_that_is_killed(start: str, tmp_path: Path) -> None:
+    pid = tmp_path / "pid"
+    command = ["/bin/sh", "-c", f"echo $$ > {pid}.new; mv {pid}.new {pid}; exec sleep 60"]
+    script = (
+        "import time\nfrom jarvis_host.pc import shell\n"
+        f"shell.{start.format(command=command)}\ntime.sleep(60)\n"
+    )
+    with subprocess.Popen([sys.executable, "-c", script]) as jarvis:
+        try:
+            _until(pid.exists)
+            started = Path("/proc") / pid.read_text(encoding="ascii").strip()
+            assert _runs(started)
+        finally:
+            jarvis.kill()
+
+    _until(lambda: not _runs(started))
+
+
+def test_a_command_never_starts_when_jarvis_ended_before_it_was_tied(tmp_path: Path) -> None:
+    ran = tmp_path / "ran"
+    # Its parent is this shell and not the Jarvis that asked, as when that one is gone.
+    other = ["/bin/sh", "-c", '"$@"; exit 0', "other", *shell.tied(["touch", str(ran)])]
+
+    subprocess.run(other, check=True, timeout=20)
+    assert not ran.exists()
+
+    subprocess.run(shell.tied(["touch", str(ran)]), check=True, timeout=20)
+    assert ran.exists()
+
+
+def _runs(process: Path) -> bool:
+    """Whether it still runs. One that has ended keeps its entry where nobody collects orphans."""
+    try:
+        state = (process / "stat").read_text(encoding="ascii").rpartition(")")[2].split()[0]
+    except FileNotFoundError, ProcessLookupError:
+        return False
+    return state not in {"Z", "X"}
+
+
+def _until(done: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 20
+    while not done():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
 @dataclass
 class FakeSystemctl:
     """Answers `systemctl --user show` with each state in turn, the last one for ever."""
@@ -722,7 +776,21 @@ def test_the_scope_is_killed_then_waited_for_until_it_is_gone(
         "--signal=SIGKILL",
         "jarvis-shell-x.scope",
     ]
-    assert [call[2] for call in fake.calls[1:]] == ["show", "show", "show"]
+    assert [call[2] for call in fake.calls[1:]] == ["stop", "show", "show", "show"]
+
+
+def test_a_scope_that_was_left_empty_is_gone_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeSystemctl(["active"])
+
+    def answer(argv: list[str], **given: object) -> subprocess.CompletedProcess[str]:
+        if "stop" in argv:  # there is nothing in it to kill
+            fake.states = ["inactive"]
+        return fake(argv, **given)
+
+    monkeypatch.setattr(subprocess, "run", answer)
+    monkeypatch.setattr(shell, "STOP_WAIT_S", 0.2)
+
+    assert shell.end_scope("jarvis-shell-x")
 
 
 def test_a_failed_scope_counts_as_gone(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -66,6 +66,26 @@ def test_only_the_allowed_programs_and_their_folders_are_shown(tmp_path: Path) -
     assert not [path for path in shown if path.startswith(str(usr / "local"))]
 
 
+def test_only_what_can_be_a_program_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usr, records = _usr(tmp_path)
+    packages = usr / "lib/python3.14"
+    for name in ("a.py", "a.so", "liba.so.1.2", "a.node", "tool"):
+        (packages / name).write_bytes(b"\x7fELF")
+    (packages / "tool").chmod(0o755)
+    opened: list[str] = []
+
+    def noted(path: Path) -> bool:
+        opened.append(path.name)
+        return False
+
+    monkeypatch.setattr(usrview, "_is_program", noted)
+    usrview.build(usr, records)
+    assert {"a.so", "liba.so.1.2", "a.node", "tool"} <= set(opened)
+    assert "a.py" not in opened
+
+
 def test_packages_the_owner_added_stay_hidden_but_npm_stays(tmp_path: Path) -> None:
     usr, records = _usr(tmp_path)
 
