@@ -167,6 +167,8 @@ on:
       - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/web_answers_world.py"
+      - "tests/looked_up.py"
+      - "tests/fixtures/web/**"
       - "tests/test_workspace.py"
       - "tests/turn_*.py"
       - "tests/webchat_*.py"
@@ -323,6 +325,8 @@ on:
       - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/web_answers_world.py"
+      - "tests/looked_up.py"
+      - "tests/fixtures/web/**"
       - "tests/test_workspace.py"
       - "tests/turn_*.py"
       - "tests/webchat_*.py"
@@ -385,6 +389,7 @@ jobs:
         env:
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
         run: |
           set -euo pipefail
@@ -461,11 +466,12 @@ jobs:
         run: |
           set -euo pipefail
           host-rs/dist/jarvis-tools --version
-          uv run --no-sync pytest -q -p rust_web_plugin -m "not local" \
-            tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
-          uv run --no-sync pytest -q -p rust_web_plugin -p rust_web_answers_plugin -m "not local" \
+          uv run --no-sync pytest -q -m "not local" \
             tests/test_web_ops.py tests/test_web_leaves.py tests/test_web_addresses.py \
-            tests/test_webchat_web_state.py
+            tests/test_web_services.py tests/test_web_places.py tests/test_web_passages.py \
+            tests/test_web_zonetimes.py tests/test_browser_ops.py tests/test_coding_mode.py \
+            tests/test_guide_eval.py tests/test_webchat_web_state.py tests/test_webchat_gateway.py \
+            tests/test_webchat_gateway_filter.py tests/test_webchat_toolhost.py
           uv run --no-sync pytest -q tests/test_web_answers_program.py
 
       - name: Spotify's tests, with the program at work

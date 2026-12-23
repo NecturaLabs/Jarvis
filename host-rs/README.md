@@ -93,7 +93,7 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 | `tools-web/src/body.rs` | A body up to its limit, decompressed |
 | `tools-web/src/page.rs` | One page, picture or file, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
-| `tools-web/src/answers/` | Whole look-ups (`[tools] web_answers`): a search, a page, a Reddit thread and pictures in the words the model gets, and `World`, what they ask of their caller |
+| `tools-web/src/answers/` | Whole look-ups: a search, a page, a Reddit thread and pictures in the words the model gets, and `World`, what they ask of their caller |
 | `tools-web/src/reading.rs`, `passages.rs` | A page read once for a conversation, now or ahead, and the parts of a long one that best match what is looked for |
 | `tools-web/src/found.rs`, `zonetimes.rs` | The links of a conversation and their numbers, and the times of a page on the user's clock |
 | `toolbox/src/lookups.rs` | Those look-ups for one conversation, whose caller is asked through `lookups::Caller` |
@@ -423,10 +423,9 @@ uv run pytest -p front_plugin tests/test_webchat_service.py
 export JARVIS_CTL_PROGRAM=$PWD/host-rs/target/release/jarvis-ctl JARVIS_PLUGINS_PROGRAM=$PWD/host-rs/target/release/examples/plugins
 uv run pytest -p rust_plugins_plugin tests/test_plugins.py tests/test_pluginsync_git.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
-uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
-uv run pytest -p rust_web_plugin -p rust_web_answers_plugin tests/test_web_ops.py tests/test_web_leaves.py \
-  tests/test_web_addresses.py tests/test_webchat_web_state.py
-uv run pytest tests/test_web_answers_program.py
+uv run pytest tests/test_web_ops.py tests/test_web_leaves.py tests/test_web_addresses.py tests/test_web_services.py \
+  tests/test_web_places.py tests/test_web_passages.py tests/test_web_zonetimes.py tests/test_web_answers_program.py
+uv run pytest tests/test_webchat_web_state.py tests/test_webchat_gateway.py tests/test_webchat_gateway_filter.py
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
 uv run pytest tests/test_media_download.py tests/test_media_watch.py

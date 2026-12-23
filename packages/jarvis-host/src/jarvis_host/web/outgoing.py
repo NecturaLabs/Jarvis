@@ -1,37 +1,22 @@
-"""What a look-up may not carry off this PC: the check of every search and address first (#162).
+"""Which address nobody gave may not be opened: what a look-up may carry off this PC (#162).
 
-A search's query goes to the public engines behind SearXNG, which see and keep it. The model writes
-it, so text from a page, a tool result or PC audio could have it put something private there:
-the owner's details from the prompt, a token it saw. ADR 0009 accepted that channel until private
-data came into the conversation; its amendment (2026-12-08) puts this check in its place.
+What a search and the place of `time_now` and `weather` may carry is checked by the Rust program
+before it asks anybody (`cli-rs/outgoing`, ADR 0009 as amended on 2026-12-08): no secret, and after
+outside text no contact, no detail of the user and no quote of a kept memory. This side tells it
+whether there was any (`after_outside`).
 
-- Always refused: text shaped like a secret (`looks_secret`: a key, a token, a password in an
-  address, a long code, a card number). No search needs one.
-- Refused while outside text is in the request or the conversation it remembers: an e-mail address,
-  a phone number, an address on this PC or a private network, and the owner's own details as they
-  set them (`[owner]`: name, birthday, about). The owner may search for any of these on purpose,
-  so before outside text came in they go through.
-- Refused after outside text too: a query that repeats `MIN_QUOTE` characters or more of a kept
-  long-term memory word for word, unless the owner's own words of the request hold that run (they
-  asked for it). The memories checked are the few that share the most words with the query.
-
-The place of `time_now` and `weather` goes to a public weather service. It is checked too
-(`check_place`), but not for the owner's details and memories: the town they live in stands in both.
-
-An address the model names is checked too (`Addresses`), before `web_read`, the browser or a tool
-that opens or downloads one reaches it. It may carry no secret, unless that very address was given:
+An address the model names is checked here too (`Addresses`), before the browser or a tool that
+opens or downloads one reaches it. It may carry no secret, unless that very address was given:
 it stood in the user's own words, in a search's results, in a page or preview, in a file or in what
 a command printed in this conversation (`Given`). Such a one tells a site only what it knows. One
 with anything added to it is the model's own. An address on this PC is never refused. That no
 address holds the user's personal details is an instruction to the model, and no check.
 
-Values are compared in the plain form of `jarvis.grounding`: case, accents and punctuation do not
-hide one. Never a list of phrasings: the query's content is checked, not how it was asked.
+Never a list of phrasings: the content is checked, not how it was asked.
 """
 
 import bisect
 import hashlib
-import ipaddress
 import itertools
 import re
 import threading
@@ -42,45 +27,24 @@ from urllib.parse import urlsplit
 
 from jarvis import contract
 from jarvis.failures import MAX_AUDIT_TEXT
-from jarvis.grounding import MAX_KEPT, MIN_VALUE, RUN_WORDS, plain
+from jarvis.grounding import MAX_KEPT
 from jarvis.longterm.store import looks_secret, luhn
 from jarvis.operations import OperationRefusedError, current_request
 from jarvis.redact import redact
-from jarvis.web.guard import is_public
 from jarvis.web.page import canonical, is_one_word
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Iterable, Iterator
 
     from jarvis.operations import Operation
     from jarvis_host.web.found import Found
 
-_RULES: Final = contract.WEB["outgoing"]  # `cli-rs/outgoing` holds a look-up to the same ones
+_RULES: Final = contract.WEB["outgoing"]  # as `cli-rs/outgoing` has them
 _SAID: Final[dict[str, str]] = _RULES["said"]
 _KEY_LIKE = _SAID["secret"]
 _TOO_LONG = _SAID["long"]
-_PHONE: Final[dict[str, int]] = _RULES["phone_digits"]
-_LOCAL_NAMES: Final[list[str]] = _RULES["local_names"]
-MIN_COLONS = 2  # of an IPv6 address
-MIN_QUOTE: Final[int] = _RULES["quote_characters"]  # of a kept memory, in plain form
 # Characters of the longest text that is looked at, as `_shown` has it.
 MAX_SHOWN: Final[int] = _RULES["shown_characters"]
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-# Digits with at most two spaces, dots, dashes or brackets between two of them, nine or more.
-_DIGITS = re.compile(
-    rf"(?<![\w.])\+?\(?\d(?:[ .()-]{{0,2}}\d){{{_PHONE['least'] - 1},{_PHONE['most'] - 1}}}(?![\w])"
-)
-_IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
-_IPV6_RUN = re.compile(r"[\w:.]+")
-_IPV6_ENDS = re.compile(r"[:._]|$")
-_IPV6_LONGEST = 45  # characters, with an IPv4 address at its end
-# Where addresses are given out. One in them is read whole; elsewhere its first group may be a word.
-_IPV6_USED = tuple(map(ipaddress.IPv6Network, ("2000::/3", "64:ff9b::/96", "::ffff:0:0/96")))
-_LOCAL_NAME = re.compile(
-    r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\."
-    rf"(?:{'|'.join(map(re.escape, _LOCAL_NAMES))}))(?![\w-])",
-    re.IGNORECASE,
-)
 
 
 def _spans(spans: Iterable[str]) -> frozenset[str]:
@@ -102,7 +66,6 @@ _RUN_OF_WORD = re.compile(r"\w+")
 # The full stop of Chinese and Japanese, which a browser takes for a dot.
 _FULL_STOP = re.compile(r"(?<=\w)\u3002(?=\w)")
 _HYPHEN: Final = "\u2010"  # also what NFKC makes of the one that keeps a line together
-_DASHES: Final = str.maketrans(dict.fromkeys("\u2012\u2013\u2014\u2212", "-"))
 
 
 def _shown(text: str) -> tuple[str, ...]:
@@ -157,150 +120,6 @@ def _alike(text: str) -> str:
     return _FULL_STOP.sub(".", _RUN_OF_WORD.sub(latin, text))
 
 
-def _local_address(text: str) -> bool:
-    """Whether `text` names this PC or a private network.
-
-    By a local host name, or an IP address that is not a public one (`jarvis.web.guard.is_public`).
-    """
-    if _LOCAL_NAME.search(text):
-        return True
-    return any(map(_private_ipv4, _IPV4.findall(text))) or any(
-        map(_private_ipv6, _IPV6_RUN.findall(text))
-    )
-
-
-def _private_ipv4(text: str) -> bool:
-    """Whether four numbers are a private address, also as `010.0.0.1`."""
-    try:
-        address = ipaddress.IPv4Address(
-            ".".join(part.lstrip("0") or "0" for part in text.split("."))
-        )
-    except ValueError:
-        return False
-    return not is_public(str(address))
-
-
-def _private_ipv6(run: str) -> bool:
-    """Whether a run of words, colons and dots holds a private address.
-
-    A word and a colon may stand before it (`ip:fe80::1`) and a colon behind it, as in a log.
-    """
-    if run.count(":") < MIN_COLONS:
-        return False
-    ends = [found.start() for found in _IPV6_ENDS.finditer(run)]
-    after = 0
-    for start in (0, *(end + 1 for end in ends)):
-        if start < after:
-            continue
-        for end in reversed([e for e in ends if start < e <= start + _IPV6_LONGEST]):
-            address = _ipv6(run[start:end])
-            if address is None:
-                continue
-            if not is_public(str(address)):
-                return True
-            if any(address in network for network in _IPV6_USED):
-                after = end
-            break
-    return False
-
-
-def _ipv6(text: str) -> ipaddress.IPv6Address | None:
-    try:
-        address = ipaddress.IPv6Address(text)
-    except ValueError:
-        return None
-    # `::add` and `::` are of C++ or CSS. Of the addresses that begin so, only `::1` is used.
-    return None if int(address) >> 32 == 0 and int(address) != 1 else address
-
-
-def _phone(text: str) -> bool:
-    """Whether `text` holds a phone number: nine to sixteen digits written as one.
-
-    As a phone number is written: with a leading plus, a dash, dot or bracket, in one run, or in
-    groups split by spaces that start with a trunk 0 ("020 7946 0958"). Numbers split by spaces
-    alone and not starting with 0 are years, sizes and counts ("2024 2025 2026"). With the longer
-    dashes it has to start with a plus or a 0: ranges of years and prices are written with them.
-    """
-    for found in _DIGITS.findall(text):
-        if len(re.sub(r"\D", "", found)) < _PHONE["least"]:
-            continue
-        if found.startswith(("+", "(", "0")) or any(c in found for c in ".-()") or " " not in found:
-            return True
-    dashed = text.translate(_DASHES)
-    return dashed != text and any(
-        found.lstrip("(").startswith(("+", "0")) for found in _DIGITS.findall(dashed)
-    )
-
-
-def _carries(query: str, value: str) -> bool:
-    """Whether `query` holds `value` whole, or a run of `RUN_WORDS` of its words, in plain form."""
-    wanted = plain(value)
-    if len(wanted.strip()) < MIN_VALUE:
-        return False
-    asked = plain(query)
-    if wanted in asked:
-        return True
-    words = wanted.split()
-    return any(
-        f" {' '.join(words[start : start + RUN_WORDS])} " in asked
-        for start in range(len(words) - RUN_WORDS + 1)
-    )
-
-
-def quotes(query: str, kept: str, said: str = "") -> bool:
-    """Whether `query` repeats `MIN_QUOTE` characters or more of `kept` word for word.
-
-    In plain form, so case and punctuation hide nothing. A run that the owner's own words `said`
-    also hold doesn't count.
-    """
-    asked, held, own = plain(query), plain(kept), plain(said)
-    return any(
-        (run := asked[start : start + MIN_QUOTE]) in held and run not in own
-        for start in range(len(asked) - MIN_QUOTE + 1)
-    )
-
-
-def refusal(
-    query: str,
-    *,
-    mine: Iterable[str],
-    outside: bool,
-    kept: Iterable[str] = (),
-    said: str = "",
-) -> str:
-    """Return why `query` may not be sent to the search engines, or "" when it may.
-
-    `mine` are the owner's own details as they set them; `outside` says outside text is in the
-    request or the conversation it remembers; `kept` are long-term memories, and `said` the owner's
-    own words of the request (`quotes`). The reason names the kind of text, never the text.
-    """
-    if len(query) > MAX_SHOWN:
-        return _TOO_LONG
-    forms = _forms(query)
-    if any(len(form) > MAX_SHOWN for form in forms):
-        return _TOO_LONG
-    alike = tuple(dict.fromkeys((*forms, *map(_alike, forms))))
-    if any(_holds_secret(form) for form in alike):
-        return _KEY_LIKE
-    if not outside:
-        return ""
-    mine, kept = [value for value in mine if value], list(kept)
-    checks: tuple[tuple[Callable[[str], object], tuple[str, ...], str], ...] = (
-        (_EMAIL.search, alike, _SAID["email"]),
-        # Before phone numbers: an IP address's digits look like one.
-        (_local_address, alike, _SAID["address"]),
-        (_phone, forms, _SAID["phone"]),
-        (lambda form: any(_carries(form, v) for v in mine), alike, _SAID["detail"]),
-        (lambda form: any(quotes(form, k, said) for k in kept), alike, _SAID["quote"]),
-    )
-    return next((why for found, ways, why in checks if any(map(found, ways))), "")
-
-
-def search_refused(why: str) -> str:
-    """Return what the model is told of a search that was not sent."""
-    return _SAID["search"].format(why=why)
-
-
 def after_outside() -> bool:
     """Whether outside text may steer what is sent now.
 
@@ -310,19 +129,6 @@ def after_outside() -> bool:
     request = current_request()
     return request is None or request.foreign or bool(request.outside)
 
-
-def check_place(place: str) -> None:
-    """Refuse a place that the weather service may not be sent.
-
-    Raises:
-        OperationRefusedError: `place` holds a secret, or after outside text an e-mail address, a
-            phone number or a private address.
-    """
-    if why := refusal(place, mine=(), outside=after_outside()):
-        raise OperationRefusedError(_SAID["place"].format(why=why))
-
-
-# --- addresses ------------------------------------------------------------------------------
 
 # Characters of the longest address that is remembered as given.
 MAX_ADDRESS: Final[int] = _RULES["given"]["characters"]
@@ -418,7 +224,7 @@ class Given:
         self._seen: dict[str, None] = {}
         self._words = ""  # the user's own
         self.web = False  # whether text of the web is in the conversation
-        # What was added since the Rust program was told, where it keeps them too (`rustanswers`).
+        # What was added since the Rust program was told, where it keeps them too (`links`).
         self.new: dict[str, None] | None = None
         self._lock = threading.Lock()
 

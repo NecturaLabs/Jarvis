@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 import httpx
 import pytest
+from looked_up import Asked, Made, html, needs_program, web_programs, wire
 from PIL import Image
+from rust_relay import RELAYED
 from test_web_browser import FakeAgentBrowser, FakeProxy, Timers
 from test_web_browser import Page as ShownPage
 
@@ -33,13 +35,11 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.redact import typed
 from jarvis.transcript import Transcript
-from jarvis.web.page import Page, PageReader
 from jarvis_host import toolprogram
 from jarvis_host.media import watch
 from jarvis_host.web import browserops
 from jarvis_host.web.browser import Browser, BrowserError
 from jarvis_host.web.found import Found
-from jarvis_host.web.searxng import Hit, ImageHit, Searched, Searxng
 from jarvis_host.webchat import childio, download, toolhost, webconfig, webfilter
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.verification import CHANGES_SAVED, UNCERTAIN
@@ -51,6 +51,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.operations import Registry
+
+__all__ = ["web_programs"]  # asks the program from here
 
 
 GUIDES = {"coding-workspace", "frontend-design", "security-guidance"}
@@ -111,6 +113,9 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         workspace=str(root), read_roots=roots, write_roots=roots, hidden_allow=[]
     )
     monkeypatch.setattr(webconfig, "web_files", lambda _: files)
+    wire(monkeypatch, Made().client())
+    if not RELAYED:  # the time comes from the program, and most tests need no more than an answer
+        monkeypatch.setattr(Asked, "_clocked", lambda *_: Result("Noon."))
     monkeypatch.setattr(watch, "RELAY", None)  # set for its whole process, which here is ours
     began: list[tuple[Host, threading.Thread]] = []
     ends: list[TextIO] = []
@@ -579,7 +584,7 @@ def test_a_file_of_the_chat_gives_an_address_until_a_page_was_read(
 ) -> None:
     found = Found()
     if after_page:
-        found.take(0, "A page.")
+        found.given.from_web("A page.")
     host = serve(web_state=snapshot_web_state(found))
     host.next("ready")
     link = "https://files.example/?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
@@ -652,22 +657,17 @@ def test_the_newest_state_of_the_searches_is_told_last(
     assert [host.next("result")["web_state"] for _ in range(2)] == ["1", "2"]
 
 
-def test_the_rust_program_does_what_the_settings_give_it_where_the_sandbox_has_it(
+def test_the_rust_program_is_asked_where_the_sandbox_has_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    assert toolhost.program(["web"]) is None
+    assert toolhost.program(["gate"]) is None
     there = tmp_path / "jarvis-tools"
     there.touch()
     monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
-    for given, web in (
-        (["web"], "rust"),
-        (["web", "spotify"], "rust"),
-        ([], "python"),
-        (None, "python"),
-    ):
+    for given, gate in ((["gate"], "compare"), (["spotify"], "python"), (None, "python")):
         tools = toolhost.program(given)
         assert tools is not None
-        assert tools.web == web
+        assert tools.gate == gate
         assert (tools.spotify, tools.program) == ("python", str(there))
 
 
@@ -736,24 +736,19 @@ def test_a_search_of_earlier_chats_leaves_out_the_one_in_progress(
 _PAGE = "https://tides.example/source"
 
 
-def _pages(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Put a page in place of each that is read, and return the addresses."""
-    reads: list[str] = []
-
-    def read(_reader: PageReader, url: str, **_more: object) -> Page:
-        reads.append(url)
-        return Page(url, "Tides", "High water is at noon.")
-
-    monkeypatch.setattr(PageReader, "read", read)
-    return reads
+def _pages(monkeypatch: pytest.MonkeyPatch, *urls: str) -> Made:
+    """Put a made-up web in place of the real one, where a search finds `_PAGE`."""
+    web = Made([{"title": "Tides", "url": _PAGE, "content": "Summary"}])
+    web.pages = {url: html("Tides", "High water is at noon.") for url in (_PAGE, *urls)}
+    wire(monkeypatch, web.client())
+    return web
 
 
+@needs_program
 def test_the_next_request_reads_an_earlier_search_result_by_its_number(
     serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reads = _pages(monkeypatch)
-    listed = Searched([Hit("Tides", _PAGE, "Summary")], [])
-    monkeypatch.setattr(Searxng, "find", lambda *_a, **_k: listed)
+    web = _pages(monkeypatch)
 
     def request(state: str, name: str, **args: object) -> dict[str, Any]:
         host = serve(web_state=state)
@@ -765,45 +760,44 @@ def test_the_next_request_reads_an_earlier_search_result_by_its_number(
     assert request(found["web_state"], "web_read", result=1)["ok"]
     assert not request("", "web_read", result=1)["ok"]
     # The search read its first result ahead, and no page is kept for the next request.
-    assert reads == [_PAGE, _PAGE]
+    assert web.read() == [_PAGE, _PAGE]
 
 
+@needs_program
 def test_a_link_the_user_typed_is_never_stored(
     serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reads, link = _pages(monkeypatch), "https://tides.example/typed?proof=do-not-store-this"
+    link = "https://tides.example/typed?proof=do-not-store-this"
+    web = _pages(monkeypatch, link)
     host = serve()
     host.next("ready")
     host.send(words=f"Read {link}")
     read = host.call("web_read", url=link)
-    assert (read["ok"], reads) == (True, [link])
+    assert (read["ok"], web.read()) == (True, [link])
     assert json.loads(read["web_state"])
     assert "do-not-store-this" not in read["web_state"]
 
 
+@needs_program
 def test_only_a_picture_a_search_found_is_shown(
     serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     drawn = io.BytesIO()
     Image.new("RGB", (32, 12), "red").save(drawn, format="PNG")
-    hits = [ImageHit("Tide table", f"{_PAGE}.png", _PAGE, 32, 12)]
-    reads: list[str] = []
-
-    def picture(_reader: PageReader, url: str, **_more: object) -> bytes:
-        reads.append(url)
-        return drawn.getvalue()
-
-    monkeypatch.setattr(Searxng, "images", lambda *_a, **_k: hits)
-    monkeypatch.setattr(PageReader, "picture", picture)
+    web, link = Made(), f"{_PAGE}.png"
+    web.pictures = [{"title": "Tide table", "img_src": link, "url": _PAGE, "resolution": "32x12"}]
+    body = httpx.ByteStream(drawn.getvalue())
+    web.pages[link] = httpx.Response(200, headers={"content-type": "image/png"}, stream=body)
+    wire(monkeypatch, web.client())
     other = serve()
     other.next("ready")
     assert not other.call("show_image", image_id="i1")["ok"]
-    assert not reads
+    assert not web.read()
     host = serve()
     host.next("ready")
     assert host.call("image_search", query="tide table")["ok"]
     shown = host.call("show_image", image_id="i1")
-    assert (shown["ok"], reads) == (True, [f"{_PAGE}.png"])
+    assert (shown["ok"], web.read()) == (True, [link])
     page = json.loads(capsys.readouterr().out)
     assert page["caption"] == "Tide table · tides.example"
     with Image.open(io.BytesIO(base64.b64decode(page["shown_image"]))) as image:

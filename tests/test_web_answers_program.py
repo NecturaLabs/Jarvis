@@ -1,13 +1,18 @@
-"""The look-ups that the Rust program answers whole, beside Python: the same words and record.
+"""Whole conversations of the web tools with the Rust program (ADR 0072), and what may go wrong.
 
 Runs with the test build of the program: `JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/
-relayed`. The web is made up by `web_answers_world.py`. `JARVIS_WEB_SEEDS=<first>:<last>` sends
-other conversations through both. See ADR 0072.
+relayed`. The web is made up by `web_answers_world.py`. `fixtures/web/look_ups.json` holds what was
+said in 160 conversations when Python and Rust both answered them, and agreed: whole for the first
+eight, a digest of each call for the others. After a deliberate change of the words,
+`JARVIS_WEB_KEEP=1` writes it anew; read what changed in the first eight.
 """
 
 from __future__ import annotations
 
 import functools
+import hashlib
+import html
+import json
 import os
 import random
 import re
@@ -16,11 +21,13 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Final, override
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from looked_up import number
 from rust_relay import RELAYED, Handled, Relay, World
 from waiting import wait_until
 from web_answers_world import WHY, WORDS, Web, calls, luck, run
@@ -36,30 +43,27 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.pictures import PictureCache
-from jarvis.web.page import Page, PageReader
+from jarvis.web.page import NO_TEXT, NoTextError, Page
 from jarvis_host.reader.lookups import reason
-from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.web import rustanswers
-from jarvis_host.web.arctic import ArcticShift
-from jarvis_host.web.found import SAID, Found
-from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients, WebOps
-from jarvis_host.web.rustanswers import PART, SEARCHES, RustWebOps
-from jarvis_host.web.rustclients import RustArchive, RustPages, RustSearch, RustTools
-from jarvis_host.web.searxng import Searxng
+from jarvis_host.web import links
+from jarvis_host.web import ops as web_ops
+from jarvis_host.web.found import Found
+from jarvis_host.web.links import SEARCHES, Talk
+from jarvis_host.web.ops import PART, WebOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
-    from pathlib import Path
 
-    from jarvis.pictures import Picture
+    from jarvis.web.page import Body
+    from jarvis_host.toolprogram import ToolProgram
 
 pytestmark = pytest.mark.skipif(not RELAYED, reason="needs the program's test build")
 
-FIRST, LAST = map(int, os.environ.get("JARVIS_WEB_SEEDS", "0:160").split(":"))
+KEPT: Final = Path(__file__).with_name("fixtures") / "web" / "look_ups.json"
+SEEDS: Final = 160
 AT_ONCE: Final = 20  # conversations of one test
 SERVICE: Final = "http://127.0.0.1:1"  # where nobody listens, should a request not end here
-# A pause the archive asked for runs down while the other language is at work.
+# A pause the archive asked for runs down while the test goes on.
 _SECONDS = re.compile(r"about \d+ seconds|in \d+ seconds")
 _HALF = re.compile(r"[\ud800-\udfff]")
 
@@ -91,48 +95,8 @@ def _net(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Net]:
     net.close()
 
 
-class Counted(RustWebOps):
-    """The program's answers, with the calls that it had none for."""
-
-    left: int = 0
-
-    @override
-    def _said(
-        self, name: str, args: dict[str, Any], seen: dict[int, Picture] | None = None
-    ) -> dict[str, Any] | None:
-        said = super()._said(name, args, seen)
-        self.left += said is None
-        return said
-
-
-def python_ops(net: Net, config: Config, **more: Any) -> WebOps:  # ruff: ignore[any-type] - `WebOps`' own
-    http = net.client
-    clients = Clients(
-        Searxng(SERVICE, http),
-        OpenMeteo(http),
-        ArcticShift(http, gap=0.0, sleep=lambda _s: None),
-        PageReader(http),
-    )
-    return WebOps(config, clients, **more)
-
-
-def rust_ops(
-    net: Net,
-    config: Config,
-    *,
-    kind: type[Counted] = Counted,
-    stopped: Callable[[], bool] | None = None,
-    **more: Any,  # ruff: ignore[any-type] - `WebOps`' own
-) -> Counted:
-    tools = RustTools(net.program, stopped)
-    clients = Clients(
-        RustSearch(SERVICE, tools),
-        OpenMeteo(net.client),
-        RustArchive(tools, lambda: net.client),
-        RustPages(RustTools(net.program), lambda: net.client),
-        tools,
-    )
-    return kind(config, clients, **more)
+def ops_of(net: Net, config: Config, **more: Any) -> WebOps:  # ruff: ignore[any-type] - `WebOps`' own
+    return WebOps(config, net.program, **more)
 
 
 def _told(name: str, call: Callable[[], object], cache: Path) -> dict[str, object]:
@@ -156,7 +120,7 @@ def _told(name: str, call: Callable[[], object], cache: Path) -> dict[str, objec
             "note": said.note,
             "caption": said.caption,
             "picture": said.picture.removeprefix(str(cache)),
-            "looks": [(one.name, one.mime, one.width, one.height, one.data) for one in said.looks],
+            "looks": [(one.name, one.mime, one.width, one.height) for one in said.looks],
         }
     return {
         name: _plain(value) if isinstance(value, str) else value for name, value in told.items()
@@ -167,8 +131,8 @@ def _plain(text: str) -> str:
     return _SECONDS.sub("some seconds", _HALF.sub("\ufffd", text))
 
 
-def _conversation(net: Net, seed: int, make: Callable[..., WebOps], folder: Path) -> dict[str, Any]:
-    """Return what every call of the seed's conversation says, and what is left of it."""
+def _conversation(net: Net, seed: int, folder: Path) -> list[Any]:
+    """Return what every call of the seed's conversation says, asks and leaves, as JSON has it."""
     net.web = web = Web(seed)
     rng = random.Random(f"{seed} settings")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same each time
     research = ResearchConfig(
@@ -188,7 +152,7 @@ def _conversation(net: Net, seed: int, make: Callable[..., WebOps], folder: Path
     found = Found()
     if luck(rng, 0.6):
         found.leaves = web.leaves
-    ops = make(
+    ops = ops_of(
         net,
         config,
         clock=lambda: now,
@@ -203,6 +167,7 @@ def _conversation(net: Net, seed: int, make: Callable[..., WebOps], folder: Path
             "the owner keeps a kettle of steel in Hamburg",
             " ".join(WORDS[:9]),
         ],
+        turn=_turned,
     )
     ops.check_sources = luck(rng, 0.3)
     ops.knows_given = luck(rng, 0.8)
@@ -214,31 +179,71 @@ def _conversation(net: Net, seed: int, make: Callable[..., WebOps], folder: Path
     for name, args in calls(web, 12):
         with request_scope(foreign=foreign, words="" if foreign else words):
             said = _told(name, functools.partial(run, operations[name], args), folder)
-        record = found.record()
-        told.append((name, args, said, record, sorted(web.sent), sorted(web.asked)))
+        call = {"call": (name, args), "said": said, "record": _whole(found.record())}
+        told.append({**call, "sent": sorted(web.sent), "asked": sorted(web.asked)})
         web.sent.clear()
         web.asked.clear()
-    return {"told": told, "left": getattr(ops, "left", 0)}
+    return json.loads(json.dumps(told, default=str))
 
 
-# Of a made-up time such as "2026 0:15 AEDT". Outside the tests it is no more than a warning.
-@pytest.mark.filterwarnings("ignore:tzname:dateutil.parser.UnknownTimezoneWarning")
-@pytest.mark.parametrize("first", range(FIRST, LAST, AT_ONCE))
-def test_both_languages_say_the_same_of_the_same_web(net: Net, tmp_path: Path, first: int) -> None:
-    for seed in range(first, min(first + AT_ONCE, LAST)):
-        python = _conversation(net, seed, python_ops, tmp_path / "python")
-        rust = _conversation(net, seed, rust_ops, tmp_path / "rust")
-        assert rust["left"] == 0, seed
-        for number, (one, other) in enumerate(zip(python["told"], rust["told"], strict=True)):
-            expected, given = _shown(one), _shown(other)
-            for about, value in expected.items():
-                assert given[about] == value, (f"seed {seed}, call {number}", about, one[:2])
+def _turned(body: Body) -> Page:
+    """Return a page of the made-up web without the parts of a page reader that may change.
+
+    Raises:
+        NoTextError: it shows none.
+    """
+    text = body.data.decode(body.encoding or "utf-8", "replace")
+    if "html" not in body.kind:
+        return Page(body.url, "", text)
+    title = re.search(r"<title>(.*?)</title>", text, re.DOTALL)
+    own = re.search(r'og:image" content="(.*?)"', text)
+    shown = re.findall(r'<img src="(.*?)" alt="(.*?)"', text, re.DOTALL)
+    text = re.sub(r"<script>.*?</script>|<head>.*?</head>", "", text, flags=re.DOTALL)
+    text = html.unescape(re.sub(r"</(?:p|h2|li|ul)>", "\n", text).replace("\n\n", "\n"))
+    text = re.sub(r"</?(?:html|body|article|div|p|h2|ul|li|img)\b[^>]*>", "", text).strip()
+    if not text:
+        raise NoTextError(NO_TEXT, url=body.url)
+    return Page(
+        body.url,
+        html.unescape(title[1]) if title else "",
+        text,
+        own[1] if own else "",
+        tuple((address, html.unescape(words)) for address, words in shown),
+    )
 
 
-def _shown(told: tuple[Any, ...]) -> dict[str, Any]:
-    name, args, said, record, sent, asked = told
-    record = {kind: _whole(value) for kind, value in record.items()}
-    return {"call": (name, args), "said": said, "record": record, "sent": sent, "asked": asked}
+def _digest(call: object) -> str:
+    said = json.dumps(call, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(said.encode()).hexdigest()[:12]
+
+
+@pytest.mark.parametrize("first", range(0, SEEDS, AT_ONCE))
+def test_the_words_stay_what_both_languages_said(net: Net, tmp_path: Path, first: int) -> None:
+    kept = json.loads(KEPT.read_text(encoding="utf-8"))
+    for seed in range(first, first + AT_ONCE):
+        told = _conversation(net, seed, tmp_path)
+        digests = [_digest(call) for call in told]
+        if os.environ.get("JARVIS_WEB_KEEP"):
+            kept["digests"][str(seed)] = digests
+            if str(seed) in kept["said"]:
+                kept["said"][str(seed)] = [call["said"] for call in told]
+            continue
+        for at, whole in enumerate(kept["said"].get(str(seed), [])):
+            assert told[at]["said"] == whole, (f"seed {seed}, call {at}", told[at]["call"])
+        assert digests == kept["digests"][str(seed)], seed
+    if os.environ.get("JARVIS_WEB_KEEP"):
+        KEPT.write_text(_lines(kept), encoding="utf-8")
+
+
+def _lines(kept: dict[str, dict[str, object]]) -> str:
+    """Return the file with a line for each conversation."""
+    parts = (
+        f'"{part}": {{\n'
+        + ",\n".join(f'"{seed}": {json.dumps(one, ensure_ascii=False)}' for seed, one in of.items())
+        + "\n}"
+        for part, of in kept.items()
+    )
+    return "{" + ",\n".join(parts) + "}\n"
 
 
 def _whole(value: Any) -> Any:  # ruff: ignore[any-type] - any JSON
@@ -251,37 +256,6 @@ def _whole(value: Any) -> Any:  # ruff: ignore[any-type] - any JSON
             return {name: _whole(one) for name, one in value.items()}
         case _:
             return value
-
-
-class Flighty(Counted):
-    """The program's answers, but for some calls that Python does itself, as after a crash."""
-
-    rng = random.Random("which")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same each time
-
-    @override
-    def _said(
-        self, name: str, args: dict[str, Any], seen: dict[int, Picture] | None = None
-    ) -> dict[str, Any] | None:
-        return super()._said(name, args, seen) if luck(self.rng, 0.5) else None
-
-
-def test_a_conversation_goes_on_in_the_other_language_at_any_call(
-    net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def flighty(net: Net, config: Config, **more: Any) -> WebOps:  # ruff: ignore[any-type] - `WebOps`' own
-        return rust_ops(net, config, kind=Flighty, **more)
-
-    # A post that could not be had is left alone for a while by the language that asked.
-    monkeypatch.setattr(Web, "fails", False)
-    for seed in range(1000, 1020):
-        python = _conversation(net, seed, python_ops, tmp_path / "python")
-        both = _conversation(net, seed, flighty, tmp_path / "both")
-        for number, (one, other) in enumerate(zip(python["told"], both["told"], strict=True)):
-            expected, given = _shown(one), _shown(other)
-            # Which results are not read yet is said by the pages kept, which a crash takes along.
-            offers = SAID["others"] in expected["said"]["text"] + given["said"]["text"]
-            for about in ("record",) if offers else ("said", "record"):
-                assert given[about] == expected[about], (f"seed {seed}, call {number}", one[:2])
 
 
 PAGE: Final = "https://kettles.example/descale"
@@ -329,14 +303,13 @@ def _config(**research: Any) -> Config:  # ruff: ignore[any-type] - any setting
 def test_a_result_number_opens_nothing_an_address_could_not(net: Net) -> None:
     _small_web(net)
     found = Found()
-    ops = rust_ops(net, _config(), found=found)
-    found.listed.add(["http://127.0.0.1:8080/admin", "http://localhost/", "file:///etc/passwd"])
+    ops = ops_of(net, _config(), found=found)
+    number(found.listed, "http://127.0.0.1:8080/admin", "http://localhost/", "file:///etc/passwd")
 
-    for number in (1, 2, 3):
+    for result in (1, 2, 3):
         with pytest.raises(OperationError, match="could not be read"):
-            _run(ops, "web_read", result=number)
+            _run(ops, "web_read", result=result)
     assert net.web.sent == []
-    assert ops.left == 0
 
 
 @pytest.mark.parametrize("status", [200, 403])
@@ -351,7 +324,7 @@ def test_a_page_read_ahead_for_a_forgotten_conversation_is_not_kept(net: Net, st
 
     _small_web(net, page=held)
     found = Found()
-    ops = rust_ops(net, _config(read_ahead=1), found=found)
+    ops = ops_of(net, _config(read_ahead=1), found=found)
     _run(ops, "web_search", query="kettle")
     assert asked.wait(5)
 
@@ -365,13 +338,12 @@ def test_a_page_read_ahead_for_a_forgotten_conversation_is_not_kept(net: Net, st
 
     _small_web(net, page=lambda: _page("New words of the page. " * 20))
     assert "New words" in _run(ops, "web_read", url=PAGE).text
-    assert ops.left == 0
 
 
 def test_a_crash_loses_no_link_and_the_next_call_is_answered(net: Net) -> None:
     _small_web(net, PAGE, "https://tea.example/")
     found = Found()
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
     _run(ops, "web_search", query="kettle")
     before = found.record()
 
@@ -383,21 +355,23 @@ def test_a_crash_loses_no_link_and_the_next_call_is_answered(net: Net) -> None:
     assert _run(ops, "web_search", query="tea").text.count("\n3. T0") == 1
 
 
-def test_a_program_that_ends_with_the_call_leaves_it_to_python(net: Net) -> None:
-    ops = rust_ops(net, _config())
+def test_a_program_that_ends_with_the_call_fails_that_call_alone(net: Net) -> None:
+    ops = ops_of(net, _config())
 
     def kill() -> httpx.Response:
-        if not net.web.sent[1:]:  # when the program asks, and not Python after it
+        if not net.web.sent[1:]:
             os.kill(net.program.pid, signal.SIGKILL)
         return _page("Descale with citric acid. " * 20)
 
     _small_web(net, page=kill)
     _run(ops, "web_search", query="kettle")
+    with pytest.raises(OperationError, match="couldn't be read"):
+        _run(ops, "web_read", result=1)
+    assert net.web.sent == [PAGE]  # it is not asked for again
     assert "citric acid" in _run(ops, "web_read", result=1).text
-    assert ops.left == 1
 
 
-def test_without_a_program_look_ups_run_side_by_side_in_python(net: Net, tmp_path: Path) -> None:
+def test_pages_are_read_side_by_side(net: Net) -> None:
     together = threading.Barrier(3, timeout=5)
 
     def page() -> httpx.Response:
@@ -405,12 +379,7 @@ def test_without_a_program_look_ups_run_side_by_side_in_python(net: Net, tmp_pat
         return _page("Descale with citric acid. " * 20)
 
     _small_web(net, page=page)
-    none = RustTools(ToolProgram(tmp_path / "none"))
-    search = Searxng(SERVICE, net.client)
-    reddit, pages = ArcticShift(net.client), PageReader(net.client)
-    clients = Clients(search, OpenMeteo(net.client), reddit, pages, none)
-    ops = RustWebOps(_config(), clients)
-
+    ops = ops_of(net, _config())
     with ThreadPoolExecutor(3) as pool:
         said = pool.map(lambda n: _run(ops, "web_read", url=f"{PAGE}/{n}").text, range(3))
         assert all("citric acid" in text for text in said)
@@ -423,7 +392,7 @@ def test_calls_at_once_give_no_number_twice(net: Net) -> None:
         else _page("Descale with citric acid. " * 20)
     )
     found = Found()
-    ops = rust_ops(net, _config(results=5), found=found)
+    ops = ops_of(net, _config(results=5), found=found)
 
     def one(number: int) -> str:
         if number % 3 == 0:
@@ -435,21 +404,19 @@ def test_calls_at_once_give_no_number_twice(net: Net) -> None:
     numbers = [int(n) for text in said for n in re.findall(r"^(\d+)\. T", text, re.MULTILINE)]
     assert sorted(numbers) == list(range(1, 101))
     for text in said:  # each number stands for what its own search said
-        for number, address in re.findall(r"^(\d+)\. T.*\n   (\S+)", text, re.MULTILINE):
-            assert found.listed.items.get(int(number), address) == address
+        for given, address in re.findall(r"^(\d+)\. T.*\n   (\S+)", text, re.MULTILINE):
+            assert found.listed.items.get(int(given), address) == address
     assert found.record()["listed"]["last"] == 100
-    assert ops.left == 0
 
 
 def test_a_text_longer_than_a_line_comes_whole(net: Net) -> None:
     many = [f"🫖 абв {n} " + "ж" * 150 for n in range(4500)]
     many[4400] = "The lid is cleaned with oat flour."
     _small_web(net, page=lambda: _page(*many))
-    ops = rust_ops(net, _config())
+    ops = ops_of(net, _config())
     assert sum(map(len, many)) > 2 * PART
 
     assert "oat flour" in _run(ops, "web_read", url=PAGE, find="lid oat flour").text
-    assert ops.left == 0
 
 
 def test_half_a_character_ends_no_look_up(net: Net) -> None:
@@ -457,10 +424,9 @@ def test_half_a_character_ends_no_look_up(net: Net) -> None:
         b'{"results": [{"url": "https://kettles.example/", "title": "a \\ud83e b", "content": ""}]}'
     )
     net.instead = lambda _request: httpx.Response(200, content=broken)
-    ops = rust_ops(net, _config())
+    ops = ops_of(net, _config())
 
     assert "a \ufffd b" in _run(ops, "web_search", query="kettle").text
-    assert ops.left == 0
 
 
 def test_a_look_up_nobody_wants_any_more_ends_at_once(net: Net) -> None:
@@ -472,7 +438,7 @@ def test_a_look_up_nobody_wants_any_more_ends_at_once(net: Net) -> None:
         return _page("Late.")
 
     _small_web(net, page=held)
-    ops = rust_ops(net, _config(), stopped=stop.is_set)
+    ops = ops_of(net, _config(), stopped=stop.is_set)
     began = time.monotonic()
     try:
         with pytest.raises(OperationStoppedError):
@@ -489,9 +455,9 @@ def test_a_look_up_that_takes_too_long_says_so(net: Net, monkeypatch: pytest.Mon
         release.wait(20)
         return _page("Late.")
 
-    monkeypatch.setattr(rustanswers, "WITHIN_S", 0.5)
+    monkeypatch.setattr(links, "WITHIN_S", 0.5)
     _small_web(net, page=held)
-    ops = rust_ops(net, _config())
+    ops = ops_of(net, _config())
     try:
         with pytest.raises(OperationError, match="the page took too long to answer"):
             _run(ops, "web_read", url=PAGE)
@@ -504,9 +470,9 @@ def test_a_look_up_that_takes_too_long_says_so(net: Net, monkeypatch: pytest.Mon
 def test_what_the_program_waits_for_here_is_not_its_own_time(
     net: Net, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rustanswers, "WITHIN_S", 0.5)
+    monkeypatch.setattr(links, "WITHIN_S", 0.5)
     _small_web(net, page=lambda: _page(""))
-    ops = rust_ops(net, _config())
+    ops = ops_of(net, _config())
 
     def browse(url: str) -> Page:
         time.sleep(1.2)
@@ -514,7 +480,6 @@ def test_what_the_program_waits_for_here_is_not_its_own_time(
 
     ops.browse = browse
     assert "in the browser" in _run(ops, "web_read", url=PAGE).text
-    assert ops.left == 0
 
 
 def test_a_filter_that_fails_lets_nothing_through(net: Net) -> None:
@@ -525,9 +490,9 @@ def test_a_filter_that_fails_lets_nothing_through(net: Net) -> None:
     _small_web(net, page=lambda: away)
     found = Found()
     found.leaves = fails
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
 
-    with pytest.raises(RuntimeError):  # Python asks again, and is told no more
+    with pytest.raises(OperationError):
         _run(ops, "web_read", url=PAGE)
     assert not any("away.example" in address for address in net.web.sent)
 
@@ -537,12 +502,11 @@ def test_a_filter_that_does_not_answer_for_each_address_lets_nothing_through(net
     _small_web(net, page=lambda: away)
     found = Found()
     found.leaves = lambda _addresses: []
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
 
     with pytest.raises(OperationRefusedError):
         _run(ops, "web_read", url=PAGE)
     assert net.web.sent == [PAGE]
-    assert ops.left == 0
 
 
 @pytest.mark.parametrize("about", ["page", "see", "show"])
@@ -552,10 +516,10 @@ def test_what_python_fetches_for_the_program_is_held_to_the_filter(
     # A site whose encryption the program does not know: it says the address, and brings no bytes.
     away = httpx.Response(302, headers={"location": "https://away.example/x.png"})
     _small_web(net, page=lambda: away)
-    monkeypatch.setattr(rustanswers, "public_client", lambda: net.client)
+    monkeypatch.setattr(web_ops, "public_client", lambda: net.client)
     found = Found()
     found.leaves = lambda addresses: [WHY for _ in addresses]
-    ops = rust_ops(net, _config(), found=found, shown=PictureCache(tmp_path))
+    ops = ops_of(net, _config(), found=found, shown=PictureCache(tmp_path))
     asked = {"about": about, "url": "https://kettles.example/k.png", "data": None}
 
     said = ops.answer_program(
@@ -569,7 +533,7 @@ def test_what_python_fetches_for_the_program_is_held_to_the_filter(
 def test_a_verification_screen_the_browser_met_holds_for_the_program_too(net: Net) -> None:
     _small_web(net)
     found = Found()
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
     ops.check_sources = True
     _run(ops, "web_search", query="kettle")  # the program has the conversation from here on
     with found.lock:
@@ -578,7 +542,6 @@ def test_a_verification_screen_the_browser_met_holds_for_the_program_too(net: Ne
     with pytest.raises(OperationError, match="browser challenge"):
         _run(ops, "web_read", result=1)
     assert net.web.sent == []
-    assert ops.left == 0
 
 
 def test_what_a_page_read_ahead_adds_after_the_answer_is_kept(net: Net) -> None:
@@ -590,7 +553,7 @@ def test_what_a_page_read_ahead_adds_after_the_answer_is_kept(net: Net) -> None:
 
     _small_web(net, page=held)
     found = Found()
-    ops = rust_ops(net, _config(read_ahead=1), found=found)
+    ops = ops_of(net, _config(read_ahead=1), found=found)
     _run(ops, "web_search", query="kettle")
     assert not found.record()["blocked"]
 
@@ -600,12 +563,9 @@ def test_what_a_page_read_ahead_adds_after_the_answer_is_kept(net: Net) -> None:
     assert found.record()["blocked"] == ["kettles.example"]
 
 
-@pytest.mark.parametrize("make", [python_ops, rust_ops])
-def test_marks_that_are_spelled_out_later_count_in_what_a_search_reads(
-    net: Net, make: Callable[..., WebOps]
-) -> None:
+def test_marks_that_are_spelled_out_later_count_in_what_a_search_reads(net: Net) -> None:
     _small_web(net, page=lambda: _page("&lt;&gt;" * 3000))
-    said = _run(make(net, _config(page_chars=900)), "web_search", query="kettle", read=1).text
+    said = _run(ops_of(net, _config(page_chars=900)), "web_search", query="kettle", read=1).text
 
     _, read = said.split("(kettles.example):\n", 1)
     assert 0 < len(inert(read)) <= 900
@@ -621,7 +581,7 @@ def test_a_page_read_ahead_for_a_stopped_search_holds_up_no_later_read(net: Net)
         return _page("Late words. " * 20)
 
     _small_web(net, page=held)
-    ops = rust_ops(net, _config(), stopped=stop.is_set)
+    ops = ops_of(net, _config(), stopped=stop.is_set)
     with pytest.raises(OperationStoppedError):
         _run(ops, "web_search", query="kettle", read=1)
     release.set()
@@ -631,13 +591,12 @@ def test_a_page_read_ahead_for_a_stopped_search_holds_up_no_later_read(net: Net)
     began = time.monotonic()
     assert "citric acid" in _run(ops, "web_read", url=PAGE).text
     assert time.monotonic() - began < contract.WEB["answers"]["ahead_wait_s"] / 2
-    assert ops.left == 0
 
 
 def test_after_a_crash_the_same_search_is_noted_too(net: Net) -> None:
     _small_web(net)
     found = Found()
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
     _run(ops, "web_search", query="kettle")
 
     os.kill(net.program.pid, signal.SIGKILL)
@@ -645,7 +604,6 @@ def test_after_a_crash_the_same_search_is_noted_too(net: Net) -> None:
 
     assert "\n2. T0" in _run(ops, "web_search", query="kettle").text
     assert found.record()["listed"] == {"last": 2, "items": [(1, PAGE), (2, PAGE)]}
-    assert ops.left == 0
 
 
 def test_a_screen_the_browser_meets_during_a_look_up_is_not_forgotten(net: Net) -> None:
@@ -657,7 +615,7 @@ def test_a_screen_the_browser_meets_during_a_look_up_is_not_forgotten(net: Net) 
         return _page("Descale with citric acid. " * 20)
 
     _small_web(net, page=meanwhile)
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
     ops.check_sources = True
     _run(ops, "web_read", url=PAGE)
     assert found.record()["challenges"] == [other]
@@ -666,7 +624,6 @@ def test_a_screen_the_browser_meets_during_a_look_up_is_not_forgotten(net: Net) 
     with pytest.raises(OperationError, match="browser challenge"):
         _run(ops, "web_read", url=other)
     assert net.web.sent == []
-    assert ops.left == 0
 
 
 SECRET: Final = "https://kettles.example/f?token=9f8Kq2LmZ7xWv4TnR3bYc6HdJ1sGp5Ae"
@@ -681,7 +638,7 @@ def test_an_address_given_with_a_call_that_was_stopped_stays_given(
 
     _small_web(net)
     found = Found()
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
     _run(ops, "web_read", url=PAGE)  # the program has the conversation from here on
     with found.lock:
         found.challenge("https://tea.example/screen")
@@ -690,14 +647,13 @@ def test_an_address_given_with_a_call_that_was_stopped_stays_given(
     read = next(op for op in ops.operations() if op.name == "web_read")
     words = f"read {SECRET}" if by == "user" else "read it"
     with monkeypatch.context() as patch, request_scope(foreign=False, words=words):
-        patch.setattr(RustTools, "answered", stops)
+        patch.setattr(Talk, "answered", stops)
         with pytest.raises(OperationStoppedError):
             run(read, {"url": SECRET})
 
     _run(ops, "web_read", url=f"{PAGE}/2")
     assert "citric acid" in _run(ops, "web_read", url=SECRET).text
     assert found.record()["challenges"] == ["https://tea.example/screen"]
-    assert ops.left == 0
 
 
 def test_a_known_screen_that_python_is_led_to_is_told_as_one(
@@ -705,10 +661,10 @@ def test_a_known_screen_that_python_is_led_to_is_told_as_one(
 ) -> None:
     away = httpx.Response(302, headers={"location": "https://tea.example/screen"})
     _small_web(net, page=lambda: away)
-    monkeypatch.setattr(rustanswers, "public_client", lambda: net.client)
+    monkeypatch.setattr(web_ops, "public_client", lambda: net.client)
     found = Found()
     found.challenge("https://tea.example/screen")
-    ops = rust_ops(net, _config(), found=found)
+    ops = ops_of(net, _config(), found=found)
     ops.check_sources = True
 
     said = ops.answer_program({"about": "page", "url": PAGE, "data": None}, None)
@@ -719,9 +675,9 @@ def test_the_program_forgets_with_the_conversation(
     net: Net, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _small_web(net)
-    ops = rust_ops(net, _config())
+    ops = ops_of(net, _config())
     _run(ops, "web_search", query="kettle")
     forgotten: list[str] = []
     monkeypatch.setattr(net.program, "forget", forgotten.append)
     ops.reset()
-    assert len(set(forgotten)) == 2  # the look-ups' own session, and that of single pages
+    assert len(forgotten) == 1

@@ -470,3 +470,111 @@ async fn the_reddit_archive_is_asked_no_more_than_it_allows() {
     }
     otherwise.assert_nothing();
 }
+
+/// The archive with `answers` for the requests that come, and what was asked of it.
+fn archive(networks: &Folder, answers: Vec<Value>) -> (Asks, Arc<Mutex<Seen>>) {
+    let host = "arctic-shift.photon-reddit.com";
+    let net = Net::new(json!({host: [["93.184.215.14"]]}), &Value::Null);
+    let seen = net.seen.clone();
+    seen.lock().unwrap().answers = answers;
+    let web = Web::new(Arc::new(net), &networks.0);
+    (Asks(web, Session::default()), seen)
+}
+
+/// One conversation's look-ups in the archive.
+struct Asks(Web, Session);
+
+impl Asks {
+    async fn ask(&self, name: &str, args: Value) -> Value {
+        let gate = Listed(Vec::new());
+        let said = self.0.call(&self.1, name, args, &Value::Null, &gate).await;
+        said.unwrap()
+    }
+
+    async fn posts(&self, id: &str) -> Value {
+        self.ask("reddit_posts", json!({"ids": [id]})).await
+    }
+}
+
+fn nothing_found() -> Value {
+    json!({"status": 200, "headers": {}, "text": "{\"data\": []}"})
+}
+
+fn busy_for(seconds: &str) -> Value {
+    json!({"status": 429, "headers": {"x-ratelimit-reset": seconds}})
+}
+
+#[tokio::test(start_paused = true)]
+async fn look_ups_side_by_side_share_the_archives_pace() {
+    let networks = Folder::new(&cases("web_guard.json")["networks"]);
+    let (web, seen) = archive(&networks, vec![nothing_found(); 4]);
+    let started = Instant::now();
+    let said = tokio::join!(
+        web.posts("a"),
+        web.posts("b"),
+        web.posts("c"),
+        web.posts("d")
+    );
+    for one in [said.0, said.1, said.2, said.3] {
+        assert_eq!(one["ok"], true);
+    }
+    let at = seen.lock().unwrap().at.clone();
+    let after: Vec<f64> = at.iter().map(|at| (*at - started).as_secs_f64()).collect();
+    assert_eq!(after.len(), 4);
+    for (number, after) in after.iter().enumerate() {
+        assert!((after - 0.5 * number as f64).abs() < 0.01, "{after}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_look_ups_refused_at_once_share_one_short_wait() {
+    let networks = Folder::new(&cases("web_guard.json")["networks"]);
+    // Both are on their way before either is refused.
+    let mut slow = busy_for("1");
+    slow["every"] = json!([30, 0.5]);
+    let answers = vec![slow.clone(), slow, nothing_found()];
+    let (web, seen) = archive(&networks, answers);
+    let (one, other) = tokio::join!(web.posts("a"), web.posts("b"));
+    let mut went = [one["ok"].clone(), other["ok"].clone()];
+    went.sort_by_key(|ok| ok == &json!(true));
+    assert_eq!(went, [json!(false), json!(true)]);
+    let busy = if one["ok"] == true { other } else { one };
+    assert!(busy["busy"].as_f64().is_some_and(|left| left <= 1.0));
+    assert_eq!(seen.lock().unwrap().asked.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_up_that_comes_during_a_short_wait_asks_nothing() {
+    let networks = Folder::new(&cases("web_guard.json")["networks"]);
+    let (web, seen) = archive(&networks, vec![busy_for("2"), nothing_found()]);
+    let later = async {
+        sleep(Duration::from_secs(1)).await;
+        web.posts("b").await
+    };
+    let (waited, told) = tokio::join!(web.posts("a"), later);
+    assert_eq!(waited["ok"], true);
+    assert!(told["busy"].as_f64().is_some_and(|left| left <= 1.0));
+    assert_eq!(seen.lock().unwrap().asked.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_newest_threads_are_kept() {
+    let networks = Folder::new(&cases("web_guard.json")["networks"]);
+    let facts = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/web.json"));
+    let facts: Value = serde_json::from_slice(&facts.unwrap()).unwrap();
+    let kept = facts["limits"]["reddit_kept"].as_u64().unwrap();
+    let comment = r#"{"data": [{"kind": "t1", "data": {"score": 1, "body": "Good."}}]}"#;
+    let answer = json!({"status": 200, "headers": {}, "text": comment});
+    let (web, seen) = archive(&networks, vec![answer; 2 + usize::try_from(kept).unwrap()]);
+    let read = async |id: String| {
+        let said = web.ask("reddit_comments", json!({"id": id, "limit": 3}));
+        assert_eq!(said.await["ok"], true);
+        sleep(Duration::from_secs(1)).await;
+        seen.lock().unwrap().asked.len() as u64
+    };
+    for number in 0..=kept {
+        assert_eq!(read(format!("t{number}")).await, number + 1);
+    }
+    assert_eq!(read(format!("t{kept}")).await, kept + 1);
+    assert_eq!(read("t0".into()).await, kept + 2);
+}

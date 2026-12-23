@@ -1,28 +1,30 @@
-"""Answers from outside this PC: the time, the weather, web search, web pages and Reddit.
+"""What Jarvis looks up: the time, the weather, web search, web pages and Reddit.
 
 None of these changes anything; every one sends only what it is asked about (a place, a search)
 to the service named in docs/adr/0007. Text written by someone else (search results, pages,
 Reddit) keeps the `web` origin, so it reaches the model as data. Weather and time answers carry
-no `web` origin: they are built here from numbers, codes, checked identifiers and the place the
-model asked about.
+no `web` origin: they are built from numbers, codes, checked identifiers and the place the model
+asked about.
+
+The Rust program answers each of them whole (ADR 0072). It searches, reads, chooses what of a page
+is given and words the answer. It asks back for what only this side has: a page's words, the
+browser, the filters, the memories and pictures, and a site whose encryption it does not speak.
+Without the program nothing is looked up.
 
 Any public web address may be read, and any Reddit post by its id (ADR 0053); which hosts and
-ports a fetch reaches is checked where it is fetched. A picture the chat shows (`show_image`) must
-come from an image search or a read page, since its id names nothing outside the conversation.
-When the conversation is forgotten (`reset`), so is what its searches returned.
+ports a fetch reaches is checked where it is fetched. When the conversation is forgotten (`reset`),
+so is what its searches returned.
 """
 
+import base64
 import logging
 import re
 import threading
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, tzinfo
-from http import HTTPStatus
+from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 
-from jarvis import contract, logfiles, operationdata, wording
+from jarvis import contract, wording
 from jarvis.clock import boot_clock
 from jarvis.operations import (
     Operation,
@@ -31,85 +33,69 @@ from jarvis.operations import (
     Request,
     Result,
     current_request,
-    cut_inert,
 )
+from jarvis.pictures import MANY_PICTURES_SIDE, MAX_SIDE, SHOWN_SIDE, Picture, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
+from jarvis.web.guard import public_client
 from jarvis.web.page import (
-    REFUSED_EARLIER,
     NoTextError,
     Page,
     PageError,
     PageReader,
     canonical,
-    check_url,
-    is_one_word,
+    fetched,
+    page_of,
     site_of,
-)
-from jarvis.web.reddit import reddit_thread
-from jarvis_host.web.arctic import SUBREDDIT, ArcticShift, Post, RedditUnavailableError
-from jarvis_host.web.forecast import (
-    hour_result,
-    place_named,
-    spoken_date,
-    spoken_list,
-    spoken_time,
-    weather_result,
-    zone_note,
 )
 from jarvis_host.web.found import (
     LIMITS,
-    REMEMBERED,
-    SAID,
-    Ahead,
     ChallengeError,
     Found,
-    Listing,
     NotSentError,
-    Numbered,
-    on_one_of,
-    one_site,
+    RedditBusyError,
+    RedditUnavailableError,
+    SearchUnavailableError,
 )
-from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import (
-    Addresses,
-    after_outside,
-    check_place,
-    refusal,
-    search_refused,
-)
-from jarvis_host.web.passages import best
-from jarvis_host.web.regions import also_meant, find_region, kind_of
-from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
-from jarvis_host.web.seeing import MAX_LISTED_PICTURES, Seeing, page_pictures
-from jarvis_host.web.zones import Zone, clocks, find_country
-from jarvis_host.web.zonetimes import zone_times_note
+from jarvis_host.web.links import SERVICE_S, Links, Talk, whole
+from jarvis_host.web.outgoing import Addresses, after_outside, own_words
 
 if TYPE_CHECKING:
-    from collections import deque
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from jarvis.config import Config, OwnerConfig
     from jarvis.pictures import PictureCache
-    from jarvis_host.web.rustclients import RustTools
+    from jarvis.web.page import Body
+    from jarvis_host.toolprogram import ToolProgram
 
 log = logging.getLogger(__name__)
 
-PAGES_KEPT: Final[int] = LIMITS["pages_kept"]  # pages read in a conversation kept for a follow-up
-# And for at most this long, so a changing page is read again.
-PAGE_KEPT_S: Final[float] = LIMITS["page_kept_s"]
-MAX_URL: Final[int] = LIMITS["address"]
-MAX_POST_BODY: Final[int] = LIMITS["post"]
-MAX_COMMENT: Final[int] = LIMITS["comment"]
-_WEATHER = contract.WEB["said"]["weather"]
-NO_HOME: str = _WEATHER["no_home"]
-# Characters of a search that a question repeats.
-MAX_SAID: Final[int] = LIMITS["repeated"]
-_DOES: Final[dict[str, str]] = contract.WEB["said"]["does"]
+_SAID: Final = contract.WEB["said"]
+_DOES: Final[dict[str, str]] = _SAID["does"]
+MAX_SAID: Final[int] = LIMITS["repeated"]  # characters of a search that a question repeats
 # A web address as the owner writes one; what a sentence puts after it is cut separately.
 _ADDRESS = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _TRAILING = ".,;:!?)]}"
-_POST_ID = re.compile(r"[a-z0-9]{1,12}")
+# Characters of a page's text to one line: each may be six bytes there, and a line has an end.
+PART: Final = 250_000
+# The calls that may name an address, for which the user's words are read for those they gave.
+_ADDRESSED: Final = frozenset({"web_read", "see_pictures", "web_address"})
+# What a call that got no answer in time, or none at all, is told as.
+_LATE: Final[dict[str, str]] = {
+    "time_now": _SAID["time"]["down"],
+    "weather": _SAID["weather"]["down"],
+    "web_read": _SAID["answers"]["unread"].format(why=_SAID["page"]["slow"]),
+    "reddit_read": _SAID["reddit"]["down"],
+    "web_address": _SAID["page"]["unread"],
+    "see_pictures": _SAID["answers"]["none_seen"].format(why=_SAID["page"]["slow"]),
+    "show_image": _SAID["answers"]["not_fetched"].format(why=_SAID["page"]["slow"]),
+}
+_LOST: Final[dict[str, str]] = {
+    **_LATE,
+    "web_read": _SAID["page"]["unread"],
+    "see_pictures": _SAID["answers"]["none_seen"].format(why=_SAID["page"]["unread"]),
+    "show_image": _SAID["answers"]["not_fetched"].format(why=_SAID["page"]["unread"]),
+}
 
 _TIME = Shortcut(
     r"(?:what time is it|whats the time|what is the time|tell me the time|(?:the )?time)",
@@ -135,35 +121,9 @@ _WEATHER_TOMORROW = Shortcut(
 )
 
 
-# What a long page's read says when only its parts that best match the search are given.
-PASSAGES_NOTE: Final[str] = SAID["passages"]
-FOUND_NOTE: Final[str] = SAID["found"]
-# A read waits this long at most for the same page being read ahead.
-AHEAD_WAIT_S: Final[float] = LIMITS["ahead_wait_s"]
-# A search that reads its first results waits this long at most for them.
-READ_WAIT_S: Final[float] = LIMITS["read_wait_s"]
-MAX_READ = operationdata.limit(
-    "web_search", "read", "maximum"
-)  # the most results a search reads with it
-# The fewest characters of each page a search that reads gives.
-MIN_READ_ROOM: Final[int] = LIMITS["least_room"]
-
-
 def _stays(_args: dict[str, Any]) -> bool:
     """A page, a search or a thread stays as read for a conversation (`Operation.kept`)."""
     return True
-
-
-def _browsable(exc: PageError) -> bool:
-    """Whether a page that failed so is read in the browser: one with no text, a 403 or a 202.
-
-    A 403 is tried there too, by the owner's choice (2026-12-09), though on 2026-12-08 eight of
-    nine sites that refused the plain read refused the browser as well, at about 2.5 s and 0.7 GiB
-    a try (#164): a site that refuses the browser is not tried there again in the conversation.
-    A 202 with no page is a bot check holding a client back (three reads in the web chat on
-    2026-12-08), which a browser often passes.
-    """
-    return isinstance(exc, NoTextError) or exc.status in {HTTPStatus.FORBIDDEN, HTTPStatus.ACCEPTED}
 
 
 def _brief(text: str, limit: int = MAX_SAID) -> str:
@@ -187,26 +147,18 @@ def _host(url: str) -> str:
         return _DOES["unknown_site"]
 
 
-def _unavailable(exc: Exception) -> str:
+def _unavailable(why: str) -> str:
     """Return what a service that did not answer is told as: what it said, and not to retry."""
-    return f"{exc}. {wording.NO_RETRY}"
+    return f"{why}. {wording.NO_RETRY}"
 
 
-def _unread(what: str, *errors: Exception) -> str:
-    """Return what the model is told when `what` of a Reddit thread could not be read, and why."""
-    why = "; ".join(dict.fromkeys(str(error) for error in errors))
-    return SAID["thread_unread"].format(what=what, why=why, step=wording.NO_RETRY)
-
-
-def _search_failure(exc: SearchUnavailableError) -> tuple[str, dict[str, Any]]:
-    """Return the message and the `OperationError` fields for a search that did not answer.
-
-    SearXNG's engine names and reasons are outside text: such an error has the web origin, with
-    Jarvis's own step beside it, so it is data and not a trusted `Failed:` line.
-    """
-    if exc.outside:
-        return str(exc), {"origin": Origin.WEB, "note": wording.NO_RETRY}
-    return _unavailable(exc), {}
+def _note_engines(answered: list[str], silent: list[str]) -> None:
+    """Log which engines gave results and which did not answer, by name only."""
+    log.info(
+        "search engines: answered %s; did not answer %s",
+        ", ".join(answered) or "none",
+        ", ".join(silent) or "none",
+    )
 
 
 def written_addresses(request: Request | None) -> set[str]:
@@ -220,46 +172,43 @@ def written_addresses(request: Request | None) -> set[str]:
     return {*found, *(address.rstrip(_TRAILING) for address in found)}
 
 
-# Results of the same search offered when a page can't be read.
-MAX_OFFERED: Final[int] = LIMITS["offered"]
-MAX_SNIPPET: Final[int] = LIMITS["snippet"]
-MAX_TITLE: Final[int] = LIMITS["title"]
+def _failure(said: dict[str, Any]) -> OperationError:
+    text, more = said["text"], {}
+    if said["refused"] is not None:
+        if said["refused"]:
+            more["category"] = said["refused"]
+        return OperationRefusedError(text, **more)
+    if said["origin"] == "web":
+        more["origin"] = Origin.WEB
+    return OperationError(text, note=said["note"], **more)
 
 
-def _image_source(url: str, *, specific_page: bool = False) -> str:
-    """Choose a display-only result URL; it grants no additional web-read admission."""
-    if not url or len(url) > MAX_URL or "\\" in url:
-        return ""
-    if not all(c.isprintable() and not c.isspace() for c in url):
-        return ""
-    try:
-        check_url(url)
-    except PageError:
-        return ""
-    page = urlsplit(url)
-    if specific_page and page.path in {"", "/"} and not (page.query or page.fragment):
-        return ""  # a homepage isn't a link to this result
-    return url
+_CAUSES: Final[dict[str, type[Exception]]] = {
+    "not_sent": NotSentError,
+    "challenge": ChallengeError,
+    "no_text": NoTextError,
+    "search": SearchUnavailableError,
+    "reddit": RedditUnavailableError,
+}
 
 
-@dataclass(frozen=True, slots=True)
-class Clients:
-    """The services the operations reach."""
-
-    search: Searxng
-    weather: OpenMeteo
-    reddit: ArcticShift
-    pages: PageReader
-    tools: RustTools | None = None  # the Rust program, when it answers for these
+def _cause(cause: str | dict[str, int], text: str) -> Exception | None:
+    """Return the error a failure came from, by which the gateway words its answer."""
+    if isinstance(cause, str):
+        made = _CAUSES.get(cause)
+        return made(text) if made is not None else None
+    if "page" in cause:
+        return PageError(text, status=cause["page"])
+    return RedditBusyError(cause["busy"])
 
 
 class WebOps:
-    """The operations, with the clients they use and what recent searches returned."""
+    """The operations of one channel, and what recent searches returned."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - the clients, and clocks for tests
+    def __init__(  # ruff: ignore[too-many-parameters] - what the channel has, and clocks for tests
         self,
         config: Config,
-        clients: Clients,
+        program: ToolProgram,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         local_zone: tzinfo | None = None,
@@ -271,32 +220,30 @@ class WebOps:
         deepens: bool = False,
         owner: Callable[[], OwnerConfig] | None = None,
         memories: Callable[[str], list[str]] | None = None,
+        stopped: Callable[[], bool] | None = None,
+        turn: Callable[[Body], Page] = page_of,
     ) -> None:
-        """Use the clients given; `clock` and `local_zone` are for tests (default: this PC's).
+        """Ask `program`; `clock` and `local_zone` are for tests (default: this PC's).
 
         `shown` enables pictures. Modes of one channel share `found`. Offer browser
         fallback when `browser_offered` is set. Spoken lookups can be narrated and
         deepened. Written searches also accept a depth when `deepens` is set.
-        After outside text arrives, `_may_send` protects the current owner details
-        and memories matching a query.
+        After outside text arrives, a search may not carry the current owner details
+        or memories matching it. A look-up ends once `stopped` says that nobody wants
+        it, and `turn` makes the text of a page.
         """
         super().__init__()
         self._config = config
-        self._clock_config = config.clock
-        self._weather_config = config.weather
         self._research = config.research
-        self._search = clients.search
-        self._weather = clients.weather
-        self._reddit = clients.reddit
-        self._pages = clients.pages
-        self._tools = clients.tools
         self._clock = clock
         self._uptime = uptime
         self._local_zone = local_zone
-        self._home: Place | None = None
-        self._finding_home = threading.Lock()  # weather look-ups run side by side: geocode once
         self._shown = shown
         self._found = found or Found()
+        self._links = Links.of(self._found, program)
+        self._talk = Talk(program, stopped)
+        self._stopped = stopped
+        self._turn = turn
         self.check_sources = False
         self.check_page = self._found.check_page
         self.why_not = self._found.why_not
@@ -309,187 +256,221 @@ class WebOps:
         self.knows_given = True  # whether this conversation is the one the user is in
         # Where the channel offers the browser, what reads a page a plain read could not (#164).
         self.browse: Callable[[str], Page] | None = None
+        # What is left of long texts that the program reads in parts, by number.
+        self._rest: dict[int, str] = {}
+        self._rest_number = 0
+        self._rest_lock = threading.Lock()
 
     def reset(self) -> None:
         """Forget every address, post and picture earlier searches returned, and sites' cookies."""
-        with self._found.lock:
-            self._found.urls.clear()
-            self._found.given.clear()
-            self._found.posts.clear()
-            self._found.listed.clear()
-            self._found.listed_posts.clear()
-            self._found.listings.clear()
-            self._found.blocked.clear()
-            self._found.unreadable.clear()
-            self._found.challenges.clear()
-            self._found.browsed.clear()
-            self._found.browser_blocked.clear()
-            self._found.post_heads.clear()
-            self._found.images.clear()
-            self._found.searched.clear()
-            self._found.read.clear()
-            self._found.ahead.clear()
-            self._found.conversation += 1
-        self._pages.forget()
+        with self._links.forgetting():
+            self._found.forget()
 
-    def _page(self, url: str) -> Page:
-        """Return the page at `url`, through the headless browser when a plain read could not.
+    def _here(self) -> datetime:
+        """Return the time now on this PC's clock."""
+        now = self._clock()
+        return now.astimezone(self._local_zone) if self._local_zone else now.astimezone()
 
-        A page with no text or on a site that refused (403) is read once more in the browser
-        (`browse`, `_browsable`), where the channel offers it; that failing too, the plain read's
-        failure stands.
+    # --- time and weather ---------------------------------------------------------------------
+
+    def time(self, args: dict[str, Any]) -> Result:
+        """Say the time (or the date) here, or in a named place."""
+        return self._clocked("time_now", args)
+
+    def weather(self, args: dict[str, Any]) -> Result:
+        """Report the weather now, today, tomorrow or for the week, at home or in a named place."""
+        return self._clocked("weather", args)
+
+    def _clocked(self, name: str, args: dict[str, Any]) -> Result:
+        """Return what `time_now` or `weather` answers now.
 
         Raises:
-            PageError: the page could not be read, or its site refused to be read earlier.
+            OperationError: the tool failed or the place may not leave this PC.
         """
+        weather, now = self._config.weather, self._here()
+        setting = {
+            **self._moment(now),
+            "home": {"place": weather.place, "point": weather.coordinates or None},
+            "temperature_unit": weather.temperature_unit,
+            "wind_unit": weather.wind_unit,
+            "outside": after_outside(),  # what a place may carry then is checked there
+        }
         try:
-            return self._fetched(url)
-        except PageError as exc:
-            if isinstance(exc, ChallengeError) or self.browse is None or not _browsable(exc):
-                raise
-            return self._browsed(url, self.browse, exc)
+            said = self._talk.ask(name, args, setting, within=SERVICE_S)
+        except TimeoutError as exc:
+            raise OperationError(_unavailable(_LATE[name])) from exc
+        if not said:
+            raise OperationError(_unavailable(_LOST[name]))
+        if not said["ok"]:
+            raise (OperationRefusedError if said.get("refused") else OperationError)(said["text"])
+        return Result(said["text"], spoken=said["spoken"] or "", note=said["note"] or "")
 
-    def _browsed(self, url: str, browse: Callable[[str], Page], failed: PageError) -> Page:
-        """Return the page at `url` as the browser reads it, once per address in a conversation.
+    def _moment(self, now: datetime) -> dict[str, Any]:
+        ahead = now.utcoffset()
+        return {
+            "now": round(now.timestamp() * 1_000_000),
+            "ahead": 0 if ahead is None else round(ahead.total_seconds()),
+            "twelve_hour": self._config.clock.twelve_hour,
+        }
+
+    # --- web, Reddit and pictures ---------------------------------------------------------------
+
+    def admit(self, url: str) -> str:
+        """Return the address to open for `url`, and remember it for follow-ups.
+
+        It is refused when the model put it together and it holds a secret, and when it is one
+        where a verification screen came in the place of the page.
+        """
+        text: str = self._said("web_address", {"admit": url})["text"]
+        return text
+
+    def address(self, args: dict[str, Any]) -> str:
+        """Return the address a call names by `result` or `url`, as `admit` gives it.
+
+        For a tool that opens a page elsewhere (the owner's own browser): a call that gives both
+        or neither, or a result no search listed, is refused.
+        """
+        named = {name: args[name] for name in ("result", "url") if name in args}
+        text: str = self._said("web_address", named)["text"]
+        return text
+
+    def web_search(self, args: dict[str, Any]) -> Result:
+        """Search the web and list the results; their addresses may then be read."""
+        return self._answer("web_search", args)
+
+    def web_read(self, args: dict[str, Any]) -> Result:
+        """Read a web page, by its address or a search result's number, and give its main text."""
+        return self._answer("web_read", args)
+
+    def reddit_search(self, args: dict[str, Any]) -> Result:
+        """Find Reddit threads about something, optionally in one subreddit."""
+        return self._answer("reddit_search", args)
+
+    def reddit_read(self, args: dict[str, Any]) -> Result:
+        """Read a Reddit thread, by its post id or a search result's number."""
+        return self._answer("reddit_read", args)
+
+    def image_search(self, args: dict[str, Any]) -> Result:
+        """Search for pictures and list them by id, for `show_image`."""
+        return self._answer("image_search", args)
+
+    def see_pictures(self, args: dict[str, Any]) -> Result:
+        """Fetch pictures from the web for the model to see itself.
+
+        What they show was made by anyone, so they are handed over as outside pictures
+        (`Result.looks`).
+        """
+        return self._answer("see_pictures", args)
+
+    def show_image(self, args: dict[str, Any]) -> Result:
+        """Show a picture of an image search or a read page in the chat.
 
         Raises:
-            ChallengeError: a verification screen replaced the page.
-            NotSentError: the page sent the browser on to a site that may not be shown.
+            OperationError: the chat cannot show pictures, or this one could not be shown.
         """
-        host = site_of(url)
-        with self._found.lock:
-            if url in self._found.browsed or host in self._found.browser_blocked:
-                raise failed
-            self._found.browsed.append(url)
-            conversation = self._found.conversation
-        try:
-            page = self._found.source(browse(url), check=self.check_sources)
-        except ChallengeError as exc:
-            self._note_unreadable(url, host, exc, conversation)
-            raise
-        except PageError as exc:
-            log.info("the browser could not read a page either (%s)", exc.status or "no text")
-            if exc.status == HTTPStatus.FORBIDDEN and host:
-                with self._found.lock:
-                    if conversation == self._found.conversation:
-                        self._found.browser_blocked.append(host)
-            raise failed from exc
-        if not on_one_of(page.url, {one_site(url)}) and (why := self._found.why_not(page.url)):
-            raise NotSentError(why)
-        self._keep(url, page, conversation)
-        return page
+        if self._shown is None:
+            raise OperationError(_SAID["answers"]["only_chat"])
+        return self._answer("show_image", args)
 
-    def _fetched(self, url: str) -> Page:
-        """Return the page at `url`, read again only if this conversation has not read it lately.
+    def _answer(self, name: str, args: dict[str, Any]) -> Result:
+        """Return the program's answer to a call."""
+        seen: dict[int, Picture] = {}
+        said = self._said(name, args, seen)
+        return Result(
+            said["text"],
+            Origin.WEB if said["origin"] == "web" else Origin.TOOL_STATUS,
+            note=said["note"],
+            picture=said.get("picture", ""),
+            caption=said.get("caption", ""),
+            looks=tuple(seen[number] for number in sorted(seen)),
+        )
+
+    def _said(
+        self, name: str, args: dict[str, Any], seen: dict[int, Picture] | None = None
+    ) -> dict[str, Any]:
+        """Return what the program says of a call that went well.
 
         Raises:
-            PageError: the page could not be read, or its site refused to be read earlier.
+            OperationError: the call failed or was refused, for the reason the program gives, or
+                it gave none.
         """
-        if (ahead := self._read_already(url)) is not None:
-            return ahead
-        host = site_of(url)
-        with self._found.lock:
-            if host in self._found.blocked:
-                # Not the site's name: that is outside text, and this message is Jarvis's own.
-                raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN)
-            conversation = self._found.conversation
+        if hears := self.knows_given and name in _ADDRESSED:
+            self._found.given.keep(own_words())
+        said = None
         try:
-            page = self._found.source(
-                self._pages.read(url, refuse=self._found.followed(url, self._page_refused)),
-                check=self.check_sources,
+            said = self._links.ask(
+                name,
+                args,
+                self._setting(),
+                lambda asked: self.answer_program(asked, seen),
+                self._stopped,
             )
-        except PageError as exc:
-            self._note_unreadable(url, host, exc, conversation)
-            raise
-        self._keep(url, page, conversation)
-        return page
-
-    def _kept(self, url: str) -> Page | None:
-        """Return the page this conversation read at `url` lately, or None; the lock is held."""
-        kept = self._found.read.get(url)
-        if kept is None or self._uptime() - kept[0] > PAGE_KEPT_S:
-            return None
-        self._found.read.move_to_end(url)
-        return kept[1]
-
-    def _read_already(self, url: str, wait: float = AHEAD_WAIT_S) -> Page | None:
-        """Return the page at `url` when this conversation read it lately or is reading it ahead.
-
-        Wait up to `wait` for a prefetch. Retry transient failures only.
-        """
-        with self._found.lock:
-            self._found.check_address(url)
-            if (page := self._kept(url)) is not None:
-                return page
-            ahead = self._found.ahead.get(url)
-        if ahead is None or not ahead.done.wait(wait):
-            return None
-        if ahead.error is not None:
-            raise ahead.error
-        with self._found.lock:
-            return self._kept(url)
-
-    def _read_ahead(self, hits: Sequence[Hit]) -> None:
-        """Start reading results a search listed, in the background.
-
-        Only addresses the search returned; not a Reddit thread (read from the
-        archive), a page read lately or being read, nor one on a site that refused or a page that
-        failed. A read of one of them then waits for this one (`_read_already`).
-        """
-        for hit in hits:
-            url, host = hit.url, site_of(hit.url)
-            if reddit_thread(url) is not None:
-                continue
-            with self._found.lock:
-                found = self._found
-                if (
-                    self._kept(url) is not None
-                    or url in found.ahead
-                    or url in found.unreadable
-                    or canonical(url) in found.challenges
-                    or host in found.blocked
-                ):
-                    continue
-                ahead = found.ahead[url] = Ahead()
-                while len(found.ahead) > REMEMBERED:
-                    del found.ahead[next(iter(found.ahead))]
-                conversation = found.conversation
-            threading.Thread(
-                target=logfiles.carrying(self._fetch_ahead),
-                args=(url, ahead, conversation),
-                name="jarvis-read-ahead",
-                daemon=True,
-            ).start()
-
-    def _fetch_ahead(self, url: str, ahead: Ahead, conversation: int) -> None:
-        """Read `url` ahead and keep it as a read would (`_page`), then mark `ahead` done."""
-        try:
-            page = self._found.source(
-                self._pages.read(url, refuse=self._found.followed(url, self._page_refused)),
-                check=self.check_sources,
-            )
-        except PageError as exc:
-            self._note_unreadable(url, site_of(url), exc, conversation)
-            if exc.status == HTTPStatus.FORBIDDEN or isinstance(exc, NoTextError):
-                ahead.error = exc  # what a read would not try again; any other, it does
-        except Exception:
-            log.exception("reading a search result ahead failed")  # the read itself tries again
-        else:
-            self._keep(url, page, conversation)
+        except TimeoutError as exc:
+            raise OperationError(_LATE.get(name, _SAID["search"]["down"])) from exc
         finally:
-            ahead.done.set()
+            if hears and not said:  # the program may not have read them
+                self.addresses.listen()
+        if not said:
+            raise OperationError(_unavailable(_LOST.get(name, _SAID["search"]["down"])))
+        for engines in said["engines"]:
+            _note_engines(engines["answered"], engines["silent"])
+        if not said["ok"]:
+            failed = _failure(said)
+            raise failed from _cause(said["cause"], said["text"])
+        return said
 
-    def _keep(self, url: str, page: Page, conversation: int) -> None:
-        """Keep a page read in `conversation`, unless it was forgotten meanwhile."""
-        with self._found.lock:
-            if conversation != self._found.conversation:
-                return
-            self._found.read[url] = (self._uptime(), page)
-            while len(self._found.read) > PAGES_KEPT:
-                self._found.read.popitem(last=False)
+    def _setting(self) -> dict[str, Any]:
+        """Return what the owner set, what this channel offers, and what is known of the request."""
+        research, request, owner = self._research, current_request(), self._owner()
+        return whole(
+            {
+                **self._moment(self._here()),
+                "uptime": self._uptime(),
+                "service": research.searxng_url,
+                "results": research.results,
+                "page_chars": research.page_chars,
+                "read_ahead": research.read_ahead,
+                "read_first": research.read_first,
+                "comments": research.reddit_comments,
+                "checks_sources": self.check_sources,
+                "knows_given": self.knows_given,
+                "offers_browser": self.browser_offered,
+                "browses": self.browse is not None,
+                "asks": self._found.leaves is not None,
+                "outside": after_outside(),
+                "words": request.words if request is not None else "",
+                "hears": bool(own_words()),
+                "mine": [owner.name, owner.birthday, owner.about],
+            }
+        )
+
+    # --- what the program asks ----------------------------------------------------------------
+
+    def answer_program(
+        self, said: dict[str, Any], seen: dict[int, Picture] | None
+    ) -> dict[str, Any]:
+        """Return what the program asked for."""
+        answers: dict[str, Callable[[], dict[str, Any]]] = {
+            "links": lambda: {"record": self._links.record()},
+            "page": lambda: self._page_for(lambda: self._read_here(said)),
+            "browse": lambda: self._page_for(lambda: self._browse_here(said["url"])),
+            "more": lambda: self._rest_of(said["of"]),
+            "reaches": lambda: self._reached(said["addresses"]),
+            "memories": lambda: {"kept": whole(self._memories(said["query"]))},
+            "see": lambda: self._see_here(said, seen if seen is not None else {}),
+            "show": lambda: self._show_here(said),
+        }
+        if (answer := answers.get(said["about"])) is None:
+            log.error("the tool program asked for something unknown (%s)", said["about"])
+            return {}
+        return answer()
+
+    def _reached(self, addresses: list[str]) -> dict[str, Any]:
+        leaves = self._found.leaves
+        return {"why": whole(list(leaves(addresses))) if leaves is not None else []}
 
     def _page_refused(self, url: str) -> bool:
-        """Check each redirect without extending a challenge to the whole site."""
+        """Check each address of a page that is fetched here, as the program does its own."""
         with self._found.lock:
             if self.check_sources:
                 self._found.check_address(url)
@@ -500,719 +481,104 @@ class WebOps:
         with self._found.lock:
             return site_of(url) in self._found.blocked
 
-    def _note_unreadable(self, url: str, host: str, exc: PageError, conversation: int) -> None:
-        """Remember a site that refused to be read (403), and a page that had no text or a 403.
-
-        The site is the one that answered 403, which after a redirect is not the one asked.
-        """
-        if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
-            return
-        host = site_of(exc.url) or host
-        with self._found.lock:
-            if conversation != self._found.conversation:
-                return  # the conversation was forgotten while the page was read
-            if isinstance(exc, ChallengeError):
-                self._found.challenge(url, exc.url)
-            if url not in self._found.unreadable:
-                self._found.unreadable.append(url)
-            if exc.status == HTTPStatus.FORBIDDEN and host and host not in self._found.blocked:
-                self._found.blocked.append(host)
-
-    def _answered(self, name: str, args: dict[str, Any]) -> Result | None:
-        """Return what the Rust program answers `time_now` or `weather`, or None to answer here."""
-        check_place(str(args.get("place", "")))
-        tools, here = self._tools, self._here()
-        return None if tools is None else tools.answer(name, args, self._config, here)
-
-    def _here(self) -> datetime:
-        """Return the time now on this PC's clock."""
-        now = self._clock()
-        return now.astimezone(self._local_zone) if self._local_zone else now.astimezone()
-
-    # --- time -------------------------------------------------------------------------------
-
-    def time(self, args: dict[str, Any]) -> Result:
-        """Say the time (or the date) here, or in a named place.
-
-        A country is looked up in this PC's time zone database, and one with several clocks
-        gets each of them. Any other place goes to the weather service: an unknown one, or a
-        failure of that service, raises `OperationError`.
-        """
-        if (answered := self._answered("time_now", args)) is not None:
-            return answered
-        what = str(args.get("what", "time"))
-        place = str(args.get("place", "")).strip()
-        now = self._clock()
-        country = find_country(place) if place else None
-        if country is not None and len(found := clocks(country, now)) > 1:
-            return self._country_time(what, place, found, now)
-        if country is not None:
-            moment = now.astimezone(ZoneInfo(country.zones[0].name))
-            where = f" in {place_named(place, country.code)}"
-            said = f" in {place}"
-        elif place:
-            found = self._find(place)
-            moment = now.astimezone(ZoneInfo(found.zone))
-            where = f" in {place_named(place, found.country, found.city)}"
-            said = f" in {place}"
-        else:
-            moment = self._here()
-            where = said = ""
-        clock = spoken_time(moment, twelve_hour=self._clock_config.twelve_hour)
-        day = spoken_date(moment.date())
-        other = self._other_reading(place, what, now, clock if what == "time" else day)
-        # Only what was asked: the model reads every word it is given aloud.
-        if what == "date":
-            return Result(f"Date{where}: {day} {moment.year}.{other}", spoken=f"It's {day}{said}.")
-        return Result(
-            f"Time{where}: {clock}.{other}", spoken=f"It's {clock}{said}.", note=zone_note(moment)
+    def _read_here(self, said: dict[str, Any]) -> Page:
+        if said["data"] is None:
+            reader = PageReader(factory=public_client)
+            reader.turn = self._turn
+            url: str = said["url"]
+            return reader.read(url, refuse=self._found.followed(url, self._page_refused))
+        body = fetched(
+            said["url"], base64.b64decode(said["data"]), said["kind"], said["content_type"]
         )
+        return self._turn(body)
 
-    def _other_reading(self, place: str, what: str, now: datetime, said: str) -> str:
-        """Return the time or date in the region a plain name may also mean, if it differs.
-
-        "Georgia" is answered as the country, and the US state follows for the model to choose
-        by what the owner said; Quebec City and the province share a clock, so nothing follows.
-        """
-        region = also_meant(place) if place else None
-        if region is None:
-            return ""
-        moment = now.astimezone(ZoneInfo(region.zone))
-        if what == "date":
-            other = spoken_date(moment.date())
-        else:
-            other = spoken_time(moment, twelve_hour=self._clock_config.twelve_hour)
-        if other == said:
-            return ""
-        return f" If the {kind_of(region)} was meant: {other} (at {region.city})."
-
-    def _country_time(self, what: str, place: str, zones: list[Zone], now: datetime) -> Result:
-        """Say the time on each of a country's clocks, east to west, or the dates they show.
-
-        A clock on another day than here says which day.
-        """
-        if what == "date":
-            return self._country_date(place, zones, now)
-        here = (now.astimezone(self._local_zone) if self._local_zone else now.astimezone()).date()
-        parts: list[str] = []
-        for zone in zones:
-            moment = now.astimezone(ZoneInfo(zone.name))
-            clock = spoken_time(moment, twelve_hour=self._clock_config.twelve_hour)
-            day = "" if moment.date() == here else f" {moment:%A}"
-            parts.append(f"{clock}{day} in {zone.city}")
-        listed = spoken_list(parts)
-        return Result(
-            f"Time in {place}, on its {len(zones)} clocks now: {listed}.",
-            spoken=f"In {place}, it's {listed}.",
-        )
-
-    @staticmethod
-    def _country_date(place: str, zones: list[Zone], now: datetime) -> Result:
-        """Say the date in a country, and where its clocks show another one."""
-        cities: dict[date, list[str]] = {}
-        for zone in zones:
-            cities.setdefault(now.astimezone(ZoneInfo(zone.name)).date(), []).append(zone.city)
-        if len(cities) == 1:
-            (day,) = cities
-            return Result(
-                f"Date in {place}: {spoken_date(day)} {day.year}.",
-                spoken=f"It's {spoken_date(day)} in {place}.",
-            )
-        parts = [f"{spoken_date(day)} in {spoken_list(names)}" for day, names in cities.items()]
-        written = [
-            f"{spoken_date(day)} {day.year} in {spoken_list(names)}"
-            for day, names in cities.items()
-        ]
-        return Result(
-            f"Dates in {place}: {'; '.join(written)}.",
-            spoken=f"It's {spoken_list(parts, ', and ')}.",
-        )
-
-    # --- weather ----------------------------------------------------------------------------
-
-    def _find(self, place: str, *, regions: bool = True) -> Place:
-        """Return the place called `place`: a state or province (`regions.py`), else the geocoder's.
-
-        Without `regions` (the configured home, a place the owner lives in) only the geocoder is
-        asked, so a home called "Victoria" stays the city.
-
-        Raises:
-            OperationError: the geocoder failed or knows no such place.
-        """
-        region = find_region(place) if regions else None
-        if region is not None:
-            return Place(
-                region.latitude, region.longitude, region.zone, region.country, region.city
-            )
+    def _browse_here(self, url: str) -> Page:
+        if self.browse is None:
+            raise PageError(_SAID["page"]["unread"])
         try:
-            found = self._weather.find(place)
-        except WeatherUnavailableError as exc:
-            raise OperationError(_unavailable(exc)) from exc
-        if found is None:
-            msg = _WEATHER["no_place"].format(place=place)
-            raise OperationError(msg)
-        return found
-
-    def _home_point(self) -> tuple[float, float, str]:
-        """Return the home's coordinates and the name to say for it.
-
-        Raises:
-            OperationError: no home is set.
-        """
-        cfg = self._weather_config
-        name = cfg.place or "home"
-        if cfg.coordinates:
-            return cfg.coordinates[0], cfg.coordinates[1], name
-        if not cfg.place:
-            raise OperationError(NO_HOME)
-        with self._finding_home:
-            if self._home is None:
-                self._home = self._find(cfg.place, regions=False)
-            home = self._home
-        return home.latitude, home.longitude, name
-
-    def weather(self, args: dict[str, Any]) -> Result:
-        """Report the weather now, today, tomorrow or for the week, at home or in a named place.
-
-        Raises:
-            OperationError: no place is known, or the weather service failed.
-        """
-        if (answered := self._answered("weather", args)) is not None:
-            return answered
-        place = str(args.get("place", "")).strip()
-        when = str(args.get("when", "now"))
-        hour = args.get("hour")
-        if hour is not None and when == "week":
-            msg = _WEATHER["week_hour"]
-            raise OperationError(msg)
-        if place:
-            found = self._find(place)
-            latitude, longitude = found.latitude, found.longitude
-            where = place_named(place, found.country, found.city)
-        else:
-            latitude, longitude, where = self._home_point()
-        try:
-            forecast = self._weather.forecast(
-                latitude,
-                longitude,
-                temperature_unit=self._weather_config.temperature_unit,
-                wind_unit=self._weather_config.wind_unit,
-                hours=hour is not None,
-            )
-        except WeatherUnavailableError as exc:
-            raise OperationError(_unavailable(exc)) from exc
-        details = bool(args.get("details"))
-        if hour is not None:
-            twelve = self._clock_config.twelve_hour
-            return hour_result(
-                forecast, (when, int(hour)), where, twelve_hour=twelve, details=details
-            )
-        return weather_result(forecast, when, where, details=details)
-
-    # --- web --------------------------------------------------------------------------------
-
-    def _may_send(self, query: str) -> None:
-        """Refuse a query the search engines may not be sent (`jarvis_host.web.outgoing`).
-
-        Outside text counts when it came into the request or the conversation it remembers; a
-        look-up made outside any request counts as one after outside text.
-
-        Raises:
-            OperationRefusedError: the query holds a secret, or private details or a quote of a
-                kept memory after outside text.
-        """
-        request = current_request()
-        owner = self._owner()
-        why = refusal(
-            query,
-            mine=(owner.name, owner.birthday, owner.about),
-            outside=(outside := after_outside()),
-            kept=self._memories(query) if outside else (),
-            said=request.words if request is not None else "",
-        )
-        if why:
-            raise OperationRefusedError(search_refused(why))
-
-    def _hits(self, query: str, count: int, site: str = "") -> list[Hit]:
-        try:
-            return self._search.search(query, limit=count, site=site)
-        except SearchUnavailableError as exc:
-            message, fields = _search_failure(exc)
-            raise OperationError(message, **fields) from exc
-
-    def _searched(self, query: str, count: int) -> Searched:
-        try:
-            return self._search.find(query, limit=count)
-        except SearchUnavailableError as exc:
-            message, fields = _search_failure(exc)
-            raise OperationError(message, **fields) from exc
-
-    def web_search(self, args: dict[str, Any]) -> Result:
-        """Search the web and list the results; their addresses may then be read.
-
-        SearXNG's direct answers (an answer box, an infobox) come first when it gave any.
-        A failing local search service raises `OperationError`.
-        """
-        query = str(args["query"])
-        reading = min(max(int(args.get("read", self._research.read_first)), 0), MAX_READ)
-        self._may_send(query)
-        conversation = self._found.conversation
-        searched = self._searched(query, int(args.get("count", self._research.results)))
-        hits = searched.hits
-        told = (part for hit in hits for part in (hit.url, hit.title, hit.snippet))
-        self._found.take(conversation, *told, *searched.answers)
-        answers = "".join(f"\nDirect answer: {answer}" for answer in searched.answers)
-        if not hits:
-            if answers:
-                text = f"Results for {query!r}:{answers}"
-                return Result(text, Origin.WEB, note=self._with_times("", text))
-            return Result(SAID["none"])
-        with self._found.lock:
-            first = self._found.listed.add([hit.url for hit in hits])
-            self._list(first, hits, query)
-        lines: list[str] = []
-        for number, hit in enumerate(hits, first):
-            self._remember(self._found.urls, hit.url)
-            lines.append(
-                f"{number}. {hit.title} ({urlsplit(hit.url).hostname})\n   {hit.url}\n"
-                f"   {hit.snippet}"
-            )
-        self._read_ahead(hits[: self._research.read_ahead])
-        listing = f"Results for {query!r}:{answers}\n" + "\n".join(lines)
-        if not reading:
-            return Result(listing, Origin.WEB, note=self._with_times("", listing))
-        read, cut = self._read_first(hits, first, query, reading, len(listing))
-        self._found.take(conversation, read)
-        text = f"{listing}\n{read}"
-        note = self._with_times(PASSAGES_NOTE if cut else "", text)
-        return Result(text, Origin.WEB, note=note)
-
-    def _with_times(self, note: str, text: str) -> str:
-        """Return `note` with what the zone times in `text` are on the owner's clock, if any."""
-        times = zone_times_note(text, self._here(), twelve_hour=self._clock_config.twelve_hour)
-        return " ".join(part for part in (note, times) if part)
-
-    def _read_first(
-        self, hits: list[Hit], first: int, query: str, count: int, listed: int
-    ) -> tuple[str, bool]:
-        """Return what the first `count` results a search listed say, and whether one was cut.
-
-        They are read ahead (`_read_ahead`), side by side; this waits `READ_WAIT_S` at most for all
-        of them. A page longer than its share of the read's room gives the parts that best match the
-        search (`best`). One not read yet is said so, and a later web_read of it waits for it.
-        Not a Reddit thread: web_read reads it from the archive.
-        """
-        chosen = [
-            (number, hit)
-            for number, hit in enumerate(hits, first)
-            if reddit_thread(hit.url) is None
-        ][:count]
-        self._read_ahead([hit for _number, hit in chosen])
-        room = max(MIN_READ_ROOM, (self._research.page_chars - listed) // max(len(chosen), 1))
-        until = self._uptime() + READ_WAIT_S
-        parts: list[str] = []
-        cut = False
-        for number, hit in chosen:
-            with self._found.lock:
-                found = self._found
-                failed = hit.url in found.unreadable or site_of(hit.url) in found.blocked
-            if failed:
-                parts.append(SAID["failed_earlier"].format(number=number))
-                continue
-            try:
-                page = self._read_already(hit.url, max(until - self._uptime(), 0.0))
-            except PageError as exc:
-                parts.append(SAID["failed"].format(number=number, why=exc))
-                continue
-            if page is None:
-                parts.append(SAID["not_yet"].format(number=number))
-                continue
-            text = best(page.text, query, room)
-            cut = cut or text is not page.text
-            host = urlsplit(page.url).hostname or ""
-            title = f"{page.title} " if page.title else ""
-            parts.append(f"Result {number}, {title}({host}):\n{cut_inert(text, room)}")
-        return "\n\n".join(parts), cut
-
-    def _list(self, first: int, hits: list[Hit], query: str) -> None:
-        """Keep what a search said of each result, the newest `REMEMBERED`; the lock is held."""
-        listings = self._found.listings
-        for number, hit in enumerate(hits, first):
-            listings[number] = Listing(first, number, hit.url, hit.title, hit.snippet, query)
-        while len(listings) > REMEMBERED:
-            del listings[next(iter(listings))]
-
-    def admit(self, url: str) -> str:
-        """Return the address to open for `url`, and remember it for follow-ups.
-
-        Reuse known spellings. Fetchers enforce network access independently. An address the model
-        put together is refused when it holds a secret (`Addresses.check`).
-        """
-        if self.knows_given:
-            url = self.addresses.check(url)
-        if self.check_sources:
-            self._found.admit(url)
-        known = self._remembered(url)
-        if known is None and is_one_word(url):  # a clean one is never given back as an unclean one
-            self._remember(self._found.urls, url)
-        return known or url
-
-    def _remembered(self, url: str) -> str | None:
-        """Return the remembered address that is `url`, written as it was remembered, or None."""
-        with self._found.lock:
-            if url in self._found.urls:
-                return url
-            wanted = canonical(url)
-            return next(
-                (seen for seen in reversed(self._found.urls) if canonical(seen) == wanted), None
-            )
-
-    def address(self, args: dict[str, Any]) -> str:
-        """Return the address a call names by `result` or `url`, as `admit` gives it.
-
-        For a tool that opens a page elsewhere (the owner's own browser): a call that gives both
-        or neither, or a result no search listed, is refused (`_named`).
-        """
-        return self.admit(self._named(args, "url", self._found.listed, "web_search"))
-
-    def web_read(self, args: dict[str, Any]) -> Result:
-        """Read a web page, by its address or a search result's number, and give its main text.
-
-        A long page gives the paragraphs that best match `find`, else the search that listed it,
-        so a later read can reach another part of a page an earlier one cut. A Reddit thread is
-        read from the archive by its post id.
-
-        Raises:
-            OperationError: no search listed the result named, or the page could not be read.
-            OperationRefusedError: the page sends on to a site that may not be reached.
-        """
-        url = self.admit(self._named(args, "url", self._found.listed, "web_search"))
-        thread = reddit_thread(url)
-        if thread is not None:
-            # Reddit refuses to serve pages to Jarvis; the archive has the thread.
-            self._remember(self._found.posts, thread[0])
-            return self.reddit_read({"post_id": thread[0]})
-        conversation = self._found.conversation
-        try:
-            page = self._page(url)
-        except NotSentError as exc:
-            raise OperationRefusedError(str(exc), category="blocked") from exc
+            return self.browse(url)
         except PageError as exc:
-            message, fields = self._unreadable(url, exc, args.get("result"))
-            raise OperationError(message, **fields) from exc
-        host = urlsplit(page.url).hostname or ""
-        title = f"{page.title} " if page.title else ""
-        with self._found.lock:
-            browsed = url in self._found.browsed
-        head = f"Page {title}({host}){', read in the browser' if browsed else ''}:"
-        # Before the text, so cutting a long page never takes them. A picture on a site that
-        # answered 403 is not offered, as a page of it is not read.
-        listed = [
-            f"[image_id {self._found.remember_image(hit)}]{f' {hit.title}' if hit.title else ''}"
-            for hit in page_pictures(page, self._refused)[:MAX_LISTED_PICTURES]
-        ]
-        if listed:
-            head += "\nPictures: " + "; ".join(listed)
-        with self._found.lock:
-            own = self._listing_of(url, args.get("result"))
-        text, note = self._passages(page.text, str(args.get("find") or "").strip(), own)
-        shown = cut_inert(text, self._research.page_chars)
-        self._found.take(conversation, page.title, text[: self._research.page_chars])
-        return Result(f"{head}\n{shown}", Origin.WEB, note=self._with_times(note, shown))
+            log.info("the browser could not read a page either (%s)", exc.status or "no text")
+            raise
 
-    def _passages(self, text: str, find: str, own: Listing | None) -> tuple[str, str]:
-        """Return the parts of a page's text a read gives, and the note to say they are parts.
-
-        A long page gives the paragraphs that best match `find`, else the search that listed it
-        (`own`); a page no search listed, read without `find`, is given from its start.
-        """
-        looked_for = find or (own.query if own is not None else "")
-        kept = best(text, looked_for, self._research.page_chars) if looked_for else text
-        if kept is text:
-            return text, ""
-        return kept, FOUND_NOTE if find else PASSAGES_NOTE
-
-    def _unreadable(
-        self, url: str, exc: PageError, number: object = None
-    ) -> tuple[str, dict[str, Any]]:
-        """Return the message and `OperationError` fields of a page that could not be read.
-
-        A site that refused (403) or a page with no text is not tried again, and the model is
-        given what the search said of that page and of up to `MAX_OFFERED` results of the same
-        search not read yet, by number: a snippet answers a question more often than another try
-        of the same page. Those are outside text, so the failure has the web origin. The search is
-        the one that listed result `number` when the read named one, else the newest that listed
-        `url`: two searches may return one address.
-        """
-        msg = SAID["unread"].format(why=exc)
-        if (
-            self.browser_offered
-            and self.browse is None
-            and isinstance(exc, NoTextError)
-            and not isinstance(exc, ChallengeError)
-        ):
-            msg += SAID["by_scripts"]
-        if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
-            return msg, {}
-        with self._found.lock:
-            own = self._listing_of(url, number)
-            offered = [] if own is None else self._unread_of(own.search, url)
-        lines: list[str] = []
-        if own is not None and own.snippet.strip():
-            lines.append(SAID["snippet"].format(snippet=_brief(own.snippet, MAX_SNIPPET)))
-        if offered:
-            lines.append(SAID["others"])
-            lines.extend(
-                f"{item.number}. {_brief(item.title, MAX_TITLE)} ({_host(address)})"
-                + (f": {_brief(item.snippet, MAX_SNIPPET)}" if item.snippet.strip() else "")
-                for address, item in offered
+    def _page_for(self, read: Callable[[], Page]) -> dict[str, Any]:
+        try:
+            page = read()
+        except PageError as exc:
+            kinds = (
+                (ChallengeError, "challenge"),
+                (NoTextError, "no_text"),
+                (NotSentError, "not_sent"),
             )
-        if not lines:
-            return f"{msg}. {wording.NO_RETRY}", {}
-        snippets = SAID["from_snippets"].format(more=SAID["or_others"] if offered else ".")
-        note = f"{wording.NO_RETRY} {snippets}"
-        return "\n".join([f"{msg}.", *lines]), {"origin": Origin.WEB, "note": note}
+            kind = next((name for kind, name in kinds if isinstance(exc, kind)), "")
+            unread = {"words": str(exc), "status": exc.status, "url": exc.url, "kind": kind}
+            return {"unread": whole(unread)}
+        text: str = whole(page.text)
+        told = {
+            "url": page.url,
+            "title": page.title,
+            "text": text[:PART],
+            "image": page.image,
+            "images": list(page.images),
+        }
+        return {"page": whole(told), "more": self._keep_rest(text[PART:])}
 
-    def _listing_of(self, url: str, number: object) -> Listing | None:
-        """Return what the search that listed result `number` said of `url`, else the newest.
+    def _keep_rest(self, rest: str) -> int | None:
+        """Keep the rest of a page's text for the next question. The number it is asked by."""
+        if not rest:
+            return None
+        with self._rest_lock:
+            self._rest_number += 1
+            self._rest[self._rest_number] = rest
+            return self._rest_number
 
-        The caller holds the lock.
-        """
-        listings = self._found.listings
-        named = listings.get(number) if isinstance(number, int) else None
-        if named is not None and named.url == url:
-            return named
-        return next((item for item in reversed(listings.values()) if item.url == url), None)
+    def _rest_of(self, number: int) -> dict[str, Any]:
+        with self._rest_lock:
+            rest = self._rest.pop(number, "")
+        return {"text": rest[:PART], "more": self._keep_rest(rest[PART:])}
 
-    def _unread_of(self, search: int, url: str) -> list[tuple[str, Listing]]:
-        """Return the first `MAX_OFFERED` results of `search` not read or failed, by number.
+    def _bytes_of(self, said: dict[str, Any]) -> bytes:
+        if said["data"] is not None:
+            return base64.b64decode(said["data"])
+        reader = PageReader(factory=public_client)
+        url: str = said["url"]
+        return reader.picture(url, refuse=self._found.followed(url, self._refused))
 
-        The caller holds the lock.
-        """
-        found = self._found
-        unread = [
-            (item.url, item)
-            for item in found.listings.values()
-            if item.search == search
-            and item.url != url
-            and item.url not in found.read
-            and item.url not in found.unreadable
-            and site_of(item.url) not in found.blocked
-            and found.listed.items.get(item.number) == item.url
-        ]
-        return sorted(unread, key=lambda pair: pair[1].number)[:MAX_OFFERED]
-
-    # --- pictures ---------------------------------------------------------------------------
-
-    def image_search(self, args: dict[str, Any]) -> Result:
-        """Search for pictures and list them by id, for `show_image`.
-
-        Raises:
-            OperationError: the local search service failed.
-        """
-        query = str(args["query"])
-        self._may_send(query)
-        conversation = self._found.conversation
+    def _see_here(self, said: dict[str, Any], seen: dict[int, Picture]) -> dict[str, Any]:
+        side = MAX_SIDE if said["at_full_size"] else MANY_PICTURES_SIDE
         try:
-            found = self._search.images(query, limit=int(args.get("count", self._research.results)))
-        except SearchUnavailableError as exc:
-            message, fields = _search_failure(exc)
-            raise OperationError(message, **fields) from exc
-        # A picture on a site that answered 403 would be refused when shown, so it is not listed.
-        found = [hit for hit in found if not self._refused(hit.image_url)]
-        if not found:
-            return Result(SAID["no_pictures"])
-        for hit in found:
-            self._found.take(conversation, hit.title, hit.page_url, hit.image_url)
-        lines: list[str] = []
-        for number, hit in enumerate(found, 1):
-            host = urlsplit(hit.page_url or hit.image_url).hostname
-            size = f", {hit.width}x{hit.height}" if hit.width and hit.height else ""
-            image_id = self._found.remember_image(hit, searched=True)
-            lines.append(f"{number}. {hit.title} ({host}){size} [image_id {image_id}]")
-            source = _image_source(hit.page_url, specific_page=True) or _image_source(hit.image_url)
-            if source:
-                lines[-1] += f"\n   Result URL: {source}"
-        return Result(f"Pictures for {query!r}:\n" + "\n".join(lines), Origin.WEB)
+            picture = prepare(self._bytes_of(said), said["name"], max_side=side, drop_metadata=True)
+        except (PageError, PictureError) as exc:
+            return {"why": whole(str(exc))}
+        seen[said["number"]] = picture
+        return {"size": [picture.width, picture.height]}
 
-    def show_image(self, args: dict[str, Any]) -> Result:
-        """Show a picture of an image search or a read page in the chat (`seeing.Seeing`)."""
-        return self._seeing().show(args, self._shown)
-
-    def see_pictures(self, args: dict[str, Any]) -> Result:
-        """Fetch pictures from the web for the model to see itself (`seeing.Seeing`)."""
-        return self._seeing().see(args)
-
-    def _seeing(self) -> Seeing:
-        return Seeing(
-            self._found,
-            self._pages,
-            refused=self._refused,
-            page=self._page,
-            address=self.address,
-        )
-
-    # --- reddit -----------------------------------------------------------------------------
-
-    def reddit_search(self, args: dict[str, Any]) -> Result:
-        """Find Reddit threads about something, optionally in one subreddit.
-
-        A subreddit that is not a subreddit's name (one the model guessed from the topic) is not
-        refused, which had the model guess again and again: all of Reddit is searched with its
-        plain words added to the query, and the result says so. Only a valid name ever goes into
-        the search's `site:`, so no other site can be named through it.
-        """
-        query = str(args["query"])
-        subreddit = str(args.get("subreddit", "")).strip().removeprefix("r/")
-        self._may_send(f"{query} {subreddit}")
-        widened = ""
-        if subreddit and not SUBREDDIT.fullmatch(subreddit):
-            words = " ".join(re.findall(r"[A-Za-z0-9]+", subreddit))
-            widened = SAID["widened"].format(subreddit=repr(subreddit))
-            query, subreddit = f"{query} {words}".strip(), ""
-        count = int(args.get("count", self._research.results))
-        conversation = self._found.conversation
-        site = f"reddit.com/r/{subreddit}" if subreddit else "reddit.com"
-        found: list[tuple[str, str, Hit]] = []
-        for hit in self._hits(query, count * 2, site):
-            thread = reddit_thread(hit.url)
-            if thread is None:
-                continue
-            if all(post_id != thread[0] for post_id, _sub, _hit in found):
-                found.append((thread[0], thread[1], hit))
-            if len(found) >= count:
-                break
-        if not found:
-            return Result(widened + SAID["no_threads"])
-        with self._found.lock:
-            first = self._found.listed_posts.add([post_id for post_id, _sub, _hit in found])
+    def _show_here(self, said: dict[str, Any]) -> dict[str, Any]:
         try:
-            archived = self._reddit.posts([post_id for post_id, _sub, _hit in found])
-        except RedditUnavailableError:
-            archived = {}
-        lines: list[str] = []
-        for number, (post_id, sub, hit) in enumerate(found, first):
-            self._remember(self._found.posts, post_id)
-            post = archived.get(post_id)
-            head = (
-                f"r/{post.subreddit}: {post.title}" if post is not None else f"r/{sub}: {hit.title}"
-            )
-            self._remember_head(post_id, head)
-            self._found.take(conversation, head, hit.snippet)
-            if post is not None:
-                line = (
-                    f"{number}. {head} (score {post.score}, "
-                    f"{post.comments} comments) [post_id {post_id}]"
-                )
-            else:
-                line = f"{number}. {head} [post_id {post_id}]"
-            lines.append(f"{line}\n   {hit.snippet}" if hit.snippet else line)
-        return Result(f"{widened}Reddit threads for {query!r}:\n" + "\n".join(lines), Origin.WEB)
-
-    def reddit_read(self, args: dict[str, Any]) -> Result:
-        """Read a Reddit thread, by its post id or a search result's number: post and top comments.
-
-        Raises:
-            OperationError: the id is not a post id, no search listed the result named, or the
-                archive failed or lacks the thread.
-        """
-        post_id = self._named(args, "post_id", self._found.listed_posts, "reddit_search").lower()
-        if not _POST_ID.fullmatch(post_id):
-            raise OperationError(SAID["no_post_id"])
-        self._remember(self._found.posts, post_id)
-        conversation = self._found.conversation
-        refused: RedditUnavailableError | None = None
+            picture = prepare(self._bytes_of(said), said["title"], max_side=SHOWN_SIDE)
+        except PageError as exc:
+            return {"unfetched": whole(str(exc))}
+        except PictureError as exc:
+            return {"unfit": whole(str(exc))}
+        if self._shown is None:
+            return {}
         try:
-            post: Post | None = self._reddit.posts([post_id]).get(post_id)
-        except RedditUnavailableError as exc:  # its comments may still come: another look-up
-            post, refused = None, exc
-        try:
-            comments = self._reddit.top_comments(post_id, self._research.reddit_comments)
-        except RedditUnavailableError as exc:
-            if refused is None:
-                raise OperationError(_unread("the thread's comments", exc)) from exc
-            raise OperationError(_unread("the thread", refused, exc)) from exc
-        with self._found.lock:
-            head = self._found.post_heads.get(post_id, "")
-        if post is None and not (comments and head):
-            if refused is not None:
-                raise OperationError(_unread("the thread's post", refused)) from refused
-            raise OperationError(SAID["no_thread"])
-        if post is not None:
-            parts = [
-                f"r/{post.subreddit}: {post.title} (score {post.score}, {post.comments} comments)"
-            ]
-        else:
-            parts = [head]
-        if post is not None and post.body:
-            parts.append(f"Post: {post.body[:MAX_POST_BODY]}")
-        if comments:
-            parts.append("Top comments:")
-            parts.extend(f"- (score {c.score}) {c.body[:MAX_COMMENT]}" for c in comments)
-        else:
-            parts.append(SAID["no_comments"])
-        self._found.take(conversation, *parts)
-        return Result(cut_inert("\n".join(parts), self._research.page_chars), Origin.WEB)
+            path = self._shown.keep(picture)
+        except OSError as exc:
+            return {"unkept": exc.strerror or type(exc).__name__}
+        shown = {"path": str(path), "width": picture.width, "height": picture.height}
+        return {"shown": shown}
 
-    def _named(self, args: dict[str, Any], key: str, listed: Numbered, search: str) -> str:
-        """Return what a read call names: its `key` as written, or a result a search listed.
-
-        `result` is the number a search gave the result, which stands for that result's address
-        or post id; the address checks still run on what it stands for.
-
-        Both may be given when the result stands for what `key` says (another spelling of one
-        address too): a model often writes the address beside its number.
-
-        Raises:
-            OperationError: neither was given, both were and differ, or no search listed such a
-                result.
-        """
-        given, written = args.get("result"), str(args.get(key) or "").strip()
-        if given is None and not written:
-            msg = SAID["neither"].format(search=search, key=key)
-            raise OperationError(msg)
-        if given is None:
-            return written
-        number = int(given)
-        with self._found.lock:
-            found = listed.items.get(number)
-            kept = (min(listed.items), max(listed.items)) if listed.items else None
-        same = canonical if key == "url" else str.lower  # a post id is one word, any case
-        if found is not None and written and same(written) != same(found):
-            kind = "page" if key == "url" else "thread"
-            msg = SAID["another"].format(number=number, kind=kind)
-            raise OperationError(msg)
-        if found is not None:
-            return found
-        if kept is None:
-            msg = SAID["no_result"].format(number=number, search=search)
-        else:
-            msg = SAID["kept_results"].format(number=number, first=kept[0], last=kept[1])
-        raise OperationError(msg)
+    # --- the operations ---------------------------------------------------------------------
 
     def _read_summary(self, args: dict[str, Any]) -> str:
         """Return the words for a page read, naming its site."""
-        try:
-            site = _host(self._named(args, "url", self._found.listed, "web_search"))
-        except OperationError:
-            return _DOES["unnamed"]
-        return _DOES["web_read"].format(site=site)
-
-    def _remember(self, seen: deque[str], item: str) -> None:
-        with self._found.lock:
-            if item in seen:
-                seen.remove(item)
-            seen.append(item)
-
-    def _remember_head(self, post_id: str, head: str) -> None:
-        with self._found.lock:
-            heads = self._found.post_heads
-            heads.pop(post_id, None)
-            heads[post_id] = head
-            while len(heads) > REMEMBERED:
-                del heads[next(iter(heads))]
-
-    # --- the operations ---------------------------------------------------------------------
+        number, url = args.get("result"), str(args.get("url") or "").strip()
+        if number is not None:
+            with self._found.lock:
+                listed = self._found.listed.items.get(number, "")
+            url = "" if url and canonical(url) != canonical(listed) else listed
+        return _DOES["web_read"].format(site=_host(url)) if url else _DOES["unnamed"]
 
     def operations(self) -> list[Operation]:
         """Return the time, weather, web and Reddit operations."""

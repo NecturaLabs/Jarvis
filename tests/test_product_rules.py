@@ -37,11 +37,10 @@ HTTPX_FILES = {
     "an address on their private network only (ADR 0057)",
     "jarvis_host/webchat/auth.py": "Discord and Google sign-in for approved users (ADRs 0046 and "
     "0047)",
+    "jarvis_host/webchat/services.py": "asks the local SearXNG search service whether it is up "
+    "(loopback only)",
     "jarvis_host/spotify/api.py": "the Spotify Web API client",
     "jarvis_host/spotify/auth.py": "the Spotify OAuth token exchange",
-    "jarvis_host/web/searxng.py": "the client of the local SearXNG search service (loopback only)",
-    "jarvis_host/web/openmeteo.py": "the Open-Meteo weather and geocoding client (docs/adr/0007)",
-    "jarvis_host/web/arctic.py": "the Arctic Shift Reddit archive client (docs/adr/0007)",
 }
 
 # Files that may import httpcore, httpx's connection layer: only the guard that checks every

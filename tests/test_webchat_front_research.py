@@ -9,6 +9,7 @@ import logging
 import os
 import signal
 import socket
+import sys
 import threading
 from collections import Counter
 from contextlib import contextmanager
@@ -19,13 +20,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from front_program import needs_program
 from front_sides import alike_lines
-from stand_in_web import LISTED, Heard, patches, use
+from looked_up import needs_program as needs_relayed
+from stand_in_web import LISTED, web_of
 from test_webchat_front_calls import Pair, model_pair
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
 
 from jarvis import contract, logfiles
-from jarvis.config import ToolsConfig
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat import filterswitch, front_reader
 from jarvis_host.webchat.gateway import COMPLETIONS
@@ -35,10 +36,12 @@ from jarvis_host.webchat.gateway_research import ResearchGateway
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
+    from jarvis.config import ToolsConfig
 
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 pytestmark = [
     needs_program,
+    needs_relayed,
     pytest.mark.skipif(not PROGRAM, reason="needs a build of jarvis-tools for the filters"),
 ]
 SEARCH, READ = "/gateway/v1/web/search", "/gateway/v1/web/read"
@@ -96,7 +99,6 @@ class Two:
     def one(self, at: int, path: str, body: object, who: str = "tester") -> str:
         """Ask one of the two."""
         side = self.pairs[at].side
-        use(self.webs[at])
         return side.send(ask(path, body, who)(side)).decode()
 
 
@@ -111,8 +113,7 @@ def _program() -> Generator[ToolProgram]:
 def _serving(root: Path, program: ToolProgram, denied: frozenset[str]) -> Generator[Two]:
     webs, told = (Web(), Web()), dict[str, Any]()
 
-    def research() -> ResearchGateway:
-        tools = ToolsConfig(web="python")
+    def research(tools: ToolsConfig) -> ResearchGateway:
         return ResearchGateway(tools=tools, denied=denied, filter=LookupFilter(program))
 
     say = front_reader.told
@@ -121,20 +122,19 @@ def _serving(root: Path, program: ToolProgram, denied: frozenset[str]) -> Genera
         told.update(say(research))
         return told
 
+    root.mkdir(exist_ok=True)
     with (
         pytest.MonkeyPatch.context() as patched,
-        Heard(lambda: webs[1]).listening() as command,
+        web_of(root / "web-python", webs[0].leaves) as one,
+        web_of(root / "web-rust", webs[1].leaves) as other,
     ):
-        patched.setattr(front_reader, "COMMAND", command)
         patched.setattr(front_reader, "told", kept)
-        for kind, name, stand_in in patches():
-            patched.setattr(kind, name, stand_in)
         with (
-            model_pair(root / "python", rust=False, research=research()) as python,
-            model_pair(root / "rust", rust=True, research=research()) as rust,
+            model_pair(root / "python", rust=False, research=research(one)) as python,
+            model_pair(root / "rust", rust=True, research=research(other)) as rust,
         ):
-            for pair, web in zip((python, rust), webs, strict=True):
-                pair.strata.judge = web.judge
+            for pair, heard in zip((python, rust), webs, strict=True):
+                pair.strata.judge = heard.judge
             yield Two((python, rust), webs, told)
 
 
@@ -499,7 +499,6 @@ def test_a_client_that_leaves_ends_its_look_up(two: Two) -> None:
 
     web.says = thinks
     side = two.pairs[1].side
-    use(web)
     url = "https://tides.example/onward"
     with socket.create_connection(("127.0.0.1", side.port), timeout=5) as client:
         client.sendall(ask(READ, {"url": url})(side).encode())
@@ -512,7 +511,6 @@ def test_a_client_that_leaves_ends_its_look_up(two: Two) -> None:
 
 def _asks_and_leaves(two: Two, body: dict[str, object], seen: Callable[[], bool]) -> None:
     side = two.pairs[1].side
-    use(two.webs[1])
     with socket.create_connection(("127.0.0.1", side.port), timeout=5) as client:
         client.sendall(ask(SEARCH, body)(side).encode())
         assert wait_until(seen)
@@ -535,10 +533,24 @@ def test_a_client_that_leaves_while_it_is_judged_sends_nothing(two: Two) -> None
     assert web.left == ["y"]
 
 
-def test_a_look_up_that_fails_says_nothing_of_why(two: Two) -> None:
-    for _ in range(9):  # and keeps no place
-        said = two.one(1, READ, {"url": "https://tides.example/fails"})
-        assert said.endswith(json.dumps({"ok": False, "text": FAILED["lookup"]}))
+_BREAKS = """
+import sys
+from jarvis_host.reader import __main__, lookups
+def breaks(*_):
+    raise RuntimeError("words of a page")
+lookups.run = breaks
+sys.exit(__main__.main())
+"""
+
+
+def test_a_look_up_that_fails_says_nothing_of_why(
+    tmp_path: Path, program: ToolProgram, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(front_reader, "COMMAND", (sys.executable, "-I", "-c", _BREAKS))
+    with _serving(tmp_path, program, frozenset()) as two:
+        for _ in range(9):  # and keeps no place
+            said = two.one(1, READ, {"url": LISTED})
+            assert said.endswith(json.dumps({"ok": False, "text": FAILED["lookup"]}))
 
 
 def test_no_word_of_it_is_logged_and_each_request_is(

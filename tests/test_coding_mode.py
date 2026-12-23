@@ -7,13 +7,14 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from looked_up import web_programs, wire
 from strata_fixture import engine_run_config, install_engine, touch
 from test_web_ops import Net
 
 from jarvis import config, operations, paths
 from jarvis.agent import Agent, Hooks, Limits, Setup, Steer
 from jarvis.audit import AuditLog
-from jarvis.config import Config, ToolsConfig
+from jarvis.config import Config
 from jarvis.model import TODAY
 from jarvis.operations import (
     Operation,
@@ -28,7 +29,6 @@ from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.transcript import Transcript
-from jarvis.web.page import PageReader
 from jarvis_host import modes, services
 from jarvis_host import paths as host_paths
 from jarvis_host.app import (
@@ -48,13 +48,14 @@ from jarvis_host.cli import main
 from jarvis_host.cli import status as cli_status
 from jarvis_host.cli import units as cli_units
 from jarvis_host.router import use_tools_operation
-from jarvis_host.web.searxng import Searxng
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
     from jarvis.model import Delta, Thinking
+
+__all__ = ["web_programs"]  # asks the program from here
 
 HOOKS = Hooks()
 _coding_checks = cli_doctor._coding_checks  # the doctor's checks for coding mode
@@ -1169,21 +1170,9 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     # Memory carries across a switch, so the results it speaks of must too: "read the second
     # result" after the switch reads it, and forgetting in either mode forgets it in both.
     net = Net()
-    client = httpx.Client(transport=httpx.MockTransport(net.handle))
+    wire(monkeypatch, httpx.Client(transport=httpx.MockTransport(net.handle)))
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
-
-    def search(url: str) -> Searxng:
-        return Searxng(url, client)
-
-    def pages(**_kw: object) -> PageReader:
-        return PageReader(client)
-
-    monkeypatch.setattr("jarvis_host.web.online.Searxng", search)
-    monkeypatch.setattr("jarvis_host.web.online.PageReader", pages)
-
-    # The stand-ins above are for Python's clients.
-    config = installed.model_copy(update={"tools": ToolsConfig(web="python")})
-    built = build(config, via="ask", units=_Unit())
+    built = build(installed, via="ask", units=_Unit())
     assert built.modes is not None
     normal = built.modes.setup("normal").registry
     coding = built.modes.setup("coding").registry

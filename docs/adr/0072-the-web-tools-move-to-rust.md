@@ -39,6 +39,9 @@ put two large changes in one step. The web server's program faces the internet a
   pages and the same words on 100, measured on 2026-12-22 with 767 pages of free documentation and 200 made-up ones.
 - The program checks every connection: the port, every address the name leads to, and this PC's own networks.
   It connects to an address it checked, never to the name. It asks Python before it follows a redirect.
+- **Since 2026-12-23** `[tools] web` and `web_answers` and Python's own web tools are gone. A call the program has no
+  answer for has failed: it says so and is made by nobody else. Python keeps the text of pages, the browser, and pages of
+  sites whose encryption the program does not know.
 - A refusal is an answer. Python tries nothing again that the program refused. When the program is missing, has
   another protocol or is an old build
   ([ADR 0070](0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), Python makes the
@@ -173,8 +176,8 @@ conversation may name by number. It needs `web = "rust"`, and unlike the groups 
   gave, is said again with the next call.
 - A question back has a number and is answered beside the others. While one is open, the program's time stands still.
 - Every sentence and limit of these answers is in `contracts/web.json`, for both languages.
-- `tests/test_web_answers_program.py` sends conversations over a made-up web through both languages and compares the
-  words, notes, pictures, links, requests and what the filter was asked.
+- `tests/test_web_answers_program.py` sent conversations over a made-up web through both languages and compared the
+  words, notes, pictures, links, requests and what the filter was asked. It now holds the program to what they agreed on.
 
 ## Related
 
@@ -182,4 +185,4 @@ conversation may name by number. It needs `web = "rust"`, and unlike the groups 
   videos
 - [ADR 0068](0068-one-contract-folder.md): where shared facts live
 - [ADR 0070](0070-the-web-server-moves-to-rust.md): the workspace, and the program that holds the web server's address
-- `host-rs/tools-web/`, `host-rs/tools/`, `host-rs/toolbox/`, `toolprogram.py`, `hostprogram.py`, `web/rustclients.py`
+- `host-rs/tools-web/`, `host-rs/tools/`, `host-rs/toolbox/`, `toolprogram.py`, `hostprogram.py`, `web/links.py`

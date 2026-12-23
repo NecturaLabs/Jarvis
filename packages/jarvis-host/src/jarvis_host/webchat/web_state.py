@@ -8,9 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from jarvis.pictures import Picture
-from jarvis_host.web.ops import REMEMBERED, Found
-from jarvis_host.web.searxng import MAX_TITLE as MAX_IMAGE_TITLE
-from jarvis_host.web.searxng import ImageHit
+from jarvis_host.web.found import MAX_IMAGE_TITLE, REMEMBERED, Found, ImageHit
 from jarvis_host.webchat.steps import StepTrace
 
 MAX_STATE = 32_768
@@ -23,7 +21,7 @@ _SHA256 = re.compile(r"[a-f0-9]{64}")
 _HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")
 _GIVEN = re.compile(r"[a-f0-9]{32}")
 _POST_ID = re.compile(r"[a-z0-9]{1,12}")
-_IMAGE_ID = re.compile(r"i([1-9][0-9]{0,9})")  # as `Found.remember_image` names them
+_IMAGE_ID = re.compile(r"i([1-9][0-9]{0,9})")  # as the program names them
 _Number = Annotated[int, Field(ge=1, le=_MAX_NUMBER)]
 _URL = Annotated[str, Field(min_length=1, max_length=MAX_URL)]
 _PostId = Annotated[str, Field(min_length=1, max_length=12)]

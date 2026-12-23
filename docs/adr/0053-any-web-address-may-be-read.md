@@ -59,4 +59,4 @@ through `media_download`'s sandbox and proxy.
   removes
 - [ADR 0042](0042-outside-text-steers-no-side-effect.md): side effects steered by outside text stay refused
 - `packages/jarvis-host/src/jarvis_host/web/ops.py` (`WebOps.admit`, `reddit_read`), `packages/jarvis-host/src/jarvis_host/web/browserops.py`,
-  `packages/jarvis-host/src/jarvis_host/web/seeing.py`, `packages/jarvis-host/src/jarvis_host/pc/apps.py`, `packages/jarvis-host/src/jarvis_host/webchat/web_state.py`
+  `host-rs/tools-web/src/answers/`, `packages/jarvis-host/src/jarvis_host/pc/apps.py`, `packages/jarvis-host/src/jarvis_host/webchat/web_state.py`

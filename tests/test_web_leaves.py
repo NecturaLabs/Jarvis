@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from looked_up import ops_on, web_programs
 from PIL import Image
 
 from jarvis.config import Config
@@ -18,14 +19,10 @@ from jarvis.operations import (
 )
 from jarvis.pictures import PictureCache
 from jarvis.web import guard
-from jarvis.web.page import Page, PageReader
-from jarvis_host.web.arctic import ArcticShift
+from jarvis.web.page import Page
 from jarvis_host.web.browser import Shot
 from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found, NotSentError
-from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients, WebOps
-from jarvis_host.web.searxng import Searxng
 from jarvis_host.webchat import download
 
 if TYPE_CHECKING:
@@ -34,6 +31,9 @@ if TYPE_CHECKING:
 
     from jarvis.operations import Result
     from jarvis_host.web.browser import Browser
+    from jarvis_host.web.ops import WebOps
+
+__all__ = ["web_programs"]  # asks the program from here
 
 WHY = "Not looked up."
 START = "https://tides.example/birds"
@@ -83,14 +83,8 @@ class Net:
     def ops(self, folder: Path) -> WebOps:
         """The web tools over this web."""
         client = httpx.Client(transport=httpx.MockTransport(self))
-        clients = Clients(
-            Searxng("http://127.0.0.1:8888", client),
-            OpenMeteo(client),
-            ArcticShift(client, gap=0.0),
-            PageReader(client),
-        )
         shown = PictureCache(folder / "pictures")
-        return WebOps(Config(), clients, shown=shown, found=self.found)
+        return ops_on(client, Config(), shown=shown, found=self.found)
 
 
 def _run(ops: WebOps, name: str, **args: object) -> Result:

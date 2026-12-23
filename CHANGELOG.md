@@ -1506,8 +1506,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
-- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`, `commands`, `processes` and `desktop` under `[tools]`, with the
-  Python code they chose. The program `jarvis-tools` works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, runs shell commands, lists and changes windows, takes screenshots, opens programs and web pages, changes the volume, the media players and the power, lists and stops programs, says how your PC is doing, looks at what you have it watch, says what Jarvis
+- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`, `commands`, `processes`, `desktop`, `web` and `web_answers` under `[tools]`, with the
+  Python code they chose. The program `jarvis-tools` tells the time and the weather, searches the web, reads pages and Reddit threads, works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, runs shell commands, lists and changes windows, takes screenshots, opens programs and web pages, changes the volume, the media players and the power, lists and stops programs, says how your PC is doing, looks at what you have it watch, says what Jarvis
   is, reads the guides, saves the artifacts, keeps the reminders and what
   Jarvis knows about you, and searches earlier sessions. A configuration that still has them works and gives a warning that names them.
 - An unescaped `[` within a character class, and the flags `a` and `L`, in the `window` expression of a program under

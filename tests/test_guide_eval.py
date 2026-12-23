@@ -22,12 +22,9 @@ import pytest
 from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis.config import Config
-from jarvis.web.page import PageReader
-from jarvis_host.web import rustclients
-from jarvis_host.web.arctic import ArcticShift
-from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients
-from jarvis_host.web.searxng import Searxng
+from jarvis.operations import OperationError
+from jarvis.policy import Origin
+from jarvis_host.web import online
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1325,14 +1322,18 @@ def test_auxiliary_disconnect_does_not_poison_main_trial() -> None:
     assert trial.infrastructure == "client disconnected"
 
 
-def test_the_fixture_sources_are_never_passed_over_for_the_program() -> None:
-    http = httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(500)))
-    python = Clients(
-        search=Searxng("http://127.0.0.1:9", http),
-        weather=OpenMeteo(http),
-        reddit=ArcticShift(http),
-        pages=PageReader(http),
-    )
-    assert rustclients.chosen_clients(Config(), python) is not python
+def test_the_fixture_sources_stand_in_for_the_web() -> None:
+    notice = guide_sources.address("notice")
     with guide_sources.sources(["notice"]):
-        assert rustclients.chosen_clients(Config(), python) is python
+        ops = online.web_ops(Config())
+    listed = ops.web_search({"query": "toll"})
+
+    assert f"1. Bridge bulletin (example.org)\n   {notice}" in listed.text
+    assert listed.origin is Origin.WEB
+    for named in ({"result": 1}, {"url": notice}):
+        assert "17 credits today" in ops.web_read(named).text
+    assert ops.admit(notice) == notice
+    with pytest.raises(OperationError, match="could not be read"):
+        ops.web_read({"url": guide_sources.address("news")})
+    with guide_sources.sources([]), pytest.raises(OperationError, match="isn't running"):
+        online.web_ops(Config()).web_search({"query": "toll"})

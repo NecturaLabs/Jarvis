@@ -405,6 +405,7 @@
       "left_alone": "{why}, so it is left alone for about {seconds} seconds more"
     },
     "time": {
+      "down": "the time could not be looked up",
       "note": "That clock is {offset} ({utc} UTC). To compare it with a time given in another zone, convert that time first. Say only the time."
     },
     "does": {

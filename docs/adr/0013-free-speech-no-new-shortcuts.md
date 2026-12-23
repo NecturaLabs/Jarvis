@@ -43,7 +43,7 @@ Jarvis understands. Option 3 is what the owner ruled out.
 ## Related
 
 - `packages/jarvis/src/jarvis/shortcuts.py`, `packages/jarvis/src/jarvis/operations.py` (`Shortcut`), `packages/jarvis-host/src/jarvis_host/app.py` (`quiet_operation`),
-  `packages/jarvis-host/src/jarvis_host/web/ops.py` (`time_now`), `packages/jarvis-host/src/jarvis_host/web/zones.py`
+  `packages/jarvis-host/src/jarvis_host/web/ops.py` (`time_now`), `host-rs/tools-web/src/places.rs`
 - `AGENTS.md`: product rules
 
 ## Amendment (2026-12-01): yes words in the reply language

@@ -111,8 +111,8 @@ from jarvis_host.sing.engines import sing_ops
 from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.voices import with_voice
 from jarvis_host.web import browser, browserops, preview
+from jarvis_host.web.found import Found
 from jarvis_host.web.online import web_ops
-from jarvis_host.web.ops import Found, WebOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -129,6 +129,7 @@ if TYPE_CHECKING:
     from jarvis_host.rustsessions import SessionSearch
     from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.voices import VoiceControl
+    from jarvis_host.web.ops import WebOps
 
 
 log = logging.getLogger(__name__)

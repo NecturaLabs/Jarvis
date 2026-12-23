@@ -144,7 +144,7 @@ class Relay[C]:
         networks.mkdir(exist_ok=True)
         for name in ("route", "fib_trie"):
             (networks / name).touch()
-        start = folder / NAME
+        self.path = start = folder / NAME
         clock = "test" if world is not None else "computer"
         start.write_text(
             f'#!/bin/sh\n[ "$1" = --version ] && exec echo {NAME} test protocol {PROTOCOL}\n'

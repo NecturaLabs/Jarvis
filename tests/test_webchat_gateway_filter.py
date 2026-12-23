@@ -15,14 +15,13 @@ from typing import TYPE_CHECKING, Any, override
 import httpx
 import pytest
 from gateway_client import run_turn
+from looked_up import SERVICE, Made, html, needs_program, web_programs, wire
 from test_webchat_gateway import ACCOUNT, Served, Strata, allowed, judges, serving, signed_in
 from waiting import wait_until
 from webchat_engine import REFUSED, FilterProgram
 
 from jarvis.config import ToolsConfig
-from jarvis.web.page import Page, PageError, PageReader
 from jarvis_host import toolprogram
-from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import filterswitch, front, gateway_filter
 from jarvis_host.webchat.gateway import COMPLETIONS
 from jarvis_host.webchat.gateway_filter import KEPT_S, LookupFilter, Recent, request_words
@@ -30,6 +29,10 @@ from jarvis_host.webchat.webfilter import TEXTS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+
+__all__ = ["web_programs"]  # asks the program from here
+
+pytestmark = needs_program
 
 SEARCH = "/gateway/v1/web/search"
 READ = "/gateway/v1/web/read"
@@ -76,6 +79,7 @@ class Web:
     """What left, and what the model was asked to judge."""
 
     left: list[str] = field(default_factory=list)
+    onward: dict[str, str] = field(default_factory=dict)  # where an address sends on to
     judged: list[dict[str, Any]] = field(default_factory=list)
     again: int = 0  # how often it looked a second time
     says: Callable[[str], str | int] = lambda sent: "refuse" if "bad" in sent else "allow"
@@ -111,17 +115,17 @@ class JudgingStrata(Strata):
 @pytest.fixture(name="web")
 def _web(monkeypatch: pytest.MonkeyPatch) -> Web:
     web = Web()
+    made = Made([{"title": "Tides", "url": LISTED, "content": "Today"}])
 
-    def find(_self: Searxng, query: str, **_more: object) -> Searched:
-        web.left.append(query)
-        return Searched([Hit("Tides", LISTED, "Today")], [])
+    def answer(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        web.left.append(request.url.params["q"] if url.startswith(SERVICE) else url)
+        if (onward := web.onward.get(url)) is not None:
+            return httpx.Response(302, headers={"location": onward})
+        made.pages.setdefault(url, html("Tides", "High water is at noon."))
+        return made.answer(request)
 
-    def read(_self: PageReader, url: str, **_more: object) -> Page:
-        web.left.append(url)
-        return Page(url, "Tides", "High water is at noon.")
-
-    monkeypatch.setattr(Searxng, "find", find)
-    monkeypatch.setattr(PageReader, "read", read)
+    wire(monkeypatch, httpx.Client(transport=httpx.MockTransport(answer)))
     return web
 
 
@@ -166,21 +170,9 @@ def test_a_look_up_is_judged_with_the_users_words_before_it_leaves(
     assert _asks(served, SEARCH, query="more herons")["ok"]  # the next one works as always
 
 
-def test_where_a_page_sends_on_is_judged_before_it_is_reached(
-    served: Served, web: Web, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def read(
-        _self: PageReader, url: str, *, refuse: Callable[[str], bool], **_more: object
-    ) -> Page:
-        web.left.append(url)
-        for onward in (f"{url}/more", "https://gulls.example/", "https://bad.example/"):
-            if refuse(onward):
-                raise PageError
-            web.left.append(onward)
-        raise AssertionError
-
-    monkeypatch.setattr(PageReader, "read", read)
-    start = "https://tides.example/a"
+def test_where_a_page_sends_on_is_judged_before_it_is_reached(served: Served, web: Web) -> None:
+    start, gulls = "https://tides.example/a", "https://gulls.example/"
+    web.onward = {start: f"{start}/more", f"{start}/more": gulls, gulls: "https://bad.example/"}
     assert _asks(served, READ, url=start) == {"ok": False, "text": REFUSED}
     assert web.left == [start, f"{start}/more", "https://gulls.example/"]
     assert [asked["requests"][0]["sends"] for asked in web.judged] == [

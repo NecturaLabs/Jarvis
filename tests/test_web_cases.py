@@ -1,8 +1,8 @@
 """What reading the web must do, from the cases the Rust tools are held to as well.
 
-`web_guard.json`, `web_reads.json`, `web_downloads.json` and `web_reddit.json` in `contracts/cases`
-say what is asked, what the network answers and what must come of it. Time stands still but for what
-a case lets pass, and no case reaches a network.
+`web_guard.json`, `web_reads.json` and `web_downloads.json` in `contracts/cases` say what is asked,
+what the network answers and what must come of it. Time stands still but for what a case lets
+pass, and no case reaches a network.
 """
 
 import base64
@@ -38,13 +38,6 @@ from jarvis.web.guard import (
 )
 from jarvis.web.page import MAX_BYTES, PageError, PageReader, check_url
 from jarvis_host.pc.boundary import Boundary
-from jarvis_host.web.arctic import (
-    ArcticShift,
-    Comment,
-    Post,
-    RedditBusyError,
-    RedditUnavailableError,
-)
 from jarvis_host.web.found import Found
 from jarvis_host.webchat import download
 from jarvis_host.webchat.edits import Edits
@@ -56,7 +49,6 @@ CASES = Path(__file__).parents[1] / "contracts" / "cases"
 GUARD = json.loads((CASES / "web_guard.json").read_text(encoding="utf-8"))
 DOWNLOADS = json.loads((CASES / "web_downloads.json").read_text(encoding="utf-8"))
 READS = json.loads((CASES / "web_reads.json").read_text(encoding="utf-8"))
-REDDIT = json.loads((CASES / "web_reddit.json").read_text(encoding="utf-8"))
 _SAID = {words: name for name, words in contract.WEB["said"]["page"].items()}
 _REFUSED = {
     "is not allowed": "port",
@@ -433,49 +425,3 @@ def test_a_download_is_saved_whole_or_not_at_all(
         "files": case.get("files", {}),
         **case["expect"],
     }
-
-
-# --- Reddit ---------------------------------------------------------------------------------------
-
-
-def _archived(archive: ArcticShift, step: dict[str, Any]) -> list[Post] | list[Comment]:
-    if "comments" in step:
-        return archive.top_comments(step["comments"], step["limit"])
-    posts = archive.posts(step["posts"])
-    return [posts[i] for i in step["posts"] if i in posts]
-
-
-@pytest.mark.parametrize("case", REDDIT["cases"], ids=_about)
-def test_the_reddit_archive_is_asked_no_more_than_it_allows(
-    case: dict[str, Any], clock: _Clock
-) -> None:
-    net = _Net({"arctic-shift.photon-reddit.com": [["93.184.215.14"]]}, [], clock)
-    client = public_client(PublicOnlyBackend(net, net.resolve))
-    archive = ArcticShift(client, clock=clock, sleep=clock.sleep, wall=_NOW.timestamp)
-    for step in case["steps"]:
-        clock.now += step["after"]
-        started = clock.now
-        net.answers, net.at, net.asked = list(step["answers"]), [], []
-        found: dict[str, Any]
-        try:
-            found = {"found": [_fields(item) for item in _archived(archive, step)]}
-        except RedditBusyError as exc:
-            found = {"error": str(exc), "busy": exc.seconds}
-        except RedditUnavailableError as exc:
-            found = {"error": str(exc)}
-
-        assert found == step["expect"]
-        assert net.answers == []
-        assert len(net.at) == len(step["at"])
-        for at, (least, most) in zip(net.at, step["at"], strict=True):
-            assert least - 0.001 <= at - started <= most + 0.001
-        least, most = step.get("took", (0, 3))
-        assert least <= clock.now - started <= most
-        if "asked" in step:
-            host = "arctic-shift.photon-reddit.com "
-            assert net.asked == [host + asked for asked in step["asked"]]
-
-
-def _fields(item: Post | Comment) -> dict[str, Any]:
-    """Return a slotted dataclass's fields."""
-    return {name: getattr(item, name) for name in item.__slots__}

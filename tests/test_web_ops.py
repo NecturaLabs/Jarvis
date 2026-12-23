@@ -12,9 +12,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from looked_up import needs_program, ops_on, read_ahead, web_programs, wire
 from PIL import Image
 
-from jarvis import wording
+from jarvis import contract, pictures, wording
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import (
@@ -38,35 +39,27 @@ from jarvis.operations import (
 from jarvis.pictures import MAX_SIDE, PictureCache
 from jarvis.policy import Origin
 from jarvis.shortcuts import match
-from jarvis.web.page import NoTextError, PageError, PageReader
+from jarvis.web.page import NoTextError, PageError
 from jarvis.web.page import Page as PageRead
 from jarvis_host import app as app_module
 from jarvis_host.app import PAGE_HEADROOM, no_action_operation, web_operations
-from jarvis_host.web import forecast, online
-from jarvis_host.web import ops as web_ops
-from jarvis_host.web.arctic import ArcticShift, RedditBusyError
-from jarvis_host.web.forecast import utc_offset
-from jarvis_host.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
-from jarvis_host.web.ops import (
-    NO_HOME,
-    PAGE_KEPT_S,
-    REMEMBERED,
-    Clients,
-    Found,
-    WebOps,
-    spoken_date,
-    spoken_time,
-)
-from jarvis_host.web.searxng import Searxng
-from jarvis_host.web.seeing import MANY_PICTURES_SIDE, MAX_SEEN_PICTURES
+from jarvis_host.web.found import LIMITS, REMEMBERED, SAID, Found
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from jarvis_host.web.ops import WebOps
+
+__all__ = ["web_programs"]  # asks the program from here
 
 # Shaped like an API key but invented; built in two parts so secret scanners don't take it for one.
 FAKE_KEY = "sk-" + "proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 NOW = datetime(2026, 11, 21, 14, 5, tzinfo=UTC)
 BERLIN = ZoneInfo("Europe/Berlin")
+GEOCODE = contract.WEB["services"]["geocode"]
+NO_HOME = contract.WEB["said"]["weather"]["no_home"]
+MANY_PICTURES_SIDE = pictures.MANY_PICTURES_SIDE
+MAX_SEEN_PICTURES = LIMITS["seen_pictures"]
 GEO = {
     "results": [
         {
@@ -184,6 +177,7 @@ class Net:
         super().__init__()
         self.seen: list[httpx.Request] = []
         self.geo: object = GEO
+        self.sky: object = FORECAST  # what the weather service answers
         self.down: set[str] = set()
         self.picture: bytes = _png()
         self.page: bytes = PAGE
@@ -220,7 +214,7 @@ class Net:
         if str(request.url.copy_with(query=None)) == GEOCODE:
             return httpx.Response(200, json=self.geo)
         if host == "api.open-meteo.com":
-            return httpx.Response(200, json=FORECAST)
+            return httpx.Response(200, json=self.sky)
         if (archived := self._archive(request)) is not None:
             return archived
         return self._page_of(host)
@@ -282,14 +276,9 @@ def _ops(
     seconds = uptime if uptime is not None else [0.0]
     config = config or Config(weather=WeatherConfig(coordinates=[52.52, 13.41], place="Berlin"))
     research = config.research.model_copy(update={"read_ahead": ahead})
-    return WebOps(
+    return ops_on(
+        client,
         config.model_copy(update={"research": research}),
-        Clients(
-            Searxng("http://127.0.0.1:8888", client),
-            OpenMeteo(client),
-            ArcticShift(client, gap=0.0),  # the pacing has its own tests
-            PageReader(client),
-        ),
         clock=lambda: now,
         local_zone=BERLIN,
         shown=shown,
@@ -298,6 +287,34 @@ def _ops(
         browser_offered=browser_offered,
         memories=memories,
     )
+
+
+def _sky(
+    current: tuple[float, float, int, float, float] = (1.0, 1.0, 0, 1.0, 0.0),
+    days: tuple[tuple[str, int, float, float, int | None], ...] = (),
+    hours: tuple[tuple[str, float, int | None, int], ...] = (),
+    at: str | None = "2026-11-28T09:00",
+) -> Net:
+    """Return a network with this weather: degrees, felt degrees, code, wind and rain now.
+
+    A day is its date, code, highest, lowest and chance of rain; an hour its time, degrees, chance
+    of rain and code.
+    """
+    names = ("temperature_2m", "apparent_temperature", "weather_code", "wind_speed_10m")
+    now = dict(zip((*names, "precipitation"), current, strict=True))
+    of_day = ("time", "weather_code", "temperature_2m_max", "temperature_2m_min")
+    of_hour = ("time", "temperature_2m", "precipitation_probability", "weather_code")
+    net = Net()
+    net.sky = {
+        "current": now if at is None else {"time": at, **now},
+        "daily": _columns((*of_day, "precipitation_probability_max"), days),
+        "hourly": _columns(of_hour, hours),
+    }
+    return net
+
+
+def _columns(names: tuple[str, ...], rows: tuple[tuple[object, ...], ...]) -> dict[str, object]:
+    return {name: [row[at] for row in rows] for at, name in enumerate(names)}
 
 
 def _op(ops: WebOps, name: str) -> Operation:
@@ -386,23 +403,30 @@ def test_the_time_tells_the_model_its_zone_to_compare_with_another() -> None:
     assert "convert" in result.note
 
 
-def test_a_zone_off_the_hour_keeps_its_minutes() -> None:
-    assert utc_offset(datetime(2026, 1, 1, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))) == "UTC+5:30"
-    assert utc_offset(datetime(2026, 1, 1, 12, 0, tzinfo=ZoneInfo("America/St_Johns"))) == (
-        "UTC-3:30"
-    )
-    assert utc_offset(datetime(2026, 1, 1, 12, 0, tzinfo=UTC)) == "UTC+0"
+@pytest.mark.parametrize(
+    ("place", "zone"), [("Mumbai", "Asia/Kolkata"), ("Gander", "America/St_Johns")]
+)
+def test_a_zone_off_the_hour_keeps_its_minutes(place: str, zone: str) -> None:
+    net = Net()
+    net.geo = {"results": [{**GEO["results"][0], "timezone": zone}]}
+
+    note = _run(_ops(net), "time_now", place=place).note
+
+    assert {"Mumbai": "UTC+5:30", "Gander": "UTC-3:30"}[place] in note
 
 
 def test_the_clock_is_twelve_hour_unless_set_otherwise() -> None:
     assert ClockConfig().twelve_hour  # the owner's default: "3:42 PM"
-    assert spoken_time(datetime(2026, 1, 1, 15, 42, tzinfo=UTC), twelve_hour=False) == "15:42"
+    afternoon = datetime(2026, 1, 1, 14, 42, tzinfo=UTC)
+    other = Config(clock=ClockConfig(twelve_hour=False))
+
+    assert _run(_ops(Net(), other, now=afternoon), "time_now").text == "Time: 15:42."
+    assert _run(_ops(Net(), now=afternoon), "time_now").text == "Time: 3:42 PM."
 
 
 def test_the_date_and_a_twelve_hour_clock() -> None:
-    assert spoken_time(datetime(2026, 1, 1, 0, 7, tzinfo=UTC), twelve_hour=True) == "12:07 AM"
-    assert spoken_time(datetime(2026, 1, 1, 15, 42, tzinfo=UTC), twelve_hour=True) == "3:42 PM"
-    assert spoken_date(datetime(2026, 11, 21, tzinfo=UTC).date()) == "Saturday, 21 November"
+    night = _ops(Net(), now=datetime(2025, 12, 31, 23, 7, tzinfo=UTC))
+    assert _run(night, "time_now").text == "Time: 12:07 AM."
     asked_date = _run(_ops(Net()), "time_now", what="date")
     assert asked_date.spoken == "It's Saturday, 21 November."
     assert asked_date.text == "Date: Saturday, 21 November 2026."  # the date alone, not the time
@@ -572,13 +596,13 @@ def test_an_unknown_place_is_said_so() -> None:
 
 
 def test_the_weather_now_leaves_out_what_says_nothing() -> None:
-    calm = Forecast(Now(21.6, 22.4, "overcast", 2.2, 0.0), (), "celsius", "kmh")
-    wet = Forecast(Now(8.2, 4.1, "light rain", 30.4, 1.2), (), "celsius", "kmh")
+    calm = _sky((21.6, 22.4, 3, 2.2, 0.0))
+    wet = _sky((8.2, 4.1, 61, 30.4, 1.2))
 
-    assert web_ops.weather_result(calm, "now", "Berlin").text == (
+    assert _run(_ops(calm), "weather").text == (
         "Weather in Berlin now: 22 degrees Celsius, overcast."
     )
-    assert web_ops.weather_result(wet, "now", "Berlin").text == (
+    assert _run(_ops(wet), "weather").text == (
         "Weather in Berlin now: 8 degrees Celsius, light rain, feels like 4 degrees Celsius, "
         "wind 30 kilometres per hour."
     )
@@ -620,6 +644,7 @@ class SlowGeocode(Net):
         return super().handle(request)
 
 
+@needs_program
 def test_two_weather_calls_at_once_look_the_home_up_once() -> None:
     net = SlowGeocode()
     ops = _ops(net, Config(weather=WeatherConfig(place="Tokyo")))
@@ -927,11 +952,6 @@ def test_a_place_may_be_the_owners_town_and_never_a_secret(op: str) -> None:
 KETTLES = "https://kettles.example/descale"
 
 
-def _read_ahead(found: Found, url: str = KETTLES) -> None:
-    """Wait for the search's read of `url` ahead to finish."""
-    assert found.ahead[url].done.wait(5)
-
-
 def _held(net: Net, host: str) -> threading.Event:
     """Hold every answer from `host` until the event returned is set."""
     release = threading.Event()
@@ -951,7 +971,7 @@ def test_a_search_reads_its_first_results_ahead_so_the_read_asks_no_one() -> Non
     ops = _ops(net, found=found, ahead=2)
 
     _run(ops, "web_search", query="kettle")
-    _read_ahead(found)
+    read_ahead()
     asked = net.hosts()
     result = _run(ops, "web_read", result=1)
 
@@ -965,7 +985,7 @@ def test_a_page_that_refused_to_be_read_ahead_is_not_asked_again() -> None:
     net.statuses["kettles.example"] = 403
     ops = _ops(net, found=found, ahead=1)
     _run(ops, "web_search", query="kettle")
-    _read_ahead(found)
+    read_ahead()
 
     with pytest.raises(OperationError, match="answered 403"):
         _run(ops, "web_read", result=1)
@@ -990,17 +1010,17 @@ def test_a_read_of_a_page_still_being_read_ahead_waits_for_it() -> None:
 
 
 def test_a_page_read_ahead_for_a_forgotten_conversation_is_not_kept() -> None:
-    net, found = Net(), Found()
+    net = Net()
     release = _held(net, "kettles.example")
-    ops = _ops(net, found=found, ahead=1)
+    ops = _ops(net, ahead=1)
     _run(ops, "web_search", query="kettle")
-    ahead = found.ahead[KETTLES]
 
     ops.reset()
     release.set()
+    read_ahead()
+    _run(ops, "web_read", url=KETTLES)
 
-    assert ahead.done.wait(5)
-    assert KETTLES not in found.read
+    assert net.hosts().count("kettles.example") == 2
 
 
 def test_a_long_page_gives_the_parts_that_best_match_its_search() -> None:
@@ -1021,7 +1041,7 @@ def test_a_long_page_gives_the_parts_that_best_match_its_search() -> None:
 
     assert "citric acid dissolved in warm water" in result.text
     assert "[…]" in result.text
-    assert result.note == web_ops.PASSAGES_NOTE
+    assert result.note == SAID["passages"]
 
 
 def _long_kettle_page(net: Net) -> None:
@@ -1066,7 +1086,7 @@ def test_find_picks_the_parts_of_a_long_page_not_found_by_a_search() -> None:
 
 
 def test_a_cut_page_says_how_to_read_its_other_parts() -> None:
-    assert "find" in web_ops.PASSAGES_NOTE
+    assert "find" in SAID["passages"]
 
 
 # --- the browser reads what a plain read could not (#164) --------------------------------------
@@ -1129,7 +1149,7 @@ def test_a_page_read_ahead_without_text_is_read_in_the_browser() -> None:
     ops, browsing = _ops(net, found=found, ahead=1), Browsing()
     ops.browse = browsing
     _run(ops, "web_search", query="kettle")
-    _read_ahead(found)
+    read_ahead()
 
     result = _run(ops, "web_read", result=1)
 
@@ -1264,17 +1284,14 @@ def test_a_search_that_reads_does_not_ask_a_site_that_refused_earlier() -> None:
     assert net.hosts().count("kettles.example") == 1
 
 
-def test_a_search_that_reads_does_not_wait_long_for_a_slow_page(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(web_ops, "READ_WAIT_S", 0.05)
+def test_a_search_that_reads_does_not_wait_long_for_a_slow_page() -> None:
     net, found = Net(), Found()
     release = _held(net, "kettles.example")
     ops = _ops(net, found=found)
 
     result = _run(ops, "web_search", query="kettle", read=1)
     release.set()
-    _read_ahead(found)
+    read_ahead()
     page = _run(ops, "web_read", result=1)
 
     assert "Result 1 is not read yet" in result.text
@@ -1299,7 +1316,7 @@ def test_a_search_that_reads_a_long_page_gives_its_parts_that_best_match() -> No
 
     assert "citric acid dissolved in warm water" in result.text
     assert "[…]" in result.text
-    assert result.note == web_ops.PASSAGES_NOTE
+    assert result.note == SAID["passages"]
 
 
 def test_a_page_the_owner_wrote_is_cut_at_its_start_as_before() -> None:
@@ -1474,14 +1491,13 @@ def test_a_new_conversation_starts_without_the_cookies_of_the_last() -> None:
 
 
 def test_a_result_number_opens_nothing_an_address_could_not() -> None:
-    # The number stands for an address the search returned; the checks on it are the same.
-    net = Net()
-    ops = _ops(net)
-    _run(ops, "web_search", query="kettle")
-    ops._found.listed.items[1] = "http://127.0.0.1:8080/admin"
+    # The number stands for an address a search returned; the checks on it are the same.
+    net, found = Net(), Found()
+    found.listed.items, found.listed.last = {1: "http://127.0.0.1:8080/admin"}, 1
 
-    with pytest.raises(OperationError):
-        _run(ops, "web_read", result=1)
+    with pytest.raises(OperationError, match="could not be read"):
+        _run(_ops(net, found=found), "web_read", result=1)
+    assert net.hosts() == []
 
 
 def test_a_page_read_again_in_the_conversation_comes_from_what_was_read() -> None:
@@ -1516,7 +1532,9 @@ def test_a_page_kept_longer_than_its_time_is_read_again() -> None:
     _run(ops, "web_search", query="kettle")
     _run(ops, "web_read", url="https://kettles.example/descale")
 
-    uptime[0] += PAGE_KEPT_S + 1  # this clock counts a suspend, so a night asleep is old too
+    uptime[0] += (
+        LIMITS["page_kept_s"] + 1
+    )  # this clock counts a suspend, so a night asleep is old too
     _run(ops, "web_read", url="https://kettles.example/descale")
 
     assert net.hosts().count("kettles.example") == 2
@@ -2078,23 +2096,6 @@ def test_a_refused_post_with_no_title_to_read_under_says_the_post_could_not_be_r
         _run(ops, "web_read", url=url)
 
 
-def test_an_archive_busy_for_a_moment_is_waited_for_once() -> None:
-    answers = [429, 200]
-    waits: list[float] = []
-
-    def handle(_request: httpx.Request) -> httpx.Response:
-        status = answers.pop(0)
-        if status == 429:
-            return httpx.Response(429, headers={"x-ratelimit-reset": "1"})
-        return httpx.Response(200, json=POSTS)
-
-    archive = ArcticShift(httpx.Client(transport=httpx.MockTransport(handle)), sleep=waits.append)
-
-    assert "abc123" in archive.posts(["abc123"])
-    assert waits == [1.0]
-    assert answers == []
-
-
 def test_a_thread_is_read_by_the_number_of_a_result_of_the_latest_search() -> None:
     ops = _ops(Net())
     _run(ops, "reddit_search", query="kettle")
@@ -2439,23 +2440,9 @@ def _wired(
     channel: app_module.Channel = "chat",
     off: tuple[str, ...] = (),
 ) -> Registry:
-    """Return a channel's registry as `build` makes it, its web clients answered by `net`."""
-    client = httpx.Client(transport=httpx.MockTransport(net.handle))
-
-    def search(url: str) -> Searxng:
-        return Searxng(url, client)
-
-    def pages(**_kw: object) -> PageReader:
-        return PageReader(client)
-
-    def reddit(**_kw: object) -> ArcticShift:
-        return ArcticShift(client)
-
-    monkeypatch.setattr(online, "Searxng", search)
-    monkeypatch.setattr(online, "PageReader", pages)
-    monkeypatch.setattr(online, "ArcticShift", reddit)
-    # Python's web tools, whose clients these stand for, and its gate: Rust's needs its program.
-    config = Config(tools=ToolsConfig(web="python", gate="python"))
+    """Return a channel's registry as `build` makes it, its web tools answered by `net`."""
+    wire(monkeypatch, httpx.Client(transport=httpx.MockTransport(net.handle)))
+    config = Config(tools=ToolsConfig(gate="python"))  # Rust's needs its program
     return app_module.channel_registry(
         config, [], app_module.channel_limits(config, channel), channel, off=off
     )
@@ -2532,6 +2519,7 @@ def test_a_pc_audio_request_cannot_read_what_an_expired_conversation_searched(
     agent = Agent(model, registry, "system", audit, {}, clock=lambda: now[0])
     agent.handle("hello", Hooks())
     _web_run(registry, "web_search", query="kettle")
+    read_ahead()
     pages = sum(1 for request in net.seen if request.url.host == "kettles.example")
 
     now[0] += 7200  # past the speech's 30 idle minutes
@@ -2559,7 +2547,6 @@ def test_a_service_that_is_down_says_not_to_retry_and_never_when_to_try_again() 
 
 def test_the_weather_service_error_names_no_status_number() -> None:
     net = Net()
-    net.geo = {}
     original = net.handle
 
     def failing(request: httpx.Request) -> httpx.Response:
@@ -2567,11 +2554,11 @@ def test_the_weather_service_error_names_no_status_number() -> None:
             return httpx.Response(503, text="down")
         return original(request)
 
-    ops = _ops(net)
-    ops._weather._http = httpx.Client(transport=httpx.MockTransport(failing))
+    net.handle = failing
     with pytest.raises(OperationError) as caught:
-        _run(ops, "weather")
+        _run(_ops(net), "weather")
 
+    assert "the weather service gave an error" in str(caught.value)
     assert not any(ch.isdigit() for ch in str(caught.value))
 
 
@@ -2585,24 +2572,21 @@ def test_a_week_without_days_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_missing_hour_names_its_cause() -> None:
-    sun = Now(1.0, 1.0, "clear", 1.0, 0.0)
-    no_clock = Forecast(sun, (), "celsius", "kmh")
-    broken = Forecast(sun, (), "celsius", "kmh", local_now="xx-xx-xx")
-    no_hours = Forecast(sun, (), "celsius", "kmh", local_now="2026-11-21T15:00")
-
-    with pytest.raises(OperationError, match="does not say what day"):
-        web_ops.hour_result(no_clock, ("today", 5), "Berlin", twelve_hour=False)
-    with pytest.raises(OperationError, match="date could not be read"):
-        web_ops.hour_result(broken, ("today", 5), "Berlin", twelve_hour=False)
-    with pytest.raises(OperationError, match="no data for hour 17 of today"):
-        web_ops.hour_result(no_hours, ("today", 17), "Berlin", twelve_hour=False)
+    hour = (("2026-11-21T05:00", 1.0, None, 0),)
+    for at, asked, why in (
+        (None, 5, "does not say what day"),
+        ("2026-13-45T09:00", 5, "date could not be read"),
+        ("2026-11-21T15:00", 17, "no data for hour 17 of today"),
+    ):
+        with pytest.raises(OperationError, match=why):
+            _run(_ops(_sky(hours=hour, at=at)), "weather", when="today", hour=asked)
 
 
 def test_a_missing_day_names_the_day() -> None:
-    forecast = Forecast(Now(1.0, 1.0, "clear", 1.0, 0.0), (), "celsius", "kmh")
+    net = _sky(days=(("2026-11-28", 0, 1.0, 1.0, None),))
 
     with pytest.raises(OperationError, match="no data for tomorrow"):
-        web_ops.weather_result(forecast, "tomorrow", "Berlin")
+        _run(_ops(net), "weather", when="tomorrow")
 
 
 def test_the_week_starts_with_a_one_line_summary_and_rain_only_where_it_matters() -> None:
@@ -2617,28 +2601,22 @@ def test_the_week_starts_with_a_one_line_summary_and_rain_only_where_it_matters(
 
 
 def test_wind_and_rain_amounts_come_only_when_strong_or_asked_for() -> None:
-    calm = Forecast(Now(8.0, 8.0, "overcast", 5.0, 0.4), (), "celsius", "kmh")
-    windy = Forecast(Now(8.0, 8.0, "overcast", 45.0, 0.0), (), "celsius", "kmh")
+    calm = _ops(_sky((8.0, 8.0, 3, 5.0, 0.4)))
 
-    plain = web_ops.weather_result(calm, "now", "Berlin").text
-    asked = web_ops.weather_result(calm, "now", "Berlin", details=True).text
-
-    assert plain == "Weather in Berlin now: 8 degrees Celsius, overcast."
-    assert asked == (
+    assert _run(calm, "weather").text == "Weather in Berlin now: 8 degrees Celsius, overcast."
+    assert _run(calm, "weather", details=True).text == (
         "Weather in Berlin now: 8 degrees Celsius, overcast, wind 5 kilometres per hour, "
         "0.4 millimetres of precipitation."
     )
-    assert "wind 45 kilometres per hour" in web_ops.weather_result(windy, "now", "Berlin").text
+    windy = _ops(_sky((8.0, 8.0, 3, 45.0, 0.0)))
+    assert "wind 45 kilometres per hour" in _run(windy, "weather").text
 
 
 def test_a_spoken_weather_line_is_a_whole_sentence_for_a_state_and_for_what_falls() -> None:
-    state = Forecast(Now(7.0, 7.0, "overcast", 1.0, 0.0), (), "celsius", "kmh")
-    falling = Forecast(Now(7.0, 7.0, "light rain", 1.0, 0.0), (), "celsius", "kmh")
+    state, falling = _sky((7.0, 7.0, 3, 1.0, 0.0)), _sky((7.0, 7.0, 61, 1.0, 0.0))
 
-    assert web_ops.weather_result(state, "now", "Berlin").spoken == "It's 7 degrees and overcast."
-    assert web_ops.weather_result(falling, "now", "Berlin").spoken == (
-        "It's 7 degrees, with light rain."
-    )
+    assert _run(_ops(state), "weather").spoken == "It's 7 degrees and overcast."
+    assert _run(_ops(falling), "weather").spoken == "It's 7 degrees, with light rain."
 
 
 _STATE_CONDITIONS = {
@@ -2651,25 +2629,22 @@ _STATE_CONDITIONS = {
 }
 
 
-@pytest.mark.parametrize("condition", sorted(CONDITIONS.values()))
-def test_every_condition_reads_well_in_both_spoken_forms(condition: str) -> None:
-    now = Forecast(Now(7.0, 7.0, condition, 1.0, 0.0), (), "celsius", "kmh")
+def test_every_condition_reads_well_in_both_spoken_forms() -> None:
+    net = _sky()
+    ops = _ops(net)
+    for code, condition in contract.WEB["forecast"]["conditions"].items():
+        day = ("2026-11-28", int(code), 7.0, 7.0, None)
+        net.sky = _sky((7.0, 7.0, int(code), 1.0, 0.0), days=(day, day)).sky
 
-    said = web_ops.weather_result(now, "now", "Berlin").spoken
-    will = forecast._will_be(condition)
+        said = _run(ops, "weather").spoken
+        will = _run(ops, "weather", when="today").spoken
 
-    assert said.startswith("It's 7 degrees")
-    assert said.endswith(f"{condition}.")
-    if condition in _STATE_CONDITIONS:
-        assert will == f"be {condition}"
-    else:
-        assert will == f"bring {condition}"
-    if condition in _STATE_CONDITIONS or " with " in condition:
-        assert said == f"It's 7 degrees and {condition}."
-    else:
-        assert said == f"It's 7 degrees, with {condition}."
-    assert said.count(" with ") <= 1  # never "with thunderstorms with hail"
-    assert ", and " not in said
+        assert f"will be {condition}" in will or condition not in _STATE_CONDITIONS
+        assert f"will bring {condition}" in will or condition in _STATE_CONDITIONS
+        joined = condition in _STATE_CONDITIONS or " with " in condition
+        assert said == f"It's 7 degrees{' and' if joined else ', with'} {condition}."
+        assert said.count(" with ") <= 1  # never "with thunderstorms with hail"
+        assert ", and " not in said
 
 
 def test_search_engines_that_did_not_answer_arrive_as_outside_text() -> None:
@@ -2738,11 +2713,11 @@ def test_the_web_summaries_are_sentences_without_cut_words_or_none() -> None:
 
 def test_a_day_without_a_rain_chance_says_nothing_about_rain() -> None:
     # WEB-8: Open-Meteo gives no probability for some places and days; it is not "0 percent".
-    day = Day("2026-11-28", "cloudy", 6.0, 1.0, None)
-    forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (day, day), "celsius", "kmh")
+    days = tuple((f"2026-11-{day}", 2, 6.0, 1.0, None) for day in (28, 29))
+    ops = _ops(_sky((4.0, 3.0, 2, 5.0, 0.0), days=days))
 
-    result = web_ops.weather_result(forecast, "today", "Berlin", details=True)
-    week = web_ops.weather_result(forecast, "week", "Berlin", details=True)
+    result = _run(ops, "weather", when="today", details=True)
+    week = _run(ops, "weather", when="week", details=True)
 
     assert "chance of rain" not in result.text
     assert "chance" not in result.spoken
@@ -2751,24 +2726,19 @@ def test_a_day_without_a_rain_chance_says_nothing_about_rain() -> None:
 
 
 def test_an_hour_without_a_rain_chance_says_nothing_about_rain() -> None:
-    hour = Hour("2026-11-28T15:00", "cloudy", 5.0, None)
-    forecast = Forecast(
-        Now(4.0, 3.0, "cloudy", 5.0, 0.0), (), "celsius", "kmh", (hour,), "2026-11-28T09:00"
-    )
+    net = _sky(hours=(("2026-11-28T15:00", 5.0, None, 2),))
 
-    hour_result = web_ops.hour_result
-    result = hour_result(forecast, ("today", 15), "Berlin", twelve_hour=False, details=True)
+    result = _run(_ops(net), "weather", when="today", hour=15, details=True)
 
+    assert "5 degrees" in result.text
     assert "chance" not in result.text
 
 
 def test_a_week_with_some_days_unknown_does_not_claim_little_rain() -> None:
     # One dry day known and the rest without a chance: the week's rain is not known.
-    dry = Day("2026-11-28", "cloudy", 6.0, 1.0, 5)
-    unknown = Day("2026-11-29", "cloudy", 6.0, 1.0, None)
-    forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (dry, unknown), "celsius", "kmh")
+    dry, unknown = ("2026-11-28", 2, 6.0, 1.0, 5), ("2026-11-29", 2, 6.0, 1.0, None)
 
-    week = web_ops.weather_result(forecast, "week", "Berlin")
+    week = _run(_ops(_sky(days=(dry, unknown))), "weather", when="week")
 
     assert "little rain" not in week.text
 
@@ -2809,38 +2779,6 @@ def test_the_read_descriptions_no_longer_limit_which_address_is_read() -> None:
     assert "address" in read.description
     assert "owner wrote" not in read.description
     assert "never retyped" not in read.description
-
-
-def test_an_archive_asked_to_wait_three_seconds_is_waited_for_once() -> None:
-    answers = [429, 200]
-    waits: list[float] = []
-
-    def handle(_request: httpx.Request) -> httpx.Response:
-        if answers.pop(0) == 429:
-            return httpx.Response(429, headers={"retry-after": "3"})
-        return httpx.Response(200, json=POSTS)
-
-    archive = ArcticShift(httpx.Client(transport=httpx.MockTransport(handle)), sleep=waits.append)
-
-    assert "abc123" in archive.posts(["abc123"])
-    assert waits == [3.0]
-
-
-def test_an_archive_asked_to_wait_longer_than_three_seconds_is_not_waited_for() -> None:
-    answers = [429, 200]
-    waits: list[float] = []
-
-    def handle(_request: httpx.Request) -> httpx.Response:
-        if answers.pop(0) == 429:
-            return httpx.Response(429, headers={"retry-after": "4"})
-        return httpx.Response(200, json=POSTS)
-
-    archive = ArcticShift(httpx.Client(transport=httpx.MockTransport(handle)), sleep=waits.append)
-
-    with pytest.raises(RedditBusyError):
-        archive.posts(["abc123"])
-    assert waits == []
-    assert answers == [200]
 
 
 def test_a_403_whose_body_cannot_be_read_is_still_a_403() -> None:
@@ -3379,7 +3317,7 @@ def test_search_never_caches_challenge_text_from_prefetch_or_browser(*, rendered
 
     ops.browse = browse
     listed = _run(ops, "web_search", query="kettle", read=1)
-    _read_ahead(found)
+    read_ahead()
     assert listed.origin is Origin.WEB
     assert challenge not in listed.text
     for _ in range(2):
@@ -3387,7 +3325,6 @@ def test_search_never_caches_challenge_text_from_prefetch_or_browser(*, rendered
             _run(ops, "web_read", result=1)
         assert challenge not in str(error.value)
         assert error.value.origin is Origin.WEB
-    assert KETTLES not in found.read
     assert len(browsed) == int(rendered)
     assert net.hosts().count("kettles.example") == 1
 

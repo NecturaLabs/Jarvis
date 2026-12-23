@@ -1,4 +1,4 @@
-//! What the web, browser and media tools of one conversation share (`web/rustanswers.py` and
+//! What the web, browser and media tools of one conversation share (`web/ops.py` and
 //! `web/outgoing.py`): which addresses somebody gave, what the user wrote, the process that reads pages,
 //! and the answers to what a look-up asks back.
 //!

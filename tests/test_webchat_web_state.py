@@ -1,19 +1,16 @@
 """Web chat carries only approved link references within the same chat."""
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
+import httpx
 import pytest
+from looked_up import number, ops_on, picture, web_programs
 
 from jarvis.config import Config
 from jarvis.operations import OperationError, request_scope
-from jarvis.web.page import PageReader
-from jarvis_host.app import web_ops
-from jarvis_host.web.arctic import ArcticShift
-from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import REMEMBERED, Clients, Found, WebOps
-from jarvis_host.web.searxng import ImageHit, Searxng
+from jarvis_host.web.found import REMEMBERED, Found, ImageHit
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.web_state import (
     MAX_STATE,
@@ -24,6 +21,12 @@ from jarvis_host.webchat.web_state import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from jarvis_host.web.ops import WebOps
+
+__all__ = ["web_programs"]  # asks the program from here
+
+# Nothing on the web answers here.
+NOBODY: Final = httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(500)))
 LISTED = "https://docs.example.test/listed?id=1"
 UNLISTED = "https://docs.example.test/not-listed"
 CHANGED = "https://docs.example.test/listed?id=2"
@@ -35,23 +38,19 @@ LEGACY = (
 
 
 def _ops(found: Found) -> WebOps:
-    return WebOps(
-        Config(),
-        Clients(Searxng("http://127.0.0.1:8888"), OpenMeteo(), ArcticShift(), PageReader()),
-        found=found,
-    )
+    return ops_on(NOBODY, Config(), found=found)
 
 
 def _listed_state(url: str) -> str:
     found = Found()
-    found.listed.add([url])
+    number(found.listed, url)
     found.urls.append(url)
     return snapshot_web_state(found)
 
 
 def test_new_worker_restores_only_the_search_results() -> None:
     found = restore_web_state("")
-    found.listed.add([LISTED])
+    number(found.listed, LISTED)
     found.urls.extend((LISTED, UNLISTED))
     with request_scope(foreign=False, words=f"Read {OWNER_URL}"):
         assert _ops(found).admit(OWNER_URL) == OWNER_URL
@@ -68,7 +67,7 @@ def test_new_worker_restores_only_the_search_results() -> None:
 
 def test_a_snapshot_saved_with_owner_hashes_still_restores() -> None:
     found = restore_web_state("")
-    found.listed.add([LISTED])
+    number(found.listed, LISTED)
     saved = json.loads(snapshot_web_state(found))
     saved["owner_hashes"] = ["a" * 64]
 
@@ -79,7 +78,7 @@ def test_a_snapshot_saved_with_owner_hashes_still_restores() -> None:
 
 def test_a_restored_search_result_still_cannot_read_loopback() -> None:
     saved = _listed_state("http://127.0.0.1/restricted")
-    restored = web_ops(Config(), found=restore_web_state(saved))
+    restored = _ops(restore_web_state(saved))
     with pytest.raises(OperationError, match="can't be reached"):
         restored.web_read({"result": 1})
 
@@ -88,20 +87,20 @@ def test_web_state_keeps_recent_result_numbers_without_reusing_them() -> None:
     found = Found()
     count = REMEMBERED + 3
     urls = [f"https://docs.example.test/results/{index}" for index in range(count)]
-    found.listed.add(urls)
+    number(found.listed, *urls)
     found.urls.extend(urls)
 
     restored = restore_web_state(snapshot_web_state(found))
     assert restored.listed.last == count
     assert list(restored.listed.items) == list(range(4, count + 1))
     assert restored.listed.items[count] == urls[-1]
-    assert restored.listed.add(["https://docs.example.test/next"]) == count + 1
+    assert number(restored.listed, "https://docs.example.test/next") == count + 1
 
 
 def test_oversized_snapshot_keeps_newest_links_and_the_original_last_number() -> None:
     found = Found()
     urls = [f"https://docs.example.test/{index}/" + "é" * 1_000 for index in range(REMEMBERED)]
-    found.listed.add(urls)
+    number(found.listed, *urls)
 
     saved = snapshot_web_state(found)
     assert len(saved.encode()) <= MAX_STATE
@@ -140,7 +139,7 @@ def test_web_state_belongs_to_one_chat_and_profile_and_is_deleted_with_it(tmp_pa
 
 def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
     found = restore_web_state("")
-    found.listed_posts.add(["abc123", "xyz789"])
+    number(found.listed_posts, "abc123", "xyz789")
     found.posts.extend(("abc123", "xyz789"))
     found.post_heads["abc123"] = "r/python: Fast parsers"
     diagram = ImageHit(
@@ -152,7 +151,7 @@ def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
         "https://img.example.test/1-thumb.png",
     )
     # By the name that a search gives it, which the model has read.
-    shown = [found.remember_image(diagram, searched=True) for _ in range(2)]
+    shown = [picture(found, diagram) for _ in range(2)]
 
     saved = snapshot_web_state(found)
     restored = restore_web_state(saved)

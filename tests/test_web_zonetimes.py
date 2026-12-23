@@ -4,15 +4,28 @@ import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
+from looked_up import look_up, needs_program, ops_on, web_programs
 
-from jarvis_host.web.zonetimes import MAX_TIMES, zone_times_note
+from jarvis import contract
+from jarvis.config import ClockConfig, Config
+from jarvis.web.page import Page
+
+__all__ = ["web_programs"]  # asks the program from here
+
+pytestmark = needs_program
 
 HERE = datetime(2026, 12, 9, 19, 34, tzinfo=ZoneInfo("Europe/Berlin"))
 
 
-def _note(text: str, now: datetime = HERE) -> str:
-    return zone_times_note(text, now, twelve_hour=False)
+def _note(text: str, now: datetime = HERE, *, twelve_hour: bool = False) -> str:
+    """Return what is told with a page that has this text."""
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, text="x")))
+    config = Config(clock=ClockConfig(twelve_hour=twelve_hour))
+    page = Page("https://tides.example/", "", text)
+    ops = ops_on(client, config, clock=lambda: now, local_zone=now.tzinfo, turn=lambda _: page)
+    return look_up(ops, "web_read", url=page.url).note
 
 
 @pytest.mark.parametrize(
@@ -54,11 +67,11 @@ def test_what_is_no_time_in_a_known_zone_adds_nothing(text: str) -> None:
 def test_a_time_said_twice_is_told_once_and_only_so_many_are() -> None:
     assert _note("7 AM PST, again 7:00 AM PST").count("PST is") == 1
     many = " ".join(f"{hour}:00 UTC" for hour in range(20))
-    assert _note(many).count("UTC is") == MAX_TIMES
+    assert _note(many).count("UTC is") == contract.WEB["answers"]["zone_times"]
 
 
 def test_the_owners_clock_format_is_kept() -> None:
-    assert "11:00 AM PST is 8:00 PM" in zone_times_note("11 AM PST", HERE, twelve_hour=True)
+    assert "11:00 AM PST is 8:00 PM" in _note("11 AM PST", twelve_hour=True)
 
 
 def test_a_time_that_is_now_is_said_so() -> None:

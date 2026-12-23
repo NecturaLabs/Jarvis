@@ -1300,7 +1300,7 @@ Search needs the SearXNG container running; without it Jarvis says search isn't 
 else keeps working. Search engines sometimes refuse a PC for a while (a CAPTCHA, a rate limit). When every
 engine refuses, Jarvis says which ones refused and why rather than that nothing was found. SearXNG retries
 them on its own later, so a Jarvis restart does not help. Each search logs which engines gave results and
-which did not answer, by name, so a refusing engine shows in the logs (`jarvis.web.searxng`, or `web.search.answered` where the Rust agent answers). To start it:
+which did not answer, by name, so a refusing engine shows in the logs (`search engines: answered …`, or `web.search.answered` where the Rust agent answers). To start it:
 
 ```sh
 (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > deploy/searxng/.env)
@@ -1435,14 +1435,12 @@ After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. In Jarvis Web it makes them for requests the Rust engine answers. The Python worker's sandbox does not have the program. |
-| `web_answers` | `"rust"` | `"python"`, `"rust"` | With `"rust"`, and `web` on `"rust"` too, `jarvis-tools` also works out the whole answer of a web search, a page, a picture search and a Reddit thread: which parts of a long page are given, how it is worded, and which results and pictures a conversation may name by number. Python still turns a page into text, asks the browser and the web filter, and makes pictures ready. Without a usable program Python answers, with the same links. |
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login. For what the accounts connected to your server ask of it with the terminal client, `jarvis-web` does it itself. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `gate` | `"rust"` | `"python"`, `"compare"`, `"rust"` | What decides whether a tool call may run. With `"python"` Python does. With `"compare"` `jarvis-tools` is asked about each call as well, after Python has decided and without anything waiting for it. When the two differ, the log gets one line, `gate.differed`, with the name of the tool and what each side said, and Python's decision holds. The line has nothing of the call or of your words. With `"rust"` `jarvis-tools` decides alone, by the same rules and with the same words, in a program of its own. **Python never decides in its place**: while there is no usable program, or when it does not answer within 5 seconds, the call is refused, Jarvis says that it could not decide, and the log gets `gate.unanswered`. The next call starts the program again. `jarvisctl doctor` fails when the program cannot be used. In Jarvis Web Python still decides with `"rust"`, and the program is asked as with `"compare"`. What your words allow in a web chat is not compared. |
 | `switching` | `"rust"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes the switches the model asks for: the mode (`switch_model`) and the profile (`switch_profile`), by the same rules, under the same locks and into the same files. Without a usable program Python does both. `jarvisctl model` and `jarvisctl profile` do not depend on this setting. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
-These need the program: sums, videos (also those Jarvis Web watches for its accounts; they have a `jarvis-tools` of
+These need the program: the time, the weather, web and picture searches, pages, Reddit threads (also those the terminal client asks your server for), sums, videos (also those Jarvis Web watches for its accounts; they have a `jarvis-tools` of
 their own, and a download that runs when it crashes has failed), listing, searching, reading and writing your files,
 shell commands ([`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder), listing, changing and closing windows, screenshots, opening programs,
 games and web pages, the PC's volume, media players and power, listing and stopping your running programs, how your

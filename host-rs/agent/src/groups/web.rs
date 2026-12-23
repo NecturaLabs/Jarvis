@@ -1,5 +1,5 @@
-//! Look-ups on the web: searches, pages, Reddit, pictures and the weather (`web/ops.py`,
-//! `web/rustanswers.py`), and a page in the user's own browser (`open_url` of `pc/apps.py`). The toolbox
+//! Look-ups on the web: searches, pages, Reddit, pictures and the weather (`web/ops.py`),
+//! and a page in the user's own browser (`open_url` of `pc/apps.py`). The toolbox
 //! does each whole and asks meanwhile for what only this side has ([`super::links`]).
 
 use std::{any::Any, sync::Arc, time::Duration};

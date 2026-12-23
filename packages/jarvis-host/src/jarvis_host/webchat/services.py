@@ -7,10 +7,12 @@ name, a version, a timing or what an error said.
 import threading
 import time
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, Literal
 
+import httpx
+
 from jarvis import __version__
-from jarvis_host.web.searxng import Searxng
 from jarvis_host.webchat.pagefiles import UI_BUILD
 
 if TYPE_CHECKING:
@@ -20,6 +22,7 @@ if TYPE_CHECKING:
 
 type State = Literal["available", "degraded", "unavailable"]
 CHECK_EVERY_S: Final = 15.0
+SEARCH_WITHIN_S: Final = 1.0
 
 
 def public_status(chat: ChatService, *, closed: bool = False) -> dict[str, object]:
@@ -38,6 +41,15 @@ def public_status(chat: ChatService, *, closed: bool = False) -> dict[str, objec
         "version": __version__,
         "ui_build": UI_BUILD,
     }
+
+
+def _searches(url: str) -> bool:
+    """Whether SearXNG is up now, searching nothing."""
+    try:
+        with httpx.Client(timeout=SEARCH_WITHIN_S, trust_env=False) as http:
+            return http.get(f"{url.rstrip('/')}/healthz").status_code == HTTPStatus.OK
+    except httpx.HTTPError:
+        return False
 
 
 @dataclass(slots=True)
@@ -69,7 +81,7 @@ class ServiceMonitor:
             if self.clock() - self._asked_at >= CHECK_EVERY_S:
                 asked: dict[str, State] = {}
                 if self.search_url:
-                    up = Searxng(self.search_url).answers()
+                    up = _searches(self.search_url)
                     asked["search"] = "available" if up else "unavailable"
                 if chat.speech:
                     asked["hearing"] = chat.speech.hearing()

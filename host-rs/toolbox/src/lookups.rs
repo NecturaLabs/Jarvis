@@ -1,9 +1,7 @@
-//! Look-ups that are answered whole (`[tools] web_answers`): `jarvis_tools_web::answers` with Python as
-//! its caller.
+//! Look-ups that are answered whole: `jarvis_tools_web::answers` with Python as its caller.
 //!
 //! Python keeps the record of each conversation's links. This program asks for it when it does not know
-//! the conversation, and gives it back whenever it changed, so that neither a crash nor a call that
-//! Python does by itself loses one. The words of a page, the browser, the filters, the memories and the
+//! the conversation, and gives it back whenever it changed, so that a crash loses none. The words of a page, the browser, the filters, the memories and the
 //! pictures are asked of Python, many at once: each question has a number.
 
 use std::sync::{Arc, Mutex};
@@ -53,7 +51,7 @@ pub(crate) fn knows(name: &str) -> bool {
     name == ADDRESS || answers::knows(name)
 }
 
-/// Who is asked what a look-up needs, in the words of `jarvis_host/web/rustanswers.py`.
+/// Who is asked what a look-up needs, in the words of `jarvis_host/web/ops.py`.
 pub trait Caller: Send + Sync {
     /// The answer to a question, of which many are asked at once. Null: there is none.
     fn look_up<'a>(&'a self, about: &'a str, asked: Value) -> Later<'a, Value>;
@@ -252,7 +250,7 @@ pub(crate) async fn call(
         record.map(|record| Arc::new(Conversation::new(record, links.seen)))
     });
     let Ok(conversation) = conversation.await else {
-        return Value::Null; // Python did not say what the conversation has, so it must answer itself
+        return Value::Null; // Python did not say what the conversation has: the call fails there
     };
     conversation
         .found()

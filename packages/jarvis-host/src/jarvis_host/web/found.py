@@ -1,14 +1,13 @@
 """What a conversation's web look-ups found, shared by every mode of a channel (`Found`).
 
-Moved out of `jarvis_host.web.ops`, which imports it from here: the numbered results, what each
-search
-said of them, the pages read and being read ahead, and the sites and pages that failed.
+The numbered results, what each search said of them, and the sites and pages that failed.
 """
 
 from __future__ import annotations
 
+import math
 import threading
-from collections import OrderedDict, deque
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
@@ -17,7 +16,6 @@ from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis.web.page import NoTextError, Page, PageError, canonical, site_of
 from jarvis_host.web.outgoing import MAX_GIVEN, Given
-from jarvis_host.web.searxng import ImageHit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Sequence
@@ -27,6 +25,7 @@ if TYPE_CHECKING:
 LIMITS: Final[dict[str, Any]] = contract.WEB["answers"]  # what is told and remembered of look-ups
 SAID: Final[dict[str, str]] = contract.WEB["said"]["answers"]
 REMEMBERED: Final[int] = LIMITS["remembered"]
+MAX_IMAGE_TITLE: Final[int] = contract.WEB["limits"]["search_title"]
 
 
 def one_site(url: str) -> str:
@@ -47,6 +46,23 @@ class ChallengeError(NoTextError):
     """The server provided a verification screen in place of the requested source."""
 
 
+class SearchUnavailableError(Exception):
+    """The local search service did not answer, or answered with something unusable."""
+
+
+class RedditUnavailableError(Exception):
+    """The archive did not answer, or answered something unusable."""
+
+
+class RedditBusyError(RedditUnavailableError):
+    """The archive asked to be left alone for `seconds`; that look-up is not asked again before."""
+
+    def __init__(self, seconds: float) -> None:
+        """Say how long the archive is busy for, in whole seconds."""
+        self.seconds = max(1, math.ceil(seconds))
+        super().__init__(contract.WEB["said"]["reddit"]["busy"].format(seconds=self.seconds))
+
+
 CHALLENGE: Final[str] = SAID["challenge"]
 
 
@@ -61,31 +77,32 @@ def _challenge(page: Page | View) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ImageHit:
+    """One picture an image search found: someone else's title, the picture and its page.
+
+    `width` and `height` are what the search engine reported, 0 when it did not say.
+    """
+
+    title: str
+    image_url: str
+    page_url: str
+    width: int
+    height: int
+    thumbnail_url: str = ""
+
+
 @dataclass(eq=False, slots=True)
 class Numbered:
     """What searches listed, each under a number no other result of the conversation has.
 
-    A search goes on from the number the last one stopped at, so a number names one result for as
-    long as it is kept, whichever search listed it, and is never given twice, not even after the
-    results were forgotten: a resumed conversation's remembered work still shows them. Only the
-    newest `REMEMBERED` are kept. The caller holds `Found.lock`.
+    A number names one result for as long as it is kept, whichever search listed it, and is never
+    given twice, not even after the results were forgotten: a resumed conversation's remembered work
+    still shows them. Only the newest `REMEMBERED` are kept. The caller holds `Found.lock`.
     """
 
     items: dict[int, str] = field(default_factory=dict[int, str])
     last: int = 0
-
-    def add(self, items: Sequence[str]) -> int:
-        """Keep `items` under the next numbers, and return the number the first one got."""
-        first = self.last + 1
-        self.items.update(enumerate(items, first))
-        self.last += len(items)
-        while len(self.items) > REMEMBERED:
-            del self.items[next(iter(self.items))]
-        return first
-
-    def clear(self) -> None:
-        """Forget every result but not the numbers: a resumed conversation still shows them."""
-        self.items.clear()
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,14 +118,6 @@ class Listing:
     title: str
     snippet: str
     query: str = ""  # what the search that listed it asked for
-
-
-@dataclass(eq=False, slots=True)
-class Ahead:
-    """A page being read ahead: `done` once it is read or failed, with the failure in `error`."""
-
-    done: threading.Event = field(default_factory=threading.Event)
-    error: PageError | None = None
 
 
 # The lists of `Found` that a record holds as they are.
@@ -132,10 +141,6 @@ class Found:
     forgets it for all.
     """
 
-    # Pages read in this conversation, so a follow-up that reads one again needs no network.
-    read: OrderedDict[str, tuple[float, Page]] = field(
-        default_factory=OrderedDict[str, tuple[float, Page]]
-    )
     # Addresses named so far, the model's own too. `given` are the ones it did not put together.
     urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     given: Given = field(default_factory=Given)
@@ -165,13 +170,22 @@ class Found:
     # Asked before addresses are reached that no question named, such as where a redirect or a
     # link leads: gives for each why not, or "". Only Jarvis Web sets it (ADR 0079).
     leaves: Callable[[Sequence[str]], Sequence[str]] | None = None
-    # Pages being read ahead of a read (`WebOps._read_ahead`), by address, the newest `REMEMBERED`.
-    ahead: dict[str, Ahead] = field(default_factory=dict[str, Ahead])
-    # What the Rust program has of it, when that answers (`rustanswers.Links`).
+    # What the Rust program has of it, (`links.Links`).
     links: object | None = None
     # Look-ups of one request may run side by side; this guards what they remember.
     lock: threading.Lock = field(default_factory=threading.Lock)
-    conversation: int = 0  # counts forgettings, so a page read meanwhile is not kept
+
+    def forget(self) -> None:
+        """Forget all but the numbers of results and pictures: a resumed chat still shows them."""
+        with self.lock:
+            self.given.clear()
+            for name in _LISTS:
+                getattr(self, name).clear()
+            for kept in (self.listed.items, self.listed_posts.items, self.listings):
+                kept.clear()
+            self.post_heads.clear()
+            self.images.clear()
+            self.searched.clear()
 
     def record(self) -> dict[str, Any]:
         """Return all but the pages' words, for the Rust program (`tools-web/src/found.rs`)."""
@@ -210,11 +224,6 @@ class Found:
             seen.clear()
             seen.extend(record[name])
 
-    def take(self, conversation: int, *texts: str) -> None:
-        """Remember the addresses in texts of a search or a page, unless forgotten meanwhile."""
-        if conversation == self.conversation:
-            self.given.from_web(*texts)
-
     def was_given(self, address: str) -> bool:
         """Whether the conversation gave this very address, and the model did not make it up."""
         if address in self.given:
@@ -227,23 +236,6 @@ class Found:
         if self.leaves is None or not addresses:
             return ""
         return next((why for why in self.leaves(addresses) if why), "")
-
-    def remember_image(self, hit: ImageHit, *, searched: bool = False) -> str:
-        """Return the id a picture is shown by; the oldest are forgotten past `REMEMBERED`.
-
-        `searched`: an image search listed it, so its address was allowed with the search.
-        """
-        with self.lock:
-            self.image_number += 1
-            image_id = f"i{self.image_number}"
-            self.images[image_id] = hit
-            if searched:
-                self.searched.add(image_id)
-            while len(self.images) > REMEMBERED:
-                oldest = next(iter(self.images))
-                del self.images[oldest]
-                self.searched.discard(oldest)
-        return image_id
 
     def followed(self, start: str, refused: Callable[[str], bool]) -> Callable[[str], bool]:
         """Return `refused` for one read of `start`, which also asks when a redirect changes site.
@@ -262,17 +254,6 @@ class Found:
             return False
 
         return refuse
-
-    @staticmethod
-    def source(page: Page, *, check: bool) -> Page:
-        """Validate before retaining text, citations or images.
-
-        Raises:
-            ChallengeError: a verification screen replaced the source.
-        """
-        if check and _challenge(page):
-            raise ChallengeError(CHALLENGE, url=page.url)
-        return page
 
     def challenge(self, *urls: str) -> None:
         """Record the request and redirect destination under the conversation lock."""

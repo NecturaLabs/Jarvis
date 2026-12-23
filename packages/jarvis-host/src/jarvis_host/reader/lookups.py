@@ -17,10 +17,15 @@ from jarvis.operations import ArgumentError, OperationError, validate_args
 from jarvis.web.page import NoTextError, PageError, page_of
 from jarvis.web.reddit import reddit_thread
 from jarvis_host.reader.sites import Sites
-from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
-from jarvis_host.web.found import ChallengeError, Found, NotSentError
+from jarvis_host.web.found import (
+    ChallengeError,
+    Found,
+    NotSentError,
+    RedditBusyError,
+    RedditUnavailableError,
+    SearchUnavailableError,
+)
 from jarvis_host.web.online import web_ops
-from jarvis_host.web.searxng import SearchUnavailableError
 from jarvis_host.webchat.web_state import snapshot_web_state
 from jarvis_host.webchat.webfilter import known
 

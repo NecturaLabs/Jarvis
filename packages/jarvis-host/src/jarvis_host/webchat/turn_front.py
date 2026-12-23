@@ -26,7 +26,7 @@ from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat import filterswitch, steps, usrview, verification
 from jarvis_host.webchat.reply_images import clean_reply_image
 from jarvis_host.webchat.sandbox import SOURCE, find_agent_browser
-from jarvis_host.webchat.toolhost import GATE, GROUPS
+from jarvis_host.webchat.toolhost import GATE
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -189,9 +189,7 @@ class FrontTurn:
             "coding": limits.coding,
             "shell_s": limits.shell_s,
             "setup": {
-                "in_rust": [
-                    name for name in (*GROUPS, GATE) if getattr(sandbox.tools, name) != "python"
-                ],
+                "in_rust": [GATE] if sandbox.tools.gate != "python" else [],
                 "spotify": setup.spotify_client_id,
                 "search_url": setup.search_url,
                 "videos": setup.videos is not None and setup.videos.offered(),

@@ -79,9 +79,7 @@ ENGINES = frozenset[str](_WEB["engine_has"])
 GUIDED = ("read_file", "write_file")
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS: Final[list[str]] = _WEB["takes_words_of"]
-# The groups of `[tools]` that the Rust program may do in this sandbox.
-GROUPS = ("web", "web_answers")
-GATE = "gate"  # and what says that it is asked beside the gate here
+GATE = "gate"  # what says that the Rust program is asked beside the gate here
 # The engine's own tools by the operation whose setting holds for them too.
 THEIRS: Final[dict[str, str]] = _WEB["engine_calls"]
 # What the engine calls a tool whose own name it keeps for itself.
@@ -415,18 +413,15 @@ def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
 def program(groups: object) -> config.ToolsConfig | None:
     """Return what the Rust tool program does here, or None when this sandbox has none.
 
-    `groups` names those of `GROUPS` that the settings give it, and `GATE`. It writes the reports
-    in any case. Spotify stays with Python: the program may be saving a renewed login, and with
-    this sandbox it would end in the middle of that.
+    `groups` holds `GATE` when it is asked beside the gate. It looks things up and writes the
+    reports in any case. Spotify stays with Python: the program may be saving a renewed login, and
+    with this sandbox it would end in the middle of that.
     """
     if not Path(TOOL_PROGRAM).is_file():
         return None
-    given = groups if isinstance(groups, list) else []
-    chosen = {name: "rust" for name in GROUPS if name in given}
-    if GATE in given:
-        chosen[GATE] = "compare"
+    asked = isinstance(groups, list) and GATE in groups
     return config.ToolsConfig.without_program().model_copy(
-        update={**chosen, "program": TOOL_PROGRAM}
+        update={GATE: "compare" if asked else "python", "program": TOOL_PROGRAM}
     )
 
 

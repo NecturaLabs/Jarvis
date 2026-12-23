@@ -9,7 +9,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, override
+from typing import TYPE_CHECKING, Any, override
 from zipfile import ZipFile
 
 import pytest
@@ -44,8 +44,6 @@ if TYPE_CHECKING:
 
     from jarvis.model import StrataModel
     from jarvis_host.webchat.engine import EngineSandbox
-
-type Side = Literal["python", "rust"]
 
 
 def test_a_request_reads_writes_and_runs_in_the_workspace(
@@ -404,17 +402,12 @@ def test_a_refused_search_reaches_nobody_and_the_next_one_works(
     assert ends == ["blocked", "done", "done"]
 
 
-@pytest.mark.parametrize("web", ["rust", "python"])
 def test_two_searches_of_one_message_are_made_together(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    search: tuple[str, list[str]],
-    web: Literal["rust", "python"],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search: tuple[str, list[str]]
 ) -> None:
     url, askers = search
-    tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
-    if web == "rust":
-        require_tools()
+    require_tools()
+    tools = ToolsConfig(spotify="python", program=str(TOOLS))
     sandbox = engine_sandbox(tmp_path, search_url=url, tools=tools)
     profile = tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
@@ -429,7 +422,7 @@ def test_two_searches_of_one_message_are_made_together(
     assert len(results) == 2
     assert all("High at noon." in result for result in results), results
     assert [step["outcome"] for step in steps if step["kind"] == "tool_done"] == ["done", "done"]
-    assert [asker.startswith("python-httpx") for asker in askers] == [web == "python"] * 2, askers
+    assert len(askers) == 2
 
 
 def test_look_ups_side_by_side_are_each_noted_as_text_of_the_web(
@@ -629,12 +622,11 @@ def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
     assert "refused: only a web page or other outside text named it" in last, last
 
 
-@pytest.mark.parametrize("web", ["rust", "python"])
 def test_a_report_is_made_changed_and_shown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, web: Side
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     require_tools()
-    tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
+    tools = ToolsConfig(spotify="python", program=str(TOOLS))
     sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
@@ -667,7 +659,7 @@ def test_documents_are_made_and_cleaned_inside_the_sandbox(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     require_tools()
-    tools = ToolsConfig(web="python", spotify="python", program=str(TOOLS))
+    tools = ToolsConfig(spotify="python", program=str(TOOLS))
     sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
@@ -710,7 +702,7 @@ def _on_a_report(
     Returns what the model was told, and the page before and after.
     """
     require_tools()
-    tools = ToolsConfig(web="rust", spotify="python", program=str(TOOLS))
+    tools = ToolsConfig(spotify="python", program=str(TOOLS))
     sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     page = sandbox.workspaces.mount("p1") / REPORT

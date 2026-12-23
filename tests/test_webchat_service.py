@@ -30,8 +30,7 @@ from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
 from jarvis_host.audio.speechserver import SpeechServer
 from jarvis_host.speechproc.bank import VoiceBank
-from jarvis_host.web.searxng import Searxng
-from jarvis_host.webchat import workspaces
+from jarvis_host.webchat import services, workspaces
 from jarvis_host.webchat.auth import GoogleAuth
 from jarvis_host.webchat.chat import (
     ChatBusyError,
@@ -3050,7 +3049,7 @@ def test_a_line_for_the_model_is_degraded_performance(monkeypatch: pytest.Monkey
 def test_services_elsewhere_are_asked_once_in_a_while(monkeypatch: pytest.MonkeyPatch) -> None:
     now = [0.0]
     asked: list[int] = []
-    monkeypatch.setattr(Searxng, "answers", lambda _self: asked.append(1) or True)
+    monkeypatch.setattr(services, "_searches", lambda _url: asked.append(1) or True)
     monitor = ServiceMonitor("http://127.0.0.1:8888", clock=lambda: now[0])
     chat = ChatService(_model())
     for at in (0.0, 14.0, 15.0):

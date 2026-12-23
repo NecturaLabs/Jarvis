@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, cast
 
 import httpx
 import pytest
+from looked_up import number
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelError, StrataModel
@@ -38,7 +39,7 @@ def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
     tmp_path: Path, failure: str
 ) -> None:
     old = Found()
-    old.listed.add([_PAGE])
+    number(old.listed, _PAGE)
     prior = snapshot_web_state(old)
     chats = Chats(tmp_path / "tester" / "chat.sqlite3")
     chats.add("fixture", "First request", "Search", "Found it.", 1, web_state=prior)
@@ -82,7 +83,7 @@ def test_an_address_the_user_wrote_stays_given_though_the_turn_called_nothing(
 ) -> None:
     signed = f"{_PAGE}?sig=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
     old = Found()
-    old.listed.add([_PAGE])
+    number(old.listed, _PAGE)
     prior = snapshot_web_state(old)
     chats = Chats(tmp_path / "tester" / "chat.sqlite3")
     if known:

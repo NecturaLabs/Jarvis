@@ -1,31 +1,25 @@
 """The Rust tool program's other end: how it is started, and what holds when it fails.
 
 A small script stands in for the program, so nothing here needs it built. What the program itself
-does is tested in `host-rs`, and with the web tools' own tests through `rust_web_plugin`.
+does is tested in `host-rs`, and with the tools' own tests through the built one.
 """
 
 import json
 import queue
 import threading
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from scripted_program import VERSION, scripts
 
 from jarvis import config_migrate, contract, logfiles, logline, paths
-from jarvis.config import Config, OwnerConfig, ToolsConfig, WeatherConfig
+from jarvis.config import Config, ToolsConfig
 from jarvis.operations import (
-    OperationError,
-    OperationRefusedError,
     OperationStoppedError,
-    request_scope,
 )
-from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
 from jarvis_host.toolprogram import (
@@ -39,33 +33,12 @@ from jarvis_host.toolprogram import (
     check,
     problem,
 )
-from jarvis_host.web.arctic import (
-    REQUEST_GAP_S,
-    SHORT_BUSY_S,
-    ArcticShift,
-    RedditBusyError,
-    RedditUnavailableError,
-)
-from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients, WebOps
-from jarvis_host.web.rustclients import (
-    RustArchive,
-    RustPages,
-    RustSearch,
-    RustTools,
-    chosen_clients,
-)
-from jarvis_host.web.searxng import SearchUnavailableError, Searxng
 
 if TYPE_CHECKING:
     import socket
     from collections.abc import Callable, Iterator
 
-    from scripted_program import Make, Scripted
-
-    from jarvis.operations import Result
-
-U = "http://public.example/"
+    from scripted_program import Make
 
 
 @pytest.fixture
@@ -77,33 +50,6 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
 _CRASH = "hear()\n"  # and the script ends without an answer
 _SILENT = "while True: hear()\n"
 PYTHON = ToolsConfig.without_program()
-
-
-class _Web:
-    """The network Python's own clients reach: `answers` by address, and what was asked."""
-
-    def __init__(self, **answers: httpx.Response) -> None:
-        super().__init__()
-        self.answers = answers
-        self.asked: list[str] = []
-
-    def client(self) -> httpx.Client:
-        def answer(request: httpx.Request) -> httpx.Response:
-            self.asked.append(str(request.url))
-            name = request.url.path.strip("/") or "start"
-            return self.answers.get(name, httpx.Response(200, json={"data": []}))
-
-        return httpx.Client(transport=httpx.MockTransport(answer))
-
-
-def _text(body: str) -> httpx.Response:
-    return httpx.Response(
-        200, headers={"content-type": "text/plain"}, content=iter([body.encode()])
-    )
-
-
-def _to(address: str) -> httpx.Response:
-    return httpx.Response(302, headers={"location": address})
 
 
 def _ask(
@@ -327,34 +273,6 @@ def test_a_call_that_only_reads_is_left_when_it_is_stopped_and_the_program_goes_
     assert script.starts == 1
 
 
-def test_the_web_tools_leave_a_call_once_nobody_waits_for_it(
-    program: Make, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    script = program("""
-        while True: hear()
-    """)
-    monkeypatch.setattr(toolprogram, "shared", lambda _path: script.link)
-    http = _Web().client()
-    python = Clients(
-        search=Searxng("http://127.0.0.1:9", http),
-        weather=OpenMeteo(http),
-        reddit=ArcticShift(http),
-        pages=PageReader(http),
-    )
-    clients = chosen_clients(Config(), python, lambda: True)
-    began = time.monotonic()
-
-    for ask in (
-        lambda: clients.search.find("tides", limit=3),
-        lambda: clients.reddit.posts(["abc123"]),
-        lambda: clients.pages.read("https://tides.example/"),
-    ):
-        with pytest.raises(OperationStoppedError):
-            ask()
-
-    assert time.monotonic() - began < 5
-
-
 def test_closing_leaves_no_program_behind(
     program: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -375,7 +293,7 @@ def test_closing_leaves_no_program_behind(
 
 def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None:
     script = program("while True: answer(hear(), ok=True)\n")
-    address = U + "x" * toolprogram.LONGEST_LINE
+    address = "http://public.example/" + "x" * toolprogram.LONGEST_LINE
 
     assert script.link.call("fetch", {"url": address}, session="s", within=5.0) is None
 
@@ -559,450 +477,30 @@ def test_a_long_line_without_its_end_is_looked_through_quickly(program: Make, th
 # --- the web tools when it fails ------------------------------------------------------------------
 
 
-def _pages(script: Scripted, web: _Web, clock: Callable[[], float] = time.monotonic) -> RustPages:
-    return RustPages(RustTools(script.link), web.client, clock=clock)
-
-
-def _redirects(*to: str) -> str:
-    """Return a script that asks about each redirect, then ends without an answer."""
-    lines = ["call = hear()"]
-    lines += [
-        f"say(type='redirect', request='s', id=call['id'], url={url!r}); hear()" for url in to
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def test_python_reads_a_page_the_program_crashed_on(program: Make) -> None:
-    web = _Web(start=_text("hello"))
-
-    assert _pages(program(_CRASH), web).read(U).text == "hello"
-    assert web.asked == [U]
-
-
-def test_python_goes_on_from_the_last_redirect(program: Make) -> None:
-    web = _Web(three=_text("hello"))
-    script = program(_redirects(U + "two", U + "three"))
-
-    page = _pages(script, web).read(U)
-
-    assert (page.text, page.url) == ("hello", U + "three")
-    assert web.asked == [U + "three"]
-
-
-def test_python_follows_only_the_redirects_that_are_left(program: Make) -> None:
-    web = _Web(**{str(n): _to(f"/{n + 1}") for n in range(20)})
-    script = program(_redirects(U + "a", U + "b", U + "0"))
-
-    with pytest.raises(PageError, match="too many times"):
-        _pages(script, web).read(U)
-
-    assert web.asked == [U + "0", U + "1", U + "2"]  # six addresses in all, as ever
-
-
-def test_python_has_only_the_time_that_is_left(program: Make) -> None:
-    web = _Web(start=_text("hello"))
-    times = iter([0.0])
-    pages = _pages(program(_CRASH), web, clock=lambda: next(times, READ_LIMIT_S + 1))
-
-    with pytest.raises(PageError, match="too long"):
-        pages.read(U)
-
-    assert web.asked == []
-
-
-def test_an_address_the_program_refused_is_not_tried_again(program: Make) -> None:
-    web = _Web(start=_text("the router's page"))
-    script = program(
-        "answer(hear(), ok=False, text=\"that site can't be reached from here\", status=0, url='',"
-        " no_shared_tls=False)\n"
-    )
-
-    with pytest.raises(PageError, match="can't be reached"):
-        _pages(script, web).read(U)
-
-    assert web.asked == []
-
-
-def test_a_redirect_that_was_refused_is_final_whatever_becomes_of_the_program(
-    program: Make,
-) -> None:
-    web = _Web(there=_text("hello"))
-    refused = U + "there"
-
-    with pytest.raises(PageError) as said:
-        _pages(program(_redirects(refused)), web).read(U, refuse=refused.__eq__)
-
-    assert (str(said.value), said.value.url) == (REFUSED_EARLIER, refused)
-    assert web.asked == []
-
-
-@pytest.mark.parametrize("url", ["http://public.example:8080/", "file:///etc/passwd"])
-def test_a_redirect_that_may_not_be_opened_is_refused_here_too(program: Make, url: str) -> None:
-    web = _Web()
-    script = program(_redirects(url))
-
-    with pytest.raises(PageError):
-        _pages(script, web).read(U)
-
-    assert web.asked == []
-    assert script.told[-1] == {"type": "redirect", "id": script.told[1]["id"], "go": False}
-
-
-def test_a_page_with_encryption_the_program_does_not_know_is_read_by_python(
-    program: Make,
-) -> None:
-    web = _Web(start=_text("old but public"))
-    script = program(
-        "answer(hear(), ok=False, text='x', status=0, url='', no_shared_tls=True)\nhear()\n"
-    )
-
-    assert _pages(script, web).read(U).text == "old but public"
-
-
-def _archive(script: Scripted, web: _Web) -> tuple[RustArchive, list[float], list[float]]:
-    """Return the archive on a clock that only its own waits move, and those waits."""
-    now, waits = [1000.0], list[float]()
-
-    def sleep(seconds: float) -> None:
-        waits.append(seconds)
-        now[0] += seconds
-
-    archive = RustArchive(
-        RustTools(script.link), web.client, clock=lambda: now[0], sleep=sleep, gap=REQUEST_GAP_S
-    )
-    return archive, now, waits
-
-
-def test_python_keeps_the_archives_pace_after_a_crash(program: Make) -> None:
-    web = _Web()
-    archive, _, waits = _archive(program(_CRASH), web)
-
-    assert archive.posts(["abc"]) == {}
-
-    # The program may just have been told to wait, for as long as is ever waited here.
-    assert waits == [SHORT_BUSY_S]
-    assert len(web.asked) == 1
-
-
-def test_a_program_that_never_ran_holds_nothing_back(program: Make) -> None:
-    web = _Web()
-    script = program(_CRASH)
-    script.path.unlink()
-    archive, now, waits = _archive(script, web)
-
-    for post in ("abc", "def"):
-        assert archive.posts([post]) == {}
-        now[0] += 60
-
-    assert waits == []
-    assert len(web.asked) == 2
-
-
-@pytest.mark.parametrize("name", ["search", "weather", "reddit"])
-def test_a_crash_after_a_while_is_a_failed_call(
-    program: Make, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    # Python would begin again with all of its own time, on top of what the program took.
-    monkeypatch.setattr("jarvis_host.web.rustclients.AGAIN_S", 0.2)
-    web = _Web()
-    script = program("hear()\ntime.sleep(0.4)\n")
-    archive, _, waits = _archive(script, web)
-
-    tools = RustTools(script.link)
-    calls: dict[str, Callable[[], object]] = {
-        "search": lambda: RustSearch("http://127.0.0.1:9", tools).find("x", limit=1),
-        "weather": lambda: tools.answer("weather", {}, Config(), datetime.now(tz=UTC)),
-        "reddit": lambda: archive.posts(["abc"]),
-    }
-
-    with pytest.raises((SearchUnavailableError, OperationError, RedditUnavailableError)):
-        calls[name]()
-
-    assert web.asked == []
-    if name == "reddit":
-        script.path.write_text("", encoding="utf-8")
-        script.link.close()
-        archive.top_comments("abc", 1)  # another look-up of the same archive
-        assert waits == [SHORT_BUSY_S]
-
-
-def test_a_failed_search_still_says_which_engines_answered(
-    program: Make, caplog: pytest.LogCaptureFixture
-) -> None:
-    script = program(
-        "answer(hear(), ok=False, text='refused', origin='web',"
-        " engines={'answered': [], 'silent': ['one']})\nhear()\n"
-    )
-
-    with caplog.at_level("INFO"), pytest.raises(SearchUnavailableError, match="refused"):
-        RustSearch("http://127.0.0.1:9", RustTools(script.link)).find("x", limit=1)
-
-    assert "did not answer one" in caplog.text
-
-
-def test_python_leaves_a_busy_archive_alone_after_a_crash(program: Make) -> None:
-    web = _Web()
-    script = program(
-        "answer(hear(), ok=False, text='busy', busy=20.0, left=20.0, why='', pause=0.5)\nhear()\n"
-    )
-    archive, now, _ = _archive(script, web)
-
-    with pytest.raises(RedditBusyError, match="about 20 seconds"):
-        archive.posts(["abc"])
-    now[0] += 19
-    with pytest.raises(RedditBusyError, match="about 1 seconds"):
-        archive.posts(["abc"])  # the script ended at this call
-    assert web.asked == []
-    now[0] += 1
-    script.path.write_text("", encoding="utf-8")
-    assert archive.posts(["abc"]) == {}
-    assert len(web.asked) == 1
-
-
-def test_the_program_is_told_what_python_knows_of_the_archive(program: Make) -> None:
-    script = program(
-        "answer(hear(), ok=False, text='down', busy=None, left=12.0, why='down', pause=0.4)\n"
-        "answer(hear(), ok=True, found=[], pause=0.5)\nhear()\n"
-    )
-    archive, _, _ = _archive(script, _Web())
-
-    with pytest.raises(RedditUnavailableError):
-        archive.posts(["abc"])
-    archive.posts(["abc"])
-
-    first, second = (call["args"] for call in script.told[1:3])
-    assert first["left_alone"] == {"seconds": 0.0, "why": ""}
-    assert first["pause"] == 0
-    assert second["left_alone"] == {"seconds": 12.0, "why": "down"}
-    assert second["pause"] == pytest.approx(0.4)
-
-
-def test_a_thread_read_before_a_crash_is_not_asked_for_again(program: Make) -> None:
-    web = _Web()
-    comment = {"score": 3, "body": "good"}
-    script = program(f"answer(hear(), ok=True, found=[{comment}], pause=0.5)\n")
-    archive, _, _ = _archive(script, web)
-
-    first = archive.top_comments("abc", 5)
-
-    assert [c.body for c in first] == ["good"]
-    assert archive.top_comments("abc", 5) == first
-    assert web.asked == []
-
-
-def test_a_silent_program_is_a_failed_call_and_nothing_is_asked_twice(
-    program: Make, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for name in ("_SEARCH_S", "_SERVICE_S"):
-        monkeypatch.setattr(f"jarvis_host.web.rustclients.{name}", 0.2)
-    web = _Web()
-    script = program(_SILENT)
-    archive, _, _ = _archive(script, web)
-
-    with pytest.raises(SearchUnavailableError, match="isn't running"):
-        RustSearch("http://127.0.0.1:9", RustTools(script.link)).find("x", limit=1)
-    with pytest.raises(OperationError, match="didn't answer"):
-        RustTools(script.link).answer("weather", {}, Config(), datetime.now(tz=UTC))
-    with pytest.raises(RedditUnavailableError, match="didn't answer"):
-        archive.posts(["abc"])
-    script.path.write_text("", encoding="utf-8")
-    script.link.close()
-    with pytest.raises(RedditUnavailableError, match="left alone"):
-        archive.posts(["abc"])  # by Python, which knows of the failure
-    assert web.asked == []
-
-
-def test_a_conversation_has_its_own_session_and_is_forgotten_with_its_clients(
-    program: Make,
-) -> None:
-    script = program("while True:\n    call = hear()\n    if 'id' in call: answer(call, ok=True)\n")
-    one, two = RustTools(script.link), RustTools(script.link)
-    for tools in (one, two):
-        tools.ask("x", {}, within=5.0)
-    first, second = (call["session"] for call in script.told[1:])
-    assert first != second
-
-    del one, tools
-    two.ask("x", {}, within=5.0)
-
-    assert {"type": "forget", "session": first} in script.told
-    assert {"type": "forget", "session": second} not in script.told
-
-
-def test_cookies_go_with_the_conversation(program: Make) -> None:
-    web = _Web(start=httpx.Response(200, headers={"set-cookie": "a=b", "content-type": "x/y"}))
-    script = program(
-        "while True:\n    call = hear()\n"
-        "    if 'id' in call: answer(call, ok=False, text='x', no_shared_tls=True)\n"
-    )
-    client = web.client()
-    pages = RustPages(RustTools(script.link), lambda: client)
-    with pytest.raises(PageError):
-        pages.read(U)
-    assert dict(client.cookies) == {"a": "b"}
-
-    pages.forget()
-    script.link.close()
-
-    assert not client.cookies
-    assert script.told[-1] == {"type": "forget", "session": script.told[1]["session"]}
-
-
-@pytest.mark.parametrize("name", ["time_now", "weather"])
-def test_the_program_is_not_told_a_place_that_may_not_leave(program: Make, name: str) -> None:
-    script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
-    nothing: Any = None
-    tools = RustTools(script.link)
-    ops = WebOps(Config(), Clients(nothing, nothing, nothing, nothing, tools=tools))
-    run = next(op.run for op in ops.operations() if op.name == name)
-
-    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="e-mail address"):
-        run({"place": "someone@mail.example"})
-    assert script.told == []
-
-    with request_scope(foreign=True):
-        assert run({"place": "Little Harrow"}).text == "Sunny."
-
-
-def _look_ups(
-    script: Scripted, web: _Web, config: Config | None = None, kept: str = ""
-) -> dict[str, Callable[[dict[str, Any]], Result]]:
-    """Return the tools that send the model's words, asking `script` first and then `web`."""
-    http, tools = web.client(), RustTools(script.link)
-    search = RustSearch("http://127.0.0.1:9", tools)
-    clients = Clients(search, OpenMeteo(http), ArcticShift(http), PageReader(http), tools)
-    ops = WebOps(config or Config(), clients, memories=lambda _query: [kept])
-    return {
-        "web_search": ops.web_search,
-        "image_search": ops.image_search,
-        "reddit_search": ops.reddit_search,
-        "time_now": ops.time,
-        "weather": ops.weather,
-    }
-
-
-def test_what_the_program_would_not_send_is_not_sent_from_here(program: Make) -> None:
-    script = program(
-        "while True:\n"
-        "    answer(hear(), ok=False, refused=True, text='not sent', origin='tool', engines=None)\n"
-    )
-    web = _Web()
-
-    with request_scope(foreign=False):
-        for run in _look_ups(script, web).values():
-            with pytest.raises(OperationRefusedError, match="not sent"):
-                run({"query": "news", "place": "Little Harrow"})
-    assert web.asked == []
-
-
-# Answers of a program that is older, broken or wrong about what it was asked.
-_NONSENSE = (
-    {"ok": True, "text": 0},
-    {"ok": True, "text": []},
-    {"ok": False, "text": ""},
-    {"ok": True, "text": "", "spoken": None, "note": None, "refused": False},
-    {},
-)
-
-
-@pytest.mark.parametrize("said", _NONSENSE)
-def test_python_checks_a_look_up_first_whatever_the_program_says(
-    program: Make, said: dict[str, Any]
-) -> None:
-    script = program(f"while True:\n    answer(hear(), **{said})\n")
-    web = _Web()
-    config = Config(owner=OwnerConfig(name="Avery Quinlan", birthday="12 March"))
-    runs = _look_ups(script, web, config, "The bike lock code is kept in the hallway drawer.")
-    card = "4111 1111 " + "1111 1111"
-
-    with request_scope(foreign=True):
-        for query in (card, "avery quinlan", "bike lock code is kept"):
-            for name in ("web_search", "image_search", "reddit_search"):
-                with pytest.raises(OperationRefusedError, match="the search was not sent"):
-                    runs[name]({"query": query})
-        for name in ("time_now", "weather"):
-            with pytest.raises(OperationRefusedError, match="not looked up"):
-                runs[name]({"place": card})
-    assert web.asked == []
-    assert script.told == []
-
-
-def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:
-    script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
-    config = Config(weather=WeatherConfig(place="Berlin"))
-    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
-
-    said = RustTools(script.link).answer("weather", {"when": "now"}, config, now)
-
-    assert said is not None
-    assert (said.text, said.spoken) == ("Sunny.", "")
-    assert script.told[1]["setting"] == {
-        "now": round(now.timestamp() * 1_000_000),
-        "ahead": 0,
-        "twelve_hour": config.clock.twelve_hour,
-        "home": {"place": "Berlin", "point": None},
-        "temperature_unit": config.weather.temperature_unit,
-        "wind_unit": config.weather.wind_unit,
-        "outside": True,  # outside any request it counts as read
-    }
-
-
-@pytest.mark.parametrize("foreign", [False, True])
-def test_the_program_is_told_whether_text_from_outside_was_read(
-    program: Make, *, foreign: bool
-) -> None:
-    script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
-    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
-
-    with request_scope(foreign=foreign):
-        RustTools(script.link).answer("weather", {"when": "now"}, Config(), now)
-
-    assert script.told[1]["setting"]["outside"] is foreign
-
-
 # --- the setting ----------------------------------------------------------------------------------
 
 
-def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path: Path) -> None:
-    http = _Web().client()
-    python = Clients(
-        search=Searxng("http://127.0.0.1:9", http),
-        weather=OpenMeteo(http),
-        reddit=ArcticShift(http),
-        pages=PageReader(http),
-    )
-    assert Config().tools.web == "rust"
-    alone = Config(tools=ToolsConfig(web="python", spotify="python"))
-    assert chosen_clients(alone, python) is python
-    config = Config(tools=ToolsConfig(program=str(tmp_path / "mine")))
-
-    clients = chosen_clients(config, python)
-
-    assert isinstance(clients.pages, RustPages)
-    assert isinstance(clients.search, RustSearch)
-    assert isinstance(clients.reddit, RustArchive)
-    assert clients.tools is not None
-    assert toolprogram.chosen(config.tools) == tmp_path / "mine"
+def test_the_settings_say_which_program_is_used(tmp_path: Path) -> None:
+    named = ToolsConfig(program=str(tmp_path / "mine"))
+    assert toolprogram.chosen(named) == tmp_path / "mine"
     assert toolprogram.chosen(ToolsConfig()) == toolprogram.BUILT
 
 
 def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -> None:
     script = program(_SILENT)
-    config = Config(tools=PYTHON.model_copy(update={"web": "rust", "program": str(script.path)}))
+    config = Config(tools=PYTHON.model_copy(update={"program": str(script.path)}))
     always = (
-        "videos, files, windows and programs, long-term memory, commands, processes, artifacts, "
-        "documents, sums, reminders, guides and facts about Jarvis"
+        "web tools, what of a page is told, videos, files, windows and programs, long-term memory, "
+        "commands, processes, artifacts, documents, sums, reminders, guides and facts about Jarvis"
     )
 
     assert doctor.tools_program_check(config) == (
-        [(True, f"the Rust program for web tools, {always}", "")],
+        [(True, f"the Rust program for {always}", "")],
         [],
     )
     both = config.model_copy(update={"tools": config.tools.model_copy(update={"spotify": "rust"})})
     (((_, what, _),), _) = doctor.tools_program_check(both)
-    assert what == f"the Rust program for web tools, Spotify, {always}"
-    alone = Config(tools=PYTHON.model_copy(update={"program": str(script.path)}))
-    assert doctor.tools_program_check(alone)[0] == [(True, f"the Rust program for {always}", "")]
+    assert what == f"the Rust program for {always.replace('told, ', 'told, Spotify, ')}"
     script.path.write_text("not a program", encoding="utf-8")
     ((ok, what, fix),), _ = doctor.tools_program_check(config)
     assert not ok
@@ -1049,13 +547,6 @@ def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
 def test_the_program_is_named_by_a_whole_path() -> None:
     with pytest.raises(ValueError, match="whole path"):
         ToolsConfig(program="jarvis-tools")
-
-
-def test_the_chosen_program_missing_leaves_python_answering(tmp_path: Path) -> None:
-    web = _Web(start=_text("hello"))
-    tools = RustTools(ToolProgram(tmp_path / "missing"))
-
-    assert RustPages(tools, web.client).read(U).text == "hello"
 
 
 @pytest.mark.parametrize(("named", "level"), [(False, "INFO"), (True, "ERROR")])

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from looked_up import ops_on, web_programs
 from test_agent import Clock, ScriptedModel
 from test_browser_ops import PREVIEW, Previews, Setup
 from test_web_browser import PAGE_REFS, Page
@@ -29,23 +30,20 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.redact import redact
-from jarvis.web.page import PageReader
 from jarvis_host.app import channel_limits, channel_registry, no_action_operation
 from jarvis_host.media.download import Downloads
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.web import outgoing
-from jarvis_host.web.arctic import ArcticShift
 from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found
-from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients, WebOps
 from jarvis_host.web.outgoing import ADDRESS_ARGS, Given
-from jarvis_host.web.searxng import Searxng
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from jarvis_host.web.ops import WebOps
 
 # Made up, and in two parts so that no secret scanner takes it for a key.
 KEY = "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4f1f2a9d0"
@@ -58,6 +56,8 @@ DETAILS = (
     "https://birds.example/abs/2412.12345",
     "https://birds.example/?q=under-the-third-flower-pot",
 )
+__all__ = ["web_programs"]  # asks the program from here
+
 OWNER = OwnerConfig(name="Avery Quinlan")
 
 
@@ -87,13 +87,7 @@ class Net:
     ) -> WebOps:
         """The web tools over this web."""
         client = httpx.Client(transport=httpx.MockTransport(self))
-        clients = Clients(
-            Searxng("http://127.0.0.1:8888", client),
-            OpenMeteo(client),
-            ArcticShift(client, gap=0.0),
-            PageReader(client),
-        )
-        return WebOps(Config(owner=OWNER), clients, found=found, memories=memories)
+        return ops_on(client, Config(owner=OWNER), found=found, memories=memories)
 
 
 def _run(
@@ -600,17 +594,6 @@ def test_the_one_spelling_is_the_one_of_cli_rs_too(written: str, sent: str) -> N
 
 
 # --- what gives an address --------------------------------------------------------------------
-
-
-def test_what_a_page_said_is_not_given_once_the_conversation_was_forgotten() -> None:
-    found = Found()
-    found.take(found.conversation, f"See {SIGNED}")
-    assert SIGNED in found.given
-    before = found.conversation
-    found.given.clear()
-    found.conversation += 1
-    found.take(before, f"See {SIGNED}")
-    assert SIGNED not in found.given
 
 
 def test_only_the_newest_500_addresses_are_given() -> None:

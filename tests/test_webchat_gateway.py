@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 import httpx
 import pytest
 from gateway_client import CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
+from looked_up import Made, html, needs_program, web_programs, wire
 from waiting import wait_until
 from webchat_engine import FilterProgram, require_sandbox
 from wsproto import WSConnection
@@ -35,14 +36,11 @@ from jarvis.operations import Result
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.web import page as webpage
-from jarvis.web.page import Body, Page, PageReader
 from jarvis_host.reader import lookups
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.spotify.rustspotify import spotify_ops
-from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
-from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_socket, listen
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
@@ -61,6 +59,8 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
 
     from jarvis_host.webchat.workspace_api import Answer
+
+__all__ = ["web_programs"]  # asks the program from here
 
 
 ACCOUNT = "1300"
@@ -203,9 +203,9 @@ def serving(
             thread.join(timeout=5)
 
 
-@pytest.mark.parametrize("web", ["python", "rust"])
+@pytest.mark.parametrize("gate", ["compare", "rust"])
 def test_testers_research_goes_the_way_the_owners_settings_say(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, web: Literal["python", "rust"]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate: Literal["compare", "rust"]
 ) -> None:
     asked: list[ToolsConfig] = []
 
@@ -217,7 +217,7 @@ def test_testers_research_goes_the_way_the_owners_settings_say(
         raise _AskedError
 
     monkeypatch.setattr(lookups, "web_ops", web_ops)
-    tools = ToolsConfig(web=web, program=str(tmp_path / "jarvis-tools"))
+    tools = ToolsConfig(gate=gate, program=str(tmp_path / "jarvis-tools"))
     exchange = SimpleNamespace(path=next(iter(ROUTES)))
 
     with pytest.raises(_AskedError):
@@ -756,15 +756,11 @@ def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
     assert not answers  # nothing was sent while Spotify allowed nothing
 
 
+@needs_program
 def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
-    searches: list[str] = []
-
-    def find(_self: Searxng, query: str, *, limit: int, site: str = "") -> Searched:
-        searches.append(query)
-        assert (limit, site) == (3, "")
-        return Searched([Hit("Guide", "https://example.org/page", "sample")], [])
-
-    monkeypatch.setattr(Searxng, "find", find)
+    guide = {"title": "Guide", "url": "https://example.org/page", "content": "sample"}
+    web = Made([guide, *({**guide, "url": f"{guide['url']}/{n}"} for n in range(5))])
+    wire(monkeypatch, web.client())
     route = "/gateway/v1/web/search"
     with served.cli("") as visitor:
         assert visitor.post(route, json={"query": "news"}).status_code == 401
@@ -776,16 +772,17 @@ def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -
             {"query": "x" * 201},
         ):
             assert client.post(route, json=invalid).status_code == 400
-        assert not searches
+        assert not web.asked
         result = client.post(route, json={"query": "news", "count": 3})
         assert result.status_code == 200
-        assert "https://example.org/page" in result.json()["text"]
-        assert searches == ["news"]
+        assert "https://example.org/page\n" in result.json()["text"]
+        assert "4. Guide" not in result.json()["text"]
+        assert web.searched() == ["news"]
         denied = client.post("/gateway/v1/web/read", json={"url": "http://127.0.0.1/"})
         assert not denied.json()["ok"]
         served.usage().pause(served.profile, paused=True, actor="test")
         assert client.post(route, json={"query": "news"}).status_code == 403
-        assert searches == ["news"]
+        assert web.searched() == ["news"]
 
 
 def test_research_rejects_oversized_or_implicit_reads_and_exhausted_accounts(
@@ -817,46 +814,31 @@ def test_gateway_routes_cli_effort_like_host_chat(served: Served) -> None:
         assert body["reasoning_effort"] == effort
 
 
+@needs_program
 def test_research_gateway_distinguishes_missing_threads_and_read_failures(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def missing(_self: ArcticShift, _ids: list[str]) -> dict[str, object]:
-        return {}
-
-    def comments(_self: ArcticShift, _id: str, _limit: int) -> list[object]:
-        return []
-
-    def busy(_self: ArcticShift, _ids: list[str]) -> dict[str, object]:
-        raise RedditBusyError(40)
-
-    monkeypatch.setattr(ArcticShift, "posts", missing)
-    monkeypatch.setattr(ArcticShift, "top_comments", comments)
+    web = Made()
+    wire(monkeypatch, web.client())
     with served.cli() as client:
         route = "/gateway/v1/web/read"
         data = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/test/"}
         reply = client.post(route, json=data).json()
         assert not reply["ok"]
         assert "archived" in reply["text"]
-        monkeypatch.setattr(ArcticShift, "posts", busy)
+        web.busy = 40
         reply = client.post(route, json=data).json()
         assert not reply["ok"]
         assert "busy" in reply["text"]
         assert "40" in reply["text"]
 
 
+@needs_program
 def test_gateway_reddit_search_and_read(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = []
-
-    def search(_self: Searxng, query: str, *, limit: int, site: str) -> list[Hit]:
-        calls.append((query, limit, site))
-        return [Hit("Roasting", "https://www.reddit.com/r/Coffee/comments/abc123/beans/", "")]
-
-    post = Post("abc123", "Coffee", "Roasting", 7, 1, "Light roast")
-    monkeypatch.setattr(Searxng, "search", search)
-    monkeypatch.setattr(
-        ArcticShift, "posts", lambda _self, ids: {post.id: post} if ids == [post.id] else {}
-    )
-    monkeypatch.setattr(ArcticShift, "top_comments", lambda *_: [Comment(4, "Good beans")])
+    beans = {"title": "Roasting", "url": "https://www.reddit.com/r/Coffee/comments/abc123/beans/"}
+    post = {"id": "abc123", "subreddit": "Coffee", "title": "Roasting", "selftext": "Light roast"}
+    web = Made([beans], posts={"abc123": post}, comments=[{"score": 4, "body": "Good beans"}])
+    wire(monkeypatch, web.client())
     route = "/gateway/v1/reddit/search"
     read = "/gateway/v1/reddit/read"
     with served.cli("") as visitor:
@@ -866,11 +848,11 @@ def test_gateway_reddit_search_and_read(served: Served, monkeypatch: pytest.Monk
             assert client.post(route, json=args).status_code == 400
         for args in ({}, {"result": 1}, {"post_id": "../abc"}, {"post_id": "abc", "result": 1}):
             assert client.post(read, json=args).status_code == 400
-        assert not calls
+        assert not web.asked
         data = client.post(route, json={"query": "beans", "subreddit": "Coffee", "count": 2}).json()
         assert data["ok"]
         assert "post_id abc123" in data["text"]
-        assert calls == [("beans", 4, "reddit.com/r/Coffee")]
+        assert web.searched() == ["site:reddit.com/r/Coffee beans"]
         details = client.post(read, json={"post_id": "abc123"}).json()
         assert details["ok"]
         assert "Light roast" in details["text"]
@@ -880,7 +862,8 @@ def test_gateway_reddit_search_and_read(served: Served, monkeypatch: pytest.Monk
 
 
 def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ArcticShift, "posts", lambda *_: pytest.fail("Disabled archive read"))
+    web = Made()
+    wire(monkeypatch, web.client())
     with (
         serving(tmp_path, denied=frozenset({"reddit_search", "reddit_read"})) as server,
         server.cli() as client,
@@ -889,6 +872,7 @@ def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.Mo
         assert client.post("/gateway/v1/reddit/read", json={"post_id": "abc"}).status_code == 403
         post = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/post/"}
         assert client.post("/gateway/v1/web/read", json=post).status_code == 403
+    assert not web.asked
 
 
 def test_half_an_emoji_does_not_break_a_streamed_reply(
@@ -1655,17 +1639,13 @@ def test_chat_socket_binary_and_upstream_error_paths(
             assert run_turn(ws, 1, "err", stream=True)[-1] == {"type": "interrupted", "id": 1}
 
 
+@needs_program
 def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def challenge(_self: PageReader, url: str, **_kwargs: object) -> Page:
-        return Page(
-            url,
-            "Client Challenge",
-            "A required part couldn't load. Disable any ad blockers. Private details.",
-        )
-
-    monkeypatch.setattr(PageReader, "read", challenge)
+    screen = "A required part couldn't load. Disable any ad blockers. Private details."
+    news = "https://example.org/news"
+    wire(monkeypatch, Made(pages={news: html("Client Challenge", screen)}).client())
     with served.cli() as client:
         reply = client.post("/gateway/v1/web/read", json={"url": "https://example.org/news"}).json()
         assert not reply["ok"]
@@ -1674,14 +1654,13 @@ def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
         assert "ad blockers" not in str(reply)
 
 
+@needs_program
 def test_no_page_is_read_in_the_server_itself(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     require_sandbox(engine=False)
-    data = b"<html><body><article><p>High water is at noon today.</p></article></body></html>"
-    monkeypatch.setattr(
-        PageReader, "fetch", lambda _self, url, **_: Body(url, data, "text/html", "utf-8")
-    )
+    page = html("Tides", "High water is at noon today.")
+    wire(monkeypatch, Made(pages={"https://example.org/": page}).client())
 
     def here(*_: object) -> None:
         pytest.fail("a page was read in the server")
@@ -1693,13 +1672,14 @@ def test_no_page_is_read_in_the_server_itself(
     assert "High water" in reply["text"]
 
 
+@needs_program
 def test_a_signed_link_the_client_names_is_read(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(PageReader, "read", lambda _self, url, **_: Page(url, "Report", "Herons."))
     link = (
         "https://example.org/report?sig=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4f1f2a9d0"
     )
+    wire(monkeypatch, Made(pages={link: html("Report", "Herons wade.")}).client())
     with served.cli() as client:
         reply = client.post("/gateway/v1/web/read", json={"url": link}).json()
     assert reply["ok"], reply

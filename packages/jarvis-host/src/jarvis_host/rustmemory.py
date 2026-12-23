@@ -242,7 +242,7 @@ class MemoryOps:
     def like(self, words: str) -> list[str]:
         """Return the text of the few memories that share the most words with `words`.
 
-        For the check that no search quotes one (`jarvis_host.web.outgoing`). A store that cannot be
+        For the check that no search quotes one (`cli-rs/outgoing`). A store that cannot be
         read gives none and is logged: a search never fails over it.
         """
         try:

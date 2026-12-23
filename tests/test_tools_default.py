@@ -47,6 +47,8 @@ ALWAYS: Final = {
     ),
     *("memory_save", "memory_search", "memory_forget", "memory_recall", "remember"),
     *("set_persona", "set_owner_details", "search_transcripts"),
+    *("time_now", "weather", "web_search", "web_read", "web_address", "reddit_search"),
+    *("reddit_read", "image_search", "see_pictures", "show_image"),
     *("list_guides", "guides_prompt", "read_skill", "os_skill"),
 }
 # Of each group: calls that change nothing outside the test's own home.
@@ -86,6 +88,7 @@ CALLS: Final[list[tuple[str, dict[str, Any]]]] = [
     ("open_app", {"app": "no such program"}),
     ("pc_windows", {}),
     ("pc_window_close", {"window": 3}),
+    ("web_read", {"url": "http://127.0.0.1:9/"}),  # which is refused before anything is reached
 ]
 _FRONTS: Final = ("jarvis", "ask")
 
@@ -146,7 +149,7 @@ def _told(front: str, engine: str, folder: Path, monkeypatch: pytest.MonkeyPatch
     paths.select_app(paths.HOST_APP)
     config = Config(
         agent=AgentConfig(engine=cast("Any", engine), engine_program=str(ENGINE)),
-        tools=ToolsConfig(web="python", program=str(PROGRAM)),
+        tools=ToolsConfig(program=str(PROGRAM)),
     )
     paths.config_dir().mkdir(parents=True, exist_ok=True)
     model = _Player([said("Hello.")])
@@ -208,5 +211,5 @@ def test_the_program_answers_a_call_of_each_group(
     assert {
         *("write_file", "pc_windows", "memory_save", "remember", "set_persona", "calculate"),
         *("find_processes", "artifact_create", "schedule_add", "about_jarvis"),
-        *("search_transcripts", "set_owner_details", "read_skill", "read_jarvis_file"),
+        *("search_transcripts", "set_owner_details", "read_skill", "read_jarvis_file", "web_read"),
     } <= {*asked, *({"artifact_create"} if "artifact_create" not in told["names"] else set())}

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus
 
 import pytest
+from looked_up import web_programs
 from test_agent import Clock, ScriptedModel
 from test_browser_ops import PREVIEW, Previews, Setup
 from test_web_addresses import Net
@@ -33,6 +34,8 @@ from jarvis_host.web.browserops import BrowserOps, act_summary
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
+
+__all__ = ["web_programs"]  # asks the program from here
 
 PASSWORD = "gl1der wing&"
 SITE = "https://site.example/"

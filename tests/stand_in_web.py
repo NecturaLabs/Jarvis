@@ -1,167 +1,111 @@
 """A web for look-ups that asks nobody: made-up results, and pages that behave as their names say.
 
-What would have left goes to whoever `use` names. As a program this is `jarvis-reader` with that
-web, which tells a test over loopback and waits for its word: `Heard` is the test's side.
+`web_of` serves it to the test build of `jarvis-tools`, and what would have left goes to the test,
+which may have it wait. The server and `jarvis-reader` start that build by its path in `[tools]`:
+both are the real ones.
 """
 
-from __future__ import annotations
+import contextlib
+from typing import TYPE_CHECKING
 
-import json
-import socket
-import socketserver
-import sys
-import threading
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Protocol, cast, override
+import httpx
+from looked_up import SERVICE, html
+from rust_relay import Handled, Relay
 
-from jarvis.web.page import Body, PageError, PageReader
-from jarvis_host.reader.__main__ import main as reader
-from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
-from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
+from jarvis import contract
+from jarvis.config import ToolsConfig
+from jarvis_host import toolprogram
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from pathlib import Path
 
 LISTED = "https://tides.example/today"
+_REDDIT = contract.WEB["services"]["reddit"]
+_POST = {
+    "id": "abc123",
+    "subreddit": "Coffee",
+    "title": "Roasting",
+    "score": 7,
+    "num_comments": 1,
+    "selftext": "Light",
+}
+_COMMENT = {"kind": "t1", "data": {"score": 4, "body": "Good beans"}}
 
 
-class Web(Protocol):
-    """What hears of all that would have left."""
-
-    def leaves(self, what: str) -> None:
-        """Hear of it, and return once it may be answered."""
-        ...
-
-
-_now: list[Web] = []
-
-
-def use(web: Web) -> None:
-    """Have `web` hear of what leaves from now on."""
-    _now[:] = [web]
-
-
-def _web() -> Web:
-    return _now[0]
-
-
-def _find(_self: Searxng, query: str, **_more: object) -> Searched:
-    _web().leaves(query)
+def _found(query: str) -> httpx.Response:
     if query == "down":
-        raise SearchUnavailableError("http://127.0.0.1:8888 is down", outside=True)
-    if query == "nothing":
-        return Searched([], [])
-    return Searched([Hit("Tides “today”", LISTED, "High \U0001f30a at noon")], ["Noon"])
+        return httpx.Response(503)
+    hit = {"title": "Tides “today”", "url": LISTED, "content": "High \U0001f30a at noon"}
+    if "reddit.com" in query:
+        address = "https://www.reddit.com/r/Coffee/comments/abc123/beans/"
+        hit = {"title": "Roasting", "url": address, "content": "Beans"}
+    said = {"results": [hit], "answers": [{"answer": "Noon"}]}
+    return httpx.Response(200, json={"results": []} if query == "nothing" else said)
 
 
-def _threads(_self: Searxng, query: str, *, limit: int, site: str) -> list[Hit]:
-    _web().leaves(f"{query} {limit} {site}")
-    return [Hit("Roasting", "https://www.reddit.com/r/Coffee/comments/abc123/beans/", "Beans")]
+def _archive(url: httpx.URL) -> httpx.Response:
+    asked = url.params.get("ids") or url.params.get("link_id") or ""
+    if "busy1" in asked:
+        return httpx.Response(429, headers={"x-ratelimit-reset": "40"})
+    kept = [_COMMENT if "comments" in url.path else _POST] if "abc123" in asked else []
+    return httpx.Response(200, json={"data": kept})
 
 
-def _posts(_self: ArcticShift, ids: list[str]) -> dict[str, Post]:
-    _web().leaves(f"posts {ids}")
-    if ids == ["busy1"]:
-        raise RedditBusyError(40)
-    return (
-        {"abc123": Post("abc123", "Coffee", "Roasting", 7, 1, "Light")} if "abc123" in ids else {}
-    )
+_ONWARD = {
+    "onward": "/onward/more",
+    "more": "https://gulls.example/",
+    "": "https://bad.example/",
+}
 
 
-def _html(title: str, text: str) -> bytes:
-    title = f"<title>{title}</title>"
-    return (
-        f"<html><head>{title}</head><body><article><p>{text}</p></article></body></html>".encode()
-    )
-
-
-def _fetched(
-    _self: PageReader, url: str, *, refuse: Callable[[str], bool] | None, **_more: object
-) -> Body:
-    web = _web()
-    web.leaves(url)
-    said = _html("Tides", "High water is at noon.")
-    match url.rpartition("/")[2]:
-        case "onward":
-            for onward in (f"{url}/more", "https://gulls.example/", "https://bad.example/"):
-                if refuse is None or refuse(onward):
-                    raise PageError("no", status=403)
-                web.leaves(onward)
+def _page(url: httpx.URL) -> httpx.Response:
+    said = html("Tides", "High water is at noon.")
+    match url.path.rpartition("/")[2]:
+        case "onward" | "more":
+            onward = _ONWARD[url.path.rpartition("/")[2]]
+            return httpx.Response(302, headers={"location": onward})
+        case "" if url.host == "gulls.example":
+            return httpx.Response(302, headers={"location": _ONWARD[""]})
         case "gone":
-            raise PageError("a private address of the owner's network", status=410)
+            return httpx.Response(410)
         case "screen":
             text = "A required part couldn't load. Disable any ad blockers."
-            said = _html("Client Challenge", text)
+            said = html("Client Challenge", text)
         case "long":
-            said = _html("Long", "“Herons” wade. \U0001f426 " * 4000)
+            said = html("Long", "“Herons” wade. \U0001f426 " * 4000)
         case "empty":
-            said = _html("Empty", "")
-        case "fails":
-            raise RuntimeError
+            said = html("Empty", "")
         case _:
             pass  # any other page is a good one
-    return Body(url, said, "text/html", "utf-8")
+    body = httpx.ByteStream(said.encode())
+    return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, stream=body)
 
 
-def patches() -> list[tuple[type, str, object]]:
-    """What to put in the place of the real clients."""
-    return [
-        (Searxng, "find", _find),
-        (Searxng, "search", _threads),
-        (PageReader, "_fetched", _fetched),
-        (ArcticShift, "posts", _posts),
-        (ArcticShift, "top_comments", lambda *_: [Comment(4, "Good beans")]),
-    ]
+@contextlib.contextmanager
+def web_of(folder: Path, leaves: Callable[[str], object]) -> Generator[ToolsConfig]:
+    """Return the settings of tools that ask this web.
 
+    `leaves` hears of each search by its words and of anything else by its address, and what left is
+    answered once it returns.
+    """
 
-class Heard(socketserver.ThreadingTCPServer):
-    """Hears what leaves a reader of its own, and lets it go on."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        if searched := str(request.url).startswith(SERVICE):
+            leaves(request.url.params["q"])
+        else:
+            leaves(str(request.url))
+        if searched:
+            return _found(request.url.params["q"])
+        if str(request.url).startswith(_REDDIT):
+            return _archive(request.url)
+        return _page(request.url)
 
-    daemon_threads = True
-
-    def __init__(self, web: Callable[[], Web]) -> None:
-        """Pass it to the web that `web` returns."""
-        self.web = web
-        super().__init__(("127.0.0.1", 0), _Told)
-
-    @contextmanager
-    def listening(self) -> Generator[tuple[str, ...]]:
-        """Return the command of a reader that tells this one."""
-        thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
-        thread.start()
-        try:
-            yield (sys.executable, "-I", __file__, str(self.server_address[1]))
-        finally:
-            self.shutdown()
-            thread.join()
-            self.server_close()
-
-
-class _Told(socketserver.StreamRequestHandler):
-    @override
-    def handle(self) -> None:
-        what = json.loads(self.rfile.readline())
-        cast("Heard", self.server).web().leaves(what)
-        self.wfile.write(b"\n")
-
-
-class _Tells:
-    def __init__(self, port: int) -> None:
-        self._port = port
-
-    def leaves(self, what: str) -> None:
-        with socket.create_connection(("127.0.0.1", self._port)) as told:
-            told.sendall(json.dumps(what).encode() + b"\n")
-            told.recv(1)
-
-
-def main() -> int:
-    """Be the reader, with this web."""
-    for kind, name, stand_in in patches():
-        setattr(kind, name, stand_in)
-    use(_Tells(int(sys.argv[1])))
-    return reader()
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    folder.mkdir()
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    relay = Relay(Handled(client), folder)
+    try:
+        yield ToolsConfig(program=str(relay.path))
+    finally:
+        toolprogram.shared(relay.path).close()  # what a server in this process started
+        relay.close()

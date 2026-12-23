@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import io
 import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
+import httpx
 import pytest
+from looked_up import needs_program, ops_on, web_programs
 from PIL import Image
 from test_agent import Clock, ScriptedModel
 from test_web_browser import PAGE_REFS, FakeAgentBrowser, FakeProxy, Page, Timers
@@ -34,7 +36,6 @@ from jarvis_host.app import no_action_operation, preview_page
 from jarvis_host.web import inspection
 from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError, View
 from jarvis_host.web.browserops import NAMES, BrowserOps, act_summary
-from jarvis_host.web.ops import Clients, WebOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -63,6 +64,12 @@ def _say(text: str) -> dict[str, Any]:
     return {"role": "assistant", "content": text}
 
 
+__all__ = ["web_programs"]  # asks the program from here
+
+# Nothing on the web answers here.
+NOBODY: Final = httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(500)))
+
+
 class Setup:
     """A web gate, a fake browser and the browser operations over them."""
 
@@ -78,8 +85,7 @@ class Setup:
             proxy=FakeProxy,  # a stand-in
             timer=self.timers,  # a stand-in
         )
-        nothing = cast("Any", object())  # the gate never reaches a service
-        self.web = WebOps(Config(), Clients(nothing, nothing, nothing, nothing))
+        self.web = ops_on(NOBODY, Config())  # the gate never reaches a service
         self.shown = PictureCache(tmp_path / "shown") if chat else None
         self.ops = BrowserOps(self.browser, self.web.admit, page_chars=2800, shown=self.shown)
 
@@ -154,6 +160,7 @@ def test_a_search_result_opens(tmp_path: Path) -> None:
     assert result.origin == "web"
 
 
+@needs_program
 def test_another_spelling_of_a_search_result_opens_the_address_the_search_returned(
     tmp_path: Path,
 ) -> None:

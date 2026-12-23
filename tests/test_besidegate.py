@@ -282,9 +282,9 @@ def test_the_sandbox_of_a_web_chat_follows_the_setting(
     there = tmp_path / "jarvis-tools"
     there.touch()
     monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
-    for given, gate in ((["web"], "python"), (["web", "gate"], "compare")):
+    for given, gate in (([], "python"), (["gate"], "compare")):
         tools = cast("ToolsConfig", toolhost.program(given))
-        assert (tools.web, tools.gate) == ("rust", gate)
+        assert tools.gate == gate
 
 
 @pytest.mark.skipif(not rust_reports.PROGRAM, reason="needs the program")
