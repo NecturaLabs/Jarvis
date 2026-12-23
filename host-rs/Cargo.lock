@@ -945,6 +945,7 @@ dependencies = [
  "rustix",
  "serde",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
