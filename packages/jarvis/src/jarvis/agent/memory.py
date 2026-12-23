@@ -4,7 +4,7 @@ import logging
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from jarvis import paths, profiles
+from jarvis import contract, paths, profiles
 from jarvis.agent.base import AgentBase
 from jarvis.agent.claims import newest_fit, whole_sentences
 from jarvis.agent.constants import (
@@ -38,9 +38,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _requests(count: int, which: str) -> str:
-    """Return "the oldest request" or "the oldest 3 requests"."""
-    return f"{which} request" if count == 1 else f"{which} {count} requests"
+_SAID: dict[str, str] = contract.REPLIES["memory"]
+
+
+def _of_requests(what: str, count: int) -> str:
+    """Return what was done with the oldest request, or with so many of them."""
+    return _SAID[f"{what}_one"] if count == 1 else _SAID[what].format(count=count)
 
 
 class AgentMemory(AgentBase):
@@ -462,20 +465,20 @@ class AgentMemory(AgentBase):
         shed = memory.shed_work(int(memory.budget * SHED_TO))
         if shed:
             self._audit.record("memory_work_shed", turns=shed, tokens=memory.cost())
-            done.append(f"left out the tool calls and results of {_requests(shed, 'the oldest')}")
+            done.append(_of_requests("shed", shed))
         trimmed = True
         if memory.over_budget():
             if self.compact():
                 trimmed = False
-                done.append("summarized the oldest requests")
+                done.append(_SAID["summarized"])
             if memory.over_budget():  # no summary, or one that left too little room
                 trimmed = True
                 summarized = bool(memory.summary)
                 dropped = memory.drop_to_fit(spare=True)
                 self._audit.record("memory_trimmed", turns=dropped)
-                done.append(f"forgot {_requests(dropped, 'the oldest')}" if dropped else "")
+                done.append(_of_requests("dropped", dropped) if dropped else "")
                 if summarized and not memory.summary:
-                    done.append("forgot the summary of older requests")
+                    done.append(_SAID["summary_dropped"])
         self._settle_fit(before, done, hooks, trimmed=trimmed)
 
     def _crowded(self) -> bool:
@@ -525,7 +528,7 @@ class AgentMemory(AgentBase):
             return
         fold_view(memory, shared.channel, seen, (folded, summary))
         self._audit.record("memory_summarized", turns=len(folded), view=shared.channel)
-        done.append("summarized the oldest requests")
+        done.append(_SAID["summarized"])
 
     def _condensed(self, before: int, done: list[str], hooks: Hooks, *, trimmed: bool) -> None:
         """Tell the owner in one line how the conversation was condensed, and show what is left.
@@ -549,8 +552,9 @@ class AgentMemory(AgentBase):
                 }
             )
         hooks.condensed(
-            f"Condensed the conversation to make room: {' and '.join(done)} "
-            f"({before:,} to {after:,} tokens)."
+            _SAID["condensed"].format(
+                done=" and ".join(done), before=f"{before:,}", after=f"{after:,}"
+            )
         )
 
     def _save_memory(self) -> bool:

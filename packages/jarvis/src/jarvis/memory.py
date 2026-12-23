@@ -49,9 +49,10 @@ CHARS_PER_TOKEN: Final[float] = float(
     operationdata.INDEX["answer"]["token_characters"]
 )  # Qwen's tokenizer averages about 3.5 to 4 characters of English a token
 MESSAGE_OVERHEAD = 8  # the chat template's role markers around each message
-NO_ACTIONS = "none (nothing was changed)"
+_SAID: dict[str, Any] = contract.REPLIES["memory"]  # the words around what is remembered
+NO_ACTIONS: str = _SAID["nothing_done"]
 KEEP_RECENT = 2  # turns never folded into the summary, so the latest exchange stays word for word
-CUT = " [... cut to fit the conversation's room]"
+CUT: str = _SAID["cut"]
 SHED_TO = 3 / 4  # of the budget: work is shed down to this, so it is not shed again every request
 FILE_VERSION = 1
 MAX_SAVED_BUDGET = 1_000_000  # a channel's budget read from the file; above any context window
@@ -70,8 +71,8 @@ _WRAPPED_ORIGIN = re.compile(r'<data origin="([a-z_]{1,32})">')
 # what people said in a call.
 # How a request of the shared conversation was made: by the owner aloud or in the chat, or by a job
 # the owner set up earlier, whose words the model wrote then (never the owner's own).
-HOW = {"voice": "said aloud", "chat": "typed in the chat", "scheduled": "a scheduled request ran"}
-ANSWERED = {"voice": "answered aloud", "chat": "answered in the chat"}  # how it was answered
+HOW: dict[str, str] = _SAID["asked"]
+ANSWERED: dict[str, str] = _SAID["answered"]  # how it was answered
 _MD_FENCE = re.compile(r"^[ \t]*(?:```|~~~).*$", re.MULTILINE)
 _MD_TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-{2,}.*$", re.MULTILINE)
 _MD_TABLE_ROW = re.compile(r"^[ \t]*\|(.+?)\|?[ \t]*$", re.MULTILINE)
@@ -173,11 +174,13 @@ class Turn:
         chat_to_voice = reader == "voice" and self.answered == "chat"
         written = plain_words(self.reply) if chat_to_voice else self.reply
         answered = f"({ANSWERED[self.answered]}) " if self.answered in ANSWERED and written else ""
-        said = f"[looked up: {self.looked}] {written}" if self.looked else written
+        looked = _SAID["looked_up"].format(looked=self.looked) if self.looked else ""
+        said = f"{looked}{written}"
         reply = f'<data origin="{self.outside}">{_inert(said)}</data>' if self.outside else said
         done = self.actions or NO_ACTIONS
         how = f"({HOW[self.said]}) " if self.said in HOW else ""
-        last = {"role": "assistant", "content": f"[actions taken: {done}] {answered}{reply}"}
+        acted = _SAID["done"].format(done=done)
+        last = {"role": "assistant", "content": f"{acted}{answered}{reply}"}
         if self.thought and not self.outside:
             last["reasoning_content"] = self.thought
         return [
@@ -324,8 +327,11 @@ class Conversation:
             else self.summary
         )
         return [
-            {"role": "user", "content": f"(A summary of our conversation so far.) {text}"},
-            {"role": "assistant", "content": f"[actions taken: {NO_ACTIONS}] Noted."},
+            {"role": "user", "content": f"{_SAID['summary']}{text}"},
+            {
+                "role": "assistant",
+                "content": f"{_SAID['done'].format(done=NO_ACTIONS)}{_SAID['noted']}",
+            },
         ]
 
     def messages(self) -> list[dict[str, Any]]:
