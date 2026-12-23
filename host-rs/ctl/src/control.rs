@@ -1,0 +1,124 @@
+//! `jarvisctl pause`, `resume` and `hush`: one word to the running voice service.
+//!
+//! They act, so the word goes out once at most: from then on nothing is left to Python, which would
+//! say it again.
+
+use std::{
+    io::{self, ErrorKind, Write as _},
+    os::unix::net::UnixStream,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
+
+use jarvis_services::{holds, text_of};
+use serde_json::{Map, Value};
+
+use crate::{
+    agent,
+    door::Answer,
+    line::{LINE, filled},
+    status,
+};
+
+/// How long the service may take for its whole answer. `control.py` waits as long for each part.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// Sends the command when the answer is asked for, which no one does twice.
+pub fn answer(command: &str, agent: bool) -> Answer {
+    let command = command.to_owned();
+    Answer::Goes(Box::new(move || {
+        let (text, code) = status::service().map_or_else(
+            || (said("not_running").into(), 1),
+            |service| match asked(service, &command, WAIT) {
+                Ok(line) => told(&command, &line),
+                Err(_) => (said("no_answer").into(), 1),
+            },
+        );
+        let text = filled(said("line"), &[("said", &text)]);
+        let shown = if agent {
+            agent::lines(&command, &text, code)
+        } else {
+            text + "\n"
+        };
+        match io::stdout().write_all(shown.as_bytes()) {
+            Ok(()) => ExitCode::from(code),
+            Err(_) => ExitCode::FAILURE,
+        }
+    }))
+}
+
+/// The line the service answers.
+fn asked(mut service: UnixStream, command: &str, wait: Duration) -> io::Result<Vec<u8>> {
+    let end = Instant::now() + wait;
+    service.set_write_timeout(Some(wait))?;
+    // One with no room hangs up after its refusal, maybe before this line is written.
+    match service.write_all(format!("{{\"command\": \"{command}\"}}\n").as_bytes()) {
+        Err(gone) if gone.kind() == ErrorKind::BrokenPipe => {}
+        written => written?,
+    }
+    status::first_line(&mut service, end)
+}
+
+/// What an answer says, and the exit code.
+fn told(command: &str, line: &[u8]) -> (String, u8) {
+    let Ok(answer) = serde_json::from_slice::<Value>(line) else {
+        return (said("unreadable").into(), 1);
+    };
+    let nothing = Map::new();
+    let answer = answer.as_object().unwrap_or(&nothing);
+    let is = |name: &str| answer.get(name).is_some_and(holds);
+    if !is("ok") {
+        let error = answer.get("error").map(text_of);
+        return (error.unwrap_or_else(|| said("failed").into()), 1);
+    }
+    let same = !is("changed") && command != "hush";
+    let name = if same {
+        format!("{command}_same")
+    } else {
+        command.to_owned()
+    };
+    (said(&name).into(), 0)
+}
+
+fn said(name: &str) -> &'static str {
+    &LINE.control[name]
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn a_service_that_answers_bit_by_bit_has_one_wait_for_all_of_it() {
+        let (here, mut service) = UnixStream::pair().unwrap();
+        let slow = thread::spawn(move || {
+            // Each part comes well within the wait. All of them take five times as long.
+            for part in *b"{\"ok\": 1}" {
+                thread::sleep(Duration::from_millis(100));
+                if service.write_all(&[part]).is_err() {
+                    break;
+                }
+            }
+        });
+        let began = Instant::now();
+
+        assert!(asked(here, "pause", Duration::from_millis(200)).is_err());
+        assert!(began.elapsed() < Duration::from_millis(700));
+        slow.join().unwrap();
+    }
+
+    #[test]
+    fn a_service_that_hung_up_before_it_was_asked_is_still_heard() {
+        let (here, mut service) = UnixStream::pair().unwrap();
+        service.write_all(b"{\"ok\": false}\n").unwrap();
+        drop(service);
+
+        let line = asked(here, "pause", WAIT);
+
+        assert_eq!(line.unwrap(), b"{\"ok\": false}");
+    }
+}

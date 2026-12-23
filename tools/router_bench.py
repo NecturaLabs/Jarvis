@@ -63,7 +63,7 @@ from first_audio import ENGINES_TOO_MANY, percentile
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
-from jarvis.agent.constants import LOST, LOST_AFTER
+from jarvis.agent.constants import LOST, LOST_AFTER, NO_ENGINE
 from jarvis.artifacts import artifact_extension, artifact_kind, slugify
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
@@ -669,7 +669,7 @@ def failure(reply: str, events: Sequence[Mapping[str, object]]) -> str:
     names = {str(event["event"]) for event in events}
     if "model_error" in names:
         return "the model did not answer"
-    if "engine_lost" in names or LOST in reply or LOST_AFTER in reply:
+    if "engine_lost" in names or any(said in reply for said in (LOST, LOST_AFTER, NO_ENGINE)):
         return "the engine did not answer"
     if reply == TOO_LONG:
         return "ran out of time"

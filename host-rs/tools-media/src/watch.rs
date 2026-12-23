@@ -16,13 +16,13 @@ use std::{
 use jarvis_system::{
     file,
     folder::{self, Private},
-    scope::{Job, Ran, Stop, Trouble},
+    scope::{Job, Leash, Live, Ran, Stop, Trouble},
 };
 use jarvis_tools_web::{address, facts::seconds};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Caller, Failed, Leash, Media, Piece,
+    Caller, Failed, Media, Piece,
     download::{is_address, only_file},
     facts::{self, FACTS, say},
     log,
@@ -277,11 +277,17 @@ impl Media {
         let shows = video.opened.is_some();
         let input = video.opened.as_ref().map(File::try_clone).transpose()?;
         let job = Job {
-            command: in_sandbox(&command, video.folder(), shows, &unit, limit),
+            command: in_sandbox(&command, video.folder(), shows, &unit, limit)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             unit,
             limit,
+            until: None,
             keep,
             input,
+            given: Vec::new(),
+            live: Live::default(),
             holds: Box::new(video.place.clone()),
         };
         let ran = self.runner.run(job, stop.clone()).await;

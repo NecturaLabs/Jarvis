@@ -15,7 +15,7 @@ from jarvis.memory import STEERED
 from jarvis.model import StrataModel
 from jarvis_host import childlog
 from jarvis_host.media import watch
-from jarvis_host.webchat import worker
+from jarvis_host.webchat import webconfig, worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.chat import ChatBusyError, ChatService
 from jarvis_host.webchat.sandbox import WorkerEvents
@@ -140,15 +140,15 @@ def test_steered_words_reach_the_model_as_the_owners_added_words() -> None:
 def test_effort_limits_start_at_the_chosen_effort_and_keep_a_higher_ceiling(
     effort: str, thinking: str | None, ceiling: str | None
 ) -> None:
-    limits = worker.effort_limits(ChatConfig(), effort)
+    limits = webconfig.effort_limits(ChatConfig(), effort)
     assert limits.get("thinking") == thinking
     assert limits.get("thinking_max") == ceiling
 
 
 def test_effort_limits_raise_a_lower_ceiling_to_the_chosen_effort() -> None:
     chat = ChatConfig(thinking="none", thinking_max="low")
-    assert worker.effort_limits(chat, "high") == {"thinking": "high", "thinking_max": "high"}
-    assert worker.effort_limits(chat, "extreme") == {}
+    assert webconfig.effort_limits(chat, "high") == {"thinking": "high", "thinking_max": "high"}
+    assert webconfig.effort_limits(chat, "extreme") == {}
 
 
 def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
@@ -190,6 +190,7 @@ def test_the_worker_reads_its_request_line_then_steers(
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
 
     monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
 
     assert seen == {"effort": "medium", "steers": ["Be brief."]}
@@ -451,6 +452,7 @@ def test_the_worker_takes_the_served_window_from_its_request_line(
     monkeypatch.setattr(worker, "answer", fake_answer)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
     monkeypatch.setattr(watch, "RELAY", None)
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
     assert seen == {"window": 65536}
 

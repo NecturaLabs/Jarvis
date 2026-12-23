@@ -9,12 +9,13 @@ import time
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from jarvis import (
     cliout,
     config,
+    contract,
     efforts,
     paths,
 )
@@ -249,7 +250,8 @@ def _model_url(cfg: config.Config) -> list[tuple[bool, str, str]]:
     ]
 
 
-RENEW_WARNING_DAYS = 14
+_OVERVIEW: dict[str, Any] = contract.jarvisctl()["overview"]
+RENEW_WARNING_DAYS: int = _OVERVIEW["renew_days"]
 
 
 def spotify_login(cfg: config.Config) -> tuple[bool, str, str]:
@@ -257,17 +259,18 @@ def spotify_login(cfg: config.Config) -> tuple[bool, str, str]:
 
     Spotify ends a login six months after it was granted; refreshing does not extend it.
     """
-    fix = "jarvisctl spotify-login"
+    said: dict[str, str] = _OVERVIEW["said"]
+    fix = said["login_fix"]
     tokens = TokenStore(cfg.spotify.client_id, spotify_token_file())
     if not tokens.has_login():
-        return False, "Spotify login", fix
+        return False, said["login_missing"], fix
     days = tokens.days_left()
     if days is None:
-        return True, "Spotify login (expiry unknown: logged in before Jarvis kept the date)", fix
+        return True, said["login_undated"], fix
     if days <= 0:
-        return False, "Spotify login expired", fix
-    soon = f"; renew soon with `{fix}`" if days <= RENEW_WARNING_DAYS else ""
-    return True, f"Spotify login ({days} days left{soon})", fix
+        return False, said["login_expired"], fix
+    soon = said["login_soon"].format(fix=fix) if days <= RENEW_WARNING_DAYS else ""
+    return True, said["login"].format(days=days, soon=soon), fix
 
 
 def _spotify_scope_notes(cfg: config.Config) -> list[str]:
@@ -762,7 +765,8 @@ def agent_program_check(cfg: config.Config) -> _Checks:
     from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as above
 
     path = enginelink.program(cfg.agent.engine_program)
-    return _program_check("the Rust engine for your requests", path, enginelink.problem(path))
+    why = enginelink.problem(path)
+    return _program_check("the Rust engine for your requests", path, why, needed=True)
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
@@ -773,6 +777,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "videos": cfg.tools.media,
         "files": cfg.tools.pc,
         "windows and programs": cfg.tools.desktop,
+        "commands": cfg.tools.commands,
     }
     which = [name for name, side in chosen.items() if side == "rust"]
     if not which:
@@ -783,9 +788,25 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     return _program_check(what, path, toolprogram.problem(path))
 
 
-def _program_check(what: str, path: Path, why: str) -> _Checks:
-    """Fail for a program that is there and cannot be used. Without one Python does the work."""
-    if not path.exists():
+def web_filter_notes(cfg: config.Config) -> list[str]:
+    """Say which web filter is off, and when none can judge (ADR 0079)."""
+    from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
+
+    notes = [
+        f"note the web filter {name} is off: jarvisctl webchat filter {name} on turns it on"
+        for name in filterswitch.off()
+    ]
+    if why := toolprogram.problem(toolprogram.chosen(cfg.tools)):
+        notes.append(f"note the web filters: {why}, so only owners have the web in Jarvis Web")
+    return notes
+
+
+def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> _Checks:
+    """Fail for a program that is there and cannot be used. Without one Python does the work.
+
+    One that is `needed` has nothing in its place, so it fails without the program as well.
+    """
+    if not needed and not path.exists():
         return [], [f"note {what}: {why}, so Python does this"]
     if not why:
         return [(True, what, "")], []
@@ -798,7 +819,8 @@ def _program_check(what: str, path: Path, why: str) -> _Checks:
     )
     if not checkouts:
         fix += f" and put the new program at {path}"
-    return [(False, f"{what}: {why}, so Python does this", fix)], []
+    then = "so Jarvis answers none of them" if needed else "so Python does this"
+    return [(False, f"{what}: {why}, {then}", fix)], []
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
@@ -814,6 +836,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     )
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
+    notes.extend(web_filter_notes(cfg))
     if cfg.strata.mode != "backend":
         # Not among the essential ones: no update mends a server that is off, so none is undone.
         checks.extend(speech_server_check(cfg))
@@ -1051,7 +1074,14 @@ def _finish_health(cfg: config.Config) -> int:
         return 1
     # An update has them ready by now, but not one that a Jarvis from before ADR 0077 makes. It goes
     # back when this check fails, so the programs are switched only once nothing else can fail it.
-    return _finish_programs(cfg, quiet=True, hurry=True)
+    if code := _finish_programs(cfg, quiet=True, hurry=True):
+        return code
+    if hostprogram.outdated(Path.cwd()):  # Cargo builds them once the services run (`programs`)
+        return 0
+    # An engine the settings name by its path is not brought by an update. When it is one for
+    # another protocol, this version would start and answer nothing.
+    checks, _notes = agent_program_check(cfg)
+    return int(bool(print_checks([check for check in checks if not check[0]])))
 
 
 def _wake_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:

@@ -56,6 +56,7 @@ OWN_NUMBERS = {
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
     "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
+    "host-rs/web/src/engine/sandbox.rs:OPEN_FILES": "the files one command may hold open",
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')

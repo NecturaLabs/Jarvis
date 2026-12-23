@@ -61,7 +61,7 @@ from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import VoiceControl
-from jarvis_host.webchat import worker
+from jarvis_host.webchat import webconfig, worker
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -227,7 +227,7 @@ def web_requests(
             isolated(root),
             offering_everything() if everything else contextlib.nullcontext(),
             mock.patch.object(config, "load", return_value=base),
-            mock.patch.object(worker, "web_files", return_value=settings),
+            mock.patch.object(webconfig, "web_files", return_value=settings),
             mock.patch.object(app.TranscriptSearch, "index", return_value=app.Index()),
         ):
             model = StrataModel(

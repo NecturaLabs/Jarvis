@@ -9,6 +9,7 @@
 //! ```
 
 pub mod artifacts;
+pub mod folders;
 pub mod words;
 
 /// The thinking efforts, least first, with their labels.

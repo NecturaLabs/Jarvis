@@ -24,6 +24,10 @@ secrets are masked. These details are gone when the terminal closes.
 Large pastes stay out of the input history file. Submitted text can still appear in the
 saved conversation.
 
+Before a look-up leaves, the served model judges it with your own words from that request, unless the server is yours
+([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)). The server keeps those words in memory for five minutes
+and writes neither them nor the result to a log. Look-ups in Jarvis Web are judged in the same way.
+
 In the CLI, dragging across text copies it to the system clipboard. Clicking a web
 link opens the destination in your browser. Ctrl+V reads the clipboard. Pasting
 a single local image or video path loads that file into the draft. On Linux and
@@ -211,8 +215,7 @@ It may keep its own history.
 Opening a session prunes old editor conversations. `privacy.keep_days = 0`
 disables age expiry. `chat.archive_keep = 0` disables saving editor conversations
 and removes closed ones when a session opens. The client’s `jarvis archive` omits
-the editor folder. `jarvis forget --everything` and `jarvis uninstall --yes --purge-state`
-remove it. Closing a thread alone leaves its saved history in place.
+the editor folder. `jarvis forget --everything` removes it. Closing a thread alone leaves its saved history in place.
 
 The client keeps private records in `sessions/recovery/` under its state folder.
 They can contain request text, progress, check results, paths of changed files and
@@ -222,8 +225,8 @@ per file. It keeps unresolved actions in full. Once the smaller record is saved,
 Jarvis removes superseded copies that no remaining undo or action uses.
 The per-session budget is 16 MiB.
 The client removes files older than 24 hours when it next opens a runtime.
-`jarvis archive` omits this folder. `jarvis forget --everything` and
-`jarvis uninstall --yes --purge-state` remove it with the sessions.
+`jarvis archive` omits this folder. `jarvis forget --everything` removes it
+with the sessions. `jarvis uninstall` deletes none of this and says where it is.
 
 Preview measurements, page text, control names, browser errors and console messages can enter
 the conversation and reach the model gateway. In interactive CLI chat, opening
@@ -296,7 +299,9 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
 
 - **Weather and the time abroad**: `api.open-meteo.com` gets your home's coordinates (`[weather]`) or the
   place you name; `geocoding-api.open-meteo.com` gets a place name to look up (your home's name once per
-  run when no coordinates are set). The time here is read from this PC's clock and sends nothing.
+  run when no coordinates are set). A place that holds a password or a key is never sent, and after Jarvis read text
+  from outside none with an e-mail address, a phone number or a private address. The time here is read from this PC's
+  clock and sends nothing.
 - **Web search**: your search goes to the SearXNG container on this PC, which passes it on, with no cookies
   or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: DuckDuckGo,
   Yahoo, Yandex and SearXNG's other defaults, Google's programmable search among them). They see the search

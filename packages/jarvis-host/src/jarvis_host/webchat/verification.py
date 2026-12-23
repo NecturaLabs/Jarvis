@@ -1,44 +1,25 @@
 """Keep server verification summaries distinct from text the model may echo."""
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
+
+from jarvis import contract
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
-LABEL = "**Verification** "
-NO_EDITS = "No file edits were recorded for this request."
-EDIT_FAILED = "A file edit failed. Check Steps for details."
-CHANGES_SAVED = "Changes saved. Behavior remains unverified."
-UNCERTAIN = "The last action has an uncertain outcome. Inspect it before continuing."
+TEXTS: Final[dict[str, Any]] = contract.TEXTS["receipt"]
+LABEL: Final[str] = TEXTS["label"]
+KNOWN: Final[dict[str, str]] = TEXTS["known"]
+NO_EDITS: Final = KNOWN["no_edits"]
+EDIT_FAILED: Final = KNOWN["edit_failed"]
+CHANGES_SAVED: Final = KNOWN["changes_saved"]
+UNCERTAIN: Final = KNOWN["uncertain"]
 _EXIT = re.compile(r"Exit status -?\d+\.|Command (?:timed out|stopped)\.")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_NOTES = (
-    NO_EDITS,
-    EDIT_FAILED,
-    "A command did not start. See Steps for the reason.",
-    "A command failed or stopped. See Steps for details.",
-    "A file change was refused; the operation failed only on its own.",
-    "A screenshot records a capture only.",
-    "An output manifest alone cannot verify a build from current sources.",
-    "Ask for the command or workspace change explicitly if you want it run.",
-    CHANGES_SAVED,
-    "Earlier checks remain unresolved because their details exceeded the record limit.",
-    "Earlier unresolved commands are still recorded.",
-    "Jarvis could not finish checking the request. Try the request again.",
-    "Name what you want Bash to do in your next message.",
-    "Other behavior remains unverified.",
-    "Rendered behavior remains unverified.",
-    "Replacement review is pending. Commands have read-only workspace access.",
-    "Some checks from this request remain unresolved. See Steps.",
-    "The command exited successfully.",
-    UNCERTAIN,
-    "The result remains unverified.",
-    "The workspace was read-only for this command.",
-)
 RECEIPT_SENTENCE = re.compile(
     r"(?:"
-    + "|".join(re.escape(note) for note in _NOTES)
+    + "|".join(re.escape(note) for note in KNOWN.values())
     + r"|(?:Blocked checks|Failed checks|Measured in the preview): [a-z_]+(?:, [a-z_]+)*\."
     + r"|Workspace files changed: (?:0|unknown)\.)(?=\s|$)"
 )
@@ -51,9 +32,9 @@ def edit_notes(reasons: Collection[str], *, unnamed: bool) -> list[str]:
     """
     notes = [EDIT_FAILED] if "failed" in reasons else []
     if others := sorted(set(reasons) - {"failed"}):
-        notes.append("An edit did not run (" + ", ".join(others) + ").")
+        notes.append(TEXTS["edits_not_run"].format(why=", ".join(others)))
     if unnamed:
-        notes.append("A file change was refused. Check Steps for the reason.")
+        notes.append(TEXTS["edit_refused"])
     return notes
 
 
@@ -64,12 +45,12 @@ def command_notes(ended: Iterable[tuple[str, str]]) -> list[str]:
     refused = [actual for state, actual in commands if state == "blocked"]
     notes: list[str] = []
     if failed:
-        notes.append("A command failed or stopped.")
+        notes.append(TEXTS["command_failed"])
         notes.extend(actual for actual in failed if _EXIT.fullmatch(actual))
     if refused:
-        notes.append("A command did not start.")
+        notes.append(TEXTS["command_refused"])
         if "scope" in refused:
-            notes.append("You asked for no commands.")
+            notes.append(TEXTS["no_commands"])
     return notes
 
 
@@ -77,7 +58,7 @@ def with_notes(reply: str, notes: Iterable[str]) -> str:
     """Return the reply with the server's own notes above it, and no echo of them in it."""
     clean = without_echoes(reply)
     if not (said := " ".join(notes)):
-        return clean if clean or clean == reply else "No further result was available."
+        return clean if clean or clean == reply else TEXTS["nothing_more"]
     return LABEL + said + ("\n\n" + clean if clean else "")
 
 

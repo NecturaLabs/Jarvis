@@ -37,8 +37,9 @@ def hear():
     return json.loads(line)
 hello = hear()
 say(type="hello", version={PROTOCOL}, program="test")
-def answer(call, **result):
+def reply(call, result):
     say(type="tool_result", request=call["request"], id=call["id"], result=result)
+def answer(call, **result): reply(call, result)
 """
 VERSION = f"{NAME} 0 protocol {PROTOCOL}"
 

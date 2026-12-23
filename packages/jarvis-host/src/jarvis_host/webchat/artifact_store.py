@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal, get_args
 from jarvis import contract
 from jarvis.artifacts import validate_artifact_path
 from jarvis_host.webchat.auth import DISCORD, EMAIL, MAX_EMAIL, TOKEN
+from jarvis_host.webchat.waldb import write_ahead
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -212,7 +213,7 @@ class ArtifactStore:
         try:
             with suppress(OSError):
                 self.file.chmod(0o600)
-            db.execute("PRAGMA journal_mode=WAL")
+            write_ahead(db)
             db.execute("PRAGMA foreign_keys=ON")
             for stmt in _SCHEMA:
                 db.execute(stmt)

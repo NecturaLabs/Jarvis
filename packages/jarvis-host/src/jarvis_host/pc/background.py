@@ -17,19 +17,20 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Protocol
+from typing import IO, TYPE_CHECKING, Any, Protocol
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis_host.pc.shell import scope_pids
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 log = logging.getLogger(__name__)
+_FACTS: dict[str, Any] = contract.CODING["background"]
 
-WATCH_S = 2.0  # how often a background command's listening sockets are checked
-START_WAIT_S = 8.0  # how long a start waits for the command to listen or end
-MAX_OUTPUT_BYTES = 64_000  # what is kept of a background command's first output
+WATCH_S: float = _FACTS["watch_s"]  # how often a background command's listening sockets are checked
+START_WAIT_S: float = _FACTS["settle_s"]  # how long a start waits for the command to listen or end
+MAX_OUTPUT_BYTES: int = _FACTS["kept_bytes"]  # what is kept of a background command's first output
 _LOOPBACK = frozenset({"127.0.0.1", "::1"})
 _LISTEN = "0A"  # the state of a listening socket in /proc/net/tcp
 
@@ -114,6 +115,7 @@ class Job:
     process: Process | None = None
     output: bytearray = field(default_factory=bytearray)
     ended: str = ""  # why it ended; empty while it runs
+    left: bool = False  # whether its scope was not seen to be gone
 
 
 class Background:
@@ -164,7 +166,7 @@ class Background:
         deadline = self._clock() + wait_s
         while self._clock() < deadline and not job.ended:
             if job.process is not None and job.process.poll() is not None:
-                self._ended(job, f"it ended with exit status {job.process.returncode}")
+                self._ended(job, _FACTS["ended"].format(status=job.process.returncode))
                 return
             if self._safe_listeners(job):
                 self._end_if_wide(job)
@@ -199,12 +201,12 @@ class Background:
             if job.ended:
                 return
             job.ended = why
-        gone = self._end_scope(job.unit)
-        if job.process is not None:
+        if job.process is not None:  # first, as in `run_in_scope`
             if job.process.poll() is None:
                 job.process.kill()
             job.process.wait()
-        if not gone:
+        job.left = not self._end_scope(job.unit)
+        if job.left:
             log.warning("the background scope %s could not be seen ended", job.unit)
 
     def _safe_listeners(self, job: Job) -> set[tuple[str, int]]:
@@ -220,7 +222,7 @@ class Background:
             if self._end_if_wide(job):
                 return
             if job.process is not None and job.process.poll() is not None:
-                self._ended(job, f"it ended with exit status {job.process.returncode}")
+                self._ended(job, _FACTS["ended"].format(status=job.process.returncode))
                 return
             time.sleep(WATCH_S)
 
@@ -228,7 +230,7 @@ class Background:
         """End `job` if its scope listens on any address beyond this PC; True when it did."""
         wide = sorted(a for a, _port in self._safe_listeners(job) if a not in _LOOPBACK)
         if wide:
-            self._ended(job, f"it listened beyond this PC ({', '.join(wide)}), so it was ended")
+            self._ended(job, _FACTS["wide"].format(addresses=", ".join(wide)))
         return bool(wide)
 
     @staticmethod

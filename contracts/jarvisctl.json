@@ -17,6 +17,62 @@
     "options": ["--agent", "--agent-format"],
     "help": "answer in one line of JSON for an agent (or set JARVIS_AGENT_FORMAT=1)"
   },
+  "no_model": {
+    "unreachable": "server unreachable",
+    "missing": "file missing (is its drive mounted?)"
+  },
+  "overview": {
+    "units": {"active": "running", "inactive": "stopped", "activating": "starting"},
+    "renew_days": 14,
+    "said": {
+      "services": "jarvis: {jarvis}   model server: {server}",
+      "model": "   model: {state}",
+      "pc_audio": "pc audio: {summary}",
+      "audio_off": "off",
+      "audio_off_granted": "off (authority on, for when listening is on)",
+      "audio_on": "on ({apps}; authority off: callers may change nothing)",
+      "audio_on_granted": "on ({apps}; authority on: callers may use the tools until it is turned off)",
+      "all_audio": "all PC audio",
+      "login_missing": "Spotify login",
+      "login_undated": "Spotify login (expiry unknown: logged in before Jarvis kept the date)",
+      "login_expired": "Spotify login expired",
+      "login": "Spotify login ({days} days left{soon})",
+      "login_soon": "; renew soon with `{fix}`",
+      "login_fix": "jarvisctl spotify-login",
+      "to_mend": "{login}: run {fix}",
+      "help": "All commands: jarvisctl help",
+      "not_running": "Jarvis is not running; start it with: jarvisctl start",
+      "log": "live log (Ctrl+C to leave; Jarvis keeps running):"
+    }
+  },
+  "control": {
+    "line": "jarvis: {said}",
+    "not_running": "not running (start it with `jarvisctl start`)",
+    "no_answer": "Jarvis did not answer in time",
+    "unreadable": "Jarvis's answer could not be read",
+    "failed": "the command failed",
+    "pause": "paused",
+    "pause_same": "already paused",
+    "resume": "listening again",
+    "resume_same": "was not paused",
+    "hush": "hushed"
+  },
+  "shown": {
+    "wake_folder": "wake",
+    "wake_suffix": ".onnx",
+    "said": {
+      "speed": "speech speed: {speed}",
+      "wake": "wake word: {summary}",
+      "azure": "Azure keyword model {model}",
+      "azure_not_set": "(not set)",
+      "livekit": "LiveKit {words} (threshold {threshold}{own})",
+      "livekit_own": "; {name} {threshold}",
+      "wake_on": "  on  {name}{threshold}{missing}",
+      "wake_off": "  off {name}{threshold}{missing}",
+      "wake_own": " (threshold {threshold})",
+      "wake_no_file": " (no file {file})"
+    }
+  },
   "groups": [
     {
       "title": "Everyday",
@@ -560,6 +616,13 @@
                 "summary": "turn everyone but the owner away for now, or say if so",
                 "arguments": [
                   {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
+                ]
+              },
+              "filter": {
+                "summary": "show the web filters for everyone else, or switch one",
+                "arguments": [
+                  {"name": "name", "takes": "optional", "help": "the filter to switch"},
                   {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
                 ]
               },

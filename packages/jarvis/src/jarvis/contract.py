@@ -33,6 +33,18 @@ def jarvisctl() -> dict[str, Any]:
     return _read("jarvisctl")
 
 
+@functools.cache
+def filters() -> dict[str, dict[str, Any]]:
+    """What nobody but the owner may use web access for, by name (ADR 0079)."""
+    found = (_read(f"filters/{file.stem}") for file in sorted((_LINKS / "filters").iterdir()))
+    return {said["name"]: said for said in found}
+
+
+# What Git and the names of hosts are inside the sandbox of a web chat's command, as files to show.
+GITCONFIG: Final = _LINKS / "gitconfig"
+HOSTS: Final = _LINKS / "hosts"
+# Which of the PC's programs and files that sandbox shows, the same in Python and in Rust.
+VIEW: Final[dict[str, Any]] = _read("view")
 # How large and how long things may be, by what they are about.
 LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 # The values each option may have, in order, by the option's name; most with the label shown.
@@ -63,5 +75,9 @@ DESKTOP: Final[dict[str, Any]] = _read("desktop")
 FILES: Final[dict[str, Any]] = _read("files")
 # What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
 SERVICES: Final[dict[str, Any]] = _read("services")
+# How a shell command is run and what is said of it, the same in Python and in Rust.
+SHELL: Final[dict[str, Any]] = _read("shell")
+# The sandbox of `run_command` and what is said of it, the same in Python and in Rust.
+CODING: Final[dict[str, Any]] = _read("coding")
 # The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
 PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")

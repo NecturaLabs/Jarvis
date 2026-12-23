@@ -73,7 +73,7 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
 | `jarvis update` | Check for and install a newer client build. |
 | `jarvis uninstall` | Print removal instructions. |
-| `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
+| `jarvis uninstall --yes` | Remove the installed client. Your chats, settings and sign-in stay, and it says where they are. |
 
 Use [`jarvis acp`](#editor-sessions) in your editor’s local stdio agent settings.
 Use `jarvis spotify login` to connect Spotify through the
