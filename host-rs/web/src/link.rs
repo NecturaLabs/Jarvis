@@ -49,7 +49,7 @@ use crate::{
     words::Written,
 };
 
-/// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
+/// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
 pub const PROTOCOL: u32 = 17;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";

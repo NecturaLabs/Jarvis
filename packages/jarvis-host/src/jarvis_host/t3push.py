@@ -30,9 +30,9 @@ import shutil
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.jsonutil import obj, objs
 from jarvis.secretfile import read_private, write_private
 from jarvis_host import announce
@@ -45,9 +45,10 @@ if TYPE_CHECKING:
 MIN_KEY = 32  # characters of a usable key
 KEY_LOCK_MODE = 0o600
 MAX_WORDS = 500  # characters of an announcement passed on
-MAX_SETTINGS_BYTES = 1024 * 1024
+_KNOWS: Final[dict[str, Any]] = contract.doctor()
+MAX_SETTINGS_BYTES: Final[int] = _KNOWS["t3"]["settings_bytes"]
 # The arguments T3 Code runs Jarvis with: the regular provider, and the coding one.
-ACP_ARGS = (["acp"], ["acp", "--coding"])
+ACP_ARGS: Final[list[list[str]]] = _KNOWS["t3"]["arguments"]
 TIMEOUT_S = 20.0
 log = logging.getLogger(__name__)
 KEPT_TAGS = 200  # pushed announcements remembered, so two Jarvis processes send one
@@ -290,12 +291,8 @@ class T3Push:
         """
         if not self._enabled or self.available():
             return None
-        return (
-            f"acp.push_to_t3 is on but T3 Code's program `{self._command}` is not installed "
-            "(not found on the path), so announcements are not sent into T3 Code and wait for "
-            "your next message there: install T3 Code (https://github.com/pingdotgg/t3code, or set "
-            "acp.t3_command to its program), or set push_to_t3 to false"
-        )
+        said: str = _KNOWS["said"]["t3_no_program"]
+        return said.format(program=self._command)
 
     def _wanted(self) -> frozenset[str]:
         """The providers to push into: those T3 Code runs as `jarvisctl acp`, or the one picked."""
@@ -305,10 +302,8 @@ class T3Push:
     def provider_problem(self) -> str | None:
         """Say why nothing can be pushed when `t3_provider` is not a provider that runs Jarvis."""
         if self._provider and self._provider not in self._providers():
-            return (
-                f"acp.t3_provider {self._provider!r} is not a T3 Code provider that runs "
-                "`jarvisctl acp` in its settings, so nothing is pushed"
-            )
+            said: str = _KNOWS["said"]["t3_no_provider"]
+            return said.format(provider=repr(self._provider))
         return None
 
     def push(self, item: Announcement, projects: Iterable[str]) -> set[str]:

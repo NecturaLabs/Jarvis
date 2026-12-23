@@ -246,7 +246,8 @@ reported and audited and does not stop Jarvis's own update, which also tries a m
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves
 out hashing the model files and looking for updates, which only add notes and take seconds.
-Use `--essential` to report any Spotify login problems as notes.
+Use `--essential` to report as notes a problem with the Spotify login, too little free memory for the model, and a speech
+server on another computer that does not answer.
 See [ADR 0019](adr/0019-install-and-update.md) for the release trust and rollback boundaries.
 
 ### Uninstall

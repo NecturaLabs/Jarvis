@@ -20,9 +20,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis_host.audio import start_audio_worker, stop_audio_worker
 from jarvis_host.rvc_worker import FAILED, HEADER, MAGIC, MAX_PCM_BYTES, OK, READY, REPLY
 
@@ -44,7 +44,8 @@ START_TIMEOUT_S = 120.0  # loading PyTorch, HuBERT, the pitch model and the voic
 RETRY_S = 60.0  # after a worker failed, sentences use the base voice this long before a restart
 POLL_S = 0.05  # how often a wait checks whether the sentence was cancelled
 WORKER = Path(__file__).with_name("rvc_worker.py")
-FIX = "see docs/models.md#rvc-voice-conversion"
+SAID: Final[dict[str, str]] = contract.doctor()["said"]
+FIX: Final = SAID["rvc_fix"]
 
 
 class RvcError(Exception):
@@ -84,12 +85,12 @@ def doctor_checks(audio: AudioConfig) -> list[tuple[bool, str, str]]:
     if voice.index != Path() and voice.index_rate > 0:
         files.append(voice.index)
     return [
-        (exe.is_file() and os.access(exe, os.X_OK), f"RVC Python {exe}", FIX),
-        (shutil.which("ffmpeg") is not None, "FFmpeg for RVC", FIX),
-        *((path.is_file(), f"RVC file {path}", FIX) for path in files),
+        (exe.is_file() and os.access(exe, os.X_OK), SAID["rvc_python"].format(path=exe), FIX),
+        (shutil.which("ffmpeg") is not None, SAID["rvc_ffmpeg"], FIX),
+        *((path.is_file(), SAID["rvc_file"].format(path=path), FIX) for path in files),
         (
             any((hubert / name).is_file() for name in ("model.safetensors", "pytorch_model.bin")),
-            f"RVC HuBERT weights in {hubert}",
+            SAID["rvc_weights"].format(folder=hubert),
             FIX,
         ),
     ]

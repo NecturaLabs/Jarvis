@@ -35,9 +35,10 @@ import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Protocol, cast
+from typing import IO, TYPE_CHECKING, Any, Final, Protocol, cast
 from urllib.parse import urlsplit
 
+from jarvis import contract
 from jarvis.operations import current_request
 from jarvis.web.page import (
     Hidden,
@@ -55,7 +56,8 @@ from jarvis_host.web.proxy import EgressProxy
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-PROGRAM = "agent-browser"
+_KNOWS: Final[dict[str, Any]] = contract.doctor()["browser"]
+PROGRAM: Final[str] = _KNOWS["program"]
 # One batch of commands, launching the browser included, at most; less near the request's end.
 BATCH_LIMIT_S = 40.0
 ACTION_TIMEOUT_MS = 15_000  # agent-browser's own limit for one command
@@ -1288,20 +1290,8 @@ def _alive(pid: int) -> bool:
 
 
 # Where agent-browser (0.44) looks for a Chrome on Linux, under the home folder, after its own.
-_CHROME_IN_HOME = (
-    ".agent-browser/browsers/chrome-*/chrome",  # `agent-browser install`
-    ".agent-browser/browsers/chrome-*/chrome-linux64/chrome",
-    ".cache/puppeteer/chrome/*/chrome-linux64/chrome",
-    ".cache/ms-playwright/chromium-*/chrome-linux*/chrome",
-)
-_CHROME_ON_PATH = (
-    "google-chrome",
-    "google-chrome-stable",
-    "chromium-browser",
-    "chromium",
-    "brave-browser",
-    "brave-browser-stable",
-)
+_CHROME_IN_HOME: Final[list[str]] = _KNOWS["in_home"]  # `agent-browser install`, then others
+_CHROME_ON_PATH: Final[list[str]] = _KNOWS["on_path"]
 
 
 def chrome_path(home: Path) -> Path | None:
