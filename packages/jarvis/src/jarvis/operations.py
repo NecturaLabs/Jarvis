@@ -2,11 +2,13 @@
 
 import json
 import math
+import os
 import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import starmap
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from jarvis.contract import LIMITS
@@ -161,8 +163,8 @@ class FileReference(NamedTuple):
 class Heard(NamedTuple):
     """Outside text a request read, kept to tell a target the owner named from one a page wrote.
 
-    `listing` is set for a listing of paths on the PC (`list_dir`, `search_files`): a `path`
-    argument one of them printed is not compared with that listing's own text.
+    `listing` is set for what prints paths on the PC (`list_dir`, `search_files`, the heading of a
+    file read): `entries` are the paths Jarvis printed itself, `prose` the text besides them.
     """
 
     origin: str
@@ -170,6 +172,33 @@ class Heard(NamedTuple):
     listing: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
+
+    def besides(self, path: str) -> str:
+        """Return the text a `path` that a listing printed is compared with.
+
+        Never the names in the listing, nothing of a file about itself, and nothing of the files in
+        Jarvis's own folder about another there: a command may change those as well.
+        """
+        if not self.listing:
+            return self.text
+        itself = any(ref.source == "read_file" and ref.spelling == path for ref in self.entries)
+        return "" if itself or self._shares_workspace(path) else self.prose
+
+    def _shares_workspace(self, path: str) -> bool:
+        """Whether all of it is of files in Jarvis's own folder and a write to `path` lands there.
+
+        Judged as the file tools find the place (`Boundary`): a path without a folder is in Jarvis's
+        own, and links are followed.
+        """
+        root = self.entries[0].namespace if self.entries else ""
+        if not root:
+            return False
+        try:
+            place = os.path.realpath(Path(root, Path(path.strip()).expanduser()))
+        except OSError, RuntimeError, ValueError:  # another user's home, or no path at all
+            return False
+        paths = [Path(place), *(Path(ref.path) for ref in self.entries)]
+        return all(one.is_relative_to(root) and ".." not in one.parts for one in paths)
 
     def mentions_path(self, root: str, target: str, relative: str) -> bool:
         """Keep both representations of outside data, excluding only the target's own label."""
@@ -227,7 +256,7 @@ class Request:
     `told` holds what an operation already told the model in this request, so it can answer the
     same again without the work (`memory_search` of an empty store).
     `heard_text` is the outside text the request read, as the model read it, with the origin of
-    each (at most `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell
+    each (at most `keeps` characters, the newest), kept in memory for the gate to tell
     a target the owner named from one a page wrote (ADR 0042); never logged or saved, and left out
     of its repr. `printed` holds the paths the listings it read printed. `before` holds the calls
     (arguments as made) that ran before any outside text came into the request, by tool, so a call
@@ -259,6 +288,7 @@ class Request:
     refused: dict[str, int] = field(default_factory=dict[str, int])
     told: set[str] = field(default_factory=set[str])
     lost_sources: set[str] = field(default_factory=set, repr=False)
+    keeps: int = MAX_KEPT
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
     inspections: dict[str, tuple[str, int, int]] = field(default_factory=dict, repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)
@@ -395,12 +425,12 @@ class Request:
             self.first_outside.append(origin)
         if text:
             self.heard_text.append(
-                Heard(origin, text[:MAX_KEPT], printed is not None, entries, prose[:MAX_KEPT])
+                Heard(origin, text[: self.keeps], printed is not None, entries, prose[: self.keeps])
             )
             kept = sum(len(heard.text) for heard in self.heard_text)
-            if len(text) > MAX_KEPT:
+            if len(text) > self.keeps:
                 self.lost_sources.add(origin)
-            while kept > MAX_KEPT and len(self.heard_text) > 1:
+            while kept > self.keeps and len(self.heard_text) > 1:
                 removed = self.heard_text.pop(0)
                 self.lost_sources.add(removed.origin)
                 kept -= len(removed.text)
@@ -510,10 +540,11 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
     pc_overlap: bool = False,
     said: str = "",
     tell: Callable[[str], None] = lambda _words: None,
+    keeps: int = MAX_KEPT,
 ) -> Generator[Request]:
     """Mark everything run inside as part of one new request; `words` are the owner's own.
 
-    `tell` is given those the owner adds while it runs.
+    `tell` is given those the owner adds while it runs. `keeps` is how much outside text it keeps.
     """
     request = Request(
         foreign,
@@ -528,6 +559,7 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
         delegated=delegated,
         pc_overlap=pc_overlap,
         tell=tell,
+        keeps=keeps,
     )
     with handling(request):
         yield request
