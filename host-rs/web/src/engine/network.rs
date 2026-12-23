@@ -76,13 +76,13 @@ struct Doors {
     /// Where this computer's own networks are told.
     networks: PathBuf,
     /// The command that was allowed last: they run one after another.
-    command: Mutex<String>,
+    command: Mutex<Arc<str>>,
     judged: Mutex<HashMap<About, Arc<OnceCell<Option<Refusal>>>>>,
     newest: AtomicU64,
 }
 
-/// A host and the command that contacts it.
-type About = (String, String);
+/// A host and the command that contacts it, which may be long: all its hosts share one copy.
+type About = (String, Arc<str>);
 
 impl Network {
     pub fn open(
@@ -101,7 +101,7 @@ impl Network {
             judge,
             wire,
             networks: networks.to_owned(),
-            command: Mutex::default(),
+            command: Mutex::new("".into()),
             judged: Mutex::default(),
             newest: AtomicU64::new(0),
         });
@@ -113,7 +113,7 @@ impl Network {
 
     /// Says which command may run now.
     pub fn runs(&self, command: &str) {
-        command.clone_into(&mut held(&self.doors.command));
+        *held(&self.doors.command) = command.into();
     }
 
     /// Forgets what was judged: the user said more, and a yes was for the words before.
@@ -197,16 +197,16 @@ impl Doors {
                 told.get(),
                 Some(Some(Refusal::Unchecked | Refusal::Stopped))
             );
-            of != command || !is_open
+            **of != *command || !is_open
         });
     }
 
     /// Why the filters shut a host for a command, asked once for both. It holds up nobody but who
     /// contacts that host for that command.
-    async fn refused(&self, host: &str, command: &str) -> Option<Refusal> {
+    async fn refused(&self, host: &str, command: &Arc<str>) -> Option<Refusal> {
         let judge = self.judge.as_ref()?;
         let site = host.strip_prefix("www.").unwrap_or(host);
-        let about = (site.to_owned(), command.to_owned());
+        let about = (site.to_owned(), command.clone());
         let told = held(&self.judged).entry(about).or_default().clone();
         *told.get_or_init(|| judge.contact(host, command)).await
     }
@@ -226,7 +226,7 @@ impl Drop for Files {
 /// What one command contacted.
 struct Asked {
     doors: Arc<Doors>,
-    command: String,
+    command: Arc<str>,
     reads_outside: bool,
     /// Each host, with how outside text named it.
     hosts: Mutex<BTreeMap<String, Option<String>>>,
@@ -312,6 +312,7 @@ async fn say(line: &mut UnixStream, what: &Value) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::HashSet,
         net::{IpAddr, SocketAddr},
         sync::atomic::AtomicBool,
     };
@@ -508,6 +509,13 @@ mod tests {
             (403, shut(&why))
         );
         assert_eq!((command.ends().await?, asked()), (why, 5));
+
+        // A page may name thousands of hosts, and the command may be long.
+        let copies: HashSet<_> = held(&place.network.doors.judged)
+            .keys()
+            .map(|(_, command)| (command.to_string(), Arc::as_ptr(command).addr()))
+            .collect();
+        assert_eq!(copies.len(), 2, "one for each command");
 
         // What nobody could judge is asked again with the next command, and not before.
         place.network.runs("./odd.sh");
