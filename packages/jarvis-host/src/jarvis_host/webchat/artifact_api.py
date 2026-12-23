@@ -233,8 +233,7 @@ def read_artifact(
     answer = workspace_api.files(
         chat,
         profile,
-        "/api/artifact",
-        f"path={rel}",
+        f"/api/artifact?path={rel}",
         meter=workspace_api.Meter(usage),
     )
     if answer.status != HTTPStatus.OK or answer.body is None:

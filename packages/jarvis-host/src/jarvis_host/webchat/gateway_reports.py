@@ -4,7 +4,6 @@ The client sends what a page is made from, so a client of any age gets the desig
 `host-rs/web/src/api/gateway/reports.rs` is the same in Rust.
 """
 
-import json
 from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -158,27 +157,21 @@ def _changed(
     return _built(partial(artifact_api.builder().update, page), body[FIELD])
 
 
-def with_report(
-    chat: ChatService, profile: str, answer: workspace_api.Answer, *, meter: workspace_api.Meter
-) -> workspace_api.Answer:
-    """Return a file as before, and beside the page of a report what that was made from.
+def with_report(mount: Path, file: dict[str, object]) -> dict[str, object]:
+    """Return what the page of a report was made from, to go beside the page in the answer.
 
-    Both count as sent. A file that is shown as no text has none.
+    A file that is shown as no text has none.
     """
-    body = answer.body or {}
-    path = None if body.get("binary") else body.get("path")
-    revision = body.get("revision")
+    path, revision = file.get("path"), file.get("revision")
     if (
-        answer.status != HTTPStatus.OK
-        or chat.sandbox is None
+        file.get("binary")
         or not isinstance(path, str)
         or not isinstance(revision, str)
         or not _is_artifact(path)
     ):
-        return answer
+        return {}
     try:
-        page = _read(chat.sandbox.workspaces.mount(profile), path, revision)
-        report = artifact_api.builder().read(page)
+        return {FIELD: artifact_api.builder().read(_read(mount, path, revision))}
     except (
         OperationError,
         WorkspaceError,
@@ -187,9 +180,4 @@ def with_report(
         ValueError,
         OSError,
     ):
-        return answer  # it is shown as the file it is
-    size = len(json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    if refused := meter.charge(profile, "download", size):
-        return refused
-    body[FIELD] = report
-    return answer
+        return {}  # it is shown as the file it is
