@@ -67,7 +67,7 @@ class Maker:
 
     def __init__(self, number: int) -> None:
         self.any = random.Random(number)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - a test
-        self.calls = 0
+        self.number, self.calls = number, 0
 
     def key(self) -> str:
         """The name of a call. The model may give one again."""
@@ -78,7 +78,7 @@ class Maker:
         """What a tool beside the engine says."""
         origin = self.any.choice(["web", "web", "shell", "own", "transcript", "memory", "nowhere"])
         gives: dict[str, Any] = {"ok": True, "text": self.any.choice(TEXTS), "origin": origin}
-        match self.any.randrange(6):
+        match self.any.randrange(5):
             case 0:
                 reason = self.any.choice(["failed", "refused", "incomplete", "no such reason"])
                 gives |= {"ok": False, "started": self.any.random() < 0.5, "reason": reason}
@@ -87,8 +87,6 @@ class Maker:
             case 2:
                 gives |= {"web_state": "{", "uncertain": True, "ok": False}
             case 3:
-                gives |= {"typed": self.any.choice(["words", "password", "x"])}
-            case 4:
                 del gives["origin"]
             case _:
                 pass
@@ -103,7 +101,12 @@ class Maker:
         args = {"query": self.any.choice(["tides", "low", "sk-abcdefghijklmnopqrstuvwxyz012345"])}
         if name == "web_read":
             args = {"url": self.any.choice([PAGE, "https://other.example/a?b=1", "1"])}
-        return uses(name, key=self.key(), gives=self.result(), **args)
+        gives = self.result()
+        if name == "browser_act":
+            # What the page said of words is known to a whole process, so each request has its own.
+            args = {"text": f"{self.any.choice(['a heron', 'a tide'])} {self.number}"}
+            gives["typed"] = self.any.choice(["words", "password", "x"])
+        return uses(name, key=self.key(), gives=gives, **args)
 
     def own(self) -> dict[str, Any]:
         """A call of a tool of the engine's own, or of none."""
