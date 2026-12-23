@@ -21,8 +21,10 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pytest
 from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
+from kept_tools import PROGRAM as TOOLS
 
 from jarvis import config, config_migrate, offers, paths
+from jarvis_host import toolprogram
 from jarvis_host.cli import start
 
 if TYPE_CHECKING:
@@ -676,8 +678,11 @@ def _said_once(left: Left) -> Left:
 
 @pytest.mark.parametrize("seed", range(int(os.environ.get("JARVIS_CTL_SEEDS", "20"))))
 def test_every_tool_is_listed_and_switched_as_in_python(
-    two: Two, capfd: pytest.CaptureFixture[str], seed: int
+    two: Two, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, seed: int
 ) -> None:
+    if not TOOLS:
+        pytest.skip("needs the program that lists the guides for Python (JARVIS_TOOLS_PROGRAM)")
+    monkeypatch.setattr(toolprogram, "BUILT", Path(TOOLS))
     chance = random.Random(seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up setups, the same each time
     text = _tools_there(chance, two)
     keep_file(paths.config_file(), text)

@@ -10,7 +10,7 @@ from turn_line import Relay, Written
 from turn_program import PROGRAM as TURN
 from turn_program import require_turn
 from web_turn import Beside, web_turn
-from webchat_engine import PROGRAM, called, require_sandbox, said
+from webchat_engine import PROGRAM, built_tools, called, require_sandbox, said
 
 from jarvis.config import ModelConfig
 from jarvis.contract import TEXTS
@@ -21,6 +21,8 @@ from jarvis.policy import Origin
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+__all__ = ["built_tools"]
 
 KEY = "a-key"
 
@@ -115,6 +117,7 @@ def test_calls_that_begin_together_are_told_together_without_those_answered_for(
     assert [said["result"]["id"] for said in told] == ["1", "3"]
 
 
+@pytest.mark.usefixtures("built_tools")
 def test_a_stand_in_answers_and_the_rest_runs(tmp_path: Path) -> None:
     require_sandbox()
     require_turn()

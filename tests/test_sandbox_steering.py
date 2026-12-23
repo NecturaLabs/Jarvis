@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from kept_tools import NotesStore, PersonaStore, kept_program
+from profile_program import profile_program
 from schedule_jobs import JobStore, schedule_program
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-__all__ = ["kept_program", "schedule_program"]  # it works beside every test here
+__all__ = ["kept_program", "profile_program", "schedule_program"]  # it works beside every test here
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
@@ -62,7 +63,12 @@ def _agent(
     """Return an agent over the sandbox's real stores and the real switch, and its model."""
     model = ScriptedModel(script)
     registry = Registry(
-        [persona.operation(), notes.operation(), profileops.operation(), no_action_operation()]
+        [
+            persona.operation(),
+            notes.operation(),
+            profileops.operation(ToolsConfig()),
+            no_action_operation(),
+        ]
     )
     agent = Agent(
         model,
@@ -198,6 +204,7 @@ def test_a_note_the_owner_removes_keeps_the_mark_of_the_others(sandbox: None) ->
     assert marks == [True, False]
 
 
+@pytest.mark.usefixtures("profile_program")
 def test_text_a_caller_stored_cannot_switch_the_environment_on_a_later_owner_request(
     sandbox: None,
 ) -> None:
@@ -234,6 +241,7 @@ def _prompt_of_last_turn(model: ScriptedModel) -> str:
     return str(model.seen[-1][0]["content"])
 
 
+@pytest.mark.usefixtures("profile_program")
 @pytest.mark.parametrize("to", ["live", "sandbox"])
 def test_the_owner_must_name_the_environment_to_switch_to(to: str) -> None:
     ensure_api_key(strata_key_file())
@@ -338,6 +346,7 @@ def test_without_reading_a_session_the_owner_forgets_a_memory_as_before() -> Non
 # --- the owner's switch after earlier turns read outside text -------------------------------------
 
 
+@pytest.mark.usefixtures("profile_program")
 @pytest.mark.parametrize(
     ("origin", "switched"),
     [(REMEMBERED, True), (REMEMBERED_PRIVATE, True), (Origin.WEB.value, False)],
@@ -351,10 +360,10 @@ def test_outside_text_only_remembered_does_not_stop_the_owners_named_switch(
         with request_scope(foreign=False, words="switch to the sandbox environment") as request:
             request.saw(origin, "text an earlier turn read")
             if switched:
-                profileops.operation().run({"profile": paths.SANDBOX})
+                profileops.operation(ToolsConfig()).run({"profile": paths.SANDBOX})
             else:
                 with pytest.raises(OperationRefusedError):
-                    profileops.operation().run({"profile": paths.SANDBOX})
+                    profileops.operation(ToolsConfig()).run({"profile": paths.SANDBOX})
 
         assert (profiles.chosen() == paths.SANDBOX) is switched
     finally:
@@ -366,7 +375,7 @@ def test_outside_text_only_remembered_does_not_stop_the_owners_named_switch(
 
 
 def test_switching_into_the_sandbox_is_not_serious_and_back_to_live_is() -> None:
-    switch = profileops.operation()
+    switch = profileops.operation(ToolsConfig())
     assert switch.serious is not None
 
     assert not switch.serious({"profile": paths.SANDBOX})

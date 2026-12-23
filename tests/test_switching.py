@@ -1,20 +1,20 @@
 """The switch of modes and of profiles by `jarvis-tools`, with a stand-in for the program."""
 
+import itertools
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import Any, override
 
 import pytest
 
 from jarvis import profiles
 from jarvis.audit import AuditLog
-from jarvis.config import Config, ToolsConfig
+from jarvis.config import CodingConfig, Config, StrataConfig, ToolsConfig
 from jarvis.operations import OperationError, OperationRefusedError
-from jarvis_host import modes, rustswitching, toolprogram
+from jarvis.secretfile import write_private_json
+from jarvis_host import modes, switching, toolprogram
 from jarvis_host.services import said
+from jarvis_host.switching import Switched, Switcher
 from jarvis_host.toolprogram import ToolProgram
-
-if TYPE_CHECKING:
-    from jarvis_host.modes import Switcher
 
 
 class Program(ToolProgram):
@@ -44,8 +44,12 @@ def _program(monkeypatch: pytest.MonkeyPatch) -> Program:
 
 
 def _switcher(tmp_path: Path, config: Config | None = None, *, busy: bool = False) -> Switcher:
-    audit, none = AuditLog(tmp_path / "audit.jsonl"), cast("Any", None)
-    return rustswitching.switcher_for(config or Config(), none, none, audit, busy=lambda: busy)
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    return Switcher(config or Config(), audit, busy=lambda: busy)
+
+
+def _note(**state: object) -> None:
+    write_private_json(modes.state_file(), {"version": 1, **state})
 
 
 def test_the_models_switch_is_the_programs(tmp_path: Path, program: Program) -> None:
@@ -56,17 +60,18 @@ def test_the_models_switch_is_the_programs(tmp_path: Path, program: Program) -> 
         {"type": "started", "text": "Loading."},
         {"type": "asks", "what": "of a later version"},
     )
-    program.says = {"done": {"error": ""}}
+    program.says = {"done": {"error": "", "mode": "coding", "changed": True, "line": "Now."}}
     shown, held = list[str](), list[int]()
     switcher = _switcher(tmp_path, busy=True)
     done = switcher.switch("coding", "model", shown.append, rehold=lambda: held.append(1))
-    assert (done.changed, done.error) == (True, "")
+    assert done == Switched("coding", changed=True, line="Now.")
     assert program.heard == [{"go": True}, {"go": True}, None, None, None]
     assert (shown, held) == (["Loading."], [1])
     assert "mode_switched" in (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
     ((name, args, given),) = program.told
     assert (name, args) == ("switch_model", {"mode": "coding"})
     assert given["setting"]["values"].keys() == {"strata", "coding", "model"}
+    assert given["setting"]["by"] == "model"
 
 
 def test_a_switch_that_failed_says_why(tmp_path: Path, program: Program) -> None:
@@ -77,45 +82,85 @@ def test_a_switch_that_failed_says_why(tmp_path: Path, program: Program) -> None
 
 @pytest.mark.parametrize("says", [{}, TimeoutError()])
 def test_a_switch_that_was_cut_off_is_mended_and_told(
-    tmp_path: Path, program: Program, monkeypatch: pytest.MonkeyPatch, says: object
+    tmp_path: Path, program: Program, says: object
 ) -> None:
-    mended: list[int] = []
-    monkeypatch.setattr(modes.Switcher, "mend", lambda _self: mended.append(1))
     program.says = says
-    mode = modes.read_state().mode
     done = _switcher(tmp_path).switch("coding", "model")
-    assert (done.mode, done.error) == (mode, said("switch_cut_off", mode=mode))
-    assert not _switcher(tmp_path).switch(mode, "model").error
-    assert mended == [1, 1]
+    assert (done.mode, done.error) == ("normal", said("switch_cut_off", mode="normal"))
+    assert not _switcher(tmp_path).switch("normal", "model").error  # it came that far
+    assert [given["setting"]["by"] for _, _, given in program.told] == ["model", "model"]
+
+    _note(mode="normal", pending="coding")
+    _switcher(tmp_path).switch("coding", "owner")
+    asked = [(args["mode"], given["setting"]["by"]) for _, args, given in program.told[2:]]
+    assert asked == [("coding", "owner"), ("normal", "mend")]
 
 
-def test_any_other_switch_is_not_the_programs(
-    tmp_path: Path, program: Program, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    asked: list[object] = []
+def test_nothing_is_switched_without_the_program(tmp_path: Path, program: Program) -> None:
+    program.says = None
+    done = _switcher(tmp_path).switch("coding", "owner")
+    assert done == Switched("normal", error=said("switch_no_program"))
 
-    def switch(_self: Switcher, _to: str, by: str, *_: object, **_more: object) -> None:
-        asked.append(by)
 
-    monkeypatch.setattr(modes.Switcher, "switch", switch)
-    _switcher(tmp_path).switch("normal", "idle")
+def test_only_a_switch_that_was_killed_is_mended(tmp_path: Path, program: Program) -> None:
+    program.says = {"done": {"error": ""}}
+    switcher = _switcher(tmp_path)
+    assert switcher.mend() is None
+    _note(mode="normal", pending="coding")
+    remote = Config(strata=StrataConfig(mode="remote", url="http://127.0.0.1:9"))
+    assert _switcher(tmp_path, remote).mend() is None
     assert program.told == []
-    _switcher(tmp_path).switch("normal", "model")  # which the program does not take
-    assert asked == ["idle", "model"]
-    alone = _switcher(tmp_path, Config(tools=ToolsConfig(switching="python")))
-    assert type(alone) is modes.Switcher
+    assert switcher.mend() is not None
+
+
+def test_a_mend_that_fails_is_tried_again_ever_later(program: Program) -> None:
+    now = [1000.0]
+    switcher = Switcher(Config(), AuditLog(None), clock=lambda: now[0])
+    _note(mode="normal", pending="coding")
+    program.says = {"done": {"error": "It did not come back."}}
+    tried: list[float] = []
+    while now[0] < 1000.0 + 6 * 3600:  # as the voice service looks
+        before = len(program.told)
+        switcher.mend_when_due()
+        tried += [now[0]] * (len(program.told) > before)
+        now[0] += 60.0
+    waits = [later - one for one, later in itertools.pairwise(tried)]
+    assert waits == sorted(waits)
+    assert waits[0] == switching.MEND_AGAIN_S
+    assert max(waits) >= switching.MEND_MOST_S
+    assert len(tried) < 30
+
+    program.says = {"done": {"error": modes.BUSY}}  # which the next look may find over
+    now[0] += switching.MEND_MOST_S
+    switcher.mend_when_due()
+    before = len(program.told)
+    switcher.mend_when_due()
+    assert len(program.told) == before + 1
+
+
+def test_coding_mode_is_left_only_once_its_time_is_up(tmp_path: Path, program: Program) -> None:
+    program.says = {"done": {"error": "", "mode": "normal", "changed": True}}
+    now = [1000.0]
+    cfg = Config(coding=CodingConfig(back_after_s=600.0))
+    switcher = Switcher(cfg, AuditLog(tmp_path / "audit.jsonl"), now=lambda: now[0])
+    _note(mode="coding", used=1000.0)
+    now[0] += 599.0
+    assert switcher.back_if_idle() is None
+    assert program.told == []
+    now[0] += 2.0
+    assert switcher.back_if_idle() == Switched("normal", changed=True)
+    ((_, args, given),) = program.told
+    assert (args, given["setting"]["by"]) == ({"mode": "normal"}, "idle")
 
 
 def test_the_profile_is_switched_by_the_program(program: Program) -> None:
     program.says = {"done": {"text": "Now sandbox.", "spoken": "Done."}}
-    done = rustswitching.switch_profile(ToolsConfig(), "sandbox")
-    assert done is not None
+    done = switching.switch_profile(ToolsConfig(), "sandbox")
     assert (done.text, done.spoken) == ("Now sandbox.", "Done.")
     assert program.told[0][:2] == ("switch_profile", {"profile": "sandbox"})
     program.says = None
-    assert rustswitching.switch_profile(ToolsConfig(), "sandbox") is None
-    assert rustswitching.switch_profile(None, "sandbox") is None
-    assert rustswitching.switch_profile(ToolsConfig(switching="python"), "sandbox") is None
+    with pytest.raises(OperationError, match=said("profile_failed")):
+        switching.switch_profile(ToolsConfig(), "sandbox")
 
 
 @pytest.mark.parametrize(
@@ -126,7 +171,7 @@ def test_a_profile_that_is_not_switched_says_why(
 ) -> None:
     program.says = {"failed": {"kind": kind, "text": "Ask the owner."}}
     with pytest.raises(error, match="Ask the owner") as why:
-        rustswitching.switch_profile(ToolsConfig(), "sandbox")
+        switching.switch_profile(ToolsConfig(), "sandbox")
     assert type(why.value) is error
 
 
@@ -142,9 +187,8 @@ def test_a_switch_of_the_profile_that_was_cut_off_goes_by_what_is_chosen_now(
         monkeypatch.setattr(profiles, "chosen", lambda chosen=chosen: next(chosen))
         program.says = TimeoutError()
         if words:
-            done = rustswitching.switch_profile(ToolsConfig(), "sandbox")
-            assert done is not None
+            done = switching.switch_profile(ToolsConfig(), "sandbox")
             assert done.text == said(words, to="sandbox")
         else:
             with pytest.raises(OperationError):
-                rustswitching.switch_profile(ToolsConfig(), "sandbox")
+                switching.switch_profile(ToolsConfig(), "sandbox")

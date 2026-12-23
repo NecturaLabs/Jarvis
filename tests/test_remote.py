@@ -19,7 +19,7 @@ from strata_fixture import engine_run_config, install_engine
 from jarvis import config, paths
 from jarvis.model import ModelError, StrataModel
 from jarvis.secretfile import read_api_key, write_private
-from jarvis_host import app, audio, cli, modes, services
+from jarvis_host import app, audio, cli, services
 from jarvis_host.cli import common as cli_common
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import lifecycle as cli_lifecycle
@@ -575,7 +575,7 @@ def test_remote_metadata_sets_limits_picture_support_and_about(
         return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
 
     _fake_strata(monkeypatch, httpx.MockTransport(respond))
-    built = app.build(cfg, via="ask", units=cli.StrataUnits())
+    built = app.build(cfg, via="ask", switches_modes=True)
     assert built.modes is not None
     for mode in ("normal", "coding"):
         setup = built.modes.setup(mode)
@@ -600,28 +600,12 @@ def test_missing_remote_metadata_uses_the_local_client_settings(
             lambda _request: httpx.Response(200, json={"data": [{"status": {"value": "loaded"}}]})
         ),
     )
-    built = app.build(cfg, units=cli.StrataUnits())
+    built = app.build(cfg, switches_modes=True)
     assert built.modes is not None
     setup = built.modes.setup("coding")
     assert setup.limits.context_tokens == 4096
     assert setup.pictures
     assert built.model.config.model == "jarvis"
-
-
-def test_remote_coding_changes_client_limits_without_touching_strata(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    calls = _stub_subprocess(monkeypatch)
-    cfg = _remote(context=4096)
-    config.save(cfg)
-    assert cli.main(["model", "coding"]) == 0
-    assert "model on the other computer stays the same" in capsys.readouterr().out.lower()
-    assert modes.current() == "coding"
-    assert modes.effective(cfg, "coding").chat.max_steps == cfg.coding.chat.max_steps
-    assert modes.effective(cfg, "coding").strata.context == 4096
-    assert not services.strata_profile_file().exists()
-    assert not calls
 
 
 def test_remote_connect_failure_is_tried_once_without_polling_or_loading() -> None:

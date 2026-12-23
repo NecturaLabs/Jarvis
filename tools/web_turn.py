@@ -386,9 +386,15 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
             "sites": turn.sites if isinstance(turn, AskedTurn) else []
         },  # `jarvis-web` has those of the account itself
     )
-    server = model if isinstance(model, StrataModel) else StrataModel(ModelConfig(), "")
     beside = Beside(
-        unscoped(profile, root, agent_browser=find_agent_browser(browser)), frozenset(shut), stands
+        unscoped(
+            profile,
+            root,
+            agent_browser=find_agent_browser(browser),
+            tool_program=box.tool_program(),
+        ),
+        frozenset(shut),
+        stands,
     )
     with (
         mock.patch.object(turn_front, "SCOPED", new=False),
@@ -413,7 +419,8 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
             **more,
             "cancelled": line.cancelled,
         }
-        reply = front.reply(profile, server, history, words, web_turn=turn, **given)
+        model = model if isinstance(model, StrataModel) else StrataModel(ModelConfig(), "")
+        reply = front.reply(profile, model, history, words, web_turn=turn, **given)
     for over in calls.ended():
         ended(*over)
     if kept is not None and state.is_dir():

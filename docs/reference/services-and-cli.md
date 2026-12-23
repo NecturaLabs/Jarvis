@@ -206,11 +206,11 @@ is one. `jarvisctl stop` and `uninstall` see to it that the next update starts n
 
 **Must not.** Run `systemctl` itself (the CLI hands it the unit), or decide whether the model fits: the unit's own memory check does.
 
-### `rustswitching.py`
+### `switching.py`
 
-**Owns.** The model's own switches through `jarvis-tools` when `[tools] switching` is `rust`: `RustSwitcher` (`switcher_for` chooses it), which hands `switch_model` over and leaves every other switch to `Switcher`, and `switch_profile` for `profileops`. The program decides again whose request it is, takes the locks, writes, restarts and waits. Python tells it whether the voice service is in a request, takes the request's own mark back, shows its lines and keeps the audit log. After a program that ended during a switch, `mend` settles the mode and the answer says which one it is.
+**Owns.** Every switch of the mode that Python asks `jarvis-tools` for (`Switcher`): the model's, the owner's in a chat, the way back when coding mode went unused (`back_if_idle`) and the repair of a switch that was killed (`mend`, and `mend_when_due` with ever longer waits after one that failed). Also `switch_profile` for `profileops`. The program decides again whose request it is, takes the locks, writes, restarts and waits. Python says for whom the switch is and whether the voice service is in a request, takes the request's own mark back, shows its lines and keeps the audit log. After a program that ended during a switch, `mend` settles the mode and the answer says which one it is.
 
-**Must not.** Make a switch again that the program had begun.
+**Must not.** Switch without the program, or make a switch again that the program had begun.
 
 ### `loadbar.py`
 
@@ -220,9 +220,9 @@ is one. `jarvisctl stop` and `uninstall` see to it that the next update starts n
 
 ### `modes.py`
 
-**Owns.** Coding mode ([ADR 0017](../adr/0017-coding-mode.md)): the mode in a state file every Jarvis process reads, `effective` (the config with `[coding]` laid over it: `[coding.chat]` over `[chat]`, `[coding.voice]` over `[agent]`, the coding run config and context), and `Answering` (the shared lock each process holds while it answers a request; it knows whether the lock is held, so a call that begins while a request's mark is let go for its own switch takes the lock itself and waits), `locked` (the mode's lock for a command that writes the model server's files; it is given up after `mode_lock_s` of `contracts/services.json`), and `Switcher`, which under a lock, and only while no request is in flight in any process, writes the model server's profile and unit for the mode, restarts the server when they changed, loads the model (a load time is kept only after the server reports the model loaded), saves the new mode once the restarted server answers and before the load, goes back when the server does not return (restarting on the old files, loading the old model again when it was in memory, and keeping its note until the server answers), never starts a server that is off or that somebody turns off meanwhile (the files change, and the line says what loads next), mends what a killed switch left (`mend`; the voice service looks every minute, and waits longer after each mend that failed), audits `mode_switched` and goes back to normal after `coding.back_after_s` unused.
+**Owns.** Coding mode ([ADR 0017](../adr/0017-coding-mode.md)): the mode in a state file every Jarvis process reads, `effective` (the config with `[coding]` laid over it: `[coding.chat]` over `[chat]`, `[coding.voice]` over `[agent]`, the coding run config and context), `Answering` (the shared lock each process holds while it answers a request; it knows whether the lock is held, so a call that begins while a request's mark is let go for its own switch takes the lock itself and waits) and `locked` (the mode's lock for a command that writes the model server's files; it is given up after `mode_lock_s` of `contracts/services.json`). The switch itself is `switching.py`'s.
 
-**Must not.** Run `systemctl` itself (the CLI hands it the unit), run two model servers, or decide what counts as programming work: the model does, with `switch_model`.
+**Must not.** Switch, or decide what counts as programming work: the model does, with `switch_model`.
 
 ### `control.py`
 

@@ -122,7 +122,7 @@ def test_in_the_sandbox_nobody_can_switch_the_model_server_mode(
         msg = "the sandbox reached the model server's mode switch"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(cli_status, "_switcher", switcher)
+    monkeypatch.setattr(cli_status, "Switcher", switcher)
     said: list[str] = []
 
     line = cli_status.switch_model(Config(), "coding", said.append, "chat")

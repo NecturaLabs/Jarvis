@@ -8,8 +8,9 @@ use std::{
     io::{Read as _, Write as _},
     net::TcpListener,
     os::unix::fs::PermissionsExt as _,
+    path::Path,
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use jarvis_services::{
@@ -160,4 +161,123 @@ fn one_that_does_not_answer_on_the_old_files_either_is_noted_and_mended_later() 
     assert_eq!((done.error, done.restarted), (None, true));
     assert_eq!(restarts(path).len(), 3);
     assert_eq!(left(&place).1, Value::Null);
+}
+
+/// Notes a mode as another process would have.
+fn noted(place: &Place, state: Value) {
+    let mut state = state;
+    state["version"] = 1.into();
+    let path = Path::new(&place.state).join("mode.json");
+    fs::write(&path, state.to_string()).unwrap();
+    fs::set_permissions(path, Permissions::from_mode(0o600)).unwrap();
+}
+
+fn unused_for(seconds: f64) -> f64 {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    now.unwrap().as_secs_f64() - seconds
+}
+
+/// Goes back when idle, from coding mode with all its files.
+fn back(place: &Place, asks: &mut Asks, used: f64, after: u32) -> Switched {
+    let mut values = place.settings().unwrap().values;
+    values["coding"]["back_after_s"] = after.into();
+    let coding = Switcher::new(place, &values, asks).switch(Mode::Coding, By::Model);
+    assert_eq!(coding.unwrap().error, None);
+    noted(
+        place,
+        json!({"mode": "coding", "by": "model", "used": used}),
+    );
+    let done = Switcher::new(place, &values, asks).back_when_idle();
+    done.unwrap()
+}
+
+#[test]
+fn coding_mode_that_went_unused_is_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let place = home(folder.path().to_str().unwrap(), &[0, 1, 2]);
+    let mut asks = Asks::default();
+
+    let done = back(&place, &mut asks, unused_for(61.0), 60);
+
+    assert_eq!((done.mode, done.changed), (Mode::Normal, true));
+    assert_eq!(asks.0, ["mode_switched"; 2]);
+    let state = fs::read_to_string(format!("{}/mode.json", place.state)).unwrap();
+    let state: Value = serde_json::from_str(&state).unwrap();
+    assert_eq!(
+        (&state["mode"], &state["by"]),
+        (&json!("normal"), &json!("idle"))
+    );
+}
+
+#[test]
+fn coding_mode_that_is_in_use_or_has_no_time_set_stays() {
+    for (used, after) in [(30.0, 60), (100_000.0, 0)] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_str().unwrap();
+        let place = home(path, &[0, 1, 2]);
+        let mut asks = Asks::default();
+
+        let done = back(&place, &mut asks, unused_for(used), after);
+
+        assert!(done.stopped && !done.changed, "{used} {after}");
+        assert_eq!(mode::current(&place), Mode::Coding);
+        assert_eq!(restarts(path).len(), 1);
+    }
+}
+
+#[test]
+fn a_switch_that_was_killed_is_mended_into_the_saved_mode_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_str().unwrap();
+    let place = home(path, &[0, 1, 2]);
+    let values = place.settings().unwrap().values;
+    noted(
+        &place,
+        json!({"mode": "normal", "by": "idle", "used": 1.0, "pending": "coding"}),
+    );
+    let mut asks = Asks::default();
+    let mut mend = || Switcher::new(&place, &values, &mut asks).mend().unwrap();
+
+    let first = mend();
+    let second = mend();
+
+    assert_eq!(
+        (first.mode, first.changed, first.error),
+        (Mode::Normal, true, None)
+    );
+    assert!(!second.changed);
+    assert_eq!(left(&place).1, Value::Null);
+    assert_eq!(restarts(path).len(), 1);
+}
+
+#[test]
+fn files_of_another_mode_without_a_killed_switch_are_not_mended() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_str().unwrap();
+    let place = home(path, &[0, 1]);
+    let mut values = place.settings().unwrap().values;
+    values["strata"]["context"] = 8192.into();
+    let mut asks = Asks::default();
+
+    let done = Switcher::new(&place, &values, &mut asks).mend().unwrap();
+
+    assert!(done.stopped, "{done:?}");
+    assert_eq!(restarts(path), Vec::<String>::new());
+}
+
+#[test]
+fn a_server_that_cannot_be_asked_is_not_switched() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_str().unwrap();
+    let place = home(path, &[0, 1]);
+    let mut values = place.settings().unwrap().values;
+    values["model"]["base_url"] = "https://127.0.0.1:1/v1".into();
+    let mut asks = Asks::default();
+
+    let done = Switcher::new(&place, &values, &mut asks).switch(Mode::Coding, By::Owner);
+
+    let why = done.unwrap().error.unwrap();
+    assert!(why.contains("cannot ask this model server"), "{why}");
+    assert_eq!(restarts(path), Vec::<String>::new());
+    assert_eq!(mode::current(&place), Mode::Normal);
 }

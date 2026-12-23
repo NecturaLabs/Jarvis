@@ -1,5 +1,6 @@
 //! `switch_model` and `switch_profile`: the model moves Jarvis between its modes, and between live and
-//! the sandbox. Only for the user's own request.
+//! the sandbox. Only for the user's own request. Python itself has the mode switched here too: for the
+//! user, who typed it into a chat, and when coding mode went unused or a switch was killed.
 //!
 //! `jarvis-services` makes the switch, as for `jarvisctl`. Python is asked back under the locks: whether
 //! the voice service is in a request, and to take its own mark back once requests may begin again.
@@ -15,7 +16,7 @@ use jarvis_services::{
     lifecycle::Talk,
     mode::By,
     profiles, sentence,
-    switching::{self, Asker, Switcher},
+    switching::{Asker, Switcher},
     trouble,
 };
 use jarvis_settings::folders::Folders;
@@ -46,6 +47,19 @@ pub fn knows(name: &str) -> bool {
     [MODEL, PROFILE].contains(&name)
 }
 
+/// For whom the mode is switched. Python says it, never the model.
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Wants {
+    #[default]
+    Model,
+    Owner,
+    /// Coding mode may have gone unused too long.
+    Idle,
+    /// A switch may have been killed.
+    Mend,
+}
+
 /// The Jarvis that switches, and whose request it is. A request that is not told may switch nothing.
 #[derive(Deserialize)]
 struct Setting {
@@ -54,6 +68,8 @@ struct Setting {
     search: String,
     sandbox: bool,
     request: Option<Request>,
+    #[serde(default)]
+    by: Wants,
     /// Its settings, for the model alone.
     #[serde(default)]
     values: Map<String, Value>,
@@ -90,7 +106,7 @@ pub fn call(
     )?;
     place.search = setting.search.clone().into();
     match name {
-        MODEL => model(&place, from(args)?, &setting, stop, asks),
+        MODEL => Some(model(&place, from(args)?, &setting, stop, asks)),
         PROFILE => Some(profile(
             &place,
             &from(args)?,
@@ -101,32 +117,37 @@ pub fn call(
     }
 }
 
-fn model(
-    place: &Place,
-    args: ToMode,
-    setting: &Setting,
-    stop: &Stop,
-    asks: &dyn Caller,
-) -> Option<Value> {
-    let error = |why: String| Some(json!({"done": {"error": why}}));
+fn model(place: &Place, args: ToMode, setting: &Setting, stop: &Stop, asks: &dyn Caller) -> Value {
+    let error = |why: String| json!({"done": {"error": why}});
     let Some(to) = Mode::named(&args.mode) else {
         return error(sentence("switch_no_mode", &[("to", args.mode)]));
     };
     let owns = |request: &Request| !request.scheduled && (!request.foreign || request.delegated);
-    if !setting.request.as_ref().is_some_and(owns) {
+    if setting.by == Wants::Model && !setting.request.as_ref().is_some_and(owns) {
         return error(sentence("switch_not_owner", &[]));
     }
     if place.sandbox {
         return error(sentence("switch_sandbox", &[]));
     }
-    if !switching::knows_server(place, &setting.values) {
-        return None;
-    }
     let mut asker = Python { asks, stop };
-    let done = Switcher::new(place, &setting.values, &mut asker).switch(to, By::Model);
+    let mut switcher = Switcher::new(place, &setting.values, &mut asker);
+    let done = match setting.by {
+        Wants::Model => switcher.switch(to, By::Model),
+        Wants::Owner => switcher.switch(to, By::Owner),
+        Wants::Idle => switcher.back_when_idle(),
+        Wants::Mend => switcher.mend(),
+    };
     match done {
-        Ok(done) if done.stopped => error(sentence("switch_stopped", &[])),
-        Ok(done) => error(done.error.unwrap_or_default()),
+        // What nobody asked for and is not needed any more is no failure.
+        Ok(done) if done.stopped && matches!(setting.by, Wants::Model | Wants::Owner) => {
+            error(sentence("switch_stopped", &[]))
+        }
+        Ok(done) => {
+            let line = done.line(&setting.values);
+            let (mode, changed) = (done.mode.name(), done.changed);
+            let error = done.error.unwrap_or_default();
+            json!({"done": {"error": error, "mode": mode, "changed": changed, "line": line}})
+        }
         Err(why) => error(trouble(&why, &format!("{}/mode.json", place.state))),
     }
 }

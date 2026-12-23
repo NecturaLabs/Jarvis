@@ -80,7 +80,7 @@ def cmd_print(prompt_arg: str) -> int:
             load_config(),
             via="ask",
             session=secrets.token_hex(8),
-            units=StrataUnits(),
+            switches_modes=True,
             model_off=StrataUnits.turned_off,
         )
     except SetupError as exc:

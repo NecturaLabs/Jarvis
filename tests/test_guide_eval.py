@@ -19,7 +19,7 @@ import guide_sources
 import guide_verify
 import httpx
 import pytest
-from webchat_engine import PROGRAM, require_sandbox
+from webchat_engine import PROGRAM, built_tools, require_sandbox
 
 from jarvis.config import Config
 from jarvis.operations import OperationError
@@ -29,6 +29,8 @@ from jarvis_host.web import online
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+__all__ = ["built_tools"]
 
 
 def _read(name: str, uid: str = "r") -> dict[str, Any]:
@@ -708,6 +710,7 @@ def test_rejected_prompt_also_checks_the_editor_exit(monkeypatch: pytest.MonkeyP
         guide_sessions.editor([], {}, ["Inspect."])
 
 
+@pytest.mark.usefixtures("built_tools")
 def test_a_web_trial_is_answered_by_the_engine_without_what_leaves_the_workspace(
     tmp_path: Path,
 ) -> None:

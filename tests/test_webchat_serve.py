@@ -47,6 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PYTHON = ROOT / ".venv" / "bin" / "python"
 WEB = os.environ.get("JARVIS_WEB_PROGRAM", "")
 CTL = os.environ.get("JARVIS_CTL_PROGRAM", "")
+TOOLS = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 HELLO = os.environ.get("JARVIS_HELLO_PROGRAM", "")
 KEY = "a-made-up-key-of-the-model-server-0123456789"
 CLIENT = "0123-abc.apps.googleusercontent.com"
@@ -575,6 +576,7 @@ def _of_this_pc(on: Asked) -> dict[str, str]:
 
 
 @needs_web
+@pytest.mark.skipif(not TOOLS, reason="needs what reads the memories (JARVIS_TOOLS_PROGRAM)")
 def test_a_site_without_accounts_answers_this_pc_alone(site: Path, tmp_path: Path) -> None:
     answers, folders = [], [site, tmp_path / "with the program", tmp_path / "the program first"]
     for folder in folders[1:]:
@@ -582,7 +584,8 @@ def test_a_site_without_accounts_answers_this_pc_alone(site: Path, tmp_path: Pat
     own = f"program = {json.dumps(WEB)}\n"
     starts = (("", _by_python), (own, _by_python), ("", _by_itself))
     for folder, (more, start) in zip(folders, starts, strict=True):
-        _set(APART + more, "https://127.0.0.1:1/v1")
+        tools = f"[tools]\nprogram = {json.dumps(TOOLS)}\n"
+        _set(tools + APART + more, "https://127.0.0.1:1/v1")
         port = _free()
         with _running(start(f"--state-dir={folder}", f"--port={port}", "--local"), "listening"):
             answers.append(_of_this_pc(Asked(port, {})))

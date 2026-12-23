@@ -41,7 +41,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/plugin*.py"
       - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
-      - "packages/jarvis-host/src/jarvis_host/rustswitching.py"
+      - "packages/jarvis-host/src/jarvis_host/switching.py"
       - "packages/jarvis-host/src/jarvis_host/modes.py"
       - "packages/jarvis-host/src/jarvis_host/profileops.py"
       - "packages/jarvis/src/jarvis/profiles.py"
@@ -129,7 +129,10 @@ on:
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/switching_setups.py"
-      - "tests/rust_switching_plugin.py"
+      - "tests/profile_program.py"
+      - "tests/switching_home.py"
+      - "tests/test_switch_of_modes.py"
+      - "tests/test_switching.py"
       - "tests/test_switching_program.py"
       - "tests/test_sandbox*.py"
       - "tests/rust_*.py"
@@ -204,7 +207,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/plugin*.py"
       - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
-      - "packages/jarvis-host/src/jarvis_host/rustswitching.py"
+      - "packages/jarvis-host/src/jarvis_host/switching.py"
       - "packages/jarvis-host/src/jarvis_host/modes.py"
       - "packages/jarvis-host/src/jarvis_host/profileops.py"
       - "packages/jarvis/src/jarvis/profiles.py"
@@ -287,7 +290,10 @@ on:
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/switching_setups.py"
-      - "tests/rust_switching_plugin.py"
+      - "tests/profile_program.py"
+      - "tests/switching_home.py"
+      - "tests/test_switch_of_modes.py"
+      - "tests/test_switching.py"
       - "tests/test_switching_program.py"
       - "tests/test_sandbox*.py"
       - "tests/rust_*.py"
@@ -420,6 +426,7 @@ jobs:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
           JARVIS_HELLO_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/hello
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: |
           set -euo pipefail
           # Where Omarchy has the certificate authorities.
@@ -431,6 +438,7 @@ jobs:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web # goes by what `webchat` changes
           JARVIS_NEEDS_SANDBOX: "1" # the sign-in at Spotify has a network of its own there
         run: |
@@ -603,9 +611,9 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -p rust_switching_plugin -m "not local" \
-            tests/test_sandbox.py tests/test_sandbox_steering.py tests/test_sandbox_boundaries.py
-          uv run --no-sync pytest -q tests/test_switching_program.py
+          uv run --no-sync pytest -q -m "not local" \
+            tests/test_sandbox.py tests/test_sandbox_steering.py tests/test_sandbox_boundaries.py \
+            tests/test_switching.py tests/test_switching_program.py tests/test_switch_of_modes.py
 
       - name: What Jarvis says of itself, with the program at work
         env:
@@ -725,11 +733,14 @@ jobs:
           runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
           bwrap --unshare-user --ro-bind / / true
           export JARVIS_TURN_PROGRAM=$PWD/host-rs/target/release/examples/turn
+          export JARVIS_TOOLS_PROGRAM=$PWD/host-rs/target/release/jarvis-tools
+          export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup override set 1.100.1
           cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-tools --example relayed
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --bins --example turn
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &

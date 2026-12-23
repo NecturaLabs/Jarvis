@@ -1,21 +1,21 @@
 """What Jarvis is doing now, and the commands that steer the running service."""
 
-import contextlib
 import json
 import sys
 from typing import TYPE_CHECKING
 
 from jarvis import config, contract, paths, profiles
 from jarvis.audit import AuditLog
-from jarvis_host import control, modes, ramguard, services
+from jarvis_host import control, modes, services
 from jarvis_host.app import voice_busy, with_remote_metadata
 from jarvis_host.cli import performance
 from jarvis_host.cli.common import load_config, probe_fields, probe_strata, strata_client
 from jarvis_host.cli.doctor import spotify_login
-from jarvis_host.cli.lifecycle import cmd_logs, load_bar
+from jarvis_host.cli.lifecycle import cmd_logs
 from jarvis_host.cli.settings import pc_audio_summary
-from jarvis_host.cli.units import StrataUnits, unit_state
+from jarvis_host.cli.units import unit_state
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.switching import Switcher
 
 if TYPE_CHECKING:
     import argparse
@@ -24,14 +24,6 @@ if TYPE_CHECKING:
 
 # What `jarvisctl model` and the chat's /model show.
 _MODEL: dict[str, str] = contract.jarvisctl()["model"]
-
-
-def _switcher(cfg: config.Config, source: str) -> modes.Switcher:
-    """Return the switch of modes for a command or a window, audited as coming from `source`."""
-    audit = AuditLog(paths.audit_file(), tags={"via": source}, privacy=cfg.privacy)
-    return modes.Switcher(
-        cfg, StrataUnits(), strata_client, audit, busy=voice_busy, ram_reason=ramguard.switch_reason
-    )
 
 
 def model_report(cfg: config.Config) -> list[str]:
@@ -78,49 +70,14 @@ def _no_switch(to: str) -> str:
     return ""
 
 
-def switch_model(
-    cfg: config.Config,
-    to: str,
-    say: Callable[[str], None],
-    source: str,
-    *,
-    waiting: Callable[[modes.Mode], contextlib.AbstractContextManager[object]] = (
-        lambda _to: contextlib.nullcontext()
-    ),
-) -> str:
-    """Switch to mode `to` for the owner.
-
-    `waiting` is held while the model loads (the terminal's progress line).
-    """
+def switch_model(cfg: config.Config, to: str, say: Callable[[str], None], source: str) -> str:
+    """Switch to mode `to` for the owner, audited as coming from `source`; return what to say."""
     if refusal := _no_switch(to):
         return refusal
     wanted: modes.Mode = "coding" if to == "coding" else "normal"
-    done = _switcher(cfg, source).switch(
-        wanted,
-        "owner",
-        say,
-        waiting=waiting,
-    )
-    if done.error:
-        return done.error
-    name = modes.model_name(cfg, done.mode)
-    if cfg.strata.mode == "remote":
-        return services.said(
-            "switch_now_remote" if done.changed else "switch_same_remote", mode=done.mode
-        )
-    if not done.changed:
-        return services.said("switch_same", mode=done.mode, name=name)
-    took = (
-        services.said("switch_loaded", seconds=f"{done.seconds:.0f}")
-        if done.loaded
-        else services.said("switch_loading")
-        if done.loading
-        else services.said("switch_restarted")
-        if done.restarted
-        else ""
-    )
-    now = services.said("switch_now", mode=done.mode, name=name, took=took)
-    return f"{now} {services.said('switch_off')}" if done.off else now
+    audit = AuditLog(paths.audit_file(), tags={"via": source}, privacy=cfg.privacy)
+    done = Switcher(cfg, audit, busy=voice_busy).switch(wanted, "owner", say)
+    return done.error or done.line
 
 
 def cmd_model(args: argparse.Namespace) -> int:
@@ -129,7 +86,7 @@ def cmd_model(args: argparse.Namespace) -> int:
     if args.mode is None:
         print("\n".join(model_report(cfg)))
         return 0
-    line = switch_model(cfg, args.mode, print, "cli", waiting=load_bar)
+    line = switch_model(cfg, args.mode, print, "cli")
     print(line)
     return 0 if line.startswith(("Now in", "Already in")) else 1
 

@@ -37,7 +37,7 @@ def _found(query: str) -> httpx.Response:
     if query == "down":
         return httpx.Response(503)
     hit = {"title": "Tides “today”", "url": LISTED, "content": "High \U0001f30a at noon"}
-    if "reddit.com" in query:
+    if "site:" in query:  # a search of one site, which only a thread search makes
         address = "https://www.reddit.com/r/Coffee/comments/abc123/beans/"
         hit = {"title": "Roasting", "url": address, "content": "Beans"}
     said = {"results": [hit], "answers": [{"answer": "Noon"}]}

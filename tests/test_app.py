@@ -3,8 +3,7 @@ import os
 import re
 import time
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Literal, cast, override
+from typing import Any, Literal, override
 
 import httpx
 import pytest
@@ -1014,8 +1013,7 @@ def test_an_agent_drops_what_coding_mode_switches_off() -> None:
     victim = next(name for name in names if name.startswith(("web", "fetch", "search")))
     coding = config.model_copy(update={"coding": CodingConfig(tools_off=[victim])})
 
-    units = cast("modes.Units", SimpleNamespace())  # a server that no test here asks for anything
-    modes_of = build(coding, via="ask", session="s2", units=units).modes
+    modes_of = build(coding, via="ask", session="s2", switches_modes=True).modes
     assert modes_of is not None
     plain = build(coding, via="ask", session="s3").agent
 
