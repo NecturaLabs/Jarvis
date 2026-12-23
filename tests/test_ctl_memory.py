@@ -55,10 +55,21 @@ def environment(tmp_path: Path) -> Path:
     return checkout / ".venv"
 
 
-@pytest.fixture
-def state() -> Path:
-    """The host's own state folder, with memories of several ages."""
+@pytest.fixture(params=["folder", "link"])
+def state(request: pytest.FixtureRequest) -> Path:
+    """The host's own state folder, with memories of several ages.
+
+    Each test runs a second time with the user's state on another drive, which a link leads to.
+    """
     config.save(config.Config())
+    if request.param == "link":
+        above = paths.state_dir().parent
+        drive = above.with_name("another drive")
+        if above.exists():
+            above.rename(drive)
+        else:
+            drive.mkdir(parents=True)
+        above.symlink_to(drive)
     for text, topics, outside, days in MEMORIES:
         at = time.time() - days * DAY_S
         MemoryStore(paths.memory_file(), clock=lambda at=at: at).save(
@@ -407,8 +418,12 @@ def test_a_copy_that_stays_and_a_log_that_cannot_be_written_are_told(
     (state / "audit.jsonl").mkdir()
     out, err, code = _rust(environment, ["forget", "2", "--yes", "--agent"], "")
     answer = json.loads(out)
-    assert (code, err, answer["forgotten"]) == (0, "", [2])
-    assert "the audit log could not be written" in answer["errors"][0]
+    assert (code, err, answer["ok"]) == (1, "", False)
+    assert "the change was made, but the audit log could not be written" in answer["errors"][0]
+    out, err, code = _rust(environment, ["correct", "3", "The owner sails."], "")
+    assert "The owner sails." in out
+    assert "the audit log could not be written" in err
+    assert code == 1
 
 
 def test_the_sandbox_is_left_to_python(environment: Path, state: Path) -> None:

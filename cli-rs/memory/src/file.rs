@@ -31,6 +31,29 @@ pub enum Use {
     Remove,
 }
 
+/// Where the file really is: with the links and dots above it resolved, and none at the file.
+///
+/// A store looks this up once. The file, its copy and SQLite's own files beside it are then in one
+/// folder, also when a link above them is turned meanwhile. What is not there yet stays as named.
+#[cfg(unix)]
+pub fn real(path: &Path) -> PathBuf {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return path.to_owned();
+    };
+    let folder = if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    };
+    let found = folder.canonicalize();
+    found.unwrap_or_else(|_| real(folder)).join(name)
+}
+
+#[cfg(not(unix))]
+pub fn real(path: &Path) -> PathBuf {
+    path.to_owned()
+}
+
 /// The copy of the file as it was before this store changed it.
 pub fn backup(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
@@ -116,8 +139,9 @@ fn check(path: &Path) -> Result<Option<Metadata>, Error> {
     Ok(Some(found))
 }
 
-/// Make an empty file that only the user can read, and the folders above it.
-fn create(path: &Path) -> io::Result<()> {
+/// Make an empty file that only the user can read, and the folders above it. Whatever is at its name
+/// already stays, a link too.
+fn create(path: &Path) -> io::Result<fs::File> {
     let mut folders = fs::DirBuilder::new();
     folders.recursive(true);
     let mut file = fs::OpenOptions::new();
@@ -129,14 +153,10 @@ fn create(path: &Path) -> io::Result<()> {
         file.mode(0o600);
     }
     folders.create(path.parent().unwrap_or(path))?;
-    match file.open(path) {
-        // The other program made it just now.
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        made => made.map(drop),
-    }
+    file.open(path)
 }
 
-/// Whether the file at `path` is still the one that was checked.
+/// Whether the file at `path`, a `real` one, is still the one that was checked.
 #[cfg(unix)]
 fn unchanged(path: &Path, checked: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -144,8 +164,8 @@ fn unchanged(path: &Path, checked: &Metadata) -> bool {
     // SQLite opened the name by itself. On Linux what this process has open on it is looked at too,
     // since the file could have been put back at its name.
     #[cfg(target_os = "linux")]
-    if let (Ok(entries), Ok(name)) = (fs::read_dir("/proc/self/fd"), path.canonicalize()) {
-        let on_it = |entry: &fs::DirEntry| fs::read_link(entry.path()).is_ok_and(|to| to == name);
+    if let Ok(entries) = fs::read_dir("/proc/self/fd") {
+        let on_it = |entry: &fs::DirEntry| fs::read_link(entry.path()).is_ok_and(|to| to == path);
         let mut held = false;
         for entry in entries.flatten().filter(on_it) {
             let Ok(found) = fs::metadata(entry.path()) else {
@@ -170,7 +190,8 @@ fn unchanged(path: &Path, _: &Metadata) -> bool {
 }
 
 /// Run `work` in one transaction on the file, which is opened for it and closed again. None when
-/// nothing was ever kept, unless `work` adds something.
+/// nothing was ever kept, unless `work` adds something. `path` is a `real` one: SQLite is told to
+/// follow no link, anywhere in it.
 pub fn open<T>(
     path: &Path,
     what: Use,
@@ -181,10 +202,16 @@ pub fn open<T>(
         Some(checked) => checked,
         None if what != Use::Add => return Ok(None),
         None => {
-            create(path).map_err(failed("file could not be made"))?;
+            match create(path) {
+                // The other program made it just now.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                made => drop(made.map_err(failed("file could not be made"))?),
+            }
             check(path)?.ok_or_else(|| refused(FILE.at("gone")))?
         }
     };
+    #[cfg(test)]
+    crate::tests::reached("checked");
     let old = |copy: Metadata| {
         let age = SystemTime::now().duration_since(copy.modified().ok()?);
         Some(age.ok()? > BACKUP_KEPT)
@@ -195,6 +222,8 @@ pub fn open<T>(
     // Without CREATE no file is made: at this name there may by now be a link to where none is yet.
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let mut db = Connection::open_with_flags(path, flags)?;
+    #[cfg(test)]
+    crate::tests::watch(&mut db);
     db.busy_timeout(wait)?;
     db.execute_batch("PRAGMA trusted_schema = OFF")?;
     db.query_row("PRAGMA schema_version", [], |_| Ok(()))?; // it reads the header now
@@ -247,8 +276,7 @@ fn copy(db: &mut Connection, path: &Path) -> Result<(), Error> {
     let bytes = db.serialize(MAIN_DB)?;
     let made = drop_backup(path)
         .and_then(|()| create(&backup(path)))
-        .and_then(|()| {
-            let mut file = fs::OpenOptions::new().write(true).open(backup(path))?;
+        .and_then(|mut file| {
             file.write_all(&bytes)?;
             file.sync_all()
         });

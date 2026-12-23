@@ -22,6 +22,7 @@ unicode-normalization = "=0.1.26"
 rustix = { version = "1.1.6", features = ["process"] }
 
 [dev-dependencies]
+rusqlite = { version = "=0.44.0", features = ["hooks", "trace"] }
 # The shared cases hold times to the last bit.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 tempfile = "3"

@@ -25,6 +25,8 @@ from jarvis.longterm.store import (
 from jarvis.operations import request_scope
 from jarvis_host import memoryprogram
 from jarvis_host.memoryprogram import ProgramStore
+from jarvis_host.webchat import memories
+from jarvis_host.webchat.profilefiles import LinkError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -232,3 +234,24 @@ def test_the_copy_goes_before_a_memory_is_said_to_be_gone(tmp_path: Path) -> Non
         "Memory [2] is forgotten. But a copy from before is still in memory.sqlite.backup, which "
         "could not be deleted. Tell the owner in a few words."
     )
+
+
+@pytest.mark.parametrize("linked", ["state", "state/jarvis"])
+def test_no_link_in_a_web_profile_leads_to_the_memories_of_another(
+    tmp_path: Path, linked: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user's own folders may be reached by a link; those of an account may not (ADR 0084)."""
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    memories.memory_store(other).save("The bike of Ann is red.")
+    link = mine / linked
+    link.parent.mkdir(parents=True)
+    link.symlink_to(other / linked)
+    program = Program(lambda: {"memories": [ROW]})
+    monkeypatch.setattr("jarvis_host.toolprogram.shared", lambda _chosen: program)
+    with pytest.raises(LinkError):
+        memories.memory_store(mine)
+    for kind in ("python", "rust"):
+        with pytest.raises(LinkError):
+            memories.recalled(mine, "What colour is the bike of Ann?", ToolsConfig(memory=kind))
+    assert not program.asked
+    assert memories.memory_store(other).count() == 1

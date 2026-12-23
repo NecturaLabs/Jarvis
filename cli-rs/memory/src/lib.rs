@@ -19,7 +19,12 @@ use rank::{Ask, RANKING};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fmt, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    fmt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub const SEARCH_HITS: usize = RANKING.at("search_hits").whole();
 const RECALL_ITEMS: usize = RANKING.at("recall_items").whole();
@@ -218,9 +223,10 @@ pub enum Saved {
 }
 
 /// The memories in one private file.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Store<'a> {
-    pub path: &'a Path,
+    /// Looked up once, so that all one store does is done in one folder.
+    path: PathBuf,
     /// The language of replies, whose grammar words do not count. Empty for English.
     pub language: &'a str,
     /// The time to go by in place of the clock's.
@@ -254,10 +260,10 @@ fn held(db: &Connection, id: i64, read: Read<'_>) -> Done<Memory> {
     Ok(found)
 }
 
-impl<'a> Store<'a> {
-    pub fn new(path: &'a Path) -> Self {
+impl Store<'_> {
+    pub fn new(path: &Path) -> Self {
         Self {
-            path,
+            path: file::real(path),
             language: "",
             now: None,
         }
@@ -269,15 +275,15 @@ impl<'a> Store<'a> {
     }
 
     fn read<T>(&self, work: impl FnOnce(&Connection) -> Done<T>) -> Done<Option<T>> {
-        file::open(self.path, Use::Read, WAIT, work)
+        file::open(&self.path, Use::Read, WAIT, work)
     }
 
     /// Delete the copy made before the first change: words that are gone here must not stay there.
     /// Each change that takes words out has tried it already. The error is for the user, who must
     /// hear it before that the change is done.
     pub fn drop_backup(&self) -> Result<(), String> {
-        file::drop_backup(self.path).map_err(|_| {
-            let copy = backup(self.path);
+        file::drop_backup(&self.path).map_err(|_| {
+            let copy = backup(&self.path);
             let name = copy.file_name().unwrap_or_default().to_string_lossy();
             file::FILE.at("copy").words().replace("{name}", &name)
         })
@@ -399,9 +405,11 @@ impl<'a> Store<'a> {
         let given = given.unwrap_or_default();
         let today = day(now);
         if given.iter().any(|memory| !memory.recalled.contains(&today)) {
+            #[cfg(test)]
+            tests::reached("found");
             // The request does not wait for another program just to note a day. When the file is busy,
             // what was found still stands.
-            let _ = file::open(self.path, Use::Add, Duration::ZERO, |db| {
+            let _ = file::open(&self.path, Use::Add, Duration::ZERO, |db| {
                 for memory in &given {
                     // One corrected or forgotten since has not the words that the request recalled.
                     if held(
@@ -458,7 +466,7 @@ impl<'a> Store<'a> {
         } else {
             Use::Add
         };
-        let saved = file::open(self.path, what, WAIT, |db| {
+        let saved = file::open(&self.path, what, WAIT, |db| {
             let old = new
                 .replaces
                 .map(|(id, read)| held(db, id, read))
@@ -585,7 +593,7 @@ impl<'a> Store<'a> {
 
     /// Delete a memory and give it as it was. Whoever says that it is gone asks `drop_backup` first.
     pub fn forget(&self, id: i64, read: Read<'_>) -> Done<Memory> {
-        let gone = file::open(self.path, Use::Remove, WAIT, |db| {
+        let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
             let gone = held(db, id, read)?;
             db.execute("DELETE FROM memories WHERE id = ?1", [id])?;
             Ok(gone)
@@ -596,7 +604,7 @@ impl<'a> Store<'a> {
 
     /// Delete every memory and say how many there were.
     pub fn clear(&self) -> Done<i64> {
-        let gone = file::open(self.path, Use::Remove, WAIT, |db| {
+        let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
             let count = count(db)?;
             db.execute("DELETE FROM memories", [])?;
             Ok(count)

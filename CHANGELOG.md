@@ -254,7 +254,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   when the voice service does not answer. The same program writes `archive`, and one that is broken off leaves no file. It
   does `forget --everything`, too, which no longer follows a linked `sandbox` folder to the transcripts there.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
-  several memories cannot be forgotten, the audit log now names those that were; before, it named none.
+  several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
+  log cannot be written, the command says so and ends with 1; before, only the log files told of it.
+- `jarvis memory` in the terminal client says that a linked folder is why it cannot use its memories, as when
+  `~/.local/state` is on another drive. It stopped there before, too, with "unable to open database file". The client
+  still keeps nothing behind a link. `jarvisctl` and Jarvis itself do.
 - The terminal client keeps its audit log as the host does. `privacy.keep_days` (30 by default) and
   `privacy.audit_text` now apply to it. A log that reaches 5 MB is moved aside, with five older ones kept, which
   `jarvis archive` and `jarvis forget` include. Two clients never write at once, and secrets in an event are masked.

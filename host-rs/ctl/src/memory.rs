@@ -70,9 +70,14 @@ pub fn answer(asked: &Asked, agent: bool, state: &Path) -> Option<Answer> {
     };
     let changes = matches!(work, Work::Forget(..) | Work::Correct(..));
     let audit = if changes { rules()? } else { Rules::default() };
+    let file = state.join("memory.sqlite");
+    // The user's own folders may be reached by a link, as when they lie on another drive. Where they
+    // are is looked up once, for the memories and the audit log.
+    let state = state.canonicalize().unwrap_or_else(|_| state.to_owned());
     let mut call = Call {
-        state: state.to_owned(),
-        file: state.join("memory.sqlite"),
+        store: Store::new(&state.join("memory.sqlite")),
+        state,
+        file,
         audit,
         agent,
         fields: Map::new(),
@@ -171,7 +176,9 @@ type Done = Result<u8, Error>;
 
 struct Call {
     state: PathBuf,
+    /// The file as the user knows it.
     file: PathBuf,
+    store: Store<'static>,
     audit: Rules,
     /// Whether the answer is one line of JSON.
     agent: bool,
@@ -183,10 +190,6 @@ struct Call {
 }
 
 impl Call {
-    fn store(&self) -> Store<'_> {
-        Store::new(&self.file)
-    }
-
     /// Does the work and says what stopped it. The code is the command's.
     fn end(&mut self, work: Work) -> u8 {
         let done = match work {
@@ -264,8 +267,8 @@ impl Call {
     }
 
     fn newest(&mut self, most: usize) -> Done {
-        let count = self.store().count()?;
-        let found = self.store().newest(most, 0)?;
+        let count = self.store.count()?;
+        let found = self.store.newest(most, 0)?;
         let name = if found.len() as i64 == count {
             "all"
         } else {
@@ -275,16 +278,16 @@ impl Call {
     }
 
     fn search(&mut self, words: &str) -> Done {
-        let count = self.store().count()?;
-        let found = self.store().search(words, KEPT, 0)?;
+        let count = self.store.count()?;
+        let found = self.store.search(words, KEPT, 0)?;
         let whole = found.len() >= SEARCH_DEPTH;
         let name = if whole { "search_whole" } else { "search" };
         Ok(self.list(name, count, &[], &found, line))
     }
 
     fn unused(&mut self, days: u32) -> Done {
-        let count = self.store().count()?;
-        let found = self.store().unused(days.into())?;
+        let count = self.store.count()?;
+        let found = self.store.unused(days.into())?;
         let used = |one: &Memory| line(one) + &said("last_used", &[("day", &day(one.used()))]);
         let days = days.to_string();
         Ok(self.list("unused", count, &[("days", &days)], &found, used))
@@ -316,7 +319,7 @@ impl Call {
     fn forget(&mut self, ids: &[i64], unasked: bool) -> Done {
         let (mut kept, mut missing) = (Vec::new(), Vec::new());
         for &id in ids {
-            match self.store().get(id)? {
+            match self.store.get(id)? {
                 Some(memory) => kept.push(memory),
                 None => missing.push(format!("[{id}]")),
             }
@@ -339,16 +342,16 @@ impl Call {
         }
         let mut gone = Vec::new();
         let done = self.drop_each(&kept, &mut gone);
-        let left = !gone.is_empty() && self.copy_stays();
+        let mut whole = gone.len() == kept.len();
         if !gone.is_empty() {
-            self.note_change("memory_forgotten", &gone);
+            whole &= !self.copy_stays();
+            whole &= self.note_change("memory_forgotten", &gone);
         }
         done?;
-        let all = gone.len() == kept.len();
         self.fields.insert("forgotten".into(), gone.into());
-        let count = self.store().count()?;
+        let count = self.store.count()?;
         self.fields.insert("count".into(), count.into());
-        Ok(u8::from(!all || left))
+        Ok(u8::from(!whole))
     }
 
     /// Asks once at the terminal.
@@ -370,7 +373,7 @@ impl Call {
         for memory in kept {
             let id = memory.id.to_string();
             let stamp = memory.stamp();
-            match self.store().forget(memory.id, shown(memory, &stamp)) {
+            match self.store.forget(memory.id, shown(memory, &stamp)) {
                 Ok(_) => {
                     gone.push(memory.id);
                     self.good(&said("forgot", &[("id", &id)]));
@@ -384,12 +387,12 @@ impl Call {
 
     fn correct(&mut self, id: i64, text: &str, topics: Option<&[String]>) -> Done {
         let number = id.to_string();
-        let Some(old) = self.store().get(id)? else {
+        let Some(old) = self.store.get(id)? else {
             self.wrong("missing", &[("ids", &format!("[{number}]"))]);
             return Ok(1);
         };
         let stamp = old.stamp();
-        let saved = self.store().save(New {
+        let saved = self.store.save(New {
             text,
             topics,
             outside: false,
@@ -417,34 +420,35 @@ impl Call {
             }
             Err(why) => return Err(why),
         };
-        self.note_change("memory_corrected", &[kept.id]);
+        let noted = self.note_change("memory_corrected", &[kept.id]);
         self.good(&said("corrected", &[("line", &line(&kept))]));
         if kept.outside {
             self.note(&said("mark_stays", &[]));
         }
         self.fields.insert("corrected".into(), kept.entry());
-        Ok(u8::from(self.copy_stays()))
+        Ok(u8::from(self.copy_stays() || !noted))
     }
 
     /// Says when a copy from before could not be deleted, which may hold what is gone.
     fn copy_stays(&mut self) -> bool {
-        let left = self.store().drop_backup();
+        let left = self.store.drop_backup();
         if let Err(why) = &left {
             self.fail(why, Some(&said("copy_fix", &[])));
         }
         left.is_err()
     }
 
-    /// Notes a change in the audit log, by number only.
-    fn note_change(&mut self, event: &str, ids: &[i64]) {
+    /// Notes a change in the audit log, by number only, and says when it could not.
+    fn note_change(&mut self, event: &str, ids: &[i64]) -> bool {
         let log = AuditLog {
             state: &self.state,
             rules: self.audit,
         };
         let noted = log.record(&json!({"event": event, "source": "cli", "ids": ids}));
-        if let Err(why) = noted {
+        if let Err(why) = &noted {
             self.fail(&said("no_audit", &[("why", &why.to_string())]), None);
         }
+        noted.is_ok()
     }
 }
 
