@@ -33,6 +33,7 @@ jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }
 jarvis-local = { path = "../../cli-rs/local" }
 jarvis-memory = { path = "../../cli-rs/memory" }
+jarvis-operations = { path = "../operations" }
 jarvis-outgoing = { path = "../../cli-rs/outgoing" }
 jarvis-program = { path = "../program" }
 jarvis-reports = { path = "../reports" }

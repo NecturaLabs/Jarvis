@@ -22,6 +22,7 @@
     "own_files": "One of Jarvis's own files may be read",
     "pdf": "What reads a PDF is installed, and commands may be run",
     "preview": "What is built may be looked at: in coding mode and on the web",
+    "programs": "There are programs that may be opened",
     "raises": "The model may think harder than it begins",
     "recording": "The voice service can record what the PC plays",
     "routed": "Tools are offered by group (`tools = \"routed\"`)",

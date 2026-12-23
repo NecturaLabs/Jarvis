@@ -3,7 +3,7 @@
   "operations": {
     "open_app": {
       "description": "Open a program, only when the owner asked to open it in this request; never to do something else (if Spotify is closed, say so and ask first). `where` is the workspace the owner named, or background (running, out of sight); leave it out when they named none, and it opens on workspace 1.",
-      "offered": {"not_to": ["web"]},
+      "offered": {"not_to": ["web"], "when": ["programs"]},
       "parameters": {
         "type": "object",
         "properties": {

@@ -13,7 +13,6 @@ mod library;
 pub mod log;
 pub mod names;
 mod net;
-pub mod offered;
 mod ops;
 mod play;
 mod player;

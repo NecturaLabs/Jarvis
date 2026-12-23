@@ -17,7 +17,6 @@ getrandom = "=0.4.4"
 http = "=1.6.0"
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-program = { path = "../program" }
-jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-system = { path = "../system" }
 jarvis-tools-web = { path = "../tools-web" }
 jiff = { version = "=1.1.1", default-features = false, features = ["std"] }
@@ -29,5 +28,6 @@ tokio = { version = "=1.54.2", features = ["macros", "rt", "sync", "time"] }
 unicode-properties = { version = "=0.1.5", default-features = false, features = ["general-category"] }
 
 [dev-dependencies]
+jarvis-operations = { path = "../operations" }
 tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "test-util"] }
 url = "=2.5.9"

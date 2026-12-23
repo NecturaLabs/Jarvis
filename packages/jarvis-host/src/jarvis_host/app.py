@@ -20,6 +20,7 @@ from jarvis import (
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.audit import AuditLog
+from jarvis.contract import LIMITS, TEXTS
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -138,7 +139,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-CHARS_PER_REPLY_TOKEN = 8  # generous: the token cap, not this, keeps a reply to length
+CHARS_PER_REPLY_TOKEN: int = LIMITS["reply"][
+    "most_characters_per_token"
+]  # generous: the token cap, not this, keeps a reply to length
 WORDS_PER_TOKEN = 0.5  # a cautious count of English words a reply token holds
 
 type Channel = Literal["voice", "chat"]
@@ -709,9 +712,10 @@ def pc_audio_heard(config: Config) -> str:
     """Say whose audio PC audio is, as `audio.pc_audio_apps` sets it ("what discord plays")."""
     apps = list(config.audio.pc_audio_app_names)
     if not apps:
-        return "everything the PC plays"
-    names = ", ".join(apps[:-1]) + " and " + apps[-1] if len(apps) > 1 else apps[0]
-    return f"what {names} {'play' if len(apps) > 1 else 'plays'}"
+        return TEXTS["pc_audio"]["heard_all"]
+    if len(apps) == 1:
+        return TEXTS["pc_audio"]["heard_one"].format(apps=apps[0])
+    return TEXTS["pc_audio"]["heard_some"].format(apps=", ".join(apps[:-1]) + " and " + apps[-1])
 
 
 def _pc_audio_rule(config: Config, channel: Channel) -> str:
@@ -931,7 +935,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             if "search_transcripts" in offer
             else []
         ),
-        todo_operation(todos or TodoList()),
+        *([todo_operation(todos or TodoList())] if "todo_write" in offer else []),
         *(
             artifact_operations(
                 config.tools, files_boundary(config).workspace, limits.tool_text_chars

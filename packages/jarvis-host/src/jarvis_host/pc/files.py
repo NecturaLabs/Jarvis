@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_CONTENT = 20000
+MAX_CONTENT: int = contract.LIMITS["reply"]["write_file_characters"]
 _LIMITS: dict[str, Any] = contract.FILES["limits"]
 MAX_ENTRIES: int = _LIMITS["entries"]
 MAX_SCANNED: int = _LIMITS[

@@ -42,6 +42,11 @@
     "uploads": 20,
     "uploads_seconds": 600
   },
+  "reply": {
+    "characters_per_token": 3,
+    "most_characters_per_token": 8,
+    "write_file_characters": 20000
+  },
   "reply_picture": {
     "bytes": 524288
   },

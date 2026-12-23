@@ -45,12 +45,12 @@ class _Open:
 
 
 def _elsewhere(path: str) -> Any:  # ruff: ignore[any-type] - any JSON
-    """Return a value of another contract by its path (`schedule.repeats`)."""
+    """Return what another contract has at a path (`schedule.repeats`): of an object, its names."""
     name, *rest = path.split(".")
     value: Any = contract.named(name)
     for step in rest:
         value = value[step]
-    return value
+    return list(value) if isinstance(value, dict) else copy.copy(value)
 
 
 def _read_text(text: str) -> Any:  # ruff: ignore[any-type] - a place alone gives its own value
@@ -60,8 +60,7 @@ def _read_text(text: str) -> Any:  # ruff: ignore[any-type] - a place alone give
         name = alone[1]
         if "." not in name:
             return _Open(operator.itemgetter(name), frozenset({name}))
-        found = _elsewhere(name)
-        return list(found) if isinstance(found, dict) else copy.copy(found)
+        return _elsewhere(name)
     text = _PLACE.sub(
         lambda place: str(_elsewhere(place[1])) if "." in place[1] else place[0], text
     )

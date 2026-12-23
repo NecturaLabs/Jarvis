@@ -14,6 +14,7 @@ use std::{
 use anyhow::ensure;
 use form_urlencoded::Serializer;
 use http::StatusCode;
+use jarvis_operations::of_music;
 use jarvis_program::{pyjson::quoted, request};
 use jarvis_system::until::Until;
 use jarvis_tools_spotify::{
@@ -21,7 +22,7 @@ use jarvis_tools_spotify::{
     api::is_true,
     facts::{FACTS, say},
     names::Item,
-    offered, tokens,
+    tokens,
     world::Computer,
 };
 use jarvis_tools_web::wire::{Later, Opened, Secure, System, Wire};
@@ -369,7 +370,7 @@ impl Api {
             let said = error(StatusCode::PRECONDITION_REQUIRED, "unlinked");
             return Ok(files::shown(asked, said));
         };
-        let Some(operation) = offered::operation(name) else {
+        let Some(operation) = of_music(name, &music.setting) else {
             return refused(&say("account", "unknown", &[("name", &quoted(name))]));
         };
         let args = asked.body.get("args").filter(|args| is_true(Some(args)));
@@ -401,7 +402,7 @@ impl Api {
             let step = (name, Step::Run, &args);
             music.step(&account, &session, login, step).await
         };
-        let work = request::within(asked.request, in_time(work, operation.reads));
+        let work = request::within(asked.request, in_time(work, !operation.side_effect));
         // It may have done something, so nobody else may take it up.
         let said = Handle::current().block_on(work).after_change()?;
         Ok(files::shown(asked, Said::json(StatusCode::OK, &said)))
