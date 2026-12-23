@@ -369,10 +369,14 @@ def test_what_the_chat_holds_stands_before_the_request(both: Both) -> None:
         *_exchange("And the pier?", "At the", stopped=True, memory=STOPPED),
         *_exchange("Thanks.", "You're welcome."),
     ]
-    told = both.ask(said("At noon."), history=history)
+    thinks = {**said("At noon."), "reasoning_content": "The page says so."}
+    told = both.ask(thinks, history=history)
     assert "It is about boats." in told.asked[0] or "Boats." in told.asked[0]
     assert told.memory is not None
     assert cast("dict[str, object]", told.memory)["outside"] == "memory"
+    # Its thinking may repeat the page as Jarvis's own words, so only a clean turn keeps it.
+    assert "thought" not in cast("dict[str, object]", told.memory)
+    assert cast("dict[str, object]", both.ask(thinks).memory)["thought"]
 
 
 def test_a_summary_stands_for_the_exchanges_it_covers(both: Both) -> None:
