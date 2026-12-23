@@ -40,7 +40,7 @@ from jarvis.logline import (
     code,
     event,
 )
-from jarvis.redact import redact
+from jarvis.redact import redact, visible
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -54,6 +54,7 @@ MOST_BYTES = 4 * 1024 * 1024  # in all of them: about a hundredth of what the lo
 MOST_FIELDS = 24
 TEXT_CHARS = 500  # of a message, or of a line that is no JSON
 EXC_CHARS = 8000
+_AHEAD = 4096  # characters read past those, longer than any secret
 CLOCK_S = 3600.0  # how far a program's clock may be off before its time is not believed
 LONGEST_MODULE = 80
 MOST_NUMBER = 2**53
@@ -86,7 +87,9 @@ def _line(value: object) -> str:
 
 
 def _text(value: object, most: int) -> str:
-    return _CONTROLS.sub(" ", redact(str(value)[:most]))
+    # Masked before it is cut: half a login has no shape that shows it. What comes much later is
+    # left out first, so that a long line takes no time.
+    return _CONTROLS.sub(" ", redact(visible(str(value)[: most + _AHEAD])))[:most]
 
 
 def _error(text: str) -> str:

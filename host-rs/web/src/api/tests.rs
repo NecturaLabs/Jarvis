@@ -63,7 +63,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
     let listening = Arc::clone(&link);
     tokio::spawn(async move { listening.listen().await });
     let Hello { accounts, .. } = hello;
-    Arc::new(Api::new(accounts.unwrap(), String::new(), 8, link).unwrap())
+    Arc::new(Api::new(accounts.unwrap(), String::new(), String::new(), 8, link).unwrap())
 }
 
 /// What `profile` hears that asks for all of its workspace, from the page or a computer. Once the
@@ -79,8 +79,11 @@ async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<
         request: String::new(),
         is_from_elsewhere: false,
         navigates: false,
+        is_framed: false,
         head: 0,
         length: None,
+        upgrade: None,
+        abilities: Default::default(),
     };
     let wanted = Wanted {
         path: path.to_owned(),

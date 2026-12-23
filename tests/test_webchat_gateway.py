@@ -1245,6 +1245,28 @@ def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path)
             assert frames[-1] == {"type": "done", "id": 2}
 
 
+def test_the_next_call_may_come_as_soon_as_one_is_done(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = listen.Link.send
+
+    def slowly(link: listen.Link, kind: str, **values: object) -> None:
+        send(link, kind, **values)
+        if kind in {"done", "result"}:  # the computer is faster than what is left to do here
+            assert not threading.Event().wait(0.1)
+
+    monkeypatch.setattr(listen.Link, "send", slowly)
+    with served.computer().chat("cancel,zlib") as ws:
+        ws.receive()
+        for key in (1, 2, 3):
+            ws.send_bytes(zlib.compress(json.dumps(generate(key, stream=True)).encode()))
+            assert said(finish_turn(ws, key)) == "Hi there"
+        served.strata.fail = 500
+        for key in (4, 5):
+            ws.send_json(generate(key, stream=True))
+            assert finish_turn(ws, key)[0]["status"] == 502
+
+
 @dataclass
 class _StubLink:
     sent: list[tuple[str, dict[str, Any]]] = field(default_factory=list)

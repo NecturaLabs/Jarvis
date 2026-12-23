@@ -27,6 +27,8 @@ from jarvis_host.cli import setup as cli_setup
 from jarvis_host.cli import status as cli_status
 from jarvis_host.cli import units as cli_units
 
+PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
+
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -682,7 +684,7 @@ def test_an_unreachable_remote_model_prints_what_failed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    config.save(_remote())
+    config.save(_remote().model_copy(update={"agent": PYTHON}))
     services.write_remote_key(config.load(), KEY)
 
     def refuse(request: httpx.Request) -> httpx.Response:

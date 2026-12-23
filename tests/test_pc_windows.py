@@ -14,6 +14,7 @@ from jarvis.operations import (
     OperationError,
     OperationNudgeError,
     OperationRefusedError,
+    OperationStoppedError,
     Registry,
     Result,
     current_request,
@@ -217,6 +218,49 @@ def test_the_owner_moves_a_fullscreen_window_in_one_call_and_it_stays_fullscreen
     assert ['action = "unset"' in r for r in desktop.ran] == [True, False, False]
     assert "window.move" in desktop.ran[1]
     assert 'action = "set"' in desktop.ran[2]
+
+
+def test_a_fullscreen_window_that_does_not_leave_it_yet_is_uncertain(desktop: FakeDesktop) -> None:
+    desktop.obeys = False  # Hyprland takes the command, and may still do it
+    ops = _ops(desktop)
+
+    with request_scope(foreign=False):
+        slow = _act(ops, program="a_game", action="move", workspace="3")
+        desktop.takes = False
+        refused = _act(ops, program="a_game", action="move", workspace="3")
+
+    assert slow.text.startswith("Uncertain: ")
+    assert (slow.ok, slow.acted) == (False, True)
+    assert refused.text.startswith("Failed: ")
+    assert (refused.ok, refused.acted) == (False, False)
+    assert len(desktop.ran) == 2
+
+
+@pytest.mark.parametrize("program", ["discord", "a_game"])
+def test_no_window_is_changed_for_a_request_that_ended(desktop: FakeDesktop, program: str) -> None:
+    ops = _ops(desktop)
+    ended = False
+
+    with request_scope(foreign=False, cancelled=lambda: ended):
+        bound = ops.bind({"program": program, "action": "move", "workspace": "3"})
+        ended = True
+        with pytest.raises(OperationStoppedError, match="before it began"):
+            ops.act(bound)
+
+    assert desktop.ran == []
+
+
+def test_no_window_is_closed_for_a_request_that_ended(desktop: FakeDesktop) -> None:
+    ops = _ops(desktop)
+    ended = False
+
+    with request_scope(foreign=False, cancelled=lambda: ended):
+        bound = ops.bind_close({"program": "discord"})
+        ended = True
+        with pytest.raises(OperationStoppedError, match="before it began"):
+            ops.close(bound)
+
+    assert desktop.ran == []
 
 
 def test_a_fullscreen_window_already_there_is_left_alone(desktop: FakeDesktop) -> None:

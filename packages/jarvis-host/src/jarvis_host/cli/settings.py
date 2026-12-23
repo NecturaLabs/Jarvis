@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import cliout, config, paths
+from jarvis import cliout, config, contract, paths
 from jarvis.audit import AuditLog
 from jarvis_host import control, languages, voices
 from jarvis_host.app import spotify_operations
@@ -20,6 +20,10 @@ if TYPE_CHECKING:
     from jarvis.policy import OpClass
 
 
+# What is said of a setting, by name.
+_SHOWN: dict[str, str] = contract.jarvisctl()["shown"]["said"]
+
+
 def cmd_speed(args: argparse.Namespace) -> int:
     """Show or set how fast Jarvis speaks."""
     cfg = load_config()
@@ -27,9 +31,9 @@ def cmd_speed(args: argparse.Namespace) -> int:
         audio = cfg.audio.model_copy(update={"speech_speed": args.value})
         before, cfg = cfg, cfg.model_copy(update={"audio": audio})
         config.save(cfg, base=before)
-        print(f"speech speed: {cfg.audio.speech_speed:g}")
+        print(_SHOWN["speed"].format(speed=f"{cfg.audio.speech_speed:g}"))
         return _applied_speech()
-    print(f"speech speed: {cfg.audio.speech_speed:g}")
+    print(_SHOWN["speed"].format(speed=f"{cfg.audio.speech_speed:g}"))
     return 0
 
 
@@ -189,7 +193,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
     if args.words is not None:
         update["wake_words"] = args.words
     if not update:
-        print(f"wake word: {_wake_summary(cfg.audio)}")
+        print(_SHOWN["wake"].format(summary=_wake_summary(cfg.audio)))
         _print_wake_models(cfg)
         return 0
     new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
@@ -199,7 +203,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
         print(f"jarvis: wake value refused: {exc}", file=sys.stderr)
         return 2
     config.save(new, base=cfg)
-    print(f"wake word: {_wake_summary(new.audio)}")
+    print(_SHOWN["wake"].format(summary=_wake_summary(new.audio)))
     _print_wake_models(new)
     if new.audio.wake_engine == "azure" and not Path(new.audio.azure_keyword_model).is_file():
         print(
@@ -211,13 +215,14 @@ def cmd_wake(args: argparse.Namespace) -> int:
 
 def _wake_summary(audio: config.AudioConfig) -> str:
     if audio.wake_engine == "azure":
-        return f"Azure keyword model {audio.azure_keyword_model or '(not set)'}"
+        return _SHOWN["azure"].format(model=audio.azure_keyword_model or _SHOWN["azure_not_set"])
     own = "".join(
-        f"; {name} {audio.wake_thresholds[name]}"
+        _SHOWN["livekit_own"].format(name=name, threshold=audio.wake_thresholds[name])
         for name in audio.wake_words
         if name in audio.wake_thresholds
     )
-    return f"LiveKit {', '.join(audio.wake_words)} (threshold {audio.wake_threshold}{own})"
+    words = ", ".join(audio.wake_words)
+    return _SHOWN["livekit"].format(words=words, threshold=audio.wake_threshold, own=own)
 
 
 def _print_wake_models(cfg: config.Config) -> None:
@@ -229,11 +234,12 @@ def _print_wake_models(cfg: config.Config) -> None:
         if path.is_file() and re.fullmatch(config.WAKE_WORD_PATTERN, path.stem)
     )
     for name in sorted({*found, *cfg.audio.wake_words}):
-        state = "on" if name in cfg.audio.wake_words else "off"
+        line = _SHOWN["wake_on" if name in cfg.audio.wake_words else "wake_off"]
         own = cfg.audio.wake_thresholds.get(name)
-        threshold = "" if own is None else f" (threshold {own})"
-        missing = "" if name in found else f" (no file {folder / name}{WAKE_SUFFIX})"
-        print(f"  {state:3} {name}{threshold}{missing}")
+        threshold = "" if own is None else _SHOWN["wake_own"].format(threshold=own)
+        file = f"{folder / name}{WAKE_SUFFIX}"
+        missing = "" if name in found else _SHOWN["wake_no_file"].format(file=file)
+        print(line.format(name=name, threshold=threshold, missing=missing))
 
 
 def cmd_language(args: argparse.Namespace) -> int:

@@ -54,6 +54,12 @@ pub struct Share {
 }
 
 impl Share {
+    /// Whether a file that last changed at `changed` surely is what was approved. Its own time may lag
+    /// behind the clock by a moment.
+    pub fn is_since(&self, changed: f64) -> bool {
+        self.mode == Mode::Private || changed + 1.0 < self.updated
+    }
+
     /// What it is called on its page.
     pub fn name(&self) -> &str {
         match self.title.as_str() {

@@ -13,6 +13,7 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from jarvis import contract
+from jarvis_host.webchat.artifact_document import RIGHTS
 
 if TYPE_CHECKING:
     from jarvis_host.webchat.artifact_store import ArtifactShare, ViewerIdentity
@@ -156,6 +157,11 @@ def _page_shell(title: str, body: str, *, header_right: str = "") -> bytes:
     return page.encode("utf-8")
 
 
+def document_address(share: ArtifactShare) -> str:
+    """Give the address of a shared HTML artifact's own document."""
+    return f"/a/{share.id}/document"
+
+
 def _who(viewer: ViewerIdentity) -> str:
     return html.escape(viewer.email or viewer.discord_id or viewer.name)
 
@@ -167,7 +173,7 @@ def render_artifact_page(
     content: str,
     viewer: ViewerIdentity | None = None,
 ) -> bytes:
-    """Render a read-only viewer page for markdown, sandboxed HTML, or code."""
+    """Render a read-only viewer page for markdown, code, or HTML in a frame of its own address."""
     label = share.title or share.path.rsplit("/", 1)[-1]
     title = html.escape(label)
     shown = render_markdown_html(content) if kind == "markdown" else html.escape(content)
@@ -178,7 +184,9 @@ def render_artifact_page(
         title=title,
         path=html.escape(share.path),
         kind=html.escape(kind),
-        content=_PAGES.get(kind, _PAGES["code"]).format(title=title, content=shown),
+        content=_PAGES.get(kind, _PAGES["code"]).format(
+            title=title, content=shown, rights=RIGHTS, address=document_address(share)
+        ),
     )
     return _page_shell(label, body, header_right=right)
 

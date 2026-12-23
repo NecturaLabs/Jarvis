@@ -1334,7 +1334,9 @@ dependencies = [
 name = "jarvis-secrets"
 version = "0.1.0"
 dependencies = [
+ "jarvis-contracts",
  "regex",
+ "serde_json",
 ]
 
 [[package]]
@@ -1347,6 +1349,7 @@ dependencies = [
  "ignore",
  "jarvis-contracts",
  "jarvis-engine",
+ "jarvis-secrets",
  "jarvis-windows-counters",
  "jiff",
  "open",

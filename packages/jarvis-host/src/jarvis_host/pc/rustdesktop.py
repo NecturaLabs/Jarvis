@@ -7,32 +7,85 @@ shown (the numbers of `pc_windows`), and all of it for when there is no program.
 
 from __future__ import annotations
 
+import contextlib
 import logging
-from typing import TYPE_CHECKING, Any, Final, Literal, Self, override
+import os
+import re
+import stat
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, Literal, Self, cast, override
 
 from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator
 
+from jarvis import contract
 from jarvis.config import AppConfig
-from jarvis.operations import OperationError
+from jarvis.operations import (
+    OperationError,
+    OperationNudgeError,
+    OperationRefusedError,
+    OperationStoppedError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
+from jarvis.policy import Origin
 from jarvis_host.pc import hyprland
+from jarvis_host.pc.apps import STEAM_ONCE, AppOps, PageOps
 from jarvis_host.pc.desktopapps import application_dirs, installed_apps
+from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED
+from jarvis_host.pc.screenshot import MAX_PICTURE_BYTES, ScreenshotOps, Taken
 from jarvis_host.pc.steamgames import steam_games, steam_roots
-from jarvis_host.pc.windows import Seen, Win, WindowOps
+from jarvis_host.pc.windows import UNNAMED, Seen, Win, WindowOps, naming
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from jarvis.config_tools import ToolsConfig
+    from jarvis.operations import Request
+    from jarvis.pictures import PictureCache
     from jarvis_host.toolprogram import ToolProgram
 
 LOG = logging.getLogger(__name__)
 SESSION: Final = "desktop"  # the program keeps nothing between two calls
-WITHIN_S: Final = 10.0  # for a program that hangs: Hyprland has half a second for each step
+# How long a program that hangs is waited for. What leaves something behind has less than that to
+# begin it, so that the program says by itself that it is too late.
+WITHIN_S: Final = {
+    "pc_windows": 10.0,
+    "installed_programs": 10.0,
+    "pc_screenshot": 60.0,
+    "check_app": 10.0,
+    "open_app": 45.0,
+    "open_url": 20.0,
+    "check_window": 10.0,
+    "pc_window": 45.0,
+    "check_close": 10.0,
+    "pc_window_close": 20.0,
+}
+PICTURE_S: Final = 30.0
+BEGIN_S: Final = 10.0
+LOST: Final = "the tool program ended or hung after it was told to do it"
+# What the programs that take and copy a picture need to find the screen.
+SCREEN: Final = ("PATH", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "TMPDIR")
 
 
 class _Failed(BaseModel):
-    """The desktop did not answer the program."""
+    """Why the program did not do it, and what it knew by then."""
 
-    kind: Literal["operation"]
+    kind: Literal["operation", "refused", "stopped", "uncertain"]
     text: str
+    note: str
+    outside: bool  # `text` holds a program's own words
+
+    def error(self) -> OperationError | OperationStoppedError | UncertainOutcomeError:
+        """Return the error that Python itself would have raised."""
+        if self.kind == "stopped":
+            return OperationStoppedError(self.text)
+        if self.kind == "uncertain":
+            return UncertainOutcomeError(self.text)
+        kind = OperationRefusedError if self.kind == "refused" else OperationError
+        origin = Origin.PROCESS if self.outside else Origin.TOOL_STATUS
+        return kind(self.text, origin=origin, note=self.note)
 
 
 class _Windows(BaseModel):
@@ -51,7 +104,71 @@ class _Windows(BaseModel):
         return self
 
 
+class _Taken(BaseModel):
+    """A screenshot that the program saved."""
+
+    path: str
+    what: str
+    copied: bool
+
+
+class _Nudge(BaseModel):
+    text: str
+    note: str
+
+
+class _Checked(BaseModel):
+    """The program may be opened, once the model has read the nudge, if there is one."""
+
+    nudge: _Nudge | None
+
+
+class _Opened(BaseModel):
+    """What came of opening a program."""
+
+    text: str
+    note: str
+    spoken: str
+    ok: bool
+    outside: bool
+
+
+class _Handed(BaseModel):
+    text: str
+
+
+class _Bound(BaseModel):
+    """The window that a call is about, as the owner is told of it."""
+
+    address: str
+    stable: str
+    app: str
+    title: str
+
+
+class _MayChange(BaseModel):
+    """The window may be changed or closed, unless the owner did not ask for what it `leaves`."""
+
+    window: _Bound
+    leaves: bool
+
+
+class _Changed(BaseModel):
+    """What came of changing or closing a window."""
+
+    text: str
+    note: str
+    ok: bool
+    acted: bool
+
+
 _WINDOWS: Final = TypeAdapter(_Windows)
+_TAKEN: Final = TypeAdapter(_Taken)
+_CHECKED: Final = TypeAdapter(_Checked)
+_OPENED: Final = TypeAdapter(_Opened)
+_HANDED: Final = TypeAdapter(_Handed)
+_MAY_CHANGE: Final = TypeAdapter(_MayChange)
+_CHANGED: Final = TypeAdapter(_Changed)
 _PROGRAMS: Final = TypeAdapter(dict[str, AppConfig])
 
 
@@ -67,22 +184,105 @@ def _ask[T](
     These calls only read, so what the program had when it ended is read again.
     """
     try:
-        said = program.call(name, args, session=SESSION, within=WITHIN_S, setting=setting)
+        said = program.call(name, args, session=SESSION, within=WITHIN_S[name], setting=setting)
     except TimeoutError:
         return None
-    if not said:
+    if said is None or said == {}:
         return None
-    try:
-        if "failed" in said:
-            return _Failed.model_validate(said["failed"])
-        return form.validate_python(said.get("done"))
-    except ValidationError:  # its message may hold a window's title
+    if (answer := _read(said, form)) is None:
         LOG.warning("an answer of jarvis-tools to %s has another form; Python answers", name)
+    return answer
+
+
+def _act[T](  # ruff: ignore[too-many-parameters] - as `_ask`, and what stops it
+    program: ToolProgram,
+    name: str,
+    args: dict[str, Any],
+    setting: dict[str, Any],
+    form: TypeAdapter[T],
+    *,
+    stopped: Callable[[], bool] | None = None,
+) -> T | _Failed | None:
+    """Return what came of a call that leaves something behind, or None when it was not begun.
+
+    Raises:
+        UncertainOutcomeError: the program had the call, and gave no answer that can be read. It may
+            have done it, so nobody does it again.
+    """
+    try:
+        said = program.call(
+            name, args, session=SESSION, within=WITHIN_S[name], setting=setting, stopped=stopped
+        )
+    except TimeoutError as exc:
+        raise UncertainOutcomeError(LOST) from exc
+    if said is None:
         return None
+    if (answer := _read(said, form)) is None:
+        raise UncertainOutcomeError(LOST)
+    return answer
+
+
+def _read[T](said: object, form: TypeAdapter[T]) -> T | _Failed | None:
+    """Return the program's answer, or None for one in another form.
+
+    What is wrong with it is not said: that may hold a window's title.
+    """
+    if not isinstance(said, dict):
+        return None
+    answer = cast("dict[str, object]", said)
+    with contextlib.suppress(ValidationError):
+        if "failed" in answer:
+            return _Failed.model_validate(answer["failed"])
+        return form.validate_python(answer.get("done"))
+    return None
+
+
+def _about(request: Request) -> dict[str, Any]:
+    """Return the setting of a call that looks at a window, changes it or closes it."""
+    return {
+        "caller": _caller(),
+        "socket": _socket(),
+        "outside": bool(request.outside - LISTING_OR_REMEMBERED),
+        **_folders(),
+    }
+
+
+def _done[T](found: T | _Failed) -> T:
+    """Return what the program did. What it did not do is raised, as Python itself would have."""
+    if isinstance(found, _Failed):
+        raise found.error()
+    return found
+
+
+def _socket() -> str | None:
+    path = hyprland.socket_path()
+    return None if path is None else str(path)
+
+
+def _until(seconds: float) -> float:
+    """Return when that is, by the clock that also runs while the PC sleeps."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) + seconds
+
+
+def _caller() -> dict[str, Any] | None:
+    """Return whose request this is. The program refuses by itself what is not the owner's."""
+    request = current_request()
+    if request is None:
+        return None
+    return {
+        "foreign": request.foreign,
+        "sandboxed": request.sandboxed,
+        "noted": request.noted,
+        "scheduled": request.scheduled,
+        "overlap": request.pc_overlap,
+    }
 
 
 class RustWindows(WindowOps):
-    """The window tools, whose list is the program's."""
+    """The window tools, whose list is the program's, and what is done to a window.
+
+    Python keeps which window a number names, and which refusal a request had already.
+    """
 
     def __init__(self, program: ToolProgram) -> None:
         """Use `program`; the rest is as for `WindowOps`."""
@@ -91,14 +291,240 @@ class RustWindows(WindowOps):
 
     @override
     def look(self, args: dict[str, Any]) -> Seen:
-        path = hyprland.socket_path()
-        setting = {"socket": None if path is None else str(path)}
-        found = _ask(self._program, "pc_windows", args, setting, _WINDOWS)
+        found = _ask(self._program, "pc_windows", args, {"socket": _socket()}, _WINDOWS)
         if found is None:
             return super().look(args)
-        if isinstance(found, _Failed):
-            raise OperationError(found.text)
+        found = _done(found)
         return Seen(found.text, found.note, found.rows, found.windows)
+
+    def _whose(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Return the window a call names, for the program: as it was listed, or by its program.
+
+        Raises:
+            OperationError: it names none, or a number that this request was not shown.
+        """
+        if "window" not in args:
+            if "program" not in args:
+                raise OperationError(UNNAMED)
+            return {"program": str(args["program"])}
+        listed = self.listed(int(args["window"])).identity
+        return {"window": [listed.address, listed.stable, listed.klass, listed.pid]}
+
+    @override
+    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+        request = self.owner_request()
+        action = str(args["action"])
+        moves = {"workspace": self.moved_to(args)} if action == "move" else {}
+        asked = {"named": self._whose(args), "action": action, **moves}
+        found = _ask(self._program, "check_window", asked, _about(request), _MAY_CHANGE)
+        if found is None:
+            return super().bind(args)
+        found = _done(found)
+        if found.leaves:
+            self.asked_for(request, found.window.address, found.window.app)
+        window = found.window.model_dump(exclude={"stable"})
+        return {**naming(args), "action": action, **moves, **window}
+
+    @override
+    def act(self, args: dict[str, Any]) -> Result:
+        bound = args if "address" in args else self.bind(args)
+        request = self.owner_request()
+        asked = {"named": self._whose(bound), "action": bound["action"], "bound": bound["address"]}
+        if bound["action"] == "move":
+            asked["workspace"] = self.moved_to(bound)
+        done = self._do("pc_window", asked, request)
+        return super().act(bound) if done is None else done
+
+    @override
+    def bind_close(self, args: dict[str, Any]) -> dict[str, Any]:
+        request = self.may_close()
+        asked = {"named": self._whose(args)}
+        found = _ask(self._program, "check_close", asked, _about(request), _MAY_CHANGE)
+        if found is None:
+            return super().bind_close(args)
+        return {**naming(args), **_done(found).window.model_dump()}
+
+    @override
+    def close(self, args: dict[str, Any]) -> Result:
+        bound = args if "address" in args else self.bind_close(args)
+        request = self.may_close()
+        window = {name: str(bound.get(name, "")) for name in _Bound.model_fields}
+        asked = {"named": self._whose(bound), "bound": window}
+        done = self._do("pc_window_close", asked, request)
+        return super().close(bound) if done is None else done
+
+    def _do(self, name: str, asked: dict[str, Any], request: Request) -> Result | None:
+        """Have the program change or close a window; None when it did not begin."""
+        setting = {**_about(request), "until": _until(BEGIN_S)}
+        done = _act(self._program, name, asked, setting, _CHANGED, stopped=request.cancelled)
+        if done is None:
+            return None
+        done = _done(done)
+        return Result(done.text, Origin.PROCESS, ok=done.ok, acted=done.acted, note=done.note)
+
+
+class RustScreenshots(ScreenshotOps):
+    """`pc_screenshot`, whose picture the program takes, saves and copies.
+
+    Python shows it in the chat and to the model, and takes those of a screen watch.
+    """
+
+    def __init__(
+        self,
+        program: ToolProgram,
+        windows: WindowOps,
+        folder: Path,
+        *,
+        shown_pictures: PictureCache | None = None,
+    ) -> None:
+        """Use `program`; the rest is as for `ScreenshotOps`."""
+        super().__init__(windows, folder, shown_pictures=shown_pictures)
+        self._program = program
+
+    @override
+    def take(self, args: dict[str, Any]) -> Taken:
+        stamp = self.stamp()
+        asked = {**args, "stamp": stamp}
+        if args["of"] != "window":
+            asked.pop("window", None)
+        elif args.get("window") is not None:
+            listed = self._windows.listed(int(args["window"])).identity
+            asked["window"] = [listed.address, listed.stable, listed.klass, listed.pid]
+        setting = {
+            "caller": _caller(),
+            "socket": _socket(),
+            "folder": str(folder := self._folder.absolute()),
+            "environment": {name: os.environ[name] for name in SCREEN if name in os.environ},
+            "largest": MAX_PICTURE_BYTES,
+            "until": _until(PICTURE_S),
+        }
+        request = current_request()
+        stopped = None if request is None else request.cancelled
+        done = _act(self._program, "pc_screenshot", asked, setting, _TAKEN, stopped=stopped)
+        if done is None:
+            return super().take(args)
+        done = _done(done)
+        path = Path(done.path)
+        if path.parent != folder or not _is_named(path.name, stamp):
+            raise UncertainOutcomeError(LOST)
+        names_program = args["of"] in {"window", "active_window"}
+        what = done.what if names_program else self.place(args)
+        try:
+            data = _picture(path)
+        except OSError as exc:
+            raise OperationError(contract.DESKTOP["said"]["screenshot"]["unsaved"]) from exc
+        return Taken(path, what, names_program, done.copied, data)
+
+
+def _is_named(name: str, stamp: str) -> bool:
+    """Whether a file has the name of a picture taken at `stamp`."""
+    return re.fullmatch(rf"screenshot-{re.escape(stamp)}(-[1-9][0-9]?)?\.png", name) is not None
+
+
+def _picture(path: Path) -> bytes:
+    """Return a saved picture. It waits for no pipe, follows no link and reads no endless file.
+
+    Raises:
+        OSError: it cannot be read, or is none of the program's.
+    """
+    file = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(file, "rb") as picture:
+        if not stat.S_ISREG(os.fstat(file).st_mode):
+            msg = "no regular file"
+            raise OSError(msg)
+        data = picture.read(MAX_PICTURE_BYTES + 1)
+    if len(data) > MAX_PICTURE_BYTES:
+        msg = "too large"
+        raise OSError(msg)
+    return data
+
+
+class RustApps(AppOps):
+    """`open_app`, whose program the Rust program finds, starts and sees open.
+
+    Python keeps which refusal a request had already.
+    """
+
+    def __init__(
+        self,
+        program: ToolProgram,
+        apps: Mapping[str, AppConfig],
+        *,
+        installed: Callable[[], Mapping[str, AppConfig]] | None = None,
+    ) -> None:
+        """Use `program`, which reads the installed programs itself; the rest is as for `AppOps`."""
+        super().__init__(apps, installed=installed)
+        self._program = program
+        self._with_installed = installed is not None
+
+    def _setting(self, request: Request) -> dict[str, Any]:
+        return {
+            "caller": _caller(),
+            "socket": _socket(),
+            "apps": {name: app.model_dump() for name, app in self.apps.items()},
+            "installed": self._with_installed,
+            "words": request.words,
+            **_folders(),
+        }
+
+    @override
+    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+        request = self.allowed()
+        found = _ask(self._program, "check_app", args, self._setting(request), _CHECKED)
+        if found is None:
+            return super().bind(args)
+        found = _done(found)
+        if found.nudge is not None and request.refuse_once(STEAM_ONCE):
+            raise OperationNudgeError(found.nudge.text, note=found.nudge.note)
+        return args
+
+    @override
+    def open_app(self, args: dict[str, Any]) -> Result:
+        request = self.allowed()
+        setting = {**self._setting(request), "until": _until(BEGIN_S)}
+        done = _act(self._program, "open_app", args, setting, _OPENED, stopped=request.cancelled)
+        if done is None:
+            return super().open_app(args)
+        done = _done(done)
+        origin = Origin.PROCESS if done.outside else Origin.TOOL_STATUS
+        return Result(
+            done.text, origin, ok=done.ok, spoken=done.spoken, note=done.note, acted=not done.ok
+        )
+
+
+class RustPages(PageOps):
+    """`open_url`, whose address the Rust program gives to the browser.
+
+    Python says which addresses may be opened; the program looks at the address once more.
+    """
+
+    def __init__(self, program: ToolProgram, address: Callable[[dict[str, Any]], str]) -> None:
+        """Use `program`; the rest is as for `PageOps`."""
+        super().__init__(address)
+        self._program = program
+
+    @override
+    def hand_over(self, url: str) -> str:
+        setting = {
+            "caller": _caller(),
+            "socket": _socket(),
+            "until": _until(BEGIN_S),
+            **_folders(),
+        }
+        request = current_request()
+        stopped = None if request is None else request.cancelled
+        done = _act(self._program, "open_url", {"url": url}, setting, _HANDED, stopped=stopped)
+        if done is None:
+            return super().hand_over(url)
+        return _done(done).text
+
+
+def _folders() -> dict[str, list[str]]:
+    """Return where installed programs and Steam's games are listed, for a call's setting."""
+    return {
+        "entries": [str(folder.absolute()) for folder in application_dirs()],
+        "steam": [str(root.absolute()) for root in steam_roots()],
+    }
 
 
 def _program(tools: ToolsConfig) -> ToolProgram | None:
@@ -116,18 +542,41 @@ def window_ops(tools: ToolsConfig) -> WindowOps:
     return WindowOps() if program is None else RustWindows(program)
 
 
+def screenshot_ops(
+    tools: ToolsConfig, windows: WindowOps, folder: Path, shown: PictureCache | None = None
+) -> ScreenshotOps:
+    """Return `pc_screenshot` as `[tools] desktop` says."""
+    program = _program(tools)
+    if program is None:
+        return ScreenshotOps(windows, folder, shown_pictures=shown)
+    return RustScreenshots(program, windows, folder, shown_pictures=shown)
+
+
 def installed_programs(tools: ToolsConfig) -> dict[str, AppConfig]:
     """Return what `open_app` may open beyond `[apps]`: desktop entries, then Steam's games.
 
     A desktop entry wins over a game of the same name: it is the shortcut the owner made for it.
     """
-    entries, steam = application_dirs(), steam_roots()
     if (program := _program(tools)) is not None:
-        setting = {
-            "entries": [str(folder.absolute()) for folder in entries],
-            "steam": [str(root.absolute()) for root in steam],
-        }
-        found = _ask(program, "installed_programs", {}, setting, _PROGRAMS)
+        found = _ask(program, "installed_programs", {}, _folders(), _PROGRAMS)
         if isinstance(found, dict):
             return found
-    return {**steam_games(steam), **installed_apps(entries)}
+    return {**steam_games(steam_roots()), **installed_apps(application_dirs())}
+
+
+def app_ops(
+    tools: ToolsConfig,
+    apps: Mapping[str, AppConfig],
+    installed: Callable[[], Mapping[str, AppConfig]] | None,
+) -> AppOps:
+    """Return `open_app` as `[tools] desktop` says."""
+    program = _program(tools)
+    if program is None:
+        return AppOps(apps, installed=installed)
+    return RustApps(program, apps, installed=installed)
+
+
+def page_ops(tools: ToolsConfig, address: Callable[[dict[str, Any]], str]) -> PageOps:
+    """Return `open_url` as `[tools] desktop` says."""
+    program = _program(tools)
+    return PageOps(address) if program is None else RustPages(program, address)

@@ -21,7 +21,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
-from jarvis_host.webchat import download, toolhost, worker
+from jarvis_host.webchat import childio, download, toolhost, webconfig
 from jarvis_host.webchat.proof import Proof
 
 if TYPE_CHECKING:
@@ -80,7 +80,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
     files = config.FilesConfig(
         workspace=str(root), read_roots=roots, write_roots=roots, hidden_allow=[]
     )
-    monkeypatch.setattr(worker, "web_files", lambda _: files)
+    monkeypatch.setattr(webconfig, "web_files", lambda _: files)
     began: list[tuple[int, threading.Thread]] = []
     ends: list[TextIO] = []
 
@@ -89,7 +89,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         ends.append(os.fdopen(read, encoding="utf-8"))
         monkeypatch.setattr("sys.stdin", ends[-1])
         host = Host(root, write)
-        monkeypatch.setattr(worker, "emit", host.said.put)
+        monkeypatch.setattr(childio, "emit", host.said.put)
         thread = threading.Thread(target=toolhost.serve, args=(host.hear,), daemon=True)
         began.append((write, thread))
         host.send(words="Save the tides.", run_id="ab" * 16, **setup)

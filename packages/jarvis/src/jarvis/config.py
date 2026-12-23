@@ -179,8 +179,8 @@ class RequestConfig(_Section):
 class AgentConfig(RequestConfig):
     """How much one spoken request may do, and what works out the requests of every channel.
 
-    With `engine = "rust"` the program `jarvis-engine` does, but for words heard in PC audio
-    (ADR 0071). `engine_program` names it; empty: the one built in the checkout.
+    With `engine = "rust"` the program `jarvis-engine` does (ADR 0071). `engine_program` names it;
+    empty: the one built in the checkout.
     """
 
     engine: Literal["python", "rust"] = "rust"

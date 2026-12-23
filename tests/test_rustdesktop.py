@@ -40,6 +40,7 @@ WINDOW = {
     "game": False,
 }
 ROW = '1. kitty: "A shell" (on workspace 2)'
+FAILED = {"kind": "operation", "text": "No list.", "note": "", "outside": False}
 FOUND = {
     "text": f"Open windows:\n{ROW}",
     "note": "Use them.",
@@ -94,7 +95,7 @@ def test_a_row_that_was_cut_is_not_taken_from_the_programs_list_either(program: 
 def test_windows_the_program_cannot_read_are_an_error_and_not_asked_for_again(
     program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    script = program("answer(hear(), failed={'kind': 'operation', 'text': 'No list.'})")
+    script = program(f"answer(hear(), failed={FAILED!r})")
     monkeypatch.setattr(hyprland, "listing", lambda *_: pytest.fail("Python asked too"))
 
     with request_scope(foreign=False), pytest.raises(OperationError, match=r"No list\."):
@@ -105,7 +106,7 @@ def test_windows_the_program_cannot_read_are_an_error_and_not_asked_for_again(
 def test_python_lists_the_windows_when_the_program_does_not(
     program: Make, monkeypatch: pytest.MonkeyPatch, body: str
 ) -> None:
-    monkeypatch.setattr(rustdesktop, "WITHIN_S", 0.5)
+    monkeypatch.setitem(rustdesktop.WITHIN_S, "pc_windows", 0.5)
     monitor: dict[str, object] = {"id": 0, "name": "DP-1", "x": 0, "y": 0, "width": 9}
     monitor |= {"height": 9, "scale": 1.0, "activeWorkspace": {"address": "2"}}
     _answers(monkeypatch, clients=[], monitors=[monitor])
@@ -118,11 +119,13 @@ def test_python_lists_the_windows_when_the_program_does_not(
 
 GOOD: dict[str, Any] = {"command": ["a"], "window": "a"}
 NONE: dict[str, Any] = {"text": "No windows are open.", "note": "", "rows": [], "windows": []}
-UNFIT: list[dict[str, Any]] = [
+UNFIT: list[Any] = [
     {},
+    [1],
+    "x",
     {"failed": {}},
-    {"failed": {"kind": "odd", "text": "x"}},
-    {"failed": {"kind": "operation"}},
+    {"failed": {**FAILED, "kind": "odd"}},
+    {"failed": {**FAILED, "outside": None}},
     {"failed": "x"},
     {"done": None},
     {"done": []},
@@ -135,9 +138,9 @@ UNFIT: list[dict[str, Any]] = [
 
 @pytest.mark.parametrize("said", UNFIT)
 def test_python_lists_the_windows_when_the_programs_answer_has_another_form(
-    program: Make, monkeypatch: pytest.MonkeyPatch, said: dict[str, Any]
+    program: Make, monkeypatch: pytest.MonkeyPatch, said: object
 ) -> None:
-    script = program(f"answer(hear(), **{said!r})")
+    script = program(f"reply(hear(), {said!r})")
     monkeypatch.setattr(WindowOps, "look", lambda *_: Seen(**NONE))
     ops = RustWindows(script.link)
 
@@ -166,9 +169,9 @@ def test_python_lists_the_windows_when_the_programs_answer_has_another_form(
     ],
 )
 def test_python_finds_the_programs_when_the_programs_answer_has_another_form(
-    program: Make, monkeypatch: pytest.MonkeyPatch, said: dict[str, Any]
+    program: Make, monkeypatch: pytest.MonkeyPatch, said: object
 ) -> None:
-    script = program(f"answer(hear(), **{said!r})")
+    script = program(f"reply(hear(), {said!r})")
     monkeypatch.setattr(toolprogram, "shared", lambda _path: script.link)
     monkeypatch.setattr(rustdesktop, "application_dirs", list)
     monkeypatch.setattr(rustdesktop, "steam_roots", list)
@@ -199,3 +202,9 @@ def test_the_setting_chooses_who_lists_windows_and_programs(
         "entries": [str(tmp_path / "entries")],
         "steam": [str(tmp_path / "steam")],
     }
+
+
+def test_a_program_that_hangs_keeps_a_list_ten_seconds_and_a_picture_longer() -> None:
+    assert rustdesktop.WITHIN_S["pc_windows"] == 10
+    assert rustdesktop.WITHIN_S["installed_programs"] == 10
+    assert rustdesktop.WITHIN_S["pc_screenshot"] / 1.5 > rustdesktop.PICTURE_S
