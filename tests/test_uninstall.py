@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis_host import installed, services, update
 from jarvis_host.cli import main
 from jarvis_host.cli import setup as cli_setup
@@ -68,6 +68,12 @@ def _touch(path: Path, text: str = "x") -> Path:
     return path
 
 
+def _unit_text(unit: str) -> str:
+    """Return the part of Jarvis's `unit` that says whose it is."""
+    lines: list[str] = contract.SERVICES["units"][unit]
+    return "\n".join(lines[:2]) + "\n"
+
+
 class Install:
     """A home as install.sh and `jarvisctl setup` leave it, with things Jarvis did not make."""
 
@@ -99,7 +105,7 @@ class Install:
         self.link.parent.mkdir(parents=True)
         self.link.symlink_to(self.venv / "bin" / "jarvisctl")
         for unit in (STRATA, VOICE):
-            _touch(self.units / unit, "[Service]\n")
+            _touch(self.units / unit, _unit_text(unit))
         self.models = paths.state_dir() / "models"
         config.save(config.Config(data_dir=self.models))
         _touch(self.models / "wake" / "hey_jarvis.onnx")
@@ -192,7 +198,7 @@ def test_an_option_that_deleted_the_owners_files_stops_the_whole_command(
     assert _content(home.home.parent) == before
     assert systemd.changes() == []
     said = capsys.readouterr()
-    words = " or ".join(old) + " any more: Jarvis never deletes your settings, data or models"
+    words = " or ".join(old) + " any more: uninstalling never deletes your settings, data or models"
     assert words in (said.out if "--agent" in more else said.err)
     assert "Nothing was removed." in said.out + said.err
 
@@ -236,7 +242,7 @@ def test_no_form_of_the_command_touches_models_data_or_settings(
     if where == "link":
         models.symlink_to(real)
     config.save(config.load().model_copy(update={"data_dir": models}))
-    installed.record(folders=(models,))
+    installed.record()
     _touch(paths.state_dir() / "strata.env", "k")
     if where == "broken":
         _touch(paths.config_file(), "[strata\n")
@@ -266,23 +272,131 @@ def test_the_last_lines_say_where_settings_data_and_models_are(
     home = Install()
     for _ in range(2):  # the second time there is nothing left to uninstall
         assert _uninstall("--yes") == 0
-        last = capsys.readouterr().out.partition("Jarvis never deletes these.")[2]
+        last = capsys.readouterr().out.partition("Uninstalling never deletes these.")[2]
         for folder in (paths.config_dir(), paths.state_dir(), home.models):
             assert f"  {folder}  (" in last
 
 
+@pytest.mark.parametrize("named", ["lib/models", "lib/gone/../models"])
 def test_an_environment_with_the_models_in_it_stays(
-    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str], named: str
 ) -> None:
     del systemd
     home = Install()
-    model = _touch(home.venv / "models" / "wake" / "hey_jarvis.onnx")
-    config.save(config.load().model_copy(update={"data_dir": home.venv / "models"}))
+    model = _touch(home.venv / "lib" / "models" / "wake" / "hey_jarvis.onnx")
+    config.save(config.load().model_copy(update={"data_dir": home.venv / named}))
 
     assert _uninstall("--yes") == 0
 
     assert model.exists()
-    assert f"{home.venv} holds your files: left alone" in capsys.readouterr().out
+    assert f"{home.venv} stays: 'lib/models/" in capsys.readouterr().out
+    assert installed.record_file().exists()  # for a second run
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        ["--native", "{model}"],
+        ["--mmproj={model}"],
+        ["--control-vector-scaled", "/far/a.gguf:1,{model}:0.5"],
+        None,  # the run config cannot be read
+    ],
+)
+@pytest.mark.parametrize("key", ["run_config", "coding_run_config"])
+def test_an_environment_with_a_file_of_a_run_config_stays(
+    systemd: FakeSystemd, tmp_path: Path, named: list[str] | None, key: str
+) -> None:
+    del systemd
+    home = Install()
+    model = _touch(home.venv / "lib" / "llm" / "m.gguf")
+    run = tmp_path / "run.json"
+    args = [arg.format(model=model) for arg in named or []]
+    run.write_text("{" if named is None else json.dumps({"args": args}), encoding="utf-8")
+    old = config.load()
+    strata = old.strata.model_copy(update={key: run})
+    config.save(old.model_copy(update={"strata": strata}))
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+
+
+def test_an_environment_with_a_file_of_the_user_stays(
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del systemd
+    home = Install()
+    model = _touch(home.venv / "model.gguf")
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+    assert "'model.gguf' in it did not come with Jarvis" in capsys.readouterr().out
+
+
+def test_an_environment_as_uv_makes_it_goes(systemd: FakeSystemd) -> None:
+    del systemd
+    home = Install()
+    for name in ("activate.nu", "activate.ps1", "activate_this.py", "deactivate.bat", "pydoc.bat"):
+        _touch(home.venv / "bin" / name)
+    _touch(home.packages / "_virtualenv.py")
+    _touch(home.packages / "other-2.dist-info" / "RECORD", "../../../COPYING,,\n__x.so,,\n")
+    _touch(home.packages / "other-2.dist-info" / "INSTALLER")
+    _touch(home.venv / "COPYING")  # some packages put a file there
+    with (home.packages / "other-2.dist-info" / "RECORD").open("a", encoding="utf-8") as listed:
+        listed.write("other-2.dist-info/RECORD,,\nother-2.dist-info/INSTALLER,,\n")
+
+    assert _uninstall("--yes") == 0
+
+    assert not home.venv.exists()
+
+
+def test_an_environment_with_a_file_that_the_settings_name_stays(systemd: FakeSystemd) -> None:
+    del systemd
+    home = Install()
+    model = _touch(home.venv / "lib" / "whisper" / "mine.bin")
+    old = config.load()
+    audio = old.audio.model_copy(update={"transcribe_model": str(model)})
+    config.save(old.model_copy(update={"audio": audio}))
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_model_in_the_environment_that_the_settings_do_not_tell_of_stays(
+    systemd: FakeSystemd, *, broken: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del systemd
+    home = Install()
+    folder = home.venv / ("lib" if broken else "llm")
+    model = _touch(folder / "m.gguf")
+    if broken:
+        _touch(paths.config_file(), "[strata\n")
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+    assert not home.link.is_symlink()
+    assert f"{home.venv} stays: " in capsys.readouterr().out
+
+
+def test_without_systemd_it_says_so_and_removes_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = Install()
+    before = _content(home.home.parent)
+
+    def missing(command: list[str], **_kwargs: object) -> object:
+        raise FileNotFoundError(2, "No such file or directory", command[0])
+
+    monkeypatch.setattr(cli_units.subprocess, "run", missing)
+
+    assert _uninstall("--yes") == 1
+
+    assert _content(home.home.parent) == before
+    assert "could not reach the systemd user manager" in capsys.readouterr().err
 
 
 OWN_FILES = (
@@ -537,8 +651,8 @@ def test_an_install_without_a_record_goes_by_the_known_names_and_prints_each(
     systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = Install(record=False)
-    _touch(home.units / update.TIMER, "[Timer]\n")
-    _touch(home.units / update.JOB, "[Service]\n")
+    for unit in (update.TIMER, update.JOB):
+        _touch(home.units / unit, _unit_text(unit))
 
     assert _uninstall("--yes") == 0
 
@@ -591,7 +705,7 @@ def test_an_agent_sees_what_would_go_and_must_give_yes(
     assert str(home.venv) in done["removed"]
 
 
-def test_setup_records_its_units_the_model_folder_it_made_and_the_installers_files(
+def test_setup_records_its_units_and_the_installers_files_and_makes_the_model_folder(
     tmp_path: Path, systemd: FakeSystemd
 ) -> None:
     del systemd
@@ -608,8 +722,8 @@ def test_setup_records_its_units_the_model_folder_it_made_and_the_installers_fil
     record = installed.read()
     assert record is not None
     assert record.units == (STRATA, VOICE)
-    assert record.folders == (models,)
     assert models.is_dir()
+    assert str(models) not in installed.record_file().read_text(encoding="utf-8")
     assert record.venv == Path(sys.prefix)
     assert record.link == installed.link_file()
     assert installed.link_file().readlink() == Path(sys.prefix) / "bin" / "jarvisctl"

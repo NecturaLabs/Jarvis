@@ -9,12 +9,20 @@ use std::{
 };
 
 use rustix::{
-    fs::{CWD, FlockOperation, Mode as Rights, OFlags, flock, openat},
+    fs::{FlockOperation, flock},
     process::geteuid,
 };
 use serde_json::Value;
 
-use crate::{place::Place, strata::Mode};
+use crate::{
+    Refused,
+    contract::{of_updates, said},
+    files::{lock_file, private_folder},
+    place::Place,
+    saving::wait_for,
+    steps::Trouble,
+    strata::Mode,
+};
 
 /// The version of `mode.json` this reads.
 const VERSION: u64 = 1;
@@ -67,11 +75,33 @@ pub struct Held {
 ///
 /// # Errors
 ///
-/// The lock's file cannot be opened.
-pub fn lock(place: &Place) -> io::Result<Held> {
-    let file = opened(place, "mode.lock")?;
-    flock(&file, FlockOperation::LockExclusive)?;
-    Ok(Held { _file: file })
+/// The lock's file cannot be opened, or another program does not let go of the lock.
+pub fn lock(place: &Place) -> Result<Held, NotHeld> {
+    let file = opened(place, "mode.lock").map_err(NotHeld::File)?;
+    match wait_for(&file, place.mode_wait) {
+        Ok(()) => Ok(Held { _file: file }),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            Err(NotHeld::Busy(Refused(said("mode_busy", &[]))))
+        }
+        Err(error) => Err(NotHeld::File(error)),
+    }
+}
+
+/// Why a lock is not held.
+#[derive(Debug)]
+pub enum NotHeld {
+    /// Another program holds it, and does not let go.
+    Busy(Refused),
+    File(io::Error),
+}
+
+impl From<NotHeld> for Trouble {
+    fn from(why: NotHeld) -> Self {
+        match why {
+            NotHeld::Busy(why) => why.into(),
+            NotHeld::File(why) => why.into(),
+        }
+    }
 }
 
 /// Keeps requests from beginning, for a restart of the model server would cut one off. `None` when
@@ -81,7 +111,12 @@ pub fn lock(place: &Place) -> io::Result<Held> {
 ///
 /// The lock's file cannot be opened.
 pub fn nobody_answering(place: &Place) -> io::Result<Option<Held>> {
-    let file = opened(place, "mode-answering.lock")?;
+    only_one(place, "mode-answering.lock")
+}
+
+/// Takes a lock, or `None` when another program holds it.
+fn only_one(place: &Place, name: &str) -> io::Result<Option<Held>> {
+    let file = opened(place, name)?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Some(Held { _file: file })),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
@@ -89,12 +124,24 @@ pub fn nobody_answering(place: &Place) -> io::Result<Option<Held>> {
     }
 }
 
+/// Keeps every request out while Jarvis is updated: no switch of modes, no chat and no voice.
+///
+/// # Errors
+///
+/// A request is answered or a mode is switched, or a lock's file cannot be opened.
+pub fn quiet(place: &Place) -> Result<[Held; 3], Trouble> {
+    let mode = lock(place)?;
+    let chat = nobody_answering(place)?;
+    let voice = only_one(place, "voice-request.lock")?;
+    match (chat, voice) {
+        (Some(chat), Some(voice)) => Ok([mode, chat, voice]),
+        _ => Err(Trouble::Busy(of_updates("answering", &[]))),
+    }
+}
+
 fn opened(place: &Place, name: &str) -> io::Result<File> {
-    jarvis_system::folder::make(Path::new(&place.state))?;
-    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let path = format!("{}/{name}", place.state);
-    let file = openat(CWD, path, flags, Rights::from_raw_mode(0o600))?;
-    Ok(file.into())
+    private_folder(Path::new(&place.state))?;
+    lock_file(&format!("{}/{name}", place.state))
 }
 
 #[cfg(test)]

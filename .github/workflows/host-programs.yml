@@ -75,6 +75,8 @@ on:
       - "contracts/cases/shown.json"
       - "contracts/cases/lifecycle.json"
       - "contracts/cases/services.json"
+      - "contracts/cases/setup.json"
+      - "contracts/cases/uninstall.json"
       - "contracts/cases/systemctl.sh"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"

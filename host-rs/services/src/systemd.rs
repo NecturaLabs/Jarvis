@@ -2,22 +2,51 @@
 
 use std::{
     io::{self, Read as _},
+    path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant, SystemTime},
 };
 
 use jiff::{civil::DateTime, tz::TimeZone};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-use crate::{contract::said, lifecycle::Talk, place::Place};
+use crate::{
+    contract::said,
+    lifecycle::Talk,
+    place::Place,
+    units::{JARVIS, SPEECH},
+};
 
 /// For a start or a stop. The model server takes up to 45 seconds to stop.
 const CHANGE: Duration = Duration::from_secs(120);
 /// For a question.
 const ASK: Duration = Duration::from_secs(10);
+const NO_TIME: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 0,
+};
 
 pub struct Systemd<'a> {
     pub place: &'a Place,
+}
+
+pub(crate) fn has_speech(place: &Place) -> bool {
+    Path::new(&format!("{}/{SPEECH}", place.unit_folder())).is_file()
+}
+
+/// What `systemctl` is told to `start` or `restart` the voice service and nothing more.
+///
+/// Its unit wants the model server, so a plain start or restart would load a model that is off.
+/// Without what the unit wants, a start has to name its speech process: in the same call, for it
+/// stops at once while nobody needs it. A restart finds that process running and leaves it.
+pub(crate) fn voice_job(place: &Place, verb: &'static str, model_runs: bool) -> Vec<&'static str> {
+    let mut args = vec![verb, JARVIS];
+    if !model_runs {
+        args.extend((verb == "start" && has_speech(place)).then_some(SPEECH));
+        args.push("--job-mode=ignore-requirements");
+    }
+    args
 }
 
 impl Systemd<'_> {
@@ -47,17 +76,17 @@ impl Systemd<'_> {
         }
     }
 
+    /// Runs `systemctl` with `args` for what it does, whether it can or not, and shows nothing.
+    pub fn run_unseen(&self, args: &[&str]) {
+        let mut command = self.command(args);
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let started = command.stderr(Stdio::null()).spawn();
+        let _ = started.and_then(|child| within(child, CHANGE));
+    }
+
     /// What `systemctl` prints. `None` when it takes too long or cannot be started.
     fn asked(&self, args: &[&str]) -> Option<String> {
-        let mut command = self.command(args);
-        command.stdin(Stdio::null()).stderr(Stdio::null());
-        let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
-        // A few words, which the pipe holds until they are read.
-        let mut out = child.stdout.take()?;
-        within(child, ASK).ok()??;
-        let mut text = String::new();
-        out.read_to_string(&mut text).ok()?;
-        Some(text)
+        printed(&mut self.command(args), ASK).map(|(_, text)| text)
     }
 
     /// The state of a unit, such as `active`. `unknown` when it cannot be told.
@@ -105,7 +134,7 @@ impl Systemd<'_> {
 }
 
 /// A time as `systemctl show --timestamp=us+utc` writes it.
-fn moment(text: &str) -> Option<SystemTime> {
+pub(crate) fn moment(text: &str) -> Option<SystemTime> {
     let text = text.strip_suffix(" UTC")?;
     let time = DateTime::strptime("%a %Y-%m-%d %H:%M:%S%.f", text).ok()?;
     TimeZone::UTC.to_timestamp(time).ok()?.try_into().ok()
@@ -129,6 +158,26 @@ fn within(mut child: Child, most: Duration) -> io::Result<Option<ExitStatus>> {
     }
 }
 
+/// Runs a program that prints a few words, and returns how it ended with them. `None` when it takes
+/// longer than `most` or cannot be started.
+pub(crate) fn printed(command: &mut Command, most: Duration) -> Option<(ExitStatus, String)> {
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+    // The pipe holds a few words until they are read.
+    let mut out = child.stdout.take()?;
+    let status = within(child, most).ok()??;
+    // All it printed is there now. What it started may hold the pipe open and is not waited for.
+    let mut text = Vec::new();
+    let mut some = [0; 4096];
+    while poll(&mut [PollFd::new(&out, PollFlags::IN)], Some(&NO_TIME)).ok()? > 0 {
+        match out.read(&mut some).ok()? {
+            0 => break,
+            read => text.extend_from_slice(&some[..read]),
+        }
+    }
+    Some((status, String::from_utf8(text).ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +191,17 @@ mod tests {
         for text in ["", "n/a", "Tue 2026-12-22 20:19:31.123456 CET"] {
             assert_eq!(moment(text), None);
         }
+    }
+
+    #[test]
+    fn what_a_program_leaves_running_is_not_waited_for() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 30 & echo active"]);
+        let began = Instant::now();
+        let (status, text) = printed(&mut command, ASK).unwrap();
+        assert!(status.success());
+        assert_eq!(text, "active\n");
+        assert!(began.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

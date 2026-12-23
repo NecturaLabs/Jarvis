@@ -34,6 +34,12 @@ impl Problems {
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(|problem| problem.key.as_str())
     }
+
+    /// What is wrong with each of them.
+    pub fn reasons(&self) -> impl Iterator<Item = &str> {
+        let said = self.0.iter().map(|problem| problem.said.as_str());
+        said.map(|said| said.strip_prefix("Value error, ").unwrap_or(said))
+    }
 }
 
 impl fmt::Display for Problems {
