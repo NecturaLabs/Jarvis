@@ -69,6 +69,7 @@ class ResearchGateway:
         found = Found()
         web = web_ops(Config(research=settings, tools=self.tools), found=found)
         web.check_sources = True
+        web.knows_given = False  # the client has the conversation, and with it what was given
         op = next(item for item in web.operations() if item.name == name)
         try:
             raw = exchange.read_json(max_bytes=_MAX_BODY)

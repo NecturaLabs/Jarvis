@@ -10,7 +10,7 @@ mod failed;
 mod files;
 pub mod game;
 mod going;
-mod hyprland;
+pub mod hyprland;
 mod names;
 mod open;
 mod page;
@@ -21,7 +21,7 @@ mod run;
 mod screenshot;
 mod shell;
 pub mod steam;
-mod text;
+pub mod text;
 mod volume;
 pub mod windows;
 

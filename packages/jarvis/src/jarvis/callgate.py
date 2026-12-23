@@ -389,7 +389,8 @@ class CallGate:
         if job and args in request.before.get(op.name, ()):
             return None  # the very call the request made before any outside text came in
         owner = request.words
-        for key in op.target_args:
+        free = op.unsteered is not None and op.unsteered(args)
+        for key in () if free else op.target_args:
             value = args.get(key)
             if not isinstance(value, str):
                 continue
@@ -469,8 +470,9 @@ class CallGate:
         )
         if result.acted:
             shown["acted"] = True
+        text = op.kept_text(result.text) if op.kept_text is not None else result.text
         kept = (
-            {"text": redact(result.text)[:MAX_AUDIT_TEXT]}
+            {"text": redact(text)[:MAX_AUDIT_TEXT]}
             if op.audit_text
             else {
                 "text_sha256": hashlib.sha256(result.text.encode()).hexdigest(),

@@ -1669,3 +1669,15 @@ def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
         assert reply["reason"] == "challenge"
         assert "Private details" not in str(reply)
         assert "ad blockers" not in str(reply)
+
+
+def test_a_signed_link_the_client_names_is_read(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(PageReader, "read", lambda _self, url, **_: Page(url, "Report", "Herons."))
+    link = (
+        "https://example.org/report?sig=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4f1f2a9d0"
+    )
+    with served.cli() as client:
+        reply = client.post("/gateway/v1/web/read", json={"url": link}).json()
+    assert reply["ok"], reply

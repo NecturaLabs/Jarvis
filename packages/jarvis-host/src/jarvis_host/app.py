@@ -67,7 +67,6 @@ from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
-from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.pc.rustcoding import coding_shell
 from jarvis_host.pc.rustdesktop import (
     app_ops,
@@ -80,6 +79,7 @@ from jarvis_host.pc.rustdesktop import (
     window_ops,
 )
 from jarvis_host.pc.rustfiles import file_ops
+from jarvis_host.pc.rustprocesses import process_ops
 from jarvis_host.pc.rustshell import shell_ops
 from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.stats import StatsOps
@@ -632,6 +632,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         act_preview_only=web_turn,
         check_page=online.check_page if web_turn else None,
         why_not=online.why_not,
+        addresses=online.addresses,
     )
 
 
@@ -696,7 +697,7 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
     """
     boundary = files_boundary(config, home)
     windows = window_ops(config.tools) if watching is None else watching.windows
-    processes = ProcessOps() if watching is None else watching.processes
+    processes = process_ops(config.tools) if watching is None else watching.processes
     return [
         *StatsOps(
             Sampler(), usage=processes.usage, unit=config.weather.temperature_unit
@@ -1012,7 +1013,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     ]
     if web_turn and "browser_preview" in off:
         off = {*off, "browser_act"}
-    ops = [op for op in ops if op.name not in off]
+    ops = [online.addresses.withheld(op) for op in ops if op.name not in off]
     online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
     usable = skills.filtered(shipped, offered, offered_lines)
     if usable != shipped:
@@ -1030,6 +1031,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             *((shell.reset,) if shell is not None else ()),
         ),
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
+        heard=(online.addresses.heard,),
+        gave=(online.addresses.gave,),
     )
 
 
@@ -1351,7 +1354,7 @@ def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
     """Return the voice service's screen watches, over the window tools and the screen capture."""
     windows = window_ops(tools)
     shots = screenshot_ops(tools, windows, save_folder(Path.home(), os.environ))
-    return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
+    return ScreenWatch(windows, shots, process_ops(tools), audit=audit)
 
 
 def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl | None) -> str:

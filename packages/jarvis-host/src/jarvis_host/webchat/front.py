@@ -38,6 +38,7 @@ from jarvis_host.webchat import (
     devices,
     maintenance,
     run_control,
+    site_api,
     steps,
     turn_worker,
     verification,
@@ -310,7 +311,7 @@ def prepare(site: Site) -> bool:
         or usage.owner != store.is_owner
     ):
         return False
-    for made in (store, computers, usage, artifacts, site.terms()):
+    for made in (store, computers, usage, artifacts, site.terms(), site.site_store()):
         made.prepare()
     return True
 
@@ -332,6 +333,12 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "usage": str(usage.file.absolute()),
         "artifacts": str(site.artifact_store().file.absolute()),
         "slots": site.chat.slots,
+        "sites": {
+            "file": str(site.site_store().db_path.absolute()),
+            "origin": site.origin.rstrip("/"),
+            "policy": site_api.policy(site, "{site}"),
+            "releases": site_api.releases(),
+        },
         "shown": {
             "private": steps.private_values(),
             "receipt_label": verification.LABEL,
