@@ -6,7 +6,7 @@
 //! checkpoint goes by the worker, so that the events before it are in the request's file first.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     ffi::{OsStr, OsString},
     io,
     os::fd::OwnedFd,
@@ -539,8 +539,8 @@ impl Engines {
             todos,
             end: None,
             is_over: false,
-            kept: None,
-            is_saved: false,
+            kept: VecDeque::new(),
+            saved: 0,
             answers: None,
             inbox,
         })
@@ -619,10 +619,10 @@ pub struct Engaged<'a> {
     todos: Arc<Mutex<Value>>,
     end: Option<Value>,
     is_over: bool,
-    /// Who waits for a checkpoint to be kept, and for an answer about a video.
-    kept: Option<oneshot::Sender<()>>,
-    /// That checkpoint is on disk.
-    is_saved: bool,
+    /// Who waits for each checkpoint that the worker has, in order, and how many of those are on disk.
+    kept: VecDeque<oneshot::Sender<()>>,
+    saved: usize,
+    /// Who waits for an answer about a video.
     answers: Option<oneshot::Sender<Object>>,
     inbox: &'a Inbox,
 }
@@ -634,16 +634,17 @@ impl Engaged<'_> {
 
     /// The worker had a checkpoint kept.
     pub fn saved(&mut self) {
-        self.is_saved = self.kept.is_some();
+        self.saved = self.kept.len().min(self.saved + 1);
     }
 
-    /// The worker is done with the last checkpoint, and the engine goes on. False when that is not on
+    /// The worker is done with a checkpoint, and the engine goes on. False when that is not on
     /// disk: an action would begin that a restart knows nothing of.
     pub fn kept(&mut self) -> bool {
-        if !std::mem::take(&mut self.is_saved) {
+        let Some(saved) = self.saved.checked_sub(1) else {
             return false;
-        }
-        let _ = self.kept.take().map(|waits| waits.send(()));
+        };
+        self.saved = saved;
+        let _ = self.kept.pop_front().map(|waits| waits.send(()));
         true
     }
 
@@ -690,7 +691,7 @@ impl Engaged<'_> {
             }
             TurnEvent::ModelWait(ahead) => ("model_wait", ahead.into()),
             TurnEvent::Checkpoint(state, waits) => {
-                (self.kept, self.is_saved) = (Some(waits), false);
+                self.kept.push_back(waits);
                 ("checkpoint", state.into())
             }
             TurnEvent::Spent(spent) => {
@@ -710,9 +711,48 @@ impl Engaged<'_> {
         self.stop();
         let ends = async {
             while self.next().await.is_some() {
-                (self.kept, self.answers) = (None, None);
+                self.kept.clear();
+                self.answers = None;
             }
         };
         let _ = timeout(ENDS, ends).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_checkpoint_waits_until_it_is_kept_itself() {
+        let inbox = Inbox::default();
+        let mut engaged = Engaged {
+            works: Box::pin(std::future::pending()),
+            told: mpsc::channel(1).1,
+            watched: mpsc::unbounded_channel().1,
+            stops: watch::Sender::new(false),
+            todos: Arc::default(),
+            end: None,
+            is_over: false,
+            kept: VecDeque::new(),
+            saved: 0,
+            answers: None,
+            inbox: &inbox,
+        };
+        engaged.saved(); // of no checkpoint
+        let mut tells = || {
+            let (waits, kept) = oneshot::channel();
+            engaged.tells(TurnEvent::Checkpoint(Object::new(), waits));
+            kept
+        };
+        let (mut first, mut second) = (tells(), tells());
+        assert!(!engaged.kept());
+        engaged.saved();
+        assert!(engaged.kept());
+        assert_eq!(first.try_recv(), Ok(()));
+        assert!(second.try_recv().is_err() && !engaged.kept());
+        engaged.saved();
+        assert!(engaged.kept());
+        assert_eq!(second.try_recv(), Ok(()));
     }
 }
