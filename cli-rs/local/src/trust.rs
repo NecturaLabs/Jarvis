@@ -1,5 +1,5 @@
 use crate::storage::{self, Dir, Identity, absent, invalid};
-use crate::{Error, Local, Result};
+use crate::{Error, Folders, Local, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io;
@@ -141,39 +141,10 @@ pub fn reserved(path: &Path) -> bool {
     })
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-}
-
-pub(crate) fn homes() -> (Option<PathBuf>, Option<PathBuf>) {
-    let home = std::env::home_dir();
-    #[cfg(windows)]
-    let (config, state) = (
-        env_path("APPDATA").or_else(|| home.as_ref().map(|p| p.join("AppData").join("Roaming"))),
-        env_path("LOCALAPPDATA").or_else(|| home.map(|p| p.join("AppData").join("Local"))),
-    );
-    #[cfg(target_os = "macos")]
-    let (config, state) = {
-        let base = home.map(|p| p.join("Library").join("Application Support"));
-        (base.clone(), base)
-    };
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let (config, state) = (
-        home.as_ref().map(|p| p.join(".config")),
-        home.map(|p| p.join(".local").join("state")),
-    );
-    (
-        env_path("XDG_CONFIG_HOME").or(config),
-        env_path("XDG_STATE_HOME").or(state),
-    )
-}
-
 pub(crate) fn protected_dirs(state: &Path, root: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    let (config, base) = homes();
-    for parent in [config, base].into_iter().flatten() {
+    let user = Folders::of_user();
+    for parent in user.into_iter().flat_map(|user| [user.config, user.state]) {
         for app in ["jarvis", "jarvis-host"] {
             let dir = parent.join(app);
             if let Ok(real) = canonical(&dir) {
@@ -187,7 +158,6 @@ pub(crate) fn protected_dirs(state: &Path, root: &Path) -> Vec<PathBuf> {
             "sessions",
             TRUST,
             "trusted-folders.lock",
-            "audit.jsonl",
             "tester-auth.json",
             "sessions.lock",
             "auth.lock",
@@ -195,6 +165,7 @@ pub(crate) fn protected_dirs(state: &Path, root: &Path) -> Vec<PathBuf> {
         ] {
             dirs.push(state.join(name));
         }
+        dirs.extend(crate::auditlog::files().map(|name| state.join(name)));
     } else {
         dirs.push(state.to_path_buf());
     }

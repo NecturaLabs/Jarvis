@@ -1,0 +1,10 @@
+{
+  "time": "ts",
+  "older_time": "at",
+  "text_fields": ["text", "heard", "lead", "offer", "command"],
+  "arguments_field": "args",
+  "log_bytes": 5242880,
+  "older_logs": 5,
+  "lock_wait_s": 2,
+  "lines_looked_at": 50
+}

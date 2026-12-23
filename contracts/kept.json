@@ -34,7 +34,7 @@
     {
       "what": "long-term memory",
       "places": [
-        "memory.sqlite", "memory.sqlite-journal", "memory.sqlite-wal", "memory.sqlite-shm"
+        "memory.sqlite", "memory.sqlite-journal", "memory.sqlite-wal", "memory.sqlite-shm", "memory.sqlite.jarvis-before-first-change"
       ]
     },
     {

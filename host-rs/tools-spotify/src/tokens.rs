@@ -6,17 +6,15 @@
 
 use std::{
     fs::{File, OpenOptions, Permissions},
-    io::{self, Read as _, Write as _},
-    os::unix::fs::{
-        DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
-    },
+    io::{self, Write as _},
+    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use jarvis_system::until::Until;
+use jarvis_system::{file::read_private, until::Until};
 use jarvis_tools_web::{client::Client, service, text};
-use rustix::{fs::OFlags, io::Errno, process};
+use rustix::{fs::OFlags, io::Errno};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, RwLock};
@@ -298,27 +296,6 @@ fn record(text: &str) -> Option<Record> {
         scope: of("scope").unwrap_or_default().to_owned(),
         authorized_at: data.get("authorized_at").and_then(Value::as_f64),
     })
-}
-
-/// Reads a file that only this user can: opened once, and checked through what was opened.
-fn read_private(path: &Path) -> io::Result<Option<String>> {
-    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let opened = OpenOptions::new()
-        .read(true)
-        .custom_flags(flags.bits().cast_signed())
-        .open(path);
-    let mut file = match opened {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        opened => opened?,
-    };
-    let found = file.metadata()?;
-    let mine = found.is_file() && found.uid() == process::getuid().as_raw();
-    if !mine || found.mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(Some(text))
 }
 
 /// Replaces the file whole, so a reader finds the old login or the new one and nothing between.
