@@ -42,7 +42,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `statefile.py`
 
-**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version; a file that cannot be read is set aside before a write or `remove` takes its name, which fails when it cannot be moved. The move is one rename, so processes at it together lose nothing; `look` moves nothing, for a reader without the file's lock; `set_aside_copies` finds a file's copies, an earlier release's names too. Must not hold what a file means.
+**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version; a file that cannot be read is set aside before a write or `remove` takes its name, which fails when it cannot be moved. The move is one rename, so processes at it together lose nothing; `look` moves nothing, for a reader without the file's lock; a change starts with `begin`, under the lock, which sets an unusable file aside at once, so that nothing it did not see is written over; `locked` holds that lock (`<name>.lock`, `flock`), which the Rust programs take too; `set_aside_copies` finds a file's copies, an earlier release's names too. Must not hold what a file means.
 
 ### `privacy.py`
 
@@ -300,7 +300,7 @@ those of the conversations.
 | `acp-sessions/<session>.json` (a kept session's model and effort) | `acp.py` | 1 | set aside |
 | `schedule.json` | `schedule.py`, `host-rs/schedule/` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
 | `notes.json` | `notes.py`, `host-rs/tools-memory/src/notes.rs` | 1 | set aside by the next change, under the lock |
-| `persona.json` | `persona.py` | 1 | set aside |
+| `persona.json` | `persona.py`, `host-rs/tools-memory/src/persona.rs` | 1 | set aside by the next change, under the lock |
 | `mode.json` | `modes.py` | 1 | set aside |
 | `model-digests.json` (the SHA-256 of each model file `jarvisctl doctor` read whole, with its size, times and inode) | `host-rs/ctl/src/doctor/digests.rs` | 1 | not used; the files are read again and it is written anew |
 | `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |
@@ -334,11 +334,11 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;
 - the Rust program `jarvis-tools`, which can make the web tools' requests, run the Spotify operations, download and
-  watch videos, read and write files, save artifacts, run shell commands, list windows and programs, and keep reminders:
-  `host-rs/tools-web/`, `host-rs/tools-spotify/`, `host-rs/tools-media/`, `host-rs/tools-pc/`,
-  `host-rs/tools-artifacts/`, `host-rs/tools-desktop/`, `host-rs/schedule/`, `host-rs/system/` and `host-rs/tools/` with
-  `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and which download becomes one,
-  `programbuilds.py`;
+  watch videos, read and write files, save artifacts, make and redact documents, run shell commands, list windows
+  and programs, and keep reminders: `host-rs/tools-web/`, `host-rs/tools-spotify/`, `host-rs/tools-media/`,
+  `host-rs/tools-pc/`, `host-rs/tools-artifacts/`, `cli-rs/documents/`, `host-rs/tools-desktop/`,
+  `host-rs/schedule/`, `host-rs/system/` and `host-rs/tools/` with `toolprogram.py`; which build of it may run,
+  `hostprogram.py` and `host-rs/program/`; and which download becomes one, `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py`, decoding picture bytes anyone may have made;
 - the remembered conversation and its provenance marks: `memory.py`;

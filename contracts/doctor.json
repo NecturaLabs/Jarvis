@@ -47,6 +47,7 @@
     ["commands", "commands"],
     ["processes", "processes"],
     ["artifacts", "artifacts"],
+    ["documents", "documents"],
     ["calculate", "sums"],
     ["schedule", "reminders"],
     ["guides", "guides"]

@@ -85,6 +85,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
 | `tools-spotify/src/offered.rs` | Which operations there are and the check of their arguments, for the web server |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+| `host-rs/tools/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
@@ -115,7 +116,9 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
 | `tools-memory/src/lib.rs`, `facts.rs` | `memory_save`, `memory_search`, `memory_forget` and a request's recall, and their words |
 | `tools-memory/src/notes.rs` | `remember`: changes the notes, in the file and under the lock that Python uses too |
-| `tools-memory/src/request.rs` | Whose request may use them, and whose memories and notes it may see |
+| `tools-memory/src/persona.rs`, `languages.rs` | `set_persona`: changes the style and the language, which the request's words must name |
+| `tools-memory/src/details.rs` | `set_owner_details`: changes `[owner]` in the settings file |
+| `tools-memory/src/request.rs` | Whose request may use them, and whose files it may see |
 | `tools-memory/src/sessions.rs`, `sessions/words.rs` | `search_transcripts`: whose sessions, the places with the words, one session's exchanges; its words and limits |
 | `tools-memory/src/sessions/kept.rs`, `line.rs`, `matching.rs` | The transcripts' files, also compressed ones; a line and a word as Python reads and finds them |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
@@ -284,16 +287,18 @@ uv run pytest -p rust_notes_plugin tests/test_notes.py
 uv run pytest tests/test_notes_program.py
 uv run pytest -p rust_sessions_plugin tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
 uv run pytest tests/test_session_search_program.py
+uv run pytest -p rust_persona_plugin tests/test_persona.py tests/test_owner.py
+uv run pytest tests/test_persona_program.py
 uv run pytest -p rust_calc_plugin tests/test_calc.py
 uv run pytest tests/test_rustcalc.py
 uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools, the file tools, the shell command, the memory tools, the search of earlier sessions, the notes and the calculator with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+the media tools, the file tools, the shell command, the memory tools, the search of earlier sessions, the notes, the style, the user's details and the calculator with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
 request. `test_notes_program.py` has six processes of both languages change one file of notes at once, and also ends the
-program meanwhile. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
+program meanwhile; `test_persona_program.py` does the same with the style and the settings file. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
 `contracts/cases/session_search.json` holds made-up transcripts and what a search of them answers, for `cargo test` and

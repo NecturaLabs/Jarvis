@@ -1,5 +1,6 @@
 """Private JSON state files: one reader and writer, with versions and a place for bad files."""
 
+import errno
 import functools
 import json
 import logging
@@ -473,3 +474,41 @@ def test_a_copy_leaves_the_file_and_only_the_newest_copies_are_kept(tmp_path: Pa
 
     assert json.loads(path.read_text(encoding="utf-8"))["a"] == 1
     assert set_aside_copies(path) == copies[2:]
+
+
+@pytest.mark.parametrize("failing", [1, 2])
+def test_a_change_never_starts_from_nothing_while_a_good_file_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: int
+) -> None:
+    """A reading may fail for a moment, as with too many open files."""
+    file = _state(tmp_path / "notes.json", 1)
+    file.write({"a": 1})
+    read, errors = statefile.read_private, iter([OSError(errno.EMFILE, "too many")] * failing)
+
+    def fails(path: Path) -> str | None:
+        for error in errors:
+            raise error
+        return read(path)
+
+    monkeypatch.setattr(statefile, "read_private", fails)
+
+    found = file.begin()
+
+    assert (found is None) == (failing > 1)
+    kept = [file.path] if found else set_aside_copies(file.path)
+    assert [json.loads(one.read_text()) for one in kept] == [{"a": 1, "version": 1}]
+    assert file.path.exists() == (found is not None)
+
+
+@pytest.mark.parametrize("text", ["{", '{"version": 2}'])
+def test_a_change_starts_from_nothing_with_an_unusable_file_out_of_the_way(
+    tmp_path: Path, text: str
+) -> None:
+    file = _state(tmp_path / "notes.json", 1)
+    assert file.begin() is None
+    _put(file.path, text)
+
+    assert file.begin() is None
+
+    assert [copy.read_text() for copy in set_aside_copies(file.path)] == [text]
+    assert not file.path.exists()

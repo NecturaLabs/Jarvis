@@ -59,7 +59,6 @@ from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
-from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
@@ -86,7 +85,6 @@ from jarvis_host.pc.workspace import (
     workspace_path,
     workspace_problem,
 )
-from jarvis_host.persona import PersonaStore
 from jarvis_host.personaprompt import (
     ABILITIES,
     HEARD_ALOUD,
@@ -111,6 +109,7 @@ from jarvis_host.rustcalc import calculator
 from jarvis_host.rustguides import Prompt, guides_for
 from jarvis_host.rustmemory import memory_ops
 from jarvis_host.rustnotes import notes_store
+from jarvis_host.rustpersona import owner_details, persona_store
 from jarvis_host.rustschedule import schedule_ops
 from jarvis_host.rustsessions import transcript_search
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
@@ -133,6 +132,8 @@ if TYPE_CHECKING:
     from jarvis.longterm.ops import MemoryOps
     from jarvis.model import ModelStatus
     from jarvis_host.notes import NotesStore
+    from jarvis_host.owner import OwnerDetails
+    from jarvis_host.persona import PersonaStore
     from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.voices import VoiceControl
 
@@ -876,6 +877,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         return guides.read_skill(limits.tool_text_chars, values, web=web_turn, offered=offered)
 
     shown = chat_pictures() if channel == "chat" else None
+    person = "user" if web_turn else "owner"
     memory = memory or memory_ops(paths.memory_file(), config.tools, web=web_turn)
     online = web_ops(
         web,
@@ -951,13 +953,10 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *([quiet_operation()] if channel == "voice" else []),
         *([recording.operation()] if channel == "voice" and recording is not None else []),
         *([voice_control.operation()] if channel == "voice" and voice_control is not None else []),
-        (persona or PersonaStore(paths.persona_file())).operation(spoken=not web_turn),
-        (
-            notes
-            or notes_store(config.tools, paths.notes_file(), person="user" if web_turn else "owner")
-        ).operation(),
+        (persona or persona_store(config.tools, person=person)).operation(spoken=not web_turn),
+        (notes or notes_store(config.tools, paths.notes_file(), person=person)).operation(),
         *memory.operations(),
-        (owner or OwnerDetails(person="user" if web_turn else "owner", web=web_turn)).operation(),
+        (owner or owner_details(config.tools, person=person, web=web_turn)).operation(),
         (forgetter or Forgetter()).operation(),
         *(
             [(transcripts or transcript_search(config.tools, web=web_turn)).operation(room=room)]
@@ -1411,8 +1410,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     # Made before the agent, which is made below, after the operations.
     web_turn = via == WEB_VIA
     forgetter, transcripts = Forgetter(), transcript_search(config.tools, web=web_turn)
-    persona = PersonaStore(paths.persona_file())  # one style for every front end
     person = "user" if web_turn else "owner"
+    persona = persona_store(config.tools, person=person)  # one style for every front end
     # One set of notes and one long-term memory for every front end; the memory's ranking follows
     # the language replies are in.
     notes, memory = (
@@ -1425,7 +1424,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             person=person,
         ),
     )
-    owner = OwnerDetails(person=person, web=web_turn)  # read again from config once changed
+    owner = owner_details(
+        config.tools, person=person, web=web_turn
+    )  # read again from config once changed
 
     audio_authority = (
         PcAudioAuthority(config.audio, paths.audio_authority_file(), audit)

@@ -29,12 +29,14 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.textfiles import text_encoding
+from jarvis_host import rustdocuments
 from jarvis_host.pc.files import MAX_READ_BYTES, open_regular
 from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from jarvis.config_tools import ToolsConfig
     from jarvis.operations import Operation
     from jarvis_host.pc.files import Boundary
 
@@ -166,11 +168,22 @@ class Edits:
         req = current_request()
         return req is not None and req is self._document_request and not req.cancelled()
 
-    def document_operations(self, classes: Mapping[str, str]) -> list[Operation]:
-        """Offer only converters that have the underlying workspace permissions."""
+    def document_operations(
+        self, classes: Mapping[str, str], tools: ToolsConfig | None = None
+    ) -> list[Operation]:
+        """Offer only converters that have the underlying workspace permissions.
+
+        `tools` says whether `jarvis-tools` does their work.
+        """
         if any(classes.get(key) == "deny" for key in ("read_file", "write_file")):
             return []
-        access = documents.Workspace(self._granted, self._save_document)
+        made = rustdocuments.maker(tools, self.root, self._granted) if tools else None
+
+        def in_rust(name: str, args: dict[str, Any], source: Path | None, dest: Path) -> str | None:
+            self._document_paths(source, dest)
+            return made(name, args) if made else None
+
+        access = documents.Workspace(self._granted, self._save_document, in_rust if made else None)
         ops = [*document_tools.operations(self.root, access), *office.operations(self.root, access)]
         if pdf.available() and classes.get("run_command") != "deny":
             ops.append(pdf.operation(self.root, access))
@@ -183,10 +196,7 @@ class Edits:
     def _save_document(
         self, source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]
     ) -> str:
-        target = self._writable(str(dest))
-        self._check_name(target)
-        if source and self.boundary.readable(str(source)) != self.root / source:
-            raise OperationRefusedError("Use the exact workspace file.")
+        self._document_paths(source, dest)
 
         def read() -> bytes:
             if not source:
@@ -199,6 +209,11 @@ class Edits:
             raise OperationRefusedError(STALE)
         workspaces.create_file(self.root, str(dest), output, overwrite=False)
         return report
+
+    def _document_paths(self, source: Path | None, dest: Path) -> None:
+        self._check_name(self._writable(str(dest)))
+        if source and self.boundary.readable(str(source)) != self.root / source:
+            raise OperationRefusedError("Use the exact workspace file.")
 
     def _check_name(self, path: Path) -> None:
         request = current_request()
