@@ -252,7 +252,7 @@ impl Orbit {
         Self {
             place: pc.write(&folder.0.join("proc")),
             child,
-            folder: folder,
+            folder,
         }
     }
 
