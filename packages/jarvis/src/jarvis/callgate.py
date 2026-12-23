@@ -15,6 +15,7 @@ from jarvis import paths, wording
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args, failure
 from jarvis.grounding import (
     listed,
+    named,
     owned,
     owns_effect,
     repeats,
@@ -394,13 +395,17 @@ class CallGate:
             value = args.get(key)
             if not isinstance(value, str):
                 continue
-            # A path a listing printed is not refused by the listing's own text, only by the rest.
+            # A path a listing printed is not refused by the names in it, only by all other text.
             printed = key == PATH_ARG and listed(value, request.printed)
-            heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
+            heard = [
+                (h.origin, h.besides(value) if printed else h.text) for h in request.heard_text
+            ]
             origin = (
                 workspace_source(value, self.web_root, request)
                 if self.web_root and key == PATH_ARG
                 else taken_from(value, owner, heard)
+                # What it no longer keeps may have named it.
+                or ("" if named(value, owner) else min(request.lost_sources, default=""))
             )
             if origin:
                 self.audit.record(

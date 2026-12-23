@@ -100,6 +100,20 @@ def taken_from(value: str, owner: str, outside: Iterable[tuple[str, str]]) -> st
     return ""
 
 
+def named(value: str, owner: str) -> bool:
+    """Whether the owner's words name `value`: whole, by the last part of a path, or half a text.
+
+    For when there is outside text that can no longer be compared. A value too short to compare
+    (`MIN_VALUE`) is nobody's to refuse.
+    """
+    if len(plain(value).split()) >= RUN_WORDS and owned(value, owner):
+        return True
+    said = plain(owner)
+    last = plain([p for p in _SEPARATORS.split(value) if p.strip()][-1]) if value.strip() else ""
+    parts = [part for part in (plain(value), last) if len(part.strip()) >= MIN_VALUE]
+    return not parts or any(part in said for part in parts)
+
+
 def words_of(value: str) -> list[str]:
     """Return the words of `value` to tell whose it is, in plain form, each once.
 
@@ -262,6 +276,19 @@ def printed_paths(tool: str, text: str) -> set[str]:
             if len(name := plain(part).strip()) >= MIN_VALUE:
                 found.add(name)
     return found
+
+
+def unprinted(tool: str, text: str) -> str:
+    """Return the text of a listing besides the paths `printed_paths` reads from it."""
+    if tool == "artifact_list":
+        return "\n".join(line for line in text.split("\n") if not _ARTIFACT.fullmatch(line))
+    kept: list[str] = []
+    for line in text.split("\n")[1:]:
+        if tool == "list_dir":
+            kept.append("" if line.startswith("- ") else line)
+        elif match := _LINE.match(line):
+            kept.append(line[match.end() :])
+    return "\n".join(kept)
 
 
 def read_path(path: object) -> set[str]:

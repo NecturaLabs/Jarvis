@@ -161,8 +161,8 @@ class FileReference(NamedTuple):
 class Heard(NamedTuple):
     """Outside text a request read, kept to tell a target the owner named from one a page wrote.
 
-    `listing` is set for a listing of paths on the PC (`list_dir`, `search_files`): a `path`
-    argument one of them printed is not compared with that listing's own text.
+    `listing` is set for what prints paths on the PC (`list_dir`, `search_files`, the heading of a
+    file read): `entries` are the paths Jarvis printed itself, `prose` the text besides them.
     """
 
     origin: str
@@ -170,6 +170,16 @@ class Heard(NamedTuple):
     listing: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
+
+    def besides(self, path: str) -> str:
+        """Return the text a `path` that a listing printed is compared with.
+
+        Never the names in the listing, and nothing of a file about itself.
+        """
+        if not self.listing:
+            return self.text
+        itself = any(ref.source == "read_file" and ref.path == path for ref in self.entries)
+        return "" if itself else self.prose
 
     def mentions_path(self, root: str, target: str, relative: str) -> bool:
         """Keep both representations of outside data, excluding only the target's own label."""
