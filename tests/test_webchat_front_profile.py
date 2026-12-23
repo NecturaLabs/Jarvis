@@ -568,6 +568,8 @@ def test_a_memory_file_that_is_none_is_told_and_logged_without_its_words(
     body = {"memories": [{"id": 1, "stamp": STAMP}]}
     assert " 500 " in same(sides, "forget", post("/api/memories/forget", body, "tester"))
     assert "private words" not in caplog.text
+    told = [line for line in caplog.text.splitlines() if "web.memories." in line]
+    assert [json.loads(line)["error"] for line in told] == ["file", "file"]
     assert str(sides[1].site.root) not in "".join(
         line for line in caplog.text.splitlines(keepends=True) if "web.memories." in line
     )
@@ -810,6 +812,15 @@ def test_who_may_not_send_a_picture_is_told_alike(sides: Pair) -> None:
     replies = [send(side, body) for side in sides]
     assert replies[1] == replies[0]
     assert " 503 " in replies[1][0]
+
+
+def test_no_picture_is_taken_for_a_model_that_sees_none(sides: Pair) -> None:
+    for side in sides:
+        side.site.chat.vision = False
+    replies = [send(side, drawn("PNG")) for side in sides]
+    assert replies[1] == replies[0]
+    assert " 404 " in replies[1][0]
+    assert not any(any(uploads_folder(root_of(side)).glob("*")) for side in sides)
 
 
 def test_a_paused_account_is_answered_alike(sides: Pair) -> None:
