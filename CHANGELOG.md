@@ -16,6 +16,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and take 500 MB at most (`logging.keep_days`, `logging.max_total_mb`). An error is logged without its
   message, which may repeat what was asked, and the voice service no longer logs what it heard.
   The log files that Jarvis Web's agents wrote in each account's own folder are deleted after the same time.
+- Jarvis Web and the terminal client refuse their users two uses of the web: sexual content involving minors, and planning
+  violence or terrorism. The served model judges each search, address, download and site that a command contacts with
+  the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
+  allowed, and so does what is unclear; what is refused is looked at a second time first. Your own requests are not judged. `jarvisctl webchat filter` lists both and
+  switches the one about violence off or on; the one about minors is always on.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
@@ -1306,6 +1311,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A request that was heard in PC audio and that you took over stays yours when it changes to coding mode. Jarvis
   refused what you asked for in it, and the Rust engine lost what the other person had added before.
 - What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
+- A screenshot of a web page that has moved on to another site is named after the site it shows, not the one that was
+  opened.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which

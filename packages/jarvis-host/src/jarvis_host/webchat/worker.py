@@ -35,7 +35,7 @@ from jarvis_host.webchat.attachments import UNREAD_PICTURES, attachment_note
 from jarvis_host.webchat.childio import emit, log_at, log_to_server, start_heartbeat
 from jarvis_host.webchat.proof import INTERRUPTED, Proof
 from jarvis_host.webchat.reply_images import ShownImages
-from jarvis_host.webchat.shell import operation
+from jarvis_host.webchat.shell import operation, shut_web
 from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.steps import COMPACTING, OperationSteps
 from jarvis_host.webchat.taskcheck import site_complete, task_check
@@ -52,6 +52,7 @@ from jarvis_host.webchat.verification import without_echoes
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 from jarvis_host.webchat.webconfig import served_window, web_config
+from jarvis_host.webchat.webfilter import NO_WEB, without_web
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -393,6 +394,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     stats: dict[str, object] | None = None,
     found: Found | None = None,
     web_owner: bool = False,
+    web: bool = True,
     shown: ShownImages | None = None,
     on_step: Callable[[dict[str, object]], None] | None = None,
     effort: str = "",
@@ -462,7 +464,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
         session="web",
         model_client=model,
         web_found=found,
-        web_registry=proof.registry,
+        web_registry=proof.registry if web else lambda whole: without_web(proof.registry(whole)),
         additional=(
             *proof.edits.document_operations(disabled),
             site_tools.operation(),
@@ -634,6 +636,8 @@ def _serve_request() -> None:
     found = restore_web_state(request.get("web_state", ""))
     resume = request.get("resume")
     remembered: dict[str, object] = {}
+    web = request.get("web") is True
+    shut_web("" if web else NO_WEB)
     reply = answer(
         model,
         request["history"],
@@ -650,6 +654,7 @@ def _serve_request() -> None:
         stats=stats,
         found=found,
         web_owner=request.get("web_owner") is True,
+        web=web,
         shown=ShownImages(),
         on_step=lambda info: emit({"step": info}),
         effort=str(request.get("effort", "")),

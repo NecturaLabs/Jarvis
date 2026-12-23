@@ -632,6 +632,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         else None,
         act_preview_only=web_turn,
         check_page=online.check_page if web_turn else None,
+        why_not=online.why_not,
     )
 
 
