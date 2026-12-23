@@ -357,7 +357,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Python always answers requests heard in PC audio. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
+| `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |
@@ -592,8 +592,10 @@ Both units are written by `jarvisctl setup`; their text is `jarvis_unit` and `st
   is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
   running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
   the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
-  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
-  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped, or
+  that nobody started since login, stays off, and nothing starts while a switch of modes holds the mode lock.
+- With Strata off, a changed setting or an update restarts the voice service without it. Jarvis then says
+  that its model is turned off when you ask it something; `jarvisctl start` turns it on.
 - Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
   leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units (`systemd-run --user`). For optional checks with the model
@@ -1418,7 +1420,7 @@ After its sources change, it is not used until there is a new build.
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `pc` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, reads, searches and writes your files, within the same [`[files]`](#files-the-folders-jarvis-may-read-and-write) rules. Pictures stay on Python. Without a usable program Python does all of it. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
-| `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the open windows, and finds the installed programs and Steam games that Jarvis can open. Opening and changing them stays on Python. Without a usable program Python does all of it. |
+| `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, changes and closes the open windows, takes screenshots, and finds and opens programs, Steam games and web pages. Without a usable program Python does all of it. What the program had when it crashed or stopped answering is not done again, and Jarvis says that it may have been. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web

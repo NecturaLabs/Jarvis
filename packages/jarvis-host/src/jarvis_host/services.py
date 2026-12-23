@@ -19,7 +19,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from jarvis import contract, efforts, paths
 from jarvis.config import ConfigError
@@ -959,6 +959,20 @@ def write_speech_unit() -> Path:
     path = unit_dir() / SPEECH_UNIT
     _write_if_changed(path, speech_unit())
     return path
+
+
+def voice_job(verb: Literal["start", "restart"], *, model_runs: bool) -> tuple[str, ...]:
+    """Return what `systemctl` is told to start or restart the voice service and nothing more.
+
+    Its unit wants the model server, so a plain start or restart would load a model that is off.
+    Without what the unit wants, a start has to name its speech process: in the same call, for it
+    stops at once while nobody needs it. A restart finds that process running and leaves it.
+    """
+    if model_runs:
+        return (verb, JARVIS_UNIT)
+    speech = verb == "start" and (unit_dir() / SPEECH_UNIT).is_file()
+    units = (JARVIS_UNIT, SPEECH_UNIT) if speech else (JARVIS_UNIT,)
+    return (verb, *units, "--job-mode=ignore-requirements")
 
 
 def unit_dir() -> Path:

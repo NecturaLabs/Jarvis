@@ -3,10 +3,12 @@
 import subprocess
 import sys
 
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT, said
+from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT, said, voice_job
+from jarvis_host.strataguard import UnitState
 
 SYSTEMCTL_S = 120.0  # a start or stop; Strata takes up to 45 s to stop (TimeoutStopSec)
 SYSTEMCTL_QUERY_S = 10.0  # is-active, show
+RUNNING = {"active", "activating", "reloading"}
 
 
 class StrataUnits:
@@ -15,7 +17,13 @@ class StrataUnits:
     @staticmethod
     def active() -> bool:
         """Return whether the model server runs."""
-        return unit_state(STRATA_UNIT) in {"active", "activating", "reloading"}
+        return unit_state(STRATA_UNIT) in RUNNING
+
+    @staticmethod
+    def turned_off() -> bool:
+        """Return whether the model server was turned off, so that it does not come by itself."""
+        state = unit_shown(STRATA_UNIT)
+        return state is not None and state.turned_off
 
     @staticmethod
     def restart() -> bool:
@@ -55,6 +63,31 @@ def unit_state(unit: str) -> str:
     return done.stdout.strip() or "unknown"
 
 
+def unit_shown(unit: str) -> UnitState | None:
+    """Return what `systemctl --user show` says of `unit`, None when it says nothing useful.
+
+    That is also so for a unit that is not there (a remote client, or before `jarvisctl setup`).
+    """
+    asked = "LoadState,ActiveState,Result,ConditionResult,ConditionTimestampMonotonic"
+    try:
+        done = subprocess.run(
+            ["systemctl", "--user", "show", f"--property={asked}", unit],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SYSTEMCTL_QUERY_S,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    if done.returncode or "ActiveState" not in values or values.get("LoadState") != "loaded":
+        return None
+    # A unit nobody started, or that systemd forgot since, shows "no" too, checked at time 0.
+    checked = values.get("ConditionTimestampMonotonic", "") != "0"
+    skipped = checked and values.get("ConditionResult") == "no"
+    return UnitState(values["ActiveState"], values.get("Result", ""), condition=not skipped)
+
+
 def reset_failed(*units: str) -> None:
     """Clear the failed state (and start limit) of the units that are in it, before a start.
 
@@ -64,9 +97,6 @@ def reset_failed(*units: str) -> None:
     failed = [unit for unit in units if unit_state(unit) == "failed"]
     if failed:
         systemctl("reset-failed", *failed)
-
-
-RUNNING = {"active", "activating", "reloading"}
 
 
 RESTART_FAILED = said("voice_on_old_settings")
@@ -79,15 +109,35 @@ class RestartError(RuntimeError):
 def restart_if_running(*, no_block: bool = False) -> bool:
     """Restart the voice service if it runs; return False when that restart failed.
 
-    With `no_block` the call returns once systemd has accepted the restart, which is what the
-    voice service itself needs: the unit's own SIGTERM cannot then read as a failure.
+    A model server that is off stays off (`voice_job`). With `no_block` the call returns once
+    systemd has accepted the restart, which is what the voice service itself needs: the unit's own
+    SIGTERM cannot then read as a failure.
     """
     if unit_state(JARVIS_UNIT) != "active":
         return True
     # A restart counts against the start limit (5 in 15 min): clear it first, so a few
     # config changes in a row do not leave the voice service stopped.
     systemctl("reset-failed", JARVIS_UNIT)
-    if systemctl(*(["--no-block"] if no_block else []), "restart", JARVIS_UNIT) != 0:
+    job = voice_job("restart", model_runs=StrataUnits.active())
+    if systemctl(*(["--no-block"] if no_block else []), *job) != 0:
         print(f"jarvis: {RESTART_FAILED}", file=sys.stderr)
         return False
     return True
+
+
+class KeptUnit:
+    """The model server's unit as `strataguard.Keeper` reads and starts it."""
+
+    def __init__(self, unit: str) -> None:
+        """Watch and start `unit`."""
+        super().__init__()
+        self._unit = unit
+
+    def state(self) -> UnitState | None:
+        """Return the unit's state from `systemctl --user show`, None when it cannot be read."""
+        return unit_shown(self._unit)
+
+    def start(self) -> bool:
+        """Clear a failed state (and its start limit), then start the unit without waiting."""
+        reset_failed(self._unit)
+        return systemctl("start", "--no-block", self._unit) == 0

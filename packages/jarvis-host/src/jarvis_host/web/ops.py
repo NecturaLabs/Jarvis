@@ -33,7 +33,6 @@ from jarvis.operations import (
     current_request,
     cut_inert,
 )
-from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.web.page import (
@@ -65,13 +64,16 @@ from jarvis_host.web.found import (
     ChallengeError,
     Found,
     Listing,
+    NotSentError,
     Numbered,
+    on_one_of,
+    one_site,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
 from jarvis_host.web.outgoing import refusal
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
-from jarvis_host.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
+from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
 from jarvis_host.web.seeing import MAX_LISTED_PICTURES, MAX_SEEN_PICTURES, Seeing, page_pictures
 from jarvis_host.web.zones import Zone, clocks, find_country
 from jarvis_host.web.zonetimes import zone_times_note
@@ -305,6 +307,7 @@ class WebOps:
         self._found = found or Found()
         self.check_sources = False
         self.check_page = self._found.check_page
+        self.why_not = self._found.why_not
         self.browser_offered = browser_offered
         self._spoken = spoken
         self._deepens = spoken or deepens
@@ -328,6 +331,7 @@ class WebOps:
             self._found.browser_blocked.clear()
             self._found.post_heads.clear()
             self._found.images.clear()
+            self._found.searched.clear()
             self._found.read.clear()
             self._found.ahead.clear()
             self._found.conversation += 1
@@ -355,6 +359,7 @@ class WebOps:
 
         Raises:
             ChallengeError: a verification screen replaced the page.
+            NotSentError: the page sent the browser on to a site that may not be shown.
         """
         host = site_of(url)
         with self._found.lock:
@@ -374,6 +379,8 @@ class WebOps:
                     if conversation == self._found.conversation:
                         self._found.browser_blocked.append(host)
             raise failed from exc
+        if not on_one_of(page.url, {one_site(url)}) and (why := self._found.why_not(page.url)):
+            raise NotSentError(why)
         self._keep(url, page, conversation)
         return page
 
@@ -393,7 +400,8 @@ class WebOps:
             conversation = self._found.conversation
         try:
             page = self._found.source(
-                self._pages.read(url, refuse=self._page_refused), check=self.check_sources
+                self._pages.read(url, refuse=self._found.followed(url, self._page_refused)),
+                check=self.check_sources,
             )
         except PageError as exc:
             self._note_unreadable(url, host, exc, conversation)
@@ -462,7 +470,8 @@ class WebOps:
         """Read `url` ahead and keep it as a read would (`_page`), then mark `ahead` done."""
         try:
             page = self._found.source(
-                self._pages.read(url, refuse=self._page_refused), check=self.check_sources
+                self._pages.read(url, refuse=self._found.followed(url, self._page_refused)),
+                check=self.check_sources,
             )
         except PageError as exc:
             self._note_unreadable(url, site_of(url), exc, conversation)
@@ -877,6 +886,7 @@ class WebOps:
 
         Raises:
             OperationError: no search listed the result named, or the page could not be read.
+            OperationRefusedError: the page sends on to a site that may not be reached.
         """
         url = self.admit(self._named(args, "url", self._found.listed, "web_search"))
         thread = reddit_thread(url)
@@ -886,6 +896,8 @@ class WebOps:
             return self.reddit_read({"post_id": thread[0]})
         try:
             page = self._page(url)
+        except NotSentError as exc:
+            raise OperationRefusedError(str(exc), category="blocked") from exc
         except PageError as exc:
             message, fields = self._unreadable(url, exc, args.get("result"))
             raise OperationError(message, **fields) from exc
@@ -897,7 +909,7 @@ class WebOps:
         # Before the text, so cutting a long page never takes them. A picture on a site that
         # answered 403 is not offered, as a page of it is not read.
         listed = [
-            f"[image_id {self._remember_image(hit)}]{f' {hit.title}' if hit.title else ''}"
+            f"[image_id {self._found.remember_image(hit)}]{f' {hit.title}' if hit.title else ''}"
             for hit in page_pictures(page, self._refused)[:MAX_LISTED_PICTURES]
         ]
         if listed:
@@ -992,16 +1004,6 @@ class WebOps:
 
     # --- pictures ---------------------------------------------------------------------------
 
-    def _remember_image(self, found: ImageHit) -> str:
-        """Return the id a picture is shown by; the oldest are forgotten past `REMEMBERED`."""
-        with self._found.lock:
-            self._found.image_number += 1
-            image_id = f"i{self._found.image_number}"
-            self._found.images[image_id] = found
-            while len(self._found.images) > REMEMBERED:
-                del self._found.images[next(iter(self._found.images))]
-        return image_id
-
     def image_search(self, args: dict[str, Any]) -> Result:
         """Search for pictures and list them by id, for `show_image`.
 
@@ -1023,78 +1025,29 @@ class WebOps:
         for number, hit in enumerate(found, 1):
             host = urlsplit(hit.page_url or hit.image_url).hostname
             size = f", {hit.width}x{hit.height}" if hit.width and hit.height else ""
-            lines.append(
-                f"{number}. {hit.title} ({host}){size} [image_id {self._remember_image(hit)}]"
-            )
+            image_id = self._found.remember_image(hit, searched=True)
+            lines.append(f"{number}. {hit.title} ({host}){size} [image_id {image_id}]")
             source = _image_source(hit.page_url, specific_page=True) or _image_source(hit.image_url)
             if source:
                 lines[-1] += f"\n   Result URL: {source}"
         return Result(f"Pictures for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
     def show_image(self, args: dict[str, Any]) -> Result:
-        """Fetch a picture a recent image search or read page returned and show it in the chat.
-
-        Raises:
-            OperationError: the chat cannot show pictures, no search or page listed that id, or
-                the picture could not be fetched, read or kept.
-        """
-        image_id = str(args["image_id"]).strip().lower()
-        with self._found.lock:
-            found = self._found.images.get(image_id)
-        if self._shown is None:
-            msg = "pictures can only be shown in the chat window"
-            raise OperationError(msg)
-        if found is None:
-            msg = "no picture has that image_id in this conversation; use an id as it was listed"
-            raise OperationError(msg)
-        candidates = [found.image_url]
-        if found.thumbnail_url and found.thumbnail_url != found.image_url:
-            candidates.append(found.thumbnail_url)
-        picture = None
-        last_error = ""
-        last_exc: Exception | None = None
-        for candidate in candidates:
-            try:
-                data = self._pages.picture(candidate, refuse=self._refused)
-            except PageError as exc:
-                last_error = f"the picture could not be fetched: {exc}"
-                last_exc = exc
-                continue
-            try:
-                picture = prepare(data, found.title, max_side=SHOWN_SIDE)
-                break
-            except PictureError as exc:
-                last_error = f"the picture could not be shown: {exc}"
-                last_exc = exc
-        if picture is None:
-            msg = f"{last_error}; try another image_id from the search results"
-            raise OperationError(msg) from last_exc
-        try:
-            path = self._shown.keep(picture)
-        except OSError as exc:
-            msg = f"the picture could not be kept to show: {exc.strerror or type(exc).__name__}"
-            raise OperationError(msg) from exc
-        host = urlsplit(found.page_url or found.image_url).hostname or ""
-        return Result(
-            f"{found.title} ({host}), {picture.width} by {picture.height} pixels",
-            Origin.WEB,
-            picture=str(path),
-            caption=f"{found.title} · {host}",
-            note=(
-                "That picture is displayed in the chat. You can't see it, so say no "
-                "more about it than its title does."
-            ),
-        )
+        """Show a picture of an image search or a read page in the chat (`seeing.Seeing`)."""
+        return self._seeing().show(args, self._shown)
 
     def see_pictures(self, args: dict[str, Any]) -> Result:
         """Fetch pictures from the web for the model to see itself (`seeing.Seeing`)."""
+        return self._seeing().see(args)
+
+    def _seeing(self) -> Seeing:
         return Seeing(
             self._found,
             self._pages,
             refused=self._refused,
             page=self._page,
             address=self.address,
-        ).see(args)
+        )
 
     # --- reddit -----------------------------------------------------------------------------
 

@@ -175,9 +175,9 @@ def test_the_gates_of_operations_that_act_for_the_owner_refuse_a_request_that_we
         request_scope(foreign=False, noted="timed_out"),
         pytest.raises(OperationError, match="owner's own request"),
     ):
-        WindowOps._owner_request()  # the gate every window change goes through
+        WindowOps.owner_request()  # the gate every window change goes through
     with request_scope(foreign=False, noted="answer"):
-        WindowOps._owner_request()  # their pick is their choice
+        WindowOps.owner_request()  # their pick is their choice
 
 
 def test_a_typed_answer_joins_the_owners_words_of_the_running_request_and_a_label_does_not() -> (

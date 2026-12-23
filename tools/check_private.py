@@ -13,7 +13,9 @@ usage error). Every commit is published, so the check refuses:
   - an e-mail address outside the example domains and the project's own addresses;
   - a path inside a real home folder (`/home/<name>`, `/Users/<name>`) other than a placeholder;
   - this machine's host name, the running user's home folder, and the name and e-mail of the
-    global git identity, all read when the check runs, so none of them is written down here;
+    global git identity, all read when the check runs, so none of them is written down here. An
+    identity with a public address (GitHub's noreply) is public; a real name then belongs in the
+    private list;
   - any term in the maintainer's private list: one term per line (`#` starts a comment), matched
     without regard to case as a whole word, or a regular expression after `re:`. The list lives in
     `$JARVIS_PRIVATE_TERMS`, else in `info/private-terms` in the repository's git folder, shared by
@@ -120,7 +122,8 @@ def private_rules(text: str) -> list[Rule]:
     return rules
 
 
-def _machine_rules() -> list[Rule]:
+def machine_rules() -> list[Rule]:
+    """The rules about this machine and its Git identity, read now."""
     rules: list[Rule] = []
     host = socket.gethostname().split(".")[0]
     if len(host) >= SHORTEST_TERM and host.casefold() not in {"localhost", "runner"}:
@@ -133,7 +136,9 @@ def _machine_rules() -> list[Rule]:
             value = _git("config", "--global", "--get", key).strip()
         except subprocess.CalledProcessError:
             continue
-        if len(value) >= SHORTEST_TERM and not ALLOWED_EMAIL.fullmatch(value):
+        if key == "user.email" and ALLOWED_EMAIL.fullmatch(value):
+            break  # a public address: the name with it is the one commits show, too
+        if len(value) >= SHORTEST_TERM:
             rules.append(Rule(_word(value), f"the {what} of your global git identity"))
     return rules
 
@@ -235,7 +240,7 @@ def pushed(refs: str, rules: Sequence[Rule]) -> Iterator[Finding]:
 def main(argv: Sequence[str]) -> int:
     """Run the check `argv` names; the exit status the module docstring gives."""
     path = terms_file()
-    rules = _machine_rules()
+    rules = machine_rules()
     if path.is_file():
         rules += private_rules(path.read_text(encoding="utf-8"))
     else:

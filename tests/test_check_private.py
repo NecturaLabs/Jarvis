@@ -121,6 +121,25 @@ def test_the_tracked_tree_is_checked(repo: Path, capsys: pytest.CaptureFixture[s
     assert "a.md:2: a term from the private list (its line 2)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("address", "problems"),
+    [("mira.vale@" + "mailbox.net", 2), ("12+vale@users.noreply.github.com", 0)],
+)
+@pytest.mark.usefixtures("git", "repo")
+def test_the_global_git_identity_is_private_unless_its_address_is_public(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str, problems: int
+) -> None:
+    settings = tmp_path / "gitconfig"
+    settings.write_text(f"[user]\n\tname = Mira Vale\n\temail = {address}\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+
+    rules = cp.machine_rules()
+    signed = "fix: a thing\n\nSigned-off-by: Mira Vale\n"
+
+    assert len([rule for rule in rules if "global git identity" in rule.problem]) == problems
+    assert bool(list(cp.in_message("message", signed, rules))) is (problems > 0)
+
+
 def test_staged_lines_are_checked(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (repo / "b.md").write_text("x\nsee my-drive-7\n", encoding="utf-8")
     _git(repo, "add", "b.md")

@@ -11,7 +11,7 @@ from jarvis.operations import OperationRefusedError, Registry, request_scope
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps, FileRefusalError
 from jarvis_host.web.preview import FolderServer
-from jarvis_host.webchat import edits, worker
+from jarvis_host.webchat import edits, webconfig
 from jarvis_host.webchat.site_build import collect
 from jarvis_host.webchat.site_store import SiteError
 
@@ -26,7 +26,7 @@ def _files(root: Path, **changes: list[str]) -> FilesConfig:
     """Return what `web_files` gives, with a test folder in place of `/workspace`."""
     root.mkdir(exist_ok=True)
     place = {"workspace": str(root), "read_roots": [str(root)], "write_roots": [str(root)]}
-    return worker.web_files(FilesConfig()).model_copy(update={**place, **changes})
+    return webconfig.web_files(FilesConfig()).model_copy(update={**place, **changes})
 
 
 def _boundary(tmp_path: Path, **changes: list[str]) -> Boundary:

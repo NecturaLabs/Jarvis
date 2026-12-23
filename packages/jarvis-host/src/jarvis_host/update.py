@@ -500,7 +500,7 @@ class Apply:
             if _unit_state(self.root, services.JARVIS_UNIT) == "failed":
                 _systemctl(self.root, "reset-failed", services.JARVIS_UNIT)
             self.started_voice = True
-            _systemctl(self.root, "start", *_voice_as_before(strata=self.strata))
+            _systemctl(self.root, *services.voice_job("start", model_runs=self.strata))
 
     def restore(self) -> None:
         """Restore the old checkout and environment without discarding intervening edits.
@@ -847,20 +847,6 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
         return result
 
 
-def _voice_as_before(*, strata: bool) -> tuple[str, ...]:
-    """Return what `systemctl start` is told to bring back the voice service.
-
-    Its unit wants the model server, so a plain start would load a model that was off, and an update
-    starts nothing that was stopped. Without what the unit wants, its speech process has to be
-    named: in the same call, for it stops at once while nobody needs it.
-    """
-    if strata:
-        return (services.JARVIS_UNIT,)
-    speech = (services.unit_dir() / services.SPEECH_UNIT).is_file()
-    units = (services.JARVIS_UNIT, services.SPEECH_UNIT) if speech else (services.JARVIS_UNIT,)
-    return (*units, "--job-mode=ignore-requirements")
-
-
 def _start_again(root: Path, *, strata: bool, voice: bool) -> bool:
     """Start the services that ran, each on its own, so one that fails does not hold back the other.
 
@@ -868,13 +854,13 @@ def _start_again(root: Path, *, strata: bool, voice: bool) -> bool:
     """
     started = True
     for unit, ran, start in (
-        (services.STRATA_UNIT, strata, (services.STRATA_UNIT,)),
-        (services.JARVIS_UNIT, voice, _voice_as_before(strata=strata)),
+        (services.STRATA_UNIT, strata, ("start", services.STRATA_UNIT)),
+        (services.JARVIS_UNIT, voice, services.voice_job("start", model_runs=strata)),
     ):
         if not ran:
             continue
         try:
-            _systemctl(root, "start", *start)
+            _systemctl(root, *start)
         except UpdateError as exc:
             print(f"jarvis: {unit} did not start again ({exc})", file=sys.stderr)
             started = False
