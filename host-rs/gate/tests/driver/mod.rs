@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use jarvis_gate::{
     Heard, Request,
     web::{
-        allow::{Work, is_something},
-        check::{Check, Message, Now, Reply, Step, digest},
+        allow::Work,
+        check::{Check, Message, Now, Reply, Step, did_something, digest},
         instruction,
     },
 };
@@ -72,7 +72,7 @@ fn history(case: &Value) -> Vec<Message> {
         role: text(&message["role"]),
         content: text(&message["content"]),
         stopped: message["stopped"] == true,
-        acted: is_something(&message["memory"]["actions"]),
+        acted: did_something(&message["memory"]["actions"]),
     };
     case["history"]
         .as_array()

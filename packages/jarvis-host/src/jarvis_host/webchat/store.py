@@ -351,7 +351,7 @@ class Chats(_ChatDatabase):
                     "SELECT s.turn,s.snapshot FROM turn_site s "
                     "JOIN turn t ON t.seq=s.turn WHERE t.chat=?",
                 )
-                if with_images
+                if with_images or with_memory
                 else {}
             )
             sent: dict[int, int] = {}

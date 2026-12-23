@@ -28,7 +28,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use jarvis_gate::web::check::Message;
+use jarvis_gate::web::check::{Message, did_something};
 use jarvis_program::log::{Event as Log, Level};
 use jarvis_records::actions;
 use jarvis_tools_web::{
@@ -66,7 +66,7 @@ use super::{
     childlog::{ChildLog, Speaker},
     described::Described,
     earlier::earlier,
-    filter::{Judge, Refusal, is_nothing},
+    filter::{Judge, Refusal},
     model::Client,
     network::Network,
     sandbox::{Cut, Engine, Prepared},
@@ -138,6 +138,10 @@ pub struct TurnAsked {
     /// What the chat's web tools found so far.
     pub web_state: String,
     pub sites: Value,
+    /// The address of the site that the chat's latest replies delivered, or "".
+    pub chat_site: String,
+    /// The chat changed something after that.
+    pub chat_went_on: bool,
     /// It had begun to change a site when a restart cut it. Whoever asks tells how that ended.
     pub has_changed_a_site: bool,
     /// Read from the account when the request starts or goes on, never from a file of the request.
@@ -528,6 +532,8 @@ impl<'a> Run<'a> {
             "web_state": asked.web_state,
             "web_owner": asked.is_owner,
             "sites": asked.sites,
+            "chat_site": asked.chat_site,
+            "chat_went_on": asked.chat_went_on,
             "words": words.join("\n"),
             "log_level": server.log_level,
         });
@@ -552,7 +558,7 @@ impl<'a> Run<'a> {
             };
             let reply = Message {
                 stopped: exchange.is_stopped,
-                acted: actions.is_some_and(|actions| !is_nothing(actions)),
+                acted: actions.is_some_and(did_something),
                 ..said("assistant", &exchange.reply)
             };
             [said("user", &exchange.request), reply]

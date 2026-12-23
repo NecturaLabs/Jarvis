@@ -156,6 +156,8 @@ class WebTurn:
     memory: dict[str, Any] | None = None  # the turn the worker kept (`turn_memory`)
     prior_summary: dict[str, Any] | None = None  # persisted cross-turn summary loaded before turn
     summary: dict[str, Any] | None = None  # updated cross-turn summary from the worker
+    chat_site: str = ""  # the address of the site that the chat's latest replies delivered
+    chat_went_on: bool = False  # it changed something after that
     site: dict[str, object] = field(default_factory=dict)
     changed: str = ""  # the whole reply that says of a site that it was changed: a stop keeps it
     partial: str = ""  # the reply as far as it was written: kept when the request is stopped

@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from rust_reports import artifact_ops
@@ -28,7 +28,12 @@ from jarvis_host.pc.files import FileOps
 from jarvis_host.web.inspection import Observation, commands, compare
 from jarvis_host.webchat import edits, proof
 from jarvis_host.webchat.proof import Proof
-from jarvis_host.webchat.site_tools import SiteTools
+from jarvis_host.webchat.site_tools import INCOMPLETE, SiteTools
+from jarvis_host.webchat.turn_memory import latest_site
+from jarvis_host.webchat.verification import KNOWN
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def _turn(root: Path, run: str = "a") -> Proof:
@@ -599,6 +604,289 @@ def test_explicit_site_target_never_falls_back_to_a_namesake(tmp_path: Path, tar
         pytest.raises(OperationRefusedError),
     ):
         tools.run({"action": "stop", "id": row["id"]})
+
+
+BAY = {"id": "a" * 32, "title": "Lantern bay", "path": "bay", "url": "/s/bay/", "revision": 1}
+TIDES = {"id": "b" * 32, "title": "Tide tables", "path": "tides", "url": "/s/tides/", "revision": 4}
+
+
+def _asks(
+    root: Path,
+    words: str,
+    action: str,
+    row: dict[str, Any],
+    *,
+    rows: Sequence[dict[str, Any]] = (BAY, TIDES),
+    link: str = "/s/bay/",
+    label: str = "CHANGE",
+    said: str = "it",
+    went_on: bool = False,
+    looked_at: str = "",
+    **task: str,
+) -> dict[str, object]:
+    """Return what the tool stages for a site the model chose, after the check of the words."""
+    turn = _turn(root)
+    turn.preview_path = looked_at
+    tools = SiteTools(turn, [*rows], link, went_on=went_on)
+    turn.change_check = lambda _: label
+    turn.task.update(
+        **{"site": action, "site_meant": "unnamed", "site_words": said, **task},
+        scope=label,
+        words=words,
+    )
+    with request_scope(foreign=False, words=words):
+        tools.run({"action": action, "id": row["id"], "title": "New"})
+    return tools.finish()
+
+
+@pytest.mark.parametrize("action", ["public", "private", "stop", "rename", "rollback", "resume"])
+def test_a_follow_up_means_the_site_the_chat_delivered(tmp_path: Path, action: str) -> None:
+    assert _asks(tmp_path, "Do that to it.", action, BAY)["id"] == BAY["id"]
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, "Do that to it.", action, TIDES)
+
+
+@pytest.mark.parametrize(
+    ("words", "meant", "rows"),
+    [
+        ("Take my recipe page offline.", "named", (BAY, TIDES)),
+        ("Take my recipe page offline.", "named", (BAY,)),
+        ("Stop the other one.", "named", (BAY, TIDES)),
+        ("Stop Tide tables.", "named", (BAY, TIDES)),
+        ("Stop Tide tables.", "unnamed", (BAY, TIDES)),  # also when the check did not say so
+        ("Stop Lantern bay and tides.", "unnamed", (BAY, TIDES)),
+    ],
+)
+def test_words_for_another_site_never_mean_the_one_of_the_chat(
+    tmp_path: Path, words: str, meant: str, rows: Sequence[dict[str, Any]]
+) -> None:
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, words, "stop", BAY, rows=rows, site_meant=meant)
+
+
+@pytest.mark.parametrize(
+    ("words", "said", "action", "path"),
+    [
+        ("Take the site offline.", "the site", "stop", "site"),
+        ("Make it public.", "it", "public", "public"),
+        ("Make public.", "", "public", "public"),
+    ],
+)
+def test_an_ordinary_word_in_the_request_names_no_site(
+    tmp_path: Path, words: str, said: str, action: str, path: str
+) -> None:
+    other = {**TIDES, "path": path}
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, words, action, other, rows=[BAY, other], said=said)
+    # An answer may be a name and nothing else.
+    before = "Take my site offline."
+    assert _asks(
+        tmp_path, "Tide tables", "stop", other, rows=[BAY, other], said="", constraints=before
+    )
+
+
+@pytest.mark.parametrize(
+    ("words", "path", "is_named"),
+    [
+        ("Take my recipe site offline.", "site", False),
+        ("Take the site in /workspace/site offline.", "site", True),
+        ("Take ./site offline.", "site", True),
+        ("Take site/ offline.", "site", True),
+        ("Take harbour-lights offline.", "harbour-lights", True),
+        ("Take pages/tides offline.", "pages/tides", True),
+        ("Take /workspace/pages/tides offline.", "pages/tides", True),
+        (f"Take {TIDES['id']} offline.", "site", True),
+        ("Take https://jarvis.example/s/tides/ offline.", "site", True),
+        ("Take https://jarvis.example/s/tides/2 offline.", "site", False),
+    ],
+)
+def test_a_site_is_named_by_its_id_title_address_or_folder(
+    tmp_path: Path, words: str, path: str, *, is_named: bool
+) -> None:
+    other = {**TIDES, "path": path, "url": "https://jarvis.example/s/tides/"}
+    if is_named:
+        assert _asks(tmp_path, words, "stop", other, rows=[BAY, other], site_meant="named")
+        return
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, words, "stop", other, rows=[BAY, other], site_meant="named")
+
+
+def test_only_the_site_that_everybody_should_see_is_opened(tmp_path: Path) -> None:
+    words = "Make it public."
+    assert _asks(tmp_path, words, "public", BAY, looked_at="bay/index.html")
+    assert _asks(tmp_path, "Make Lantern bay public.", "public", BAY, site_meant="named")
+    made_since: list[dict[str, Any]] = [{"went_on": True}, {"looked_at": "ferries"}]
+    for since in made_since:
+        with pytest.raises(OperationRefusedError, match="which of their sites"):
+            _asks(tmp_path, words, "public", BAY, **since)
+        assert _asks(tmp_path, "Take it offline.", "stop", BAY, **since)
+
+
+def test_a_site_that_is_yet_to_be_made_is_none_of_those_there_are(tmp_path: Path) -> None:
+    words = "Make a site like Lantern bay and let anyone see it."
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, words, "public", BAY, site_meant="new")
+    turn = _turn(tmp_path)
+    (tmp_path / "ferries").mkdir()
+    (tmp_path / "ferries/index.html").write_text("Ferries")
+    seen = Observation("visible", Origin.WEB, build="a" * 64)
+    _invoke(turn, _result("browser_preview", seen), path="ferries")
+    turn.outputs.add(str(tmp_path / "ferries/index.html"))
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(scope="CHANGE", words=words, site="public", site_meant="new")
+    tools = SiteTools(turn, [BAY], "/s/bay/")
+    with request_scope(foreign=False, words=words):
+        assert tools.run({"action": "build", "path": "ferries", "title": "Ferries"}).ok
+    assert (tools.finish()["path"], tools.finish()["visibility"]) == ("ferries", "public")
+
+
+def test_the_chat_knows_whether_it_went_on_since_it_gave_the_link() -> None:
+    def reply(actions: str, **more: Any) -> Any:  # ruff: ignore[any-type] - a message of a chat
+        return {"role": "assistant", "content": "", "memory": {"actions": actions}, **more}
+
+    site = reply("write_file, site_manage", site={"url": "/s/bay/"})
+    assert latest_site([reply("write_file")]) == ("", True)
+    for later in ("web_search, read_file", "site_manage", ""):
+        assert latest_site([reply("write_file"), site, reply(later)]) == ("/s/bay/", False)
+    for later in ("read_file, write_file", "artifact_create", "run_command"):
+        assert latest_site([site, reply(later), reply("")]) == ("/s/bay/", True)
+    assert latest_site([site, reply("", stopped=True)]) == ("/s/bay/", True)
+
+
+def test_a_check_that_does_not_say_whether_a_site_is_named_lets_none_be_meant(
+    tmp_path: Path,
+) -> None:
+    turn = _turn(tmp_path)
+    tools = SiteTools(turn, [BAY], "/s/bay/")
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(scope="CHANGE", words="Stop Gardenia.", site="stop")
+    with (
+        request_scope(foreign=False, words=turn.task["words"]),
+        pytest.raises(OperationRefusedError, match="which of their sites"),
+    ):
+        tools.run({"action": "stop", "id": BAY["id"]})
+
+
+def test_words_that_the_user_never_said_let_no_site_be_meant(tmp_path: Path) -> None:
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, 'What is "take it offline"?', "stop", BAY)
+    for said in ("it", '"it"'):
+        assert _asks(tmp_path, "Take it offline.", "stop", BAY, said=said)
+    for said in ("Lantern bay", ""):
+        with pytest.raises(OperationRefusedError, match="which of their sites"):
+            _asks(tmp_path, "Stop the ferry one.", "stop", BAY, said=said)
+
+
+def test_what_a_request_goes_on_with_names_its_site(tmp_path: Path) -> None:
+    before = "Take Tide tables offline."
+    assert (
+        _asks(tmp_path, "Go on.", "stop", TIDES, said="Go on", constraints=before)["revision"] == 4
+    )
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, "Go on.", "stop", BAY, said="Go on", constraints=before)
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, "No, Gardenia.", "stop", TIDES, constraints=before, site_meant="named")
+    # The answer to "Which site?" names it, whatever the question's request said.
+    assert _asks(tmp_path, "Tide tables", "stop", TIDES, constraints="Take my site offline.")
+
+
+def test_the_only_site_needs_no_name_unless_it_would_be_opened_to_everyone(tmp_path: Path) -> None:
+    for action in ("stop", "private", "rename"):
+        assert _asks(tmp_path, "Do it to my site.", action, BAY, rows=[BAY], link="")
+    for action, rows, link in [
+        ("public", [BAY], ""),  # the words may mean what the chat has not hosted
+        ("stop", [BAY, TIDES], ""),
+        ("stop", [BAY], "/s/gone/"),  # the chat's own site is not there any more
+    ]:
+        with pytest.raises(OperationRefusedError, match="which of their sites"):
+            _asks(tmp_path, "Do it to my site.", action, BAY, rows=rows, link=link)
+
+
+def test_a_site_action_needs_no_right_to_change_files(tmp_path: Path) -> None:
+    assert _asks(tmp_path, "Take it offline.", "stop", BAY, label="COMMAND")
+    for label, action in [("READ", "stop"), ("PREFERENCE", "stop"), ("COMMAND", "build")]:
+        with pytest.raises(OperationRefusedError, match="does not include"):
+            _asks(tmp_path, "Take it offline.", action, BAY, label=label)
+
+
+def test_the_question_which_site_never_hides_that_nothing_changed(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    tools = SiteTools(turn, [BAY, TIDES])
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(scope="CHANGE", words="Make my site public.", site="public")
+    turn.complete = True
+    with (
+        request_scope(foreign=False, words=turn.task["words"]),
+        pytest.raises(OperationRefusedError),
+    ):
+        tools.run({"action": "public", "id": BAY["id"]})
+    asks = "Which one?\n\n- Lantern bay\n- Tide tables"
+    assert tools.deliver(asks, {}) == f"Sites made no change.\n\n{asks}"  # whatever it claims
+    assert tools.deliver("It is public now.", {}).endswith(INCOMPLETE)
+    turn.task["site"] = "stop"
+    assert tools.deliver("It is offline now.", {}).startswith("Sites made no change.")
+
+
+@pytest.mark.parametrize(
+    ("page", "files", "said"),
+    [
+        ("<h1>Lantern bay</h1><p><a href='#x'>Down</a>", [], []),
+        ("<h1>Lantern bay</h1>", ["demo/notes.txt", "other/package.json"], []),
+        ("<h1>Lantern bay</h1>", ["demo/package.json"], ["manifest_alone"]),
+        ("<h1>Lantern bay</h1>", ["package.json"], ["manifest_alone"]),
+        ("<button>Go</button>", [], ["rendered_unverified"]),
+        ("<p onclick='go()'>Go</p>", [], ["rendered_unverified"]),
+        ("<script>1</script>", [], ["rendered_unverified"]),
+        ("<a href='more.html'>More</a>", ["demo/more.html"], ["rendered_unverified"]),
+        ("<img src='gone.png'>", [], ["rendered_unverified"]),
+    ],
+)
+def test_a_preview_leaves_open_only_what_the_page_has(
+    tmp_path: Path, page: str, files: list[str], said: list[str]
+) -> None:
+    for name, text in {"demo/index.html": page, **dict.fromkeys(files, "")}.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text)
+    turn = _turn(tmp_path)
+    seen = Observation("visible", Origin.WEB, build="b" * 64)
+    _invoke(turn, _result("browser_preview", seen), path="demo")
+    turn.finish()
+    assert turn.notes() == [KNOWN[name] for name in said]
+    # What changed since then is not what was looked at.
+    (tmp_path / "demo/index.html").write_text("<h1>Else</h1>")
+    turn.finish()
+    assert KNOWN["rendered_unverified"] in turn.notes()
+
+
+@pytest.mark.parametrize(
+    ("page", "errors"),
+    [
+        ("<svg><image href='gone.png'/></svg>", ["gone.png"]),
+        ("<map><area href='x.html'></map>", []),
+    ],
+)
+def test_a_page_with_something_missing_is_never_told_as_seen(
+    tmp_path: Path, page: str, errors: list[str]
+) -> None:
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo/index.html").write_text(page)
+    turn = _turn(tmp_path)
+    told = json.dumps({"errors": errors})
+    seen = Observation("visible", Origin.WEB, build="b" * 64, measured=told)
+    _invoke(turn, _result("browser_preview", seen), path="demo")
+    turn.finish()
+    assert turn.notes() == [KNOWN["rendered_unverified"]]
+
+
+def test_a_build_beside_its_sources_says_what_it_cannot_prove(tmp_path: Path) -> None:
+    (tmp_path / "shop/dist").mkdir(parents=True)
+    (tmp_path / "shop/dist/index.html").write_text("<h1>Shop</h1>")
+    (tmp_path / "shop/page.src").write_text("Shop")
+    turn = _turn(tmp_path)
+    seen = Observation("visible", Origin.WEB, build="b" * 64)
+    _invoke(turn, _result("browser_preview", seen), path="shop/dist/index.html")
+    turn.finish()
+    assert turn.notes() == [KNOWN["manifest_alone"]]
 
 
 def test_web_multipart_update_review_and_concurrent_change(tmp_path: Path) -> None:
