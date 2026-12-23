@@ -246,9 +246,9 @@ impl Taker {
             if number.abs() >= MOST_NUMBER {
                 return (event, false);
             }
-            let event = match value.as_u64() {
-                Some(count) => event.count(name, count),
-                None => event.code(name, value),
+            let event = match value.as_i64() {
+                Some(whole) => event.whole(name, whole),
+                None => event.part(name, number),
             };
             return (event, true);
         }
@@ -295,7 +295,7 @@ impl Taker {
         let is_plain = name
             .bytes()
             .all(|it| it.is_ascii_alphanumeric() || b"._".contains(&it));
-        if !is_plain {
+        if !is_plain || name.split('.').any(str::is_empty) {
             return false;
         }
         let parts = name.split('.').collect::<PathBuf>();
@@ -366,13 +366,13 @@ mod tests {
                     "event": "tool.call.ended", "msg": "my secret", "level": "WARNING",
                     "request": "ffffffff", "account": "someone", "outcome": "ok",
                     "duration_ms": 12, "tool": "web_search", "query": "herons", "chars": -1,
-                    "ok": true, "seconds": 1.5, "tokens": 1e300, "reason": "a sentence",
+                    "ok": true, "seconds": 1.23456, "tokens": 1e300, "reason": "a sentence",
                     "file": "engine/src/agent.rs", "program": "web-tools",
                 }),
                 json!({
                     "level": "WARNING", "event": "tool.call.ended", "msg": "A tool call ended",
-                    "outcome": "ok", "duration_ms": 12, "tool": "web_search", "chars": "-1",
-                    "ok": true, "seconds": "1.5", "file": "engine/src/agent.rs",
+                    "outcome": "ok", "duration_ms": 12, "tool": "web_search", "chars": -1,
+                    "ok": true, "seconds": 1.235, "file": "engine/src/agent.rs",
                     "program": "web-tools",
                 }),
             ),
@@ -424,6 +424,7 @@ mod tests {
             "jarvis_host.herons",
             "jarvis_host/webchat/toolhost",
             "..jarvis_host",
+            "jarvis_host..webchat.toolhost",
             "",
         ] {
             let said = logged(&mut taker, &json!({"logger": name}).to_string())?;

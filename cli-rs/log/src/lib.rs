@@ -207,6 +207,23 @@ impl Event {
         self
     }
 
+    /// A whole number that can be below zero.
+    pub fn whole(mut self, name: &'static str, value: i64) -> Self {
+        if !self.line.is_empty() {
+            let _ = write!(self.line, ",\"{name}\":{value}");
+        }
+        self
+    }
+
+    /// A finite number to the thousandth.
+    pub fn part(mut self, name: &'static str, value: f64) -> Self {
+        if !self.line.is_empty() {
+            let rounded: f64 = format!("{value:.3}").parse().unwrap_or(value);
+            let _ = write!(self.line, ",\"{name}\":{rounded:?}");
+        }
+        self
+    }
+
     /// A short name without spaces, such as a route or a tool. Anything else is left out.
     pub fn code(mut self, name: &'static str, value: impl Display) -> Self {
         if !self.line.is_empty() {
