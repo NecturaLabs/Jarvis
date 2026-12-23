@@ -26,7 +26,8 @@ use serde_json::{Value, json};
 use crate::{
     control, help, journal,
     line::{Asked, LINE},
-    logs, overview, shown, status,
+    logs, overview, shown,
+    status::{self, Settings},
 };
 
 /// Python in its environment.
@@ -34,15 +35,8 @@ const PYTHON: &str = "bin/python";
 
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
-    match tried(|| answer(environment, words)) {
-        Some(Answer::Said(said, code)) => {
-            return match io::stdout().write_all(said.as_bytes()) {
-                Ok(()) => ExitCode::from(code),
-                Err(_) => ExitCode::FAILURE,
-            };
-        }
-        Some(Answer::Goes(on)) => return on(),
-        None => {}
+    if let Some(answer) = tried(|| answer(environment, words)) {
+        return answer.given();
     }
     let python = environment.join(PYTHON);
     // `-P`: the folder a command is run in holds none of Jarvis's code.
@@ -72,6 +66,18 @@ pub enum Answer {
     Goes(Box<dyn FnOnce() -> ExitCode>),
 }
 
+impl Answer {
+    fn given(self) -> ExitCode {
+        match self {
+            Self::Said(said, code) => match io::stdout().write_all(said.as_bytes()) {
+                Ok(()) => ExitCode::from(code),
+                Err(_) => ExitCode::FAILURE,
+            },
+            Self::Goes(on) => on(),
+        }
+    }
+}
+
 /// What this program does for a command, or `None` for Python to do it.
 fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
     let words: Option<Vec<_>> = words.iter().map(|word| word.to_str()).collect();
@@ -82,7 +88,11 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
         Some(page) => page,
         None if words.is_empty() => {
             let says = !wanted && current(environment);
-            return says.then(|| overview::answer(&state()?, &environment.join(PYTHON)))?;
+            return says.then(|| {
+                let Settings { values, notes } = status::settings()?;
+                let answer = overview::answer(&values, &state()?, &environment.join(PYTHON))?;
+                Some(after(notes, answer))
+            })?;
         }
         None => {
             let asked = Asked::read(&words)?;
@@ -134,7 +144,10 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
     let state = state()?;
     match asked.command {
         // For an agent, these two have no end and so no answer.
-        "logs" if asked.is_bare() && !agent => Some(Answer::Goes(journal::follow()?)),
+        "logs" if asked.is_bare() && !agent => {
+            let Settings { values, notes } = status::settings()?;
+            Some(after(notes, Answer::Goes(journal::follow(&values)?)))
+        }
         "logs" if asked.has("--follow") && !agent => {
             Some(Answer::Goes(logs::follow(state.join("logs"), asked)?))
         }
@@ -160,14 +173,41 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
             Some(control::answer(asked.command, agent))
         }
         "speed" | "pc-audio" | "wake" if asked.is_bare() => {
-            shown::answer(asked.command, agent, &state).map(|said| Answer::Said(said, 0))
+            let settings = status::settings()?;
+            let answer = Answer::Said(shown::answer(asked.command, agent, &settings, &state)?, 0);
+            Some(if agent {
+                answer
+            } else {
+                after(settings.notes, answer)
+            })
         }
         "status" => {
-            let (said, code) = status::answer(asked, agent, python)?;
-            Some(Answer::Said(said, code))
+            let settings = status::settings()?;
+            let (said, code) = status::answer(asked, agent, &settings, python)?;
+            let answer = Answer::Said(said, code);
+            Some(if agent {
+                answer
+            } else {
+                after(settings.notes, answer)
+            })
         }
         _ => None,
     }
+}
+
+/// The answer, with something about the settings said as an error before it. An agent finds that in
+/// the answer itself.
+fn after(notes: Vec<String>, answer: Answer) -> Answer {
+    if notes.is_empty() {
+        return answer;
+    }
+    Answer::Goes(Box::new(move || {
+        for note in notes {
+            // The command is done all the same when no one can hear it.
+            let _ = writeln!(io::stderr(), "{note}");
+        }
+        answer.given()
+    }))
 }
 
 /// Whether the variable for the agent format asks for it. `None` when Python has to say.

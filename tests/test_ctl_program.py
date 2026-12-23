@@ -7,6 +7,7 @@ Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis
 import contextlib
 import io
 import json
+import logging
 import os
 import pty
 import signal
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING, cast, override
 
 import pytest
 
-from jarvis import __version__, config, contract, logread, paths
+from jarvis import __version__, config, config_migrate, contract, logread, paths
 from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import services
 from jarvis_host.cli import parser, start, status
@@ -1194,6 +1195,66 @@ def _acting(reply: bytes | None) -> Generator[list[bytes]]:
         finally:
             door.shutdown(socket.SHUT_RDWR)
             place.unlink()
+
+
+# Of a release that asked before it acted, with two settings that nothing reads any more.
+OLD_SETTINGS = "schema_version = 1\n[model]\nmax_tokens = 5\n[chat]\nresume = 5\n"
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize(
+    "words",
+    [
+        [],
+        *(
+            [*words, *agent]
+            for words in (["speed"], ["wake"], ["pc-audio"], ["status"])
+            for agent in ([], ["--agent"])
+        ),
+        ["status", "--json"],
+    ],
+)
+def test_settings_no_longer_read_are_named_and_the_program_goes_on(
+    environment: Path,
+    units: Units,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    words: list[str],
+) -> None:
+    """The stand-in for Python would end with 7, so who answered is seen, too."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS, encoding="utf-8")
+    # As in a process of its own: it said none of it before, and no one but it collects the log.
+    monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
+    monkeypatch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
+
+    with _service(json.dumps(STATUS).encode() + b"\n"):
+        got = _ask(environment, *words)
+        code = start.main(words)
+
+    said = capsys.readouterr()
+    assert (got.stdout, got.stderr, got.returncode) == (said.out, said.err, code)
+    names = ["model.max_tokens", "chat.resume"]
+    notes = [f"config: {name} is no longer read; remove it" for name in names]
+    if "--agent" in words:
+        assert (json.loads(got.stdout)["errors"], got.stderr) == (notes, "")
+    else:
+        assert got.stderr.splitlines() == notes
+
+
+@pytest.mark.usefixtures("state")
+def test_settings_no_longer_read_are_named_before_the_journal(
+    environment: Path, stub_program: Callable[..., Path]
+) -> None:
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS, encoding="utf-8")
+    _journal(stub_program, json.dumps(UNIT | {"MESSAGE": "here"}) + "\n")
+
+    done = _ask(environment, "logs")
+
+    assert (done.returncode, done.stderr.count("is no longer read")) == (0, 2)
+    assert done.stdout.endswith("here\n")
 
 
 @pytest.mark.usefixtures("state")
