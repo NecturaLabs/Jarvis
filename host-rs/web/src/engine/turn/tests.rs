@@ -296,6 +296,8 @@ async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
         (&heard[2]["id"], &heard[2]["ok"]),
         (&json!("k1"), &json!(false))
     );
+    // Nobody asked the model or the gate about it.
+    assert_eq!(heard[2]["text"], reads::UNCHECKED);
     assert_eq!(heard[3]["result"]["ok"], false);
     assert_eq!(heard[3]["result"]["started"], false);
     assert_eq!(

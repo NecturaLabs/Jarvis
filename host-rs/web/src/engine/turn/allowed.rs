@@ -480,6 +480,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             place.stop.send_replace(true);
         });
+        assert!(
+            allowed.clock.elapsed() < Duration::from_secs(2),
+            "it waits for no answer"
+        );
         assert_eq!(answer["ok"], false);
         allowed.ended(false).await;
         let late = allowed.answer("write_file", &args).await;
