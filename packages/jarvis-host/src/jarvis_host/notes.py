@@ -241,41 +241,12 @@ class NotesStore:
 
     def operation(self) -> Operation:
         """Return `remember`."""
-        return Operation(
-            "remember",  # NAME, written out for the product-rule scan
-            "Keep a standing instruction or preference for how you act and answer from now on "
-            "(never do X, always do Y). Call it when the owner gives you one, or asks you to "
-            "forget one. A fact about them goes to memory_save. Your notes are listed in your "
-            "instructions, numbered; after a change, use the numbers its result gives.",
-            {
-                "type": "object",
-                "properties": {
-                    "note": {
-                        "type": "string",
-                        "maxLength": MAX_NOTE,
-                        "description": (
-                            "The note in a short sentence about the owner, in the third person "
-                            '("The owner likes short answers.").'
-                        ),
-                    },
-                    "remove": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": MAX_NOTES,
-                        "description": (
-                            "The number of a note to remove: one the owner wants forgotten, or "
-                            "one the new note replaces."
-                        ),
-                    },
-                },
-                "additionalProperties": False,
-            },
+        return Operation.of(
+            "remember",
             self._run,
-            # The notes stay in the system prompt: outside text in the request or the remembered
+            # They stay in the system prompt: outside text in the request or the remembered
             # conversation makes a call serious (refused for a request PC audio played over).
-            side_effect=True,
             serious=_serious,
             spoken_summary=self._summary,
             prepare=self._prepare,
-            contained=True,
         )

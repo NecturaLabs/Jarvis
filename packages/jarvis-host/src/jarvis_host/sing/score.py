@@ -17,25 +17,29 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from jarvis import contract, operationdata
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-MIN_TEMPO = 40
-MAX_TEMPO = 220
-DEFAULT_TEMPO = 100
-MAX_NOTES = 64
-MAX_SECONDS = 30.0
-MIN_BEATS = 0.125
-MAX_BEATS = 8.0
+# A note as `sing` takes it.
+_NOTE = operationdata.limit("sing", "notes", "items")["properties"]
+MIN_TEMPO = operationdata.limit("sing", "tempo_bpm", "minimum")
+MAX_TEMPO = operationdata.limit("sing", "tempo_bpm", "maximum")
+DEFAULT_TEMPO = operationdata.limit("sing", "tempo_bpm", "default")
+MAX_NOTES = operationdata.limit("sing", "notes", "maxItems")
+MAX_SECONDS = float(contract.LIMITS["sing"]["seconds"])
+MIN_BEATS = _NOTE["beats"]["minimum"]
+MAX_BEATS = _NOTE["beats"]["maximum"]
 LOWEST = 36  # C2
 HIGHEST = 84  # C6
-MAX_SYLLABLE_CHARS = 24
+MAX_SYLLABLE_CHARS = _NOTE["syllable"]["maxLength"] - 2
 MAX_WORD_CHARS = 64  # a word handed to the voice service (`sing.handover`) is at most this long
 MIN_JUDGED = 12  # sung notes a melody needs before how much it moves is judged
 REST = "rest"  # the pitch of a rest
 # What the `pitch` argument must match: a rest, or a note name in any octave of the piano. A song
 # is sung from LOWEST to HIGHEST; one written outside that is moved in by whole octaves (`_placed`).
-PITCH_PATTERN = r"^(?:rest|[A-Ga-g][#b]?[0-8])$"
+PITCH_PATTERN = _NOTE["pitch"]["pattern"]
 
 _PITCH = re.compile(r"([A-Ga-g])([#♯b♭]?)([0-8])")
 _OCTAVE = 12

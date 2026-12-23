@@ -31,7 +31,7 @@ from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis_host.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.windows import MAX_LISTED, STABLE_ID, Monitor, Win, WindowOps, shown, where
+from jarvis_host.pc.windows import STABLE_ID, Monitor, Win, WindowOps, shown, where
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -46,7 +46,6 @@ GRIM_TIMEOUT_S: Final[int] = _LIMITS["capture_s"]
 COPY_TIMEOUT_S: Final[int] = _LIMITS["copy_s"]
 MAX_PICTURE_BYTES = 64 * 1024 * 1024  # four 4K monitors as PNG fit well within this
 MAX_PIXELS: Final[int] = _LIMITS["pixels"]
-KINDS = ("screen", "workspace", "window", "active_window")
 _BACKDROP: Final = tuple(contract.DESKTOP["backdrop"])
 
 
@@ -353,36 +352,9 @@ class ScreenshotOps:
     def operations(self) -> list[Operation]:
         """Return `pc_screenshot`."""
         return [
-            Operation(
+            Operation.of(
                 "pc_screenshot",
-                "Take a screenshot: the screen, a workspace (even off screen), a window "
-                "pc_windows listed, or the focused one. It is saved and copied to the clipboard.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "of": {
-                            "type": "string",
-                            "enum": list(KINDS),
-                            "description": "What to take: the whole screen, one workspace, one "
-                            "window from pc_windows, or the focused window.",
-                        },
-                        "workspace": {
-                            "type": "string",
-                            "enum": [*WORKSPACES, BACKGROUND],
-                            "description": "The workspace to take; only for of=workspace.",
-                        },
-                        "window": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": MAX_LISTED,
-                            "description": "A number pc_windows listed in this request; only "
-                            "for of=window.",
-                        },
-                    },
-                    "required": ["of"],
-                    "additionalProperties": False,
-                },
                 self.screenshot,
-                spoken_summary=lambda a: f"take a screenshot of the {a.get('of', 'screen')}",
+                {"workspaces": WORKSPACES},
             ),
         ]

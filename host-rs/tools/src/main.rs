@@ -1,16 +1,11 @@
 //! The program `jarvis-tools`. `jarvis_host/toolprogram.py` starts it with a private socket.
 
-use std::{path::Path, process::ExitCode, sync::Arc};
+use std::{process::ExitCode, sync::Arc};
 
-use anyhow::Context as _;
 use jarvis_system::scope::Systemd;
 use jarvis_tools::{PROTOCOL, Place, helped, serve};
 use jarvis_tools_spotify::world::Computer;
-use jarvis_tools_web::wire::System;
-use rustls::{
-    RootCertStore,
-    pki_types::{CertificateDer, pem::PemObject as _},
-};
+use jarvis_tools_web::wire::{System, authorities};
 
 fn main() -> ExitCode {
     // Before `begin`, which takes no commands: these come from the program itself.
@@ -29,7 +24,9 @@ fn main() -> ExitCode {
         program: "/proc/self/exe".into(),
     };
     let served = serve(place, |certificates| {
-        Ok(Arc::new(System::new(authorities(certificates)?)?))
+        // The ones Python trusts.
+        let roots = authorities(certificates).map_err(anyhow::Error::msg)?;
+        Ok(Arc::new(System::new(roots)?))
     });
     match served {
         Ok(()) => ExitCode::SUCCESS,
@@ -39,16 +36,4 @@ fn main() -> ExitCode {
             jarvis_program::failed(why.copied().unwrap_or("something unexpected"))
         }
     }
-}
-
-/// The certificate authorities in a PEM file: the ones Python trusts.
-fn authorities(file: &Path) -> anyhow::Result<RootCertStore> {
-    let mut roots = RootCertStore::empty();
-    for certificate in CertificateDer::pem_file_iter(file).context("no certificate authorities")? {
-        roots
-            .add(certificate.context("an unreadable certificate authority")?)
-            .context("an unusable certificate authority")?;
-    }
-    anyhow::ensure!(!roots.is_empty(), "no certificate authorities");
-    Ok(roots)
 }

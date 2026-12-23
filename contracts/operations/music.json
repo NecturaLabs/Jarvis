@@ -1,0 +1,196 @@
+{
+  "summary": "Spotify: play music, pause, resume, skip, seek, Spotify's own volume, shuffle, repeat, the queue, likes, the library, the owner's playlists and what is playing.",
+  "operations": {
+    "spotify_play": {
+      "description": "Play a track, album, artist or playlist on Spotify (query says which), or kind=liked for the owner's saved songs (shuffled; no query). kind=artist only when the owner named a person or band. A genre, mood or activity (\"some rock\", \"something chill\", \"workout music\") is kind=genre, which plays a playlist for it: never kind=artist, even when an artist is named like it. Use kind=playlist with mine=true when they said \"my\" playlist. For \"the song X by Y\" set query=X and artist=Y.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "What to search for, as said: only the title when an artist is named"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["track", "album", "artist", "playlist", "genre", "liked"]
+          },
+          "artist": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "The artist, when the request names one (\"the song X by Y\": query X, artist Y)"
+          },
+          "mine": {"type": "boolean", "description": "The owner said it is their own playlist"}
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+      },
+      "prepares": true
+    },
+    "spotify_pause": {
+      "description": "Pause playback.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "summary": "pause the music"
+    },
+    "spotify_resume": {
+      "description": "Resume playback, or move it to another Spotify device by its name.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The device to play on; leave out for where it is"
+          }
+        },
+        "additionalProperties": false
+      },
+      "prepares": true
+    },
+    "spotify_seek": {
+      "description": "Jump within what is playing: to a second (to_s; 0 restarts it), or forward or back by seconds (by_s; negative goes back).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "to_s": {"type": "integer", "minimum": 0, "maximum": 21600},
+          "by_s": {"type": "integer", "minimum": -3600, "maximum": 3600}
+        },
+        "additionalProperties": false
+      },
+      "prepares": true,
+      "clamped": ["by_s", "to_s"]
+    },
+    "spotify_next": {
+      "description": "Skip to the next track, or count tracks ahead.",
+      "parameters": {
+        "type": "object",
+        "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 10}},
+        "additionalProperties": false
+      },
+      "clamped": ["count"]
+    },
+    "spotify_previous": {
+      "description": "Go back to the previous track, or count tracks back.",
+      "parameters": {
+        "type": "object",
+        "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 10}},
+        "additionalProperties": false
+      },
+      "clamped": ["count"]
+    },
+    "spotify_set_volume": {
+      "description": "Set Spotify's own volume (the music player's, not the PC's: pc_volume) to a percentage. Use it whenever the owner names Spotify or the music.",
+      "parameters": {
+        "type": "object",
+        "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}},
+        "required": ["percent"],
+        "additionalProperties": false
+      },
+      "summary": "set the volume to {percent} percent",
+      "clamped": ["percent"]
+    },
+    "spotify_change_volume": {
+      "description": "Turn Spotify's own volume (the music player's, not the PC's: pc_volume) up (positive) or down (negative) by a number of percentage points. Use it whenever the owner names Spotify or the music.",
+      "parameters": {
+        "type": "object",
+        "properties": {"delta": {"type": "integer", "minimum": -100, "maximum": 100}},
+        "required": ["delta"],
+        "additionalProperties": false
+      },
+      "prepares": true,
+      "clamped": ["delta"]
+    },
+    "spotify_shuffle": {
+      "description": "Turn shuffle on or off.",
+      "parameters": {
+        "type": "object",
+        "properties": {"on": {"type": "boolean"}},
+        "required": ["on"],
+        "additionalProperties": false
+      }
+    },
+    "spotify_repeat": {
+      "description": "Set repeat: off, track (this song) or context (the album or playlist).",
+      "parameters": {
+        "type": "object",
+        "properties": {"mode": {"type": "string", "enum": ["off", "track", "context"]}},
+        "required": ["mode"],
+        "additionalProperties": false
+      }
+    },
+    "spotify_queue": {
+      "description": "Add songs to the play queue: one song by title, or several different songs by an artist in one call (set count, and random_order if asked). Never call it more than once for one request.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "What to search for, as said: only the title when an artist is named"
+          },
+          "artist": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "The artist, when the request names one (\"the song X by Y\": query X, artist Y)"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": "{most}",
+            "description": "How many different songs to queue (default 1)"
+          },
+          "random_order": {"type": "boolean", "description": "Queue them in random order"}
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      },
+      "clamped": ["count"]
+    },
+    "spotify_like": {
+      "description": "Save the track that is playing now to the owner's library.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "prepares": true
+    },
+    "spotify_library": {
+      "description": [
+        "Remove the song playing now from the owner's Liked Songs (unlike)",
+        {
+          "$when": "playlists",
+          "$say": ", or add it to one of their playlists by name (add_to_playlist)"
+        },
+        "."
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "change": {
+            "type": "string",
+            "enum": ["unlike", {"$when": "playlists", "$say": "add_to_playlist"}]
+          },
+          "playlist": {"$when": "playlists", "type": "string", "maxLength": 120}
+        },
+        "required": ["change"],
+        "additionalProperties": false
+      },
+      "prepares": true
+    },
+    "spotify_playlists": {
+      "description": "List the owner's own playlists by name and size. Use it when they ask what playlists they have, or when a playlist they named was not found, to pick the one they meant.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "summary": "list your playlists",
+      "side_effect": false
+    },
+    "spotify_now_playing": {
+      "description": "Say what is playing; with more, also the device, the volume, shuffle, what is queued next and the other devices.",
+      "parameters": {
+        "type": "object",
+        "properties": {"more": {"type": "boolean"}},
+        "additionalProperties": false
+      },
+      "summary": "check what's playing",
+      "side_effect": false
+    }
+  }
+}

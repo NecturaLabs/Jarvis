@@ -25,9 +25,6 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis import contract
 from jarvis.longterm.store import (
     MAX_ITEMS,
-    MAX_TEXT,
-    MAX_TOPIC,
-    MAX_TOPICS,
     SEARCH_DEPTH,
     SEARCH_HITS,
     ChangedError,
@@ -66,7 +63,6 @@ log = logging.getLogger(__name__)
 SAVE_NAME = "memory_save"
 SEARCH_NAME = "memory_search"
 FORGET_NAME = "memory_forget"
-MAX_QUERY = 200
 MAX_PAGE = SEARCH_DEPTH // SEARCH_HITS  # of `SEARCH_HITS` each: as far as a search reaches
 _SAID: Final[dict[str, str]] = contract.MEMORY_TOOLS["said"]
 WRAPPER: Final[str] = contract.MEMORY_TOOLS[
@@ -373,97 +369,30 @@ class MemoryOps:
     def operations(self) -> list[Operation]:
         """Return `memory_save`, `memory_search` and `memory_forget`."""
         return [
-            Operation(
-                "memory_save",  # SAVE_NAME, written out for the product-rule scan
-                "Keep a lasting fact about the owner, their people, things, plans or decisions in "
-                "long-term memory: when they ask, and on your own when they tell you one, even in "
-                "passing while asking for something else (call it beside the other tools). What "
-                "bears on a later request is shown to you with it: never save that again. Not for "
-                "passing moods or how you should act (remember); never a password, key or card "
-                "number.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "text": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_TEXT,
-                            "description": (
-                                "One fact as a full sentence that stands alone "
-                                '("The owner\'s sister Ann lives in Leeds.").'
-                            ),
-                        },
-                        "topics": {
-                            "type": "array",
-                            "maxItems": MAX_TOPICS,
-                            "items": {"type": "string", "minLength": 1, "maxLength": MAX_TOPIC},
-                            "description": ('Other words the owner might ask by ("family").'),
-                        },
-                        "replaces": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "description": "The [number] of the memory this corrects.",
-                        },
-                        "separate": {
-                            "type": "boolean",
-                            "description": "True to keep it beside a close one.",
-                        },
-                    },
-                    "required": ["text"],
-                    "additionalProperties": False,
-                },
+            Operation.of(
+                "memory_save",
                 self._save,
                 # Serious once outside text is in the conversation: refused then if PC audio
                 # played over the request (ADR 0033).
-                side_effect=True,
                 serious=_serious,
                 spoken_summary=self._save_summary,
                 prepare=self._prepare_save,
-                hashed=frozenset({"text", "topics", BOUND, HAD}),
-                audit_text=False,
-                contained=True,
             ),
-            Operation(
-                "memory_search",  # SEARCH_NAME
-                "Search long-term memory when the facts shown with the request are not enough, "
-                "or the owner asks what you remember. Without a query it lists the newest.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
-                        "page": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE},
-                    },
-                    "required": [],
-                    "additionalProperties": False,
-                },
+            Operation.of(
+                "memory_search",
                 self._search,
-                side_effect=False,
-                hashed=frozenset({"query"}),
+                {"pages": MAX_PAGE},
                 spoken_summary=lambda args: (
                     f"search long-term memory for {args['query']}"
                     if args.get("query")
                     else "list long-term memory"
                 ),
-                audit_text=False,
-                contained=True,
             ),
-            Operation(
-                "memory_forget",  # FORGET_NAME
-                "Delete one fact from long-term memory for good, by its [number], when the owner "
-                "asks. To correct one, use memory_save with replaces.",
-                {
-                    "type": "object",
-                    "properties": {"id": {"type": "integer", "minimum": 1}},
-                    "required": ["id"],
-                    "additionalProperties": False,
-                },
+            Operation.of(
+                "memory_forget",
                 self._forget,
-                side_effect=True,
                 serious=_serious,
                 spoken_summary=self._forget_summary,
                 prepare=self._prepare_forget,
-                hashed=frozenset({BOUND, HAD}),
-                audit_text=False,
-                contained=True,
             ),
         ]

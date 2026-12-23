@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import contract, paths
+from jarvis import contract, operationdata, paths
 from jarvis.client.sought import VALUES
 from jarvis.grounding import taken_from
 from jarvis.operations import Operation, Result, current_request
@@ -95,8 +95,6 @@ class Workspace:
 
 type Conversion = tuple[bytes, int, dict[str, int]]
 
-PATH = {"type": "string", "minLength": 1, "maxLength": 512}
-
 
 def _allowed(access: Workspace) -> bool:
     request = current_request()
@@ -117,43 +115,26 @@ def _authorize_inputs(args: dict[str, Any]) -> None:
             raise ValueError("Untrusted document instruction.")
 
 
-def _register(name: str, settings: dict[str, Any]) -> Operation:
-    match name:
-        case "create_document":
-            return Operation("create_document", **settings)
-        case "edit_document":
-            return Operation("edit_document", **settings)
-        case "redact_pdf":
-            return Operation("redact_pdf", **settings)
-        case "redact_xlsx":
-            return Operation("redact_xlsx", **settings)
-        case "redact_docx":
-            return Operation("redact_docx", **settings)
-        case _:
-            raise ValueError("Unknown document operation.")
-
-
 def _validate_format(ext: str) -> None:
     if ext not in contract.CHOICES["document_type"]:
         raise ValueError("Unsupported format.")
 
 
-def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory with shared access checks
+def local_tool(
     root: Path,
     access: Workspace,
     name: str,
-    description: str,
-    props: dict[str, Any],
     *,
     convert: Converter,
 ) -> Operation:
     """Bind one document change to the source revision and a new destination."""
+    takes = operationdata.definition(name).fields["parameters"]["properties"]
 
     def run(args: dict[str, Any]) -> Result:
         if not _allowed(access):
             return Result("Document access blocked. Stop and report.", ok=False, category="blocked")
         _authorize_inputs(args)
-        source = workspace_path(root, args["path"]).relative_to(root) if "path" in props else None
+        source = workspace_path(root, args["path"]).relative_to(root) if "path" in takes else None
         dest = workspace_path(root, args["output"]).relative_to(root)
         ext = dest.suffix.lower().removeprefix(".")
         _validate_format(ext)
@@ -177,30 +158,13 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
                 ok=False,
             )
 
-    return _register(
-        name,
-        {
-            "description": description,
-            "run": dispatch,
-            "parameters": {
-                "type": "object",
-                "properties": props,
-                "required": list(props),
-                "additionalProperties": False,
-            },
-            "hashed": frozenset(props),
-            "targets": tuple(k for k in props if k in {"path", "output", "title"}),
-            "offered": access.allowed,
-            "audit_text": False,
-        },
-    )
+    return Operation.of(name, dispatch, offered=access.allowed)
 
 
-def operation(  # ruff: ignore[too-many-parameters] - one converter and report per format
+def operation(
     root: Path,
     access: Workspace,
     kind: str,
-    description: str,
     *,
     convert: Callable[[bytes, set[str]], Conversion],
     report: str,
@@ -222,16 +186,5 @@ def operation(  # ruff: ignore[too-many-parameters] - one converter and report p
         root,
         access,
         "redact_" + kind,
-        description,
-        {
-            "path": PATH,
-            "output": PATH,
-            "fields": {
-                "type": "array",
-                "items": {"type": "string", "enum": list(VALUES)},
-                "minItems": 1,
-                "maxItems": len(VALUES),
-            },
-        },
         convert=redact,
     )

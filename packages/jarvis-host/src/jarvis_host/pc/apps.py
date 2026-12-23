@@ -73,7 +73,6 @@ MIN_NAME: Final[int] = _LIMITS["letters"]  # a shorter name is in too many words
 STEAM_ONLY: Final = _SAID["steam_only"]
 STEAM_ONCE: Final = "open_app:steam"  # the refusal that a request gets once
 ALL_REFUSED: Final = _SAID["in_sight"]
-MAX_URL = 2000
 MAX_HOST: Final[int] = _LIMITS["site"]  # of a site's name, which the question to the owner says
 PAGE_LAUNCHER: Final = tuple(contract.DESKTOP["page_launcher"])
 _STEAM: Final = frozenset(contract.DESKTOP["steam"])
@@ -568,33 +567,14 @@ class AppOps:
         if not self.apps and self._installed is None:
             return []
         return [
-            Operation(
+            Operation.of(
                 "open_app",
-                "Open a program, only when the owner asked to open it in this request; never to "
-                "do something else (if Spotify is closed, say so and ask first). `where` is the "
-                "workspace the owner named, or background (running, out of sight); leave it out "
-                "when they named none, and it opens on workspace 1.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "app": {
-                            "type": "string",
-                            "maxLength": 80,
-                            "description": (
-                                f"The program's name: {', '.join(sorted(self.apps))}"
-                                + (
-                                    ", or any installed program or Steam game by its name"
-                                    if self._installed is not None
-                                    else ""
-                                )
-                            ),
-                        },
-                        "where": {"type": "string", "enum": [*WORKSPACES, BACKGROUND]},
-                    },
-                    "required": ["app"],
-                    "additionalProperties": False,
-                },
                 self.open_app,
+                {
+                    "programs": ", ".join(sorted(self.apps)),
+                    "installed": self._installed is not None,
+                    "workspaces": WORKSPACES,
+                },
                 prepare=self.bind,
                 spoken_summary=lambda a: (
                     f"open {a.get('app', 'a program')} "
@@ -695,18 +675,8 @@ class PageOps:
     def operations(self) -> list[Operation]:
         """Return `open_url`."""
         return [
-            Operation(
+            Operation.of(
                 "open_url",
-                "Open a web page in the owner's own browser, only when they ask for that: a "
-                "web_search result by its number, or its address.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "result": {"type": "integer", "minimum": 1},
-                        "url": {"type": "string", "minLength": 1, "maxLength": MAX_URL},
-                    },
-                    "additionalProperties": False,
-                },
                 self.open_url,
                 prepare=self.bind,
                 spoken_summary=_page_summary,
