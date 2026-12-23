@@ -961,6 +961,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml_edit",
+ "toml_parser",
  "unicode-normalization",
  "unicode-properties",
 ]

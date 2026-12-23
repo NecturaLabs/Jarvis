@@ -84,6 +84,7 @@
     "voice_runs": "jarvisctl: stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`); the voice service would write it all again.",
     "model_runs": "jarvisctl: stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`); the model server is writing its log.",
     "answering": "jarvisctl: stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`); a request is being answered.",
+    "not_shown": "jarvisctl: nothing was deleted: the question could not be shown.",
     "nothing": "Nothing is kept: there is nothing to forget.",
     "deletes": "This deletes, for good:",
     "one": "  - {what}",

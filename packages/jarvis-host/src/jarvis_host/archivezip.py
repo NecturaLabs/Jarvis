@@ -106,6 +106,7 @@ def _current_inode(path: Path) -> tuple[int, int] | None:
 
 def _audit_rows(state: Path) -> Iterator[dict[str, object]]:
     current = state / "audit.jsonl"
+    # One more than are kept: a move of the logs that broke off leaves the last of them there.
     logs = [state / f"audit.jsonl.{n}" for n in range(GENERATIONS + 1, 0, -1)]
     paths = [*logs, current]
     # A rotation changes the path identities. Retry so entries cannot be copied twice or lost.

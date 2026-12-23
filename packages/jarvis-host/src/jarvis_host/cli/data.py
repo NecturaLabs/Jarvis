@@ -1,19 +1,24 @@
 """`jarvisctl archive` and `jarvisctl forget`: what Jarvis kept, exported or deleted."""
 
+import fcntl
+import io
 import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from jarvis import cliout, paths
 from jarvis_host import archivezip, modes, privacy
+from jarvis_host.cli.lifecycle import leave_closed_pipe
 from jarvis_host.cli.run import voice_service_lock
 from jarvis_host.cli.units import RUNNING, unit_state
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Sequence
+    from typing import TextIO
 
 
 def cmd_archive(args: argparse.Namespace) -> int:
@@ -75,18 +80,57 @@ def _forget_blocked(*, voice_held: bool) -> str | None:
     return None
 
 
+def _is_shown() -> bool:
+    """Return whether what this says goes anywhere.
+
+    In place of an output that was closed before the start, the Rust program that started this one
+    opened the null device, for reading too. A shell that sends an output there opens it to write.
+    """
+    out = cast("TextIO | None", sys.stdout)
+    if out is None:
+        return False
+    try:
+        number = out.fileno()
+    except io.UnsupportedOperation:  # no file, so someone in this process reads it
+        return True
+    try:
+        how = fcntl.fcntl(number, fcntl.F_GETFL) & os.O_ACCMODE
+        is_null = os.fstat(number).st_rdev == os.makedev(1, 3)
+    except OSError:
+        return False
+    return how == os.O_WRONLY or (how == os.O_RDWR and not is_null)
+
+
+def _asked(found: Sequence[privacy.Kept]) -> bool:
+    """Say what goes and what stays, and ask for the phrase. False when nobody can see that."""
+    if not _is_shown():
+        return False
+    lines = [
+        privacy.SAID["deletes"],
+        *(privacy.SAID["one"].format(what=item.what) for item in found),
+        privacy.SAID["leaves"],
+        privacy.SAID["ask"].format(phrase=privacy.FORGET_PHRASE),
+    ]
+    try:
+        # `input` would hide that its question could not be written.
+        print("\n".join(lines), end="", flush=True)
+    except OSError:
+        leave_closed_pipe()
+        return False
+    return True
+
+
 def _forget_everything() -> int:
     """Say what `jarvisctl forget --everything` deletes, ask for the confirmation and delete it."""
     found = privacy.present()
-    if not found:
+    if not found and _is_shown():
         print(privacy.SAID["nothing"])
         return 0
-    print(privacy.SAID["deletes"])
-    for item in found:
-        print(privacy.SAID["one"].format(what=item.what))
-    print(privacy.SAID["leaves"])
+    if not _asked(found):
+        print(privacy.SAID["not_shown"], file=sys.stderr)
+        return 2
     try:
-        typed = input(privacy.SAID["ask"].format(phrase=privacy.FORGET_PHRASE))
+        typed = input()
     except EOFError:
         typed = ""
     if typed.strip().lower() != privacy.FORGET_PHRASE:
