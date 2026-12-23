@@ -76,6 +76,12 @@ fn auth(name: &str) -> Failed {
     Failed::new(Kind::Auth, say("login", name, &[("step", &step)]))
 }
 
+/// A login that came and is lost, because of the disk.
+fn unsaved(error: &io::Error) -> Failed {
+    let why = error.to_string();
+    Failed::new(Kind::Auth, say("login", "unsaved", &[("why", &why)]))
+}
+
 fn down() -> Failed {
     let step = names::step("no_retry");
     Failed::new(Kind::Auth, say("login", "down", &[("step", &step)]))
@@ -120,7 +126,8 @@ impl Tokens {
             }
         }
         // Whoever stops waiting here leaves the line. What has begun after it goes on to its end.
-        let held = hold(&self.login.file).await?;
+        let held = hold(&self.login.file).await;
+        let held = held.map_err(|_| auth("unreadable"))?;
         let this = self.clone();
         let under_way = self.refreshing.clone().read_owned().await;
         let refresh = tokio::spawn(async move {
@@ -184,7 +191,8 @@ impl Tokens {
         may_save: Later<'_, bool>,
     ) -> Done<()> {
         let _last = self.last.lock().await;
-        let held = hold(&self.login.file).await?;
+        let held = hold(&self.login.file).await;
+        let held = held.map_err(|error| unsaved(&error))?;
         let _under_way = self.refreshing.clone().read_owned().await;
         let form = [
             ("grant_type", "authorization_code"),
@@ -208,7 +216,7 @@ impl Tokens {
         if !may_save.await || !is_at(&held, &lock_of(&self.login.file)) {
             return Err(auth("missing"));
         }
-        save(&self.login.file, &record).map_err(|_| auth("unreadable"))
+        save(&self.login.file, &record).map_err(|error| unsaved(&error))
     }
 
     async fn grant(&self, form: &[(&str, &str)], until: Option<Until>) -> Done<Grant> {
@@ -266,7 +274,7 @@ fn granted(said: &Said, refreshing: bool) -> Done<Grant> {
 }
 
 /// An OAuth error code is a few lower-case words. Anything else is not repeated.
-fn is_error_code(code: &str) -> bool {
+pub fn is_error_code(code: &str) -> bool {
     (1..=40).contains(&code.len()) && code.bytes().all(|b| matches!(b, b'a'..=b'z' | b'_'))
 }
 
@@ -281,7 +289,8 @@ pub fn has_login(file: &Path) -> bool {
 
 /// Deletes a saved login, once no refresh of it is under way.
 pub async fn forget(file: &Path) -> Done<()> {
-    let _held = hold(file).await?;
+    let _held = hold(file).await.map_err(|_| auth("unreadable"))?;
+    sweep(file);
     match std::fs::remove_file(file) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(auth("unreadable")),
         _ => Ok(()),
@@ -310,7 +319,8 @@ fn record(text: &str) -> Option<Record> {
     })
 }
 
-/// Replaces the file whole, so a reader finds the old login or the new one and nothing between.
+/// Replaces the file whole, so a reader finds the old login or the new one and nothing between. Only
+/// for the holder of its lock.
 fn save(path: &Path, record: &Record) -> io::Result<()> {
     let mut held = json!({
         "access_token": record.access_token,
@@ -321,6 +331,7 @@ fn save(path: &Path, record: &Record) -> io::Result<()> {
     if let (Some(at), Some(held)) = (record.authorized_at, held.as_object_mut()) {
         held.insert("authorized_at".into(), at.into());
     }
+    sweep(path);
     let (folder, name) = place(path)?;
     let chance = getrandom::u64().map_err(io::Error::other)?;
     let beside = folder.join(format!(".{name}.{chance:016x}.tmp"));
@@ -340,6 +351,21 @@ fn save(path: &Path, record: &Record) -> io::Result<()> {
     }
     written?;
     File::open(folder)?.sync_all()
+}
+
+/// Deletes the logins that a program left beside the file when it ended before it had put them there.
+/// Whoever writes one, Python too, holds the lock on it.
+fn sweep(path: &Path) {
+    let Ok((folder, name)) = place(path) else {
+        return;
+    };
+    let start = format!(".{name}.");
+    for left in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let is_ours = |name: &str| name.starts_with(&start) && name.ends_with(".tmp");
+        if left.file_name().to_str().is_some_and(is_ours) {
+            let _ = std::fs::remove_file(left.path());
+        }
+    }
 }
 
 fn place(path: &Path) -> io::Result<(&Path, String)> {
@@ -364,7 +390,7 @@ fn is_at(held: &File, path: &Path) -> bool {
 
 /// Waits for the lock Python takes as well. It is let go when the file is closed. Whoever stops
 /// waiting leaves nothing behind, and no folder is made for it.
-async fn hold(path: &Path) -> Done<File> {
+async fn hold(path: &Path) -> io::Result<File> {
     let lock = lock_of(path);
     let opened = tokio::task::spawn_blocking(move || -> io::Result<File> {
         let file = OpenOptions::new()
@@ -378,15 +404,13 @@ async fn hold(path: &Path) -> Done<File> {
         file.set_permissions(Permissions::from_mode(0o600))?;
         Ok(file)
     });
-    let Ok(Ok(file)) = opened.await else {
-        return Err(auth("unreadable"));
-    };
+    let file = opened.await.map_err(io::Error::other)??;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
             Err(TryLockError::WouldBlock) => sleep(AGAIN).await,
             Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(TryLockError::Error(_)) => return Err(auth("unreadable")),
+            Err(TryLockError::Error(error)) => return Err(error),
         }
     }
 }

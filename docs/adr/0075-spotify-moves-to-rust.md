@@ -48,7 +48,13 @@ operation would cross between the processes.
 - Each account has a session of its own with its login, connections and memory. Nothing is shared between two.
 - Python keeps three things. It decides whose request may change a playlist, and the program refuses the change as
   well when the setting is off. It works out how names sound, because the phonemizer (espeak) is in its process; the
-  program asks for that and keeps the answers. And `jarvisctl spotify-login` keeps its page for the browser.
+  program asks for that and keeps the answers. And `jarvisctl spotify-login` kept its page for the browser until the
+  next point.
+- **`jarvisctl spotify-login` signs in by itself** (2026-12-23). `jarvis-ctl` has the server on 127.0.0.1 that Spotify
+  sends the browser back to. It is there for one login and takes the first answer with that login's `state`. The consent page's
+  address, the exchange and the save are those of `host-rs/tools-spotify/`, which `jarvis-web` uses for an account. The
+  browser hears that Jarvis is connected once the login is saved, and not before. The program trusts the certificate
+  authorities in Python's environment, and Python does the command where they cannot be read.
 - `caseless` and `unicode-properties` fold and sort characters as Python does. Python 3.14 has Unicode 16 and they have
   17, so a letter that is new in 17 counts in Rust alone.
 
