@@ -208,7 +208,8 @@ impl Camera<'_> {
     fn copy(&self, data: Vec<u8>) -> bool {
         let time = Duration::from_secs(FACTS.limits.copy_s).min(self.going.left());
         let types = ["--type", "image/png"];
-        give("wl-copy", &types, self.environment, data, time).unwrap_or(false)
+        let is_stopped = || self.going.is_stopped();
+        give("wl-copy", &types, self.environment, data, time, &is_stopped).unwrap_or(false)
     }
 
     /// The picture, what it shows, and whether that names a program.
@@ -303,7 +304,10 @@ impl Camera<'_> {
             if !FACTS.limits.holds(wide as u64, high as u64) {
                 return Err(cannot("large"));
             }
-            let (x, y) = (pixels(window.x - screen.x), pixels(window.y - screen.y));
+            let (x, y) = (
+                pixels(window.x.saturating_sub(screen.x)),
+                pixels(window.y.saturating_sub(screen.y)),
+            );
             canvas.lay(&picture.resized(wide, high), x, y);
         }
         canvas.write().ok_or_else(|| cannot("error"))
