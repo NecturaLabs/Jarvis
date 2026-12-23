@@ -26,20 +26,23 @@ pub mod sites;
 pub mod spotify;
 #[cfg(test)]
 mod tests;
+mod turn_sites;
 mod voice;
 mod waiting;
 
 use std::{
     cell::OnceCell,
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, Mutex, Weak, atomic::AtomicBool},
     time::Duration,
 };
 
 use bytes::Bytes;
 use http::StatusCode;
+use jarvis_accounts::site::is_closed;
 use jarvis_model::server::Model;
 use jarvis_program::pyjson;
+use jarvis_tools_web::wire::System;
 use serde_json::{Map, Value, json};
 use tokio::{
     runtime::Handle,
@@ -51,7 +54,7 @@ use tokio::{
 use crate::{
     door::{Call, Wanted},
     link::{Accounts, Link, Provider, Question},
-    runs::{Life, Stores},
+    runs::{Life, Stores, engine::Engines},
     shown::Shown,
     speech::Speech,
     store::{
@@ -63,7 +66,7 @@ use crate::{
         devices::Devices,
         hashed,
         settings::{self, Choices},
-        usage::Usage,
+        usage::{ON_THE_PAGE, Usage},
     },
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
@@ -155,6 +158,15 @@ impl Said {
 
     fn error(status: StatusCode, words: &str) -> Self {
         Self::json(status, &json!({"error": words}))
+    }
+
+    /// The words of an [`Said::error`], or "".
+    fn words(&self) -> String {
+        let Content::Whole(body) = &self.body else {
+            return String::new();
+        };
+        let body: Value = serde_json::from_slice(body).unwrap_or_default();
+        body["error"].as_str().unwrap_or_default().to_owned()
     }
 
     fn empty(status: StatusCode, extra: Vec<(&'static str, String)>) -> Self {
@@ -568,6 +580,7 @@ impl Api {
         let usage = Arc::new(Usage {
             db: db(accounts.usage, 10),
             limits: accounts.limits,
+            actor: ON_THE_PAGE,
         });
         let speech = accounts
             .speech
@@ -583,8 +596,13 @@ impl Api {
             maintenance: accounts.maintenance.clone(),
         };
         let roots = oauth::authorities(&accounts.certificates)?;
+        let owners = Arc::clone(&access);
+        let engines = Engines::new(
+            Arc::new(System::new(roots.clone())?),
+            Arc::new(move |profile| owners.is_owner(profile)),
+        );
         Ok(Self {
-            life: Life::new(Arc::clone(&link), stores, accounts.slots),
+            life: Life::new(Arc::clone(&link), stores, accounts.slots, engines),
             access,
             consent: Consent {
                 db: db(accounts.consent, 5),
@@ -639,6 +657,12 @@ impl Api {
             pages: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),
         })
+    }
+
+    /// Has the requests of accounts change their sites here.
+    pub fn serves_requests(self: &Arc<Self>) {
+        let sites: Weak<Self> = Arc::downgrade(self);
+        self.life.engines.with_sites(sites);
     }
 
     /// Waits until nothing is under way that a restart would lose.
@@ -844,7 +868,7 @@ impl Api {
 
     /// Whether an account is refused because the site is closed for maintenance.
     fn turns_away(&self, profile: &str) -> anyhow::Result<bool> {
-        Ok(self.maintenance.exists() && !self.access.is_owner(profile)?)
+        Ok(is_closed(&self.maintenance) && !self.access.is_owner(profile)?)
     }
 
     fn provider(&self, name: &str) -> Option<&Provider> {

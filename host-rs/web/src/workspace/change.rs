@@ -177,10 +177,6 @@ pub fn create(root: &Inside, path: &str, data: &[u8], overwrite: bool) -> Done<M
 
 /// Makes a file that is not there yet, with the folders it is in, unless `is_stopped` says so in the
 /// moment before it gets its name.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the engine, which nothing calls yet")
-)]
 pub fn create_unless(
     root: &Inside,
     path: &str,

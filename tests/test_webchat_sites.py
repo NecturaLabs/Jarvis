@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, cast, override
 import httpx
 import pytest
 
-from jarvis import config_testers
+from jarvis import config_testers, contract
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
@@ -626,6 +626,8 @@ def test_resumed_release_uses_original_inventory_and_does_not_repeat(tmp_path: P
         resumed = WebTurn(run_id="fixed", recovering=True)
         resumed.sites = relay.inventory(account.profile, resumed)
         assert resumed.sites == turn.sites
+        said = relay.finish(resumed, account.profile, "It is done.", lambda: False)
+        assert said == "It is done.\n\n" + contract.TEXTS["site_receipt"]["unconfirmed"]
         resumed.site_change = {"id": row["id"], "action": "stop", "revision": row["revision"] + 1}
         assert "Open site" not in relay.finish(resumed, account.profile, "", lambda: False)
         assert client.get(row["url"]).text == "old"

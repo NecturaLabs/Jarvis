@@ -14,6 +14,10 @@ use super::super::{
 
 type Object = Map<String, Value>;
 
+pub const SITES: &str = "site_manage";
+/// Its actions that change nothing.
+const LOOKS: [&str; 2] = ["list", "inspect"];
+
 /// A call as the model wrote it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Made {
@@ -37,6 +41,17 @@ pub struct Calls {
     /// How many ended in each way.
     outcomes: BTreeMap<&'static str, u64>,
     pub receipts: Receipts,
+    /// Whether the change of a site was made ready.
+    staged: Staged,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Staged {
+    #[default]
+    No,
+    Now,
+    /// Before a restart. The tools of now know nothing of it.
+    Lost,
 }
 
 fn arguments(function: &Value) -> Object {
@@ -114,6 +129,10 @@ impl Calls {
         *self.outcomes.entry(how).or_default() += 1;
         self.receipts
             .ended(&made.name, &made.args, how, exit_code(event));
+        let does = made.args.get("action").and_then(Value::as_str);
+        if made.name == SITES && how == "ok" && !does.is_some_and(|does| LOOKS.contains(&does)) {
+            self.staged = Staged::Now;
+        }
         if made.name == "read_file"
             && how == "ok"
             && let Some(read) = event.get("read")
@@ -147,14 +166,22 @@ impl Calls {
             ("read", json!(self.whole)),
             ("open", open.into()),
         ];
-        kept.map(|(name, value)| (name.to_owned(), value))
-            .into_iter()
-            .collect()
+        let staged = (self.staged != Staged::No).then(|| ("staged", true.into()));
+        let kept = kept.into_iter().chain(staged);
+        kept.map(|(name, value)| (name.to_owned(), value)).collect()
+    }
+
+    /// Whether a restart took away the change of a site that was ready.
+    pub fn has_lost_a_change(&self) -> bool {
+        self.staged == Staged::Lost
     }
 
     /// Takes back what `kept` gave before a restart.
     pub fn restore(&mut self, kept: &Value) {
         self.receipts.restore(&kept["receipts"]);
+        if kept["staged"] == true {
+            self.staged = Staged::Lost;
+        }
         for (path, seen) in kept["read"].as_object().into_iter().flatten() {
             if let Some(seen) = seen.as_str() {
                 self.whole.insert(path.clone(), seen.to_owned());
@@ -205,6 +232,30 @@ mod tests {
         // Another call of the same name.
         calls.answered(&answer(&[("b", "calculate", "")]));
         assert_eq!(calls.ends("b").unwrap().name, "calculate");
+    }
+
+    #[test]
+    fn a_change_that_was_ready_is_lost_with_a_restart_unless_it_is_made_ready_again() {
+        let does = |action: &str| Made {
+            name: SITES.to_owned(),
+            args: event(json!({"action": action})),
+        };
+        for (action, how, is_ready) in [
+            ("stop", "ok", true),
+            ("stop", "failed", false),
+            ("list", "ok", false),
+            ("inspect", "ok", false),
+        ] {
+            let mut calls = Calls::default();
+            calls.ended("a", &does(action), &event(json!({"outcome": how})));
+            assert!(!calls.has_lost_a_change());
+            let mut again = Calls::default();
+            again.restore(&calls.kept().into());
+            assert_eq!(again.has_lost_a_change(), is_ready, "{action} {how}");
+            assert_eq!(again.kept(), calls.kept());
+            again.ended("b", &does("stop"), &event(json!({"outcome": "ok"})));
+            assert!(!again.has_lost_a_change());
+        }
     }
 
     #[test]
