@@ -66,8 +66,8 @@ impl Api {
             me["file_edit"] = can["sandbox"].clone();
             me["spotify"] = can["spotify"].clone();
             me["linked_signins"] = self.access.providers(&user.profile)?.into();
-            if let Some(run) = can.get("run") {
-                me["run"] = run.clone();
+            if let Some(run) = self.life.run_of(&user.profile, None) {
+                me["run"] = run.feed.info();
             }
         }
         if opens {

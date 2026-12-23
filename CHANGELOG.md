@@ -66,8 +66,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
   holds the client's voice connections, too, while the speech models stay in Python. It signs accounts in at Spotify
-  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. The Python server
-  answers the rest, and everything without the program or with `server = "python"` under `[webchat]`.
+  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
+  takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
+  restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
+  request outlast a crash of the program, and a request that a restart cut goes on before a new message does. When one of the two servers
+  hangs, a request that needs it ends after half a minute and your next message can go out. The
+  Python server still makes the replies. It answers the rest, and everything without the program or with
+  `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
@@ -1463,6 +1468,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   server that nobody has started since login.
 - Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
   Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
+- A computer that cancels a call while it waits in line can make its next call at once. It could read that another call
+  was still running.
 - Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
   long as it ran.
 - `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it

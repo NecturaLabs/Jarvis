@@ -31,7 +31,6 @@ from jarvis_host.webchat.sandbox import Limits, Sandbox, speech_wanted
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.speech import Speech, forget_unsent
-from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.transport import TlsHttp3Server, ensure_self_signed_cert
 from jarvis_host.webchat.usage import TIERS, UsageStore
 from jarvis_host.webchat.videos import VideoHost
@@ -328,17 +327,6 @@ def drain_on_term(site: Site, server: Listener) -> None:
     signal.signal(signal.SIGTERM, on_term)
 
 
-def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
-    """Take up the requests the last stop set aside, each in its own profile."""
-    resumed = site.chat.resume_runs(
-        state_dir,
-        lambda profile: Chats(state_dir / "profiles" / profile / "chat.sqlite3"),
-        lambda profile: (lambda: store.approved(profile)) if site.auth_store is not None else None,
-    )
-    if resumed:
-        event(LOG, "web.runs.resumed", "Requests a restart cut go on", runs=resumed)
-
-
 def with_engine(sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig) -> EngineSandbox:
     """Return what answers requests. Without a usable engine the server starts all the same.
 
@@ -432,7 +420,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
             log_start(began)
             compare_in_background()
             drain_on_term(site, server)
-            resume_cut_runs(site, store, args.state_dir)
+            front.resume(site)
             server.serve_forever()
     finally:
         if disks is not None:

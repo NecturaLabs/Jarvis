@@ -20,7 +20,6 @@ from front_sides import (
     AGENT,
     OWNER,
     PAGE,
-    SECOND,
     TESTER,
     Line,
     Providers,
@@ -42,7 +41,6 @@ from waiting import wait_until
 from jarvis import logfiles
 from jarvis_host.webchat import front, maintenance, webprefs
 from jarvis_host.webchat.auth import GoogleAuth
-from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import MAX_COMPUTERS, Tokens
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import ensure_self_signed_cert
@@ -596,52 +594,23 @@ def test_settings_changed_through_both_halves_at_once_are_all_kept(
         assert webprefs.read(folder) == dict.fromkeys(switches, value)
 
 
-def test_a_sign_out_stops_what_the_session_runs_and_queued(
-    sides: tuple[Side, Side], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    stopped: list[tuple[str, ...]] = []
-    dropped: list[tuple[str, ...]] = []
-    chat = type(sides[1].site.chat)
-    monkeypatch.setattr(
-        chat, "stop_session", lambda _chat, profile, key: stopped.append((profile, key))
-    )
-    monkeypatch.setattr(chat, "stop_profile", lambda _chat, profile: stopped.append((profile,)))
-    queues = type(sides[1].site.chat.queues)
-    monkeypatch.setattr(
-        queues, "drop_session", lambda _queues, root, key: dropped.append((root.name, key))
-    )
-    monkeypatch.setattr(queues, "clear", lambda _queues, root: dropped.append((root.name,)))
-    for side in sides:
-        profile, second = side.kept["tester profile"], side.kept["second profile"]
-        key = hashlib.sha256(side.kept["tester"].encode()).hexdigest()
-        side.send(post("/auth/logout", {}, "tester")(side))
-        side.send(post(REVOKE, {"provider": "google", "id": SECOND}, "owner")(side))
-        assert stopped == dropped == [(profile, key), (second,)]
-        stopped.clear()
-        dropped.clear()
-
-
-def test_a_sign_out_that_fails_half_way_ends_without_an_answer(
+def test_a_change_that_fails_half_way_ends_without_an_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def broken(*_: object) -> None:
-        raise OSError
-
-    monkeypatch.setattr(ChatService, "stop_session", broken)
     monkeypatch.setattr(threading, "excepthook", lambda _args: None)
     monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
     for rust in (False, True):
         with serving(tmp_path / str(rust), rust=rust) as side:
-            assert side.send(post("/auth/logout", {}, "tester")(side)) == b""
+            for left in side.site.root.glob("devices.sqlite3*"):
+                left.unlink()
+            (side.site.root / "devices.sqlite3").write_bytes(b"no database" * 1000)
+            step = post(REVOKE, {"provider": "google", "id": TESTER}, "owner")
+            assert side.send(step(side)) == b""
             assert side.store.session(side.kept["tester"]) is None
         assert side.kept["tester"] not in caplog.text
     python, rust_said = told(caplog)
     for said in (python, rust_said):
-        assert (said["route"], said["level"], said["outcome"]) == (
-            "/auth/logout",
-            "WARNING",
-            "failed",
-        )
+        assert (said["route"], said["level"], said["outcome"]) == (REVOKE, "WARNING", "failed")
         assert said["error"]
 
 
