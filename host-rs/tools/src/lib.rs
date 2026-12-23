@@ -724,7 +724,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(!lock(&goes.stops)[0].is_set());
-        drop(python);
+        // For every copy: a child that another test starts holds one until it is its own program.
+        python.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(lock(&goes.stops)[0].is_set());
         lock(&goes.held).clear(); // nothing of it is left
     }
