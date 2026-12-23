@@ -55,7 +55,7 @@ See [Voice and audio](reference/voice-and-audio.md).
 | `wakeclips.py`, `voicelibrary.py` | If set: wake clips (ADR 0038), requests (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng: phonemes for Kokoro, how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | Synthesis, voice EQ, sayable words. | Play audio; download. |
-| `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `backend.py`, `remote.py` | The speech models, in place or in `jarvisctl speech` ([0069](adr/0069-one-speech-process.md)). | Log words; answer another user. |
+| `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `remote.py` | The speech models, in `jarvisctl speech` ([0069](adr/0069-one-speech-process.md)). | Log words; answer another user. |
 | `cloning/`: `recordings.py`, `voice.py`, `pocket.py`, `judges.py`, `fit.py`, `say.py` | Makes voices (`tools/voice_clone.py`). | Be imported elsewhere. |
 | `phonemes.py` | The table from espeak phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvisctl speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |
@@ -99,7 +99,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
 | `prompts/skills/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
 | `plugins.py` | Plugin marketplace skills as `plugin:skill` (ADR 0027). | Read a plugin's code, hooks or servers; start anything. |
-| `pluginsync.py`, `plugingit.py`, `pluginchange.py` | `services/src/plugins/` in Python, for `update`: hold, review. | Run downloaded code; fetch with no plugin enabled. |
+| `pluginsync.py`, `plugingit.py`, `pluginchange.py` | `services/src/plugins/` in Python: hold, review. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py` | Operations and who has them; groups on request (ADR 0022). | Match phrases; run a tool. |
 | `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |
@@ -152,7 +152,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `ramguard.py` | Whether the model fits in free RAM; start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the user units, written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
-| `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; record. | Cut a request; overwrite edits; start stopped services. |
+| `update.py`, `unfinished.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; record. | Cut a request; overwrite edits; start stopped services. |
 | `programbuilds.py` | `host-rs/` builds (0077). | Skip the check. |
 | `strataupdate.py` | Keeping local Strata current (0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
@@ -231,7 +231,7 @@ See [PC operations](reference/pc-tools.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_speech.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `turn_front.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_reply.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `turn_front.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
 | `webchat/`: `engine.py`, `toolhost.py`, `webfilter.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |

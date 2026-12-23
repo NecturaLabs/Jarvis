@@ -7,7 +7,8 @@ use jarvis_program::words::fill;
 use crate::client::Failed;
 
 pub(crate) const CONTRACT: &str = include_str!("../../../contracts/model_server.json");
-const SAID: Json = Json::new(CONTRACT).at("said");
+/// What the user is told. What of it fits a question that is too long depends on the request.
+pub const SAID: Json = Json::new(CONTRACT).at("said");
 const FAILED: Json = Json::new(CONTRACT).at("failed");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

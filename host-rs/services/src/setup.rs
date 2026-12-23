@@ -83,6 +83,8 @@ type Change = (&'static [&'static str], Value);
 /// Why setup ends early.
 enum Stop {
     Refused(String),
+    /// A setting would not be right. The reason is in the words of this program's own reader.
+    Settings(String),
     /// A file cannot be read or written.
     Files,
     Interrupted,
@@ -183,7 +185,7 @@ impl Setup<'_> {
     pub fn run(&mut self, asked: &Asked) -> i32 {
         match self.go(asked) {
             Ok(code) => code,
-            Err(Stop::Refused(why)) => {
+            Err(Stop::Refused(why) | Stop::Settings(why)) => {
                 self.talk.warn(&why);
                 REFUSED
             }
@@ -195,13 +197,29 @@ impl Setup<'_> {
         }
     }
 
+    /// Whether every setting that is asked for would be right. It only looks.
+    pub fn is_right(&self, asked: &Asked) -> bool {
+        asked.has_run_config || !matches!(self.planned(asked), Err(Stop::Settings(_)))
+    }
+
     fn go(&mut self, asked: &Asked) -> Result<i32, Stop> {
-        let now = self.place.settings()?.values;
-        let old = Strata::of(&now, Mode::Normal);
         if asked.has_run_config {
+            let old = Strata::of(&self.place.settings()?.values, Mode::Normal);
             let missing = old.mode == Role::Local && set(&old.run_config).is_none();
             return Ok(missing.into());
         }
+        let (role, plan) = self.planned(asked)?;
+        match role {
+            Role::Local => self.local(&plan),
+            Role::Remote => self.remote(&plan),
+            Role::Backend => self.backend(&plan),
+        }
+    }
+
+    /// What the settings are to be, and the role they lead to.
+    fn planned<'a>(&self, asked: &'a Asked) -> Result<(Role, Plan<'a>), Stop> {
+        let now = self.place.settings()?.values;
+        let old = Strata::of(&now, Mode::Normal);
         let role = match asked {
             Asked {
                 remote: Some(_), ..
@@ -219,17 +237,13 @@ impl Setup<'_> {
         let text = self.place.settings_text()?;
         let changed = jarvis_settings::write::changed(&text, &changes, &self.place.folders);
         let new = changed.and_then(|text| parse(&text, &self.place.folders));
-        let new = new.map_err(|why| Stop::Refused(said("setup_refused", &[("why", why.said)])))?;
+        let new = new.map_err(|why| Stop::Settings(said("setup_refused", &[("why", why.said)])))?;
         let plan = Plan {
             asked,
             changes: as_read(changes, &new.values),
             values: new.values,
         };
-        match role {
-            Role::Local => self.local(&plan),
-            Role::Remote => self.remote(&plan),
-            Role::Backend => self.backend(&plan),
-        }
+        Ok((role, plan))
     }
 
     /// A path as it is from every folder. An empty one unsets the key.
@@ -321,7 +335,7 @@ impl Setup<'_> {
         let changes: Vec<Change> = given.collect();
         match jarvis_settings::write::changed("", &changes, &self.place.folders) {
             Ok(_) => Ok(changes),
-            Err(why) => Err(Stop::Refused(
+            Err(why) => Err(Stop::Settings(
                 why.reasons.into_iter().next().unwrap_or(why.said),
             )),
         }
@@ -417,16 +431,7 @@ impl Setup<'_> {
         units::strata_unit(&served, place)?;
         units::jarvis_unit(place, false, 0)?;
         units::speech_unit(place)?;
-        units::require_ours(place, &[STRATA, JARVIS])?;
-        self.own_speech(plan)
-    }
-
-    /// Refuses when the unit of the process that speaks is wanted and somebody else wrote one.
-    fn own_speech(&self, plan: &Plan<'_>) -> Result<(), Refused> {
-        match plan.is_on("audio", "speech_process") {
-            true => units::require_ours(self.place, &[SPEECH]),
-            false => Ok(()),
-        }
+        units::require_ours(place, &[STRATA, JARVIS, SPEECH])
     }
 
     /// Writes the profile of the mode Jarvis is in. What the other mode's learned experts start
@@ -458,8 +463,7 @@ impl Setup<'_> {
         if !self.is_private(&strata.far_host()) {
             return Err(refused("far_not_private"));
         }
-        units::require_ours(place, &[JARVIS])?;
-        self.own_speech(plan)?;
+        units::require_ours(place, &[JARVIS, SPEECH])?;
         // Another server always needs its key again. A setup of the same one keeps the key.
         let new_key = match plan.asked.remote {
             Some(_) => Some(self.asked_key()?),
@@ -531,6 +535,7 @@ impl Setup<'_> {
             place.save(&plan.changes)?;
             (profile, unit)
         };
+        let (_, failed) = self.speech_unit(plan)?;
         self.record(plan, &[STRATA])?;
         self.talk.say_of("config", &place.settings_file());
         self.talk.say_of("strata profile", &profile);
@@ -544,7 +549,10 @@ impl Setup<'_> {
         };
         self.talk.line(&said(on_the_client, &[]));
         self.talk.line(&command);
-        Ok(self.start_anew(STRATA, &[STRATA], plan.asked.enable))
+        match self.start_anew(STRATA, &[STRATA], plan.asked.enable) {
+            0 => Ok(failed),
+            code => Ok(code),
+        }
     }
 
     fn make_workspace(&mut self, plan: &Plan<'_>) {
@@ -558,13 +566,13 @@ impl Setup<'_> {
         }
     }
 
-    /// Writes the unit of the process that speaks when the settings want one, and takes it away
-    /// otherwise. Returns its file if it is wanted, and 1 when systemd did not do its part. A unit
+    /// Writes the unit of the process that speaks, and takes it away where only the model is served.
+    /// Returns its file if it is wanted, and 1 when systemd did not do its part. A unit
     /// that could not be stopped keeps its file and its place in the record, and one that somebody
     /// else wrote is left alone.
     fn speech_unit(&mut self, plan: &Plan<'_>) -> Result<(Option<String>, i32), Stop> {
         let place = self.place;
-        if plan.is_on("audio", "speech_process") {
+        if plan.strata(Mode::Normal).mode != Role::Backend {
             let text = units::speech_unit(place)?;
             let path = units::write(place, &[(SPEECH, text)])?.concat();
             // This starts nothing: the voice service and Jarvis Web bring it up.
@@ -606,13 +614,14 @@ impl Setup<'_> {
             steps.push([&["enable", "--now"], names].concat());
         }
         for step in steps {
-            if step[0] == "reset-failed" {
-                systemd.run_unseen(&step);
-            } else if systemd.run(&step, self.talk) != 0 {
-                let about = [("what", step[0].to_owned())];
-                self.talk.warn(&said("setup_units", &about));
-                return 1;
-            }
+            let is_seen = step[0] != "reset-failed";
+            let why = match systemd.tried(&step, is_seen) {
+                Ok(is_done) if is_done || !is_seen => continue,
+                Ok(_) => said("setup_units", &[("what", step[0].to_owned())]),
+                Err(why) => said("no_systemctl", &[("why", why)]),
+            };
+            self.talk.warn(&why);
+            return 1;
         }
         0
     }

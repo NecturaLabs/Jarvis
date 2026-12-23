@@ -144,16 +144,13 @@ def ended(process: Process, seconds: float) -> None:
 
 
 @contextmanager
-def speech_wanted(cfg: config.Config) -> Generator[None]:
+def speech_wanted() -> Generator[None]:
     """Have systemd keep the speech process up during the block, however this server was started.
 
     Its unit runs only while another wants it, so a scope of this server's own does. The `cat` in
     it waits, using no processor time, for a pipe that closes when this server ends, killed or not.
-    Without the setting, its unit or systemd nothing happens, as when the process is down.
+    Without its unit or systemd nothing happens, as when the process is down.
     """
-    if not cfg.audio.speech_process:
-        yield
-        return
     command = [
         "/usr/bin/systemd-run",
         "--user",

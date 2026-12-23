@@ -33,13 +33,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web and the terminal client refuse their users two uses of the web: sexual content involving minors, and planning
   violence or terrorism. The served model judges each search, address, download and site that a command contacts with
   the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
-  allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt people counts also when it is told without a violent word. Your own requests are not judged. `jarvisctl webchat filter` lists both and
-  switches the one about violence off or on; the one about minors is always on.
+  allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt
+  people counts also when it is told without a violent word. Your own requests are not judged.
+  `jarvisctl webchat filter` lists both and switches the one about violence off or on; the one about minors is always on.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
-- The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
-  and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
-  listening models. It is off by default.
+- The voice service and Jarvis Web share one copy of the speech models: `jarvis-speech.service` holds the voices, the
+  noise removal and the web's listening models. Setup and every update install it, and it runs only while the voice
+  service or Jarvis Web does. `audio.speech_process` is gone and can be deleted from your settings. `jarvisctl doctor` says
+  when the service does not answer ([ADR 0069](docs/adr/0069-one-speech-process.md)).
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
 - `jarvis-tools` can also work out the whole answers of web searches, pages, pictures and Reddit threads, in the same
@@ -322,10 +324,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
-- The Rust program behind `jarvisctl` also starts, stops and restarts Jarvis and copies the host's older files
-  (`migrate-paths`). They take about 75 ms where they took 400, beside what systemd needs. Python still answers when the
-  settings are wrong or the program is damaged. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
+- The Rust program behind `jarvisctl` also sets Jarvis up, starts, stops, restarts, updates and uninstalls it, and
+  copies the host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. Python still answers
+  when the settings or the values for `setup` are wrong. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
   short is copied again the next time. The new folders are private.
+- `jarvisctl update --apply` finishes an update that a power cut or a kill ended in the middle, or goes back to the version
+  before it, and starts again what that update had stopped. `jarvisctl doctor` says when there is one. When Git cannot
+  move all of the checkout, what it had moved is put back before the services start.
+- `jarvisctl uninstall` does nothing while an update runs, and looks again whose a unit is after you agreed. For an agent
+  `jarvisctl setup --remote` takes the key from the standard input alone.
 - Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
   is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
   its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
@@ -1495,6 +1502,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
+  action did not finish cleanly.
+- Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.
 - A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
   starts it again. Before, only a request in normal mode was.
 - An answer that holds a rare line separator (U+2028, U+2029 or U+0085) arrives whole.

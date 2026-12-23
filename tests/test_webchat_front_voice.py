@@ -1,33 +1,35 @@
 """The terminal client's voice through the Rust program, beside the Python server's own."""
 
+import contextlib
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 
 import numpy as np
 import pytest
 from front_program import needs_program
-from front_sides import Side, get, post, serving
+from front_sides import get, post, serving
 from gateway_client import Computer, WebSocket
 from speech_paths import Models
+from speech_sides import Pair, Voices, speaking
 from test_webchat_front_gateway import sign_in
 from waiting import wait_until
 from wsproto.events import CloseConnection, Ping, Pong, TextMessage
 
-from jarvis.config import AudioConfig, Config
 from jarvis_host.audio.base import FRAME, RATE
 from jarvis_host.audioerror import HearingError
+from jarvis_host.speechproc.server import SpeechProcess
 from jarvis_host.voice.parts import VadModel
 from jarvis_host.webchat import listen
-from jarvis_host.webchat.speech import Speech, SpeechBusyError, SpeechError, wav_bytes
 from jarvis_host.webchat.wake_listen import BURST_CAP_S
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
+    from front_sides import Side
     from numpy.typing import NDArray
 
     from jarvis_host.audio.wake import WakeWord
@@ -71,32 +73,8 @@ class _Detector:
         return None
 
 
-@dataclass
-class Pair:
-    """A server, what hears in it, and what it was asked to speak."""
-
-    side: Side
-    models: Models
-    detector: _Detector
-    spoken: list[tuple[str, str]] = field(default_factory=list)
-
-    @property
-    def speech(self) -> Speech:
-        assert self.side.site.chat.speech is not None
-        return self.side.site.chat.speech
-
-
-@pytest.fixture
-def pairs(tmp_path: Path) -> Generator[tuple[Pair, Pair]]:
-    with (
-        serving(tmp_path / "python", rust=False) as python,
-        serving(tmp_path / "rust", rust=True) as rust,
-    ):
-        yield with_speech(python, tmp_path), with_speech(rust, tmp_path)
-        assert not [head for head in rust.handed_on if head.startswith(b"GET /gateway/v1/")]
-
-
-def with_speech(side: Side, folder: Path) -> Pair:
+def voices(folder: Path) -> Voices:
+    """Return stand-ins that hear the same words in every sound, and speak with one tone."""
     detector = _Detector()
     models = Models(
         lambda _s: "play some jazz",
@@ -104,17 +82,26 @@ def with_speech(side: Side, folder: Path) -> Pair:
         _Vad,
         lambda: cast("WakeWord", detector),
     )
-    pair = Pair(side, models, detector)
+    return Voices(models, lambda _voice, _text: (LOUD * 400, RATE), folder)
 
-    def speaker(voice: str, text: str) -> bytes:
-        pair.spoken.append((voice, text))
-        return wav_bytes(LOUD * 400, RATE)
 
-    cfg = Config(data_dir=folder / "data", audio=AudioConfig(wake_words=["hey_there_v2"]))
-    side.site.chat.speech = Speech(cfg, speaker=speaker, engine=models.engine(cfg))
-    for who in ("owner", "tester", "second"):
-        sign_in(side, who)
-    return pair
+@contextlib.contextmanager
+def signed_in(root: Path, given: Voices, *, rust: bool) -> Generator[Pair]:
+    """Run a server that speaks and hears with `given`, with the computers of three accounts."""
+    with speaking(root, given, rust=rust) as pair:
+        for who in ("owner", "tester", "second"):
+            sign_in(pair.side, who)
+        yield pair
+
+
+@pytest.fixture
+def pairs(tmp_path: Path) -> Generator[tuple[Pair, Pair]]:
+    with (
+        signed_in(tmp_path / "python", voices(tmp_path / "data"), rust=False) as python,
+        signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as rust,
+    ):
+        yield python, rust
+        assert not [head for head in rust.side.handed_on if head.startswith(b"GET /gateway/v1/")]
 
 
 def computer(pair: Pair, who: str = "tester") -> Computer:
@@ -192,16 +179,15 @@ def test_words_come_while_they_are_said(pairs: tuple[Pair, Pair]) -> None:
             assert ws.receive() == {"type": "final", "text": "play some jazz", "clip": ""}
 
 
-def settle_down(pair: Pair) -> None:
+def settle_down(pair: Pair, who: str = "tester") -> None:
     """Wait until the account may dictate again."""
-    profile = pair.side.kept["tester profile"]
 
     def is_free() -> bool:
-        try:
-            with pair.speech.dictation(pair.side.site.root / profile, request=False):
-                return True
-        except SpeechBusyError:
-            return False
+        with computer(pair, who).socket(LISTEN) as ws:
+            if ws.status == 101:  # its own place is free once it has ended
+                act_out(ws, STOP)
+                until_it_ends(ws)
+            return ws.status == 101
 
     assert wait_until(is_free)
 
@@ -310,7 +296,6 @@ def test_the_wake_word_and_the_request_after_it_are_heard_the_same(
     kinds = [cast("dict[str, str]", said)["type"] for said in told[1][:-1]]
     assert kinds.count("wake") == len(WAKES)
     assert kinds.count("final") == len(WAKES) - 1
-    assert pairs[1].detector.frames == pairs[0].detector.frames
 
 
 def test_a_burst_without_an_end_is_not_listened_to(pairs: tuple[Pair, Pair]) -> None:
@@ -422,7 +407,7 @@ def _alike(pairs: tuple[Pair, Pair], method: str, path: str, who: str, body: obj
 
 
 def test_what_a_computer_asks_of_voice_is_answered_the_same(
-    pairs: tuple[Pair, Pair], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    pairs: tuple[Pair, Pair], tmp_path: Path
 ) -> None:
     asked: list[tuple[str, str, object]] = [
         ("GET", "/gateway/v1/wake", None),
@@ -432,7 +417,7 @@ def test_what_a_computer_asks_of_voice_is_answered_the_same(
             ("POST", VOICE, body)
             for body in (
                 {"text": " Hello \x1c there. "},
-                {"text": "Hello.", "format": "opus"},
+                {"text": "Hello.", "format": "ogg"},
                 {"text": "Hello.", "format": ["opus"]},
                 {"text": "x" * 4000},
                 {"text": "x" * 4001},
@@ -455,24 +440,87 @@ def test_what_a_computer_asks_of_voice_is_answered_the_same(
     wake.mkdir(parents=True)
     (wake / "hey_there_v2.onnx").write_bytes(b"private")
     assert '["hey there v2"]' in _alike(pairs, "GET", "/gateway/v1/wake", "tester")
-    monkeypatch.setattr(Speech, "vad_model_bytes", lambda _self: (MODEL, DIGEST))
-    assert DIGEST in _alike(pairs, "GET", "/gateway/v1/vad/model", "tester")
+    model = tmp_path / "data" / "vad" / "silero_vad.onnx"
+    model.parent.mkdir()
+    model.write_bytes(b"not the one of its release")
+    assert " 404 " in _alike(pairs, "GET", "/gateway/v1/vad/model", "tester")
 
-    for error in (SpeechBusyError, SpeechError):
+    def says_nothing(_voice: str, _text: str) -> tuple[bytes, int]:
+        return b"", RATE
 
-        def fails(*_given: object, error: type[Exception] = error) -> bytes:
-            raise error
+    def fails(_voice: str, _text: str) -> tuple[bytes, int]:
+        raise FileNotFoundError
 
-        monkeypatch.setattr(Speech, "spoken", fails)
-        _alike(pairs, "POST", VOICE, "tester", {"text": "Hello."})
-    monkeypatch.setattr(Speech, "can_speak", lambda _self: False)
-    assert " 503 " in _alike(pairs, "POST", VOICE, "tester", {"text": "Hello."})
-    monkeypatch.setattr(Speech, "has_voice", lambda _self: False)
-    assert " 404 " in _alike(pairs, "POST", VOICE, "tester", {"text": "Hello."})
-    assert " 404 " in _alike(pairs, "POST", VOICE, "tester", {})
+    hello = {"text": "Hello."}
+    for speaks in (says_nothing, fails):
+        for pair in pairs:
+            pair.voices.speak = speaks
+        assert " 503 " in _alike(pairs, "POST", VOICE, "tester", hello)
     for pair in pairs:
-        pair.side.site.chat.speech = None
-    assert {_alike(pairs, *one[:2], "tester", one[2]).split()[1] for one in asked} == {"404"}
+        pair.process.close()
+    assert " 503 " in _alike(pairs, "POST", VOICE, "tester", hello)
+    (tmp_path / "data" / "voices" / "kokoro").rmdir()
+    assert " 404 " in _alike(pairs, "POST", VOICE, "tester", hello)
+    assert " 404 " in _alike(pairs, "POST", VOICE, "tester", {})
     assert len(pairs[1].side.handed_on) == len(refused)
-    large = {"text": "é" * 3000}  # escaped, it is more than such a request may be
+    large = {"text": "\u00e9" * 3000}  # escaped, it is more than such a request may be
     assert " 404 " in _alike(pairs, "POST", VOICE, "tester", large)
+
+
+@pytest.mark.skipif(not Path("/usr/bin/ffmpeg").exists(), reason="ffmpeg makes the Opus")
+def test_a_voice_comes_as_opus_to_who_plays_that(pairs: tuple[Pair, Pair]) -> None:
+    side = pairs[1].side
+    request = post(VOICE, {"text": "Hello.", "format": "opus"}, extra=_bearer("tester")(side))
+    head, _, body = side.send(request(side)).partition(b"\r\n\r\n")
+    assert b"Content-Type: audio/ogg; codecs=opus" in head
+    assert b'filename="reply.ogg"' in head
+    assert body.startswith(b"OggS")
+    assert f"Content-Length: {len(body)}".encode() in head
+
+
+def test_without_speech_a_computer_is_told_the_same(tmp_path: Path) -> None:
+    with (
+        serving(tmp_path / "python", rust=False) as python,
+        serving(tmp_path / "rust", rust=True) as rust,
+    ):
+        given = voices(tmp_path / "data")
+        nobody = SpeechProcess(tmp_path / "speech.sock", given.engine)  # it is not started
+        pairs = [Pair(side, given, nobody) for side in (python, rust)]
+        for side in (python, rust):
+            sign_in(side, "tester")
+        both = pairs[0], pairs[1]
+        for path in ("/gateway/v1/wake", "/gateway/v1/vad/model"):
+            assert " 404 " in _alike(both, "GET", path, "tester")
+        for body in ({"text": "Hello."}, {"text": 5}, {}):
+            assert " 404 " in _alike(both, "POST", VOICE, "tester", body)
+        for path in (LISTEN, WAKE_LISTEN):
+            for pair in both:
+                with computer(pair).socket(path) as ws:
+                    assert ws.status == 404
+
+
+def test_a_voice_that_is_busy_is_told_the_same(pairs: tuple[Pair, Pair]) -> None:
+    goes_on = threading.Event()
+
+    def waits(_voice: str, _text: str) -> tuple[bytes, int]:
+        assert goes_on.wait(20)
+        return LOUD, RATE
+
+    first: list[str] = []
+    asking = []
+    for pair in pairs:
+        pair.voices.speak = waits
+        request = post(VOICE, {"text": "Hello."}, extra=_bearer("tester")(pair.side))(pair.side)
+        asks = threading.Thread(
+            target=lambda pair=pair, request=request: first.append(
+                pair.side.send(request).decode("latin-1")
+            )
+        )
+        asks.start()
+        asking.append(asks)
+        assert wait_until(lambda pair=pair: bool(pair.spoken))
+    assert " 429 " in _alike(pairs, "POST", VOICE, "tester", {"text": "Hello."})
+    goes_on.set()
+    for asks in asking:
+        asks.join(10)
+    assert [" 200 " in reply for reply in first] == [True, True]

@@ -7,7 +7,7 @@ The process is a `SpeechProcess` on a thread of the test, reached over its socke
 import contextlib
 import itertools
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 from jarvis.paths import runtime_dir
 from jarvis_host.speechproc.client import RemoteEngine, SpeechClient
@@ -55,6 +55,9 @@ class Models:
         def live_words(samples: NDArray[np.int16]) -> str | None:
             return None if self.live_words is None else self.live_words(samples)
 
+        def vad() -> VadModel:
+            return cast("Callable[[], VadModel]", self.vad)()
+
         engine = _Engine(
             cfg,
             lane,
@@ -62,7 +65,7 @@ class Models:
             turns=turns,
             transcribe=None if self.transcribe is None else transcribe,
             live_words=None if self.live_words is None else live_words,
-            vad=self.vad,
+            vad=None if self.vad is None else vad,
         )
         engine.models = self
         return engine

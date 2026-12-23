@@ -245,6 +245,7 @@ WantedBy=graphical-session.target
 
 def test_a_default_setup_writes_what_dev_wrote(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _stub_subprocess(monkeypatch)
+    _stub_systemctl(monkeypatch, calls)
 
     def nowhere(_name: str) -> str | None:
         return None
@@ -266,8 +267,14 @@ def test_a_default_setup_writes_what_dev_wrote(home: Path, monkeypatch: pytest.M
     assert read(home / "config" / "jarvis-host" / "strata-profile.json") == DEV_PROFILE
     assert read(units / "jarvis-strata.service") == DEV_STRATA_UNIT
     assert read(units / "jarvis.service") == DEV_VOICE_UNIT
-    assert sorted(p.name for p in units.iterdir()) == ["jarvis-strata.service", "jarvis.service"]
-    assert calls == [["systemctl", "--user", "daemon-reload"]]
+    assert (units / "jarvis-speech.service").read_text(encoding="utf-8") == services.speech_unit()
+    assert {p.name for p in units.iterdir()} == {
+        *("jarvis-strata.service", "jarvis.service", "jarvis-speech.service"),
+    }
+    assert calls == [
+        ["systemctl", "--user", "enable", "jarvis-speech.service"],
+        ["systemctl", "--user", "daemon-reload"],
+    ]
 
 
 TUNNEL = "http://127.0.0.1:18080"
@@ -351,9 +358,11 @@ def test_remote_uses_its_own_url_and_key(monkeypatch: pytest.MonkeyPatch) -> Non
     assert not services.strata_profile_file().exists()
     unit = services.unit_dir() / services.JARVIS_UNIT
     assert services.STRATA_UNIT not in unit.read_text()
-    assert list(unit.parent.iterdir()) == [unit]
+    speech = services.unit_dir() / services.SPEECH_UNIT
+    assert set(unit.parent.iterdir()) == {unit, speech}
     assert all(services.STRATA_UNIT not in call for call in calls)
-    assert calls[-1] == ["systemctl", "--user", "enable", "--now", services.JARVIS_UNIT]
+    units = [services.JARVIS_UNIT, services.SPEECH_UNIT]
+    assert calls[-1] == ["systemctl", "--user", "enable", "--now", *units]
 
 
 def test_remote_setup_rejects_invalid_key_before_writing(

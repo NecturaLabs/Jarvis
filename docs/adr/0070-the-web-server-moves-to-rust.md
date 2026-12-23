@@ -438,6 +438,34 @@ both programs use.
   owner. The command takes back the one approval it names, an owner's too; what else was approved of that person stays.
 - Making the tables, a tier for all profiles of a person and a reset are one transaction each.
 
+## Amendment (2026-12-23): the program asks the speech service itself
+
+The program no longer asks the Python server for speech. It says hello to `speech.sock` as `web`
+([ADR 0069](0069-one-speech-process.md)) with the crate `host-rs/speech`, and does what `webchat/front_speech.py` did
+(`host-rs/web/src/speech/`). That module is gone.
+
+- **In the first message** of the Python server are the socket's path, the folder of the models and the `[audio]` table.
+- **An account's places are the program's:** one spoken reply, recording and dictation each, one wait for the wake word, and
+  eight dictations and sixteen waits over all accounts. A place is free when the service says that the work ended. Work
+  that does not end within 30 seconds after its client left is left behind as before, four of a kind at most.
+- **The files are written by the program:** a recording that waits for its request, and a reply that was read
+  aloud. It holds each folder open and follows no link. FFmpeg gets open files, never a name.
+- **A reply that is spoken while it is written** is still Python's, as the turn is. The program asks it for that alone
+  (`spoken`, `webchat/front_reply.py`), and has the service speak every other one.
+- **The page and the terminal client hear the same words** when the service is not there, is busy or fails.
+
+**What a request takes,** as the median of 25, in two rounds with stand-ins for the models. "Before" asks the Python
+server, in whose process the stand-ins were. "Now" asks a speech service over its socket. The program was built without
+optimisation:
+
+| | Before | Now |
+|---|---|---|
+| A reply to its first sound | 5.4 and 5.1 ms | 2.1 and 2.0 ms |
+| A recording of 2 seconds | 1.3 and 1.0 ms | 0.8 and 0.7 ms |
+| Until the page may speak | 1.6 and 1.1 ms | 0.7 and 0.7 ms |
+| Until the wake word is listened for | 1.2 and 0.9 ms | 0.7 and 0.8 ms |
+| The wake words | 0.5 and 0.4 ms | 0.2 and 0.3 ms |
+
 ## Amendment (2026-12-23): only the Rust program has a request answered
 
 The engine's part of a reply was in Python and in Rust. The Python one is removed: two versions of the same checks have to be

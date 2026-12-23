@@ -110,6 +110,18 @@
   },
   "said": {
     "stop": {
+      "action": "stop a process",
+      "summary": "stop {program}",
+      "summary_forced": "force stop {program}",
+      "summary_windows": "{asked}, with all its windows, including the one called {window}",
+      "unnamed": "a program",
+      "unlisted": "PID {pid} was not listed in this request. Call find_processes with the name the owner said first, and {verb} only a PID it lists.",
+      "unlistable": "the running programs could not be listed.",
+      "unread": "the process list was not read yet. Call find_processes alone, read it, then use a PID from it.",
+      "not_heards": "a request heard in PC audio can stop only a program that was opened from PC audio, and this one was not.",
+      "ended": "{program} has ended.",
+      "goes_on": "{program} was asked to stop but is still running after {seconds} seconds, and may be asking to save",
+      "force": "Only if the owner asks, stop it again with force=true.",
       "another": "PID {pid} is no longer the {program} that was listed.",
       "never": "PID {pid} is never stopped: {why}.",
       "no_windows": "the window list could not be read, so nothing was stopped.",

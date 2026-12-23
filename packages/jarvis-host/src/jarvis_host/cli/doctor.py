@@ -29,6 +29,7 @@ from jarvis.secretfile import read_api_key
 from jarvis_host import (
     control,
     hostprogram,
+    installed,
     models,
     modes,
     plugingit,
@@ -53,10 +54,10 @@ from jarvis_host.cli.common import (
     strata_client,
     wake_files,
 )
-from jarvis_host.cli.setup import PLAIN_BACKEND, write_mode_profiles
+from jarvis_host.cli.setup import PLAIN_BACKEND, speech_unit, write_mode_profiles
 from jarvis_host.cli.units import unit_state
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
-from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
 from jarvis_host.spotify.auth import TokenStore, scopes
 from jarvis_host.web import browser
 
@@ -231,9 +232,9 @@ def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
     if audio.transcribe_engine not in {"", "whisper"} or not name:
         return []
     fix = _say("speech_model_voxtype")
-    installed = None if name.startswith("/") else audio_module.installed_models("whisper")
-    if installed is not None:
-        found = name in installed
+    known = None if name.startswith("/") else audio_module.installed_models("whisper")
+    if known is not None:
+        found = name in known
         said = "speech_model_installed" if found else "speech_model_missing"
         return [(found, _say(said, name=name), fix)]
     model = speech_model_file(audio)
@@ -474,11 +475,12 @@ def speech_process_checks(cfg: config.Config, *, no_service: bool) -> list[tuple
 
     Not essential ones, like the speech server's: without it Jarvis still hears and acts.
     """
-    if not cfg.audio.speech_process:
+    if cfg.strata.mode == "backend":
         return []
     unit = services.unit_dir() / SPEECH_UNIT
     checks = [(unit.is_file(), _say("speech_unit", path=unit), _say("setup"))]
-    if not no_service and unit_state(JARVIS_UNIT) == "active":
+    users = (JARVIS_UNIT, WEBCHAT_UNIT)
+    if not no_service and any(unit_state(user) == "active" for user in users):
         from jarvis_host.speechproc.client import SpeechClient  # ruff: ignore[import-outside-top-level] - only when it is used
 
         client = SpeechClient(cfg, "tool")
@@ -1070,8 +1072,20 @@ def _write_service_files(cfg: config.Config) -> None:
         case _:
             served, _profile = write_mode_profiles(cfg)
             services.write_units(served, paths.strata_key_file(), pinned_bytes(cfg.audio))
-    if (services.unit_dir() / SPEECH_UNIT).is_file():
-        services.write_speech_unit()
+
+
+def _enable_speech(cfg: config.Config) -> int:
+    """Have the voice service and the web chat bring the speech process up; it starts nothing.
+
+    Every version writes the unit, so that one from before it was always used gets it, too.
+    """
+    units, failed = speech_unit(cfg)
+    try:
+        if installed.read() is not None:
+            installed.record(units=tuple(units))
+    except (installed.RecordError, OSError) as exc:
+        print(f"jarvis: {services.said('record_unwritten', why=exc)}", file=sys.stderr)
+    return failed
 
 
 def finish_update() -> int:
@@ -1127,7 +1141,7 @@ def _finish_health(cfg: config.Config) -> int:
         import_module(f"jarvis_host.{name}")
     _write_service_files(cfg)
     checks, _notes = essential_checks(cfg)
-    if print_checks([check for check in checks if not check[0]]):
+    if print_checks([check for check in checks if not check[0]]) or _enable_speech(cfg):
         return 1
     # An update has them ready by now, but not one that a Jarvis from before ADR 0077 makes. It goes
     # back when this check fails, so the programs are switched only once nothing else can fail it.

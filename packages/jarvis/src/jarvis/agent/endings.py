@@ -6,12 +6,15 @@ from typing import TYPE_CHECKING
 from jarvis.agent.constants import (
     ACTED_FIRST,
     ACTED_THEN_TOO_LONG,
+    DONE_EARLIER,
+    DONE_SO_FAR,
     MAX_DONE_SHOWN,
     MAYBE_DONE,
     MAYBE_FIRST,
     NO_ANSWER,
     NO_PROGRESS,
     NOT_CLEAN,
+    NOTHING_TO_ADD,
     RAN_OUT,
     STOPPED_AFTER_LOOKING,
     STOPPED_REPLY,
@@ -109,7 +112,7 @@ def nothing_said(turn: TurnState) -> str:
     if turn.uncertain:
         return MAYBE_DONE
     if turn.clean:
-        return "Done."
+        return NOTHING_TO_ADD
     return NOT_CLEAN if turn.succeeded else NO_ANSWER
 
 
@@ -137,6 +140,6 @@ def stopped_words(turn: TurnState, hooks: Hooks) -> str:
     if turn.done:
         shown = turn.done[-MAX_DONE_SHOWN:]
         earlier = len(turn.done) - len(shown)
-        before = f" ({earlier} earlier not listed)" if earlier else ""
-        return f"{STOPPED_REPLY} Done so far{before}: {' '.join(shown)}"
+        before = DONE_EARLIER.format(count=earlier) if earlier else ""
+        return DONE_SO_FAR.format(stopped=STOPPED_REPLY, before=before, done=" ".join(shown))
     return STOPPED_AFTER_LOOKING if turn.actions and not turn.tried else ""

@@ -48,8 +48,8 @@ LATE_S: float = LIMITS["late_s"]  # a dictation may stay open this much longer t
 CHECK_S: float = LIMITS["check_s"]  # how often the person's sign-in is checked again
 MAX_TEXT: int = LIMITS["text_bytes"]
 KEY_BYTES = 16
-BUSY = HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening to you."
-DOWN = HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis can't listen live here."
+BUSY = HTTPStatus.TOO_MANY_REQUESTS, contract.TEXTS["voice"]["listening"]
+DOWN = HTTPStatus.SERVICE_UNAVAILABLE, contract.TEXTS["voice"]["no_listening"]
 
 
 class GoneError(Exception):
@@ -284,7 +284,7 @@ def not_heard(speech: Speech, why: Exception) -> str:
     log.warning("a dictation could not be finished: %s", reason(why))
     if isinstance(why, HearingError):
         return speech.not_heard()[1]
-    return "Jarvis couldn't make out that recording."
+    return contract.TEXTS["voice"]["unheard"]
 
 
 def _until_stopped(link: Link, dictation: Listening, alive: Callable[[], bool]) -> Iterator[None]:

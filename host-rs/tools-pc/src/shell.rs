@@ -44,14 +44,17 @@ pub struct Setting {
     limits: Limits,
 }
 
+/// Where a command starts. The workspace counts only as itself: a link, or a folder behind one, is another.
+pub fn start<'a>(home: &'a Path, workspace: Option<&'a PathBuf>) -> &'a Path {
+    let itself = |folder: &&PathBuf| {
+        folder.symlink_metadata().is_ok_and(|found| found.is_dir()) && real(folder) == **folder
+    };
+    workspace.filter(itself).map_or(home, PathBuf::as_path)
+}
+
 impl Setting {
-    /// Where a command starts. The workspace counts only as itself: a link, or a folder behind one, is
-    /// another.
     fn place(&self) -> &Path {
-        let itself = |folder: &&PathBuf| {
-            folder.symlink_metadata().is_ok_and(|found| found.is_dir()) && real(folder) == **folder
-        };
-        self.workspace.as_ref().filter(itself).unwrap_or(&self.home)
+        start(&self.home, self.workspace.as_ref())
     }
 
     fn command_line(&self, asked: &Asked, start: &Path) -> Vec<OsString> {

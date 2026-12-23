@@ -1011,20 +1011,36 @@ dependencies = [
 name = "jarvis-agent"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "base64",
  "jarvis-contracts",
  "jarvis-engine",
+ "jarvis-engine-process",
+ "jarvis-gate",
+ "jarvis-local",
+ "jarvis-logs",
+ "jarvis-model",
  "jarvis-operations",
  "jarvis-program",
+ "jarvis-records",
+ "jarvis-secrets",
  "jarvis-services",
  "jarvis-settings",
+ "jarvis-system",
+ "jarvis-toolbox",
  "jarvis-tools-guides",
+ "jarvis-tools-media",
  "jarvis-tools-memory",
  "jarvis-tools-pc",
+ "jarvis-tools-spotify",
+ "jarvis-tools-web",
  "jiff",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1044,6 +1060,7 @@ dependencies = [
  "hyper-util",
  "jarvis-accounts",
  "jarvis-acp",
+ "jarvis-agent",
  "jarvis-contracts",
  "jarvis-filter",
  "jarvis-local",
@@ -1054,6 +1071,7 @@ dependencies = [
  "jarvis-services",
  "jarvis-settings",
  "jarvis-system",
+ "jarvis-toolbox",
  "jarvis-tools-guides",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
@@ -1403,6 +1421,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-speech"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "jarvis-contracts",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "jarvis-system"
 version = "0.1.0"
 dependencies = [
@@ -1455,6 +1486,7 @@ name = "jarvis-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jarvis-contracts",
  "jarvis-program",
  "jarvis-system",
  "jarvis-toolbox",
@@ -1569,8 +1601,10 @@ dependencies = [
 name = "jarvis-tools-pc"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "fancy-regex",
  "getrandom 0.4.4",
+ "jarvis-pictures",
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-web",
@@ -1690,6 +1724,7 @@ dependencies = [
  "jarvis-reports",
  "jarvis-secrets",
  "jarvis-settings",
+ "jarvis-speech",
  "jarvis-system",
  "jarvis-tools-memory",
  "jarvis-tools-pc",
@@ -1707,6 +1742,7 @@ dependencies = [
  "ruzstd",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "unicode-normalization",

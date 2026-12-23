@@ -36,6 +36,7 @@ use crate::{
     contract::{UPDATES, of_updates},
     files,
     place::Place,
+    steps::harmless,
     systemd::printed,
     ways::{Call, Ended, Ways},
 };
@@ -790,7 +791,7 @@ fn shown(path: &Path) -> String {
 
 fn last_line(said: &str) -> String {
     match said.trim().lines().last() {
-        Some(line) => line.trim().chars().take(200).collect(),
+        Some(line) => harmless(line.trim()).chars().take(200).collect(),
         None => of_updates("silent", &[]),
     }
 }

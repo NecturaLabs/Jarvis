@@ -24,7 +24,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Self, cast
+from typing import TYPE_CHECKING, Final, Self
 from urllib.parse import urlsplit
 
 import certifi
@@ -32,14 +32,15 @@ import certifi
 from jarvis import contract, logfiles
 from jarvis.config import SAVE_LOCK_WAIT_S, PersonaConfig, SpotifyConfig
 from jarvis.logline import event
-from jarvis_host import espeak, hostprogram
+from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.personaprompt import web_personality
+from jarvis_host.speechproc.wire import socket_path as speech_socket
 from jarvis_host.webchat import (
     devices,
     filterswitch,
     front_reader,
-    front_speech,
+    front_reply,
     maintenance,
     run_control,
     site_api,
@@ -184,8 +185,6 @@ def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
     chat = site.chat
     can: dict[str, object] = {
         "sandbox": chat.sandbox is not None,
-        "speech": chat.speech is not None,
-        "hands_free": bool(chat.speech and chat.speech.wake_available()),
         "vision": chat.vision_enabled(),
     }
     if question["opens"]:
@@ -193,15 +192,6 @@ def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
     if question["profile"] is not None:
         can |= {"context_window": chat.model_status().context, "spotify": site.spotify is not None}
     return can
-
-
-def _sounds(_site: Site, question: dict[str, object]) -> list[str]:
-    """Return how names sound; none when that cannot be told, and spelling alone counts then."""
-    try:
-        return [espeak.sounds(name) for name in cast("list[str]", question["names"])]
-    except Exception:
-        LOG.exception("could not work out how names sound")
-        return []
 
 
 def _thaw(site: Site, question: dict[str, object]) -> bool:
@@ -254,42 +244,32 @@ def _large_download(_site: Site, question: dict[str, object], held: socket.socke
             workspace_api.LARGE.free(profile)
 
 
-def _speech(site: Site, question: dict[str, object]) -> dict[str, object]:
-    """Say whether there is speech and works now, and whether the model takes pictures."""
-    speech = site.chat.speech
-    works: dict[str, object] = {"there": speech is not None, "pictures": site.chat.vision_enabled()}
-    if speech is not None:
-        works |= {"speaks": speech.can_speak(), "wakes": speech.wake_available()}
-        if question["hears"]:
-            works["hearing"] = speech.hearing()
-    return works
+def _speech(site: Site) -> dict[str, object] | None:
+    """Return where the speech process is and what it must know, None without speech here."""
+    if (speech := site.chat.speech) is None:
+        return None
+    return {
+        "socket": str(speech_socket()),
+        "models": str(speech.cfg.data_dir),
+        "audio": speech.cfg.audio.model_dump(mode="json"),
+    }
 
 
 # What the program may ask, which only this process's memory can tell or change.
 ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "status": lambda site, _question: public_status(site.chat, closed=maintenance.on(site.root)),
     "abilities": _abilities,
-    "sounds": _sounds,
     "thaw": _thaw,
     "model": _model_words,
     "workspaces": lambda site, _question: site.chat.sandbox is not None,
     "workspace": _workspace,
-    "wake_info": front_speech.wake_info,
-    "voice": front_speech.voice,
-    "speech": _speech,
 }
 
 # What it may ask with a socket: something kept for it until that closes.
 HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]] = {
     "large_download": _large_download,
     "work": turn_worker.work,
-    "dictation": front_speech.dictation,
-    "wake_ear": front_speech.wake_ear,
-    "vad_model": front_speech.vad_model,
-    "speak": front_speech.speak,
-    "hear": front_speech.hear,
-    "sample": front_speech.sample,
-    "reply": front_speech.reply,
+    "spoken": front_reply.spoken,
 }
 
 
@@ -431,6 +411,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
             "reader": front_reader.told(site.research),
         },
         "spotify": _spotify(site.spotify),
+        "speech": _speech(site),
         "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
     }
 
@@ -648,6 +629,8 @@ class FrontServer:
                 self._alone = TlsHttp3Server(self.port, self.site, *self._tls)
             else:
                 self._alone = self._backend
+        if (speech := self.site.chat.speech) is not None:
+            speech.warm()
         resume(self.site)
         self._alone.serve_forever()
 

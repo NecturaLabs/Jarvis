@@ -48,8 +48,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/setup.py`
 
-**Owns.** `jarvisctl setup` (config, Strata profile, user units, each role), and `jarvisctl spotify-login` where the Rust
-program (`host-rs/ctl/src/spotify.rs`) leaves it to Python. The words of both are in `contracts/spotify.json`.
+**Owns.** `jarvisctl setup` (config, Strata profile, user units, each role) and `jarvisctl spotify-login` where the Rust
+program (`host-rs/ctl/src/setup.rs`, `spotify.rs`) leaves them to Python. Their words are in `contracts/services.json` and
+`contracts/spotify.json`.
 
 **Must not.** Save a config that fails its checks.
 
@@ -151,7 +152,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `services.py`
 
-**Owns.** The Strata profile and the systemd user units, rendered and written: Strata's, the voice service's and, with `audio.speech_process`, the speech process's, which lives as long as the voice service or the web chat's unit does.
+**Owns.** The Strata profile and the systemd user units, rendered and written: Strata's, the voice service's and the speech process's, which lives as long as the voice service or the web chat's unit does.
 
 **Must not.** Write a value with a control character into a unit, or a relative program path.
 
@@ -163,7 +164,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `update.py`
 
-**Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
+**Owns.** `jarvisctl update` where the Rust program (`host-rs/ctl/src/update.rs`) does not start or leaves it to Python, and for both the steps that the new version takes itself (`finish_update`). Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
 **Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), write over a unit that Jarvis did not write, or change anything before the new version's Rust programs are ready.
 
@@ -172,6 +173,16 @@ The output omits prompts, answers and tool arguments.
 **Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again and swaps the two in one step ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
 
 **Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
+
+### `unfinished.py`
+
+**Owns.** The note of an update that is being made (`update-unfinished.json`, mode 0600; in Rust
+`host-rs/services/src/unfinished.rs`): the commits, the build and the files of the services as they were, and which
+services ran. It is written before the first service stops and goes at the end. When the next `update --apply` finds one,
+it finishes that update first, without a network, or goes back. `jarvisctl update` and `jarvisctl doctor` say that there
+is one. `jarvisctl stop` and `uninstall` see to it that the next update starts nothing.
+
+**Must not.** Start what was off when the PC started, or name anything but commits, builds and the four files.
 
 ### `strataupdate.py`
 

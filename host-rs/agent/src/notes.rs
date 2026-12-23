@@ -38,6 +38,11 @@ pub fn voice(audio: &Value) -> String {
     fill(&said.said, &with)
 }
 
+/// The code of the language that replies are in. Nothing for English.
+pub fn language(file: &Path) -> String {
+    jarvis_tools_memory::style(file).language
+}
+
 /// The style and the language kept in `file`.
 pub fn style(file: &Path) -> String {
     let kept = jarvis_tools_memory::style(file);

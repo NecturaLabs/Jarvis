@@ -33,6 +33,9 @@ const LOOK: Duration = Duration::from_millis(200);
 pub struct Named {
     id: String,
     whose: String,
+    /// Nobody else keeps commands of this conversation, so one that is not here is told as unknown.
+    #[serde(default)]
+    says_unknown: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -154,6 +157,7 @@ impl Jobs {
         all.ended.push(Named {
             id: job.id.clone(),
             whose: job.whose.clone(),
+            says_unknown: false,
         });
     }
 
@@ -330,7 +334,7 @@ pub(crate) async fn stop(commands: &Commands, named: &Named) -> Option<Done> {
     let running = commands.jobs.running(&named.whose);
     let Some(known) = running.into_iter().find(|job| job.id == named.id) else {
         let has_ended = commands.jobs.all().ended.contains(named);
-        return has_ended.then(|| unknown(commands, named));
+        return (has_ended || named.says_unknown).then(|| unknown(commands, named));
     };
     known.stop.set();
     if matches!(known.end().await, Over::Left { .. }) {
@@ -428,6 +432,7 @@ mod tests {
         let named = Named {
             id: "a".into(),
             whose: "me".into(),
+            says_unknown: false,
         };
         let done = stop(&commands, &named).await.unwrap();
         assert!(done.text.starts_with("Uncertain: "), "{}", done.text);

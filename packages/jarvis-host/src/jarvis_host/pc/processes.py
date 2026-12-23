@@ -837,7 +837,7 @@ class ProcessOps:
     def _owner_request() -> Request:
         return refuse_unless_owner(
             current_request(),
-            "stop a process",
+            _said("stop", "action"),
             allow_delegated=True,
             allow_scheduled=True,
             allowed_outside=LISTING_OR_REMEMBERED,
@@ -856,17 +856,9 @@ class ProcessOps:
             target = self._shown.targets.get(pid) if self._shown.request is request else None
             unread = target is not None and request.message <= self._shown.message
         if target is None:
-            msg = (
-                f"PID {pid} was not listed in this request. Call find_processes with the name "
-                f"the owner said first, and {verb} only a PID it lists."
-            )
-            raise OperationError(msg)
+            raise OperationError(_said("stop", "unlisted", pid=pid, verb=verb))
         if unread:
-            msg = (
-                "the process list was not read yet. Call find_processes alone, read it, then use "
-                "a PID from it."
-            )
-            raise OperationError(msg)
+            raise OperationError(_said("stop", "unread"))
         return target
 
     def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
@@ -1017,11 +1009,7 @@ class ProcessOps:
         program, start, window = self._listed(request, pid)
         # By PID and start time: a PID the call's program had may be the owner's program now.
         if request.foreign and not self._spawns.opened_process(pid, start):
-            msg = (
-                "a request heard in PC audio can stop only a program that was opened from PC "
-                "audio, and this one was not."
-            )
-            raise OperationRefusedError(msg)
+            raise OperationRefusedError(_said("stop", "not_heards"))
         self.check(pid, program, start, foreign=request.foreign)
         return {
             "pid": pid,
@@ -1049,17 +1037,16 @@ class ProcessOps:
             text = wording.line(wording.UNCERTAIN, str(exc))
             return Result(text, Origin.PROCESS, ok=False, uncertain=True)
         if ended:
-            return Result(f"{program} has ended.", Origin.PROCESS)
+            return Result(_said("stop", "ended", program=program), Origin.PROCESS)
         return Result(
             wording.line(
                 wording.FAILED,
-                f"{program} was asked to stop but is still running after {STOP_WAIT_S:g} "
-                "seconds, and may be asking to save",
+                _said("stop", "goes_on", program=program, seconds=f"{STOP_WAIT_S:g}"),
             ),
             Origin.PROCESS,
             ok=False,
             acted=True,
-            note="Only if the owner asks, stop it again with force=true.",
+            note=_said("stop", "force"),
         )
 
     def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
@@ -1105,9 +1092,8 @@ class ProcessOps:
 
 
 def _stop_summary(args: dict[str, Any]) -> str:
-    verb = "force stop" if args.get("force") else "stop"
-    target = f"{verb} {args.get('program', 'a program')}"
-    window = args.get("window")
-    if window:
-        return f"{target}, with all its windows, including the one called {window}"
+    what = "summary_forced" if args.get("force") else "summary"
+    target = _said("stop", what, program=args.get("program", _said("stop", "unnamed")))
+    if window := args.get("window"):
+        return _said("stop", "summary_windows", asked=target, window=window)
     return target

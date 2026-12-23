@@ -149,6 +149,7 @@
     "entries": 200,
     "scanned": 10000,
     "read_bytes": 4194304,
+    "headroom": 235,
     "least_room": 32,
     "preview": 160,
     "search_files": 20000,
@@ -162,6 +163,23 @@
     "snippet": 200,
     "open_repeats": 3,
     "wide_repeat": 20
+  },
+  "summary": {
+    "create": "create the file {file}",
+    "replace": "replace {file}",
+    "append": "add to {file}",
+    "edit": "change {file}",
+    "folder": ", making the new folder {names}",
+    "folders": ", making the new folders {names}",
+    "in": " in ",
+    "at_home": "{name} in your home folder",
+    "unnamed": "a file"
+  },
+  "picture": {
+    "name": "the picture file you read",
+    "seen": "Picture {name} ({size}, {width} by {height} as you see it, changed {when}).",
+    "too_large": "{path} is a picture too large to look at ({size}).",
+    "unread": "{path} could not be read as a picture: {why}"
   },
   "pictures": ["png", "jpg", "jpeg", "webp", "gif", "bmp"],
   "skipped": [

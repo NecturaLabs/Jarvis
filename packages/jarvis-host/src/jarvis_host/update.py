@@ -25,6 +25,7 @@ from jarvis_host import (
     ramguard,
     services,
     strataupdate,
+    unfinished,
 )
 
 if TYPE_CHECKING:
@@ -354,6 +355,20 @@ class Ran:
         """Whether the voice service ran."""
         return services.JARVIS_UNIT in self._units
 
+    def go_by(self, left: unfinished.Unfinished) -> None:
+        """Go by the note of an update that was cut short.
+
+        What it stopped is owed, unless the PC started since, which starts what is to run by itself.
+        """
+        self._units = frozenset(u for u, (name, _) in _WAITED_FOR.items() if name in left.ran)
+        if left.is_of_this_start:
+            self.owe_all()
+
+    @property
+    def names(self) -> list[str]:
+        """The services that ran, by the names the note has for them."""
+        return [name for unit, (name, _) in _WAITED_FOR.items() if unit in self._units]
+
     def note(self, root: Path) -> None:
         """Note what runs, before a step stops it.
 
@@ -479,9 +494,18 @@ class SavedFile:
         except FileNotFoundError:
             return cls(path, None)
 
+    @classmethod
+    def as_kept(cls, path: Path, kept: unfinished.Kept | None) -> SavedFile:
+        """Take it from the note of an update that was cut short and may have changed it."""
+        return cls.read(path) if kept is None else cls(path, kept.contents, kept.rights & 0o777)
+
     def changed(self) -> bool:
         """Whether another operation has written different contents."""
         return self.contents != self.read(self.path).contents
+
+    def is_new(self) -> bool:
+        """Whether it was absent and is there now."""
+        return self.contents is None and self.changed()
 
     def restore(self) -> None:
         """Put the original contents back if the file changed, for no more eyes than before."""
@@ -492,6 +516,7 @@ class SavedFile:
                 write_atomic_bytes(self.path, self.contents, self.rights)
 
 
+PROFILE = "profile"  # what the note calls the model server's; it calls each unit by its name
 _ERROR = (UpdateError, programbuilds.BuildError, config.ConfigError, OSError)
 
 
@@ -534,12 +559,14 @@ class Apply:
         remote: bool = False,
         programs: str | None = None,
         ran: Ran | None = None,
+        left: unfinished.Moves | None = None,
     ) -> None:
         """Capture the current revision, generated files, Rust programs and running services.
 
         `remote` is a client of a model server on another machine: it waits for none here.
         `ran` is what a step before this one noted of the services.
         `programs` is the digest of the build that `target` runs, which is ready to be used.
+        `left` is of an update that was cut short, so any part may be of either version.
         """
         super().__init__()
         self.remote = remote
@@ -551,14 +578,31 @@ class Apply:
         self.ran = ran or Ran()
         self.ran.note(self.root)
         unit_dir = services.unit_dir()
-        self.profile = SavedFile.read(services.strata_profile_file())
-        self.strata_unit = SavedFile.read(unit_dir / services.STRATA_UNIT)
-        self.voice_unit = SavedFile.read(unit_dir / services.JARVIS_UNIT)
-        self.speech_unit = SavedFile.read(unit_dir / services.SPEECH_UNIT)
-        self.started_voice = False
+        self.again = left is not None
+        kept = {} if left is None else left.files
+        units = (services.STRATA_UNIT, services.JARVIS_UNIT, services.SPEECH_UNIT)
+        self.profile = SavedFile.as_kept(services.strata_profile_file(), kept.get(PROFILE))
+        self.strata_unit, self.voice_unit, self.speech_unit = (
+            SavedFile.as_kept(unit_dir / unit, kept.get(unit)) for unit in units
+        )
+        self.started_voice = self.again and self.ran.voice  # the new version's, by then
         self.programs = programs
         changes = programs is not None and programs != programbuilds.in_use(self.root)
-        self.programs_before = programbuilds.save(self.root) if changes else ""
+        self.programs_before = left.programs_before or "" if left is not None else ""
+        if changes and not self.programs_before:
+            self.programs_before = programbuilds.save(self.root)
+
+    def write_down(self) -> None:
+        """Write down what it takes to undo this, for the case that it is cut short."""
+        saved = {
+            PROFILE: self.profile,
+            services.STRATA_UNIT: self.strata_unit,
+            services.JARVIS_UNIT: self.voice_unit,
+            services.SPEECH_UNIT: self.speech_unit,
+        }
+        files = {name: unfinished.Kept.of(f.contents, f.rights) for name, f in saved.items()}
+        moves = unfinished.Moves(self.before, self.target, self.programs_before or None, files)
+        unfinished.write(self.ran.names, moves)
 
     def apply(self) -> None:
         """Install and validate the forward update, preserving which services were running."""
@@ -639,6 +683,9 @@ class Apply:
             # The web chat may keep it running with the code of before.
             try:
                 _systemctl(self.root, "try-restart", services.SPEECH_UNIT)
+                # The voice service brings it along, but not every web chat that runs did so yet.
+                if not self.ran.voice and _settled(self.root, services.WEBCHAT_UNIT) == "active":
+                    _systemctl(self.root, "start", services.SPEECH_UNIT)
             except UpdateError as exc:
                 failed = exc  # the voice service starts all the same
         if self.ran.voice:
@@ -662,7 +709,7 @@ class Apply:
         Raises:
             UpdateError: The checkout changed or the update could not be undone.
         """
-        if self._unmoved():
+        if not self.again and self._unmoved():
             self._restore_services()
             return
         if Checkout.installed(self.checkout.branch) != self.checkout:
@@ -675,7 +722,7 @@ class Apply:
         if self.started_voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
         failed: UpdateError | None = None
-        if head == self.target:
+        if head == self.target or self.again:
             _checked(
                 self.root,
                 ("git", "reset", "--keep", self.before),
@@ -700,8 +747,8 @@ class Apply:
         """
         failed: list[str] = []
         try:
-            if self.programs is not None and self.programs_before:
-                programbuilds.use(self.root, self.programs_before, self.programs)
+            if self.programs_before:
+                programbuilds.use(self.root, self.programs_before, self.programs or "")
         except _ERROR as exc:
             failed.append(str(exc))
         try:
@@ -730,6 +777,12 @@ class Apply:
         """
         units_changed = self._units_changed()
         strata_changed = self.profile.changed() or self.strata_unit.changed()
+        if self.speech_unit.is_new():
+            # Before its file goes, which names the units that want it. A link that stays leads
+            # nowhere and does no harm.
+            disable = ("systemctl", "--user", "disable", "--now", services.SPEECH_UNIT)
+            with contextlib.suppress(UpdateError):
+                _run(disable, cwd=self.root, timeout=SYSTEMCTL_S)
         for saved in (self.profile, self.strata_unit, self.voice_unit, self.speech_unit):
             saved.restore()
         if units_changed:
@@ -748,25 +801,84 @@ class Apply:
         self.ran.owe_nothing()
 
 
+def _finish(cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran) -> int:
+    """Finish an update that was cut short, or go back to the version before it.
+
+    Nothing is fetched for it, so it can be done without a network. When the checkout is at neither
+    of its commits or lacks one, somebody changed it: the
+    environment, the programs and the services are brought to the commit it is at. Return the exit
+    code.
+    """
+    try:
+        left = unfinished.read()
+    except unfinished.UnreadableError as exc:
+        print(f"jarvis: {_said('note_unread', why=exc)}", file=sys.stderr)
+        left = unfinished.UNKNOWN
+    if left is None:
+        return 0
+    if not args.quiet:
+        print(f"jarvis: {_said('finishing')}", flush=True)
+    ran.go_by(left)
+    if left.moves is None:  # the services alone, which are brought back at the end
+        return 0
+    checkout = Checkout.installed(cfg.update.branch)
+    head = checkout.clean_head()
+    moves = left.moves
+    commits = (moves.before, moves.target)
+    known = all(
+        not _git(checkout.root, "cat-file", "-e", f"{one}^{{commit}}").returncode for one in commits
+    )
+    if not known or head not in commits:
+        moves = unfinished.Moves(head, head)
+    programs: str | UpdateError | None
+    try:
+        programs = _ready_programs(checkout.root, moves.target, audit, quiet=args.quiet)
+    except UpdateError as exc:
+        programs = exc
+    remote = cfg.strata.mode == "remote"
+    return _apply(
+        checkout, head, moves, audit, remote=remote, programs=programs, ran=ran, again=True
+    )
+
+
 def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the audit log
     checkout: Checkout,
-    before: str,
-    target: str,
+    head: str,
+    moves: unfinished.Moves,
     audit: AuditLog,
     *,
     remote: bool = False,
-    programs: str | None = None,
+    programs: str | UpdateError | None = None,
     ran: Ran | None = None,
+    again: bool = False,
 ) -> int:
+    """Move the checkout, which has to be at `head`. `programs` may be why there are none.
+
+    Raises:
+        BusyError: Jarvis is handling a request.
+        UpdateError: the checkout changed, or a service is starting or stopping.
+    """
+    before, target = moves.before, moves.target
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
             msg = _said("answering")
             raise BusyError(msg)
-        if Checkout.installed(checkout.branch) != checkout or checkout.clean_head() != before:
+        if Checkout.installed(checkout.branch) != checkout or checkout.clean_head() != head:
             msg = _said("checkout_changed")
             raise UpdateError(msg)
-        action = Apply(checkout, before, target, remote=remote, programs=programs, ran=ran)
+        action = Apply(
+            checkout,
+            before,
+            target,
+            remote=remote,
+            programs=None if isinstance(programs, UpdateError) else programs,
+            ran=ran,
+            left=moves if again else None,
+        )
+        action.write_down()
         try:
+            if isinstance(programs, UpdateError):
+                raise programs
             action.apply()
         except (*_ERROR, KeyboardInterrupt) as exc:
             why = str(exc) or _said("interrupted")
@@ -791,12 +903,23 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
                     error=restore[:200],
                 )
             else:
+                _no_note()
                 print(f"jarvis: {_said('restored', commit=before[:12])}", file=sys.stderr)
                 audit.record("update", result="rolled back", before=before, target=target)
             return code
-    print(f"jarvis: {_said('updated', before=before[:12], target=target[:12])}")
+        _no_note()
+    said = "finished" if before == target else "updated"
+    print(f"jarvis: {_said(said, before=before[:12], target=target[:12])}")
     audit.record("update", result="applied", before=before, target=target)
     return 0
+
+
+def _no_note() -> None:
+    """Take the note of this update away, which is done or undone."""
+    try:
+        unfinished.remove()
+    except OSError as exc:
+        print(f"jarvis: {_said('note_stays', why=exc.strerror)}", file=sys.stderr)
 
 
 def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> int:
@@ -1000,6 +1123,7 @@ def _install_strata(cfg: config.Config, launch: Launch, ran: Ran) -> strataupdat
         if not ran.strata:
             raise _ServerOffError(_said("strata_until_on"))
         strataupdate.require_room(cfg, "strata update")
+        unfinished.write(ran.names, None)  # one that is cut short from here on leaves both off
         ran.owe_all()
         try:
             result = _with_services_stopped(cfg, launch, root, ran)
@@ -1009,6 +1133,7 @@ def _install_strata(cfg: config.Config, launch: Launch, ran: Ran) -> strataupdat
         if _look(root, checkout, ran):
             msg = _said("strata_no_answer")
             raise NotRunningError(msg)
+        _no_note()
         return result
 
 
@@ -1235,19 +1360,37 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         return 0
     if args.apply:
         _renew_job(cfg)
-    if args.apply and before_apply is not None:
-        before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
     ran = Ran()
     try:
-        _strata_step(cfg, audit, args, ran)
-        code = _jarvis_step(cfg, audit, args, ran)
+        code = _all_steps(cfg, audit, args, ran, before_apply)
     except (*_ERROR, KeyboardInterrupt) as exc:
-        _bring_back(ran, str(exc) or _said("interrupted"))
+        _end(args, ran, str(exc) or _said("interrupted"))
         raise
-    _bring_back(ran)
+    _end(args, ran)
     if args.apply and not code:  # also with nothing to pull: after a pull by hand
         code = _programs_step(_root(), audit, quiet=args.quiet)
     return code
+
+
+def _end(args: Namespace, ran: Ran, why: str = "") -> None:
+    """Start again what this update stopped. One that only looks stopped nothing."""
+    if args.apply:
+        _bring_back(ran, why)
+        unfinished.services_are_back()
+
+
+def _all_steps(
+    cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran, before_apply: BeforeApply | None
+) -> int:
+    """Finish an update that was cut short, and then make this one."""
+    if unfinished.file().exists() and not args.apply:
+        print(f"jarvis: {_said('cut_short')}", file=sys.stderr)
+    elif args.apply and (code := _finish(cfg, audit, args, ran)):
+        return code
+    if args.apply and before_apply is not None:
+        before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
+    _strata_step(cfg, audit, args, ran)
+    return _jarvis_step(cfg, audit, args, ran)
 
 
 def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran) -> int:
@@ -1271,7 +1414,8 @@ def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran)
     if args.apply:
         remote = cfg.strata.mode == "remote"
         programs = _ready_programs(checkout.root, target, audit, quiet=args.quiet)
-        return _apply(checkout, before, target, audit, remote=remote, programs=programs, ran=ran)
+        moves = unfinished.Moves(before, target)
+        return _apply(checkout, before, moves, audit, remote=remote, programs=programs, ran=ran)
     audit.record("update", result="available", before=before, target=target)
     return 0
 
@@ -1327,6 +1471,7 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
         _said("note_auto", what=state),
         _said("note_last", what=_last_result()),
         *strata_notes(cfg, launch),
+        *([_said("note_cut_short", what=_said("cut_short"))] if unfinished.is_left() else []),
     ]
 
 

@@ -35,7 +35,7 @@ from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.web.page import is_one_word
 from jarvis_host.media import rustmedia, watch
-from jarvis_host.speechproc import backend
+from jarvis_host.speechproc import client
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -218,7 +218,7 @@ def _host_watcher() -> watch.Watcher:
     from jarvis import config  # ruff: ignore[import-outside-top-level] - only a watch needs the settings
 
     cfg = config.load()
-    engine = functools.cache(lambda: backend.web_engine(cfg, keep=False))
+    engine = functools.cache(lambda: client.web_engine(cfg, keep=False))
 
     def refused(_: str) -> Path:
         msg = "the server watches only what the worker allowed."

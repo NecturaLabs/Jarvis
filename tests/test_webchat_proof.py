@@ -766,6 +766,33 @@ def test_staged_existing_build_needs_the_same_bytes_and_the_same_folder(tmp_path
             tools.run(change)
 
 
+@pytest.mark.parametrize("wanted", ["private", "public", "build"])
+def test_a_new_site_is_built_with_the_visibility_that_was_asked_for(
+    tmp_path: Path, wanted: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(
+        words=f"Make a site in demo and share it: {wanted}.", scope="CHANGE", site=wanted
+    )
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo/index.html").write_text("Lights")
+    page = Observation("visible", Origin.WEB, build="a" * 64)
+    _invoke(turn, _result("browser_preview", page), path="demo")
+    build = {"action": "build", "path": "demo", "title": "Lights"}
+    with request_scope(foreign=False, words=turn.task["words"]):
+        tools = SiteTools(turn, [])
+        assert tools.run(build).ok
+        seen = "public" if wanted == "public" else "private"
+        assert tools.finish()["visibility"] == seen
+        there = SiteTools(turn, [{"id": "a" * 32, "path": "demo", "title": "demo", "revision": 1}])
+        if wanted == "private":
+            with pytest.raises(OperationRefusedError, match="does not include"):
+                there.run(build)
+        else:
+            assert there.run(build).ok
+
+
 def test_added_words_end_what_was_granted_and_not_what_was_ruled_out(tmp_path: Path) -> None:
     turn = _turn(tmp_path)
     ruled_out = {"no_changes": "yes", "only_project": "yes", "project": "shop"}
