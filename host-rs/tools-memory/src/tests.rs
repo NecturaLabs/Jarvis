@@ -278,6 +278,29 @@ fn the_shared_cases_of_the_notes() {
     }
 }
 
+/// Another program may put a good file in its place at that moment, so only a change moves it, under the
+/// lock.
+#[test]
+fn a_look_leaves_a_file_that_cannot_be_used_where_it_is() {
+    for bad in ["{cut short", r#"{"notes": [], "version": 2}"#] {
+        let (folder, setting, changes) = notes();
+        std::fs::write(setting["file"].as_str().unwrap(), bad).unwrap();
+        let ask = |step: &str, args: &Value| {
+            let args = json!({"step": step, "args": args, "request": own(), "whose": "owner"});
+            call(notes::NAME, args, setting.clone(), &Stop::default()).unwrap()
+        };
+        let held = &ask("prepare", &changes[0])["done"];
+        assert_eq!(text_of(&setting).as_deref(), Some(bad));
+        assert_eq!(ask("run", held)["done"]["ok"], true);
+        let files = std::fs::read_dir(folder.path()).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let is_aside = |file: &PathBuf| file.to_string_lossy().contains(".bad-");
+        let aside: Vec<_> = files.filter(is_aside).collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read_to_string(&aside[0]).unwrap(), bad);
+    }
+}
+
 #[test]
 fn only_the_users_own_request_changes_a_note() {
     let (_folder, setting, changes) = notes();

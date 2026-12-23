@@ -104,7 +104,7 @@ class NotesStore:
 
     def _entries(self) -> list[tuple[str, bool]]:
         """Return each note kept now with whether PC audio left it; none when unreadable."""
-        kept = objs((self._file.read() or {}).get("notes"))
+        kept = objs((self._file.look() or {}).get("notes"))
         entries = (
             (one_line(text), entry.get("heard") is True)
             for entry in kept

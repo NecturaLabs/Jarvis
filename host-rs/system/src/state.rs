@@ -94,6 +94,12 @@ impl State<'_> {
         }
     }
 
+    /// The same for a reader without the lock: nothing also when the file cannot be used, which stays where it
+    /// is. Another program may have put a good one in its place by now. `write` and `remove` set it aside.
+    pub fn look(&self) -> Option<Map<String, Value>> {
+        self.found().ok().flatten()
+    }
+
     /// Replaces the file whole, so that a reader sees the old one or the new one. `state` says its version.
     pub fn write(&self, state: &impl Serialize) -> io::Result<()> {
         let mut text = Vec::new();

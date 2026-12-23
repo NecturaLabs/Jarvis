@@ -6,11 +6,7 @@
 use std::{io, path::Path};
 
 use jarvis_program::pyjson::{dumps_letters, is_printable};
-use jarvis_system::{
-    scope::Stop,
-    state::{State, Unread},
-    until::Until,
-};
+use jarvis_system::{scope::Stop, state::State, until::Until};
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
@@ -140,16 +136,9 @@ impl<'a> Notes<'a> {
         Ok(told(Told::done(say("done", &about))))
     }
 
-    /// The notes there are now: none when the file cannot be used. One of a newer Jarvis is set aside.
+    /// The notes there are now: none when the file cannot be used. Only `keep` sets that one aside.
     fn kept(&self) -> Vec<Note> {
-        let state = match self.state.read() {
-            Ok(state) => state.unwrap_or_default(),
-            Err(Unread::Newer) => {
-                let _ = self.state.set_aside(); // one that cannot be moved stays, and a change says so
-                return Vec::new();
-            }
-            Err(Unread::Unreadable(_)) => return Vec::new(),
-        };
+        let state = self.state.look().unwrap_or_default();
         let notes = state.get("notes").and_then(Value::as_array);
         let read = |entry: &Value| {
             let text = one_line(entry.get("text")?.as_str()?);

@@ -29,6 +29,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
+from jarvis.statefile import StateFile
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, SERIOUS, NotesStore, notes_note
 
 CASES = json.loads(Path("contracts/cases/notes.json").read_text(encoding="utf-8"))
@@ -352,6 +353,42 @@ def test_a_damaged_notes_file_is_kept_aside_and_the_notes_start_empty(tmp_path: 
 
     assert [p.read_text() for p in tmp_path.glob("notes.json.bad-*")] == ["{cut short"]
     assert store.notes() == ["A new note."]
+
+
+@pytest.mark.parametrize("damaged", ["{cut short", '{"notes": [], "version": 2}'])
+def test_a_look_at_a_damaged_file_does_not_move_what_another_process_keeps_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: str
+) -> None:
+    path = tmp_path / "notes.json"
+    path.write_text(damaged)
+    path.chmod(0o600)
+    parse = StateFile.parse
+
+    def slowly(self: StateFile, text: str) -> dict[str, Any]:
+        monkeypatch.setattr(StateFile, "parse", parse)
+        _run(NotesStore(path), {"note": "Never sing."})  # another one, under the lock
+        return parse(self, text)
+
+    monkeypatch.setattr(StateFile, "parse", slowly)
+
+    assert NotesStore(path).notes() == []
+    assert NotesStore(path).notes() == ["Never sing."]
+    assert [p.read_text() for p in tmp_path.glob("notes.json.bad-*")] == [damaged]
+
+
+def test_only_a_change_sets_a_damaged_file_aside(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    path.write_text("{cut short")
+    path.chmod(0o600)
+    op = NotesStore(path).operation()
+    assert op.prepare is not None
+
+    held = op.prepare({"note": "Never sing."})  # without the lock
+
+    assert path.read_text() == "{cut short"
+    with request_scope(foreign=False):
+        assert op.run(held).ok
+    assert [p.read_text() for p in tmp_path.glob("notes.json.bad-*")] == ["{cut short"]
 
 
 @pytest.mark.parametrize("change", ["add", "clear"])
