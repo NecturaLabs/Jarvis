@@ -23,7 +23,7 @@ use crate::{
 };
 
 const LONGEST_CODE: usize = 2048;
-const MOST_FIELDS: usize = 8;
+pub(super) const MOST_FIELDS: usize = 8;
 pub(super) const GONE: &str = "Page not found.";
 
 pub(super) fn redirect(to: String, cookies: Vec<(&'static str, String)>) -> Said {
@@ -32,10 +32,15 @@ pub(super) fn redirect(to: String, cookies: Vec<(&'static str, String)>) -> Said
     Said::empty(StatusCode::SEE_OTHER, extra)
 }
 
-/// The only value of a field in a query.
-fn only(query: &str, name: &str) -> Option<String> {
-    let fields = Query::read(query, MOST_FIELDS)?;
+/// The only value of a field in a query of `most` fields.
+pub(super) fn only(query: &str, name: &str, most: usize) -> Option<String> {
+    let fields = Query::read(query, most)?;
     fields.only(name).map(str::to_owned)
+}
+
+/// Whether a code of a provider is as long as one may be.
+pub(super) fn is_code(code: &str) -> bool {
+    code.chars().count() <= LONGEST_CODE
 }
 
 impl Api {
@@ -120,11 +125,14 @@ impl Api {
             )
         };
         let query = &asked.call.query;
-        let (Some(code), Some(state)) = (only(query, "code"), only(query, "state")) else {
+        let (Some(code), Some(state)) = (
+            only(query, "code", MOST_FIELDS),
+            only(query, "state", MOST_FIELDS),
+        ) else {
             return Ok(failed());
         };
         // `cookie` gives nothing but a token, so the state is one too.
-        if code.chars().count() > LONGEST_CODE || state != asked.cookie(&provider.cookie) {
+        if !is_code(&code) || state != asked.cookie(&provider.cookie) {
             return Ok(failed());
         }
         let back = format!("{}{}", asked.call.origin, provider.callback);
@@ -308,10 +316,10 @@ mod tests {
 
     #[test]
     fn a_field_said_twice_or_among_too_many_is_none() {
-        assert_eq!(only("a=b%20c+d&x=1", "a").unwrap(), "b c d");
-        assert_eq!(only("a=&a=b", "a").unwrap(), "b");
+        assert_eq!(only("a=b%20c+d&x=1", "a", MOST_FIELDS).unwrap(), "b c d");
+        assert_eq!(only("a=&a=b", "a", MOST_FIELDS).unwrap(), "b");
         for query in ["", "a", "a=", "a=1&a=2", "b=1", "a=1&b&c&d&e&f&g&h&i"] {
-            assert_eq!(only(query, "a"), None, "{query}");
+            assert_eq!(only(query, "a", MOST_FIELDS), None, "{query}");
         }
     }
 }

@@ -46,6 +46,7 @@ OWN_NUMBERS = {
     "packages/jarvis/src/jarvis/agent/constants.py:MEMORY_IDLE_S": "how long a chat is remembered",
     "audio/speaker.py:SPEECH_BOOST_DB": "decibels",
     "audio/warm.py:_CACHE_SAMPLES": "samples kept against clicks between two sounds",
+    "control.py:STATUS_ALIVE_S": "a status stream's sign of life, not the wake socket's",
     "azure_wake_helper.py:RATE": "runs in Azure's own Python, without this package",
     "cli/run.py:RESTART_WAIT_S": "the wait for systemd",
     "cloning/recordings.py:_SPEECH_THRESHOLD": "the detector's own threshold, for training clips",

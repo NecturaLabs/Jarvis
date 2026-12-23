@@ -913,6 +913,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -925,6 +926,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "jarvis-schedule"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "jarvis-tools-web",
+ "jiff",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -965,7 +977,6 @@ dependencies = [
  "toml_edit",
  "toml_parser",
  "unicode-normalization",
- "unicode-properties",
 ]
 
 [[package]]
@@ -997,6 +1008,7 @@ dependencies = [
  "jarvis-tools-artifacts",
  "jarvis-tools-desktop",
  "jarvis-tools-media",
+ "jarvis-tools-memory",
  "jarvis-tools-pc",
  "jarvis-tools-processes",
  "jarvis-tools-spotify",
@@ -1053,6 +1065,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-tools-memory"
+version = "0.1.0"
+dependencies = [
+ "jarvis-memory",
+ "jarvis-settings",
+ "jarvis-system",
+ "jarvis-tools-web",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "jarvis-tools-pc"
 version = "0.1.0"
 dependencies = [
@@ -1091,6 +1117,7 @@ dependencies = [
  "caseless",
  "getrandom 0.4.4",
  "http",
+ "jarvis-contracts",
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-web",
@@ -1158,6 +1185,8 @@ dependencies = [
  "jarvis-reports",
  "jarvis-secrets",
  "jarvis-system",
+ "jarvis-tools-spotify",
+ "jarvis-tools-web",
  "jiff",
  "percent-encoding",
  "quinn",

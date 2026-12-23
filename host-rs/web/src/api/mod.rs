@@ -12,10 +12,12 @@ mod known;
 mod oauth;
 mod own;
 mod owner;
+mod places;
 pub mod room;
 mod shared;
 mod sign_in;
 pub mod sites;
+pub mod spotify;
 #[cfg(test)]
 mod tests;
 
@@ -34,6 +36,7 @@ use tokio::{
     runtime::Handle,
     sync::{Semaphore, mpsc},
     task::spawn_blocking,
+    time::Instant,
 };
 
 use crate::{
@@ -91,12 +94,17 @@ const MAINTENANCE: &str = jarvis_contracts::TEXTS
 #[derive(Debug)]
 pub enum Content {
     Whole(Bytes),
-    /// It is made while it is sent. An empty piece says that nothing is missing: without one the
-    /// reply ends as a broken one.
-    Pieces {
-        size: Option<u64>,
-        taken: mpsc::Receiver<Bytes>,
-    },
+    /// It is made while it is sent.
+    Pieces(Box<Pieces>),
+}
+
+#[derive(Debug)]
+pub struct Pieces {
+    pub size: Option<u64>,
+    /// An empty one says that nothing is missing: without it the reply ends as a broken one.
+    pub taken: mpsc::Receiver<Bytes>,
+    /// When it ends as a broken one, however much is missing.
+    pub until: Option<Instant>,
 }
 
 impl<T: Into<Bytes>> From<T> for Content {
@@ -270,6 +278,10 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "/auth/google/callback") => {
             Anyone(|api, asked| api.finish(asked, api.google.as_ref()))
         }
+        (false, "/spotify/start") => Anyone(Api::spotify_start),
+        (false, "/spotify/cli") => Anyone(Api::spotify_for_computer),
+        (false, "/spotify/callback") => Anyone(Api::spotify_back),
+        (true, "/spotify/disconnect") => Member(Api::spotify_leave),
         (true, "/auth/logout") => Anyone(Api::sign_out),
         (true, "/auth/link") => Member(Api::link),
         (true, "/device/start") => Anyone(Api::device_start),
@@ -413,7 +425,11 @@ pub struct Api {
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
+    /// Spotify for the accounts that link it, when the site offers that.
+    music: Option<spotify::Music>,
+    music_in_python: bool,
     under_way: Semaphore,
+    places: places::Places,
     room: Rooms,
     chats_open: Arc<gateway::chat::Open>,
     /// Threads that send downloads.
@@ -432,6 +448,7 @@ impl Api {
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
         let db = |file, seconds| Db::new(file, Duration::from_secs(seconds));
+        let roots = oauth::authorities(&accounts.certificates)?;
         Ok(Self {
             access: Access {
                 db: db(accounts.access, 5),
@@ -453,7 +470,7 @@ impl Api {
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(
-                &accounts.certificates,
+                roots.clone(),
                 accounts.user_agent,
                 Google {
                     issuers: accounts.google_issuers,
@@ -467,13 +484,26 @@ impl Api {
             policy,
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
+            music_in_python: accounts.spotify_in_python,
+            music: accounts
+                .spotify
+                .map(|told| spotify::Music::new(told, roots))
+                .transpose()?,
             under_way: Semaphore::new(most),
+            places: places::Places::default(),
             chats_open: Arc::default(),
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
         })
+    }
+
+    /// Waits until nothing is under way that a restart would lose.
+    pub async fn settle(&self) {
+        if let Some(music) = &self.music {
+            music.finish().await;
+        }
     }
 
     /// Room for a body this large, or any of a computer: only for someone who may use the site now.
@@ -533,6 +563,9 @@ impl Api {
     ) -> (Answer, String) {
         if gateway::is_call(&wanted.path) {
             return self.call(wanted, body, request).await;
+        }
+        if wanted.path == gateway::voice::SPEECH {
+            return self.speech(wanted, &body, request).await;
         }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {

@@ -29,7 +29,7 @@ import time
 import wave
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID, uuid4
 
 from jarvis import config, contract, logfiles
@@ -72,6 +72,7 @@ STREAM_WAIT_S = 180.0
 _CLIP = re.compile(r"[0-9a-f]{32}")
 WAV = "audio/wav"
 OPUS = "audio/ogg; codecs=opus"
+STOP_POLL_S = 0.25  # how often who waits for the voice looks whether it still has to
 AUDIO_FORMATS = ("wav", "opus")  # what a page may ask its reply speech in, WAV when it names none
 
 
@@ -81,6 +82,41 @@ class SpeechError(Exception):
 
 class SpeechBusyError(Exception):
     """This profile already has a transcription or speech request in flight."""
+
+
+class Worker(Protocol):
+    """Does what a model does, so that it can be given up when nobody waits for it any more."""
+
+    def is_over(self) -> bool:
+        """Whether nobody waits for the work any more."""
+        ...
+
+    def do[T](self, work: Callable[[], T]) -> T:
+        """Return what `work` does."""
+        ...
+
+    def entered[T](self, opening: AbstractContextManager[T]) -> AbstractContextManager[T]:
+        """Return `opening`, to be entered as work of its own."""
+        ...
+
+
+class _Here:
+    """Does it on the thread that asks, to its end."""
+
+    @staticmethod
+    def is_over() -> bool:
+        return False
+
+    @staticmethod
+    def do[T](work: Callable[[], T]) -> T:
+        return work()
+
+    @staticmethod
+    def entered[T](opening: AbstractContextManager[T]) -> AbstractContextManager[T]:
+        return opening
+
+
+HERE: Worker = _Here()
 
 
 def audio_format(value: object) -> str | None:
@@ -214,7 +250,7 @@ class Speech:
         return self._vad_bytes
 
     @contextlib.contextmanager
-    def wake_session(self, root: Path) -> Generator[WakeEar]:
+    def wake_session(self, root: Path, worker: Worker = HERE) -> Generator[WakeEar]:
         """Claim a profile's single active server-side wake-listen session.
 
         Without a wake word model that loads it is a `SpeechError` (`_opened`).
@@ -225,7 +261,7 @@ class Speech:
         with self._claim(self._wake_profiles, root.name):
             if len(self._wake_profiles) > MAX_WAKE_SESSIONS:
                 raise SpeechBusyError
-            with _opened(self._models().wake()) as ear:
+            with _opened(worker.entered(self._models().wake())) as ear:
                 yield ear
 
     def stream_began(self, root: Path, session: str, speaker: StreamSpeaker | None = None) -> None:
@@ -292,7 +328,9 @@ class Speech:
             return words, self.keep_pending(root, pcm, words)
 
     @contextlib.contextmanager
-    def dictation(self, root: Path, *, request: bool) -> Generator[Listening]:
+    def dictation(
+        self, root: Path, *, request: bool, worker: Worker = HERE
+    ) -> Generator[Listening]:
         """Give a profile its one dictation, for as long as the block lasts.
 
         A `request`, said after the wake word, ends by itself when its speaker stops. When
@@ -304,7 +342,8 @@ class Speech:
         with self._claim(self._listening_profiles, root.name):
             if len(self._listening_profiles) > MAX_DICTATIONS:
                 raise SpeechBusyError
-            with _opened(self._models().dictation(request=request)) as listening:
+            opening = self._models().dictation(request=request, stopped=worker.is_over)
+            with _opened(worker.entered(opening)) as listening:
                 yield listening
 
     @staticmethod
@@ -344,9 +383,7 @@ class Speech:
         A reply is spoken once per voice: playing it again sends the kept recording, named by
         its voice and text, so a reply played after the voice changed is spoken anew. One not kept
         yet while a reply of this chat is still being spoken as it streamed waits for that first.
-
-        Raises:
-            SpeechError: the voice could not be loaded or said nothing.
+        Without a voice, or when that says nothing, it is a `SpeechError` (`_in_turn`).
         """
         setting, fallback, name = self._reply_cache_name(root, text)
         keep = SESSION_ID.fullmatch(session) is not None
@@ -360,12 +397,7 @@ class Speech:
             if keep:
                 with contextlib.suppress(OSError):
                     return _read_kept(root, session, name)
-            with self._speaking:
-                try:
-                    data = self._synthesize(setting, text, fallback=fallback)
-                except (OSError, ValueError, RuntimeError) as exc:
-                    log.warning("a web reply could not be spoken: %s", exc)
-                    raise SpeechError from exc
+            data = self._in_turn(setting, text, fallback, HERE.is_over)
             if keep:
                 self._store_kept(root, session, name, data)
             return data
@@ -543,10 +575,48 @@ class Speech:
             self._previews[chosen.setting] = wav
             return wav
 
-    def _synthesize(self, setting: str, text: str, *, fallback: str = "") -> bytes:
+    @contextlib.contextmanager
+    def spoken(self, root: Path, text: str, worker: Worker = HERE) -> Generator[bytes]:
+        """Speak a text that is of no chat, and keep the profile's one place until the block ends.
+
+        So nobody has more than one such recording waiting to be read.
+        """
+        setting, fallback = _profile_voices(root, self.cfg)
+        with self._claim(self._speaking_profiles, root.name):
+            yield worker.do(lambda: self._in_turn(setting, text, fallback, worker.is_over))
+
+    def _in_turn(
+        self, setting: str, text: str, fallback: str, stopped: Callable[[], bool]
+    ) -> bytes:
+        """Speak a whole text once the voice is free, unless it is `stopped` first.
+
+        Raises:
+            SpeechError: the voice could not be loaded or said nothing, or it was stopped.
+        """
+        while not self._speaking.acquire(timeout=STOP_POLL_S):
+            if stopped():
+                raise SpeechError
+        try:
+            return self._synthesize(setting, text, fallback=fallback, stopped=stopped)
+        except StoppedError as exc:
+            raise SpeechError from exc
+        except (OSError, ValueError, RuntimeError) as exc:
+            log.warning("a web reply could not be spoken: %s", exc)
+            raise SpeechError from exc
+        finally:
+            self._speaking.release()
+
+    def _synthesize(
+        self,
+        setting: str,
+        text: str,
+        *,
+        fallback: str = "",
+        stopped: Callable[[], bool] | None = None,
+    ) -> bytes:
         if self.speaker is not None:
             return self.speaker(setting, text)
-        pcm, rate = self._synthesize_pcm(setting, text, fallback)
+        pcm, rate = self._synthesize_pcm(setting, text, fallback, stopped)
         return wav_bytes(pcm, rate)
 
     def _synthesize_pcm(
