@@ -377,7 +377,8 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(
         re.findall(
-            rf"(?:\blog,|\bLOG,|\"event\":|(?:::new|::event|\bline)\([^\"]*|: |or )\s*{names}", text
+            rf"(?:\blog,|\bLOG,|\"event\":|(?:::new|::event|\bline)\([^\";]*|: |or )\s*{names}",
+            text,
         )
     )
 
