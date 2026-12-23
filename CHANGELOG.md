@@ -264,14 +264,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - Jarvis opens an address that holds a key, a token, a password or a card number only when the conversation gave it, exactly
-  so: you wrote it, also in an earlier message, a search returned it, or a page, a preview, a file or a command showed it.
-  Links with a signature or a token open as before, and an address on this PC is never refused for one. The audit log keeps
+  so: you wrote it, also in an earlier message, a search returned it, or a page showed it. A preview, a file or a command
+  counts too while no text of the web is in the conversation. Links with a signature or a token open as before, and so do
+  links to a commit and the addresses of a preview. The audit log keeps
   an address with a secret, and a key typed into a form, only as a length and a SHA-256.
 - Jarvis is told to enter your personal details, sign-ins and payment data into a page only when the conversation calls for it,
   such as signing in to a site you build together. It leaves other forms alone, and writes no personal details into an
   address itself.
-- `browser_act` types a password into a preview or a page on this PC, and into another site's page only when you wrote that
-  password in the conversation. The audit log, transcripts, logs, steps and results never hold it.
+- `browser_act` types anything into a preview, a password from a file or a command included. Into another site's page it types
+  a password only when you wrote it in the conversation. The records of the call and of what the page shows after it have
+  `[password]` or `[typed words]` in its place. Your own message, Jarvis's reply and what goes into an ordinary text field
+  are kept as they are.
 - Web searches and look-ups of places see through characters that never show: a card number, an e-mail address, a phone
   number or a private address with some of them in it is told like any other.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,

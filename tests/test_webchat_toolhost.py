@@ -23,11 +23,13 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
+from jarvis.redact import typed
 from jarvis_host.web import browserops
 from jarvis_host.web.browser import BrowserError
+from jarvis_host.web.found import Found
 from jarvis_host.webchat import childio, download, toolhost, webconfig, webfilter
 from jarvis_host.webchat.proof import Proof
-from jarvis_host.webchat.web_state import restore_web_state
+from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
@@ -491,6 +493,38 @@ def test_what_changes_the_request_waits_for_the_look_ups(
     assert host.next("result")["id"] == "tides"
     assert host.call("time_now")["ok"] if "words" in after else host.said.get(timeout=20)
     assert order == ["heard" if "call" in after else next(iter(after))]
+
+
+@pytest.mark.parametrize("after_page", [False, True])
+def test_a_file_of_the_chat_gives_an_address_until_a_page_was_read(
+    serve: Callable[..., Host], *, after_page: bool
+) -> None:
+    found = Found()
+    if after_page:
+        found.take(0, "A page.")
+    host = serve(web_state=snapshot_web_state(found))
+    host.next("ready")
+    link = "https://files.example/?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    ended = host.call("time_now", heard=[{"origin": "file", "text": f"See {link}"}])
+    assert (link in restore_web_state(ended["web_state"]).given) is not after_page
+
+
+@pytest.mark.parametrize("password", [False, True])
+def test_the_server_is_told_whether_a_password_was_typed(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, *, password: bool
+) -> None:
+    def types(_host: object, name: str, args: dict[str, Any]) -> dict[str, object]:
+        if name == "browser_act":
+            typed(args["text"], password=password)
+        return {"ok": True, "text": "Welcome.", "origin": "web"}
+
+    monkeypatch.setattr(toolhost.ToolHost, "call", types)
+    host = serve()
+    host.next("ready")
+    words = f"herons {password}"
+    assert "typed" not in host.call("time_now", text=words)
+    ended = host.call("browser_act", element="e2", text=words)
+    assert ended["typed"] == ("password" if password else "words")
 
 
 def test_a_fault_beside_a_look_up_ends_the_program(

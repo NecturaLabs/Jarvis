@@ -315,8 +315,8 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   a search result, PC audio) is in the conversation, nor when it holds an e-mail address, a phone number, an
   address on your network, the details you set in `[owner]`, or 20 characters or more of a long-term memory
   word for word that your own words of the request don't hold ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)).
-- **Web pages**: Jarvis opens pages only on public addresses. An address that you wrote, or that a search, a page, a preview, a
-  file or a command showed in the same conversation, opens as it is. One that Jarvis put together itself is refused when
+- **Web pages**: Jarvis opens pages only on public addresses. An address that you wrote, or that a search or a page showed in
+  the same conversation, opens as it is, and so does one from a preview, a file or a command until text of the web comes in. One that Jarvis put together itself is refused when
   it holds something shaped like a key, a token, a password or a card number
   ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)). Your personal details are not looked for in an address or in
   what Jarvis types into a page's form: Jarvis is told to use them only when the conversation calls for it. The audit

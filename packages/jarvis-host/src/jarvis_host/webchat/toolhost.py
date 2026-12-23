@@ -44,6 +44,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import GIVES_ADDRESSES, Origin, Verdict, action_hash, decide
+from jarvis.redact import typed_how
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
@@ -487,7 +488,7 @@ class Calls:
         for row in heard:
             take_in(self.request, text := heard_again(row))
             if text.origin in GIVES_ADDRESSES:
-                self.host.found.given.read(text.text)
+                self.host.found.given.from_work(text.text)
         if marks != self._marks:
             _marked(self.request, marks)
             self._marks = marks
@@ -517,7 +518,8 @@ class Calls:
             result = self.host.call(str(call.get("name", "")), call.get("args"))
         with self.host.lock:  # the server keeps the state it is told last
             state = snapshot_web_state(self.host.found)
-            self.emit({"result": {"id": call.get("id"), **result, "web_state": state}})
+            how = typed_how(str(call.get("name", "")), obj(call.get("args")))
+            self.emit({"result": {"id": call.get("id"), **result, **how, "web_state": state}})
 
 
 def _marked(request: Request, marks: Mapping[str, object]) -> None:

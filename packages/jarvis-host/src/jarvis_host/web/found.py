@@ -170,7 +170,7 @@ class Found:
     def take(self, conversation: int, *texts: str) -> None:
         """Remember the addresses in texts of a search or a page, unless forgotten meanwhile."""
         if conversation == self.conversation:
-            self.given.read(*texts)
+            self.given.from_web(*texts)
 
     def was_given(self, address: str) -> bool:
         """Whether the conversation gave this very address, and the model did not make it up."""

@@ -95,6 +95,7 @@ class _Snapshot(BaseModel):
     image_number: Annotated[int, Field(ge=0, le=_MAX_NUMBER)] = 0
     images: Annotated[list[_ImageEntry], Field(max_length=REMEMBERED)] = Field(default_factory=list)
     given: Annotated[list[str], Field(max_length=MAX_GIVEN)] = Field(default_factory=list)
+    web: bool = False  # whether text of the web is in the chat
 
     @model_validator(mode="after")
     def _validate_links(self) -> Self:
@@ -167,6 +168,12 @@ class WebTurn:
     given: Given = field(default_factory=Given)  # by what it read beside the tools
     remembers: bool = False  # the chat before the request, or its pictures, held outside text
 
+    def gave(self, text: str) -> None:
+        """Remember the addresses in what a file or a command of the turn gave."""
+        found = restore_web_state(self.current if self.current is not None else self.previous)
+        self.given.web = found.given.web
+        self.given.from_work(text)
+
     def state(self, words: str) -> str | None:
         """Return the link state to keep with the chat, with the addresses the turn was given.
 
@@ -211,6 +218,7 @@ def restore_web_state(raw: str) -> Found:
         found.listed.items.update(state.results)
         found.urls.extend(dict.fromkeys(url for _, url in state.results))
         found.given.restore(state.given)
+        found.given.web = state.web
         found.blocked.extend(state.blocked)
         found.unreadable.extend(state.unreadable)
         found.listed_posts.last = state.post_last
@@ -268,7 +276,7 @@ def snapshot_web_state(found: Found) -> str:
             and int(matched[1]) <= image_number
             and _web_url(hit.image_url)
         ][-REMEMBERED:]
-        given = found.given.newest(MAX_GIVEN)
+        given, web = found.given.newest(MAX_GIVEN), found.given.web
     while True:
         kept_posts = {post_id for _, post_id in posts}
         post_heads = [
@@ -287,6 +295,7 @@ def snapshot_web_state(found: Found) -> str:
             image_number=image_number,
             images=images,
             given=given,
+            web=web,
         ).model_dump_json()
         if len(state.encode()) <= MAX_STATE:
             return state

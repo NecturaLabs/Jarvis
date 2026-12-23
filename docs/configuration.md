@@ -1314,7 +1314,7 @@ offered). The tools:
 - `browser_preview` opens what Jarvis built; a `?query` or `#hash` after the path goes to the page,
   and `browser_open` opens the preview's own address in the preview without a search.
 - `browser_act` clicks something on the page, or types up to 200 characters into a text box and presses Enter.
-  Into a password field it types only on this PC, in a preview, or a password that you wrote in the conversation. It runs without a question
+  Into a password field it types anything in a preview, and elsewhere only a password that you wrote in the conversation. It runs without a question
   ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)); the audit log names the element, the site and
   the words (and where a link goes). Jarvis refuses an action when it cannot identify the link or name the
   full host. `[boundaries.classes]` can switch it off (`deny`).

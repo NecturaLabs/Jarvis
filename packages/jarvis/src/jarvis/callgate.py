@@ -389,7 +389,8 @@ class CallGate:
         if job and args in request.before.get(op.name, ()):
             return None  # the very call the request made before any outside text came in
         owner = request.words
-        for key in op.target_args:
+        free = op.unsteered is not None and op.unsteered(args)
+        for key in () if free else op.target_args:
             value = args.get(key)
             if not isinstance(value, str):
                 continue

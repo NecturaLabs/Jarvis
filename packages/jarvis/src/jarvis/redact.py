@@ -11,9 +11,12 @@ the tool that ran and the file or page it read.
 """
 
 import contextlib
+import hmac
 import json
 import re
+import secrets
 import shlex
+import threading
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import contract
@@ -25,7 +28,7 @@ if TYPE_CHECKING:
 MARK = "[redacted]"
 TYPED = "[typed words]"
 # What the model types into a page may be a password, and its call does not say so. Until the page
-# is asked (`BrowserOps.bind`) nobody knows, so nothing that is kept or shown holds these words.
+# is asked (`BrowserOps.bind`, `typed`) nobody knows, so nothing that is kept or shown holds it.
 TYPING = {"browser_act": "text"}
 BOUND = "page"  # the argument that says the page was asked
 
@@ -255,14 +258,51 @@ _NAME = re.compile(r"[A-Za-z_-]+(?:[0-9]{1,3}[A-Za-z_-]*)?")
 _LONGEST_NAME = 60
 
 
+# How words were typed, by a digest that only this process can make: whether as a password.
+_SALT = secrets.token_bytes(32)
+_MOST_TYPED = 500
+_typed: dict[bytes, bool] = {}
+_typing = threading.Lock()
+
+
+def typed(words: object, *, password: bool) -> None:
+    """Note what words for a page are, once the page was asked. A password stays one."""
+    digest = _digest(words)
+    with _typing:
+        _typed[digest] = _typed.pop(digest, False) or password
+        while len(_typed) > _MOST_TYPED:
+            del _typed[next(iter(_typed))]
+
+
+def typed_how(tool: str, args: Mapping[str, Any]) -> dict[str, object]:
+    """Return, for another process, whether a call typed a password; empty when nobody knows."""
+    password = _typed.get(_digest(args.get(TYPING[tool]))) if tool in TYPING else None
+    return {} if password is None else {"typed": "password" if password else "words"}
+
+
+def typed_there(tool: str, args: Mapping[str, Any], how: object) -> None:
+    """Note what `typed_how` returned in the process where the call ran."""
+    if tool in TYPING and how in {"password", "words"}:
+        typed(args.get(TYPING[tool]), password=how == "password")
+
+
+def _digest(words: object) -> bytes:
+    return hmac.digest(_SALT, str(words).strip().encode(errors="surrogatepass"), "sha256")
+
+
 def untyped(tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a call's arguments as the model gave them, without words it types into a page."""
+    """Return a call's arguments as the model gave them, without a password it types into a page.
+
+    Words that no page was asked about yet are left out too: they may be one.
+    """
     key = TYPING.get(tool)
-    return {name: TYPED if name == key else value for name, value in args.items()}
+    if key is None or key not in args or _typed.get(_digest(args[key])) is False:
+        return dict(args)
+    return {**args, key: TYPED}
 
 
 def untyped_call(function: Mapping[str, Any]) -> object:
-    """Return the arguments of a call in a model's message, without words it types into a page."""
+    """Return the arguments of a call in a model's message, without a password (`untyped`)."""
     raw = function.get("arguments")
     if (tool := str(function.get("name", ""))) not in TYPING:
         return raw
@@ -278,7 +318,7 @@ def untyped_call(function: Mapping[str, Any]) -> object:
 
 
 def untyped_message(message: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a model's message as it is kept: its calls without words typed into a page."""
+    """Return a model's message as it is kept: its calls without a password (`untyped`)."""
     calls = objs(message.get("tool_calls"))
     if not any(str(obj(call.get("function")).get("name", "")) in TYPING for call in calls):
         return dict(message)
