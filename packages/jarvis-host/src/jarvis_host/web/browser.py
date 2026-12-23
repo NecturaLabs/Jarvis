@@ -73,11 +73,14 @@ MAX_STDOUT = 8_000_000  # bytes of one answer read at all (a page's text and its
 MAX_NAME = 80  # characters of an element's name kept
 MAX_SCREENSHOT_BYTES = 8_000_000
 SCREEN_STEP_PX = 640  # how far one screenshot part is below the last (the window is 1280x720)
-MAX_PARTS = 20
+_ALIKE: Final[dict[str, Any]] = contract.WEB["browser"]
+MAX_PARTS: Final[int] = _ALIKE["parts"]
 # The roles text may be typed into; anything else (a button, a link) is refused.
-TYPABLE = frozenset({"textbox", "searchbox", "combobox"})
-UNTYPABLE = frozenset({"hidden", "file"})  # input types never typed into
-UNSEEN = "password"  # the type of a field that takes only a password (`BrowserOps.bind`)
+TYPABLE = frozenset[str](_ALIKE["typable"])
+UNTYPABLE = frozenset[str](_ALIKE["untypable"])  # input types never typed into
+UNSEEN: Final[str] = _ALIKE[
+    "unseen"
+]  # the type of a field that takes only a password (`BrowserOps.bind`)
 # A snapshot row starts with a role and an optional quoted name. Only metadata after the name
 # can supply a ref. A link's address is the browser's own (`this.href`).
 _REF_LINE = re.compile(
@@ -295,7 +298,7 @@ def _read_capped(
         while True:
             left = deadline - time.monotonic()
             if left <= 0 or stopped():
-                msg = "the browser took too long"
+                msg = contract.WEB["said"]["browser"]["slow"]
                 raise BrowserTimeoutError(msg)
             if not selector.select(min(left, CHECK_S)):
                 continue
@@ -764,7 +767,7 @@ class Browser:
                 rows = self._batch(batch)
             except (BrowserTimeoutError, BrowserAnswerError) as exc:
                 if acting:
-                    msg = f"the action may have gone through, but its reply was lost ({exc})"
+                    msg = contract.WEB["said"]["browser"]["lost"].format(why=exc)
                     raise UncertainActionError(msg) from exc
                 raise
             acted = any(row.get("success") is True for row in rows[: len(commands)])

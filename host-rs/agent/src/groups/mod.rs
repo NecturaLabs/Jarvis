@@ -1,5 +1,6 @@
 //! The groups of tools, one file for each. A new one goes on the list of [`all`].
 
+mod browser;
 mod desktop;
 mod files;
 mod links;
@@ -28,7 +29,8 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(shell::Commands::new(values, place, session)),
         Box::new(spotify::Music::new(values, place, session)),
         Box::new(web::Web(links.clone())),
-        Box::new(media::Videos::new(values, place, links)),
+        Box::new(media::Videos::new(values, place, links.clone())),
+        Box::new(browser::Browsing::new(values, place, links)),
     ]
 }
 

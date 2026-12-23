@@ -251,6 +251,7 @@ def _view(view: View) -> dict[str, Any]:
 
 
 def _failed(exc: BrowserError | OperationError) -> dict[str, Any]:
+    """Return why something was not done, and of what kind that is."""
     match exc:
         case UncertainActionError():
             kind = "uncertain"
@@ -258,7 +259,10 @@ def _failed(exc: BrowserError | OperationError) -> dict[str, Any]:
             kind = "refused"
         case _:
             kind = "failed"
-    return {"failed": str(exc), "kind": kind}
+    said = {"failed": str(exc), "kind": kind}
+    if isinstance(exc, OperationError):  # it says more than why: whose words these are
+        said |= {"origin": exc.origin, "note": exc.note}
+    return said
 
 
 @answers
