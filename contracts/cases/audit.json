@@ -1,0 +1,392 @@
+{
+  "now": "2026-03-31T12:00:00.250000+00:00",
+  "events": [
+    {
+      "event": {
+        "event": "tool_outcome",
+        "op": "run_command",
+        "authorization": "allowed",
+        "started": true,
+        "exit_code": 0,
+        "certain": true
+      },
+      "full": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "tool_outcome",
+        "op": "run_command",
+        "authorization": "allowed",
+        "started": true,
+        "exit_code": 0,
+        "certain": true
+      },
+      "digest": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "tool_outcome",
+        "op": "run_command",
+        "authorization": "allowed",
+        "started": true,
+        "exit_code": 0,
+        "certain": true
+      }
+    },
+    {
+      "event": {
+        "event": "request",
+        "text": "Gr\u00f6\u00dfe? password=hunter2",
+        "origin": "typed"
+      },
+      "full": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "request",
+        "text": "Gr\u00f6\u00dfe? password=[redacted]",
+        "origin": "typed"
+      },
+      "digest": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "request",
+        "text_sha256": "55463a15d61a36cacb064ac24286e680074f491c923c039bf026b98538fb0145",
+        "chars": 26,
+        "origin": "typed"
+      }
+    },
+    {
+      "event": {
+        "event": "tool_call",
+        "op": "web_search",
+        "args": {
+          "query": "two words",
+          "n": 3,
+          "password": "x",
+          "deep": [
+            {
+              "a": "b"
+            }
+          ],
+          "body": {
+            "sha256": "ab",
+            "chars": 5
+          }
+        },
+        "command": "ls"
+      },
+      "full": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "tool_call",
+        "op": "web_search",
+        "args": {
+          "query": "two words",
+          "n": 3,
+          "password": "[redacted]",
+          "deep": [
+            {
+              "a": "b"
+            }
+          ],
+          "body": {
+            "sha256": "ab",
+            "chars": 5
+          }
+        },
+        "command": "ls"
+      },
+      "digest": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "tool_call",
+        "op": "web_search",
+        "args": {
+          "query": {
+            "sha256": "a03f1d611645eb53ad16c1af546ca0792dc884505bab57ede80f4dad6b911d3a",
+            "chars": 9
+          },
+          "n": 3,
+          "password": {
+            "sha256": "017ad73325fcf108a972edac618f9edfc957c5b1de10f8b371b0a8bfa4f59e2d",
+            "chars": 10
+          },
+          "deep": [
+            {
+              "a": {
+                "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+                "chars": 1
+              }
+            }
+          ],
+          "body": {
+            "sha256": "ab",
+            "chars": 5
+          }
+        },
+        "command_sha256": "c7b68ac37f364473e922936708e7f43c293dd07b295171566c07ff5fe024fab9",
+        "command_chars": 2
+      }
+    },
+    {
+      "event": {
+        "event": "reply",
+        "text": "",
+        "heard": "yes",
+        "lead": null
+      },
+      "full": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "reply",
+        "text": "",
+        "heard": "yes",
+        "lead": null
+      },
+      "digest": {
+        "ts": "2026-03-31T12:00:00.250000+00:00",
+        "event": "reply",
+        "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "chars": 0,
+        "heard_sha256": "8a798890fe93817163b10b5f7bd2ca4d25d84c52739a645a889c173eee7d9d3d",
+        "heard_chars": 3,
+        "lead": null
+      }
+    }
+  ],
+  "times": [
+    {
+      "line": "{\"ts\": \"2026-02-01T00:00:00+00:00\"}",
+      "when": "2026-02-01T00:00:00+00:00"
+    },
+    {
+      "line": "{\"ts\": \"2026-02-01T02:00:00.5+02:00\"}",
+      "when": "2026-02-01T02:00:00.500000+02:00"
+    },
+    {
+      "line": "{\"ts\": \"2026-02-01T00:00:00\"}",
+      "when": "2026-02-01T00:00:00+00:00"
+    },
+    {
+      "line": "{\"at\": \"2026-02-01T00:00:00.123456+00:00\"}",
+      "when": "2026-02-01T00:00:00.123456+00:00"
+    },
+    {
+      "line": "{\"at\": 1769904000.5}",
+      "when": "2026-02-01T00:00:00.500000+00:00"
+    },
+    {
+      "line": "{\"at\": 1769904000}",
+      "when": "2026-02-01T00:00:00+00:00"
+    },
+    {
+      "line": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"at\": 5}",
+      "when": "2026-02-01T00:00:00+00:00"
+    },
+    {
+      "line": "{\"ts\": \"yesterday\"}",
+      "when": null
+    },
+    {
+      "line": "{\"event\": \"x\"}",
+      "when": null
+    },
+    {
+      "line": "[]",
+      "when": null
+    },
+    {
+      "line": "damaged",
+      "when": null
+    },
+    {
+      "line": "{\"at\": true}",
+      "when": null
+    },
+    {
+      "line": "{\"at\": 1e300}",
+      "when": null
+    },
+    {
+      "line": "{\"ts\": null, \"at\": 1769904000}",
+      "when": null
+    }
+  ],
+  "logs": [
+    {
+      "what": "an older log loses its old events, and keeps a line nobody can read",
+      "keep_days": 30,
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.1": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\ndamaged\n{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 3}\n"
+      },
+      "after": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.1": "damaged\n{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 3}\n"
+      }
+    },
+    {
+      "what": "an older log with nothing left goes",
+      "keep_days": 30,
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.3": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\n"
+      },
+      "after": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n"
+      }
+    },
+    {
+      "what": "a log that begins with an old event is moved aside first",
+      "keep_days": 30,
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\n"
+      },
+      "after": {
+        "audit.jsonl.1": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\n"
+      }
+    },
+    {
+      "what": "events of older clients expire, too",
+      "keep_days": 30,
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.1": "{\"at\": \"2026-02-01T00:00:00.123456789+00:00\", \"event\": \"fixture\", \"n\": 2}\n{\"at\": 1769904000.5, \"event\": \"fixture\", \"n\": 3}\n{\"at\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 4}\n"
+      },
+      "after": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.1": "{\"at\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 4}\n"
+      }
+    },
+    {
+      "what": "an event of exactly that age stays",
+      "keep_days": 30,
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-03-01T12:00:00.250000+00:00\", \"event\": \"fixture\", \"n\": 1}\n"
+      },
+      "after": {
+        "audit.jsonl": "{\"ts\": \"2026-03-01T12:00:00.250000+00:00\", \"event\": \"fixture\", \"n\": 1}\n"
+      }
+    },
+    {
+      "what": "0 days keep everything",
+      "keep_days": 0,
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.1": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\n"
+      },
+      "after": {
+        "audit.jsonl": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.1": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\n"
+      }
+    },
+    {
+      "what": "a full log moves aside, each older one a place on, the oldest dropped",
+      "keep_days": 0,
+      "log_bytes": 100,
+      "add": {
+        "event": "fixture",
+        "n": 9
+      },
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.1": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\n",
+        "audit.jsonl.2": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 3}\n",
+        "audit.jsonl.3": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 4}\n",
+        "audit.jsonl.4": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 5}\n",
+        "audit.jsonl.5": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 6}\n"
+      },
+      "after": {
+        "audit.jsonl": "{\"ts\": \"2026-03-31T12:00:00.250000+00:00\", \"event\": \"fixture\", \"n\": 9}\n",
+        "audit.jsonl.1": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n",
+        "audit.jsonl.2": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 2}\n",
+        "audit.jsonl.3": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 3}\n",
+        "audit.jsonl.4": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 4}\n",
+        "audit.jsonl.5": "{\"ts\": \"2026-02-01T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 5}\n"
+      }
+    },
+    {
+      "what": "a log with room takes the event",
+      "keep_days": 0,
+      "log_bytes": 1000,
+      "add": {
+        "event": "fixture",
+        "n": 9
+      },
+      "before": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n"
+      },
+      "after": {
+        "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n{\"ts\": \"2026-03-31T12:00:00.250000+00:00\", \"event\": \"fixture\", \"n\": 9}\n"
+      }
+    }
+  ],
+  "last": [
+    {
+      "what": "the newest of its name",
+      "before": {
+        "audit.jsonl": "{\"event\":\"update\",\"n\":1}\n{\"event\":\"other\",\"n\":2}\n{\"event\":\"update\",\"n\":3}\n{\"event\":\"other\",\"n\":4}\n"
+      },
+      "wanted": {
+        "event": "update"
+      },
+      "found": {
+        "event": "update",
+        "n": 3
+      }
+    },
+    {
+      "what": "one with these fields",
+      "before": {
+        "audit.jsonl": "{\"event\":\"plugin\",\"name\":\"a\",\"n\":1}\n{\"event\":\"plugin\",\"name\":\"b\",\"n\":2}\n"
+      },
+      "wanted": {
+        "event": "plugin",
+        "name": "a"
+      },
+      "found": {
+        "event": "plugin",
+        "name": "a",
+        "n": 1
+      }
+    },
+    {
+      "what": "one in an older log, the newest of those",
+      "before": {
+        "audit.jsonl": "{\"event\":\"other\"}\n",
+        "audit.jsonl.2": "{\"event\":\"update\",\"n\":2}\n",
+        "audit.jsonl.3": "{\"event\":\"update\",\"n\":1}\n"
+      },
+      "wanted": {
+        "event": "update"
+      },
+      "found": {
+        "event": "update",
+        "n": 2
+      }
+    },
+    {
+      "what": "damaged lines are passed over",
+      "before": {
+        "audit.jsonl": "{\"event\":\"update\",\"n\":1}\nnot JSON\n[\"update\"]\n\n{\"event\":\"upd"
+      },
+      "wanted": {
+        "event": "update"
+      },
+      "found": {
+        "event": "update",
+        "n": 1
+      }
+    },
+    {
+      "what": "a field that is not there",
+      "before": {
+        "audit.jsonl": "{\"event\":\"plugin\"}\n"
+      },
+      "wanted": {
+        "event": "plugin",
+        "name": "a"
+      },
+      "found": null
+    },
+    {
+      "what": "no log at all",
+      "before": {},
+      "wanted": {
+        "event": "update"
+      },
+      "found": null
+    }
+  ]
+}

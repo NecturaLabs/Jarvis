@@ -186,7 +186,11 @@ fn forget(state: &Path, _free: &File) -> ExitCode {
 
 /// How a line of a check begins, as `cliout.py` writes it.
 fn mark(word: &str, colour: &str) -> String {
-    match is_coloured() {
+    marked(word, colour, is_coloured())
+}
+
+pub fn marked(word: &str, colour: &str, coloured: bool) -> String {
+    match coloured {
         true => format!("\x1b[{colour}m{word:<4}\x1b[0m"),
         false => format!("{word:<4}"),
     }
