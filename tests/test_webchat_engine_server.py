@@ -28,6 +28,7 @@ from jarvis.ratelimit import ActionRate
 from jarvis.transcript import Transcript
 from jarvis_host.enginelink import MAX_TOKENS, PROTOCOL
 from jarvis_host.webchat import engine, engine_turn
+from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_sandbox import Prepared
 from jarvis_host.webchat.engine_shut import UNMASKED
@@ -38,7 +39,6 @@ from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import clean_checkpoint
-from jarvis_host.webchat.worker import UNREAD_PICTURES
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:

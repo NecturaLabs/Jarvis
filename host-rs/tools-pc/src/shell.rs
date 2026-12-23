@@ -11,8 +11,8 @@ use std::{
 };
 
 use jarvis_system::{
-    clock::Until,
     scope::{Job, Live, Stop},
+    until::Until,
 };
 use serde::Deserialize;
 

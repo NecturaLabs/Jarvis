@@ -20,7 +20,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use jarvis_system::{clock::Until, file::is_swapped};
+use jarvis_system::{file::is_swapped, until::Until};
 use rustix::{
     fs::{
         AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, linkat, mkdirat, openat, renameat,
@@ -648,7 +648,7 @@ fn link(path: &Path) -> String {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::fs::Permissions;
+    use std::{fs::Permissions, time::Duration};
 
     use serde_json::{Value, json};
 
@@ -658,7 +658,7 @@ mod tests {
     fn bound(home: &Home, mut args: Value) -> Write {
         let bound = home.bind(&asked(args.clone())).unwrap().unwrap();
         let bound = serde_json::to_value(bound).unwrap();
-        args["until"] = json!(Until::now() + 60.0);
+        args["until"] = json!(1e12);
         args.as_object_mut()
             .unwrap()
             .extend(bound.as_object().unwrap().clone());
@@ -693,7 +693,7 @@ mod tests {
         let workspace = home.at("Jarvis");
         fs::set_permissions(&workspace, Permissions::from_mode(0o700)).unwrap();
         let path = workspace.join("a.md");
-        let until = Until(f64::MAX);
+        let until = Until::after(Duration::from_secs(1000));
         let judged = home.workspace(&path, until, "it").unwrap();
         assert!(judged.is_some());
         assert!(home.open(&workspace, 0, judged, until, "it").is_ok());
@@ -717,7 +717,7 @@ mod tests {
             shown: name,
             single: true,
             old: Some(state(&found)),
-            until: Until(f64::MAX),
+            until: Until::after(Duration::from_secs(1000)),
         }
     }
 
@@ -774,7 +774,7 @@ mod tests {
         ] {
             let args = json!({"path": format!("~/Documents/{name}"), "content": "x", "mode": mode});
             let mut write = bound(&home, args);
-            write.until = Until(Until::now());
+            write.until = Until::default();
             let failed = home.write(&write).unwrap_err();
             assert!(
                 failed.text.contains("took too long"),
@@ -788,7 +788,7 @@ mod tests {
         fs::remove_dir(home.at("Jarvis")).unwrap();
         let args = json!({"path": "~/Documents/Jarvis/new.md", "content": "x"});
         let mut write = bound(&home, args);
-        write.until = Until(Until::now());
+        write.until = Until::default();
         assert!(home.write(&write).is_err());
         let workspace = home.workspace(&home.at("Jarvis/new.md"), write.until, "it");
         assert!(workspace.unwrap_err().text.contains("took too long"));
@@ -796,9 +796,9 @@ mod tests {
         fs::create_dir(home.at("Jarvis")).unwrap();
 
         let mut target = target(&home, "todo.md");
-        target.until = Until(Until::now() + 0.05);
+        target.until = Until::after(Duration::from_secs_f64(0.05));
         let slow = || {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
             Ok(())
         };
         assert!(why(target.replace("new\n", slow)).contains("took too long"));

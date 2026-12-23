@@ -18,13 +18,14 @@ import contextlib
 import io
 import logging
 import os
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from PIL import Image, UnidentifiedImageError
 
-from jarvis import wording
+from jarvis import contract
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
@@ -39,12 +40,14 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-GRIM_TIMEOUT_S = 10.0
-COPY_TIMEOUT_S = 5.0
+_LIMITS: Final = contract.DESKTOP["limits"]
+_SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["screenshot"]
+GRIM_TIMEOUT_S: Final[int] = _LIMITS["capture_s"]
+COPY_TIMEOUT_S: Final[int] = _LIMITS["copy_s"]
 MAX_PICTURE_BYTES = 64 * 1024 * 1024  # four 4K monitors as PNG fit well within this
-MAX_PIXELS = 60_000_000
+MAX_PIXELS: Final[int] = _LIMITS["pixels"]
 KINDS = ("screen", "workspace", "window", "active_window")
-_BACKDROP = (20, 20, 24)
+_BACKDROP: Final = tuple(contract.DESKTOP["backdrop"])
 
 
 class CaptureError(Exception):
@@ -67,18 +70,14 @@ def grim(args: list[str]) -> bytes:
             check=False,
         )
     except FileNotFoundError as exc:
-        msg = "the screen capture tool is not installed"
-        raise CaptureError(msg) from exc
+        raise CaptureError(_SAID["missing"]) from exc
     except subprocess.TimeoutExpired as exc:
-        msg = f"the capture took longer than {GRIM_TIMEOUT_S:g} seconds"
-        raise CaptureError(msg) from exc
+        raise CaptureError(_SAID["slow"].format(seconds=GRIM_TIMEOUT_S)) from exc
     if done.returncode != 0 or not done.stdout:
         log.warning("grim failed: exit %s, %d bytes", done.returncode, len(done.stdout))
-        msg = "the capture failed"
-        raise CaptureError(msg)
+        raise CaptureError(_SAID["error"])
     if len(done.stdout) > MAX_PICTURE_BYTES:
-        msg = "the picture is too large to keep"
-        raise CaptureError(msg)
+        raise CaptureError(_SAID["large"])
     return done.stdout
 
 
@@ -114,26 +113,45 @@ def save_folder(home: Path, env: Mapping[str, str]) -> Path:
     return folders(home, env)[0]
 
 
+def _refuse_large(width: int, height: int) -> None:
+    """Refuse a picture of more pixels, or a longer side, than one may have.
+
+    Raises:
+        CaptureError: it is too large.
+    """
+    if max(width, height) > _LIMITS["side"] or width * height > MAX_PIXELS:
+        raise CaptureError(_SAID["large"])
+
+
 def _decoded(data: bytes) -> Image.Image:
     """Return grim's PNG, decoded after its size was checked.
 
     Raises:
         CaptureError: not a PNG, too many pixels, or broken.
     """
-    unreadable = "grim's picture could not be read"
+    unreadable = _SAID["unreadable"]
     try:
         image = Image.open(io.BytesIO(data), formats=["PNG"])
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
         raise CaptureError(unreadable) from exc
     width, height = image.size
-    if width * height > MAX_PIXELS:
-        msg = "the picture is too large to keep"
-        raise CaptureError(msg)
+    _refuse_large(width, height)
     try:
         image.load()
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise CaptureError(unreadable) from exc
     return image
+
+
+@dataclass(frozen=True, slots=True)
+class Taken:
+    """A screenshot that was saved, and whether it was copied too."""
+
+    path: Path
+    what: str
+    names_program: bool  # `what` holds a program's own words
+    copied: bool
+    data: bytes
 
 
 class ScreenshotOps:
@@ -160,8 +178,7 @@ class ScreenshotOps:
 
     def _window(self, window: Win) -> bytes:
         if not STABLE_ID.fullmatch(window.stable):
-            msg = "that window cannot be captured"
-            raise CaptureError(msg)
+            raise CaptureError(_SAID["no_window"])
         return self._capture(["-T", window.stable])
 
     def _workspace(self, workspace: str, monitors: list[Monitor], windows: list[Win]) -> bytes:
@@ -183,25 +200,32 @@ class ScreenshotOps:
         if showing is not None:
             return self._capture(["-o", showing.name])
         if not on:
-            msg = f"no window is open {where(workspace)}"
-            raise CaptureError(msg)
+            raise CaptureError(_SAID["empty"].format(place=where(workspace)))
         screen = next((m for m in monitors if m.id == on[0].monitor), None)
         if screen is None:
-            msg = "it is not known which screen that workspace is on"
-            raise CaptureError(msg)
+            raise CaptureError(_SAID["no_screen"])
         scale = screen.scale  # windows are captured in pixels, laid out in layout units
-        canvas = Image.new(
-            "RGB", (round(screen.width * scale), round(screen.height * scale)), _BACKDROP
-        )
+        width, height = round(screen.width * scale), round(screen.height * scale)
+        _refuse_large(width, height)
+        canvas = Image.new("RGB", (width, height), _BACKDROP)
         # Tiled windows first, floating ones over them, a fullscreen one over everything.
         for window in sorted(on, key=lambda w: (w.fullscreen, w.floating)):
             picture = _decoded(self._window(window)).convert("RGB")
             size = (max(round(window.width * scale), 1), max(round(window.height * scale), 1))
+            _refuse_large(*size)
             at = (round((window.x - screen.x) * scale), round((window.y - screen.y) * scale))
             canvas.paste(picture.resize(size), at)
         buffer = io.BytesIO()
         canvas.save(buffer, "PNG")
         return buffer.getvalue()
+
+    @staticmethod
+    def place(args: dict[str, Any]) -> str:
+        """Return how a picture of the screen or a workspace is called."""
+        if args["of"] == "screen":
+            return _SAID["screen"]
+        named = args["workspace"]
+        return _SAID["windows"].format(place=where(SPECIAL if named == BACKGROUND else str(named)))
 
     def _take(self, args: dict[str, Any]) -> tuple[bytes, str, bool]:
         """Return the picture, what it is of in words, and whether those words name a program.
@@ -211,31 +235,25 @@ class ScreenshotOps:
         """
         kind = str(args["of"])
         if kind == "screen":
-            return self._capture([]), "the screen", False
+            return self._capture([]), self.place(args), False
         desktop = self._windows.desktop
         if kind == "workspace":
             wanted = args.get("workspace")
             if wanted is None:
-                msg = "a workspace screenshot needs a workspace. Ask the owner which one."
-                raise OperationError(msg)
+                raise OperationError(_SAID["which_workspace"])
             workspace = SPECIAL if wanted == BACKGROUND else str(wanted)
             data = self._workspace(workspace, desktop.monitors(), desktop.windows())
-            return data, f"the windows {where(workspace)}", False
+            return data, self.place(args), False
         if kind == "window":
             if args.get("window") is None:
-                msg = (
-                    "a window screenshot needs a window number from pc_windows in this request. "
-                    "Call pc_windows first."
-                )
-                raise OperationError(msg)
+                raise OperationError(_SAID["which_window"])
             window, _ = self._windows.now(self._windows.listed(int(args["window"])))
         else:
             window = next((w for w in desktop.windows() if w.focused), None)
             if window is None:
-                msg = "no window is focused now."
-                raise OperationError(msg)
+                raise OperationError(_SAID["no_focus"])
         visible = "" if shown(window, desktop.monitors()) else f", {where(window.workspace)}"
-        return self._window(window), f"the {window.app} window{visible}", True
+        return self._window(window), _SAID["window"].format(app=window.app, place=visible), True
 
     def capture(self, kind: str, *, workspace: str = "", window: Win | None = None) -> bytes:
         """Return the raw PNG of the screen, a workspace or one window for a watch to hash.
@@ -260,8 +278,8 @@ class ScreenshotOps:
 
     def _save(self, data: bytes) -> Path:
         self._folder.mkdir(parents=True, exist_ok=True)
-        stamp = self._now().strftime("%Y-%m-%d_%H-%M-%S")
-        for n in range(1, 100):
+        stamp = self.stamp()
+        for n in range(1, _LIMITS["names"] + 1):
             path = self._folder / f"screenshot-{stamp}{'' if n == 1 else f'-{n}'}.png"
             try:
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -270,30 +288,39 @@ class ScreenshotOps:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
             return path
-        msg = "too many screenshots were taken this second."
-        raise OperationError(msg)
+        raise OperationError(_SAID["too_many"])
+
+    def stamp(self) -> str:
+        """Return the time a new picture is named after, as Omarchy names them."""
+        return self._now().strftime("%Y-%m-%d_%H-%M-%S")
 
     def screenshot(self, args: dict[str, Any]) -> Result:
-        """Take the picture, save it, copy it and show it in the chat; say where it went.
+        """Take the picture, save it, copy it and show it in the chat; say where it went."""
+        request = current_request()
+        refuse_unless_owner(request, _SAID["action"], allow_delegated=True, allow_scheduled=True)
+        return self._shown_result(self.take(args))
+
+    def take(self, args: dict[str, Any]) -> Taken:
+        """Take the picture, save it and copy it.
 
         Raises:
             OperationError: the picture could not be taken, read or saved.
         """
-        refuse_unless_owner(
-            current_request(), "take a screenshot", allow_delegated=True, allow_scheduled=True
-        )
         try:
             data, what, names_program = self._take(args)
             _decoded(data)
         except CaptureError as exc:
-            raise OperationError(f"the screenshot could not be taken: {exc}.") from exc
+            raise OperationError(_SAID["failed"].format(why=exc)) from exc
         try:
             path = self._save(data)
         except OSError as exc:
             log.warning("the screenshot could not be saved: %s", exc)
-            msg = f"the screenshot could not be saved. {wording.TELL_OWNER}"
-            raise OperationError(msg) from exc
-        copied = self._copy(data)
+            raise OperationError(_SAID["unsaved"]) from exc
+        return Taken(path, what, names_program, self._copy(data), data)
+
+    def _shown_result(self, taken: Taken) -> Result:
+        """Show the picture in the chat and to the model, and say where it went."""
+        data, path, what = taken.data, taken.path, taken.what
         look: Picture | None = None
         with contextlib.suppress(PictureError):  # saved and copied all the same
             look = prepare(data, path.name)
@@ -301,7 +328,7 @@ class ScreenshotOps:
         if self._shown is not None:
             with contextlib.suppress(PictureError, OSError):  # saved and copied all the same
                 picture = str(self._shown.keep(prepare(data, path.name, max_side=SHOWN_SIDE)))
-        also = "saved and copied to the clipboard" if copied else "saved, but not copied"
+        also = "saved and copied to the clipboard" if taken.copied else "saved, but not copied"
         text = (
             f"Took a screenshot of {what}: {also}."
             + (" It shows in the chat." if picture else "")
@@ -309,13 +336,13 @@ class ScreenshotOps:
         )
         spoken = (
             ""
-            if names_program
+            if taken.names_program
             else f"Took a screenshot of {what}; it's in {path.parent.name}"
-            + (" and on the clipboard." if copied else ".")
+            + (" and on the clipboard." if taken.copied else ".")
         )
         return Result(
             text,
-            Origin.PROCESS if names_program else Origin.TOOL_STATUS,
+            Origin.PROCESS if taken.names_program else Origin.TOOL_STATUS,
             spoken=spoken,
             picture=picture,
             caption=f"{what} · {path.name}" if picture else "",

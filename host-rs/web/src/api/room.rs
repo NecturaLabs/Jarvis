@@ -7,12 +7,15 @@ use std::{
 };
 
 use bytes::Bytes;
-use tokio::time::Instant;
+use tokio::{sync::Notify, time::Instant};
 
 use super::gateway;
 
 /// The largest body there is, and a few smaller ones beside it.
 const FILES_OF_ONE: usize = gateway::LARGEST_BODY + 4 * 1024 * 1024;
+
+/// The largest call, and what a socket has around it.
+const CALLS_OF_ONE: usize = gateway::LARGEST_CALL + 4096;
 
 /// Files that are sent have a room of their own, so that they keep no model call waiting.
 pub struct Rooms {
@@ -28,13 +31,14 @@ impl Default for Rooms {
                 of_one,
                 in_all,
                 held: Mutex::default(),
+                freed: Notify::new(),
             })
         };
         // Two accounts that fill theirs leave some for a third.
         Self {
             files: room(usize::MAX, FILES_OF_ONE, 3 * FILES_OF_ONE),
             // An account has one call at a time in line.
-            calls: room(1, gateway::LARGEST_CALL, 6 * gateway::LARGEST_CALL),
+            calls: room(1, CALLS_OF_ONE, 6 * CALLS_OF_ONE),
         }
     }
 }
@@ -46,6 +50,7 @@ pub struct Room {
     of_one: usize,
     in_all: usize,
     held: Mutex<HashMap<String, Held>>,
+    freed: Notify,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -85,6 +90,17 @@ impl Room {
         })))
     }
 
+    /// As `enter`, once the account has few enough.
+    pub async fn wait(self: &Arc<Self>, account: &str, is_owner: bool) -> Place {
+        loop {
+            let freed = self.freed.notified();
+            if let Some(place) = self.enter(account.to_owned(), is_owner) {
+                return place;
+            }
+            freed.await;
+        }
+    }
+
     fn held(&self) -> MutexGuard<'_, HashMap<String, Held>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -100,6 +116,7 @@ impl Drop for Taken {
                 held.remove(&self.account);
             }
         }
+        self.room.freed.notify_waiters();
     }
 }
 
@@ -274,5 +291,16 @@ mod tests {
         assert_eq!(patience.left(5), 3 * second);
         tokio::time::sleep(3 * second).await;
         assert_eq!(patience.left(1), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn who_waits_for_a_place_gets_it_when_it_is_free() {
+        let Rooms { calls, .. } = Rooms::default();
+        let first = calls.wait("a", false).await;
+        let waits = tokio::spawn(async move { calls.wait("a", false).await });
+        tokio::task::yield_now().await;
+        assert!(!waits.is_finished());
+        drop(first);
+        assert!(waits.await.unwrap().grow(CALLS_OF_ONE));
     }
 }

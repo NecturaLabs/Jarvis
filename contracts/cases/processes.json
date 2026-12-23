@@ -409,6 +409,7 @@
       {"pid": 3010, "command": "python3", "parent": 1459, "cgroup": "0::/a/jarvis-strata.service"},
       {"pid": 3011, "command": "python3", "parent": 1459, "cgroup": "0::/a/session-12.scope"},
       {"pid": 3012, "command": "python3", "parent": 1459, "cgroup": "0::/a/session-x.scope"},
+      {"pid": 3020, "command": "python3", "parent": 1459, "cgroup": "0::/a/session-\u0663.scope"},
       {"pid": 3013, "command": "python3", "parent": 1459, "users": [1000, 0, 1000, 1000]},
       {"pid": 3014, "command": "python3", "parent": 1459, "users": [1001, 1001, 1001, 1001]},
       {"pid": 3015, "command": "python3", "parent": 3014},

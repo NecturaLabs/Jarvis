@@ -19,6 +19,7 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
@@ -26,6 +27,9 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
+      - "packages/jarvis/src/jarvis/agent/**"
+      - "packages/jarvis/src/jarvis/memory.py"
+      - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
@@ -52,10 +56,13 @@ on:
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
+      - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
@@ -64,12 +71,14 @@ on:
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
+      - "tools/engine_tests.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
@@ -77,6 +86,9 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
+      - "packages/jarvis/src/jarvis/agent/**"
+      - "packages/jarvis/src/jarvis/memory.py"
+      - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
@@ -100,10 +112,13 @@ on:
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
+      - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
@@ -112,6 +127,7 @@ on:
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
+      - "tools/engine_tests.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -166,6 +182,7 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
+            tests/test_webchat_artifact_document.py \
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
@@ -229,13 +246,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_commands_plugin -m "not local" tests/test_pc_shell.py
           uv run --no-sync pytest -q -p rust_coding_plugin -m "not local" tests/test_pc_coding_shell.py
 
-      - name: The window tools' tests, with the program at work
+      - name: The desktop tools' tests, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" tests/test_pc_windows.py
+          uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" \
+            tests/test_pc_windows.py tests/test_pc_screenshot.py
+          uv run --no-sync pytest -q -p rust_apps_plugin -m "not local" tests/test_pc_apps.py
 
       - name: The process tools' tests, with the program at work
         env:
@@ -297,4 +316,5 @@ jobs:
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py
+          uv run --no-sync python tools/engine_tests.py
           EOF

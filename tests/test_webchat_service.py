@@ -577,6 +577,7 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     assert f'<meta name="jarvis-build" content="{build_id}">' in html
     headers = (tmp_path / "_headers").read_text()
     assert "connect-src 'self' https://chat-api.example.com wss://chat-api.example.com;" in headers
+    assert "; frame-src https://chat-api.example.com/api/artifact/preview;" in headers
     assert "script-src 'self' 'wasm-unsafe-eval';" in headers
     assert "https://lh3.googleusercontent.com" in headers
     assert "microphone=(self)" in headers

@@ -156,19 +156,23 @@ mod tests {
 
     use super::*;
 
+    /// Nearer than the time that every command here is asked with.
+    const FAR: Duration = Duration::from_secs(1_000_000_000);
+
     /// Runs nothing. It gives one answer, or none for as long as somebody waits.
     #[derive(Default)]
     struct Stand {
         answer: Mutex<Option<Result<Ran, Trouble>>>,
         asked: Mutex<Vec<(Vec<OsString>, Stop)>>,
-        until: Mutex<Vec<Option<f64>>>,
+        /// Whether it was given the far time that it was asked with.
+        until: Mutex<Vec<Option<bool>>>,
         held: Mutex<Vec<Box<dyn Any + Send>>>,
     }
 
     impl Runner for Stand {
         fn run(&self, job: Job, stop: Stop) -> Later<'_, Result<Ran, Trouble>> {
             lock(&self.asked).push((job.command, stop));
-            lock(&self.until).push(job.until.map(|until| until.0));
+            lock(&self.until).push(job.until.map(|until| until.left() > FAR));
             lock(&self.held).push(job.holds);
             let answer = lock(&self.answer).take();
             Box::pin(async move {
@@ -238,7 +242,7 @@ mod tests {
         let asked = lock(&stand.asked);
         assert_eq!(asked[0].0.last().unwrap(), "ls");
         assert!(asked[0].1.is_set());
-        assert_eq!(*lock(&stand.until), [Some(1e12)]);
+        assert_eq!(*lock(&stand.until), [Some(true)]);
     }
 
     /// The program would leave a command of the user's behind.

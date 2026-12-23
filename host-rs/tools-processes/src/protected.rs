@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use jarvis_tools_desktop::text::folded;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 use crate::{
     facts::FACTS,
@@ -107,10 +108,15 @@ impl<'a> Protection<'a> {
     }
 }
 
+/// Whether it is a digit of any script, as Python takes them: what is protected is never less.
+fn is_digit(c: char) -> bool {
+    c.general_category() == GeneralCategory::DecimalNumber
+}
+
 /// Whether a unit is a login's own scope, `session-<number>.scope`.
 fn is_session(unit: &str) -> bool {
     let number = unit
         .strip_prefix("session-")
         .and_then(|rest| rest.strip_suffix(".scope"));
-    number.is_some_and(|number| !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit()))
+    number.is_some_and(|number| !number.is_empty() && number.chars().all(is_digit))
 }
