@@ -226,6 +226,7 @@ impl Jarvis<'_> {
                 toolbox: self.toolbox.clone(),
                 place: self.place.clone(),
                 values: setup.values.clone(),
+                limits: setup.limits.clone(),
                 request: audit.request.clone(),
                 stop: stop.within(),
             };
