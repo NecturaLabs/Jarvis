@@ -34,7 +34,7 @@ use crate::{
     run::{Hears, Keeps, Works},
     setup::Setup,
     start::{Asked, Before},
-    tool::{Desk, Group, Nobody},
+    tool::{Desk, GATE, Group, Nobody},
     turn::{Remembered, Turn},
 };
 
@@ -207,6 +207,7 @@ impl Jarvis<'_> {
         let mut setup = setup;
         let mut before: Option<Turn> = None;
         let mut earlier: Vec<Box<dyn Group>> = Vec::new();
+        let kept = GATE["compared"]["kept"].as_u64().unwrap_or(u64::MAX);
         loop {
             audit.record("request", json!({"text": words, "origin": OWN}));
             if before.is_none() {
@@ -216,6 +217,8 @@ impl Jarvis<'_> {
             let mut turn = Turn::new(
                 Request {
                     words: vec![words.into()],
+                    // Later calls are compared with what was read. Without it nothing would be.
+                    keeps: usize::try_from(kept).unwrap_or(usize::MAX),
                     ..Request::default()
                 },
                 &setup.limits,

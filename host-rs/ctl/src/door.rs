@@ -23,7 +23,7 @@ use jarvis_program::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    agent, archive,
+    agent, archive, ask,
     change::{self, Call},
     control, doctor, forget, help, journal, lifecycle,
     line::{Asked, LINE, is_agent},
@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Python in its environment.
-const PYTHON: &str = "bin/python";
+pub const PYTHON: &str = "bin/python";
 /// The exit code of a command that is refused.
 const REFUSED: u8 = 2;
 
@@ -98,6 +98,10 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
         && words
             .windows(2)
             .any(|two| is_agent(two[0]) && two[1] == own[2]);
+    if let Some(words) = ask::given(&own) {
+        let does = ask::is_wanted() && current(environment);
+        return does.then(|| ask::answer(words, agent, environment))?;
+    }
     let page = page(environment, &own).filter(|_| !is_the_actions);
     if let Some(page) = page {
         let name = own.iter().find(|word| LINE.command(word).is_some());
@@ -323,6 +327,11 @@ fn current(environment: &Path) -> bool {
 
 /// The line of `--version`, with the version that Python has installed.
 fn version(environment: &Path) -> Option<String> {
+    installed(environment).map(|version| format!("jarvisctl {version}\n"))
+}
+
+/// The version of Jarvis in an environment. `None` when there is not just one.
+pub fn installed(environment: &Path) -> Option<String> {
     let mut found = None;
     for python in fs::read_dir(environment.join("lib")).ok()? {
         let packages = python.ok()?.path().join("site-packages");
@@ -332,7 +341,7 @@ fn version(environment: &Path) -> Option<String> {
                 .to_str()
                 .and_then(|name| name.strip_prefix("jarvis-")?.strip_suffix(".dist-info"));
             if let Some(version) = version
-                && found.replace(format!("jarvisctl {version}\n")).is_some()
+                && found.replace(version.to_owned()).is_some()
             {
                 return None;
             }

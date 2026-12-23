@@ -3,6 +3,7 @@
 
 mod agent;
 mod archive;
+mod ask;
 mod change;
 mod control;
 mod doctor;
@@ -45,6 +46,10 @@ const NAME: &str = "jarvis-ctl";
 const PROTOCOL: u32 = 1;
 
 fn main() -> ExitCode {
+    // The tools of a request start this program for a part of their work.
+    if let Some(done) = jarvis_toolbox::helped() {
+        return done;
+    }
     jarvis_program::quiet_panics(NAME);
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     if let [first, environment, words @ ..] = &args[..]

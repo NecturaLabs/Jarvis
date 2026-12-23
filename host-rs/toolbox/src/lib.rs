@@ -134,7 +134,12 @@ impl Place {
 /// Does what [`Place::program`] is started for, when the command line says so: `bridge <folder> <port>
 /// <socket>` in the sandbox of a download, and `match` for the regular expression of a search.
 pub fn helped() -> Option<ExitCode> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // A command line with a word that is no text is somebody else's.
+    let args: Option<Vec<String>> = std::env::args_os()
+        .skip(1)
+        .map(|word| word.into_string().ok())
+        .collect();
+    let args = args?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let (ran, failed) = match args[..] {
         ["bridge", folder, port, socket] => {

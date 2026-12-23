@@ -3,8 +3,12 @@
 mod home;
 
 use std::{
+    collections::BTreeSet,
     fs, io,
+    net::{Ipv4Addr, SocketAddr},
+    os::unix::process::CommandExt as _,
     path::Path,
+    process::{Child, Command},
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -18,6 +22,7 @@ use jarvis_agent::{
     setup::Setup,
     tool::{Asked, Desk, Done, Failed, Given, Group, How, Moment, Once, reported},
 };
+use jarvis_engine::inert;
 use jarvis_gate::{Args, Request};
 use jarvis_operations::{Front, Operation};
 use jarvis_services::Mode;
@@ -75,6 +80,12 @@ impl Runner for Film {
 impl Tools {
     /// Those of coding mode, whose commands end so.
     fn commands(ends: Ends) -> (Self, Arc<Stand>) {
+        let ran = Mutex::default();
+        Self::commands_by(Arc::new(Stand { ends, ran }))
+    }
+
+    /// The same with another who runs them.
+    fn commands_by<T: Runner + 'static>(runs: Arc<T>) -> (Self, Arc<T>) {
         let home = Home::new(
             "[shell]\nenabled = true\n[files]\nwrite_roots = []\n[coding]\nwrite_roots = [\"~/Projects\"]\n",
         );
@@ -82,12 +93,8 @@ impl Tools {
         let settings = home.place.settings().unwrap().values;
         let (front, mode) = (Front::Acp, Mode::Coding);
         let setup = Setup::of(front, mode, false, &settings, &home.place, "1").unwrap();
-        let stand = Arc::new(Stand {
-            ends,
-            ran: Mutex::default(),
-        });
         let wire = Arc::new(Nowhere::default());
-        let mut desk = home.desk_with(wire.clone(), stand.clone());
+        let mut desk = home.desk_with(wire.clone(), runs.clone());
         desk.values = setup.values;
         let tools = setup.tools;
         (
@@ -97,8 +104,17 @@ impl Tools {
                 wire,
                 home,
             },
-            stand,
+            runs,
         )
+    }
+
+    /// A request in the conversation of this name.
+    fn of(&self, conversation: &str) -> Turn<'_> {
+        Turn {
+            home: self,
+            groups: groups::all(&self.desk.values, &self.desk.place, conversation),
+            moment: moment(Request::default()),
+        }
     }
 
     fn facts(&self, tool: &str, args: Value, outside: &[&str]) -> String {
@@ -168,6 +184,16 @@ impl Tools {
             wire,
             home,
         }
+    }
+
+    /// Those of a chat window.
+    fn of_chat(settings: &str) -> Self {
+        let mut home = Self::new(settings);
+        let settings = home.home.place.settings().unwrap().values;
+        let (front, mode) = (Front::Acp, Mode::Normal);
+        let setup = Setup::of(front, mode, false, &settings, &home.home.place, "1");
+        home.tools = setup.unwrap().tools;
+        home
     }
 
     fn call(&self, tool: &str, args: Value, request: Request) -> Result<Done, Failed> {
@@ -359,7 +385,7 @@ fn a_command_is_serious_for_what_it_does_or_what_was_read_before_it() {
 
 #[test]
 fn how_a_command_ended_is_told_as_it_was() {
-    let ends: [(Ends, Option<How>); 4] = [
+    let ends: [(Ends, Option<How>); 5] = [
         (
             || {
                 Ok(Ran {
@@ -374,6 +400,8 @@ fn how_a_command_ended_is_told_as_it_was() {
             || Err(Trouble::NotStarted(io::ErrorKind::NotFound)),
             Some(How::Failed),
         ),
+        // It broke with the command, which may have run.
+        (|| panic!("made up"), Some(How::Uncertain)),
         (|| Err(Trouble::Stopped { ended: true }), Some(How::Stopped)),
         (
             || Err(Trouble::Stopped { ended: false }),
@@ -414,6 +442,52 @@ fn how_a_command_ended_is_told_as_it_was() {
         .unwrap();
     assert!(!gone.is_ok && gone.text.contains("abc"), "{gone:?}");
     assert!(stand.ran.lock().unwrap().is_empty());
+}
+
+/// Runs a server that listens until it is stopped.
+struct Serves;
+
+impl Runner for Serves {
+    fn run(&self, _: Job, stop: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        Box::pin(async move {
+            while !stop.is_set() {
+                self.sleep(Duration::from_millis(5)).await;
+            }
+            Err(Trouble::Stopped { ended: true })
+        })
+    }
+
+    fn listeners(&self, _: &str) -> BTreeSet<SocketAddr> {
+        BTreeSet::from([(Ipv4Addr::LOCALHOST, 5173).into()])
+    }
+}
+
+/// Where no transcripts are kept, a conversation has no name to tell its commands by.
+#[test]
+fn a_command_in_the_background_is_stopped_by_its_own_conversation_alone() {
+    let (home, _) = Tools::commands_by(Arc::new(Serves));
+    for (own, other) in [("a", "b"), ("", "")] {
+        let [own, other] = [own, other].map(|name| home.of(name));
+        let starts = json!({"command": "serve", "folder": IN_TEA, "background": true});
+        let started = own.does("run_command", &starts).unwrap();
+        let (_, rest) = started.text.split_once(" as ").unwrap();
+        let stops = json!({"id": rest.split_once(' ').unwrap().0});
+
+        let unknown = other.does("stop_command", &stops).unwrap();
+        assert!(!unknown.is_ok, "{}", unknown.text);
+        assert!(unknown.text.contains("running: none"), "{}", unknown.text);
+        other.with("stop_command", &Args::new(), |group, asked| {
+            group.left(asked.desk);
+        });
+        assert!(own.does("stop_command", &stops).unwrap().is_ok);
+
+        assert!(own.does("run_command", &starts).unwrap().is_ok);
+        own.with("stop_command", &Args::new(), |group, asked| {
+            group.left(asked.desk);
+        });
+        let gone = own.does("stop_command", &json!({"id": "x"})).unwrap();
+        assert!(gone.text.contains("running: none"), "{}", gone.text);
+    }
 }
 
 #[test]
@@ -793,4 +867,315 @@ fn a_click_that_may_have_happened_is_told_as_that() {
     let none = call("browser_act", json!({"element": "e5"})).unwrap_err();
     assert_eq!(none.how, How::Failed);
     assert!(call("browser_open", json!({"url": "https://birds.example/"})).is_ok());
+}
+
+/// The calls of one request, each of which may be of a message of its own.
+struct Turn<'a> {
+    home: &'a Tools,
+    groups: Vec<Box<dyn Group>>,
+    moment: Moment,
+}
+
+impl<'a> Turn<'a> {
+    fn new(home: &'a Tools, request: Request) -> Self {
+        Self {
+            home,
+            groups: groups::all(&home.desk.values, &home.desk.place, "a"),
+            moment: moment(request),
+        }
+    }
+
+    fn with<T>(
+        &self,
+        tool: &str,
+        args: &Args,
+        then: impl FnOnce(&dyn Group, &Asked<'_>) -> T,
+    ) -> T {
+        let group = self.groups.iter().find(|group| group.has(tool)).unwrap();
+        let tool = self.home.tools.iter().find(|one| one.name == tool);
+        let (tool, moment, desk) = (tool.unwrap(), &self.moment, &self.home.desk);
+        then(
+            &**group,
+            &Asked {
+                tool,
+                args,
+                moment,
+                desk,
+            },
+        )
+    }
+
+    /// What the call acts on, in a message after `self.moment`'s.
+    fn binds(&mut self, tool: &str, args: &Value) -> Result<Args, Failed> {
+        self.moment.message += 1;
+        let args = args.as_object().unwrap();
+        self.with(tool, args, |group, asked| group.prepare(asked))
+    }
+
+    /// Makes a call ready and does it.
+    fn does(&self, tool: &str, args: &Value) -> Result<Done, Failed> {
+        let args = args.as_object().unwrap();
+        let bound = self.with(tool, args, |group, asked| group.prepare(asked))?;
+        self.with(tool, &bound, |group, asked| group.run(asked))
+    }
+
+    /// Lists what has the name. The model reads what `reads` leaves of it.
+    fn finds(&mut self, name: &str, reads: fn(&str) -> &str) {
+        self.moment.message += 1;
+        let args = json!({"name": name});
+        self.with(
+            "find_processes",
+            args.as_object().unwrap(),
+            |group, asked| {
+                let done = group.run(asked).unwrap();
+                assert!(done.is_ok && done.origin == "process", "{done:?}");
+                group.delivered(asked, reads(&done.text));
+            },
+        );
+    }
+}
+
+/// A program of this test alone, by a name that no other has.
+struct Program(Child, String);
+
+impl Program {
+    fn new(name: &str) -> Self {
+        let name = format!("{name}{}", std::process::id());
+        let mut sleep = Command::new("/usr/bin/sleep");
+        Self(sleep.arg0(&name).arg("60").spawn().unwrap(), name)
+    }
+
+    fn call(&self) -> Value {
+        json!({"pid": self.0.id(), "force": false})
+    }
+
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_program_is_stopped_only_by_a_number_that_the_model_has_read() {
+    let (home, mut pot) = (Tools::new(""), Program::new("teapot"));
+    let mut turn = Turn::new(&home, Request::default());
+    let why = |bound: Result<Args, Failed>| {
+        let failed = bound.unwrap_err();
+        assert_eq!(failed.how, How::Failed, "{}", failed.why);
+        failed.why
+    };
+    let call = pot.call();
+    assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    turn.finds(&pot.1, |text| text);
+    // Beside the list, in one message, the number is a guess.
+    turn.moment.message -= 1;
+    assert!(why(turn.binds("stop_process", &call)).contains("was not read yet"));
+    // A line that was cut from the list was never read.
+    turn.finds(&pot.1, |text| &text[..text.len() - 1]);
+    assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    // One whose result never came has not been read, however late it is.
+    turn.moment.message += 1;
+    let args = json!({"name": pot.1});
+    turn.with(
+        "find_processes",
+        args.as_object().unwrap(),
+        |group, asked| {
+            assert!(group.run(asked).unwrap().is_ok);
+        },
+    );
+    assert!(why(turn.binds("stop_process", &call)).contains("was not read yet"));
+    let mut turn = Turn::new(&home, Request::default());
+    // Another request was shown nothing.
+    turn.finds(&pot.1, |text| text);
+    let once = std::mem::take(&mut turn.moment.once);
+    assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    turn.moment.once = once;
+    turn.finds(&pot.1, |text| text);
+
+    let bound = turn.binds("stop_process", &call).unwrap();
+    assert!(pot.runs());
+    let done = turn.with("stop_process", &bound, |group, asked| {
+        assert_eq!(group.summary(asked), "stop sleep");
+        group.run(asked)
+    });
+    let done = done.unwrap();
+    assert_eq!(done.text, "sleep has ended.");
+    // What was found by a title is told by it, as all the windows of the program close.
+    let forced = json!({"program": "pot", "window": "Tea", "force": true});
+    turn.with(
+        "stop_process",
+        forced.as_object().unwrap(),
+        |group, asked| {
+            let told = "force stop pot, with all its windows, including the one called Tea";
+            assert_eq!(group.summary(asked), told);
+        },
+    );
+    assert_eq!(done.origin, "process");
+    assert!(!pot.runs());
+}
+
+#[test]
+fn a_program_of_the_user_is_not_stopped_for_others_or_for_what_was_read() {
+    let (home, mut pot) = (Tools::new(""), Program::new("kettle"));
+    let heard = |delegated| Request {
+        foreign: true,
+        delegated,
+        ..Request::default()
+    };
+    let read = |origin: &str| Request {
+        outside: [origin.to_owned()].into_iter().collect(),
+        ..Request::default()
+    };
+    for (request, may) in [
+        (heard(false), false),
+        (heard(true), false), // it did not open it
+        (read("web"), false),
+        (read("file"), false),
+        (read("process"), true),
+        (read("memory"), true),
+    ] {
+        let mut turn = Turn::new(&home, request);
+        turn.finds(&pot.1, |text| text);
+        match turn.binds("stop_process", &pot.call()) {
+            Ok(_) => assert!(may),
+            Err(failed) => assert!(!may && failed.how == How::Refused, "{}", failed.why),
+        }
+    }
+    assert!(pot.runs());
+}
+
+#[test]
+fn steam_is_not_opened_for_a_game_unless_it_is_asked_for_again() {
+    let home = Tools::new(
+        "[apps]\ninstalled = true\n[apps.programs]\nsteam = { command = [\"steam\"], window = \"steam\" }\n",
+    );
+    let games = home.home.folder.path().join("data/Steam/steamapps");
+    fs::create_dir_all(&games).unwrap();
+    let game =
+        "\"AppState\"\n{\n\"appid\" \"7\"\n\"name\" \"Teapot Racer\"\n\"StateFlags\" \"4\"\n}\n";
+    fs::write(games.join("appmanifest_7.acf"), game).unwrap();
+    let says = |words: &str| Request {
+        words: vec![words.into()],
+        ..Request::default()
+    };
+    let call = json!({"app": "steam", "where": "background"});
+    let mut turn = Turn::new(&home, says("play tea pot racer"));
+    for _ in 0..2 {
+        let nudged = turn.binds("open_app", &call).unwrap_err();
+        assert_eq!(nudged.how, How::Nudged);
+        assert!(nudged.why.contains("teapot racer"), "{}", nudged.why);
+        assert!(!nudged.note.is_empty());
+        turn.moment.message -= 1; // both calls are of one message
+    }
+    turn.moment.message += 1;
+    let bound = turn.binds("open_app", &call).unwrap();
+    turn.with("open_app", &bound, |group, asked| {
+        assert_eq!(group.summary(asked), "open steam in the background");
+    });
+    // Nobody named a game, and nobody but the user may have it opened.
+    let mut turn = Turn::new(&home, says("start steam"));
+    turn.binds("open_app", &call).unwrap();
+    let heard = Request {
+        foreign: true,
+        ..says("start steam")
+    };
+    let refused = Turn::new(&home, heard).binds("open_app", &call);
+    assert_eq!(refused.unwrap_err().how, How::Refused);
+}
+
+#[test]
+fn a_report_is_changed_only_once_the_model_was_shown_all_that_changes() {
+    let home = Tools::of_chat("[files]\nworkspace = \"~/Work\"\n");
+    let folder = home.home.folder.path().join("Work/artifacts/plans");
+    let saved = || fs::read_to_string(folder.join("tea.html")).unwrap();
+    let section = |name: &str, text: &str| json!({"name": name, "icon": "steps", "content": text});
+    let report = json!({
+        "title": "Tea", "category": "plans", "kind": "plan", "status": "open",
+        "sections": [section("Pots", "Two of them."), section("Cups", "Six of them.")],
+    });
+    let path = "artifacts/plans/tea.html";
+    let shows = json!({"path": path});
+    let change = json!({"path": path, "sections": [section("Pots", "Three.")]});
+    let mut turn = Turn::new(&home, Request::default());
+    let bound = turn.binds("artifact_create", &report).unwrap();
+    // What runs, and what the audit log has, is the page itself.
+    assert!(!bound.contains_key("sections") && bound["content"].as_str().unwrap().contains("Six"));
+    let run = |turn: &Turn<'_>, tool: &str, args: &Args| {
+        turn.with(tool, args, |group, asked| group.run(asked))
+            .unwrap()
+    };
+    let made = run(&turn, "artifact_create", &bound);
+    assert_eq!(made.origin, "tool_status");
+    assert!(made.text.contains(path), "{}", made.text);
+
+    // Who wrote it knows it. Another conversation has to look first, and gets all of it.
+    let own = json!({"path": path, "status": "done"});
+    let own = turn.binds("artifact_update", &own).unwrap();
+    assert!(own["built"].is_string(), "what the page was made from");
+    let mut other = Turn::new(&home, Request::default());
+    let shows = shows.as_object().unwrap();
+    let mut looks = |reads: usize, origin: &str| {
+        let unseen = other.binds("artifact_update", &change).unwrap_err();
+        assert_eq!(unseen.how, How::Nudged, "{}", unseen.why);
+        other.with("artifact_list", shows, |group, asked| {
+            let shown = group.run(asked).unwrap();
+            assert_eq!(shown.origin, "file");
+            let start: String = shown.text.chars().take(reads).collect();
+            let read = format!("<data origin=\"{origin}\">{start}</data>");
+            group.delivered(asked, &read);
+        });
+    };
+    looks(40, "file");
+    looks(usize::MAX, "web");
+    looks(usize::MAX, "file");
+    let bound = other.binds("artifact_update", &change).unwrap();
+    run(&other, "artifact_update", &bound);
+    assert!(saved().contains("Three.") && saved().contains("Six of them."));
+
+    // It is another page now than the one that the first knows.
+    let stale = turn.binds("artifact_update", &change).unwrap_err();
+    assert_eq!(stale.how, How::Nudged, "{}", stale.why);
+    let mut args = bound;
+    args.insert("built".into(), "0".repeat(64).into());
+    let stale = turn.with("artifact_update", &args, |group, asked| group.run(asked));
+    assert_eq!(stale.unwrap_err().how, How::Failed);
+
+    // Sections that were shown of two versions are not known together.
+    let mut third = Turn::new(&home, Request::default());
+    let shows_one = |turn: &Turn<'_>, name: &str| {
+        let args = json!({"path": path, "section": name});
+        turn.with(
+            "artifact_list",
+            args.as_object().unwrap(),
+            |group, asked| {
+                let shown = inert(&group.run(asked).unwrap().text);
+                group.delivered(asked, &format!("<data origin=\"file\">{shown}</data>"));
+            },
+        );
+    };
+    shows_one(&third, "");
+    shows_one(&third, "Pots");
+    assert!(third.binds("artifact_update", &change).is_ok());
+    let mut third = Turn::new(&home, Request::default());
+    shows_one(&third, "Pots");
+    let more = json!({"path": path, "sections": [section("Pots", "Four.")]});
+    let bound = other.binds("artifact_update", &more).unwrap();
+    run(&other, "artifact_update", &bound);
+    shows_one(&third, "");
+    let stale = third.binds("artifact_update", &change).unwrap_err();
+    assert_eq!(stale.how, How::Nudged, "{}", stale.why);
+
+    let gone = run(&turn, "artifact_delete", shows);
+    assert_eq!(gone.text, format!("Deleted artifact {path}."));
+    let none = run(&turn, "artifact_list", &Args::new());
+    assert_eq!(
+        (&*none.text, &*none.origin),
+        ("No saved artifacts.", "tool_status")
+    );
 }

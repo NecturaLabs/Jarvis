@@ -160,6 +160,7 @@
     },
     "open": {
       "action": "open a program",
+      "summary": "open {name} {place}",
       "unreadable": "the window list could not be read, so nothing was opened. Tell the owner in a few words.",
       "unknown": "no installed program is called \"{name}\", so nothing was opened.",
       "closest": "The closest are: {names}.",

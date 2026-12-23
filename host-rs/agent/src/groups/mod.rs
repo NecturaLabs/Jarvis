@@ -1,13 +1,17 @@
 //! The groups of tools, one file for each. A new one goes on the list of [`all`].
 
+mod apps;
 mod browser;
 mod desktop;
+mod documents;
 mod files;
 mod links;
+mod listed;
 mod media;
 mod own;
 mod shell;
 mod shown;
+mod spawned;
 mod spotify;
 mod stats;
 mod web;
@@ -22,11 +26,14 @@ use crate::tool::Group;
 /// Every group there is, for one conversation.
 pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box<dyn Group>> {
     let links = Arc::new(links::Links::new(values, place));
+    let listed = Arc::<listed::Listed>::default();
     vec![
         Box::new(own::Own),
         Box::new(stats::Stats),
         Box::new(files::Files::new(values, place)),
         Box::new(shell::Commands::new(values, place, session)),
+        Box::new(apps::Apps::new(listed)),
+        Box::new(documents::Documents::new(values, place)),
         Box::new(spotify::Music::new(values, place, session)),
         Box::new(web::Web(links.clone())),
         Box::new(media::Videos::new(values, place, links.clone())),
