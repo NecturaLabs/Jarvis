@@ -614,3 +614,74 @@ async fn a_call_that_began_and_never_ended_is_kept_as_uncertain() {
     );
     assert_eq!(last["outcome"], "uncertain");
 }
+
+#[tokio::test]
+async fn an_engine_that_does_not_read_is_ended() {
+    // It asks for more than its input holds, and goes on saying that it is there.
+    for engine in [
+        r#"while :; do say '"type": "read_results", "id": "r"'; done"#,
+        r#"exec < /dev/null; while :; do say '"type": "read_results", "id": "r"'; sleep 0.05; done"#,
+    ] {
+        let place = Place::new(engine).await;
+        let (end, _) = place.ends(place.asked(), None).await;
+        assert_eq!(end, failed(Why::Model));
+    }
+}
+
+#[tokio::test]
+async fn a_reply_counts_though_the_engine_reads_no_more() {
+    let place = Place::new(&format!(
+        r#"exec < /dev/null; say '"type": "read_results", "id": "r"'; sleep 0.3; {DONE}"#
+    ))
+    .await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, TurnEnd::Reply(_)), "{end:?}");
+}
+
+#[tokio::test]
+async fn two_open_questions_with_one_name_end_the_request() {
+    let ask = asks(1, "");
+    let place = Place::new(&format!("{ask}{ask}take")).await;
+    let line = Line {
+        is_busy: true, // Both stay open.
+        ..Line::default()
+    };
+    let (end, _) = place.ends_in(line, place.asked(), None).await;
+    assert_eq!(end, failed(Why::Workspace));
+}
+
+#[tokio::test]
+async fn a_command_that_waits_for_its_yes_at_a_stop_takes_no_place() {
+    let place = Place::new(&asks(1, "while :; do take; done")).await;
+    let line = Line {
+        is_busy: true,
+        ..Line::default()
+    };
+    let (end, _) = place.ends_in(line, place.asked(), Some("model_wait")).await;
+    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert!(place.heard().iter().all(|line| line["type"] != "checked"));
+    let counted = place.folder.path().join("p1/state/jarvis/actions.json");
+    assert!(!counted.exists());
+}
+
+#[tokio::test]
+async fn a_call_ends_once_however_often_that_is_told() {
+    let call = r#"{"index": 0, "id": "c1", "type": "function", "function": {"name": "run_command", "arguments": "{\"command\": \"make\"}"}}"#;
+    let ends = r#"say '"type": "event", "event": {"type": "result", "id": "c1", "outcome": "ok", "text": "made"}'"#;
+    let engine = format!(
+        r#"say '"type": "model_call", "id": "m1", "body": {{"stream": true, "messages": []}}'
+        take
+        {ends}
+        {ends}
+        {DONE}"#
+    );
+    let place = Place::says(&engine, &format!(r#"{{"tool_calls": [{call}]}}"#)).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let TurnEnd::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(reply.stats["outcomes"], json!({"ok": 1}));
+    let kept = "p1/state/jarvis/transcripts/20261222-101500-aaaaaa.jsonl";
+    let kept = fs::read_to_string(place.folder.path().join(kept)).unwrap();
+    assert_eq!(kept.matches("tool_use_id").count(), 1);
+}
