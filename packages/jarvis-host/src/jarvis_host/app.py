@@ -127,6 +127,7 @@ if TYPE_CHECKING:
     from jarvis.config_tools import ToolsConfig
     from jarvis.longterm.ops import MemoryOps
     from jarvis.model import ModelStatus
+    from jarvis.operations import Decides
     from jarvis_host.notes import NotesStore
     from jarvis_host.owner import OwnerDetails
     from jarvis_host.pc.watch import ScreenWatch
@@ -745,6 +746,15 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     return Limits.of(section, config.strata.context)
 
 
+def _decides(tools: ToolsConfig) -> Decides | None:
+    """Return the gate in Rust, when `[tools] gate` says that it decides (ADR 0086)."""
+    if tools.gate != "rust":
+        return None
+    from jarvis_host import rustgate  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
+    return rustgate.decides(tools)
+
+
 def _offer(  # ruff: ignore[too-many-parameters] - what the flags are made from
     config: Config,
     front: str | None,
@@ -951,6 +961,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         heard=(online.addresses.heard,),
         gave=(online.addresses.gave,),
         beside=besidegate.beside(config.tools),
+        decides=_decides(config.tools),
     )
 
 

@@ -24,7 +24,7 @@ _SHA256 = re.compile(r"[a-f0-9]{64}")
 _HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")
 _GIVEN = re.compile(r"[a-f0-9]{32}")
 _POST_ID = re.compile(r"[a-z0-9]{1,12}")
-_IMAGE_ID = re.compile(r"img_([1-9][0-9]{0,9})")
+_IMAGE_ID = re.compile(r"i([1-9][0-9]{0,9})")  # as `Found.remember_image` names them
 _Number = Annotated[int, Field(ge=1, le=_MAX_NUMBER)]
 _URL = Annotated[str, Field(min_length=1, max_length=MAX_URL)]
 _PostId = Annotated[str, Field(min_length=1, max_length=12)]
@@ -53,7 +53,7 @@ def _web_url(url: str) -> bool:
 class _ImageEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    id: Annotated[str, Field(min_length=5, max_length=16)]
+    id: Annotated[str, Field(min_length=2, max_length=11)]
     title: _ImageTitle
     image_url: _URL
     page_url: _OptURL = ""

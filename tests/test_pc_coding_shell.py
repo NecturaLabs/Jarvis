@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
+import open_files
 import pytest
 
 from jarvis.config import CodingShellConfig, FilesConfig
@@ -224,7 +225,7 @@ def test_nothing_runs_when_no_more_files_can_be_opened(
 ) -> None:
     project, runner = home / "Projects" / "game", FakeRunner()
     git = _repository(project)
-    before, real = len(list(Path("/proc/self/fd").iterdir())), os.open
+    before, real = open_files.count(), os.open
 
     def full(path: str, flags: int, *args: int, dir_fd: int | None = None) -> int:
         if path == "worktrees":
@@ -238,7 +239,7 @@ def test_nothing_runs_when_no_more_files_can_be_opened(
 
     assert git.is_dir()
     assert runner.calls == []
-    assert len(list(Path("/proc/self/fd").iterdir())) == before
+    assert open_files.count() == before
 
 
 def test_a_missing_hooks_folder_is_made_read_only_and_empty(home: Path) -> None:

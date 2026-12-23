@@ -16,7 +16,16 @@ from jarvis.files import write_atomic
 from jarvis.logline import event, ms_since
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.secretfile import private_folder
-from jarvis_host import control, modes, mutes, privacy, strataguard, stratalog, voices
+from jarvis_host import (
+    control,
+    modes,
+    mutes,
+    privacy,
+    rustgate,
+    strataguard,
+    stratalog,
+    voices,
+)
 from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import SetupError, build, echoes_hint
 from jarvis_host.cli.common import (
@@ -866,8 +875,13 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     def after_sleep() -> None:
         handler.after_sleep()  # made below, once the loop it controls exists
 
+    gate = rustgate.decides(cfg.tools)
+    ready_gate = (lambda: None) if gate is None else gate.ready
+    ready_gate()  # so the first call need not wait for the program that decides it
+
     def prewarm() -> None:
         ready_speech()
+        ready_gate()  # again when it ended
         handler.prewarm()  # made below, as above
 
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running

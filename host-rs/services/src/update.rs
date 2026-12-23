@@ -11,6 +11,7 @@ use crate::{
     contract::of_updates,
     files, mode, newer,
     place::Place,
+    plugins,
     ran::Ran,
     runner::Runner,
     steps::{Steps, Trouble, failed, uv},
@@ -160,7 +161,7 @@ fn command(steps: &mut Steps<'_>, asked: &Asked) -> Result<i32, Trouble> {
     Ok(code)
 }
 
-/// Updates Strata and then Jarvis, or says what an update would bring.
+/// Updates the plugins, Strata and then Jarvis, or says what an update would bring.
 fn both(
     steps: &mut Steps<'_>,
     asked: &Asked,
@@ -168,7 +169,10 @@ fn both(
     ran: &mut Ran,
 ) -> Result<i32, Trouble> {
     match asked.apply {
-        true => newer::bring(steps, settings, ran)?,
+        true => {
+            plugins::of_update(steps, settings)?;
+            newer::bring(steps, settings, ran)?;
+        }
         false if !steps.quiet => newer::show(steps, settings),
         false => {}
     }

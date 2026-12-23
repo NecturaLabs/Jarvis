@@ -76,22 +76,12 @@ MAX_DESCRIPTIONS_CHARS: Final = _LIMITS["descriptions"]  # all plugin skills' li
 MAX_ALWAYS_ON_BYTES: Final = _LIMITS["always_on_bytes"]  # one always-on skill's body
 # One channel's always-on bodies together.
 MAX_ALWAYS_ON_TOTAL_BYTES: Final = _LIMITS["always_on_total_bytes"]
-MAX_NOTES = 20  # the most problems `jarvisctl doctor` names
+MAX_NOTES: Final[int] = contract.PLUGINS["limits"]["doctor_notes"]  # problems the doctor names
 MAX_DIR_NAME: Final = _LIMITS["folder_name"]
 DIGEST_CHARS: Final = _LIMITS["digest"]
 MIN_QUOTED = 2  # the two quotes of an empty value
 # What a plugin may hold that Jarvis never uses; `jarvisctl plugins list` says which are there.
-IGNORED = (
-    "hooks",
-    "commands",
-    "agents",
-    "scripts",
-    "output-styles",
-    ".mcp.json",
-    "mcp.json",
-    ".lsp.json",
-    "settings.json",
-)
+IGNORED: Final[tuple[str, ...]] = tuple(contract.PLUGINS["ignored"])
 CHANNELS = ("chat", "voice", "coding")  # coding: the chat and T3 Code in coding mode
 
 
@@ -716,13 +706,11 @@ def loaded(settings: config.PluginsConfig, data_dir: Path) -> Loaded:
 
 def doctor_notes(settings: config.PluginsConfig, data_dir: Path) -> list[str]:
     """Return `jarvisctl doctor`'s notes on the plugin skills: how many, and what was left out."""
+    said: dict[str, str] = contract.PLUGINS["said"]
     now = load(settings, data_dir)
-    notes = [f"note plugin skills: {len(now.skills)} read from {plugins_root(data_dir)}"]
-    if not now.skills:
-        notes = []
-    shown = [f"note plugin: {line}" for line in now.notes[:MAX_NOTES]]
+    root = plugins_root(data_dir)
+    notes = [said["note_skills"].format(count=len(now.skills), folder=root)] if now.skills else []
+    shown = [said["note_problem"].format(why=line) for line in now.notes[:MAX_NOTES]]
     if len(now.notes) > MAX_NOTES:
-        shown.append(
-            f"note {len(now.notes) - MAX_NOTES} more plugin problems left out of this list"
-        )
+        shown.append(said["note_more"].format(count=len(now.notes) - MAX_NOTES))
     return [*notes, *shown]

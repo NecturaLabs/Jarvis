@@ -11,7 +11,11 @@ use jarvis_program::pyjson;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{READ, Task, UNFINISHED, allow::Work, words};
+use super::{
+    READ, Task, UNFINISHED,
+    allow::{WHOLE, Work},
+    words,
+};
 use crate::{
     facts::{FACTS, lists},
     listing::lines,
@@ -537,7 +541,7 @@ fn bind(
     }
     let constraints = candidate.get("constraints").to_owned();
     let texts = [said, &constraints];
-    let whole = [".", "./", "/workspace", "/workspace/"].contains(&&*target);
+    let whole = WHOLE.contains(&&*target);
     if whole && words::names_all(&target, &texts) {
         candidate.set("project", "");
         return label;

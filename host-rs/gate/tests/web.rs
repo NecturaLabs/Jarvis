@@ -132,3 +132,42 @@ fn a_folder_is_found_in_the_longest_words() {
     assert_eq!(check.work.project(), "shop");
     assert!(!check.work.in_project("other/config.json"));
 }
+
+#[test]
+fn a_limit_that_names_no_folder_holds_to_what_the_user_named() {
+    let limited = |words: &str| {
+        let mut work = Work {
+            root: "/srv/files".into(),
+            ..Work::default()
+        };
+        work.task.set("words", words);
+        work.task.set("only_project", "yes");
+        work
+    };
+    let may = |work: &Work, tool: &str, args: Value| {
+        let answer = work.answer("CHANGE", tool, args.as_object().unwrap());
+        (answer["ok"] == true, answer["read_only"] == true)
+    };
+    let one = limited("Change only plans/notes.md, nothing else.");
+    let write = |path: &str| json!({"path": path, "content": "x"});
+    assert_eq!(
+        may(&one, "write_file", write("plans/notes.md")),
+        (true, false)
+    );
+    for path in ["plans/other.md", "shop/index.html", "."] {
+        assert_eq!(
+            may(&one, "write_file", write(path)),
+            (false, false),
+            "{path}"
+        );
+    }
+    let command = || json!({"command": "make"});
+    assert_eq!(may(&one, "run_command", command()), (true, true));
+
+    let all = limited("Change files only in /workspace.");
+    assert_eq!(
+        may(&all, "write_file", write("shop/index.html")),
+        (true, false)
+    );
+    assert_eq!(may(&all, "run_command", command()), (true, false));
+}

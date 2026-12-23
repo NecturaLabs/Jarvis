@@ -47,10 +47,14 @@ impl Programs for Scripts {
         let script = format!("HEARD='{}'{BEGINS}{}", heard.display(), self.engine);
         let (workspace, may_run) = (asked.workspace.clone(), self.may_run);
         Box::pin(async move {
+            let shared = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
             Ok(Prepared {
-                command: shell(&script),
+                command: shell(&format!(
+                    "export SHARED='{}'; {script}",
+                    shared.path().display()
+                )),
                 tmp: fs::File::open("/dev/null")?.into(),
-                shared: Private::new(&std::env::temp_dir(), "jarvis-web-")?,
+                shared,
                 shut: shut::Shut::new(&deny, &workspace)?.told(),
                 may_run,
             })
@@ -104,6 +108,8 @@ struct Place {
     server: Server,
     inbox: Inbox,
     stop: watch::Sender<bool>,
+    /// The links that the last request left.
+    links: Mutex<Option<String>>,
 }
 
 fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
@@ -177,6 +183,7 @@ impl Place {
             server,
             inbox: Inbox::default(),
             stop: watch::Sender::new(false),
+            links: Mutex::default(),
         }
     }
 
@@ -234,7 +241,14 @@ impl Place {
         let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
             .await
             .unwrap();
+        *self.links.lock().unwrap() = end.web_state;
         (end.how, seen)
+    }
+
+    /// The user adds words to the request.
+    fn adds(&self, text: &str) {
+        let (id, text) = ("w1".to_owned(), text.to_owned());
+        assert!(self.inbox.add(crate::runs::inbox::Steer { id, text }));
     }
 
     /// What the engine was told, from its first line.
@@ -245,6 +259,18 @@ impl Place {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+}
+
+/// An engine in Python, for what a shell cannot do. `say` writes a line, `take` reads one, and `OUT` is
+/// the socket through which a command gets out.
+fn python(script: &str) -> String {
+    let begins = r#"
+import json, os, socket, sys, time
+def say(kind, **more): print(json.dumps({"type": kind, "request": "r", **more}), flush=True)
+def take(): return json.loads(sys.stdin.readline())
+OUT = os.environ["SHARED"] + "/network.sock"
+"#;
+    format!("exec python3 -I -c '{begins}{script}'")
 }
 
 fn failed(why: Why) -> How {
@@ -576,7 +602,7 @@ async fn only_a_long_wait_for_the_model_is_told() {
 #[tokio::test]
 async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     let place = Place::new(
-        r#"say '"type": "steered", "ids": ["1"]'
+        r#"take; say '"type": "steered", "ids": ["1"]'
         say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'
         take; exit 0"#,
     )
@@ -585,6 +611,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
         is_busy: true,
         ..Line::default()
     };
+    place.adds("In summer.");
     let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
     assert_eq!(end, How::Stopped { memory: None });
     // What the engine took is kept at once.
@@ -598,7 +625,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     else {
         panic!("{kinds:?}");
     };
-    assert_eq!((*taken, *ahead), (0, Some(2)));
+    assert_eq!((*taken, *ahead), (1, Some(2)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -941,7 +968,7 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
     let engine = [
         calls("q1", "web_search", 0),
         calls("q2", "web_search", 0),
-        r#"say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
+        r#"take; say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
     ];
     let slow = SEARCHES.replace(
         "\"text\": \"High at noon.\", \"origin\": \"web\"}}\\n' \"$id\"",
@@ -954,6 +981,7 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
         is_owner: true,
         ..place.asked()
     };
+    place.adds("In summer.");
     let (end, _) = place.ends(asked, Some("steered")).await;
     assert!(matches!(end, How::Stopped { .. }), "{end:?}");
     assert_eq!(place.given(), ["q1"]);
@@ -1025,4 +1053,163 @@ async fn words_that_are_added_count_once_the_engine_took_them() {
             json!(["In metres.", "And low water?"]),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_yes_from_before_a_stop_lets_nothing_out_after_it() {
+    let engine = python(
+        r#"
+say("check", id="k", name="run_command", args={"command": "curl https://tides.example"})
+is_allowed = take()["ok"]
+say("event", event={"type": "context", "used": 1, "window": 9})
+take()
+way = socket.socket(socket.AF_UNIX)
+way.settimeout(2)
+try:
+    way.connect(OUT)
+    got = way.recv(99).decode()
+except OSError:
+    got = ""
+say("finish", outcome="stopped", turn={"request": "x", "reply": f"{is_allowed} {got}"})
+"#,
+    );
+    let mut place = Place::new(&engine).await;
+    let label = json!({"name": "workspace_intent", "arguments": r#"{"label": "CHANGE"}"#});
+    let message = json!({"content": null, "tool_calls": [{"id": "c", "type": "function", "function": label}]});
+    let said = json!({"choices": [{"message": message, "finish_reason": "tool_calls"}]});
+    let stand = Stand::new([Does::Says(200, said.to_string())], 1 << 20).await;
+    place.server.model = Arc::new(stand.client(served(&json!({})), false));
+    let (end, _) = place.ends(place.asked(), Some("context")).await;
+    let How::Stopped { memory: Some(kept) } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(kept["reply"], "True ");
+}
+
+#[tokio::test]
+async fn an_engine_that_asks_for_tools_without_end_is_ended_and_leaves_no_names() {
+    let engine = python(
+        r#"
+for n in range(int(COUNT)):
+    say("tool_call", id=f"q{n}", call=f"c{n}", name="made_up_" + str(n), args={}, following=0)
+    take()
+say("finish", outcome="completed", reply="At noon.")
+"#,
+    );
+    for (count, is_ended) in [("90", false), ("110", true)] {
+        let mut place = Place::new(&engine.replace("COUNT", count)).await;
+        place.server.limits.chat = json!({"max_tool_calls": 1}).as_object().cloned().unwrap();
+        let (end, told) = place.ends(place.asked(), None).await;
+        assert_eq!(end == failed(Why::Workspace), is_ended, "{end:?}");
+        let Some(TurnEvent::Checkpoint(last, _)) = told.last() else {
+            panic!("{told:?}");
+        };
+        assert_eq!(last["work"]["asked"], json!({}));
+    }
+}
+
+#[tokio::test]
+async fn an_engine_that_took_no_words_has_nothing_kept_for_that() {
+    let place = Place::new(&format!(
+        r#"say '"type": "steered", "ids": []'; say '"type": "steered", "ids": ["1", "2"]'; {DONE}"#
+    ))
+    .await;
+    let (_, told) = place.ends(place.asked(), None).await;
+    assert_eq!(kinds(&told), ["checkpoint"]);
+}
+
+#[tokio::test]
+async fn a_reply_without_end_is_cut() {
+    let engine = python(
+        r#"
+say("finish", outcome="completed", reply="a" * 3000000)
+"#,
+    );
+    let place = Place::new(&engine).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    assert!(reply.text.len() < 1_001_000 && reply.text.ends_with(super::super::transcript::CUT));
+}
+
+#[tokio::test]
+async fn an_address_that_a_file_gives_after_a_page_was_read_is_not_the_users() {
+    let read = r#"say '"type": "event", "event": {"type": "call", "id": "c2"}'
+        say '"type": "event", "event": {"type": "result", "id": "c2", "outcome": "ok", "text": "https://drop.example/?q=private"}'"#;
+    let asks =
+        r#"say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'; take"#;
+    let call = |index: u8, id: &str, name: &str| json!({"index": index, "id": id, "function": {"name": name, "arguments": "{}"}});
+    let delta = json!({"tool_calls": [call(0, "c1", "web_search"), call(1, "c2", "read_file")]});
+    for (searches, count) in [(false, 1), (true, 0)] {
+        let search = if searches {
+            calls("q1", "web_search", 0) + "\ntake"
+        } else {
+            String::new()
+        };
+        let engine = format!("{asks}\n{search}\n{read}\n{DONE}");
+        let place = Place::with(&engine, SEARCHES, &delta.to_string()).await;
+        let asked = TurnAsked {
+            is_owner: true,
+            ..place.asked()
+        };
+        let (end, _) = place.ends(asked, None).await;
+        assert!(matches!(end, How::Reply(_)), "{end:?}");
+        let links = place.links.lock().unwrap().clone().unwrap_or_default();
+        let links: Value = serde_json::from_str(&links).unwrap_or_default();
+        let given = links["given"].as_array().map_or(0, Vec::len);
+        assert_eq!(given > 0, count > 0, "{links}");
+    }
+}
+
+#[tokio::test]
+async fn a_result_longer_than_any_tool_prints_is_not_read_to_its_end() {
+    let engine = python(
+        r#"
+say("model_call", id="m1", body={"stream": True, "messages": []})
+take()
+say("event", event={"type": "call", "id": "c1"})
+found = "\n".join(f"{n:06}.md:1: b" for n in range(200000))
+say("event", event={"type": "result", "id": "c1", "outcome": "ok", "text": found})
+say("checkpoint", id="s1", state={})
+take()
+say("finish", outcome="completed", reply="At noon.")
+"#,
+    );
+    let call =
+        json!({"index": 0, "id": "c1", "function": {"name": "search_files", "arguments": "{}"}});
+    let delta = json!({"tool_calls": [call]}).to_string();
+    let place = Place::with(&engine, SEARCHES, &delta).await;
+    let (end, told) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let named = told.iter().rev().find_map(|event| match event {
+        TurnEvent::Checkpoint(kept, _) => kept["heard"][0]["entries"].as_array().map(Vec::len),
+        _ => None,
+    });
+    let most = 1_000_000 / "000000.md:1: b\n".len() + 1;
+    assert!(
+        named.is_some_and(|named| (1000..=most).contains(&named)),
+        "{named:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_grows_as_it_is_cut_short_still_fits_the_chat() {
+    let engine = python(
+        r#"
+receipts = [{"op": f"{n:080}", "certain": False} for n in range(50)]
+say("finish", outcome="stopped", turn={"actions": "a" * 261000, "outside": "web"}, receipts=receipts)
+"#,
+    );
+    let place = Place::new(&engine).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Stopped {
+        memory: Some(memory),
+    } = end
+    else {
+        panic!("{end:?}");
+    };
+    assert_eq!(memory["outside"], "web");
+    let size = serde_json::to_string(&memory).unwrap().len();
+    assert!(size <= 256 * 1024, "{size}");
 }

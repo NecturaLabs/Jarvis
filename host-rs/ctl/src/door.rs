@@ -123,6 +123,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "tools"
             | "pc-audio"
             | "wake"
+            | "plugins"
             | "pause"
             | "resume"
             | "hush"
@@ -201,9 +202,10 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             Some(noted(settings.notes, answer, agent))
         }
         "tools" => tools::answer(asked, agent, status::settings(place)?, place),
-        name @ ("speed" | "voice" | "language" | "pc-audio" | "wake") => {
+        name @ ("speed" | "voice" | "language" | "pc-audio" | "wake" | "plugins") => {
             let settings = status::settings(place)?;
-            let only_shows = asked.is_bare() || asked.value("action") == Some("list");
+            let only_shows =
+                name != "plugins" && (asked.is_bare() || asked.value("action") == Some("list"));
             let answer = match only_shows {
                 true => Answer::Said(shown::answer(name, agent, &settings, place)?, 0),
                 false => change::answer(asked, agent, &settings, place)?,

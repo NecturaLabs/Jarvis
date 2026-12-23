@@ -57,9 +57,10 @@ use tokio::{
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
 pub const PROTOCOL: u32 = 5;
-/// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
-/// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.
-const LONGEST_LINE: u64 = 1792 * 1024;
+/// The longest line Python may send, so that no more is ever held: what the gate is asked, with the
+/// million characters a request keeps of what it read. Each may stand there twice, with six bytes in
+/// JSON. As `LONGEST_LINE` in `jarvis_host/rustgate.py`; Python sends no other call as long.
+const LONGEST_LINE: u64 = 16 * 1024 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
 const LONGEST_NAME: usize = 200;
@@ -577,8 +578,9 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if call.name == "gate" {
-            // Asked beside Python's gate, which decides and writes the audit log (ADR 0086).
-            let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::beside(call.args));
+            // It decides, or is asked beside Python's gate; the audit log is Python's (ADR 0086).
+            // An empty answer lets nothing run.
+            let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::told(call.args));
             return done.await.unwrap_or_else(|_| json!({}));
         }
         if jarvis_tools_memory::knows(&call.name) {
@@ -1348,9 +1350,11 @@ mod tests {
         denied["settings"]["class"] = "deny".into();
         let mut unread = call.clone();
         unread["request"].as_object_mut().unwrap().remove("foreign");
+        // Python fills in the arguments and their digest.
+        let line = json!({"event": "tool_call", "verdict": "run", "reason": "class safe"});
         assert_eq!(
             result_of("gate", call).await,
-            json!({"runs": true, "text": ""})
+            json!({"runs": true, "refusal": null, "lines": [line]})
         );
         for (asked, part) in [
             (denied, "switched off"),
@@ -1359,7 +1363,8 @@ mod tests {
         ] {
             let said = result_of("gate", asked).await;
             assert_eq!(said["runs"], false);
-            assert!(said["text"].as_str().unwrap().contains(part), "{said}");
+            let text = said["refusal"]["text"].as_str().unwrap();
+            assert!(text.contains(part), "{said}");
         }
     }
 

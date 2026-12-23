@@ -19,6 +19,7 @@ pub mod memory;
 pub mod mode;
 mod newer;
 mod place;
+pub mod plugins;
 mod profile;
 pub mod profiles;
 mod python;

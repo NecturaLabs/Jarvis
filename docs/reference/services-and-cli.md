@@ -62,8 +62,8 @@ program (`host-rs/ctl/src/spotify.rs`) leaves it to Python. The words of both ar
 
 ### `doctorfacts.py`
 
-**Owns.** What only Python can tell the Rust doctor, as one line of JSON: whether the wake word models load, how the plugins
-are, whether a model server on another computer answers, and the state of one here at an address that Rust cannot ask.
+**Owns.** What only Python can tell the Rust doctor, as one line of JSON: whether the wake word models load,
+whether a model server on another computer answers, and the state of one here at an address that Rust cannot ask.
 
 **Must not.** Start anything, load another model or change a file.
 

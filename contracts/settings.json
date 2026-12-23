@@ -401,7 +401,7 @@
       "documents": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side makes and changes PDF, Word and Excel files in Jarvis Web."},
       "calculate": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side works out sums."},
       "schedule": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side keeps reminders and scheduled requests and gives out those that are due."},
-      "gate": {"type": "choice", "of": ["python", "compare"], "default": "python", "about": "Whether the gate in Rust is asked about each call too; Python decides."},
+      "gate": {"type": "choice", "of": ["python", "compare", "rust"], "default": "python", "about": "What decides whether a tool call may run. With `compare` Python does and Rust is asked too."},
       "guides": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side reads the guides the model is shown."},
       "switching": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side changes the mode or the profile when the model does."},
       "about": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side says what Jarvis is and reads its own settings files."},

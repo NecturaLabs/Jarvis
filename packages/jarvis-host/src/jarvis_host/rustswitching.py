@@ -37,14 +37,14 @@ PROFILE_S: Final = 10.0
 _SECTIONS: Final = {"strata", "coding", "model"}
 
 
-def _setting() -> dict[str, Any]:
+def _setting(tool: str) -> dict[str, Any]:
     """Return which Jarvis this is, and whose request it answers."""
     request = current_request()
     return {
         "python": sys.executable,
         "search": os.environ.get("PATH", os.defpath),
         "sandbox": paths.profile() == paths.SANDBOX,
-        "request": None if request is None else request_fields(request),
+        "request": None if request is None else request_fields(request, tool),
     }
 
 
@@ -95,7 +95,7 @@ class RustSwitcher(Switcher):
                 {"mode": to},
                 session=SESSION,
                 within=SWITCH_S,
-                setting=_setting() | {"values": values},
+                setting=_setting("switch_model") | {"values": values},
                 back=back,
             )
         except TimeoutError:
@@ -133,7 +133,11 @@ def switch_profile(tools: ToolsConfig | None, to: str) -> Result | None:
     asked, was = {"profile": to}, profiles.chosen()
     try:
         done = program.call(
-            "switch_profile", asked, session=SESSION, within=PROFILE_S, setting=_setting()
+            "switch_profile",
+            asked,
+            session=SESSION,
+            within=PROFILE_S,
+            setting=_setting("switch_profile"),
         )
     except TimeoutError:
         done = {}

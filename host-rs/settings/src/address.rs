@@ -248,6 +248,9 @@ pub fn speech_server(url: &str) -> Result<String, Refused> {
     }
 }
 
+/// The longest address of a repository.
+pub const LONGEST: usize = 300;
+
 /// `owner/repo` on GitHub, or a plain `https://` address of a public host.
 pub fn marketplace(source: &str) -> Result<(), Refused> {
     if has_control(source) {
@@ -257,7 +260,7 @@ pub fn marketplace(source: &str) -> Result<(), Refused> {
         return Ok(());
     }
     let parts = Parts::of(source)?;
-    let is_https = source.chars().count() <= 300 && parts.scheme == "https";
+    let is_https = source.chars().count() <= LONGEST && parts.scheme == "https";
     let plain = is_https
         && parts.port.clone()?.is_none()
         && !(parts.has_login() || parts.has_query || parts.has_fragment);
@@ -293,6 +296,16 @@ pub fn repository(source: &str) -> Result<(String, String), Refused> {
     }
     let parts = Parts::of(source.strip_suffix('/').unwrap_or(source))?;
     Ok((parts.host, parts.path.to_owned()))
+}
+
+/// The address Git clones of what [`marketplace`] takes.
+pub fn cloned(source: &str) -> Result<String, Refused> {
+    marketplace(source)?;
+    if is_github_repository(source) {
+        let name = source.strip_suffix(".git").unwrap_or(source);
+        return Ok(format!("https://github.com/{name}.git"));
+    }
+    Ok(source.strip_suffix('/').unwrap_or(source).to_owned())
 }
 
 /// Whether a resolver takes the end of a host name for a part of an address: `127.1`, `0x7f.1`.

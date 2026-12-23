@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use jarvis_settings::address::{is_github_repository, repository};
+use jarvis_settings::address::{cloned, is_github_repository, repository};
 use rustix::fd::OwnedFd;
 use sha2::{Digest as _, Sha256};
 
@@ -10,23 +10,30 @@ use crate::{
     facts::{FACTS, say},
     json::{self, Json},
     opened::{self, Unread, descend, open_root},
-    text::is_name,
+    text::{is_name, tidy},
 };
 
-const MARKETPLACES: &str = "marketplaces";
-const SOURCES: &str = "sources";
+/// The folder of the marketplaces, and of the plugins that have a repository of their own.
+pub const MARKETPLACES: &str = "marketplaces";
+pub const SOURCES: &str = "sources";
+/// The file that makes a repository a marketplace.
+pub const FILE: [&str; 2] = [".claude-plugin", "marketplace.json"];
+
+/// So much of what a marketplace says of a plugin is shown.
+const DESCRIPTION: usize = 200;
 
 /// Where a plugin lies.
 #[derive(Clone, Debug)]
 pub enum Source {
-    /// In a repository of its own, by the name of its folder.
-    Repository(String),
+    /// In a repository of its own: the name of its folder, and the address Git clones.
+    Repository { folder: String, address: String },
     /// In a folder of its marketplace.
     Folder(Vec<String>),
 }
 
 pub struct Entry {
     pub name: String,
+    pub description: String,
     pub source: Source,
 }
 
@@ -44,7 +51,7 @@ impl Market {
     /// Opens the folder of one of its plugins.
     pub fn open(&self, root: &Path, source: &Source) -> Result<OwnedFd, Unread> {
         match source {
-            Source::Repository(folder) => descend(&open_root(root)?, &[SOURCES, folder]),
+            Source::Repository { folder, .. } => descend(&open_root(root)?, &[SOURCES, folder]),
             Source::Folder(parts) => descend(&self.folder, parts),
         }
     }
@@ -53,11 +60,16 @@ impl Market {
 /// Reads the marketplace that was downloaded for `spec` below `root`.
 pub fn read(root: &Path, spec: &str) -> Result<Market, Unread> {
     let folder = folder_of(spec).map_err(Unread::Because)?;
-    let folder = descend(&open_root(root)?, &[MARKETPLACES, &folder])?;
-    let within = descend(&folder, &[".claude-plugin"])?;
+    read_at(root, &[MARKETPLACES, &folder])
+}
+
+/// Reads the marketplace in the folder that `parts` lead to from `root`.
+pub fn read_at(root: &Path, parts: &[&str]) -> Result<Market, Unread> {
+    let folder = descend(&open_root(root)?, parts)?;
+    let within = descend(&folder, &FILE[..1])?;
     let limit = FACTS.limits.plugins.marketplace_bytes;
     let shared = say("plugins", "shared", &[]);
-    let text = opened::read(&within, "marketplace.json", limit, &shared)?;
+    let text = opened::read(&within, FILE[1], limit, &shared)?;
     let (name, entries, refused) =
         parse(&text).map_err(|what| Unread::Because(say("plugins", what, &[])))?;
     Ok(Market {
@@ -87,11 +99,11 @@ fn parse(text: &str) -> Result<Parsed, &'static str> {
     let mut refused = Vec::new();
     for one in listed.iter().take(limit) {
         let named = match one {
-            Json::Object(one) => one.get("name").map(|name| (name, one.get("source"))),
+            Json::Object(one) => one.get("name").map(|name| (name, one)),
             _ => None,
         };
-        let (name, source) = match named {
-            Some((Json::Text(name), source)) if is_name(name) => (name, source),
+        let (name, about) = match named {
+            Some((Json::Text(name), about)) if is_name(name) => (name, about),
             _ => {
                 refused.push(say("plugins", "entry_name", &[]));
                 continue;
@@ -100,12 +112,16 @@ fn parse(text: &str) -> Result<Parsed, &'static str> {
         let source = if entries.iter().any(|entry| entry.name == *name) {
             Err(say("plugins", "entry_twice", &[]))
         } else {
-            source_of(source)
+            source_of(about.get("source"))
         };
         match source {
             Err(why) => refused.push(format!("{name}: {why}")),
             Ok(source) => entries.push(Entry {
                 name: name.clone(),
+                description: match about.get("description") {
+                    Some(Json::Text(description)) => tidy(description, DESCRIPTION),
+                    _ => String::new(),
+                },
                 source,
             }),
         }
@@ -149,7 +165,10 @@ fn source_of(source: Option<&Json>) -> Result<Source, String> {
         (Some("url"), _, Some(url)) => url,
         _ => return because("source_other"),
     };
-    folder_of(address).map(Source::Repository)
+    Ok(Source::Repository {
+        folder: folder_of(address)?,
+        address: cloned(address)?,
+    })
 }
 
 /// A plain name of a folder: no way up, and nothing hidden.
@@ -162,7 +181,7 @@ fn is_plain(part: &str) -> bool {
 
 /// What the folder of a repository is called: its address as one name, then a digest of it, so that no
 /// two addresses share one.
-fn folder_of(source: &str) -> Result<String, String> {
+pub fn folder_of(source: &str) -> Result<String, String> {
     let limits = &FACTS.limits.plugins;
     let (host, path) = repository(source)?;
     let whole = host + &path;

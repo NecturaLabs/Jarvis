@@ -139,8 +139,7 @@ def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
     found.listed_posts.add(["abc123", "xyz789"])
     found.posts.extend(("abc123", "xyz789"))
     found.post_heads["abc123"] = "r/python: Fast parsers"
-    found.image_number = 2
-    found.images["img_1"] = ImageHit(
+    diagram = ImageHit(
         "Diagram",
         "https://img.example.test/1.png",
         "https://docs.example.test/page",
@@ -148,6 +147,8 @@ def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
         600,
         "https://img.example.test/1-thumb.png",
     )
+    # By the name that a search gives it, which the model has read.
+    shown = [found.remember_image(diagram, searched=True) for _ in range(2)]
 
     saved = snapshot_web_state(found)
     assert clean_web_state(saved) == saved
@@ -158,7 +159,8 @@ def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
     assert list(restored.posts) == ["abc123", "xyz789"]
     assert restored.post_heads == {"abc123": "r/python: Fast parsers"}
     assert restored.image_number == 2
-    assert restored.images["img_1"] == found.images["img_1"]
+    assert restored.images == dict.fromkeys(shown, diagram)
+    assert not restored.searched  # the next request asks about its address anew
 
 
 def test_web_state_accepts_legacy_json_and_rejects_malformed_reddit_or_image_entries() -> None:
@@ -179,7 +181,7 @@ def test_web_state_accepts_legacy_json_and_rejects_malformed_reddit_or_image_ent
     bad_img = (
         '{"last":0,"results":[],"owner_hashes":[],"blocked":[],"unreadable":[],'
         '"post_last":0,"posts":[],"post_heads":[],"image_number":1,'
-        '"images":[{"id":"img_1","title":"x","image_url":"file:///etc/passwd"}]}'
+        '"images":[{"id":"i1","title":"x","image_url":"file:///etc/passwd"}]}'
     )
     for invalid in (bad_post, bad_head, bad_img):
         assert clean_web_state(invalid) is None

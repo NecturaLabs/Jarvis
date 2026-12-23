@@ -97,6 +97,15 @@ class Finished(Protocol):
         ...
 
 
+class EndlessError(UpdateError):
+    """A program that was stopped because it said too much. `said` has the start of that."""
+
+    def __init__(self, message: str, said: str) -> None:
+        """Keep what was said by then."""
+        super().__init__(message)
+        self.said = said
+
+
 class Launch(Protocol):
     """Starts one program and waits for it (`jarvis_host.cli` gives the one used).
 
