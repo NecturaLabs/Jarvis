@@ -905,3 +905,41 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
     assert_eq!(place.given(), ["q1"]);
     assert_eq!(place.results(), [("q1".to_owned(), String::new())]);
 }
+
+#[tokio::test]
+async fn words_that_are_added_count_once_the_engine_took_them() {
+    let engine = format!(
+        r#"take; take
+        say '"type": "steered", "ids": ["1"]'
+        say '"type": "steered", "ids": ["2", "3", "4"]'
+        {DONE}"#
+    );
+    let place = Place::new(&engine).await;
+    for (id, text) in [("a", "In metres."), ("b", "And low water?")] {
+        let (id, text) = (id.to_owned(), text.to_owned());
+        assert!(place.inbox.add(crate::runs::inbox::Steer { id, text }));
+    }
+    let (end, told) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let heard = place.heard();
+    let steers = heard.iter().filter(|line| line["type"] == "steer");
+    let steers: Vec<_> = steers.map(|line| (&line["id"], &line["text"])).collect();
+    let sent = [("1", "In metres."), ("2", "And low water?")];
+    let sent = sent.map(|(id, text)| (json!(id), json!(text)));
+    assert_eq!(steers, [(&sent[0].0, &sent[0].1), (&sent[1].0, &sent[1].1)]);
+    let taken = told.iter().filter_map(|event| match event {
+        TurnEvent::Steered(count) => Some(json!(count)),
+        TurnEvent::Checkpoint(kept, _) => Some(kept["steers"].clone()),
+        _ => None,
+    });
+    assert_eq!(
+        taken.collect::<Vec<_>>(),
+        [
+            json!([]),
+            json!(1),
+            json!(["In metres."]),
+            json!(2),
+            json!(["In metres.", "And low water?"]),
+        ]
+    );
+}
