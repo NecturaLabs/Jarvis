@@ -19,6 +19,26 @@
     "busy": "Wait for the reply to finish first.",
     "no_image": "This image could not be found."
   },
+  "sites": {
+    "id": "An id is required.",
+    "missing": "Site not found.",
+    "no_file": "File not found.",
+    "title": "Title cannot be blank.",
+    "visibility": "Visibility must be one of ['private', 'public'].",
+    "expired": "Put the site online again before you make it public.",
+    "unreleased": "Public sharing requires an enabled, verified release.",
+    "action": "Unknown action.",
+    "changed": "This site changed. Refresh before updating.",
+    "changed_stop": "This site changed. Refresh before stopping.",
+    "apart": "Change visibility or title separately.",
+    "hours": "Serving duration must be between {least} and {most} hours (3 days max).",
+    "disabled": "New releases are disabled.",
+    "nothing_to_resume": "This site has no verified release to resume.",
+    "no_earlier": "There is no earlier release.",
+    "unverified": "Release verification failed.",
+    "transfer": "This page exceeds the remaining hourly transfer allowance.",
+    "not_shown": "The hosted page failed verification."
+  },
   "files": {
     "unavailable": "Workspace files are unavailable here.",
     "not_mounted": "This workspace is unavailable.",

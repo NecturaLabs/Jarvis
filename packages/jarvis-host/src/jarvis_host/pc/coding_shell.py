@@ -50,7 +50,9 @@ from jarvis.operations import (
     Operation,
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     current_request,
     cut_inert,
 )
@@ -65,6 +67,7 @@ from jarvis_host.pc.shell import (
     MAX_COMMAND,
     PATH,
     SETPRIV,
+    STOPPED,
     SYSTEMD_RUN,
     OpenRunner,
     cut_short,
@@ -101,10 +104,16 @@ OWN_TEXT = frozenset(
     {origin.value for origin in ON_THE_PC}
     | {REMEMBERED_OWN, REMEMBERED_LISTING, REMEMBERED_PRIVATE}
 )
-# Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command: a
+# Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command. It waits
+# until the sandbox ends with its parent: its process 1 sees to that and then sleeps. Then it leaves
+# if that parent (the outer bwrap, which ends with Jarvis) is gone already. Then it puts up a
 # Landlock domain that allows TCP connects only to `ports` and keeps abstract Unix sockets
 # and signals inside, then the shell. Binding stays open, so a project's own server can listen.
 FENCE = "".join(f"{line}\n" for line in _FACTS["fence"]["script"])
+# Starts bwrap with a pipe whose writing end the outer bwrap alone holds: it keeps its status file
+# to itself. The fence gets the reading end, its number as the last argument: it hangs up as soon as
+# the outer bwrap ends, which is before the sandbox could be killed for that.
+HELD: list[str] = _FACTS["fence"]["held"]
 
 
 class CodingShell:
@@ -301,6 +310,7 @@ class CodingShell:
             "--",
             SETPRIV,
             "--no-new-privs",
+            *HELD,
             self._bwrap,
             *_FACTS["sandbox"],
             *[part for key, value in environment.items() for part in ("--setenv", key, value)],
@@ -405,6 +415,8 @@ class CodingShell:
 
         Raises:
             OperationError: the command could not be started.
+            OperationStoppedError: the request was stopped before that was known, and it with it.
+            UncertainOutcomeError: the same, but its scope was not seen to be gone.
         """
         running = self.background.running()
         if len(running) >= self._config.max_background:
@@ -417,20 +429,34 @@ class CodingShell:
                 ),
                 ok=False,
             )
+        request = current_request()
+        cancelled = request.cancelled if request is not None else lambda: False
+        if cancelled():
+            raise OperationStoppedError(STOPPED)
         port = free_port()
         try:
             with self.command_line(command, folder, unit, port=port) as (argv, files):
-                process = self._starter(argv, files)
+                job = self.background.start(
+                    lambda: self._starter(argv, files), unit, command, folder, port
+                )
         except OSError as exc:
             log.warning("the background command could not be started: %s", exc)
             raise OperationError(NOT_STARTED) from exc
-        job = self.background.start(process, unit, command, folder, port)
-        self.background.settle(job)
+        self.background.settle(job, stopped=cancelled)
+        ports = self.background.ports(job)
+        # Last of all: nobody would be told that it goes on.
+        if cancelled() and self.background.stop(job.id) is not None:
+            if job.left:
+                raise UncertainOutcomeError(_ENDS["left"])
+            raise OperationStoppedError(STOPPED)
         output = cut_inert(self.background.output(job), self._max_chars // 2)
         if job.ended:
+            job.over.wait()  # the thread that watches it may be ending it now
+            if job.left:
+                left = wording.line(wording.UNCERTAIN, _ENDS["left"])
+                return Result(f"{left}\n{output}", Origin.SHELL, ok=False, acted=True)
             head = wording.line(wording.FAILED, _KEPT["failed"].format(why=job.ended))
             return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
-        ports = self.background.ports(job)
         where = (
             ", ".join(f"http://127.0.0.1:{port}/" for port in ports)
             if ports

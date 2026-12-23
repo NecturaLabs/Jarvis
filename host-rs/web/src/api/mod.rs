@@ -15,6 +15,7 @@ mod owner;
 pub mod room;
 mod shared;
 mod sign_in;
+pub mod sites;
 #[cfg(test)]
 mod tests;
 
@@ -323,6 +324,14 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/devices/allow") => Member(|api, asked, user| api.decide(asked, user, true)),
         (true, "/api/devices/deny") => Member(|api, asked, user| api.decide(asked, user, false)),
         (true, "/api/devices/revoke") => Member(Api::revoke_device),
+        (false, "/api/sites") => Member(|api, asked, user| api.sites(asked, &user.profile)),
+        (true, "/api/sites/update") => {
+            Member(|api, asked, user| api.change_site(asked, &user.profile))
+        }
+        (true, "/api/sites/delete") => {
+            Member(|api, asked, user| api.delete_site(asked, &user.profile))
+        }
+        (false, path) if path.starts_with(sites::PREFIX) => Anyone(Api::hosted),
         (false, "/api/access") => Member(Api::access),
         (true, "/api/access/allow") => Member(Api::allow),
         (true, "/api/access/revoke") => Member(Api::revoke),
@@ -390,6 +399,7 @@ pub struct Api {
     settings: Choices,
     chats: Files,
     artifacts: Artifacts,
+    hosting: sites::Hosting,
     shown: Shown,
     /// Is there while the site serves its owners alone.
     maintenance: PathBuf,
@@ -439,6 +449,7 @@ impl Api {
             settings: accounts.settings,
             chats: Files::new(accounts.profiles),
             artifacts: Artifacts(db(accounts.artifacts, 10)),
+            hosting: sites::Hosting::new(accounts.sites),
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(
@@ -611,6 +622,11 @@ impl Api {
             return Ok(Some(Said::json(StatusCode::FORBIDDEN, &terms)));
         }
         Ok(self.turns_away(&user.profile)?.then(closed))
+    }
+
+    /// Whether one of an account's sign-ins may still use the site.
+    fn may_enter(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.access.approved(profile)? || self.access.is_owner(profile)?)
     }
 
     /// Whether an account is refused because the site is closed for maintenance.

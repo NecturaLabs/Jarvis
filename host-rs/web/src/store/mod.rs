@@ -10,6 +10,7 @@ pub mod consent;
 pub mod devices;
 pub mod inside;
 pub mod settings;
+pub mod sites;
 pub mod usage;
 
 use std::{

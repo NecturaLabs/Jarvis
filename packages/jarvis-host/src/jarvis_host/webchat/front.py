@@ -40,6 +40,7 @@ from jarvis_host.webchat import (
     devices,
     maintenance,
     run_control,
+    site_api,
     steps,
     verification,
     webprefs,
@@ -74,7 +75,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 11
+PROTOCOL: Final = 12
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -365,7 +366,7 @@ def prepare(site: Site) -> bool:
         or usage.owner != store.is_owner
     ):
         return False
-    for made in (store, computers, usage, artifacts, site.terms()):
+    for made in (store, computers, usage, artifacts, site.terms(), site.site_store()):
         made.prepare()
     return True
 
@@ -386,6 +387,12 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
         "artifacts": str(site.artifact_store().file.absolute()),
+        "sites": {
+            "file": str(site.site_store().db_path.absolute()),
+            "origin": site.origin.rstrip("/"),
+            "policy": site_api.policy(site, "{site}"),
+            "releases": site_api.releases(),
+        },
         "shown": {
             "private": steps.private_values(),
             "receipt_label": verification.LABEL,

@@ -51,6 +51,9 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/processes.json"
+      - "contracts/cases/stops.json"
+      - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
@@ -119,6 +122,9 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/processes.json"
+      - "contracts/cases/stops.json"
+      - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
@@ -207,7 +213,8 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
-            tests/test_webchat_front_shared.py tests/test_webchat_http3.py \
+            tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
+            tests/test_webchat_http3.py \
             tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
@@ -281,6 +288,14 @@ jobs:
           uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" \
             tests/test_pc_windows.py tests/test_pc_screenshot.py
           uv run --no-sync pytest -q -p rust_apps_plugin -m "not local" tests/test_pc_apps.py
+
+      - name: The process tools' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_processes_plugin -m "not local" tests/test_pc_processes.py
 
       - name: Long-term memory, with the program at work
         env:
