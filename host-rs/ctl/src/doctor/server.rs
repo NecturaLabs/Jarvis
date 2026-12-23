@@ -9,11 +9,10 @@ use crate::{
         words::{Check, KNOWS, Part, say},
     },
     status,
-    strata::Server,
 };
 use jarvis_services::{
     Mode, Role, RunConfig, Strata, control_in_use, efforts, holds, keys, memory, mode,
-    read_run_config, strata_profile, trouble, units::STRATA, version_key,
+    read_run_config, server::Server, strata_profile, trouble, units::STRATA, version_key,
 };
 use jarvis_settings::is_this_computer;
 use jarvis_system::ran::Ran;

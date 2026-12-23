@@ -75,6 +75,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   rights: how much of their life is used, spare blocks, errors and temperature. What a drive or the system does not tell
   is said to be unknown. Jarvis Web and people in a call do not get this tool, `disk_health`.
 - `jarvis-tools` reads the guides Jarvis works by: its own, yours, those of the plugins you enabled and Omarchy's.
+- `jarvis-tools` can also switch the model and the profile when Jarvis does it for you, by the same rules and under the
+  same locks. It is off by default: set `switching = "rust"` under `[tools]`.
 - `jarvis-tools` says what Jarvis is and how it is set up, and reads its own settings files for the model. The value of a
   setting whose name Jarvis does not know, such as a misspelt one, is left out.
 - `jarvis-tools` runs the shell commands you say and those in a project folder, also the ones that go on in the
@@ -426,6 +428,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
   follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
   All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
+- Switching the model while the model server is off no longer starts it. `jarvisctl model coding` then changes what the
+  server loads when you start it next, and says so. A server that you stop during a switch stays stopped, also when it
+  takes long to stop.
+- A switch of the model counts as soon as the restarted server answers, not after the whole load. If the command or the
+  service ends while the model loads, the mode and the server stay on the same model. The voice service mends within a
+  minute what a switch killed before that left behind. Ctrl+C while the model loads ends only the waiting.
+- `jarvisctl model` and `jarvisctl profile` are answered by the Rust program, also when they switch, with the same words,
+  exit codes and `--agent` line.
 - `jarvisctl spotify-login` is answered by the Rust program too, with the same words, exit codes and permissions. The page in
   the browser says that Jarvis is connected only once the login is saved, and a login that cannot be saved is told as such.
   Only a browser that runs as the same user of the PC can bring the login back.

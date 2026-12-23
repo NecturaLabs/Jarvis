@@ -11,15 +11,16 @@ use std::{
 use jarvis_settings::{
     Settings,
     folders::{Folders, pure},
-    words::strip,
 };
 
-use crate::{Refused, contract::CONTRACT};
+use crate::{
+    Refused,
+    contract::CONTRACT,
+    profiles::{self, SANDBOX},
+};
 
 /// The name of the host's folders. The terminal client has its own.
-const APP: &str = "jarvis-host";
-/// The folder of the second profile within those of the first (ADR 0043).
-const SANDBOX: &str = "sandbox";
+pub(crate) const APP: &str = "jarvis-host";
 
 /// The folders and programs that units and profiles name. Every path is text, for that is all a
 /// unit can hold.
@@ -49,6 +50,8 @@ pub struct Place {
     pub mode_wait: Duration,
     /// How long to wait for another program that saves settings.
     pub save_wait: Duration,
+    /// How long a restarted model server may take to answer.
+    pub server_wait: Duration,
     pub(crate) folders: Folders,
 }
 
@@ -76,6 +79,7 @@ impl Place {
             cgroups: "/sys/fs/cgroup".into(),
             mode_wait: Duration::from_secs(CONTRACT.mode_lock_s),
             save_wait: Duration::from_secs(5),
+            server_wait: Duration::from_secs(CONTRACT.server_ready_s),
             folders: folders.clone(),
         })
     }
@@ -85,14 +89,11 @@ impl Place {
     pub fn chosen(python: &Path) -> Option<Self> {
         let folders = Folders::of_user()?;
         let live = Self::new(&folders, false, python)?;
-        let chosen = fs::read_to_string(format!("{}/profile", live.state));
-        if !chosen.is_ok_and(|chosen| strip(&chosen) == SANDBOX) {
+        if profiles::chosen(&live) != SANDBOX {
             return Some(live);
         }
         let sandbox = Self::new(&folders, true, python)?;
-        let own = [&sandbox.config, &sandbox.state];
-        let is_apart = own.iter().all(|folder| !holds_a_link(Path::new(folder)));
-        is_apart.then_some(sandbox)
+        profiles::link(&sandbox).is_none().then_some(sandbox)
     }
 
     /// Reads the settings as they are now.
@@ -170,25 +171,6 @@ fn counted(ranges: &str) -> Option<usize> {
         Some(last.checked_sub(first)? + 1)
     };
     ranges.split(',').map(count).sum()
-}
-
-/// Whether a folder is a link or holds one: what is written through it lands elsewhere, maybe in
-/// live's folders. One that cannot be read holds nothing to follow.
-fn holds_a_link(folder: &Path) -> bool {
-    if folder.is_symlink() {
-        return true;
-    }
-    let mut ahead = vec![folder.to_owned()];
-    while let Some(folder) = ahead.pop() {
-        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            match entry.file_type() {
-                Ok(kind) if kind.is_symlink() => return true,
-                Ok(kind) if kind.is_dir() => ahead.push(entry.path()),
-                _ => {}
-            }
-        }
-    }
-    false
 }
 
 #[cfg(test)]

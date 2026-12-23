@@ -24,7 +24,7 @@ mod setup;
 mod shown;
 mod spotify;
 mod status;
-mod strata;
+mod switch;
 mod tools;
 mod update;
 mod webchat;

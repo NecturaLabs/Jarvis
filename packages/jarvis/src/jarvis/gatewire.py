@@ -126,7 +126,9 @@ def asked(  # ruff: ignore[too-many-parameters] - the call, what it is and whose
         "bound": None if bound is None else dict(bound),
         "asked": asked_for,
         "place": _place(path, request) if isinstance(path, str) and request else None,
-        "request": None if request is None else _request(request, op.name, private=who.private),
+        "request": None
+        if request is None
+        else request_fields(request, op.name, private=who.private),
         "settings": {
             "class": "deny" if gate.classes.get(op.name) == "deny" else "safe",
             "profile": paths.profile(),
@@ -153,7 +155,8 @@ def _path(path: str) -> str:
     return _HALF.sub(lambda half: f"\0{ord(half[0]):x}", path)
 
 
-def _request(request: Request, tool: str, *, private: bool) -> dict[str, Any]:
+def request_fields(request: Request, tool: str, *, private: bool = False) -> dict[str, Any]:
+    """Return all that decides about a call of `tool` in a request, but for the call."""
     before = request.before.get(tool)  # of the other tools nothing is compared
     return {
         "foreign": request.foreign,

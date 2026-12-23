@@ -208,7 +208,7 @@ fn present(place: &Place) -> Vec<(&'static str, PathBuf, Vec<PathBuf>)> {
     let goes = goes.filter(|kind| kind.r#in.as_deref().is_none_or(|only| only == profile));
     let kinds = goes.map(|kind| {
         let state = PathBuf::from(match kind.of {
-            Some(_) => profile::live_state(place),
+            Some(_) => place.live_state(),
             None => place.state.clone(),
         });
         let places = kind.places.iter().flat_map(|place| {

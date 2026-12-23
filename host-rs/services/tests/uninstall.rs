@@ -5,7 +5,7 @@ mod laid_out;
 
 use std::{
     fs::{self, Permissions},
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{PermissionsExt as _, symlink},
     path::Path,
 };
 
@@ -75,7 +75,8 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
     for folder in ["units/", "bin/"] {
         laid_out::write(home, folder, &"".into());
     }
-    fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+    // A link: a copy that is just written cannot be run while another test starts a program.
+    symlink(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
     let rights: Vec<_> = case["rights"].as_object().into_iter().flatten().collect();
     let set = |name: &str, rights: u32| {
         fs::set_permissions(format!("{home}/{name}"), Permissions::from_mode(rights)).unwrap();

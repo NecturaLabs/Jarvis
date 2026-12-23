@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Call, Caller, Held, Session, documents, lookups, memory};
+use crate::{Call, Caller, Held, Session, documents, lookups, memory, switching};
 
 impl Held {
     /// Answers one call, as the crate says. `asks` is asked back meanwhile.
@@ -34,7 +34,6 @@ impl Held {
         if lookups::knows(&call.name) {
             return lookups::call(&self.web, session, call, &stop, asks).await;
         }
-        let asks = &*asks;
         if Spotify::knows(&call.name) {
             let Ok(Operation { step, args }) = Operation::deserialize(call.args) else {
                 return Value::Null;
@@ -42,7 +41,7 @@ impl Held {
             let (session, setting) = (&session.spotify, &call.setting);
             let answered = self
                 .spotify
-                .call(session, &call.name, step, &args, setting, asks);
+                .call(session, &call.name, step, &args, setting, &*asks);
             return answered.await.unwrap_or(Value::Null);
         }
         if jarvis_tools_pc::knows(&call.name) {
@@ -132,6 +131,22 @@ impl Held {
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
+        if switching::knows(&call.name) {
+            let work = move || {
+                let Call {
+                    request,
+                    name,
+                    args,
+                    setting,
+                    ..
+                } = call;
+                let work = || switching::call(&name, args, setting, &request, &stop, &*asks);
+                jarvis_program::request::within_here(&request, work)
+            };
+            // An empty one: it failed inside, and how far the switch came is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
         if documents::knows(&call.name) {
             let work = move || documents::call(&call.name, &call.args, call.setting, &stop);
             // An empty one: it failed inside, and whether a file was made is not known.
@@ -195,21 +210,21 @@ impl Held {
                 let Ok(what) = Download::deserialize(call.args) else {
                     return Value::Null;
                 };
-                let done = self.media.download(&what, asks, stop).await;
+                let done = self.media.download(&what, &*asks, stop).await;
                 return media_answer(done.map(|line| json!({"line": line})));
             }
             "watch_video" => {
                 let Ok(what) = Watch::deserialize(call.args) else {
                     return Value::Null;
                 };
-                let seen = self.media.watch(&what, asks, stop).await;
+                let seen = self.media.watch(&what, &*asks, stop).await;
                 return media_answer(seen.map(|seen| json!({"seen": seen})));
             }
             _ => {}
         }
         let answered = self
             .web
-            .call(&session.web, &call.name, call.args, &call.setting, asks);
+            .call(&session.web, &call.name, call.args, &call.setting, &*asks);
         answered.await.unwrap_or(Value::Null)
     }
 }

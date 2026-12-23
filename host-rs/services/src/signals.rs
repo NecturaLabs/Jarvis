@@ -1,7 +1,29 @@
 //! Which signals this program was started to ignore. They stay ignored: `nohup` has it ignore a
 //! closed terminal, and a script has a job behind it ignore Ctrl+C.
 
-use std::fs;
+use std::{
+    fs, io,
+    sync::{Arc, atomic::AtomicBool},
+};
+
+use signal_hook::{
+    consts::{SIGHUP, SIGINT, SIGTERM},
+    flag,
+};
+
+/// Becomes true with Ctrl+C, a closed terminal or a stop of the service, which from now on do not end
+/// this program.
+///
+/// # Errors
+///
+/// The signals cannot be taken.
+pub fn stop() -> io::Result<Arc<AtomicBool>> {
+    let stopped = Arc::default();
+    for signal in heard(&[SIGINT, SIGTERM, SIGHUP]) {
+        flag::register(signal, Arc::clone(&stopped))?;
+    }
+    Ok(stopped)
+}
 
 /// Those of `signals` that are not ignored.
 pub fn heard(signals: &[i32]) -> impl Iterator<Item = i32> {
