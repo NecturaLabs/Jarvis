@@ -709,11 +709,11 @@ def test_a_command_ends_with_a_jarvis_that_is_killed(start: str, tmp_path: Path)
         try:
             _until(pid.exists)
             started = Path("/proc") / pid.read_text(encoding="ascii").strip()
-            assert started.exists()
+            assert _runs(started)
         finally:
             jarvis.kill()
 
-    _until(lambda: not started.exists())
+    _until(lambda: not _runs(started))
 
 
 def test_a_command_never_starts_when_jarvis_ended_before_it_was_tied(tmp_path: Path) -> None:
@@ -726,6 +726,15 @@ def test_a_command_never_starts_when_jarvis_ended_before_it_was_tied(tmp_path: P
 
     subprocess.run(shell.tied(["touch", str(ran)]), check=True, timeout=20)
     assert ran.exists()
+
+
+def _runs(process: Path) -> bool:
+    """Whether it still runs. One that has ended keeps its entry where nobody collects orphans."""
+    try:
+        state = (process / "stat").read_text(encoding="ascii").rpartition(")")[2].split()[0]
+    except FileNotFoundError, ProcessLookupError:
+        return False
+    return state not in {"Z", "X"}
 
 
 def _until(done: Callable[[], bool]) -> None:
