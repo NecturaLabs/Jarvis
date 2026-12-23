@@ -102,7 +102,7 @@ pub fn audio(settings: &Value, state: &Path) -> Option<String> {
 /// Whether the saved authority is on for these programs. One given for others is off. `None` for a
 /// file that is not as Jarvis writes it: Python sets it aside.
 fn granted(apps: &[&str], saved: &Path) -> Option<bool> {
-    let Some(text) = private::text(saved)? else {
+    let Some(text) = private::text(saved, private::SHORT)? else {
         return Some(false);
     };
     let saved: Map<String, Value> = serde_json::from_str(&text).ok()?;
@@ -130,7 +130,7 @@ fn login(saved: &Path) -> Option<String> {
             &[("login", &said(name, &[])), ("fix", &fix)],
         ))
     };
-    let Some(text) = private::text(saved)? else {
+    let Some(text) = private::text(saved, private::SHORT)? else {
         return to_mend("login_missing");
     };
     let saved: Map<String, Value> = serde_json::from_str(&text).ok()?;

@@ -78,7 +78,7 @@ fn web() -> String {
 #[derive(Clone, Debug, Default)]
 pub struct Given {
     tools: Arc<Vec<Value>>,
-    /// Tools of the catalog that only describe themselves in other words.
+    /// Tools of the catalog that only describe themselves in other words or take less.
     reworded: Arc<Vec<Value>>,
 }
 
@@ -109,14 +109,35 @@ impl Given {
         self.reworded = Arc::new(entries.collect::<Result<_, _>>()?);
         Ok(self)
     }
+    /// Offer tools of the catalog with these schemas, which take no more than the catalog's, and
+    /// from the start. All else about them stays, so every rule for them holds.
+    pub fn narrow(mut self, schemas: Vec<Value>) -> Result<Self, String> {
+        let entries = schemas.into_iter().map(|schema| {
+            let function = &schema["function"];
+            let name = function["name"].as_str().unwrap_or_default();
+            let mut tool = tools::lookup(name)
+                .filter(|_| self.lookup_own(name).is_none() && !OWN.contains(&name))
+                .filter(|tool| narrower(&tool["schema"]["function"], function))
+                .cloned()
+                .ok_or_else(|| format!("Tool {name:?} cannot be narrowed like this"))?;
+            tool["schema"] = schema;
+            tool["group"] = json!("core");
+            Ok(tool)
+        });
+        let entries = entries.collect::<Result<Vec<_>, String>>()?;
+        self.reworded = Arc::new([self.reworded.as_slice(), &entries].concat());
+        Ok(self)
+    }
     /// Only a defined tool.
     pub fn defined(&self, name: &str) -> Option<&Value> {
         named(&self.tools, name)
     }
     pub fn lookup(&self, name: &str) -> Option<&Value> {
-        self.defined(name)
-            .or_else(|| named(&self.reworded, name))
-            .or_else(|| tools::lookup(name))
+        self.lookup_own(name).or_else(|| tools::lookup(name))
+    }
+    fn lookup_own(&self, name: &str) -> Option<&Value> {
+        let reworded = || named(&self.reworded, name);
+        self.defined(name).or_else(reworded)
     }
     /// Where the text of a defined tool's result comes from: what the result says itself, or else
     /// the definition. What is no plain word is text from outside.
@@ -233,6 +254,27 @@ fn named<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
         .find(|tool| tool["schema"]["function"]["name"] == name)
 }
 
+/// Whether each argument and value of one function is one of the other's.
+fn narrower(whole: &Value, less: &Value) -> bool {
+    let known = &whole["parameters"]["properties"];
+    let fields = less["parameters"]["properties"].as_object();
+    less["description"].is_string()
+        && tools::checkable(&less["parameters"])
+        && less["parameters"]["required"] == whole["parameters"]["required"]
+        && less["parameters"]["additionalProperties"] == whole["parameters"]["additionalProperties"]
+        && fields.into_iter().flatten().all(|(name, field)| {
+            let (Some(mut whole), mut field) = (known.get(name).cloned(), field.clone()) else {
+                return false;
+            };
+            let values = (field["enum"].take(), whole["enum"].take());
+            let fewer = match (&values.0, &values.1) {
+                (Value::Array(less), Value::Array(all)) => less.iter().all(|v| all.contains(v)),
+                (less, all) => less == all,
+            };
+            fewer && field == whole
+        })
+}
+
 pub(crate) fn word(text: &str) -> bool {
     (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
@@ -290,4 +332,44 @@ fn entry(name: &str, definition: Definition) -> Result<Value, String> {
         "checked":definition.checked,
         "by_effect":definition.by_effect,"later":definition.later}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrowed_tool_takes_less_and_stays_the_catalogs() {
+        let schema = |edit: &dyn Fn(&mut Value)| {
+            let mut schema = tools::lookup("spotify_play").unwrap()["schema"].clone();
+            edit(&mut schema["function"]);
+            Given::default().narrow(vec![schema])
+        };
+        let given = schema(&|function| {
+            let fields = &mut function["parameters"]["properties"];
+            fields.as_object_mut().unwrap().remove("mine");
+            fields["kind"]["enum"] = json!(["track"]);
+        })
+        .unwrap();
+        let (tool, whole) = (
+            given.lookup("spotify_play").unwrap(),
+            tools::lookup("spotify_play").unwrap(),
+        );
+        assert!(given.defined("spotify_play").is_none());
+        assert_eq!(tool["group"], "core");
+        assert_eq!(tool["effect"], whole["effect"]);
+        assert_ne!(tool["schema"], whole["schema"]);
+
+        let wider: [&dyn Fn(&mut Value); 6] = [
+            &|f| f["parameters"]["properties"]["new"] = json!({"type":"string"}),
+            &|f| f["parameters"]["properties"]["kind"]["enum"] = json!(["track", "podcast"]),
+            &|f| f["parameters"]["properties"]["kind"] = json!({"type":"string"}),
+            &|f| f["parameters"]["properties"]["query"] = json!({"type":"integer"}),
+            &|f| f["parameters"]["required"] = json!([]),
+            &|f| f["name"] = json!("play_music"),
+        ];
+        for (at, edit) in wider.iter().enumerate() {
+            assert!(schema(edit).is_err(), "{at}");
+        }
+    }
 }

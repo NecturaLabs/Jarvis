@@ -34,6 +34,12 @@ def jarvisctl() -> dict[str, Any]:
 
 
 @functools.cache
+def kept() -> dict[str, Any]:
+    """What the host keeps in its state folder, and what of it `jarvisctl forget` deletes."""
+    return _read("kept")
+
+
+@functools.cache
 def filters() -> dict[str, dict[str, Any]]:
     """What nobody but the owner may use web access for, by name (ADR 0079)."""
     found = (_read(f"filters/{file.stem}") for file in sorted((_LINKS / "filters").iterdir()))
@@ -61,6 +67,8 @@ ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
 REPLIES: Final[dict[str, Any]] = _read("replies")
 # What the web tools know and say, the same in Python and in Rust.
 WEB: Final[dict[str, Any]] = _read("web")
+# What the people in a call may have the terminal client do (ADR 0078).
+CALLERS: Final[dict[str, Any]] = _read("callers")
 # What the Spotify tools know and say, the same in Python and in Rust.
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
 # What a line of the logs holds, the same from every program (`jarvis.logline`).

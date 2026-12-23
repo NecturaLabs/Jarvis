@@ -4950,6 +4950,42 @@ def test_forget_is_refused_while_a_request_is_being_answered(
     assert conversation.exists()
 
 
+def test_forget_deletes_nothing_when_a_request_began_at_the_question(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch)
+
+    with contextlib.ExitStack() as request:
+
+        def typed(_question: str) -> str:
+            request.enter_context(modes.Answering())
+            return "forget everything"
+
+        monkeypatch.setattr("builtins.input", typed)
+        assert main(["forget", "--everything"]) == 2
+
+    assert "a request is being answered" in capsys.readouterr().err
+    assert conversation.exists()
+
+
+def test_no_request_begins_while_forget_deletes(monkeypatch: pytest.MonkeyPatch) -> None:
+    _keep_something()
+    _stopped(monkeypatch)
+    _typed(monkeypatch, "forget everything")
+    seen: list[bool] = []
+
+    def deleting() -> tuple[list[str], list[str]]:
+        with modes.nobody_answering() as free:
+            seen.append(free)
+        return [], []
+
+    monkeypatch.setattr(privacy, "forget_everything", deleting)
+
+    assert main(["forget", "--everything"]) == 0
+    assert seen == [False]
+
+
 def _locks_are_free() -> bool:
     voice = cli.voice_service_lock()
     for fd in (voice,):
