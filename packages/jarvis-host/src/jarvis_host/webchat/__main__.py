@@ -412,7 +412,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
     )
     try:
         bound = listener(args.port, site, tls_pair, cfg.webchat)
-        with speech_wanted(cfg), bound as server:
+        with speech_wanted(), bound as server:
             # The Rust program has the voices loaded itself.
             if site.chat.speech is not None and not isinstance(server, front.FrontServer):
                 site.chat.speech.warm()

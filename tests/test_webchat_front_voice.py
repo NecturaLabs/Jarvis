@@ -184,6 +184,9 @@ def settle_down(pair: Pair, who: str = "tester") -> None:
 
     def is_free() -> bool:
         with computer(pair, who).socket(LISTEN) as ws:
+            if ws.status == 101:  # its own place is free once it has ended
+                act_out(ws, STOP)
+                until_it_ends(ws)
             return ws.status == 101
 
     assert wait_until(is_free)

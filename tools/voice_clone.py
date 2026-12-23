@@ -40,7 +40,7 @@ from jarvis_host import paths as host_paths
 from jarvis_host.audio.clean import CLEANER_MODEL, Cleaner
 from jarvis_host.audio.vad import Vad
 from jarvis_host.cli.common import VAD_MODEL
-from jarvis_host.cli.run import transcribers
+from jarvis_host.cli.run import own_noise_removal, transcribers
 from jarvis_host.cloning import recordings
 from jarvis_host.cloning.fit import (
     HEARD,
@@ -481,7 +481,9 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
     else:
         used = pick(trial, encoder) if args.best else trial.heard
         hear = (
-            transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
+            transcribers(
+                config.load(), str, settings_file="voxtype-clone.toml", removal=own_noise_removal
+            )[1]
             if args.fit and args.check_words
             else None
         )
@@ -596,7 +598,9 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-m
     judges = Judges(data_dir / JUDGES)
     hear = None
     if not args.unchecked:
-        hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
+        hear = transcribers(
+            config.load(), str, settings_file="voxtype-clone.toml", removal=own_noise_removal
+        )[1]
     if engine == "pockettts":
         from jarvis_host import pockettts
 
@@ -714,7 +718,9 @@ def eval_voice(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignor
     judges = Judges(data_dir / JUDGES)
     hear = None
     if not args.unchecked:
-        hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
+        hear = transcribers(
+            config.load(), str, settings_file="voxtype-clone.toml", removal=own_noise_removal
+        )[1]
     if engine == "pockettts":
         from jarvis_host import pockettts
 

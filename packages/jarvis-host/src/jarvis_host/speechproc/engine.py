@@ -1,7 +1,6 @@
 """The speech models at work: words to speech, speech to words, and the web's wake word.
 
-The speech process answers with one of these for each kind of client (`server`). With
-`audio.speech_process` off, the web server holds one itself (`backend`).
+The speech process answers with one of these for each kind of client (`server`).
 """
 
 import contextlib

@@ -43,7 +43,7 @@ memories, checks the pictures people attach, and answers Diagnostics. It lists, 
 for the terminal client, whose model calls it passes to the model server and whose web look-ups it checks before Python
 makes them. It keeps saved artifacts, who may
 see them, and the pages others see of them. It listens to the page and to the terminal client and reads replies aloud;
-the speech models that it asks are in the Python server or in the speech service. It takes messages in, keeps their line for the model, what waits in each
+it asks the speech service (`jarvisctl speech`) for that. It takes messages in, keeps their line for the model, what waits in each
 chat and the events of a request, and passes those to every page that follows it. The Python server still does the
 work of a request: history, the engine, titles and compacting. Every other request goes to the Python server,
 and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
@@ -765,8 +765,8 @@ play aloud over Web Audio as they are made. Either way the reply is over as soon
 is done: the message box is free and the model takes the next request while the speech finishes.
 A reply that starts over (a later step's answer, or one given again for words steered into it)
 is spoken from its start, and only the answer that stands is kept for **Play**. Installed TTS models are pre-warmed in the background
-at startup so the first spoken reply avoids cold ONNX load delays. With `audio.speech_process` on they are loaded in
-the speech process ([ADR 0069](adr/0069-one-speech-process.md)), which the server keeps running for as long as it runs itself, however it was started. Each kind of speech runs one
+at startup so the first spoken reply avoids cold ONNX load delays. They are loaded in
+the speech service ([ADR 0069](adr/0069-one-speech-process.md)), which the server keeps running for as long as it runs itself, however it was started. Each kind of speech runs one
 request at a time. A reply played after the profile's voice changed is spoken anew in the new
 voice and kept too, beside the earlier voice's recording. While Jarvis works before replying, live tool steps and progress appear inline above
 the reply and collapse into a step summary once the answer begins.

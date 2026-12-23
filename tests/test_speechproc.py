@@ -921,7 +921,7 @@ def test_the_noise_removal_is_loaded_only_when_it_is_wanted(
     monkeypatch.setattr("jarvis_host.speechproc.engine.for_hearing", asked.append)
     monkeypatch.setattr("jarvis_host.speechproc.remote.shared", lambda *_: pytest.fail("itself"))
     monkeypatch.setattr("jarvis_host.audio.transcribe", lambda *_args, **_more: "some words")
-    audio = AudioConfig(speech_process=True, clean_speech=wanted)
+    audio = AudioConfig(clean_speech=wanted)
     client = SpeechClient(Config(audio=audio, data_dir=tmp_path), "web", path)
     with serving(path), contextlib.closing(client):
         assert RemoteEngine(client).hear(SOUND) == "some words"
@@ -1130,9 +1130,9 @@ def test_the_voice_services_voice_stays_loaded_however_many_the_web_asks_for(
 def test_the_web_server_loads_no_speech_stack() -> None:
     code = (
         "import sys, jarvis_host.webchat.__main__\n"
-        "from jarvis.config import AudioConfig, Config\n"
+        "from jarvis.config import Config\n"
         "from jarvis_host.webchat.speech import Speech\n"
-        "speech = Speech(Config(audio=AudioConfig(speech_process=True)))\n"
+        "speech = Speech(Config())\n"
         "speech.warm(), speech.can_speak(), speech.hearing(), speech.wake_available()\n"
         "found = {m.split('.')[0] for m in sys.modules} & {'numpy', 'onnxruntime', 'piper_tts'}\n"
         "stack = ('audio.', 'voice.', 'kokoro', 'bluetts', 'pockettts', 'rvc')\n"

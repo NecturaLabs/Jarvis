@@ -521,6 +521,14 @@ def _hearing() -> Generator[None]:
         raise HearingError(str(exc)) from exc
 
 
+def web_engine(cfg: Config, *, keep: bool = True) -> RemoteEngine:
+    """Return what makes the web server's speech.
+
+    Without `keep` it holds no connection to the speech process between two requests.
+    """
+    return RemoteEngine(SpeechClient(cfg, "web", idle=MAX_IDLE if keep else 0))
+
+
 class _Conversation:
     """A request that takes sound and answers each piece; begun again when the process ends."""
 

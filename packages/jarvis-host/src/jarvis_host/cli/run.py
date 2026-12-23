@@ -277,11 +277,14 @@ def on_server(audio: config.AudioConfig, *, passing: bool = False) -> Heard | No
 
 
 def _noise_removal(cfg: config.Config) -> Clean | None:
-    """Return what turns the noise in a recording down, in the speech process when it is used."""
-    if cfg.audio.speech_process:
-        from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - loads numpy, which most commands never need
+    """Return what turns the noise in a recording down, in the speech process."""
+    from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - loads numpy, which most commands never need
 
-        return remote.cleaner(remote.shared(cfg, "voice"))
+    return remote.cleaner(remote.shared(cfg, "voice"))
+
+
+def own_noise_removal(cfg: config.Config) -> Clean | None:
+    """Return the same for a command that runs once and by itself, loaded here."""
     from jarvis_host.audio.clean import for_hearing  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     return for_hearing(cfg.data_dir)
@@ -344,22 +347,9 @@ def speech_synthesizer(
 ) -> Callable[[str], tuple[bytes, int]]:
     """Return what speaks in the voice of `cfg`, loaded; `starting` waits for no speech process."""
     language = PersonaStore(paths.persona_file()).language  # the language set_persona chose
-    if cfg.audio.speech_process:
-        from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - as below
+    from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - loads numpy, only for speech
 
-        return remote.synthesizer(cfg, language, load=not starting)
-    from jarvis_host.audio import make_synthesizer  # ruff: ignore[import-outside-top-level] - audio is loaded only for speech
-
-    return make_synthesizer(
-        cfg.data_dir,
-        cfg.audio.synth_voice,
-        cfg.audio.speech_speed,
-        phoneme_map=cfg.audio.kokoro_phoneme_map,
-        language=language,
-        fallback_voice=cfg.audio.fallback_voice,
-        bluetts=cfg.audio.bluetts,
-        pockettts=cfg.audio.pockettts,
-    )
+    return remote.synthesizer(cfg, language, load=not starting)
 
 
 def _load_voice(
@@ -558,10 +548,9 @@ def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
     )
     if cfg.audio.acknowledge == "spoken":
         acknowledgements.refresh()
-        if cfg.audio.speech_process:
-            from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - as above
+        from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - as above
 
-            remote.shared(cfg, "voice").keep(ready=acknowledgements.retry)
+        remote.shared(cfg, "voice").keep(ready=acknowledgements.retry)
     return acknowledgements
 
 

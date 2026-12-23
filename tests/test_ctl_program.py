@@ -380,7 +380,11 @@ def _python_watched(
 @pytest.mark.usefixtures("state")
 @pytest.mark.parametrize(
     "settings",
-    ["", "[audio]\nspeech_process = true\n", '[strata]\nmode = "backend"\n'],
+    [
+        "",
+        '[strata]\nmode = "remote"\nurl = "http://127.0.0.1:9000"\n',
+        '[strata]\nmode = "backend"\n',
+    ],
 )
 @pytest.mark.parametrize("terminal", [False, True])
 def test_the_journal_is_asked_for_and_shown_as_python_does(

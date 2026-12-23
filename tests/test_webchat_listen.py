@@ -1013,7 +1013,7 @@ def test_a_voice_whose_process_restarts_is_down_not_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("jarvis_host.speechproc.client.COMING_S", 0.1)
-    cfg = Config(data_dir=tmp_path / "models", audio=AudioConfig(speech_process=True))
+    cfg = Config(data_dir=tmp_path / "models")
     chat = signed_in[0].site.chat
     chat.speech = Speech(cfg)  # no speech process is there
     with computer.http() as client:

@@ -5,7 +5,7 @@
   "retired": {
     "model": ["max_tokens"],
     "chat": ["resume", "verbosity", "toolbar", "project_line", "time_format", "while_working", "reply_text", "ask_timeout_s", "history_size"],
-    "audio": ["pc_audio_cooldown_s"],
+    "audio": ["pc_audio_cooldown_s", "speech_process"],
     "webchat": ["engine", "engine_accounts"]
   },
   "replaced_by_run_config": ["model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"],
@@ -334,7 +334,6 @@
       "speech_server": {"type": "text", "max_length": 200, "rules": ["speech_server"], "default": "", "about": "Your own speech server, asked in place of this PC; empty: none."},
       "speech_server_model": {"type": "text", "max_length": 100, "default": "", "about": "Your note of what that server runs."},
       "clean_speech": {"type": "bool", "default": true, "about": "Turn background noise down before transcribing."},
-      "speech_process": {"type": "bool", "default": false, "about": "Hold the speech models once, for voice and Jarvis Web together."},
       "transcribe_engine": {"type": "text", "default": "whisper", "about": "Voxtype's engine."},
       "transcribe_model": {"type": "text", "default": "large-v3-turbo", "about": "Voxtype's model."},
       "transcribe_threads": {"type": "int", "min": 1, "max": 256, "default": 8, "about": "Processor threads for speech to text."},

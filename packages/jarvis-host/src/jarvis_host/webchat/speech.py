@@ -1,15 +1,14 @@
 """Spoken requests and spoken replies for web profiles, each kept with its chat's transcript.
 
-The models are not here: `speechproc.backend` gives the engine that speaks and hears, which is the
-speech process or, with `audio.speech_process` off, this one. A spoken request arrives as a 16 kHz
-mono WAV the page records. It is checked, written again from its samples, and transcribed as the
-voice's requests are (`jarvis_host.cli.run.transcribers`: the owner's speech server when one is
-set, else Voxtype on Jarvis's own config file). Until its
-request is sent it waits in the profile's `speech/pending/`, then moves to `speech/<session>/`, next
-to the chat's transcript, which names it. A reply is spoken in the profile's own voice sentence by
-sentence while its text streams, whether or not the page plays it then (`StreamSpeaker`), and kept
-in the same folder, so playing it later reads the kept file. A reply played after the voice changed
-is spoken again from the text saved in the chat (never from text the browser sends) and kept too.
+The models are not here: the speech process speaks and hears (`speechproc.client`). A spoken request
+arrives as a 16 kHz mono WAV the page records. It is checked, written again from its samples, and
+transcribed as the voice's requests are (`jarvis_host.cli.run.transcribers`: the owner's speech
+server when one is set, else Voxtype on Jarvis's own config file). Until its request is sent it
+waits in the profile's `speech/pending/`, then moves to `speech/<session>/`, next to the chat's
+transcript, which names it. A reply is spoken in the profile's own voice sentence by sentence while
+its text streams, whether or not the page plays it then (`StreamSpeaker`), and kept in the same
+folder, so playing it later reads the kept file. A reply played after the voice changed is spoken
+again from the text saved in the chat (never from text the browser sends) and kept too.
 
 Each kind runs one at a time: the PC runs the owner's own Jarvis and games beside them.
 """
@@ -36,7 +35,7 @@ from jarvis import config, contract, logfiles
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis_host import models, voices
 from jarvis_host.audioerror import HearingError
-from jarvis_host.speechproc import backend
+from jarvis_host.speechproc import client
 from jarvis_host.speechproc.turns import StoppedError
 from jarvis_host.webchat.coldstore import opus_from_wav, restore_recording
 from jarvis_host.webchat.profile import settings
@@ -176,7 +175,7 @@ class Speech:
     def _models(self) -> Engine:
         with self._guard:
             if self.engine is None:
-                self.engine = backend.web_engine(self.cfg)
+                self.engine = client.web_engine(self.cfg)
             return self.engine
 
     def wake_model_paths(self) -> list[Path]:
