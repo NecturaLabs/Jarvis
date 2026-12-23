@@ -23,6 +23,8 @@ use tokio::runtime::Handle;
 use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience};
 use crate::{store::devices::Holder, told};
 
+pub(super) use reports::whole as with_report;
+
 const PREFIX: &str = "/gateway/v1/";
 pub const USAGE: &str = "/gateway/v1/usage";
 const MODELS: &str = "/gateway/v1/models";

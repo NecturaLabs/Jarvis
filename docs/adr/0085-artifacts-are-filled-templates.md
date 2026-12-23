@@ -75,6 +75,8 @@ design of today. It treats what a page was made from as text from outside, like 
 - **A client from before** sends the page itself. The server refuses it and names `jarvis update`, in words that also
   keep the model from saving the page elsewhere.
 - **A server from before** misses the content of a report and saves nothing. The client says that the server is too old.
+- **A page is built last.** The server first looks at the version and the revision that the request names and at the
+  hour's limit. The page of a shared artifact is built only while its owner's limit has room, too.
 - **A new name makes no page.** The server refuses to rename another file under `artifacts/` to `.html`, because its
   content could be anything. An HTML artifact may get another name. No route moves a file to another folder.
 

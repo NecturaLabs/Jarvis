@@ -83,6 +83,8 @@ GUIDED = ("read_file", "write_file")
 FILES_GUIDE = "files"
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS = ("calculate", "run_command")
+# The groups of `[tools]` that the Rust program may do in this sandbox.
+GROUPS = ("web",)
 # The engine's own tools by the operation whose setting holds for them too.
 THEIRS = {
     "calculate": "calculate",
@@ -375,16 +377,19 @@ def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
     return decide
 
 
-def program() -> config.ToolsConfig | None:
+def program(groups: object) -> config.ToolsConfig | None:
     """Return what the Rust tool program does here, or None when this sandbox has none.
 
+    `groups` names those of `GROUPS` that the settings give it. It writes the reports in any case.
     Spotify stays with Python: the program may be saving a renewed login, and with this sandbox it
     would end in the middle of that.
     """
     if not Path(TOOL_PROGRAM).is_file():
         return None
+    given = groups if isinstance(groups, list) else []
+    chosen = {name: "rust" for name in GROUPS if name in given}
     return config.ToolsConfig.without_program().model_copy(
-        update={"web": "rust", "program": TOOL_PROGRAM}
+        update={**chosen, "program": TOOL_PROGRAM}
     )
 
 
@@ -398,7 +403,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         limits=first.get("limits"),
         window=webconfig.served_window(first.get("window")),
         effort=str(first.get("effort", "")),
-        tools=program(),
+        tools=program(first.get("in_rust")),
     )
     proof = Proof(
         files_boundary(cfg),

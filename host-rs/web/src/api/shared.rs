@@ -2,7 +2,7 @@
 //! with, who may sign in for that alone. What they read counts for its owner.
 
 use http::StatusCode;
-use jarvis_contracts::artifacts::LARGEST;
+use jarvis_contracts::artifacts::{LARGEST, kind};
 use serde_json::{Value, json};
 
 use super::{
@@ -118,6 +118,11 @@ impl Api {
         let Ok(content) = String::from_utf8(content) else {
             return Ok(Err(no((415, text("no_text")))));
         };
+        if kind(&share.path) == "html"
+            && let Some(refused) = self.meter(asked, &share.profile, Way::Down, bytes, false)?
+        {
+            return Ok(Err(refused)); // before its page is built
+        }
         let (kind, content) = self.as_shown(&root, &share.path, content)?;
         if for_frame && kind == "html" {
             return Ok(Ok((kind, content)));

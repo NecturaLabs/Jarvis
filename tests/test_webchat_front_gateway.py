@@ -39,10 +39,13 @@ from h2.connection import H2Connection
 from h2.events import ResponseReceived
 from waiting import settle, wait_until
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
+from jarvis_host.reports import BuiltReports
+from jarvis_host.toolprogram import CRASHES, ToolProgram
 from jarvis_host.webchat import (
+    artifact_api,
     front,
     gateway_workspace,
     maintenance,
@@ -343,7 +346,12 @@ REPORTS: list[tuple[str, Step]] = [
 ]
 
 
-@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+needs_reports = pytest.mark.skipif(
+    not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools"
+)
+
+
+@needs_reports
 def test_a_computer_makes_the_same_reports(sides: tuple[Side, Side]) -> None:
     for side in sides:
         page = files_of(side) / OLD_PAGE
@@ -363,6 +371,105 @@ def test_a_computer_makes_the_same_reports(sides: tuple[Side, Side]) -> None:
     assert "Checked" in pages[0]
     kept = {path.name for path in (files_of(sides[1]) / "artifacts").rglob("b*")}
     assert kept == {"b2.html", "b2.md"}
+
+
+def _report(size: int) -> dict[str, object]:
+    """Return a report whose text is `size` characters long."""
+    parts = range(-(-size // 30_000))
+    section = {"icon": "summary", "content": "word " * (size // len(parts) // 5)}
+    return {**REPORT, "sections": [{**section, "name": f"Part {n}"} for n in parts]}
+
+
+@needs_reports
+def test_a_large_report_is_taken_and_one_that_is_too_long_told_so(
+    sides: tuple[Side, Side],
+) -> None:
+    most: int = contract.LIMITS["report"]["all_bytes"]
+    create, update = {"path": TIDES}, {"path": TIDES, "revision": "NOW"}
+    for name, step, status in (
+        ("one of 70,000", _change("create", {**create, "report": _report(70_000)}), 200),
+        ("read it", ask(f"{WORKSPACE}file?path={TIDES}"), 200),
+        ("one of 90,000", _change("update", {**update, "report": _report(90_000)}), 400),
+        (
+            "the same without its kind",
+            _change("update", {**update, "report": {"sections": _report(90_000)["sections"]}}),
+            200,
+        ),
+        ("too long", _change("create", {**create, "report": _report(most)}), 400),
+        ("too long a change", _change("update", {**update, "report": _report(most)}), 400),
+        (
+            "too long for any",
+            _change("create", {**create, "report": {**REPORT, "status": [0] * most * 4}}),
+            400,
+        ),
+        (
+            "a large one of another form",
+            _change("create", {**create, "report": [_report(70_000)]}),
+            400,
+        ),
+    ):
+        said = alike_on_both(sides, name, step, handed_on=False)
+        assert f" {status} " in said.splitlines()[0], name
+        assert (f"longer than {most} bytes. Shorten it" in said) == name.startswith("too long"), (
+            name
+        )
+    pages = [(files_of(side) / TIDES).read_text() for side in sides]
+    assert pages[0] == pages[1]
+    assert pages[0].count("word") > 90_000 // 5
+
+
+@needs_reports
+def test_no_page_is_built_for_a_change_that_is_refused_in_any_case(
+    sides: tuple[Side, Side],
+) -> None:
+    for side in sides:
+        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    # The builder would refuse it: another answer shows that it was not asked.
+    wrong = {"path": TIDES, "report": {"titel": "x"}}
+    now = {**wrong, "revision": "NOW"}
+    refused = [
+        ("create", {**wrong, "version": 3}, 400),
+        ("create", {**wrong, "revision": OLD}, 400),
+        ("update", {**now, "version": 3}, 400),
+        ("update", {**now, "complete": False}, 409),
+        ("update", {**wrong, "version": 2}, 428),
+    ]
+    form = "do not have the form of the tool"
+    for change, body, status in refused:
+        said = alike_on_both(sides, str(body), _change(change, body), handed_on=False)
+        assert f" {status} " in said.splitlines()[0], body
+        assert form not in said
+    for change, body in (("create", wrong), ("update", now)):
+        assert form in alike_on_both(sides, change, _change(change, body), handed_on=False)
+    for side in sides:
+        usage, profile = side.site.usage_store(), side.kept["tester profile"]
+        usage.record_transfer(profile, "upload", usage.limits.upload_bytes_per_hour)
+    for change, body in (("create", wrong), ("update", now)):
+        said = alike_on_both(sides, f"{change}, no more", _change(change, body), handed_on=False)
+        assert " 429 " in said.splitlines()[0]
+
+
+@needs_reports
+@pytest.mark.parametrize("bad", ["NaN", "1e400", "9" * 400, "[" * 200 + "]" * 200, r'"\ud800"'])
+def test_a_report_nobody_can_read_leaves_the_builder_to_others(
+    sides: tuple[Side, Side], bad: str
+) -> None:
+    used = ToolProgram(Path(rust_reports.PROGRAM))
+    with contextlib.closing(used), pytest.MonkeyPatch.context() as patched:
+        patched.setattr(artifact_api, "builder", lambda: BuiltReports(lambda: used))
+        good = _change("create", {"path": TIDES, "report": REPORT})
+        assert " 200 " in words(sides[0], good)
+        first = used.pid
+        body = json.dumps({"path": OLD_PAGE, "report": {**REPORT, "status": "BAD"}})
+        step = ask(WORKSPACE + "create", body.replace('"BAD"', bad))
+        for _ in range(CRASHES + 1):
+            said = alike_on_both(sides, bad[:9], step, handed_on=True)
+            assert " 400 " in said.splitlines()[0]
+            assert "The report was not saved." in said
+        for side in sides:
+            other = _change("create", {"path": NOTE + ".html", "report": REPORT}, who="owner")
+            assert " 200 " in words(side, other)
+        assert used.pid == first
 
 
 def test_who_is_let_in_is_the_same(sides: tuple[Side, Side]) -> None:

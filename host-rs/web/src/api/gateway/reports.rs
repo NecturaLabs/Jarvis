@@ -9,10 +9,33 @@ use super::super::{
     Answer, Api, Asked, Content, Halt, Said,
     artifacts::text,
     files::{Access, REVISION_MISSING, UNAVAILABLE, UPDATING, no, shown},
+    known::Known,
 };
 use crate::workspace::{self, Wrong, download};
 
 const FIELD: &str = "report";
+const LARGEST_REPORT: usize = jarvis_contracts::LIMITS
+    .at("report")
+    .at("all_bytes")
+    .whole();
+/// The same with each byte of it escaped.
+const LARGEST_AS_SENT: usize = 6 * LARGEST_REPORT;
+
+/// The fields of a large body, with all that its report holds. One that is too long is only that: as
+/// values it could take many times its bytes.
+pub fn whole(mut known: Known<'_>) -> serde_json::Result<Map<String, Value>> {
+    let report = known.take(FIELD);
+    let mut body = known.plain()?;
+    if let Some(report) = report {
+        let report = if report.get().len() > LARGEST_AS_SENT {
+            Value::String(" ".repeat(LARGEST_REPORT)) // which the builder says is too long
+        } else {
+            serde_json::from_str(report.get())?
+        };
+        body.insert(FIELD.to_owned(), report);
+    }
+    Ok(body)
+}
 
 /// Whether a path is that of a web page among the artifacts, in whatever way it is written.
 fn is_page(path: &str) -> bool {
@@ -40,7 +63,7 @@ fn asked_for(call: &str, args: Value, field: &str) -> Result<Value, Said> {
 impl Api {
     pub(super) fn create_or_build(&self, asked: &Asked<'_>, profile: &str) -> Answer {
         let build = |_: &str, report| Ok(asked_for("report_create", report, "page"));
-        match self.with_page(asked, build)? {
+        match self.with_page(asked, profile, true, build)? {
             Ok(None) => self.create_file(asked, profile),
             Ok(Some(body)) => self.create_file(&Asked { body, ..*asked }, profile),
             Err(refused) => Ok(shown(asked, refused)),
@@ -65,7 +88,7 @@ impl Api {
             let args = json!({"page": page, "changes": changes});
             Ok(asked_for("report_update", args, "page"))
         };
-        match self.with_page(asked, build)? {
+        match self.with_page(asked, profile, false, build)? {
             Ok(None) => self.update_file(asked, profile),
             Ok(Some(body)) => self.update_file(&Asked { body, ..*asked }, profile),
             Err(refused) => Ok(shown(asked, refused)),
@@ -89,6 +112,8 @@ impl Api {
     fn with_page(
         &self,
         asked: &Asked<'_>,
+        profile: &str,
+        creates: bool,
         build: impl FnOnce(&str, Value) -> Result<Result<Value, Said>, Halt>,
     ) -> Result<Result<Option<Map<String, Value>>, Said>, Halt> {
         let path = asked.words("path").unwrap_or_default();
@@ -104,6 +129,9 @@ impl Api {
         }
         if !is_path(path) || !is_page(path) || asked.body.contains_key("content") {
             return Ok(Err(bad("path_shape")));
+        }
+        if let Some(refused) = self.refused_early(asked, profile, creates)? {
+            return Ok(Err(refused));
         }
         Ok(build(path, report.clone())?.map(|page| {
             let mut body = asked.body.clone();

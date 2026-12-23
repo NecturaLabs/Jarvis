@@ -646,10 +646,11 @@ def test_a_tool_program_that_does_not_fit_is_not_given_to_a_sandbox(
     rust = ToolsConfig(program=str(path))
     both = engine.EngineSandbox(cast("Any", None), enginelink.BUILT, tools=rust)
     assert both.tool_program() is None
-    assert "Python makes the web look-ups: there is no program at the set path." in caplog.text
+    assert "tools have no Rust program: there is no program at the set path." in caplog.text
     monkeypatch.setattr(toolprogram, "problem", lambda _path: "")
     assert both.tool_program() == path
-    assert replace(both, tools=ToolsConfig(web="python")).tool_program() is None
+    python = ToolsConfig(web="python", program=str(path))
+    assert replace(both, tools=python).tool_program() == path  # it still writes the reports
     monkeypatch.setattr("jarvis_host.webchat.sandbox.view", list)  # it reads all of /usr
     shown = worker_command(tmp_path, tmp_path, module=toolhost.__name__, tool_program=path)
     assert shown[shown.index(TOOL_PROGRAM) - 2 :][:2] == ["--ro-bind", str(path)]

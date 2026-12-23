@@ -72,7 +72,12 @@ def _read(mount: Path, path: str, revision: str) -> str | None:
 
 
 def with_page(
-    chat: ChatService, profile: str, body: dict[str, object], *, new: bool
+    chat: ChatService,
+    profile: str,
+    body: dict[str, object],
+    *,
+    new: bool,
+    meter: workspace_api.Meter,
 ) -> dict[str, object] | workspace_api.Answer:
     """Return the body with the page that its report makes, or as it is when it brings content."""
     path = str(body.get("path") or "")
@@ -81,8 +86,12 @@ def with_page(
         return _bad("old_client") if _is_page(path) else body
     if chat.sandbox is None:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, workspace_api.UNAVAILABLE)
-    if not _is_artifact(path) or "content" in body:
-        return _bad("path_shape")
+    if refused := (
+        _bad("path_shape")
+        if not _is_artifact(path) or "content" in body
+        else workspace_api.refused_early(profile, body, meter, creating=new)
+    ):
+        return refused
     try:
         page = _created(body) if new else _changed(chat.sandbox, profile, path, body)
     except NotBuiltError:

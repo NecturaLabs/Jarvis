@@ -523,16 +523,17 @@ def test_the_newest_state_of_the_searches_is_told_last(
     assert [host.next("result")["web_state"] for _ in range(2)] == ["1", "2"]
 
 
-def test_the_rust_program_makes_the_web_look_ups_where_the_sandbox_has_it(
+def test_the_rust_program_does_what_the_settings_give_it_where_the_sandbox_has_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    assert toolhost.program() is None
+    assert toolhost.program(["web"]) is None
     there = tmp_path / "jarvis-tools"
     there.touch()
     monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
-    tools = toolhost.program()
-    assert tools is not None
-    assert (tools.web, tools.spotify, tools.program) == ("rust", "python", str(there))
+    for given, web in ((["web", "spotify"], "rust"), ([], "python"), (None, "python")):
+        tools = toolhost.program(given)
+        assert tools is not None
+        assert (tools.web, tools.spotify, tools.program) == (web, "python", str(there))
 
 
 def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> None:

@@ -452,6 +452,16 @@ def save(
     )
 
 
+def refused_early(
+    profile: str, body: dict[str, object], meter: Meter, *, creating: bool = False
+) -> Answer | None:
+    """Return why a change is refused whatever it brings, None when that is still to be seen.
+
+    For content that takes work to make: `create` and `update` look at it all again.
+    """
+    return _contract(body, creating=creating) or meter.charge(profile, "upload", 1, count=False)
+
+
 def create(
     chat: ChatService,
     profile: str,

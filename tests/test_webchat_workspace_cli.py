@@ -528,7 +528,7 @@ def test_a_host_from_before_saves_nothing_of_a_report(
     ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Without these two, the routes are what they were before a host built the pages.
-    monkeypatch.setattr(gateway_reports, "with_page", lambda _chat, _profile, body, new: body)  # ruff: ignore[unused-lambda-parameter] - its keyword
+    monkeypatch.setattr(gateway_reports, "with_page", lambda _chat, _profile, body, **_more: body)
     monkeypatch.setattr(gateway_reports, "with_report", lambda _chat, _profile, answer: answer)
     base, path = "/gateway/v1/workspace/", "artifacts/plans/garden.html"
     old = {"path": path, "content": "<p>Made before", "overwrite": False}

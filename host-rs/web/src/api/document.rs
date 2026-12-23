@@ -131,6 +131,9 @@ impl Api {
             return Ok(Err(no((415, text("no_text")))));
         };
         let bytes = i64::try_from(content.len()).unwrap_or(i64::MAX);
+        if let Some(refused) = self.meter(asked, &user.profile, Way::Down, bytes, false)? {
+            return Ok(Err(refused)); // before the page is built
+        }
         let ("html", content) = self.as_shown(&root, path, content)? else {
             return Ok(Err(no((404, text("none")))));
         };

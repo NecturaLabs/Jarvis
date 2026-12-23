@@ -595,11 +595,12 @@ def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
     assert "refused: only a web page or other outside text named it" in last, last
 
 
+@pytest.mark.parametrize("web", ["rust", "python"])
 def test_a_report_is_made_changed_and_shown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, web: Literal["python", "rust"]
 ) -> None:
     require_tools()
-    tools = ToolsConfig(web="rust", spotify="python", program=str(TOOLS))
+    tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
     sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")

@@ -33,11 +33,12 @@ use crate::{
     },
 };
 
-/// What a change to a file or an artifact may say.
-pub const FIELDS: [&str; 12] = [
+/// What a change to a file or an artifact may say. Of a `report` more than its shape is read.
+pub const FIELDS: [&str; 13] = [
     "path",
     "name",
     "content",
+    "report",
     "encoding",
     "revision",
     "version",
@@ -502,6 +503,20 @@ impl Api {
         self.edited(asked, profile)?;
         let done = self.save_text(asked, profile, &SAVING, LARGEST_PREVIEW)?;
         Ok(changed(asked, done))
+    }
+
+    /// Why a change is refused whatever it brings, `None` when that is still to be seen. For content
+    /// that takes work to make: `create_file` and `update_file` look at it all again.
+    pub(super) fn refused_early(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        creates: bool,
+    ) -> anyhow::Result<Option<Said>> {
+        match contract(&asked.body, creates) {
+            Ok(_) => self.meter(asked, profile, Way::Up, 1, false),
+            Err(said) => Ok(Some(said)),
+        }
     }
 
     pub(super) fn create_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {

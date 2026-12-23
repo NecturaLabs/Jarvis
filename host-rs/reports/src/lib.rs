@@ -227,7 +227,8 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
         changes: Value,
     }
     let done = match name {
-        "report_create" => form(args)
+        "report_create" => within(args)
+            .and_then(form)
             .and_then(create)
             .map(|page| json!({"page": page})),
         "report_read" => form::<Read>(args)
@@ -236,7 +237,7 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
         // A page of somebody else is an answer here, not a failure.
         "report_show" => form::<Read>(args).map(|args| json!({"page": shown(&args.page).ok()})),
         "report_update" => form::<Update>(args)
-            .and_then(|args| update(&args.page, form(args.changes)?))
+            .and_then(|args| update(&args.page, form(within(args.changes)?)?))
             .map(|page| json!({"page": page})),
         _ => return None,
     };
@@ -252,6 +253,18 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
             json!({"failed": {"kind": kind, "text": text}})
         }
     })
+}
+
+/// Fields that are not longer than any report, as `jarvis_host/reports.py` measures them. Looked at before
+/// anything is made of them.
+fn within(fields: Value) -> Result<Value> {
+    let most = LIMIT.at("all_bytes").whole();
+    if fields.to_string().len() > most {
+        return Err(Wrong::new(format!(
+            "The report is longer than {most} bytes. Shorten it, or make two of it."
+        )));
+    }
+    Ok(fields)
 }
 
 /// Its message names only fields: never what they hold. A list is no form, though serde takes one.

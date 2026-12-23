@@ -17,7 +17,7 @@ from front_program import needs_program
 from front_sides import PAGE, SITE, TESTER, Side, get, post, serving
 
 from jarvis import contract
-from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis.artifacts import MAX_ARTIFACT_BYTES, NotBuiltError
 from jarvis_host.reports import BuiltReports
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat import artifact_api
@@ -386,6 +386,39 @@ def test_a_visit_counts_once_for_the_owner_of_the_document(side: Side) -> None:
         assert status == 429
         assert b"hourly download limit" in words
         assert policy.startswith("sandbox ")
+
+
+def test_no_page_is_built_once_the_hours_limit_is_reached(side: Side) -> None:
+    shared = f"/a/{side.kept['public']}"
+    built: list[str] = []
+
+    class Counted:
+        @staticmethod
+        def show(page: str) -> str:
+            built.append(page)
+            raise NotBuiltError
+
+    store, usage = side.site.artifact_store(), side.site.usage_store()
+    with closing(sqlite3.connect(store.file)) as db, db:
+        db.execute("UPDATE artifact_share SET updated_at = updated_at + 60")  # approved long ago
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(artifact_api, "builder", Counted)
+        # Only a look at what it holds tells that it is no page, and the page around it is not
+        # counted: with other answers below, nothing was built to find that out.
+        count_as_older(store, older=False)
+        assert _see(side, _preview("public"), "tester")[0] == 404
+        count_as_older(store)
+        assert _see(side, shared, framed=False)[0] == 200
+        before = len(built)
+        assert (before > 0) == (side.front is None)
+        most = usage.limits.download_bytes_per_hour
+        usage.record_transfer(side.kept["tester profile"], "download", most)
+        for path in (shared, f"{shared}/document", f"/api/shared/artifact?id={shared[3:]}"):
+            said = _ask(side, get(path)(side))
+            assert said[0][0].split()[1] == "429", path
+        count_as_older(store, older=False)
+        assert _see(side, _preview("public"), "tester")[0] == 429
+        assert len(built) == before
 
 
 def test_a_page_whose_file_changed_since_reads_it_and_counts_it(side: Side) -> None:
