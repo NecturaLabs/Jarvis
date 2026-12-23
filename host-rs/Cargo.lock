@@ -925,6 +925,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-disks"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-documents"
 version = "0.1.0"
 dependencies = [
@@ -1305,12 +1313,15 @@ dependencies = [
 name = "jarvis-tools-processes"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "jarvis-disks",
  "jarvis-system",
  "jarvis-tools-desktop",
  "jarvis-tools-web",
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "unicode-properties",
 ]
 

@@ -10,11 +10,13 @@ use std::{
     os::unix::{fs::symlink, net::UnixListener, process::ExitStatusExt as _},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
-use jarvis_tools_processes::call;
+use jarvis_system::scope::Stop;
+use jarvis_tools_processes::Computer;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,6 +25,11 @@ const OWN: u32 = 900; // Jarvis's own process
 const NOW: f64 = 1_010_000.0;
 const STAT: &str = "cpu 1 2 3\nbtime 1000000\n";
 const UNIT: &str = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope";
+
+fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
+    let pc: Arc<dyn jarvis_tools_processes::Pc> = Arc::new(Computer);
+    jarvis_tools_processes::call(name, args, setting, &pc, &Stop::default())
+}
 
 /// `tests/process_trees.py` reads the same form.
 #[derive(Deserialize)]

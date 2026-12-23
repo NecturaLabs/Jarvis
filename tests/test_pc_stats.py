@@ -1,5 +1,6 @@
 """`pc_stats`: what the PC is and how busy it is, read from fake /proc and /sys trees."""
 
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +17,8 @@ from jarvis_host.sysinfo import Sampler, Specs, in_unit
 GIB = 1024**3
 
 
-def _tree(root: Path) -> tuple[Path, Path]:
+def pc_tree(root: Path) -> tuple[Path, Path]:
+    """Write the /proc and /sys of a made-up PC."""
     proc, sys = root / "proc", root / "sys"
     proc.mkdir()
     (proc / "meminfo").write_text(
@@ -53,7 +55,7 @@ class _Ticks:
 
 
 def _stats(tmp_path: Path) -> tuple[StatsOps, _Ticks]:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     ticks = _Ticks(proc)
     disks = [Disk("~", 2000 * GIB, 500 * GIB)]
     return StatsOps(Sampler(proc, sys), proc=proc, wait=ticks, disks=lambda: disks), ticks
@@ -90,8 +92,18 @@ def test_pc_stats_reports_the_load_with_a_real_cpu_share(tmp_path: Path) -> None
     assert "The CPU is at 12 percent" in result.spoken
 
 
+def test_of_two_cards_with_as_much_memory_the_first_is_told_of(tmp_path: Path) -> None:
+    ops, _ = _stats(tmp_path)
+    cards = tmp_path / "sys/class/drm"
+    for name, busy in (("card0", 41), ("card2", 42), ("card3", 43)):
+        shutil.copytree(cards / "card1", cards / name)
+        (cards / name / "device/gpu_busy_percent").write_text(f"{busy}\n", encoding="utf-8")
+
+    assert "41 percent" in ops.stats({"about": "graphics"}).spoken
+
+
 def test_a_later_call_reports_the_cpu_now_not_since_the_last_call(tmp_path: Path) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     clock = {"idle": 900, "busy": 100}
 
     def write() -> None:
@@ -194,7 +206,7 @@ def test_a_window_gets_the_figures_as_a_list_under_the_verdict(tmp_path: Path) -
 
 
 def test_the_disks_are_named_in_words_in_the_figures_and_the_verdict(tmp_path: Path) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     disks = [
         Disk("~", 1000 * GIB, 960 * GIB),
         Disk("/", 500 * GIB, 475 * GIB),
@@ -221,7 +233,7 @@ def test_the_disks_are_named_in_words_in_the_figures_and_the_verdict(tmp_path: P
 
 
 def test_a_report_that_names_programs_is_never_laid_out_for_a_window(tmp_path: Path) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     usage = [Usage("some-program", 1, 2 * GIB, 5.0)]
     ops = StatsOps(
         Sampler(proc, sys), proc=proc, wait=_Ticks(proc), disks=list, usage=lambda: usage
@@ -232,7 +244,7 @@ def test_a_report_that_names_programs_is_never_laid_out_for_a_window(tmp_path: P
 
 
 def test_what_is_near_its_limit_is_named(tmp_path: Path) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     (proc / "meminfo").write_text(
         f"MemTotal: {64 * 1024 * 1024} kB\nMemAvailable: {3 * 1024 * 1024} kB\n", encoding="utf-8"
     )
@@ -289,7 +301,7 @@ def test_plain_questions_about_the_pc_need_no_model(tmp_path: Path, said: str) -
 
 
 def test_pc_stats_says_what_is_free_the_swap_and_who_uses_the_most(tmp_path: Path) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     (proc / "meminfo").write_text(
         f"MemTotal: {64 * 1024 * 1024} kB\nMemAvailable: {12 * 1024 * 1024} kB\n"
         f"SwapTotal: {8 * 1024 * 1024} kB\nSwapFree: {6 * 1024 * 1024} kB\n",
@@ -363,7 +375,7 @@ def test_two_file_systems_of_equal_size_are_two_disks(
 
 
 def test_a_result_that_names_programs_is_process_data(tmp_path: Path) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     usage = [Usage("some-program", 1, 2 * GIB, 5.0)]
     ops = StatsOps(
         Sampler(proc, sys), proc=proc, wait=_Ticks(proc), disks=list, usage=lambda: usage
@@ -381,7 +393,7 @@ def test_a_result_that_names_programs_is_process_data(tmp_path: Path) -> None:
 def test_a_result_without_a_processor_name_or_programs_is_the_tools_own_words(
     tmp_path: Path,
 ) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     (proc / "cpuinfo").write_text("", encoding="utf-8")
     ops = StatsOps(Sampler(proc, sys), proc=proc, wait=_Ticks(proc), disks=list)
     (op,) = ops.operations()
@@ -406,7 +418,7 @@ def test_a_result_without_a_processor_name_or_programs_is_the_tools_own_words(
 def test_a_processor_name_is_made_safe_and_the_result_stays_the_tools_own_words(
     tmp_path: Path, raw: str, shown: str
 ) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     (proc / "cpuinfo").write_text(f"model name\t: {raw}\n", encoding="utf-8")
     ops = StatsOps(Sampler(proc, sys), proc=proc, wait=_Ticks(proc), disks=list)
     (op,) = ops.operations()
@@ -420,7 +432,7 @@ def test_a_processor_name_is_made_safe_and_the_result_stays_the_tools_own_words(
 def test_a_processor_name_with_a_newline_stays_on_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     sampler = Sampler(proc, sys)
     monkeypatch.setattr(
         sampler,
@@ -445,7 +457,7 @@ def test_a_disk_label_keeps_only_a_conservative_character_set() -> None:
 
 @pytest.mark.parametrize("said", ["how's my PC doing", "system stats", "what's my GPU usage"])
 def test_a_plain_question_does_not_look_up_the_programs(tmp_path: Path, said: str) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     calls: list[int] = []
 
     def usage() -> list[Usage]:
@@ -524,7 +536,7 @@ def test_a_temperature_is_never_said_without_its_scale(tmp_path: Path) -> None:
 
 
 def test_temperatures_are_given_in_the_owners_unit(tmp_path: Path) -> None:
-    proc, sys = _tree(tmp_path)
+    proc, sys = pc_tree(tmp_path)
     (sys / "class/hwmon/hwmon7/temp1_input").write_text("93000\n", encoding="utf-8")
     ops = StatsOps(Sampler(proc, sys), proc=proc, wait=_Ticks(proc), disks=list, unit="fahrenheit")
     (op,) = ops.operations()

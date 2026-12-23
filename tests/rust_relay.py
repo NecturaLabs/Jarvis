@@ -91,8 +91,11 @@ class World:
     rng: random.Random
     wall: Callable[[], float] = time.time
     run: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    # What a wait of the figures of the PC is, and the bytes of a folder's disk: all, and used.
+    pause: Callable[[float], None] | None = None
+    space: Callable[[str], tuple[int, int] | None] | None = None
 
-    def answer(self, what: str, asked: list[str]) -> str | None:
+    def answer(self, what: str, asked: list[str]) -> str | None:  # ruff: ignore[too-many-return-statements] - one for each question
         """Return what the program asked for, or None when it is not this world's to answer."""
         match what:
             case "now":
@@ -107,6 +110,11 @@ class World:
                 return " ".join(map(str, self.rng.sample(range(below), count)))
             case "run" if self.run is not None:
                 return json.dumps(self.run(json.loads(" ".join(asked))))
+            case "pause" if self.pause is not None:
+                self.pause(float(asked[0]))
+                return "paused"
+            case "space" if self.space is not None:
+                return " ".join(map(str, self.space(" ".join(asked)) or ()))
             case _:
                 return None
 
