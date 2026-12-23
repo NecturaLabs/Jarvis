@@ -253,13 +253,10 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
     let mut wanted = BTreeSet::from([PAGE.to_owned()]);
     let mut left = LARGEST;
     while let Some(path) = wanted.pop_first() {
-        if files.contains_key(&path) {
-            continue;
-        }
         if is_stopped() {
             return unfit("cancelled");
         }
-        if files.len() >= MOST_FILES || kind(&ending(&path)).is_none() {
+        if kind(&ending(&path)).is_none() {
             return unfit("unsupported");
         }
         let whole = format!("{folder}/{path}");
@@ -271,8 +268,18 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
         let data = download::unchanged(root, &whole, left.min(LARGEST_FILE)).ok();
         let data = data.filter(|data| {
             let needs = &mut |address: &str| {
-                if leads.is_ok() {
-                    leads = resolve(&path, address).map(|path| wanted.extend(path));
+                if leads.is_err() {
+                    return;
+                }
+                match resolve(&path, address) {
+                    // One more than there may be is enough to know: a file can name millions.
+                    Ok(Some(next)) if wanted.len() <= MOST_FILES => {
+                        if next != path && !files.contains_key(&next) {
+                            wanted.insert(next);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(why) => leads = Err(why),
                 }
             };
             references(&path, data, needs).is_some()
@@ -283,6 +290,9 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
         leads?;
         left -= data.len();
         files.insert(path, data);
+        if files.len() + wanted.len() > MOST_FILES {
+            return unfit("unsupported");
+        }
     }
     with_pages(files, is_stopped)
 }
@@ -546,5 +556,27 @@ mod tests {
         assert_eq!(all, 3);
         let page = &whole.unwrap()[PAGE];
         assert_eq!(**page, *b"<img src=\"data:image/png;base64,YQ==\">");
+    }
+
+    /// A page may name millions of files. All of them are never held, nor any read of too many.
+    #[test]
+    fn a_page_that_names_too_many_files_is_refused_before_any_is_read() {
+        let folder = std::env::temp_dir().join(format!("jarvis-web-{}", token().unwrap()));
+        fs::create_dir_all(folder.join("web")).unwrap();
+        let root = Inside::root(&folder).unwrap();
+        let built = |others: usize| {
+            let names = (0..others).map(|at| format!("<a href={at}.png>"));
+            // What is there already is not one more.
+            let page = names.collect::<String>() + "<a href=./><a href=0.png><a href=index.html>";
+            fs::write(folder.join("web").join(PAGE), page).unwrap();
+            collect(&root, "web", &|| false)
+        };
+        assert_eq!(built(MOST_FILES).unwrap_err(), text("unsupported"));
+        for at in 0..MOST_FILES - 1 {
+            fs::write(folder.join(format!("web/{at}.png")), "").unwrap();
+        }
+        let most = built(MOST_FILES - 1).unwrap();
+        fs::remove_dir_all(folder).unwrap();
+        assert_eq!(most.len(), MOST_FILES);
     }
 }

@@ -114,6 +114,7 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - It makes sites and their releases, too. It reads a page as Python's `html.parser` does, takes the files that
     the page names from the account's own workspace, and puts what a page needs into it. No link is followed, a file
     with a second name or one that changes while it is read is refused, and so are files that hold keys or logins.
+  - A build that names more files than a site may have is refused at once, and only so many names are held of it.
   - A release is one transaction. Visitors get the one before it until then, also when the program ends on the way.
     Right before it the program asks once more whether the account may still use the site and is signed in, and a
     computer's account is not paused.

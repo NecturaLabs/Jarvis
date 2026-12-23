@@ -3,7 +3,11 @@
 //! Both servers must find the same parts of the same page, an odd one included, so this follows that
 //! parser and not the way browsers mend what is broken.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use pulldown_cmark::{Event, Parser};
 
@@ -12,17 +16,20 @@ const RAW: [&str; 8] = [
     "script", "style", "xmp", "iframe", "noembed", "noframes", "textarea", "title",
 ];
 /// The entities that are known without a semicolon, too.
-const OLD: &str = " AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT \
+static OLD: LazyLock<HashSet<&str>> = LazyLock::new(|| OLD_NAMES.split(' ').collect());
+const OLD_NAMES: &str = "AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT \
      Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc \
      Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy \
      curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest \
      iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para \
      plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml \
-     yacute yen yuml ";
+     yacute yen yuml";
 /// Python reads no decimal number with more digits.
 const MOST_DIGITS: usize = 4300;
 /// The longest name of an entity.
 const LONGEST_NAME: usize = 31;
+/// How many names one value looks up and keeps: more than there are.
+const MOST_NAMES: usize = 4096;
 /// What the numbers from 128 to 159 stand for: a page means the letters of Windows by them.
 const WINDOWS: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
 
@@ -290,6 +297,9 @@ impl<'a> Iterator for Attributes<'a> {
     }
 }
 
+/// The letters of the names that a value had so far.
+type Names<'a> = HashMap<&'a str, Option<Cow<'static, str>>>;
+
 /// A value with its entities as the letters they stand for.
 fn decoded(value: &str) -> Result<Cow<'_, str>, Unreadable> {
     if !value.contains('&') {
@@ -297,11 +307,12 @@ fn decoded(value: &str) -> Result<Cow<'_, str>, Unreadable> {
     }
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
+    let mut names = Names::new();
     while let Some(at) = rest.find('&') {
         let (before, from) = rest.split_at(at);
         out.push_str(before);
         let after = &from[1..];
-        let (length, letters) = entity(after)?;
+        let (length, letters) = entity(after, &mut names)?;
         if let Some(letters) = letters {
             out.push_str(&letters);
         } else {
@@ -314,7 +325,10 @@ fn decoded(value: &str) -> Result<Cow<'_, str>, Unreadable> {
 }
 
 /// How many bytes behind an ampersand belong to it, and the letters they stand for, if any.
-fn entity(after: &str) -> Result<(usize, Option<Cow<'static, str>>), Unreadable> {
+fn entity<'a>(
+    after: &'a str,
+    names: &mut Names<'a>,
+) -> Result<(usize, Option<Cow<'static, str>>), Unreadable> {
     let is_ended = |end: usize| after[end..].starts_with(';');
     if let Some(number) = after.strip_prefix('#') {
         let is_hex = number.starts_with(['x', 'X']);
@@ -337,11 +351,21 @@ fn entity(after: &str) -> Result<(usize, Option<Cow<'static, str>>), Unreadable>
     }
     let end = past(after, 0, |byte| byte.is_ascii_alphanumeric());
     let name = &after[..end];
-    if is_ended(end) {
-        return Ok((end + 1, named(name)));
+    let is_whole = is_ended(end);
+    if !is_whole && (after[end..].starts_with('=') || !OLD.contains(name)) {
+        return Ok((end, None));
     }
-    let is_old = !after[end..].starts_with('=') && OLD.split(' ').any(|old| old == name);
-    Ok((end, is_old.then(|| named(name)).flatten()))
+    let letters = match names.get(name) {
+        Some(letters) => letters.clone(),
+        None => {
+            let letters = named(name);
+            if names.len() < MOST_NAMES {
+                names.insert(name, letters.clone());
+            }
+            letters
+        }
+    };
+    Ok((end + usize::from(is_whole), letters))
 }
 
 /// The letters of an entity. The table is the one of the Markdown reader.
@@ -442,5 +466,21 @@ mod tests {
             }
         }
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    /// Each look into the table of names takes as long as reading a hundred letters.
+    #[test]
+    fn a_name_that_comes_again_is_not_looked_up_again() {
+        let start = std::time::Instant::now();
+        for (piece, letters) in [
+            ("&lt;", "<"),
+            ("&a;", "&a;"),
+            ("&a ", "&a "),
+            ("&lt ", "< "),
+        ] {
+            let value = decoded(&piece.repeat(1_000_000)).unwrap().into_owned();
+            assert!(value == letters.repeat(1_000_000), "{piece}");
+        }
+        assert!(start.elapsed().as_secs() < 6, "{:?}", start.elapsed());
     }
 }
