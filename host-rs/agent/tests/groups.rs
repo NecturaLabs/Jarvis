@@ -101,6 +101,16 @@ impl Tools {
         }
     }
 
+    /// Those of a chat window.
+    fn of_chat(settings: &str) -> Self {
+        let mut home = Self::new(settings);
+        let settings = home.home.place.settings().unwrap().values;
+        let (front, mode) = (Front::Acp, Mode::Normal);
+        let setup = Setup::of(front, mode, false, &settings, &home.home.place, "1");
+        home.tools = setup.unwrap().tools;
+        home
+    }
+
     fn call(&self, tool: &str, args: Value, request: Request) -> Result<Done, Failed> {
         let tool = self.tools.iter().find(|one| one.name == tool).unwrap();
         let groups = groups::all(&self.desk.values, &self.desk.place, "a");
@@ -626,4 +636,70 @@ fn steam_is_not_opened_for_a_game_unless_it_is_asked_for_again() {
     };
     let refused = Turn::new(&home, heard).binds("open_app", &call);
     assert_eq!(refused.unwrap_err().how, How::Refused);
+}
+
+#[test]
+fn a_report_is_changed_only_once_the_model_was_shown_all_that_changes() {
+    let home = Tools::of_chat("[files]\nworkspace = \"~/Work\"\n");
+    let folder = home.home.folder.path().join("Work/artifacts/plans");
+    let saved = || fs::read_to_string(folder.join("tea.html")).unwrap();
+    let section = |name: &str, text: &str| json!({"name": name, "icon": "steps", "content": text});
+    let report = json!({
+        "title": "Tea", "category": "plans", "kind": "plan", "status": "open",
+        "sections": [section("Pots", "Two of them."), section("Cups", "Six of them.")],
+    });
+    let path = "artifacts/plans/tea.html";
+    let shows = json!({"path": path});
+    let change = json!({"path": path, "sections": [section("Pots", "Three.")]});
+    let mut turn = Turn::new(&home, Request::default());
+    let bound = turn.binds("artifact_create", &report).unwrap();
+    // What runs, and what the audit log has, is the page itself.
+    assert!(!bound.contains_key("sections") && bound["content"].as_str().unwrap().contains("Six"));
+    let run = |turn: &Turn<'_>, tool: &str, args: &Args| {
+        turn.with(tool, args, |group, asked| group.run(asked))
+            .unwrap()
+    };
+    let made = run(&turn, "artifact_create", &bound);
+    assert_eq!(made.origin, "tool_status");
+    assert!(made.text.contains(path), "{}", made.text);
+
+    // Who wrote it knows it. Another conversation has to look first, and gets all of it.
+    let own = json!({"path": path, "status": "done"});
+    let own = turn.binds("artifact_update", &own).unwrap();
+    assert!(own["built"].is_string(), "what the page was made from");
+    let mut other = Turn::new(&home, Request::default());
+    let shows = shows.as_object().unwrap();
+    let mut looks = |reads: usize, origin: &str| {
+        let unseen = other.binds("artifact_update", &change).unwrap_err();
+        assert_eq!(unseen.how, How::Nudged, "{}", unseen.why);
+        other.with("artifact_list", shows, |group, asked| {
+            let shown = group.run(asked).unwrap();
+            assert_eq!(shown.origin, "file");
+            let start: String = shown.text.chars().take(reads).collect();
+            let read = format!("<data origin=\"{origin}\">{start}</data>");
+            group.delivered(asked, &read);
+        });
+    };
+    looks(40, "file");
+    looks(usize::MAX, "web");
+    looks(usize::MAX, "file");
+    let bound = other.binds("artifact_update", &change).unwrap();
+    run(&other, "artifact_update", &bound);
+    assert!(saved().contains("Three.") && saved().contains("Six of them."));
+
+    // It is another page now than the one that the first knows.
+    let stale = turn.binds("artifact_update", &change).unwrap_err();
+    assert_eq!(stale.how, How::Nudged, "{}", stale.why);
+    let mut args = bound;
+    args.insert("built".into(), "0".repeat(64).into());
+    let stale = turn.with("artifact_update", &args, |group, asked| group.run(asked));
+    assert_eq!(stale.unwrap_err().how, How::Failed);
+
+    let gone = run(&turn, "artifact_delete", shows);
+    assert_eq!(gone.text, format!("Deleted artifact {path}."));
+    let none = run(&turn, "artifact_list", &Args::new());
+    assert_eq!(
+        (&*none.text, &*none.origin),
+        ("No saved artifacts.", "tool_status")
+    );
 }

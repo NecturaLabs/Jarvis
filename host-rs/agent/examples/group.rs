@@ -4,7 +4,7 @@
 //! `{"tool", "args", "request": {…}, "message", "beside", "has_acted", "heard", "is_contained"}`, all but
 //! the first two left out where they are the usual ones. `request` is that of `contracts/cases/gate.json`.
 //! With `goes_on` it is a call of the same request as the one before. The model reads all of a result, or
-//! what `reads` says: so many characters of it.
+//! what `reads` says: so many characters of its text.
 //! The answer is a line, too: what the gate must know, the bound arguments, the summary, and the result
 //! or why there is none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
 
@@ -122,8 +122,9 @@ fn call(
         Err(failed) => Err(failed.clone()),
     };
     if let (Ok(bound), Ok(done)) = (&bound, &done) {
-        let read = format!("{}\n{}", inert(&done.text), done.note);
-        let read: String = read.chars().take(reads).collect();
+        let text: String = inert(&done.text).chars().take(reads).collect();
+        let origin = &done.origin;
+        let read = format!("<data origin=\"{origin}\">{text}</data>\n{}", done.note);
         group.delivered(&asked(bound), &read);
     }
     json!({
