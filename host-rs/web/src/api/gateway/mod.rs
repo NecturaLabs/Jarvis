@@ -7,6 +7,7 @@ mod calls;
 pub mod chat;
 mod messages;
 pub mod model;
+mod reports;
 mod trust;
 pub mod voice;
 mod words;
@@ -30,6 +31,8 @@ use tokio::{
 
 use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience, spotify};
 use crate::{door::Wanted, socket::Socket, store::devices::Holder, told};
+
+pub(super) use reports::whole as with_report;
 
 const PREFIX: &str = "/gateway/v1/";
 pub const USAGE: &str = "/gateway/v1/usage";
@@ -142,11 +145,11 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "wake") => Api::wake_info,
         (false, "vad/model") => Api::vad_model,
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
-        (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
+        (false, "workspace/file") => Api::file_with_report,
         (false, "workspace/download") => Api::download,
-        (true, "workspace/create") => Api::create_file,
-        (true, "workspace/update") => Api::update_file,
-        (true, "workspace/rename") => Api::rename_file,
+        (true, "workspace/create") => Api::create_or_build,
+        (true, "workspace/update") => Api::update_or_build,
+        (true, "workspace/rename") => Api::rename_no_page,
         (true, "workspace/delete" | "workspace/delete-if-current") => Api::delete_file,
         _ => return None,
     }))

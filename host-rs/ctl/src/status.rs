@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     line::{Asked, LINE},
-    performance,
+    performance, profile,
     strata::Server,
 };
 
@@ -32,14 +32,13 @@ pub fn answer(
     asked: &Asked,
     agent: bool,
     Settings { values, notes }: &Settings,
-    python: &Path,
+    place: &Place,
 ) -> Option<(String, u8)> {
-    let folders = Folders::of_user()?;
     if values["strata"]["mode"] != "local" {
         return None;
     }
     let strata = Strata::of(values, Mode::Normal);
-    let server = || Server::of(values, &strata, &Place::new(&folders, false, python)?);
+    let server = || Server::of(values, &strata, place);
     let (mut shown, runs) = match ask()? {
         Some(mut reply) => {
             if reply.shift_remove("ok")? != true {
@@ -58,12 +57,13 @@ pub fn answer(
         }
     };
     shown.insert("running".into(), runs.into());
-    // This process is in live, or it would not answer. A service in the sandbox is being moved.
+    // A service in the other profile is being moved.
+    let chosen = profile::name(place);
     let profile = shown.get("profile").and_then(Value::as_str);
-    let profile = profile.unwrap_or("live").to_owned();
+    let profile = profile.unwrap_or(chosen).to_owned();
     shown.insert("profile".into(), profile.clone().into());
-    if profile != "live" {
-        shown.insert("switching_to".into(), "live".into());
+    if profile != chosen {
+        shown.insert("switching_to".into(), chosen.into());
     }
     let mut lines = String::new();
     if asked.has("--performance") {
@@ -108,10 +108,9 @@ pub struct Settings {
 }
 
 /// The settings. `None` when they are wrong: Python says what is.
-pub fn settings() -> Option<Settings> {
+pub fn settings(place: &Place) -> Option<Settings> {
     let folders = Folders::of_user()?;
-    let file = folders.config.join("jarvis-host/config.toml");
-    let text = match fs::read_to_string(file) {
+    let text = match fs::read_to_string(place.settings_file()) {
         Err(missing) if missing.kind() == ErrorKind::NotFound => String::new(),
         read => read.ok()?,
     };

@@ -17,11 +17,15 @@ from typing import TYPE_CHECKING, Any, override
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import pytest
+import rust_reports
 from front_program import program
 
-from jarvis.config import ModelConfig
+from jarvis.config import ModelConfig, WebchatConfig
 from jarvis.config_tools import ToolsConfig
 from jarvis.model import StrataModel
+from jarvis_host.webchat import __main__ as entry
+from jarvis_host.webchat import artifact_api
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontServer
@@ -33,8 +37,6 @@ from jarvis_host.webchat.usage import Spent, UsageStore
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
-
-    import pytest
 
 type Line = tuple[tuple[str, object], ...]
 SITE = "https://chat.example.test"
@@ -171,13 +173,17 @@ def _seed(side: Side) -> None:
             site.terms().accept(user.profile, TERMS_VERSION)
         (site.root / "profiles" / user.profile).mkdir(parents=True)
     store.revoke_entry("google", "gone@example.com")
-    site.artifact_store().prepare()  # as the program has it done when it starts
     usage, now = site.usage_store(), time.time()
     replace(usage, clock=lambda: now).record(side.kept["tester profile"], Spent(1234, 56, 1000))
     usage.record_transfer(side.kept["tester profile"], "upload", 5000)
     damaged = site.root / "profiles" / side.kept["discord profile"] / "web-preferences.json"
     damaged.write_text('{"theme": "dark", "version": 9}')
     damaged.chmod(0o600)
+
+
+def _link(store: AuthStore, spotify: str, *, rust: bool) -> SpotifyLink | None:
+    tools = ToolsConfig(spotify="rust" if rust else "python")  # never the installed program
+    return SpotifyLink("a client", store, tools, stand_in=spotify) if spotify else None
 
 
 @contextmanager
@@ -198,8 +204,6 @@ def serving(
     auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
     google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)
     usage = UsageStore(root / "usage.sqlite3", owner=store.is_owner)
-    tools = ToolsConfig(spotify="rust" if rust else "python")  # never the installed program
-    link = SpotifyLink("a client", store, tools, stand_in=spotify) if spotify else None
     site = Site(
         SITE,
         root,
@@ -208,9 +212,10 @@ def serving(
         page=PAGE,
         google=google,
         usage=usage,
-        spotify=link,
+        spotify=_link(store, spotify, rust=rust),
     )
-    backend = Server(0, site)
+    backend = entry.listener(0, site, None, WebchatConfig(server="python"))
+    assert isinstance(backend, Server)
     port = backend.server_address[1]
     backend.site = replace(backend.site, loopback=f"http://127.0.0.1:{port}")
     side = Side(port, backend.site, [])
@@ -225,7 +230,9 @@ def serving(
     _seed(side)
     running = FrontServer(program(), backend, [backend.socket]) if rust else backend
     side.front = running if isinstance(running, FrontServer) else None
-    with running:
+    reports = rust_reports.reports()
+    with running, pytest.MonkeyPatch.context() as patched:
+        patched.setattr(artifact_api, "builder", lambda: reports)
         thread = threading.Thread(target=running.serve_forever, daemon=True)
         thread.start()
         try:

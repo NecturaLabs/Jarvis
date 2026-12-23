@@ -4,18 +4,15 @@
 
 use std::{collections::HashSet, time::Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jarvis_reports::{Report, SCRIPT, STYLE, Wrong, call, create, read, update};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 const SAMPLES: [&str; 3] = [
     include_str!("samples/report.json"),
     include_str!("samples/plan.json"),
     include_str!("samples/charts.json"),
-];
-/// The designs that the model copied before our code filled them.
-const DESIGNS: [&str; 2] = [
-    include_str!("../../../packages/jarvis/src/jarvis/prompts/templates/artifact-report.html"),
-    include_str!("../../../packages/jarvis/src/jarvis/prompts/templates/artifact-plan.html"),
 ];
 const HOSTILE: &[&str] = &[
     "<script>alert(1)</script>",
@@ -117,6 +114,15 @@ fn assert_harmless(page: &str, of: &str) {
     );
     assert_eq!(page.matches("<!--").count(), 1, "{of:?}");
     assert_eq!(page.matches("-->").count(), 1, "{of:?}");
+    // The servers send each of these tags as a comment, also in the page's own comment.
+    let small = page.to_lowercase();
+    for tag in ["<link", "<iframe", "<frame", "<object", "<embed"] {
+        assert!(!small.contains(tag), "{of:?}: {tag}");
+    }
+    assert_eq!(small.matches("<meta").count(), METAS.len(), "{of:?}");
+    for meta in METAS {
+        assert_eq!(page.matches(meta).count(), 1, "{of:?}: {meta}");
+    }
     let mut ids = HashSet::new();
     for (name, attributes) in &elements {
         for (attribute, value) in attributes {
@@ -160,6 +166,13 @@ fn assert_harmless(page: &str, of: &str) {
     }
 }
 
+/// The only ones that a shown document may have: `document.closed` in `contracts/pages.json`.
+const METAS: [&str; 3] = [
+    r#"<meta charset="utf-8">"#,
+    r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#,
+    r#"<meta name="color-scheme" content="light dark">"#,
+];
+
 /// The titles of marks in drawings.
 fn titles(page: &str) -> usize {
     page.matches("<title>").count() - 1
@@ -185,7 +198,8 @@ fn assert_all_is_shown(page: &str, of: &str) {
         shown.push_str(after);
     }
     let words = |text: &str| -> HashSet<String> {
-        text.split(|c: char| !c.is_alphanumeric())
+        text.replace('\u{202e}', "") // nobody sees it, so no page has it
+            .split(|c: char| !c.is_alphanumeric())
             .map(str::to_owned)
             .collect()
     };
@@ -268,14 +282,6 @@ fn hostile_content_is_text_wherever_it_stands() {
 
 #[test]
 fn a_page_has_our_script_and_style_alone() {
-    for design in DESIGNS {
-        assert_eq!(
-            design
-                .matches(&format!("<script>{SCRIPT}</script>"))
-                .count(),
-            1
-        );
-    }
     for sample in SAMPLES {
         let page = page(serde_json::from_str(sample).unwrap()).unwrap();
         assert_eq!(
@@ -290,6 +296,69 @@ fn a_page_has_our_script_and_style_alone() {
         assert_all_is_shown(&page, "a sample");
         assert!(!page.contains("NaN") && !page.contains("inf "));
     }
+}
+
+/// The scripts of pages that are saved already, ours included. A changed script gets a line of its own here and in
+/// `contracts/pages.json`; no line goes, or the pages made with it stop working.
+const SAVED: [&str; 1] = ["sha256-zKX5OxnC72zdnlDIxm3x5ogNDp2lPoXRyVYUOfHYhI8="];
+
+#[test]
+fn the_servers_let_our_scripts_run() {
+    let pages: Value = serde_json::from_str(jarvis_contracts::PAGES).unwrap();
+    // A tag added to this list belongs in `assert_harmless` too.
+    let closed = pages["document"]["closed"].as_array().unwrap();
+    let named = closed.iter().filter_map(Value::as_str);
+    let (metas, others): (Vec<_>, Vec<_>) = named.partition(|tag| tag.starts_with("meta"));
+    assert_eq!(others, ["link", "iframe", "frame", "object", "embed"]);
+    assert_eq!(metas.len(), 1);
+    let known = pages["document"]["scripts"].as_array().unwrap();
+    let ours = format!("sha256-{}", STANDARD.encode(Sha256::digest(SCRIPT)));
+    assert!(SAVED.contains(&&*ours), "{ours} is new");
+    for script in SAVED {
+        assert!(known.contains(&json!(script)), "{script} is not known");
+    }
+}
+
+#[test]
+fn a_page_loads_nothing_and_its_links_open_apart() {
+    for sample in SAMPLES {
+        let page = page(serde_json::from_str(sample).unwrap()).unwrap();
+        let shown = page.replace(SCRIPT, "").replace(STYLE, "");
+        let shown = &shown[..shown.find("<!-- jarvis-report").unwrap()];
+        for tag in [
+            "<link",
+            "<iframe",
+            "<object",
+            "<embed",
+            "<base",
+            "<form",
+            "<img",
+            "<video",
+            "<audio",
+            "<source",
+            " src=",
+            " integrity=",
+            "@import",
+        ] {
+            assert!(!shown.contains(tag), "{tag}");
+        }
+        for link in shown.split("<a ").skip(1) {
+            let link = &link[..link.find('>').unwrap()];
+            assert!(
+                link.contains("href=\"#")
+                    || link.contains("target=\"_blank\"")
+                        && link.contains("rel=\"noopener noreferrer\""),
+                "{link}"
+            );
+        }
+    }
+    let linked = "[a](https://example.com/a) <link rel=x href=y> ![b](https://example.com/b.png) [c](mailto:a@example.com)";
+    let page = page(json!({"kind": "report", "title": "x", "sections": [
+        {"name": "A", "icon": "summary", "content": linked}
+    ]}))
+    .unwrap();
+    assert_eq!(page.matches("target=\"_blank\"").count(), 3);
+    assert!(!page.contains("<link"));
 }
 
 #[test]
@@ -405,7 +474,7 @@ fn an_update_changes_what_it_names_and_nothing_else() {
 #[test]
 fn only_an_untouched_page_of_ours_is_read() {
     let page = page(serde_json::from_str(SAMPLES[0]).unwrap()).unwrap();
-    let edited = Wrong("This page was edited by hand since Jarvis built it.".into());
+    let edited = Wrong("This page is not a report or plan as Jarvis built it.".into());
     assert_eq!(
         read(&page.replacen("Moderate", "Certain", 1)).unwrap_err(),
         edited
@@ -419,14 +488,11 @@ fn only_an_untouched_page_of_ours_is_read() {
     for other in [
         "",
         "<!doctype html><p>x",
-        DESIGNS[0],
+        "<!doctype html><script>1</script>",
         before,
         &format!("{page}<script>1</script>"),
     ] {
-        assert_eq!(
-            read(other).unwrap_err().0,
-            "This page is not a report or plan that Jarvis built."
-        );
+        assert_eq!(read(other).unwrap_err().0, edited.0);
     }
 }
 
@@ -638,4 +704,78 @@ fn the_tool_program_calls_it_by_name() {
         "The fields of the report do not have the form of the tool."
     );
     assert_eq!(call("report_delete", json!({})), None);
+}
+
+/// What a visitor is sent holds only what the page shows: the comment stays with the owner.
+#[test]
+fn a_shown_page_carries_nothing_of_what_it_was_made_from() {
+    for content in [
+        "Hello.\n\n[&x;]: &salary;&is;&4111; \"&hunter2;\"",
+        "| a | b |\n|---|---|\n| 1 | 2 | &secret; &word; |",
+        "1. one\n555123456. two",
+        "Hello.\n\n[☃]: ☃☃🔑",
+        "Bob is here.\n\n[Bob]: Alice.is.secret \"Alice does like Bob\"",
+        "```chart\n{\"type\":\"bar\",\"labels\":[\"a\"],\"series\":[{\"values\":[1.000000000000000000005551234567]}]}\n```",
+    ] {
+        let made = page(report("report", content)).unwrap();
+        let shown = jarvis_reports::shown(&made).unwrap();
+        assert!(!shown.contains("jarvis-report") && !shown.contains("<!--"));
+        assert_eq!(made.split_once("\n<!-- jarvis-report").unwrap().0, shown);
+        assert!(!shown.contains("5551234567"), "{content}");
+    }
+}
+
+/// Whoever knows the digest can write a page that is read. What is sent is built anew all the same.
+#[test]
+fn a_forged_page_is_sent_as_our_code_builds_it() {
+    let made = page(report("report", "Text.")).unwrap();
+    let (honest, comment) = made.split_once("\n<!-- jarvis-report ").unwrap();
+    let source =
+        &comment[comment.find("\"report\":").unwrap() + 9..comment.len() - "} -->\n".len()];
+    let body = "<!doctype html><script>alert(1)</script>";
+    let digest = Sha256::digest(format!("{body}{source}"));
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let forged =
+        format!("{body}\n<!-- jarvis-report {{\"digest\":\"{digest}\",\"report\":{source}}} -->\n");
+    assert!(jarvis_reports::read(&forged).is_ok());
+    assert_eq!(jarvis_reports::shown(&forged).unwrap(), honest);
+    assert!(jarvis_reports::shown("<p>not ours").is_err());
+}
+
+#[test]
+fn letters_that_nobody_sees_are_left_out() {
+    let hidden = "a\u{e0041}\u{e0042}b\u{200b}c\u{202e}d\u{2063}e\u{e0101}f\u{3164}g\u{200d}\u{200d}\u{200c}h";
+    let shown = jarvis_reports::shown(&page(report("report", hidden)).unwrap()).unwrap();
+    assert!(shown.contains("abcdefgh"), "{shown}");
+    // One for each letter would do for a message, too.
+    let one_each = [
+        "\u{fe00}", "\u{fe0d}", "\u{fe0f}", "\u{200c}", "\u{200d}", "\u{200e}",
+    ];
+    for unseen in one_each {
+        for words in ["Plain", "שלום\u{fe00}", "1 2", "字体"] {
+            if words.starts_with('ש') && unseen == "\u{200e}" {
+                continue; // has an effect there
+            }
+            let carrying: String = words.chars().map(|c| format!("{c}{unseen}")).collect();
+            for content in [carrying.clone(), format!("```py\n{carrying}\n```")] {
+                let shown = shown_of(&content);
+                assert!(!shown.contains(unseen), "{unseen:?} in {words}");
+            }
+        }
+    }
+    for kept in [
+        "👩\u{200d}💻 ❤\u{fe0f}\u{200d}🔥 1\u{fe0f}\u{20e3} ☺\u{fe0e}",
+        "שלום\u{200f} C++\u{200e} \u{200f}(1)",
+        "می\u{200c}خواهم क\u{94d}\u{200d}ष",
+    ] {
+        assert!(shown_of(kept).contains(kept), "{kept}");
+        assert!(
+            shown_of(&format!("```py\n{kept}\n```")).contains('\u{200d}')
+                == kept.contains('\u{200d}')
+        );
+    }
+}
+
+fn shown_of(content: &str) -> String {
+    jarvis_reports::shown(&page(report("report", content)).unwrap()).unwrap()
 }

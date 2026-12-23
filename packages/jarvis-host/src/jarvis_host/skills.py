@@ -380,7 +380,9 @@ _WEB_PURPOSES = {
         "Auth, access, permissions, login, passwords, tokens, keys, secrets, untrusted input, "
         "file I/O or network code; skip ordinary edits/lookups."
     ),
-    "frontend-design": "Design/plan/redesign UI (even one sentence/no files); skip bug fixes.",
+    "frontend-design": (
+        "Design/plan/redesign UI (even one sentence/no files); skip bug fixes, reports."
+    ),
     "rendered-ui": "Audit/verify rendered UI, controls or keyboard behavior.",
     "files": "Find, read or edit workspace docs outside code/security.",
     "web-research": "Multi-source web research with citations; skip standalone facts/advice.",

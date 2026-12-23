@@ -4,7 +4,6 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
-from jarvis.artifacts import ARTIFACT_TEMPLATES, load_artifact_template
 from jarvis.operations import (
     FileReference,
     Operation,
@@ -48,9 +47,9 @@ class SiteTools:
         """Offer a closed set of server operations without accepting account identifiers."""
         return Operation(
             "site_manage",
-            "List/inspect Sites, load report/plan sidebar HTML (template), stage final build "
-            f"after checks, or resume expired site ({DEFAULT_TTL_HOURS}h default, "
-            f"{MAX_TTL_HOURS}h max).",
+            "Build and host a web app, or a page that needs its own design, as a Site: list, "
+            "inspect, stage the final build after checks, or resume an expired one "
+            f"({DEFAULT_TTL_HOURS}h default, {MAX_TTL_HOURS}h max).",
             {
                 "type": "object",
                 "properties": {
@@ -59,7 +58,6 @@ class SiteTools:
                         "enum": [
                             "list",
                             "inspect",
-                            "template",
                             "build",
                             "resume",
                             "rename",
@@ -69,7 +67,6 @@ class SiteTools:
                             "stop",
                         ],
                     },
-                    "template": {"type": "string", "enum": list(ARTIFACT_TEMPLATES)},
                     "id": {"type": "string", "pattern": SITE_ID},
                     "path": {"type": "string", "maxLength": 512, "minLength": 1},
                     "title": {"type": "string", "maxLength": 200, "minLength": 1},
@@ -107,11 +104,6 @@ class SiteTools:
                     for row in self.rows
                 ),
             )
-        if action == "template":
-            kind = args.get("template")
-            if not isinstance(kind, str) or kind not in ARTIFACT_TEMPLATES:
-                raise OperationRefusedError(f"Choose template: {', '.join(ARTIFACT_TEMPLATES)}.")
-            return Result(load_artifact_template(kind))
         row = next((r for r in self.rows if r["id"] == args.get("id")), None)
         if row is None and (action != "build" or "id" in args):
             raise OperationRefusedError("List Sites and use the matching site ID.")

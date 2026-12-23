@@ -1,8 +1,8 @@
 //! Reports and plans: the model gives the facts and Markdown, and this library writes the page.
 //!
 //! Script, style and frame are always the ones here, so nothing of the model's can add to them. A page
-//! carries what it was made from in a comment, which `read` finds and `update` changes. A shared page
-//! is public, so that comment holds nothing the page does not show.
+//! carries what it was made from in a comment, which `read` finds and `update` changes. Others only get
+//! what `shown` writes: the page built anew, without that comment.
 
 mod chart;
 mod code;
@@ -25,11 +25,18 @@ const LARGEST_PAGE: usize = LIMITS.at("artifact").at("bytes").whole();
 const ICONS: [&str; 12] = CHOICES.at("section_icon").names();
 const COMMENT: &str = "\n<!-- jarvis-report ";
 const COMMENT_END: &str = " -->\n";
-const TOOLS: [&str; 3] = ["report_create", "report_read", "report_update"];
+const TOOLS: [&str; 4] = [
+    "report_create",
+    "report_read",
+    "report_show",
+    "report_update",
+];
 
 /// Why there is no page, in a sentence for the model.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Wrong(pub String);
+
+const NOT_BUILT: &str = "This page is not a report or plan as Jarvis built it.";
 
 impl Wrong {
     fn new(why: impl Into<String>) -> Self {
@@ -125,7 +132,8 @@ pub fn create(report: Report) -> Result<String> {
     Ok(page + &comment)
 }
 
-/// Returns what a page of `create` was made from, unless somebody edited the page since.
+/// Returns what a page of `create` was made from, unless somebody edited the page since. A forged page
+/// gives fields that `create` takes, too.
 pub fn read(page: &str) -> Result<Report> {
     #[derive(Deserialize)]
     struct Kept<'a> {
@@ -133,17 +141,22 @@ pub fn read(page: &str) -> Result<Report> {
         #[serde(borrow)]
         report: &'a serde_json::value::RawValue,
     }
-    let not_ours = || Wrong::new("This page is not a report or plan that Jarvis built.");
+    let not_ours = || Wrong::new(NOT_BUILT);
     let (before, kept) = page.rsplit_once(COMMENT).ok_or_else(not_ours)?;
     let kept = kept.strip_suffix(COMMENT_END).ok_or_else(not_ours)?;
     let kept: Kept<'_> = serde_json::from_str(kept).map_err(|_| not_ours())?;
     let source = kept.report.get();
     if kept.digest != digest(before, source) {
-        return Err(Wrong::new(
-            "This page was edited by hand since Jarvis built it.",
-        ));
+        return Err(not_ours());
     }
-    serde_json::from_str(source).map_err(|_| not_ours())
+    let report = serde_json::from_str(source).map_err(|_| not_ours())?;
+    checked(report).map_err(|_| not_ours())
+}
+
+/// The page as others get it, built anew from what `page` was made from and without that. So nothing in
+/// the file itself is trusted, and nothing leaves that the page does not show.
+pub fn shown(page: &str) -> Result<String> {
+    page::written(&read(page)?)
 }
 
 /// Writes a page of `create` again with `changes` in it.
@@ -214,27 +227,54 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
         changes: Value,
     }
     let done = match name {
-        "report_create" => form(args)
+        "report_create" => within(args)
+            .and_then(form)
             .and_then(create)
             .map(|page| json!({"page": page})),
         "report_read" => form::<Read>(args)
             .and_then(|args| read(&args.page))
             .map(|report| json!({"report": report})),
+        // A page of somebody else is an answer here, not a failure.
+        "report_show" => form::<Read>(args).map(|args| json!({"page": shown(&args.page).ok()})),
         "report_update" => form::<Update>(args)
-            .and_then(|args| update(&args.page, form(args.changes)?))
+            .and_then(|args| update(&args.page, form(within(args.changes)?)?))
             .map(|page| json!({"page": page})),
         _ => return None,
     };
     Some(match done {
         Ok(done) => json!({"done": done}),
-        Err(Wrong(text)) => json!({"failed": {"kind": "operation", "text": text}}),
+        // Python says what to do instead, as it knows the names of the tools.
+        Err(Wrong(text)) => {
+            let kind = if text == NOT_BUILT {
+                "not_built"
+            } else {
+                "operation"
+            };
+            json!({"failed": {"kind": kind, "text": text}})
+        }
     })
 }
 
-/// Its message names only fields: never what they hold.
+/// Fields that are not longer than any report, as `jarvis_host/reports.py` measures them. Looked at before
+/// anything is made of them.
+fn within(fields: Value) -> Result<Value> {
+    let most = LIMIT.at("all_bytes").whole();
+    if fields.to_string().len() > most {
+        return Err(Wrong::new(format!(
+            "The report is longer than {most} bytes. Shorten it, or make two of it."
+        )));
+    }
+    Ok(fields)
+}
+
+/// Its message names only fields: never what they hold. A list is no form, though serde takes one.
 fn form<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
-    serde_json::from_value(value)
-        .map_err(|_| Wrong::new("The fields of the report do not have the form of the tool."))
+    let form = if value.is_object() {
+        serde_json::from_value(value).ok()
+    } else {
+        None
+    };
+    form.ok_or_else(|| Wrong::new("The fields of the report do not have the form of the tool."))
 }
 
 fn checked(report: Report) -> Result<Report> {
@@ -340,8 +380,9 @@ fn plain(text: &str) -> String {
 }
 
 fn line(text: &str) -> String {
-    let words: Vec<_> = text.split_whitespace().collect();
-    plain(&words.join(" "))
+    let kept = |c: &char| c.is_whitespace() || !c.is_control();
+    let text: String = text.chars().filter(kept).collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// JSON that no comment, element or entity can begin or end in.

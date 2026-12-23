@@ -41,7 +41,7 @@ Paths are relative to either Python package.
 - `client/`: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py`, `office.py`; `research.py`: gateway lookups.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
-  `gateway_voice.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
+  `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
   `wake_listen.py`: wake words (ADR 0062).
 
 ### Voice pipeline
@@ -144,7 +144,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py` | Run them. | Pass the environment; retry a refusal. |
+| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
 | `enginechoice.py`, `engineagent.py`, `enginegiven.py`, `enginecalls.py`, `enginetold.py`, `enginerequest.py` | Voice engine. | Act on its word alone. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
@@ -180,7 +180,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `acp.py` | `jarvisctl acp`: Jarvis as an ACP agent on stdio (ADR 0023). | Write non-protocol output; make a second agent. |
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
-| `artifacts.py` | `artifact_*` tools: saved workspace artifacts sorted under `artifacts/`. | Follow symlinks or write outside `artifacts/`. |
+| `artifacts.py` | `artifact_*` tools: workspace artifacts under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
 | `posixutil.py` | Cross-OS wrappers for POSIX file flags, permissions and advisory locks. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py` | `ScheduleOps`: reminders and scheduled requests. | Say or run a job; write a unit or cron line. |
@@ -213,11 +213,11 @@ See [PC operations](reference/pc-tools.md).
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a screen condition watched. | Act, run a tool or keep a picture. |
 | `pc/processes.py` | List and stop programs. | Stop by name or pattern. |
-| `pc/shell.py`, `rustshell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
+| `pc/shell.py`, `rustshell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for others. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py`, `rustcoding.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
 | `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope. | Stop another scope's; leave a server open to the network. |
-| `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
+| `pc/ownerrequest.py` | `refuse_unless_owner`: the owner-only refusal. | Run for anyone else. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what nears its limit, then specs. | Start a program. |
 | `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
@@ -238,8 +238,8 @@ See [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
-| `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
-| `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
+| `files.py`, `textfiles.py` | Atomic writes, text decoding. | |
+| `pictures.py` | `Picture`, `prepare`: decoded safely, shrunk. | |
 | `redact.py`, `archivezip.py` | Secrets masked in the audit log; its export. | Mask what the model reads. |
 | `secretfile.py` | `write_private`, `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
