@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Final
 
@@ -25,7 +24,7 @@ from jarvis.callgate import ApprovedCall, Failed
 from jarvis.contract import TEXTS
 from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.jsonutil import obj
-from jarvis.operations import ArgumentError, Result, cut_inert, handling, validate_args
+from jarvis.operations import ArgumentError, Result, cut_inert, validate_args
 from jarvis.policy import TRUSTED_ORIGINS, Origin, action_hash
 from jarvis_host import enginelink
 from jarvis_host.enginegiven import EngineGiven, Work
@@ -249,8 +248,7 @@ class EngineCalls(EngineGiven):
 
     def _switch(self, result: Result, hooks: Hooks, turn: TurnState) -> Result:
         """Move Jarvis to the mode the call asked for: the request is answered again there."""
-        with handling(turn.request) if turn.request is not None else contextlib.nullcontext():
-            refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
+        refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
         if refused:
             return Result(
                 f"The switch was not made: {refused} Go on with the request in {self._mode} mode, "

@@ -157,11 +157,17 @@ class Both:
         return self.left(code, said.out, err)
 
     @contextlib.contextmanager
-    def running(self, *words: str) -> Generator[subprocess.Popen[str]]:
+    def running(
+        self, *words: str, start_new_session: bool = False
+    ) -> Generator[subprocess.Popen[str]]:
         """Start the program and leave it running."""
         command = [NAMED, "command", str(self.environment), *words]
         with subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=start_new_session,
         ) as run:
             try:
                 yield run
@@ -350,6 +356,23 @@ def test_a_switch_that_is_told_to_stop_is_made_whole_or_not_begun(
         if not reached:
             break
     assert codes[-1] == 0
+
+
+def test_ctrl_c_does_not_reach_what_restarts_the_server(both: Both) -> None:
+    both.make(STARTS["normal"])
+    begun, go_on = (both.machine.folder / name for name in ("begun", "go-on"))
+    both.machine.keep("try-restart.does", 'echo >"$here/begun"\nread -r _ <"$here/go-on"')
+    os.mkfifo(go_on)
+    with both.running("model", "coding", start_new_session=True) as run:
+        until = time.monotonic() + 10
+        while not begun.exists():
+            assert time.monotonic() < until
+            time.sleep(0.01)
+        os.killpg(run.pid, signal.SIGINT)  # as a terminal does, to all that it runs
+        time.sleep(0.1)
+        go_on.write_text("\n", encoding="utf-8")
+        assert run.wait(10) == 0
+    assert _stands(both) == "coding"
 
 
 def test_a_kill_at_any_moment_leaves_a_whole_switch_or_a_note(both: Both) -> None:

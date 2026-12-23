@@ -12,7 +12,8 @@ import os
 import sys
 from typing import TYPE_CHECKING, Any, Final, override
 
-from jarvis import paths
+from jarvis import paths, profiles
+from jarvis.audit import AuditLog
 from jarvis.gatewire import request_fields
 from jarvis.operations import OperationError, OperationRefusedError, Result, current_request
 from jarvis_host.modes import Mode, Switched, Switcher, read_state
@@ -76,7 +77,10 @@ class RustSwitcher(Switcher):
                     rehold()
                     return {"go": True}
                 case "audit":
-                    self.audit.record(told["event"], **told["about"])
+                    # As `ramguard` writes its refusals: in the log without who asked.
+                    refused = told["event"] == "ram_refused"
+                    log = AuditLog(paths.audit_file()) if refused else self.audit
+                    log.record(told["event"], **told["about"])
                 case _ if told["type"] == "started":
                     say(told["text"])
                 case _:
@@ -125,7 +129,7 @@ def switch_profile(tools: ToolsConfig | None, to: str) -> Result | None:
     """
     if tools is None or (program := _program(tools)) is None:
         return None
-    asked = {"profile": to}
+    asked, was = {"profile": to}, profiles.chosen()
     try:
         done = program.call(
             "switch_profile", asked, session=SESSION, within=PROFILE_S, setting=_setting()
@@ -134,8 +138,15 @@ def switch_profile(tools: ToolsConfig | None, to: str) -> Result | None:
         done = {}
     if done is None:
         return None
-    if not done:  # it may have chosen the profile, and not have left the note
-        raise OperationError(said("profile_failed"))
+    if not done:
+        # It ended in the middle of it. The profile that is chosen now holds, and the voice service
+        # restarts into it, also without the note.
+        LOG.warning("jarvis-tools ended during a switch of the profile")
+        if profiles.chosen() != to:
+            raise OperationError(said("profile_failed"))
+        if was == to:
+            return Result(said("profile_same", to=to))
+        return Result(said("profile_switched", to=to), spoken=said("profile_spoken", to=to))
     if (failed := done.get("failed")) is not None:
         if failed["kind"] == "refused":
             raise OperationRefusedError(failed["text"])
