@@ -86,6 +86,12 @@ describe("the working line", () => {
       .toContain('aria-hidden="true">42 min</span>');
   });
 
+  test("while the model loads, it does not say that it thinks", () => {
+    const html = renderToStaticMarkup(<RunStatus live={live({ startedAt: Date.now(), starting: true })} stepRunning={false} />);
+    expect(html).toContain("Waiting for the model to start…");
+    expect(html).not.toContain("Thinking");
+  });
+
   test("in line, it says what the request waits for", () => {
     const html = renderToStaticMarkup(<RunStatus live={live({ queuedPlace: 1 })} stepRunning={false} />);
     expect(html).toContain("Waiting for the model: Jarvis is finishing a step for someone else");
