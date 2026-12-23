@@ -58,7 +58,7 @@ fn sweep(root: &Path) {
             continue;
         }
         let folder = folder.path();
-        for one in waiting(&folder) {
+        for one in files_in(&folder, |kind| is_picture(kind) || kind == "tmp") {
             if one.since.elapsed().is_ok_and(|age| age > LONGEST) {
                 let _ = files::remove(&one.file); // the next upload tries again
             }
@@ -68,13 +68,21 @@ fn sweep(root: &Path) {
 }
 
 fn waiting(folder: &Path) -> Vec<Waiting> {
+    files_in(folder, is_picture)
+}
+
+fn is_picture(kind: &str) -> bool {
+    KINDS.iter().any(|(_, known)| *known == kind)
+}
+
+/// The files of a folder whose name ends in what `is_wanted` says.
+fn files_in(folder: &Path, is_wanted: impl Fn(&str) -> bool) -> Vec<Waiting> {
     let read = |file: io::Result<fs::DirEntry>| {
         let file = file.ok()?;
         let info = file.metadata().ok()?; // of a link itself
         let path = file.path();
-        let kind = path.extension()?.to_str()?;
-        let is_picture = info.is_file() && KINDS.iter().any(|(_, known)| *known == kind);
-        is_picture.then_some(Waiting {
+        let is_one = info.is_file() && is_wanted(path.extension()?.to_str()?);
+        is_one.then_some(Waiting {
             since: info.modified().ok()?,
             bytes: info.len(),
             file: path,
@@ -145,6 +153,12 @@ mod tests {
         fs::create_dir(uploads.join("other")).unwrap();
         fs::write(uploads.join("other/notes.txt"), "x").unwrap();
         old(&uploads.join("other/notes.txt"), 2 * LONGEST);
+        // What a picture is called until all of it is written, by either server.
+        for half in ["a.png.12.tmp", ".b.jpg.x1.tmp", "c.png.13.tmp"] {
+            fs::write(uploads.join("other").join(half), "x").unwrap();
+        }
+        old(&uploads.join("other/a.png.12.tmp"), 2 * LONGEST);
+        old(&uploads.join("other/.b.jpg.x1.tmp"), 2 * LONGEST);
         keep(&root.0, "q", &picture(1)).unwrap().unwrap();
         let mut left: Vec<_> = fs::read_dir(&uploads)
             .unwrap()
@@ -152,7 +166,10 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["other", "q"]);
-        assert!(uploads.join("other/notes.txt").exists());
+        let left = fs::read_dir(uploads.join("other")).unwrap();
+        let mut left: Vec<_> = left.map(|one| one.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["c.png.13.tmp", "notes.txt"]);
     }
 
     #[test]
