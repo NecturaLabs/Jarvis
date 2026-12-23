@@ -300,9 +300,9 @@ def test_failures_of_speech_are_said_the_same(
         monkeypatch.setattr(Speech, "say", fails)
         monkeypatch.setattr(Speech, "say_pieces", fails)
         monkeypatch.setattr(Speech, "preview_voice", fails)
-        those = steps[:1] if error is OSError else steps[: 3 if error is SpeechBusyError else 4]
+        those = steps[:1] if error is OSError else steps
         seen.append([_status(_alike(pairs, step, error)) for step in those])
-    assert seen == [[429, 429, 200], [422, 503, 200, 404], [500]]
+    assert seen == [[429, 429, 200, 429], [422, 503, 200, 404], [500]]
 
 
 def _socket(pair: Pair, path: str, who: str = "tester") -> WebSocket:

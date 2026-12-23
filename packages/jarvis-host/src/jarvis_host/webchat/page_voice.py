@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 
 from jarvis import contract
 from jarvis_host.webchat import runs
-from jarvis_host.webchat.speech import HERE, WAV, SpeechBusyError, SpeechError
+from jarvis_host.webchat.speech import HERE, WAV, SpeechBusyError, SpeechError, reason
 from jarvis_host.webchat.workspace_api import Answer
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ def transcribed(speech: Speech, root: Path, data: bytes, worker: Worker = HERE) 
 
 def not_kept(why: OSError) -> Answer:
     """Say that a recording could not be received or kept. The log gets no path."""
-    LOG.warning("A web recording could not be received or kept: %s", why)
+    LOG.warning("A web recording could not be received or kept: %s", reason(why))
     return Answer.error(HTTPStatus.INTERNAL_SERVER_ERROR, SAID["not_kept"])
 
 
@@ -49,6 +49,8 @@ def sample(speech: Speech | None, voice: str, worker: Worker = HERE) -> Answer:
         return Answer.error(HTTPStatus.NOT_FOUND, SAID["no_samples"])
     try:
         return Answer(HTTPStatus.OK, data=speech.preview_voice(voice, worker), mime=WAV)
+    except SpeechBusyError:
+        return Answer.error(HTTPStatus.TOO_MANY_REQUESTS, SAID["speaking"])
     except SpeechError:
         return Answer.error(HTTPStatus.NOT_FOUND, SAID["no_sample"])
 

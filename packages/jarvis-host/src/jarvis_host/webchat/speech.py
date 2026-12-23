@@ -71,6 +71,8 @@ MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already sh
 # reply of `MAX_SPOKEN_CHARS` takes well under this on the CPU; past it, the reply is spoken anew.
 STREAM_WAIT_S: float = contract.LIMITS["speech"]["streamed_s"]
 _CLIP = re.compile(r"[0-9a-f]{32}")
+# A recording or its words, also one that `_write_new` was stopped in the middle of.
+_PENDING_FILE = re.compile(r".+\.(?:wav|txt)(?:\.[0-9a-f]{32})?")
 WAV = "audio/wav"
 OPUS = "audio/ogg; codecs=opus"
 STOP_POLL_S = 0.25  # how often who waits for the voice looks whether it still has to
@@ -118,6 +120,11 @@ class _Here:
 
 
 HERE: Worker = _Here()
+
+
+def reason(why: Exception) -> str:
+    """Return what the log says of a failure: an `OSError`'s own words also name the file."""
+    return (why.strerror if isinstance(why, OSError) else None) or str(why)
 
 
 def audio_format(value: object) -> str | None:
@@ -351,13 +358,21 @@ class Speech:
 
     @staticmethod
     def keep_pending(root: Path, pcm: bytes, words: str) -> str:
-        """Keep a recording and its words until its request is sent; return its clip."""
+        """Keep a recording and its words until its request is sent; return its clip.
+
+        Raises:
+            OSError: it could not be kept, and nothing of it was.
+        """
         clip = uuid4().hex
         pending = _speech_dir(root, PENDING)
         try:
             _expire(pending)
             _write_new(pending, f"{clip}.wav", wav_bytes(pcm, RATE))
-            _write_new(pending, f"{clip}.txt", words.encode())
+            try:
+                _write_new(pending, f"{clip}.txt", words.encode())
+            except OSError:  # nobody hears of the clip
+                os.unlink(f"{clip}.wav", dir_fd=pending)
+                raise
             _trim_pending(pending)
         finally:
             os.close(pending)
@@ -859,7 +874,7 @@ def _expire(pending: int) -> None:
     os.lseek(pending, 0, os.SEEK_SET)
     with os.scandir(pending) as entries:
         for entry in entries:
-            if not entry.name.endswith((".wav", ".txt")):
+            if not _PENDING_FILE.fullmatch(entry.name):
                 continue
             with contextlib.suppress(OSError):
                 if entry.is_file(follow_symlinks=False) and (
