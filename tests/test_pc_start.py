@@ -60,7 +60,7 @@ class Desktop:
         """Listen."""
         super().__init__()
         self.say: Say = lambda link: link.sendall(b"ok")
-        self.leaves = False  # nobody listens any more once it has told what is on screen
+        self.leaves = False  # nobody listens any more once it has told which windows are open
         self.listed = False  # it has told which windows are open
         self.started: list[str] = []
         self._server = socket.socket(socket.AF_UNIX)
@@ -83,10 +83,10 @@ class Desktop:
                 asked = link.recv(65536).decode()
                 if asked == "j/clients":
                     self.listed = True
-                    link.sendall(json.dumps(self._lists()).encode())
-                elif asked == "j/monitors":
                     if self.leaves:
                         self._server.close()
+                    link.sendall(json.dumps(self._lists()).encode())
+                elif asked == "j/monitors":
                     link.sendall(json.dumps(SCREEN).encode())
                 else:
                     self.started.append(asked)

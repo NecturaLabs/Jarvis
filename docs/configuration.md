@@ -226,14 +226,18 @@ The timer checks daily with up to two hours of randomized delay. Update attempts
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
 
+An update starts again only what ran before it. When the model server or the voice service ran and does not come
+back, the update tries it again, then names it and exits 1.
+
 A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
 `jarvisctl doctor` warns when Strata's signed update feed offers a newer engine or Control, and
-`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`:
+`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`
+while the model server runs (with the server off they wait, because Strata's test loads the model):
 it waits until no request is being answered, stops the voice and Strata services while Strata
 installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
 were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
 uses, keeping the engine before one that Strata could not fully test and any version with a model of yours in it. A failed Strata update is
-reported and audited and does not stop Jarvis's own update. None of this runs with
+reported and audited and does not stop Jarvis's own update, which also tries a model server again that did not come back. None of this runs with
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves
 out hashing the model files and looking for updates, which only add notes and take seconds.
@@ -355,7 +359,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |
 | `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice; one heard in PC audio keeps `max_lookups`. The chat's searches take `depth` too, with `[chat]`'s own `thorough_lookups` and `thorough_seconds` ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
@@ -589,8 +593,14 @@ Both units are written by `jarvisctl setup`; their text is `jarvis_unit` and `st
   is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
   running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
   the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
-  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
-  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped, or
+  that nobody started since login, stays off, and nothing starts while a switch of modes holds the mode lock.
+- With Strata off, a changed setting or an update restarts the voice service without it. Jarvis then says
+  that its model is turned off when you ask it something; `jarvisctl start` turns it on. Users of Jarvis Web and of
+  the terminal client on another computer read only that Jarvis cannot answer now.
+- Jarvis Web starts no Strata by itself, but a unit of yours for `jarvisctl webchat serve` that has
+  `Wants=jarvis-strata.service` does with each start and restart. To leave Strata off, restart it with
+  `systemctl --user restart --job-mode=ignore-requirements jarvis-webchat`.
 - Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
   leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units (`systemd-run --user`). For optional checks with the model
@@ -1418,6 +1428,7 @@ After its sources change, it is not used until there is a new build.
 | `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens programs, Steam games and web pages, and changes the PC's volume, its media players and its power. Without a usable program Python does all of it. What the program had when it crashed or stopped answering is not done again, and Jarvis says that it may have been. |
 | `memory` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` keeps, finds and forgets long-term memories, in the same file. Before it first changes that file it leaves a copy beside it, `memory.sqlite.jarvis-before-first-change`, which goes with the first memory you correct or forget, or after 30 days. A file of yours at that name is not replaced: there is no copy then, and Jarvis names the file when you forget something. Only `jarvisctl forget --everything` deletes it, with everything else of that name. A request waits at most a quarter of a second for its memories and then goes on without them. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. The Memories page of Jarvis Web follows this setting too. `jarvisctl memory` works on the same file either way. |
 | `commands` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` runs the shell commands of [`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder of [`[coding.shell]`](#codingshell-commands-in-a-project-folder), with the same limits and the same sandbox, in a second `jarvis-tools` of their own. Whose request may run one stays with Python. Without a usable program Python runs them. When the program ends with a command, the command is ended too and not run again, and Jarvis says that what it did is not known. A command kept in the background ends with the program as well. |
+| `artifacts` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes, changes, shows and deletes what Jarvis saves under `artifacts/`. In Jarvis Web, Python still saves and deletes the files. Without a usable program Python does all of it, except the pages of reports and plans, which always need the program. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web
@@ -1428,9 +1439,7 @@ After its sources change, it is not used until there is a new build.
 |---|---|---|---|
 | `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
-| `engine` | `"rust"` | `"python"`, `"rust"` | What answers a request: the Rust engine or the Python worker. Web search, documents, sites and the other tools the engine cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
-| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name, for example to keep a few on Python. |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 
 ## `[testers]`: tester accounts and their limits
 
@@ -1568,8 +1577,10 @@ Hyprland itself starts the program, with a `[workspace N silent]` rule so it doe
 Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 seconds, moves it if
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
-where it is. A request heard in PC audio opens a program only under your grant, and only what such a
-request opened may later be changed, moved, closed or stopped from PC audio. `open_app` runs without a question.
+where it is. When two of its windows show, one may be yours, so none is moved. A request heard in PC audio opens
+a program only under your grant, and only what such a request opened may later be changed, moved, closed or stopped
+from PC audio. That is a window known to come from that start: not one of a program that was running already.
+A program is stopped from PC audio only while all its windows were opened that way. `open_app` runs without a question.
 
 ```toml
 [apps.programs.spotify]

@@ -122,6 +122,16 @@ pub(super) struct Turn {
     pub(super) searches: SearchLimits,
 }
 
+/// One name for a call. The first part of a guide is the same whether it is asked for by number.
+fn call_key(name: &str, args: &Value) -> String {
+    if name == "read_skill" && args["part"] == 1 {
+        let mut whole = args.clone();
+        whole.as_object_mut().map(|args| args.remove("part"));
+        return digest(&format!("{name}:{whole}"));
+    }
+    digest(&format!("{name}:{args}"))
+}
+
 impl Turn {
     pub(super) fn new_call(&mut self, name: &str, args: &Value) -> bool {
         let defined = self.given.defined(name).is_some();
@@ -137,7 +147,7 @@ impl Turn {
                 self.seen.insert(key)
             }
             _ => {
-                let key = digest(&format!("{name}:{args}"));
+                let key = call_key(name, args);
                 if self.given.kind(name) == "run_command" {
                     self.command_keys.insert(key.clone());
                 }
@@ -157,19 +167,12 @@ impl Turn {
 
     /// Whether this call of a defined tool would be the same as an earlier one.
     pub(super) fn made(&self, name: &str, args: &Value) -> bool {
-        self.seen.contains(&digest(&format!("{name}:{args}")))
+        self.seen.contains(&call_key(name, args))
     }
 
     /// The call was not made after all, so it is not made again when it comes once more.
     pub(super) fn forget_call(&mut self, name: &str, args: &Value) {
-        self.seen.remove(&digest(&format!("{name}:{args}")));
-    }
-
-    /// Every page of the file may be read again, by its `revision_key`.
-    pub(super) fn forget_reads(&mut self, file: &str) {
-        for read in self.file_reads.remove(file).into_iter().flatten() {
-            self.seen.remove(&read);
-        }
+        self.seen.remove(&call_key(name, args));
     }
 
     /// Another process goes on. It has read no file yet, and changes only what it has read, so
@@ -177,6 +180,13 @@ impl Turn {
     pub(super) fn read_afresh(&mut self) {
         for key in self.file_reads.drain().flat_map(|(_, keys)| keys) {
             self.seen.remove(&key);
+        }
+    }
+
+    /// Every page of the file may be read again, by its `revision_key`.
+    pub(super) fn forget_reads(&mut self, file: &str) {
+        for read in self.file_reads.remove(file).into_iter().flatten() {
+            self.seen.remove(&read);
         }
     }
 
@@ -232,7 +242,7 @@ impl Turn {
         let ran =
             result["ok"] == true || self.given.defined(name).is_some() && result["acted"] == true;
         let acted = ran && self.given.acts(name);
-        let own = digest(&format!("{name}:{args}"));
+        let own = call_key(name, args);
         let changed = kind == "run_command" && result["started"] == true
             || kind == "write_file" && result["ok"] == true;
         if changed || kind.starts_with("preview_") && result["ok"] != true {

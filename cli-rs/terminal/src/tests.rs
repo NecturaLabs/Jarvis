@@ -1301,6 +1301,17 @@ fn plain_mode_speaks_turns_without_terminal_art_or_inapplicable_shortcuts() {
 }
 
 #[test]
+fn what_is_wrong_at_the_start_is_on_the_first_screen() {
+    let (tx, _output) = channel();
+    let mut app = App::new(json!({"notice":"Old calls stay."}), tx);
+    let shown = screen(&mut app, 80, 24);
+    assert!(
+        shown.iter().any(|row| row.contains("Old calls stay.")),
+        "{shown:?}"
+    );
+}
+
+#[test]
 fn plain_mode_keeps_late_status_events_out_of_the_next_reply() {
     let (tx, _output) = channel();
     let (input, rx) = channel();

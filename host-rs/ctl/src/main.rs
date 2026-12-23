@@ -14,6 +14,7 @@ mod memory;
 mod overview;
 mod performance;
 mod private;
+mod profile;
 mod shown;
 mod status;
 mod strata;

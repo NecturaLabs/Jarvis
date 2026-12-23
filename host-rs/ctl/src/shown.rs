@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use jarvis_program::pyjson;
-use jarvis_services::general;
+use jarvis_services::{Place, general};
 use jarvis_settings::definition::{DEFINITION, Kind};
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -20,7 +20,7 @@ pub fn answer(
     name: &str,
     for_agent: bool,
     Settings { values, notes }: &Settings,
-    state: &Path,
+    place: &Place,
 ) -> Option<String> {
     let audio = &values["audio"];
     let lines = match name {
@@ -36,7 +36,7 @@ pub fn answer(
             vec![said("speed", &[("speed", &general(speed.as_f64()?, 6))])]
         }
         "pc-audio" => {
-            let summary = overview::audio(audio, state)?;
+            let summary = overview::audio(audio, Path::new(&place.state))?;
             vec![overview::said("pc_audio", &[("summary", &summary)])]
         }
         "wake" => wake(audio, Path::new(values["data_dir"].as_str()?))?,

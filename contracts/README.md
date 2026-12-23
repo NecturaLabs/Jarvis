@@ -24,7 +24,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `web.json` | What the web tools of the host share: the services and limits, the words for each failure, and the tables of countries, regions and weather. |
 | `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, and the words of each answer and failure. |
 | `settings.json` | Every setting of the host: its type, default, limits, further rules and what it does, with the words of each error ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md)). Rust reads `config.toml` by it. The Python models have the same rules for one more release, and a test compares them. |
-| `jarvisctl.json` | What `jarvisctl` takes on its command line, and its help: every command, action and option. It also holds what `status` says without a model and what bare `jarvisctl` says, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `unload`, and what `archive` writes. Python builds its parser from it, and `host-rs/ctl` writes the help pages from it. |
+| `jarvisctl.json` | What `jarvisctl` takes on its command line, and its help: every command, action and option. It also holds what `status` says without a model and what bare `jarvisctl` says, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `unload`, what `archive` writes, which commands the sandbox refuses, and which have no answer for an agent. Python builds its parser from it, and `host-rs/ctl` writes the help pages from it. |
 | `kept.json` | What the host keeps in its state folder: what `jarvisctl forget --everything` deletes, in order, what it leaves and why, and what it says. A new file in that folder goes into one of the two lists. |
 | `services.json` | What the host writes for systemd and Strata: the lines of each user unit, the numbers of the model server's profile, and the words of each refusal. `{name}` is filled in, and a line that is only `{name}` stands for a block of lines. Python and Rust both write from it. |
 | `programs.json` | The Rust programs of `host-rs/`, the files and folders they are built from, and which names inside those folders are left out. An installed Jarvis reads the new version's list before it updates, so the form of this file can only change in two steps. |
@@ -46,7 +46,7 @@ How each side reads them:
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-desktop` `desktop.json`, `settings` `settings.json`,
-  `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, `reports` `limits.json` and `choices.json`, and `services` `services.json`. The programs of `host-rs/` carry
+  `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its

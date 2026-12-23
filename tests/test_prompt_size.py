@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from prompt_size import CHANNELS, Sizes, main, registry_for, sizes_for, skill_lists, table
 from router_bench import Variant, isolated, offering_everything, settings_for
+from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis.config import Config
 from jarvis.memory import tokens
@@ -180,21 +181,20 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
     }
 
 
-def test_web_measurement_uses_each_workers_actual_request(
+def test_the_web_is_measured_by_a_request_of_its_engine(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(["--channel", "web", "--json"]) == 0
-    normal, coding = json.loads(capsys.readouterr().out)
-    assert normal["channel"] == "web-normal"
-    assert coding["channel"] == "web-coding"
-    assert coding["tool_count"] == normal["tool_count"] > 0
-    assert coding["system_prompt"] == normal["system_prompt"] > 0
-    assert 0 < coding["tools"] <= 8000
-    assert 0 < normal["tools"] <= 8000
-    # Synthetic default Web worker with the full catalogue. Keep details on demand.
-    # Allow guide examples, site TTL/resume/template options, clarification and settings rules.
-    assert normal["first_call"] <= 10650
-    assert coding["first_call"] == normal["first_call"]
+    require_sandbox()
+    assert main(["--channel", "web", "--engine", str(PROGRAM), "--json"]) == 0
+    (web,) = json.loads(capsys.readouterr().out)
+    assert web["channel"] == "web"
+    assert web["tool_count"] > 0
+    assert 0 < web["tools"] <= 8600
+    assert web["system_prompt"] > 0
+    # 750 more since 2026-12-23 (ADR 0085): the model gives the parts of a report or plan, where it
+    # read and wrote a page of about 10,000 tokens each.
+    # Every tool and every guide's line. Keep details on demand.
+    assert web["first_call"] <= 11350
 
 
 def test_client_size_measures_what_the_native_client_embeds(

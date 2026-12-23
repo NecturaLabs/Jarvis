@@ -1,10 +1,10 @@
 """The tools the Rust engine leaves to this server, run in a second sandbox of the same profile.
 
 Web search, memory, documents and the rest need the network or the profile's files, which the
-engine's sandbox does not have. `toolhost` runs them as the Python worker does, in the worker's
-own sandbox. It is started once for a request, when first needed, and ends with it. What it says
-is data, as a worker's lines are: it runs only the calls it was given, its questions are answered by
-this server's own record of the request, and every other line passes the checks of a worker's line.
+engine's sandbox does not have. `toolhost` runs them in a sandbox of
+its own. It is started once for a request, when first needed, and ends with it. What it says
+is data: it runs only the calls it was given, its questions are answered by
+this server's own record of the request, and every other line is checked as the engine's are.
 """
 
 from __future__ import annotations

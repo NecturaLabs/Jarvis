@@ -8,7 +8,7 @@ One JSON object per line. The server sends the set-up first, then `{"call": {...
 `{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
 for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
-`leaves`, and the worker's own lines `alive`, `watch` and `shown_image`.
+`leaves`, and the lines `alive`, `watch` and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -41,6 +41,7 @@ from jarvis.operations import (
     ArgumentError,
     Request,
     Result,
+    inert,
     request_scope,
     validate_args,
 )
@@ -83,6 +84,8 @@ GUIDED = ("read_file", "write_file")
 FILES_GUIDE = "files"
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS = ("calculate", "run_command")
+# The groups of `[tools]` that the Rust program may do in this sandbox.
+GROUPS = ("web", "artifacts")
 # The engine's own tools by the operation whose setting holds for them too.
 THEIRS = {
     "calculate": "calculate",
@@ -231,10 +234,10 @@ class ToolHost:
         """
         reply, output = str(message.get("finish", "")), dict[str, object]()
         if message.get("complete") is True:
-            self.proof.event({"event": "web_answer_complete"}, 0)
-        self.proof.finish(reply)
+            self.proof.complete = True
+        self.proof.finish()
         output["notes"] = self.proof.notes()
-        output["checked"] = any(check.kind != "command" for check in self.proof.record.checks)
+        output["checked"] = bool(self.proof.record.checks)
         if message.get("site") is True and self.classes.get("site_manage") != "deny":
             if self.proof.change_check is not None:  # the words may ask for a site nobody staged
                 self.proof.change_check(self.request)
@@ -332,7 +335,8 @@ class ToolHost:
             self.introduced.add(op.name)
             notes.append(op.first_note)
         if result.delivered is not None:
-            result.delivered(result.text)
+            # As the engine shows it: it cuts what is longer.
+            result.delivered(inert(result.text[: self.limits.tool_text_chars]))
         told = enginelink.told(result, op, notes)
         if not result.ok and result.category in _READ_FIRST:
             told["retry"] = True
@@ -410,21 +414,24 @@ def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
     return decide
 
 
-def program() -> config.ToolsConfig | None:
+def program(groups: object) -> config.ToolsConfig | None:
     """Return what the Rust tool program does here, or None when this sandbox has none.
 
+    `groups` names those of `GROUPS` that the settings give it. It writes the reports in any case.
     Spotify stays with Python: the program may be saving a renewed login, and with this sandbox it
     would end in the middle of that.
     """
     if not Path(TOOL_PROGRAM).is_file():
         return None
+    given = groups if isinstance(groups, list) else []
+    chosen = {name: "rust" for name in GROUPS if name in given}
     return config.ToolsConfig.without_program().model_copy(
-        update={"web": "rust", "program": TOOL_PROGRAM}
+        update={**chosen, "program": TOOL_PROGRAM}
     )
 
 
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
-    """Build the profile's operations for one request, as the Python worker does."""
+    """Build the profile's operations for one request."""
     cfg = webconfig.web_config(
         spotify=str(first.get("spotify", "")),
         search_url=str(first.get("search_url", "")),
@@ -433,17 +440,14 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         limits=first.get("limits"),
         window=webconfig.served_window(first.get("window")),
         effort=str(first.get("effort", "")),
-        tools=program(),
+        tools=program(first.get("in_rust")),
     )
     proof = Proof(
         files_boundary(cfg),
         root=Path(cfg.files.workspace),
-        session="",  # the server keeps the request's record
         run=str(first.get("run_id", "")),
         words=request.typed,
-        resume=None,
-        recovering=False,
-    )
+    )  # the server keeps what the request leaves to do
     proof.change_check = _scope(proof, inbox)
     began = first.get("began")
     proof.began = began if type(began) is int else None
@@ -616,7 +620,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
                 calls.settle()
                 if isinstance(words := message.get("words"), str):
                     request.added(words)
-                    host.proof.event({"event": "steered"}, 0)
+                    host.proof.words_added()
                 elif "finish" in message:
                     emit({"finished": host.finish(message)})
             calls.settle()
@@ -626,7 +630,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
 
 
 def main() -> None:
-    """Serve one request's tools, with a heartbeat, and log as the worker does."""
+    """Serve one request's tools, with a heartbeat, and log to the server."""
     childio.log_to_server("web-tools")
     beating = childio.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):

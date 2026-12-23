@@ -13,6 +13,8 @@
     ["markdown", "", "md"],
     ["markdown", "python", "md"],
     ["html", "", "html"],
+    ["report", "", "html"],
+    ["plan", "python", "html"],
     ["code", "python", "py"],
     ["code", " Rust\n", "rs"],
     ["code", "C++", "cpp"],

@@ -118,6 +118,10 @@ class Monitor:
     scale: float = 1.0
 
 
+# The monitors as they were read, or raises why they are not known.
+type Screens = Callable[[], list[Monitor]]
+
+
 class Desktop(Protocol):
     """What the window tools need of the compositor."""
 
@@ -491,7 +495,25 @@ class WindowOps:
         if request.foreign and not self._spawns.opened_window(window.identity):
             raise OperationRefusedError(_CHANGE["callers"].format(verb=verb))
 
-    def _spared(self, window: Win, windows: list[Win], action: str, target: str) -> None:
+    def _screens(self) -> Screens:
+        """Read the monitors, before the windows: the windows are then the last thing looked at.
+
+        That they cannot be read is an error only for what needs them.
+        """
+        try:
+            monitors = self.desktop.monitors()
+        except OperationError as exc:
+            failed = exc
+
+            def unknown() -> list[Monitor]:
+                raise failed
+
+            return unknown
+        return lambda: monitors
+
+    def _spared(
+        self, window: Win, windows: list[Win], screens: Screens, action: str, target: str
+    ) -> None:
         """Refuse what could disturb a fullscreen window: see the module's docstring.
 
         The owner's own words may move the fullscreen window itself (`_carried`).
@@ -516,7 +538,7 @@ class WindowOps:
                 wording.TELL_OWNER,
                 refused=True,
             )
-        covered = self._covered(window, windows, action, target)
+        covered = self._covered(window, windows, screens, action, target)
         if covered is not None:
             _deny(
                 _CHANGE["covers"].format(app=window.app, covered=covered.app),
@@ -524,7 +546,9 @@ class WindowOps:
                 refused=True,
             )
 
-    def _covered(self, window: Win, windows: list[Win], action: str, target: str) -> Win | None:
+    def _covered(
+        self, window: Win, windows: list[Win], screens: Screens, action: str, target: str
+    ) -> Win | None:
         """Return the game that the window would be laid over, as special workspaces are.
 
         Showing a window opens its special workspace over a monitor. The others lay it over a game
@@ -535,8 +559,7 @@ class WindowOps:
             return None
         if action != "focus" and self._done(window, action, target):
             return None
-        monitors = self.desktop.monitors()
-        below = {m.workspace for m in monitors if action == "focus" or m.special == laid}
+        below = {m.workspace for m in screens() if action == "focus" or m.special == laid}
         return next((w for w in windows if w.workspace in below and _spared_game(w)), None)
 
     @staticmethod
@@ -579,6 +602,7 @@ class WindowOps:
         if action == "move":
             self.moved_to(args)
         target = self._target(action, workspace)
+        screens = self._screens()
         window, windows = self.now(self.named(args))
         self._callers_own(request, window, "change")
         if _spared_game(window) and _carried(action) and not _own_words(request):
@@ -587,7 +611,7 @@ class WindowOps:
                 wording.TELL_OWNER,
                 refused=True,
             )
-        self._spared(window, windows, action, target)
+        self._spared(window, windows, screens, action, target)
         if action == "fullscreen_off" and window.fullscreen and _spared_game(window):
             self.asked_for(request, window.address, window.app)
         return {
@@ -645,22 +669,30 @@ class WindowOps:
             "float_off": not window.floating,
         }[action]
 
-    def _until(self, check: Callable[[list[Win]], bool], wait_s: float) -> list[Win] | None:
-        """Read the windows until `check` holds and return them, or None after `wait_s`."""
+    def _until(
+        self, check: Callable[[list[Win]], bool], wait_s: float
+    ) -> tuple[list[Win], Screens] | None:
+        """Read the windows until `check` holds and return them, or None after `wait_s`.
+
+        With them the monitors as they were just before.
+        """
         deadline = self._clock() + wait_s
         while True:
+            screens = self._screens()
             try:
                 windows: list[Win] | None = self.desktop.windows()
             except OperationError:
                 windows = None  # an unreadable list proves nothing either way
             if windows is not None and check(windows):
-                return windows
+                return windows, screens
             if self._clock() >= deadline:
                 return None
             self._sleep(POLL_S)
 
-    def _seen(self, window: Win, action: str, target: str) -> tuple[Win | None, list[Win]] | None:
-        """Read `window` back until it shows `action`: it and every window then, or None.
+    def _seen(
+        self, window: Win, action: str, target: str
+    ) -> tuple[Win | None, list[Win], Screens] | None:
+        """Read `window` back until it shows `action`: it, every window and the monitors, or None.
 
         In its place None when another window has its address by now: it closed.
         """
@@ -671,11 +703,13 @@ class WindowOps:
                 now.identity != window.identity or self._done(now, action, target)
             )
 
-        windows = self._until(over, VERIFY_S)
-        if windows is None:
+        read = self._until(over, VERIFY_S)
+        if read is None:
             return None
+        windows, screens = read
         now = _at(windows, window.address)
-        return now if now is not None and now.identity == window.identity else None, windows
+        is_it = now is not None and now.identity == window.identity
+        return now if is_it else None, windows, screens
 
     def act(self, args: dict[str, Any]) -> Result:
         """Do the bound action, if the window is still the one listed, and read it back.
@@ -687,6 +721,7 @@ class WindowOps:
         bound = args if "address" in args else self.bind(args)
         action = str(bound["action"])
         target = self._target(action, bound.get("workspace"))
+        screens = self._screens()
         window, windows = self.now(self.named(bound))
         if not _is_bound(window, bound):
             raise OperationError(_CHANGE["other"])
@@ -698,14 +733,14 @@ class WindowOps:
                 wording.TELL_OWNER,
                 refused=True,
             )
-        self._spared(window, windows, action, target)
+        self._spared(window, windows, screens, action, target)
         if self._done(window, action, target):
             state = _said(f"{action}_state", window.app, target)
             return Result(_CHANGE["already"].format(app=window.app, state=state), Origin.PROCESS)
         if request.cancelled():
             raise OperationStoppedError(_CHANGE["stopped"])
         if window.fullscreen and _carried(action):
-            return self._carry(window, target)
+            return self._carry(window, target, screens)
         if not self.desktop.run(self._lua(action, window.address, target)):
             _deny(_CHANGE["not_taken"].format(app=window.app))
         seen = self._seen(window, action, target)
@@ -719,12 +754,13 @@ class WindowOps:
             note=wording.TELL_OWNER,
         )
 
-    def _carry(self, window: Win, target: str) -> Result:
+    def _carry(self, window: Win, target: str, screens: Screens) -> Result:
         """Move a fullscreen window: out of fullscreen, to `target`, and fullscreen again there.
 
         Each step is read back before the next, so a step that did not show stops the rest. So does
-        a window that closed, whose address another may have by then, and a game that became
-        fullscreen meanwhile where the window is or goes. A request that ended does not: a window
+        a window that closed, whose address another may have by then (and what the step was told may
+        have changed that one), and a game that became fullscreen meanwhile where the window is or
+        goes. A request that ended does not: a window
         left half-way is worse (ADR 0080).
         """
         now, windows = window, list[Win]()
@@ -734,7 +770,7 @@ class WindowOps:
                 if self._done(now, action, place_to):
                     continue
                 try:
-                    self._spared(now, windows, action, place_to)
+                    self._spared(now, windows, screens, action, place_to)
                 except OperationError as exc:
                     stopped = ("stopped_small", "stopped_small_there")[done - 1]
                     return self._half_way(stopped, window, target, why=str(exc))
@@ -744,7 +780,7 @@ class WindowOps:
                 return self._carry_stopped(window, target, done, told=told)
             if seen[0] is None:
                 return self._half_way("closed_moving", window, target)
-            now, windows = seen[0], seen[1]
+            now, windows, screens = seen[0], seen[1], seen[2]
         return Result(_said("carried", window.app, target), Origin.PROCESS)
 
     @staticmethod

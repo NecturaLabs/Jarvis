@@ -10,6 +10,7 @@ use std::{
     io::{Read as _, Write as _},
     os::unix::net::UnixListener,
     path::Path,
+    process::{Child, Command},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -52,6 +53,8 @@ struct Open {
     foreign: bool,
     stopped: bool,
     installed: bool,
+    /// The process that this start began, among those of the windows.
+    ours: Option<i64>,
     #[serde(flatten)]
     turns: Turns,
     answer: Value,
@@ -84,10 +87,60 @@ fn next(turns: &mut VecDeque<String>) -> String {
     }
 }
 
-/// Answers by turns, and gives what it was told to run.
-fn hyprland(socket: &Path, mut turns: Turns) -> Arc<Mutex<Vec<String>>> {
+const MARK: &str = "JARVIS_OPENED";
+
+/// What a start of a program has begun: a process that does nothing, with the mark that it was given.
+struct Begun {
+    process: Child,
+    mark: String,
+}
+
+impl Begun {
+    fn new(lua: &str) -> Option<Self> {
+        let (_, after) = lua.split_once(&format!("] {MARK}="))?;
+        let mark = after.split(' ').next().unwrap().to_owned();
+        assert!(mark.len() >= 32, "{mark}");
+        let mut sleep = Command::new("/usr/bin/sleep");
+        let process = sleep.arg("60").env_clear().env(MARK, &mark).spawn();
+        let process = process.unwrap();
+        // For a moment after the start a process has no environment yet, and no window either.
+        let environment = format!("/proc/{}/environ", process.id());
+        while std::fs::read(&environment).unwrap().is_empty() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        Some(Self { process, mark })
+    }
+}
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+    }
+}
+
+/// A list with the process that was begun in the place of the one that a case names.
+fn with_begun(list: &str, ours: Option<i64>, begun: Option<&Begun>) -> String {
+    let (Some(ours), Some(begun)) = (ours, begun) else {
+        return list.to_owned();
+    };
+    let Ok(mut windows) = serde_json::from_str::<Vec<Value>>(list) else {
+        return list.to_owned();
+    };
+    for window in &mut windows {
+        if window["pid"] == ours {
+            window["pid"] = json!(begun.process.id());
+        }
+    }
+    json!(windows).to_string()
+}
+
+type Told = Arc<Mutex<(Vec<String>, Option<Begun>)>>;
+
+/// Answers by turns, and gives what it was told to run and what that began.
+fn hyprland(socket: &Path, mut turns: Turns, ours: Option<i64>) -> Told {
     let listener = UnixListener::bind(socket).unwrap();
-    let ran = Arc::new(Mutex::new(Vec::new()));
+    let ran = Told::default();
     let told = ran.clone();
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -96,12 +149,20 @@ fn hyprland(socket: &Path, mut turns: Turns) -> Arc<Mutex<Vec<String>>> {
             let size = stream.read(&mut asked).unwrap();
             let asked = str::from_utf8(&asked[..size]).unwrap();
             let answer = match asked {
-                "j/clients" => next(&mut turns.lists),
+                "j/clients" => {
+                    let begun = &told.lock().unwrap().1;
+                    with_begun(&next(&mut turns.lists), ours, begun.as_ref())
+                }
                 "j/monitors" => next(&mut turns.screens),
                 "" => return, // the test is over
                 _ => {
                     let lua = asked.strip_prefix("eval ").unwrap();
-                    told.lock().unwrap().push(lua.to_owned());
+                    let mut told = told.lock().unwrap();
+                    if told.0.is_empty() {
+                        told.1 = Begun::new(lua);
+                    }
+                    told.0.push(lua.to_owned());
+                    drop(told);
                     next(&mut turns.takes)
                 }
             };
@@ -156,7 +217,7 @@ fn programs_are_known_by_their_names_as_the_cases_say() {
 fn opens_as_said(root: &Root, apps: &Value, case: Open) -> Result<(), String> {
     let folder = Root::new(&BTreeMap::new());
     let socket = folder.0.join("s");
-    let ran = hyprland(&socket, case.turns.clone());
+    let ran = hyprland(&socket, case.turns.clone(), case.ours);
     let mut setting = setting(root, apps, case.installed, "", case.foreign);
     setting["socket"] = json!(socket);
     let mut args = json!({"app": case.app});
@@ -164,7 +225,7 @@ fn opens_as_said(root: &Root, apps: &Value, case: Open) -> Result<(), String> {
         args["where"] = json!(place);
     }
     // What is cut short before it was started is not started: a test of its own.
-    let is_stopped = || case.stopped && !ran.lock().unwrap().is_empty();
+    let is_stopped = || case.stopped && !ran.lock().unwrap().0.is_empty();
     let mut said = jarvis_tools_desktop::call("open_app", args, setting, &is_stopped).unwrap();
     let _ = std::os::unix::net::UnixStream::connect(&socket); // ends the stand-in
     if let Some(failed) = said.get_mut("failed").and_then(Value::as_object_mut) {
@@ -172,7 +233,16 @@ fn opens_as_said(root: &Root, apps: &Value, case: Open) -> Result<(), String> {
     }
     if let Some(done) = said.get_mut("done").and_then(Value::as_object_mut) {
         let since = done.remove("since").unwrap().as_u64().unwrap();
-        let opened = done.remove("opened").unwrap();
+        let mut opened = done.remove("opened").unwrap();
+        for window in opened.as_array_mut().unwrap() {
+            let begun = &ran.lock().unwrap().1;
+            if begun
+                .as_ref()
+                .is_some_and(|it| window[3] == it.process.id())
+            {
+                window[3] = json!(case.ours);
+            }
+        }
         let is_open = opened != json!([]);
         assert!(!is_open || since > 0);
         said["opened"] = if case.foreign { opened } else { Value::Null };
@@ -186,8 +256,14 @@ fn opens_as_said(root: &Root, apps: &Value, case: Open) -> Result<(), String> {
     if said != case.answer {
         return Err(format!("{said}\n{}\n{}", case.answer, about()));
     }
-    let ran = ran.lock().unwrap();
-    if *ran != case.ran {
+    let (ran, begun) = &*ran.lock().unwrap();
+    let mark = begun.as_ref().map_or("", |begun| &*begun.mark);
+    let marked = |lua: &String| match mark {
+        "" => lua.clone(),
+        mark => lua.replace(&format!("{MARK}={mark} "), &format!("{MARK}=MARK ")),
+    };
+    let ran: Vec<_> = ran.iter().map(marked).collect();
+    if ran != case.ran {
         return Err(format!("{ran:#?}\n{:#?}\n{}", case.ran, about()));
     }
     Ok(())
@@ -239,7 +315,7 @@ fn pages_are_opened_as_the_cases_say() {
         for case in group.pages {
             let folder = Root::new(&BTreeMap::new());
             let socket = folder.0.join("s");
-            let ran = hyprland(&socket, case.turns);
+            let ran = hyprland(&socket, case.turns, None);
             let mut setting = setting(&root, &group.apps, true, "", false);
             setting["socket"] = json!(socket);
             let mut said = call("open_url", json!({"url": PAGE}), setting).unwrap();
@@ -247,7 +323,7 @@ fn pages_are_opened_as_the_cases_say() {
                 failed.remove("open");
             }
             assert_eq!(said, case.answer);
-            assert_eq!(*ran.lock().unwrap(), case.ran);
+            assert_eq!(ran.lock().unwrap().0, case.ran);
         }
     }
 }
@@ -271,12 +347,12 @@ fn a_desktop_that_hangs_opens_nothing_or_nobody_knows() {
         for (turns, kind, told) in [(lists, "operation", 0), (takes, "uncertain", 1)] {
             let folder = Root::new(&BTreeMap::new());
             let socket = folder.0.join("s");
-            let ran = hyprland(&socket, turns);
+            let ran = hyprland(&socket, turns, None);
             let mut setting = setting.clone();
             setting["socket"] = json!(socket);
             let said = call(name, args.clone(), setting).unwrap();
             assert_eq!(said["failed"]["kind"], kind, "{name} {said}");
-            assert_eq!(ran.lock().unwrap().len(), told, "{name}");
+            assert_eq!(ran.lock().unwrap().0.len(), told, "{name}");
         }
     }
 }
@@ -308,7 +384,7 @@ fn what_is_too_late_or_not_wanted_any_more_is_not_opened() {
         let try_it = |until: Option<f64>, is_stopped: bool| {
             let folder = Root::new(&BTreeMap::new());
             let socket = folder.0.join("s");
-            let ran = hyprland(&socket, plain());
+            let ran = hyprland(&socket, plain(), None);
             let mut setting = setting.clone();
             setting["socket"] = json!(socket);
             match until {
@@ -317,7 +393,7 @@ fn what_is_too_late_or_not_wanted_any_more_is_not_opened() {
             }
             let said =
                 jarvis_tools_desktop::call(name, args.clone(), setting, &|| is_stopped).unwrap();
-            assert_eq!(*ran.lock().unwrap(), Vec::<String>::new(), "{name}");
+            assert_eq!(ran.lock().unwrap().0, Vec::<String>::new(), "{name}");
             said["failed"].clone()
         };
         for until in [Some(-1.0), None] {
@@ -341,9 +417,9 @@ fn a_program_whose_wait_is_cut_short_is_said_to_be_started() {
         lists: VecDeque::from(["[]", "[]", astray].map(ToOwned::to_owned)),
         ..plain()
     };
-    let ran = hyprland(&socket, turns);
+    let ran = hyprland(&socket, turns, None);
     setting["socket"] = json!(socket);
-    let is_stopped = || !ran.lock().unwrap().is_empty();
+    let is_stopped = || !ran.lock().unwrap().0.is_empty();
     let said = jarvis_tools_desktop::call(name, args, setting, &is_stopped).unwrap();
     let text = said["done"]["text"].as_str().unwrap();
     assert!(
@@ -351,7 +427,7 @@ fn a_program_whose_wait_is_cut_short_is_said_to_be_started() {
         "{text}"
     );
     assert_eq!(said["done"]["ok"], false);
-    assert_eq!(ran.lock().unwrap().len(), 1);
+    assert_eq!(ran.lock().unwrap().0.len(), 1);
 }
 
 /// Python understands more of them, and does it then.
@@ -360,12 +436,12 @@ fn nothing_is_opened_whose_windows_are_told_by_an_expression_that_is_not_underst
     let root = Root::new(&BTreeMap::new());
     let folder = Root::new(&BTreeMap::new());
     let socket = folder.0.join("s");
-    let ran = hyprland(&socket, plain());
+    let ran = hyprland(&socket, plain(), None);
     let apps = json!({"editor": {"command": ["editor"], "window": "("}});
     let mut setting = setting(&root, &apps, false, "", false);
     setting["socket"] = json!(socket);
     assert_eq!(call("open_app", json!({"app": "editor"}), setting), None);
-    assert!(ran.lock().unwrap().is_empty());
+    assert!(ran.lock().unwrap().0.is_empty());
 }
 
 /// A program whose windows are known to be no game's.
@@ -397,11 +473,11 @@ fn only_a_window_that_disturbs_nothing_is_moved() {
             lists: VecDeque::from(["[]".to_owned(), listed.clone()]),
             ..plain()
         };
-        let ran = hyprland(&socket, turns);
+        let ran = hyprland(&socket, turns, None);
         setting["socket"] = json!(socket);
         args["where"] = json!("4");
         let said = call(name, args, setting).unwrap();
-        let ran = ran.lock().unwrap();
+        let ran = &ran.lock().unwrap().0;
         let moves = ran.iter().filter(|lua| lua.contains("0xa1")).count();
         assert_eq!(moves > 0, is_moved, "{listed}");
         // The stand-in moves nothing, so it is said to have stayed.
@@ -420,7 +496,7 @@ fn a_fullscreen_window_is_not_taken_for_the_one_that_was_opened() {
         lists: VecDeque::from(["[]", full].map(ToOwned::to_owned)),
         ..plain()
     };
-    hyprland(&socket, turns);
+    hyprland(&socket, turns, None);
     let mut setting = setting(&root, &no_game(), false, "", false);
     setting["socket"] = json!(socket);
     let start = Instant::now();
@@ -464,7 +540,7 @@ fn a_place_that_is_none_is_refused_before_anything_is_read() {
             lists: VecDeque::from([open.to_owned()]),
             ..plain()
         };
-        let ran = hyprland(&socket, turns);
+        let ran = hyprland(&socket, turns, None);
         setting["socket"] = json!(socket);
         args["where"] = json!(place);
         let said = call(name, args, setting).unwrap();
@@ -474,7 +550,7 @@ fn a_place_that_is_none_is_refused_before_anything_is_read() {
             !may,
             "{place:?} {said}"
         );
-        assert!(ran.lock().unwrap().is_empty());
+        assert!(ran.lock().unwrap().0.is_empty());
     }
 }
 
@@ -490,12 +566,12 @@ fn a_start_that_is_not_answered_may_have_opened_something() {
                 takes: VecDeque::from([answer.to_owned()]),
                 ..plain()
             };
-            let ran = hyprland(&socket, turns);
+            let ran = hyprland(&socket, turns, None);
             let mut setting = setting.clone();
             setting["socket"] = json!(socket);
             let said = call(name, args.clone(), setting).unwrap();
             assert_eq!(said["failed"]["kind"], kind, "{name} {answer:?} {said}");
-            assert_eq!(ran.lock().unwrap().len(), 1);
+            assert_eq!(ran.lock().unwrap().0.len(), 1);
         }
     }
 }
@@ -511,7 +587,7 @@ fn a_start_is_waited_for_longer_than_a_list() {
         takes: VecDeque::from(["slow".to_owned()]),
         ..plain()
     };
-    hyprland(&socket, turns);
+    hyprland(&socket, turns, None);
     setting["socket"] = json!(socket);
     let said = call(name, args, setting).unwrap();
     assert!(said["done"].is_object(), "{said}");
@@ -538,14 +614,14 @@ fn only_those_who_may_open_something() {
         for ((name, args, mut setting), may) in acts(&root).into_iter().zip([app, page]) {
             let folder = Root::new(&BTreeMap::new());
             let socket = folder.0.join("s");
-            let ran = hyprland(&socket, plain());
+            let ran = hyprland(&socket, plain(), None);
             setting["socket"] = json!(socket);
             setting["caller"] = caller.clone();
-            let is_stopped = || !ran.lock().unwrap().is_empty();
+            let is_stopped = || !ran.lock().unwrap().0.is_empty();
             let said = jarvis_tools_desktop::call(name, args, setting, &is_stopped).unwrap();
             assert_eq!(said["failed"].is_null(), may, "{name} {caller} {said}");
             assert_eq!(
-                ran.lock().unwrap().len(),
+                ran.lock().unwrap().0.len(),
                 usize::from(may),
                 "{name} {caller}"
             );
@@ -571,5 +647,58 @@ fn addresses_are_taken_and_refused_as_the_cases_say() {
             "operation"
         };
         assert_eq!(said["failed"]["kind"], kind, "{url:?}");
+    }
+}
+
+/// The programs and the screens are read before the windows, which are then as they are when it starts:
+/// the entry that tells that the fullscreen program is no game goes with the look at them.
+#[test]
+fn the_windows_are_the_last_thing_looked_at_before_a_start() {
+    for name in ["open_app", "open_url"] {
+        let files = [(
+            "entries/viewer.desktop",
+            "[Desktop Entry]\nName=Viewer\nExec=viewer\n",
+        )];
+        let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+        let root = Root::new(&BTreeMap::from(files));
+        let (socket, entries) = (root.0.join("s"), root.0.join("entries"));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let answers = thread::spawn(move || {
+            let mut asked_for = Vec::new();
+            loop {
+                let mut stream = listener.accept().unwrap().0;
+                let mut asked = [0; 4096];
+                let size = stream.read(&mut asked).unwrap();
+                let asked = str::from_utf8(&asked[..size]).unwrap().to_owned();
+                let answer = match &*asked {
+                    "" => return asked_for,
+                    "j/monitors" => r#"[{"activeWorkspace": {"address": "2"}}]"#,
+                    "j/clients" if asked_for.contains(&"j/clients".to_owned()) => {
+                        r#"[{"address": "0xa1", "class": "editor", "workspace": {"address": "1"}, "pid": 7}]"#
+                    }
+                    "j/clients" => {
+                        std::fs::remove_dir_all(&entries).unwrap();
+                        r#"[{"address": "0xb1", "class": "viewer", "workspace": {"address": "2"}, "pid": 8, "fullscreen": 2}]"#
+                    }
+                    _ => "ok",
+                };
+                asked_for.push(asked);
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let apps = json!({"editor": {"command": ["editor"], "window": "^editor$"}});
+        let mut setting = setting(&root, &apps, false, "", false);
+        setting["socket"] = json!(socket);
+        let args = if name == "open_app" {
+            json!({"app": "editor"})
+        } else {
+            json!({"url": PAGE})
+        };
+        let said = call(name, args, setting).unwrap();
+        std::os::unix::net::UnixStream::connect(&socket).unwrap(); // the end
+        let asked = answers.join().unwrap();
+        assert!(said["done"].is_object(), "{said}");
+        assert_eq!(asked[..2], ["j/monitors", "j/clients"], "{name}");
+        assert!(asked[2].starts_with("eval "), "{name} {asked:?}");
     }
 }

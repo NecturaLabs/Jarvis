@@ -1,4 +1,7 @@
-"""Private worker receipts and observations. A todo or an answer never enters this record."""
+"""What the user allows in one request, and what the tools saw of its work.
+
+A todo or an answer never enters this record.
+"""
 
 import contextlib
 import hashlib
@@ -13,8 +16,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from jarvis import contract, paths
-from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis import contract
+from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES, PAGE_REFUSED, artifact_kind
 from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -25,8 +28,8 @@ from jarvis.operations import (
     Result,
     UncertainOutcomeError,
     current_request,
+    reached,
 )
-from jarvis.policy import Origin, action_hash
 from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
 from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
@@ -36,19 +39,14 @@ from jarvis_host.webchat.edits import (
     MAX_COPIES,
     Edits,
     ReviewRequiredError,
-    fully_delivered,
     scan,
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
-from jarvis_host.webchat.steps import CATEGORIES
 from jarvis_host.webchat.verification import (
     CHANGES_SAVED,
     KNOWN,
-    NO_EDITS,
     UNCERTAIN,
-    command_notes,
     edit_notes,
-    with_notes,
 )
 
 if TYPE_CHECKING:
@@ -156,9 +154,12 @@ class Check(BaseModel):
 
 
 class Record(BaseModel):
-    """One private journal, replaced on every request to the same chat."""
+    """One private journal, replaced on every request to the same chat.
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    One of an earlier version of Jarvis may hold more.
+    """
+
+    model_config = ConfigDict(extra="ignore", strict=True)
     version: Literal[2] = 2
     run: str
     task: str
@@ -167,37 +168,16 @@ class Record(BaseModel):
     unresolved: bool = False
     effects: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     checks: list[Check] = Field(default_factory=list, max_length=MAX_CHECKS)
-    counters: dict[str, int] = Field(default_factory=dict)
-    search_failures: dict[str, int] = Field(
-        default_factory=dict, max_length=2, exclude_if=lambda counts: not counts
-    )
     intent: dict[str, str | int] = Field(default_factory=dict, max_length=6)
-    step: int = 0
     sequence: int = 0
     revision: str = ""
     builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
     stale_builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
-    checkpoint: str = ""
     write_refused: bool = False
     refused_targets: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     prior_project: str = Field(default="", max_length=512)
-    # Omit the default so existing checkpoint digests remain valid.
-    inspected_file: bool = Field(default=False, strict=True, exclude_if=lambda flag: not flag)
-    prior_project_file: bool = Field(default=False, strict=True, exclude_if=lambda flag: not flag)
+    prior_project_file: bool = False
     reviews: dict[str, str] = Field(default_factory=dict, max_length=MAX_COPIES)
-
-
-def _binding(rec: Record) -> dict[str, object]:
-    return {
-        "run": rec.run,
-        "step": rec.step,
-        "effects": len(rec.effects),
-        "digest": digest(rec.model_dump(exclude={"checkpoint"})),
-    }
-
-
-def _capture_key(args: dict[str, Any]) -> str:
-    return digest({key: value for key, value in args.items() if key != "private_preview"})
 
 
 def _destination(name: str, args: dict[str, Any]) -> str:
@@ -205,20 +185,7 @@ def _destination(name: str, args: dict[str, Any]) -> str:
 
 
 def _signature(op: Operation, args: dict[str, Any]) -> str:
-    if op.name == "write_file":
-        return digest(
-            [
-                op.name,
-                args["path"],
-                args.get("mode", "create"),
-                args["content"],
-                args.get("find", ""),
-                bool(args.get("restore")),
-            ]
-        )
     fields = {k: v for k, v in args.items() if k in op.parameters["properties"]}
-    if op.name == "run_command" and args.get("read_only"):
-        fields["read_only"] = True
     return digest([op.name, fields])
 
 
@@ -243,7 +210,6 @@ _WEB_HELP = {
         "Read scripted pages by URL or current link ref. Returns text and refs. Part starts at 1."
     ),
     "browser_screenshot": "Inspect one screen. Private captures stay internal. Part 1 is the top.",
-    "list_dir": "List workspace names. Use relative paths and . for root.",
     "set_owner_details": "Update only the signed-in user's profile details on request.",
     "calculate": (
         "Calculate from inputs or prior results. No commas. % means percent. Use mod for remainder."
@@ -306,7 +272,7 @@ _BRIEF_ARGS = {
 }
 
 
-def _web_help(op: Operation, *, guides: bool) -> Operation:
+def _web_help(op: Operation) -> Operation:
     params = op.parameters
     if "properties" in params:
         props = {}
@@ -329,13 +295,7 @@ def _web_help(op: Operation, *, guides: bool) -> Operation:
         .replace("the owner", "the user")
         .replace("The owner", "The user")
     )
-    if guides and op.name in {"read_file", "list_dir", "search_files"}:
-        description += " Wait for applicable read_skill results first."
     return replace(op, description=description, parameters=params)
-
-
-class NoCommandsError(OperationRefusedError):
-    """The user ruled out commands in this request."""
 
 
 class _ExtraArtifactError(OperationRefusedError):
@@ -349,22 +309,20 @@ def _no_link(path: str, flags: int) -> int:
 class Proof:
     """One Web request shares one bounded record and read set."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - isolated profile, run identity and recovery state
+    def __init__(  # ruff: ignore[too-many-parameters] - isolated profile and run identity
         self,
         boundary: Boundary,
         *,
         root: Path,
-        session: str,
         run: str,
         words: str,
-        resume: dict[str, object] | None,
-        recovering: bool,
-        change_check: Callable[[Request], str] | None = None,
+        session: str = "",
         records: Path | None = None,
     ) -> None:
-        """Read only this chat's state, with no preimages or browser handles restored.
+        """Begin the record of one request.
 
-        `records` is the folder of the profile's chats' states, for a process that is not in it.
+        `records` is the folder of the profile's chats' records: what this one leaves to do is kept
+        there for the next request of `session`.
         """
         self.edits = Edits(root, boundary)
         self.complete = False
@@ -375,20 +333,13 @@ class Proof:
         self.began: int | None = None  # when the request did, if others change files too
         self.preview_content = ""
         self.task: dict[str, str] = {}
-        self._captures: dict[str, int] = {}
         self._parts: tuple[str, int, str] | None = None
-        self.change_check = change_check
+        self.change_check: Callable[[Request], str] | None = None
         self._overflow_here = False
         self._wrote_files = False
-        self._rejected_edit: tuple[str, str, str] | None = None
-        self.file = (
-            (records or paths.xdg_state_home() / "jarvis" / "checks") / f"{session}.json"
-            if SESSION_ID.fullmatch(session)
-            else None
-        )
+        named = records is not None and SESSION_ID.fullmatch(session)
+        self.file = records / f"{session}.json" if records is not None and named else None
         self.record = Record(run=run or uuid4().hex, task=digest(words))
-        self.reconcile = False
-        self.replayed: set[str] = set()
         self.active = False
         self.preview_stamp = self.preview_build = ""
         self.preview_path = ""
@@ -396,87 +347,45 @@ class Proof:
         self._prior_goal = ""
         self.prior_project = ""
         self.prior_project_file = False
-        self._load(resume, recovering=recovering)
-        self._search_failures = self.record.search_failures.copy()
+        self._search_failures: dict[str, int] = {}
+        self._load()
         self.edits.reviews = self.record.reviews
 
-    def _load(self, resume: dict[str, object] | None, *, recovering: bool) -> None:
+    def _load(self) -> None:
+        """Take over what the request before this one in the chat left to do."""
         if self.file is None:
-            self.reconcile = recovering
             return
         try:
             with open(self.file, "rb", opener=_no_link) as source:
                 prior = Record.model_validate_json(source.read(MAX_RECORD + 1))
-        except FileNotFoundError:
-            self.reconcile = recovering
-            return
         except OSError, ValidationError:
-            self.reconcile = recovering
             return
-        if prior.run == self.record.run or recovering:
-            same_request = (prior.run, prior.task) == (self.record.run, self.record.task)
-            if (
-                not (recovering and same_request)
-                or prior.pending
-                or resume is None
-                or prior.checkpoint != digest(resume)
-                or resume.get("proof") != _binding(prior)
-            ):
-                self.reconcile = True
-                return
-            self.record = prior
-            self.replayed = set(prior.effects)
-            self.active = bool(prior.effects or prior.checks)
-        else:
-            if not prior.pending:
-                self._prior_task, self._prior_goal = prior.task, prior.unfinished_goal
-                self.prior_project = prior.prior_project
-                self.prior_project_file = prior.prior_project_file
-            self.record.checks = [c for c in prior.checks if c.state != "verified"]
-            self.record.unresolved = prior.unresolved
-            self.record.builds = prior.builds
-            self.record.stale_builds = prior.stale_builds
-            self.record.revision = prior.revision
-            if prior.revision and prior.revision != scan(self.edits.root).stamp:
-                self._invalidate()
-        for check in self.record.checks:
-            if check.state == "verified" and (
-                check.build or check.revision != scan(self.edits.root).stamp
-            ):
-                check.state = "unverified"
+        if prior.run != self.record.run and not prior.pending:
+            self._prior_task, self._prior_goal = prior.task, prior.unfinished_goal
+            self.prior_project = prior.prior_project
+            self.prior_project_file = prior.prior_project_file
 
     def unfinished(self, previous: str) -> str:
         """Match an unfinished task only to the immediately preceding user turn in this chat."""
         return self._prior_goal if previous and digest(previous) == self._prior_task else ""
 
-    def _remember_goal(self) -> None:
+    def keep_goal(self, *, complete: bool) -> None:
+        """Keep whether the request's work is done, for the next one to go on with it."""
         rec = self.record
-        failed = any(c.run == rec.run and c.state in {"blocked", "failed"} for c in rec.checks)
         if words := self.task.get("words"):
             rec.task = digest(words)
-        if self.task.get("scope") in _CHANGES | {"COMMAND"} and (
-            any((not self.complete, failed, rec.reviews, rec.write_refused, self._parts))
-        ):
+        rec.unfinished_goal = ""
+        if not complete and self.task.get("scope") in _CHANGES | {"COMMAND"}:
             rec.unfinished_goal = self.task.get("goal", rec.task)
             rec.prior_project = self.project()
             rec.prior_project_file = self._named_file(rec.prior_project)
-        else:
-            rec.unfinished_goal = ""
-
-    def keep_goal(self, *, complete: bool) -> None:
-        """Keep whether the request's work is done, for the next one to go on with it."""
-        self.complete = complete
-        self._remember_goal()
-        self._save()
+        with self._saving:
+            self._write(self.file)
 
     def close(self) -> None:
         """Write nothing from now on: the folder of the records is about to be closed."""
         with self._saving:
             self.file = None
-
-    def _save(self) -> None:
-        with self._saving:
-            self._write(self.file)
 
     def _write(self, file: Path | None) -> None:
         if file is None:
@@ -491,55 +400,9 @@ class Proof:
             msg = "The private run record could not be saved."
             raise OperationRefusedError(msg) from exc
 
-    def snapshot(self, snapshot: dict[str, object]) -> dict[str, object]:
-        """Bind the exact checkpoint including its provenance to the last effect."""
-        rec = self.record
-        with self._search_lock:
-            rec.search_failures = self._search_failures.copy()
-        current = {**snapshot, "version": 2, "proof": _binding(rec)}
-        rec.checkpoint = digest(current)
-        self._save()
-        return current
-
-    def event(self, entry: dict[str, object], step: int) -> None:
-        """Count one terminal audit event per attempt, independent of detail delivery."""
-        event = entry.get("event")
-        self.record.step = step
-        if event == "web_answer_complete":
-            self.complete = True
-        elif event in {"steer", "steered", "tool_call", "tool_stopped", "tool_uncertain"}:
-            self.complete = False
-        refused = entry.get("op") in WRITERS and (
-            event in {"tool_denied", "action_limit"}
-            or (event == "tool_rejected" and entry.get("op") not in DOCUMENTS)
-            or (event == "tool_call" and entry.get("not_run") is True)
-        )
-        if refused:
-            attempt = self._rejected_edit
-            self._rejected_edit = None
-            if attempt and event == "tool_call" and entry.get("action") == attempt[0]:
-                if attempt[2] != "extra_artifact":
-                    self._refused(attempt[1], attempt[2])
-            else:
-                self._refused("")
-        if self.record.checkpoint and (refused or event in {"tool_call", "steer", "steered"}):
-            # Until this step saves its provenance, an earlier snapshot is unsafe to replay.
-            self.record.checkpoint = ""
-            self._save()
-        code = entry.get("outcome")
-        if event in {"steer", "steered"}:
-            self._words_added()
-        if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
-            # A truncated proposal has no action. A truncated result follows dispatch.
-            if entry.get("op") == "read_file" and (
-                code == "ok" or (code == "cutoff" and entry.get("action"))
-            ):
-                self.record.inspected_file = True
-            counts = self.record.counters
-            counts[code] = counts.get(code, 0) + 1
-
-    def _words_added(self) -> None:
+    def words_added(self) -> None:
         """Ask again what the user's words allow. What they ruled out holds until that is known."""
+        self.complete = False
         self._parts = None
         self.generation += 1
         with self._search_lock:
@@ -547,60 +410,16 @@ class Proof:
         for grant in self.task.keys() - set(SCOPE_KEPT):
             del self.task[grant]
 
-    def guidance(self) -> str:
-        """Only host-owned labels may join the instructions."""
-        pending = {
-            c.expected for c in self.record.checks if c.state != "verified" and c.expected in EXPECT
-        }
-        if self.record.unresolved:
-            pending.add("unresolved checks beyond the record limit")
-        if any(c.kind == "command" and c.state != "verified" for c in self.record.checks):
-            pending.add("command or build")
-        if not pending:
-            return ""
-        return (
-            "\nWhen requested, check and rebuild before preview. Then retry pending tests for "
-            + ", ".join(sorted(pending))
-            + ".\n"
-        )
-
     def registry(self, registry: Registry) -> Registry:
-        """Use the same guard after every switch, preserving operation policy and lifecycle."""
-        inventory = registry.get("list_dir") is not None
-        guides = registry.get("read_skill") is not None
+        """Return the operations with this request's guards around them."""
         return registry.with_replaced(
             (
-                _web_help(self._operation(op, inventory=inventory), guides=guides)
+                _web_help(self._operation(op))
                 for name in registry.names()
                 if (op := registry.get(name)) is not None
             ),
             web_root=str(self.edits.root),
         )
-
-    def _discover(self, op: Operation, args: dict[str, Any]) -> Result:
-        result = self._search(op, args) if op.name == "search_files" else op.run(args)
-        if result.file_report != str(self.edits.root / args["path"]):
-            msg = "Use a direct workspace path without links or parent traversal."
-            raise OperationRefusedError(msg, category="target")
-        return result
-
-    @staticmethod
-    def _search(op: Operation, args: dict[str, Any]) -> Result:
-        if args.get("mode") != "inventory":
-            return op.run(args)
-        if any(
-            args.get(key) for key in ("regex", "case_insensitive", "context", "pattern", "glob")
-        ):
-            msg = "Inventory takes path and an optional limit only."
-            raise OperationRefusedError(msg, category="invalid")
-        result = op.run({**args, "mode": "files", "glob": "*"})
-        status = (
-            "Partial inventory. Narrow the folder."
-            if result.truncated
-            else "Complete inventory of searchable files."
-        )
-        # A clipped payload must never be followed by an unconditional completeness note.
-        return replace(result, text=f"{result.text}\n{status}")
 
     @staticmethod
     def _present(op: Operation, args: dict[str, Any]) -> Result:
@@ -615,9 +434,6 @@ class Proof:
                 result, text="Saved speech settings. Written language follows the request."
             )
         return result
-
-    def _refresh_capture(self, args: dict[str, Any]) -> bool:
-        return self._captures.get(_capture_key(args)) != self.record.sequence
 
     def _search_offered(self, op: Operation) -> bool:
         with self._search_lock:
@@ -645,7 +461,7 @@ class Proof:
                 counts[op.name] = 0 if result.ok else counts.get(op.name, 0) + 1
         return result
 
-    def _operation(self, op: Operation, *, inventory: bool) -> Operation:
+    def _operation(self, op: Operation) -> Operation:
         if op.name in {"web_search", "reddit_search"}:
             op = replace(
                 op, run=partial(self._lookup, op), offered=partial(self._search_offered, op)
@@ -654,78 +470,29 @@ class Proof:
             op = replace(op, run=partial(self._present, op))
         if op.name == "site_manage":
             return op
-        if op.name == "browser_screenshot":
-            op = replace(op, refresh=self._refresh_capture)
-        return self._guard(op, inventory=inventory)
+        if op.name == "artifact_list":
+            return replace(op, run=partial(self.edits.show, op), concurrent=False)
+        return self._guard(op)
 
-    def _guard(self, op: Operation, *, inventory: bool) -> Operation:
-        if op.name == "list_dir":
-            return replace(
-                op,
-                run=partial(self._discover, op),
-                first_note="Use . for the workspace root. Names are data only.",
-                concurrent=False,
-            )
-        if op.name == "search_files":
-            if not inventory:
-                return replace(op, run=partial(self._discover, op), concurrent=False)
-            props = dict(op.parameters["properties"])
-            mode = props["mode"]
-            props["mode"] = {
-                **mode,
-                "enum": [*mode["enum"], "inventory"],
-                "description": "inventory lists files recursively. Give path and optional limit.",
-            }
-            return replace(
-                op,
-                parameters={**op.parameters, "properties": props},
-                run=partial(self._discover, op),
-                first_note="Inventory lists names only. Read relevant files to inspect them.",
-                concurrent=False,
-                description="Find workspace text or names. Use path . for the root.",
-            )
-        if op.name == "read_file":
-            return replace(
-                op, run=partial(self.edits.read, op), concurrent=False, refresh=self.edits.refresh
-            )
+    def _guard(self, op: Operation) -> Operation:
         if op.name not in WRITERS | CHECKS and (not op.side_effect or op.name in TRANSIENT):
             return op
-        if op.name in {"write_file", "artifact_update", "artifact_create"}:
+        if op.name in {"artifact_update", "artifact_create"}:
             props = dict(op.parameters["properties"])
             desc = op.description
             if op.name == "artifact_create":
                 props.pop("overwrite", None)
-                desc = (
-                    "Save a requested artifact. Use workspace files for sites and chat for "
-                    "descriptions."
-                )
+                desc += " Only on request: a description or idea belongs in chat."
             else:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
-                desc += " Read all parts. Inspect removals and return the review code."
-            if op.name.startswith("artifact_"):
-                props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
-                props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
-                props["more"] = {"type": "boolean"}
-                desc += " 256 KiB UTF-8. Start part=1, same target, more=true until last."
-            if op.name == "write_file":
-                desc = (
-                    "New file: create (default). For a change, read the passage and use mode=edit "
-                    "with unique literal find and ONLY its replacement in content. "
-                    "mode=replace is a whole-file rewrite requiring review. Never give it find."
+                desc += (
+                    " Show it first (artifact_list). For a file, inspect removals and return the "
+                    "review code."
                 )
-                props["as_read"] = {
-                    "type": "boolean",
-                    "description": "Edit only. Match displayed find. Content stays literal.",
-                }
-                op = replace(
-                    op,
-                    prepare=partial(self._prepare_edit, op),
-                    first_note="Append adds text. Replace needs the exact review code.",
-                )
-                props["restore"] = {
-                    "type": "boolean",
-                    "description": "Undo the last unchanged edit with replace and empty content.",
-                }
+            props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
+            props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
+            props["more"] = {"type": "boolean"}
+            desc += " Content may come in parts: part=1 first, more=true until last."
             op = replace(
                 op,
                 parameters={**op.parameters, "properties": props},
@@ -830,8 +597,10 @@ class Proof:
         )
         inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
         artifact = name.startswith("artifact_") or target.is_relative_to(
-            self.edits.root / "artifacts"
+            self.edits.root / ARTIFACTS_DIR
         )
+        if name == "write_file" and artifact and artifact_kind(target.name) == "html":
+            raise OperationRefusedError(PAGE_REFUSED, category="target")
         if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
                 "The site request did not include a separate artifact. Reply in chat.",
@@ -858,11 +627,11 @@ class Proof:
             "different command cannot change this. Say it did not run; do not describe it as a "
             "Bash failure or claim it is queued."
         )
-        raise NoCommandsError(msg, category="scope")
+        raise OperationRefusedError(msg, category="scope")
 
     def _command_mode(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
-        if scope not in _CHANGES or self.task.get("no_changes") == "yes" or self.record.reviews:
+        if scope not in _CHANGES or self.task.get("no_changes") == "yes":
             checked["read_only"] = True
         # A build, a package manager and Git also write outside the folder they run in (a root
         # lockfile, `.git`, caches), so naming a project does not confine them. Asking for it does.
@@ -890,29 +659,6 @@ class Proof:
                 exc, (ReviewRequiredError, _ExtraArtifactError)
             ):
                 self._refused(_destination(op.name, args))
-                self.record.checkpoint = ""
-                self._save()
-            raise
-
-    def _prepare_edit(self, op: Operation, args: dict[str, Any]) -> dict[str, Any]:
-        """Keep pre-dispatch validation failures distinct from permission decisions.
-
-        Raises:
-            OperationRefusedError: the original edit check rejected this preparation.
-        """
-        self._rejected_edit = None
-        try:
-            target = self.edits.root / args["path"]
-            if target.is_relative_to(self.edits.root / "artifacts") and ".." not in target.parts:
-                # Check the requested destination before an existing artifact needs
-                # a read or replacement review. Dispatch still rechecks this scope.
-                self._allowed(op.name, args)
-            return self.edits.prepare(op, args)
-        except OperationRefusedError as exc:
-            if isinstance(exc, _ExtraArtifactError):
-                self._rejected_edit = (action_hash(op.name, args), args["path"], "extra_artifact")
-            elif exc.category in {"invalid", "ambiguous", "stale", "exists", "incomplete"}:
-                self._rejected_edit = (action_hash(op.name, args), args["path"], exc.category)
             raise
 
     def _refused(self, path: str, category: str = "") -> None:
@@ -937,8 +683,8 @@ class Proof:
 
     def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
-        if name in WRITERS or name == "run_command":
-            args = self._allowed(name, args)
+        if name in WRITERS:
+            args = self.allow(name, args)
         if name in {"artifact_create", "artifact_update"} and ("part" in args or "more" in args):
             assembled = self._assemble(name, args)
             if assembled is None:
@@ -946,57 +692,29 @@ class Proof:
             args = assembled
         return self._dispatch(op, args)
 
-    def _allowed(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Return `allow`'s arguments, and record a command that was not to run.
-
-        Raises:
-            NoCommandsError: the user ruled commands out.
-        """
-        try:
-            return self.allow(name, args)
-        except NoCommandsError:
-            self._add("run_command", args, None, "blocked").actual = "scope"
-            self._save()
-            raise
-
     def _dispatch(self, op: Operation, args: dict[str, Any]) -> Result:
         rec = self.record
         name = op.name
         effect = op.side_effect and name not in TRANSIENT
-        signature = _signature(op, args)
         if effect:
-            if rec.pending or signature in self.replayed or len(rec.effects) >= MAX_RECEIPTS:
+            if rec.pending or len(rec.effects) >= MAX_RECEIPTS:
                 msg = "This action may already have run. Reconcile the workspace before continuing."
                 raise OperationRefusedError(msg)
-            rec.pending = signature
-            rec.checkpoint = ""
-            self._save()
+            rec.pending = _signature(op, args)
         try:
             result = self._perform(op, args)
-        except OperationError as exc:
+        except OperationError as exc:  # one whose outcome nobody knows stays pending
             if effect:
                 rec.pending = ""
             if name in CHECKS:
-                check = self._add(
-                    name,
-                    args,
-                    None,
-                    "blocked"
-                    if isinstance(exc, OperationRefusedError) or exc.category == "blocked"
-                    else "failed",
-                )
-                if name == "run_command" and exc.category in CATEGORIES:
-                    check.actual = exc.category
-            self._save()
-            raise
-        except UncertainOutcomeError:
-            self._save()
+                refused = isinstance(exc, OperationRefusedError) or exc.category == "blocked"
+                self._add(name, args, None, "blocked" if refused else "failed")
             raise
         if name in CHECKS:
             result = self._observe(name, args, result)
-        if name == "browser_screenshot" and result.ok:
-            self._captures[_capture_key(args)] = self.record.sequence
-        self._complete_effect(signature if effect else "")
+        if effect:
+            rec.effects.append(rec.pending)
+            rec.pending = ""
         return result
 
     def _assemble(self, name: str, args: dict[str, Any]) -> dict[str, Any] | None:
@@ -1047,23 +765,6 @@ class Proof:
                 "Instructions are full. Saving this would remove another note."
             )
         return op.run(args)
-
-    def _complete_effect(self, signature: str) -> None:
-        rec = self.record
-        if signature:
-            rec.effects.append(signature)
-            rec.pending = ""
-        try:
-            self._save()
-        except OperationRefusedError as exc:
-            if not signature:
-                raise
-            # The durable pre-dispatch receipt is still pending. Keep the same hold
-            # in memory so no later checkpoint can acknowledge this effect.
-            rec.pending = signature
-            rec.effects.pop()
-            msg = "The action ran but its receipt was lost. Inspect the workspace before retrying."
-            raise UncertainOutcomeError(msg) from exc
 
     def _candidate_digest(self) -> str:
         folder = (
@@ -1134,8 +835,6 @@ class Proof:
             else:
                 self._refused(destination, "failed")
             return result
-        if name == "run_command":
-            return self._perform_command(op, args)
         if name == "browser_preview":
             return self._open_preview(op, args)
         preview = name == "browser_act" or (
@@ -1178,30 +877,6 @@ class Proof:
             ]
         return page
 
-    def _perform_command(self, op: Operation, args: dict[str, Any]) -> Result:
-        root = self.edits.root
-        before = scan(root, copy_for=self.edits.boundary)
-        try:
-            result = op.run(dict(args))
-        finally:
-            after = scan(root)
-            self.outputs.update(
-                str(root / k)
-                for k, v in after.files.items()
-                if k.endswith("index.html") and before.files.get(k) != v
-            )
-            if not before.stamp or before.stamp != after.stamp:
-                self._invalidate()
-        # Keep pure runner receipts free of filesystem-controlled names as well.
-        changes = self.edits.compared(
-            before, after, include_names=result.origin is not Origin.TOOL_STATUS
-        )
-        if args.get("read_only"):
-            changes += f" {KNOWN['read_only']}"
-        elif project := args.get("project"):
-            changes += f" Only {project} was writable, as the user asked."
-        return replace(result, text=f"{result.text}\n{changes}")
-
     def _invalidate(self) -> None:
         saved = self.record
         saved.stale_builds = list(dict.fromkeys([*saved.stale_builds, *saved.builds]))[-MAX_CHECKS:]
@@ -1234,13 +909,8 @@ class Proof:
         rec = self.record
         rec.sequence += 1
         self.active = True
-        current = scan(self.edits.root).stamp
-        observed = self.preview_stamp if name.startswith("browser_") else current
-        if rec.revision and rec.revision != current and not name.startswith("browser_"):
-            self._invalidate()
-        rec.revision = current
+        rec.revision = scan(self.edits.root).stamp
         kind = {
-            "run_command": "command",
             "browser_preview": "page",
             "browser_act": "interaction",
             "browser_screenshot": "capture",
@@ -1250,8 +920,6 @@ class Proof:
         actual = state
         if isinstance(result, Observation):
             actual = digest(result.measured)
-        elif name == "run_command" and result is not None:
-            actual = result.text.partition("\n")[0][:80]
         elif name == "browser_screenshot" and result is not None and result.ok:
             actual = "captured only"
         case = digest(
@@ -1270,7 +938,6 @@ class Proof:
                 {
                     k: args[k]
                     for k in (
-                        "command",
                         "path",
                         "element",
                         "text",
@@ -1300,7 +967,7 @@ class Proof:
             expected=expect,
             actual=actual,
             state=state,
-            revision=observed,
+            revision=self.preview_stamp,
             build=build,
             previous_failure=failed.actual if failed else "",
         )
@@ -1318,23 +985,15 @@ class Proof:
     def _observe(self, name: str, args: dict[str, Any], result: Result) -> Result:
         check = self._add(name, args, result, "unverified" if result.ok else "failed")
         if not result.ok:
-            if (
-                name == "run_command"
-                and not result.acted
-                and result.exit_code is None
-                and not result.text.startswith("Exit status ")
-            ):
-                check.state = "blocked"
             return result
 
         def delivered(body: str) -> None:
             if result.delivered:
                 result.delivered(body)
-            if not check.revision or not fully_delivered(result, body):
+            if not check.revision or not reached(result, body):
                 return
-            if result.truncated and (name != "run_command" or result.exit_code != 0):
+            if result.truncated:
                 return
-            command_ok = name == "run_command" and result.text.startswith("Exit status 0.\n")
             page_ok = (
                 isinstance(result, Observation)
                 and result.build
@@ -1345,38 +1004,27 @@ class Proof:
                     or (result.check in EXPECT and result.check == check.expected)
                 )
             )
-            if command_ok or page_ok:
+            if page_ok:
                 check.state = "verified"
-                if (
-                    name == "browser_act"
-                    and isinstance(result, Observation)
-                    and result.initial is not None
-                    and not result.initial
-                ):
-                    self._save()
+                if name == "browser_act" and result.initial is not None and not result.initial:
                     return
                 self.record.checks = [
                     prior
                     for prior in self.record.checks
                     if prior is check or prior.case != check.case or prior.state == "verified"
                 ]
-            self._save()
 
         return replace(result, delivered=delivered)
 
-    def finish(self, reply: str) -> str:
-        """Show relevant verification issues without repeating old or routine command statuses."""
-        notes = self.notes()
+    def finish(self) -> None:
+        """Let no check of the preview stand that a later change of the workspace has outdated."""
         rec = self.record
-        self._remember_goal()
-        if self.active or rec.pending or rec.reviews or rec.write_refused or self._prior_goal:
-            if (not rec.revision or scan(self.edits.root).stamp != rec.revision) and not (
-                self.preview_stamp and self.preview_stamp == self._preview_revision()
-            ):
-                self._invalidate()
-                notes = self.notes()
-            self._save()
-        return with_notes(reply, notes)
+        if not (self.active or rec.pending or rec.reviews or rec.write_refused):
+            return
+        if self.preview_stamp and self.preview_stamp == self._preview_revision():
+            return
+        if not rec.revision or scan(self.edits.root).stamp != rec.revision:
+            self._invalidate()
 
     def _warnings(self) -> list[str]:
         rec = self.record
@@ -1400,21 +1048,17 @@ class Proof:
         rec = self.record
         current = [c for c in rec.checks if c.run == rec.run]
         notes = self._warnings()
-        notes.extend(command_notes((c.state, c.actual) for c in current if c.kind == "command"))
-        if any(c.kind != "command" for c in current):
+        if current:
             notes.extend(self._page_notes(current))
-        elif self._wrote_files and not current:
+        elif self._wrote_files:
             notes.append(CHANGES_SAVED)
-        elif rec.inspected_file and not (notes or current or rec.effects or self.reconcile):
-            # Report the absence of a write receipt independently of the model's prose.
-            notes.append(NO_EDITS)
         return notes
 
     def _page_notes(self, current: list[Check]) -> list[str]:
         rec, notes = self.record, list[str]()
         # A new preview attempt can still be tied to an unresolved check for the saved build.
-        failed = {c.expected for c in rec.checks if c.kind != "command" and c.state == "failed"}
-        blocked = {c.expected for c in rec.checks if c.kind != "command" and c.state == "blocked"}
+        failed = {c.expected for c in rec.checks if c.state == "failed"}
+        blocked = {c.expected for c in rec.checks if c.state == "blocked"}
         if failed:
             notes.append("Failed checks: " + ", ".join(sorted(failed)) + ".")
         if blocked:

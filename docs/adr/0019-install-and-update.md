@@ -30,6 +30,31 @@ mode and request locks while it changes code, dependencies and generated service
 active voice request, including capture or playback, defers the update. A running Strata service
 keeps its model loaded when its settings stay the same.
 
+Amendment (2026-12-23): an update never starts what was stopped, the model above all. The voice unit
+wants the model server, so with the server off the voice service and its speech process are started
+together with `--job-mode=ignore-requirements`: systemd then keeps their order and leaves the server
+off. The update waits only for the services that ran before, and a rollback follows the same rule. The speech
+process is the one exception: the voice service needs it, so it runs after an update of a running voice service
+also when it was off before.
+A restart of the voice service for a changed setting does the same (`services.voice_job`). `jarvisctl
+start` and `jarvisctl restart` do start the model server: that is what they are asked for.
+
+The opposite holds as well: what ran before runs again, or the update fails. What ran is noted once, before the
+first step that stops a service, because a model server that does not come back after Strata's own update looks
+like one the user turned off. The step for Jarvis tries it again on the new version, and with nothing new for
+Jarvis it is tried once more on its own. If it still does not answer, the update names it and exits 1, never 0 or
+the 75 of an update that was put off. Each service is tried by itself: a model server that cannot start, or a speech
+process that cannot restart, does not keep the voice service down. A service that ran after Strata's step, whether Strata installed something or not, and
+that somebody stops before the next step, stays off: getting the Rust programs ready can take an hour. One that
+Strata's step could not bring back is tried again, and a stop of it in that time cannot be told apart. One that it did
+bring back and that somebody stops while the update still waits for its answer stays off.
+
+SIGTERM, which systemd sends to the timer's job when it is stopped, does what Ctrl+C does: what was stopped is
+started again, or the update is undone. An interrupt during that undo still brings back what ran. The job has 30
+minutes for it (`TimeoutStopSec`): the limit that a system sets for all units can be two seconds, and what it ends stays
+off. Each `jarvisctl update --apply` renews a job that an older version wrote. A stop on purpose does not leave the job
+failed.
+
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
 and restores generated service files and prior running services. A failed sync of the old
 environment does not stop that: each service that ran is still started, and the result and the audit

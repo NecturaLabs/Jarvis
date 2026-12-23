@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     from aioquic.quic.connection import QuicConnection
     from aioquic.quic.events import QuicEvent
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 
 def _model() -> StrataModel:
@@ -1362,7 +1362,7 @@ def files_server(
     class Box:
         workspaces = Workspaces()
 
-    srv.site.chat.sandbox = cast("Sandbox", Box())
+    srv.site.chat.sandbox = cast("EngineSandbox", Box())
     user = Identity("google:1", "Someone", email="someone@example.com")
     srv.site.terms().accept(user.profile, TERMS_VERSION)
     return srv, cert, {"cookie": cookie, "origin": origin}

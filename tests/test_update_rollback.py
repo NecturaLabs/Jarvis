@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 VOICE = services.JARVIS_UNIT
 STRATA = services.STRATA_UNIT
+START_ALONE = f"start {VOICE} --job-mode=ignore-requirements"  # without the model, which was off
 
 
 def _git(folder: Path, *args: str) -> str:
@@ -102,7 +103,7 @@ class Host:
         return "worker " + " ".join(args[3:])  # the updated Jarvis: its phase, then its options
 
     def _systemctl(self, args: tuple[str, ...]) -> None:
-        verb, unit = args[2], args[-1]
+        verb, unit = args[2], args[3] if args[3:] else ""
         match verb:
             case "start" | "restart":
                 self.units[unit] = "active"
@@ -327,8 +328,8 @@ def test_a_failed_health_check_restores_the_old_code_and_leaves_the_config_alone
         "uv sync",
         "worker health",
         "uv sync",
-        f"start {VOICE}",
-        "worker ready strata voice",
+        START_ALONE,
+        "worker ready voice",
     ]
     assert host.units[VOICE] == "active"
     assert paths.config_file().read_bytes() == owner_config
@@ -342,7 +343,7 @@ def test_a_failed_start_resets_the_failed_unit_restores_the_code_and_starts_it_a
     remote, local, previous = remote_and_local
     _commit(remote, "new release")
     _running(host, VOICE)
-    host.fail(f"start {VOICE}")
+    host.fail(START_ALONE)
 
     _update_fails(capsys)
 
@@ -352,12 +353,12 @@ def test_a_failed_start_resets_the_failed_unit_restores_the_code_and_starts_it_a
         f"stop {VOICE}",
         "uv sync",
         "worker health",
-        f"start {VOICE}",
+        START_ALONE,
         f"stop {VOICE}",
         "uv sync",
         f"reset-failed {VOICE}",
-        f"start {VOICE}",
-        "worker ready strata voice",
+        START_ALONE,
+        "worker ready voice",
     ]
     assert host.units[VOICE] == "active"
     assert _results() == ["rolled back"]
@@ -444,6 +445,23 @@ def test_a_failed_ready_check_puts_back_every_generated_file_and_the_services_th
     assert _results() == ["rolled back"]
 
 
+def test_a_model_server_that_starts_again_by_itself_does_not_keep_the_voice_service_down(
+    remote_and_local: tuple[Path, Path, str],
+    host: Host,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """systemd starts a server that crashed again, and is at it when the update goes back."""
+    remote, _local, _previous = remote_and_local
+    _commit(remote, "new release")
+    _running(host, VOICE, STRATA)
+    host.at_worker["health"] = lambda: host.units.update({STRATA: "activating"})
+    host.fail("worker health")
+
+    _update_fails(capsys)
+
+    assert host.units == {VOICE: "active", STRATA: "active"}
+
+
 def test_a_voice_service_that_was_off_stays_off_and_a_strata_that_was_off_stays_off(
     remote_and_local: tuple[Path, Path, str], host: Host, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -467,7 +485,7 @@ def test_a_rollback_whose_services_will_not_start_says_so_with_the_checkout_alre
     remote, local, previous = remote_and_local
     _commit(remote, "new release")
     _running(host, VOICE)
-    host.fail(f"start {VOICE}", times=2)
+    host.fail(START_ALONE, times=2)
 
     said = _update_fails(capsys, rolled_back=False)
 
@@ -510,7 +528,7 @@ def test_a_rollback_that_fails_to_sync_and_to_start_reports_both_failures(
     _commit(remote, "new release")
     _running(host, VOICE)
     host.fail("uv sync", times=2)
-    host.fail(f"start {VOICE}")
+    host.fail(START_ALONE)
 
     said = _update_fails(capsys, rolled_back=False)
 

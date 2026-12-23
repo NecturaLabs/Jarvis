@@ -70,6 +70,14 @@
       "jarvis_wav": "Jarvis WAV saved: {file}"
     }
   },
+  "live_only": {
+    "commands": ["setup", "start", "update", "model", "unload"],
+    "said": "jarvisctl: `{command}` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first."
+  },
+  "interactive": {
+    "commands": ["acp", "forget", "logs", "run", "speech", "speech-test", "spotify-login", "webchat"],
+    "said": "{command} is interactive: run it in a terminal, without --agent"
+  },
   "unload": {
     "done": "model unloaded",
     "failed": "could not unload (busy or unreachable)",
@@ -243,7 +251,7 @@
               "options": ["--program"],
               "takes": "one",
               "shown": "NAME",
-              "help": "only one program: run, web, web-worker, jarvis-tools..."
+              "help": "only one program: run, web, web-tools, jarvis-tools..."
             },
             {
               "options": ["--limit"],

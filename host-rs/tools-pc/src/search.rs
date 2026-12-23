@@ -19,6 +19,7 @@ use std::{
 use jarvis_system::{
     file::{is_swapped, open_folder},
     scope::Stop,
+    target::{itself, kind},
 };
 use jarvis_tools_web::text::{cut, is_printable, is_space};
 use rustix::{
@@ -32,7 +33,7 @@ use crate::{
     boundary::inside,
     facts::{FILES, say},
     failed::Failed,
-    files::{Files, bytes, entries, itself, kind, sent},
+    files::{Files, bytes, entries, sent},
     found::{Entry, Found, Row, matches, size},
     log,
     names::{Pattern, folded, text},

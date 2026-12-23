@@ -276,6 +276,17 @@ fn serve(
     Ok(())
 }
 
+/// What the screen shows as it opens.
+fn first_frame(rt: &Runtime, apps: &[String], effort: &str) -> Value {
+    let p = &rt.host.p;
+    json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),
+        "date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"session_id":rt.host.session.conv.sid,
+        "notice":rt.host.session.notice,
+        "model":rt.host.model,"effort":effort,"mode":"ask","callers":apps,"no_voice":true,"attachments":false,
+        "time_format":p.text("chat","time_format","12h"),"number_format":p.text("chat","number_format","comma"),
+        "monitor_resources":false})
+}
+
 pub fn run(p: Profile, effort: Option<&str>) -> Result<Reply> {
     enter(p, effort, &alone::session())
 }
@@ -294,12 +305,7 @@ fn enter(p: Profile, effort: Option<&str>, folder: &Path) -> Result<Reply> {
     );
     let model = ears.probe(None, &call.stop).unwrap_or_default();
     interactive::apply_model(&mut rt, &model);
-    let p = &rt.host.p;
-    let initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),
-        "date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"session_id":rt.host.session.conv.sid,
-        "model":rt.host.model,"effort":effort,"mode":"ask","callers":apps,"no_voice":true,"attachments":false,
-        "time_format":p.text("chat","time_format","12h"),"number_format":p.text("chat","number_format","comma"),
-        "monitor_resources":false});
+    let initial = first_frame(&rt, &apps, &effort);
     let (events, input) = mpsc::channel::<Value>();
     let (screen, display) = mpsc::channel();
     let (tx, requests) = mpsc::channel();
