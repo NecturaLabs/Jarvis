@@ -359,5 +359,5 @@ def test_a_change_whose_request_ended_is_not_made(tmp_path: Path, program: ToolP
 
 def test_the_setting_chooses_who_does_it(tmp_path: Path) -> None:
     path = tmp_path / "memory.sqlite"
-    assert type(memory_ops(path, ToolsConfig())) is MemoryOps
-    assert type(memory_ops(path, ToolsConfig(memory="rust"))) is RustMemoryOps
+    assert type(memory_ops(path, ToolsConfig(memory="python"))) is MemoryOps
+    assert type(memory_ops(path, ToolsConfig())) is RustMemoryOps

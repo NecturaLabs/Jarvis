@@ -7,13 +7,13 @@ a request was shown, and all of it for when there is no program.
 
 from __future__ import annotations
 
-import logging
 import time
 from typing import TYPE_CHECKING, Any, Final, override
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter
 
 from jarvis import contract
+from jarvis.jsonutil import answered
 from jarvis.operations import OperationError, OperationRefusedError, UncertainOutcomeError
 from jarvis.policy import Origin
 from jarvis_host.pc import hyprland
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from jarvis.config_tools import ToolsConfig
     from jarvis_host.toolprogram import ToolProgram
 
-LOG = logging.getLogger(__name__)
 SESSION: Final = "processes"  # the program keeps nothing between two calls
 WITHIN_S: Final = 10.0  # for a program that hangs: a listing of all measures for half a second
 _LISTING: Final = TypeAdapter(Listing)
@@ -64,24 +63,15 @@ class RustProcesses(ProcessOps):
     def look(self, args: dict[str, Any]) -> Listing:
         # It only reads, so what the program had when it ended is read again here.
         said = self.ask("find_processes", args, WITHIN_S)
-        if not said:
-            return super().look(args)
-        try:
-            if "failed" in said:
-                raise NoNameError(str(said["failed"]["text"]))
-            return _LISTING.validate_python(said.get("done"))
-        except ValidationError:  # its message may hold a window's title
-            LOG.warning("a list of processes from jarvis-tools has another form; Python lists them")
-            return super().look(args)
+        found = answered(said or {}, _LISTING.validate_python, _no_name)
+        return super().look(args) if found is None else found
 
     @override
     def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
         listed = self._as_listed(pid, program, start, foreign=foreign)
         said = self.ask("check_process", listed, WITHIN_S)
-        if not said:
+        if not answered(said or {}, lambda _done: True, _refusal):
             super().check(pid, program, start, foreign=foreign)
-            return
-        _raise_failed(said)
 
     @override
     def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
@@ -93,9 +83,9 @@ class RustProcesses(ProcessOps):
         said = self.ask("stop_process", asked, WITHIN_S + STOP_WAIT_S)
         if said is None:  # it never had the call
             return super().end(pid, program, start, force=force, foreign=foreign)
-        _raise_failed(said)
-        if said:
-            return said["done"]["ended"] is True
+        ended = answered(said, lambda done: done["ended"] is True, _refusal)
+        if ended is not None:
+            return ended
         # It ended or hung with the call. What was told to stop once is not told again.
         left = self.sample(pid, start, strict=False)
         if left is None or left[0] in _ENDED:
@@ -107,19 +97,12 @@ class RustProcesses(ProcessOps):
     ) -> Target | None:
         """Return this window and this process as they are now, None when Python must look.
 
-        Raises:
-            OperationError: the windows are not known.
+        That the windows are not known is an `OperationError`.
         """
         said = self.ask("watch_target", {"window": window, "pid": pid}, WITHIN_S)
-        if not said:
-            return None
-        if (failed := said.get("failed")) is not None:
-            raise OperationError(str(failed["text"]))
-        try:
-            return Target.model_validate(said.get("done"))
-        except ValidationError:  # its message may hold a window's title
-            LOG.warning("what jarvis-tools found for a watch has another form; Python looks")
-            return None
+        return answered(
+            said or {}, Target.model_validate, lambda failed: OperationError(str(failed["text"]))
+        )
 
     @override
     def runs(self, pid: int, start: int) -> bool:
@@ -169,12 +152,14 @@ class RustProcesses(ProcessOps):
         }
 
 
-def _raise_failed(said: dict[str, Any]) -> None:
-    """Raise what the program refused or could not do, as Python raises it."""
-    if (failed := said.get("failed")) is None:
-        return
+def _refusal(failed: dict[str, Any]) -> OperationError:
+    """Return what the program refused or could not do, as Python raises it."""
     kind = OperationRefusedError if failed["kind"] == "refused" else OperationError
-    raise kind(failed["text"], origin=Origin(failed["origin"]), note=failed["note"])
+    return kind(failed["text"], origin=Origin(failed["origin"]), note=failed["note"])
+
+
+def _no_name(failed: dict[str, Any]) -> NoNameError:
+    return NoNameError(str(failed["text"]))
 
 
 def process_ops(tools: ToolsConfig) -> ProcessOps:

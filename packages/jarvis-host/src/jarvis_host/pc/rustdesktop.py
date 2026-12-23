@@ -102,12 +102,17 @@ class _Failed(BaseModel):
     outside: bool  # `text` holds a program's own words
     open: list[_Identity] | None  # every window, when they were read before it failed
 
-    def error(self) -> OperationError | OperationStoppedError | UncertainOutcomeError:
-        """Return the error that Python itself would have raised."""
+    def error(
+        self, whose: Origin = Origin.TOOL_STATUS
+    ) -> OperationError | OperationStoppedError | UncertainOutcomeError:
+        """Return the error that Python itself would have raised.
+
+        `whose` words the summary of the call has.
+        """
         if self.kind == "stopped":
             return OperationStoppedError(self.text)
         if self.kind == "uncertain":
-            return UncertainOutcomeError(self.text)
+            return UncertainOutcomeError(self.text, origin=whose)
         kind = OperationRefusedError if self.kind == "refused" else OperationError
         origin = Origin.PROCESS if self.outside else Origin.TOOL_STATUS
         return kind(self.text, origin=origin, note=self.note)
@@ -275,8 +280,11 @@ def _act[T](  # ruff: ignore[too-many-parameters] - as `_ask`, and what stops it
     form: TypeAdapter[T],
     *,
     stopped: Callable[[], bool] | None = None,
+    whose: Origin = Origin.TOOL_STATUS,
 ) -> T | _Failed | None:
     """Return what came of a call that leaves something behind, or None when it was not begun.
+
+    `whose` words the summary of the call has, for when nobody knows what came of it.
 
     Raises:
         UncertainOutcomeError: the program had the call, and gave no answer that can be read. It may
@@ -287,11 +295,11 @@ def _act[T](  # ruff: ignore[too-many-parameters] - as `_ask`, and what stops it
             name, args, session=SESSION, within=WITHIN_S[name], setting=setting, stopped=stopped
         )
     except TimeoutError as exc:
-        raise UncertainOutcomeError(LOST) from exc
+        raise UncertainOutcomeError(LOST, origin=whose) from exc
     if said is None:
         return None
     if (answer := _read(said, form)) is None:
-        raise UncertainOutcomeError(LOST)
+        raise UncertainOutcomeError(LOST, origin=whose)
     return answer
 
 
@@ -389,7 +397,7 @@ class RustWindows(WindowOps):
         if found.open is not None:
             self.keep_open(itertools.starmap(WindowId, found.open))
         if isinstance(found, _Failed):
-            raise found.error()
+            raise found.error(Origin.PROCESS)
         return found
 
     @override
@@ -436,7 +444,9 @@ class RustWindows(WindowOps):
     def _do(self, name: str, asked: dict[str, Any], request: Request) -> Result | None:
         """Have the program change or close a window; None when it did not begin."""
         setting = {**self._setting(request), "until": _until(BEGIN_S)}
-        done = _act(self._program, name, asked, setting, _CHANGED, stopped=request.cancelled)
+        # The summary of the call holds the window's title.
+        whose, stopped = Origin.PROCESS, request.cancelled
+        done = _act(self._program, name, asked, setting, _CHANGED, stopped=stopped, whose=whose)
         if done is None:
             return None
         done = self._known(done)

@@ -212,7 +212,7 @@ def test_the_setting_chooses_who_lists_windows_and_programs(
     monkeypatch.setattr(toolprogram, "shared", lambda _path: script.link)
     monkeypatch.setattr(rustdesktop, "application_dirs", lambda: [tmp_path / "entries"])
     monkeypatch.setattr(rustdesktop, "steam_roots", lambda: [tmp_path / "steam"])
-    rust, python = ToolsConfig(desktop="rust"), ToolsConfig()
+    rust, python = ToolsConfig(), ToolsConfig(desktop="python")
 
     assert type(rustdesktop.window_ops(python)) is WindowOps
     assert rustdesktop.installed_programs(python) == {}

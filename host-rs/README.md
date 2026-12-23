@@ -69,8 +69,8 @@ Runs tools for the Python side ([ADR 0072](../docs/adr/0072-the-web-tools-move-t
 weather whole, every request of web search, page reading and Reddit (their whole answers with `web_answers`),
 everything on Spotify
 ([ADR 0075](../docs/adr/0075-spotify-moves-to-rust.md)), and downloading and watching videos
-([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call when `[tools] web`,
-`spotify` or `media` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
+([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call for a group
+that `[tools]` gives to Rust, as it does by default ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
 
 | File | Holds |
 |---|---|

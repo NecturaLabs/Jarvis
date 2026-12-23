@@ -279,13 +279,13 @@ def test_only_the_owners_own_request_reaches_the_program(
     assert ran == []
 
 
-def test_python_is_the_default_and_commands_have_a_program_of_their_own(project: Path) -> None:
+def test_the_program_is_the_default_and_commands_have_one_of_their_own(project: Path) -> None:
     def made(tools: ToolsConfig) -> CodingShell:
         config, boundary = CodingShellConfig(), _boundary(project)
         return coding_shell(tools, config, boundary, max_chars=100, author="Ada")
 
-    on = ToolsConfig(commands="rust")
-    assert type(made(ToolsConfig())) is CodingShell
+    on = ToolsConfig()
+    assert type(made(ToolsConfig(commands="python"))) is CodingShell
     assert type(made(on)) is RustCodingShell
     # A file or a web call that hangs ends the program that it was given to.
     assert command_program(on) is command_program(on)
