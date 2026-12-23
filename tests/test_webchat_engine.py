@@ -36,6 +36,7 @@ from jarvis.pictures import Picture
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import usrview
 from jarvis_host.webchat.attachments import UNREAD_PICTURES
+from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
@@ -246,6 +247,40 @@ def test_a_cut_request_goes_on_from_its_checkpoint(
     assert reply == "It is added."
     assert (workspace / "log").read_text() == "once\n"
     assert any(message["role"] == "tool" for message in second.asked[0])
+
+
+def test_words_added_just_before_a_restart_are_answered_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    saved: list[dict[str, Any]] = []
+    steering, cut = Steering(), list[dict[str, Any]]()
+
+    def adds(_messages: object) -> dict[str, Any]:
+        steering.add("And low water?")
+        while not steering.sent:
+            time.sleep(0.01)
+        time.sleep(0.2)  # on its way to the engine
+        return said("At noon.")
+
+    def restart(_messages: object) -> dict[str, Any]:
+        time.sleep(0.2)
+        cut.append(saved[-1])
+        return said("At six.")
+
+    model = with_model(monkeypatch, ListModel([adds, restart]))
+    run = WebTurn(run_id="ab" * 16)
+    _ask(sandbox, profile, model, "When is high water?", turn=run, steering=steering,
+         checkpoint=lambda state: saved.append(json.loads(json.dumps(state))))  # fmt: skip
+    kept = clean_checkpoint(cut[0])
+    assert kept is not None
+    again = ListModel([said("At six.")])
+    run = WebTurn(run_id="ab" * 16, recovering=True)
+    model = with_model(monkeypatch, again)
+    _ask(sandbox, profile, model, "When is high water?", turn=run, resume=kept)
+    asked = [str(message["content"]) for message in again.asked[0]]
+    assert sum("And low water?" in words for words in asked) == 1
 
 
 def _ask(

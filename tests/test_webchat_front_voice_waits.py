@@ -239,7 +239,7 @@ def test_a_client_that_leaves_while_a_model_hangs_gives_its_place_back(
     assert wait_until(lambda: not _is_taken(pair, where), 5)
 
 
-def _held(pid: int) -> int:
+def held_memory(pid: int) -> int:
     words = Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="ascii")
     return int(re.findall(r"^Pss:\s+(\d+) kB", words, re.MULTILINE)[0]) >> 10
 
@@ -285,7 +285,7 @@ def test_replies_nobody_reads_hold_one_place_and_little_memory(
                         ended.add(event.stream_id)
             client.sendall(connection.data_to_send())
 
-        before = _held(started[0].pid)
+        before = held_memory(started[0].pid)
         for _ in range(STREAMS):
             stream = connection.get_next_available_stream_id()
             connection.send_headers(
@@ -298,7 +298,7 @@ def test_replies_nobody_reads_hold_one_place_and_little_memory(
             while stream not in said and time.monotonic() < end:
                 pump()
         assert sorted(said.values()) == ["200"] + ["429"] * (STREAMS - 1)
-        grown = _held(started[0].pid) - before
+        grown = held_memory(started[0].pid) - before
         assert grown < 12, f"{grown} MiB held for a reply of {REPLY >> 20} that nobody reads"
         assert _is_taken(pair, "voice")
         client.close()

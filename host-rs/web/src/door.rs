@@ -66,8 +66,10 @@ pub struct Call {
     pub head: usize,
     /// How long its body is, when it sends one.
     pub length: Option<usize>,
-    /// What it says a picture is.
+    /// What it says a picture or a recording is.
     pub kind: String,
+    /// Whether the page asks: the browser says so of what changes something and of a WebSocket.
+    pub is_ours: bool,
     /// The answer to a WebSocket's handshake, when it is one.
     pub upgrade: Option<String>,
     /// What a chat socket may do beyond the first version, by its header.
@@ -454,13 +456,13 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     if !all("expect").is_empty() {
         return Look::HandOn;
     }
+    let is_ours = from_page || all("origin") == [origin.as_bytes()];
     let mut length = None;
     if is_post {
-        let is_ours = from_page || all("origin") == [origin.as_bytes()];
         length = if is_form {
             let is_empty = all("content-length") == [b"0"] && all("transfer-encoding").is_empty();
             is_empty.then_some(0)
-        } else if api::is_picture(path) {
+        } else if api::is_file(path) {
             one_length(&all) // `api` says what is wrong with it
         } else {
             largest.and_then(|largest| body_length(&all, largest))
@@ -483,6 +485,11 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
         {
             return Look::HandOn;
         }
+    } else if api::is_socket(path) {
+        // What is no plain handshake is told so by `api`.
+        let has_body = ["content-length", "transfer-encoding"].map(|name| !all(name).is_empty());
+        upgrade = socket::accept(|name| first(name).filter(|_| all(name).len() == 1))
+            .filter(|_| !has_body.contains(&true));
     }
     let call = largest.map(|_| {
         Box::new(Call {
@@ -500,11 +507,12 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             is_framed: first("sec-fetch-dest").as_deref() == Some("iframe"),
             head,
             length,
-            kind: if api::is_picture(path) {
+            kind: if api::is_file(path) {
                 kind(&all)
             } else {
                 String::new()
             },
+            is_ours,
             upgrade,
             abilities: chat::Abilities::read(&first(chat::HEADER).unwrap_or_default()),
         })
@@ -599,7 +607,7 @@ mod tests {
         );
         for request in [
             "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/wake HTTP/1.1\r\n",
+            "GET /api/none HTTP/1.1\r\n",
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
             "GET /\r\n",
             "GET //chat.css HTTP/1.1\r\n",

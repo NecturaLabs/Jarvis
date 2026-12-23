@@ -125,6 +125,24 @@
     "model_silent": "The model server is not answering.",
     "model_failed": "The model server could not answer."
   },
+  "voice": {
+    "elsewhere": "Use the configured site address.",
+    "none": "Speech is not available here.",
+    "no_samples": "Speech is unavailable.",
+    "no_detector": "Silero VAD model is not available here.",
+    "socket": "Speech is sent here over a WebSocket.",
+    "wake_socket": "Wake-listen audio is sent here over a WebSocket.",
+    "length": "Record between half a second and five minutes.",
+    "slow": "The recording took too long to arrive.",
+    "not_kept": "Jarvis couldn't keep that recording.",
+    "hearing": "Wait for your previous recording to finish transcribing.",
+    "choose": "Choose a voice to preview.",
+    "no_sample": "This voice could not be previewed.",
+    "no_reply": "This reply could not be found.",
+    "format": "Invalid audio format.",
+    "speaking": "Wait for your previous reply audio to finish loading.",
+    "unspoken": "Jarvis couldn't speak this reply."
+  },
   "artifact_tools": {
     "visible": "Use a visible artifact filename.",
     "root_link": "Workspace root cannot be a symlink.",

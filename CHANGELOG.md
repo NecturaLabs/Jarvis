@@ -84,7 +84,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
-  holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
+  listens to the page and to the client, reads replies aloud and gives the samples of voices, while the speech models
+  stay in Python. A recording is not kept when its page has left before its words came, and an account may have three
+  replies or samples spoken at once. It decides what the client may
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
   model server off, a look-up that must be checked first is refused at once. It answers for an account's
   profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
@@ -1454,6 +1456,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   while its window is out of sight.
 - When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
+- In Jarvis Web, a request goes on after a restart also when you had just added words to it.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
