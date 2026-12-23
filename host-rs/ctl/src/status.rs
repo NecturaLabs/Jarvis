@@ -107,6 +107,16 @@ pub struct Settings {
     pub notes: Vec<String>,
 }
 
+impl Settings {
+    /// Of a command that does not read them.
+    pub fn none() -> Self {
+        Self {
+            values: Map::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
 /// The settings. `None` when they are wrong: Python says what is.
 pub fn settings(place: &Place) -> Option<Settings> {
     let folders = Folders::of_user()?;

@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File, Permissions},
     io::{self, Write as _},
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::Path,
 };
 
@@ -27,15 +27,24 @@ pub fn write(path: &str, data: &[u8], mode: u32) -> io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("/"));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     fs::create_dir_all(folder)?;
+    // One that `tempfile` opens itself fails in words that hold no number of the system's.
+    let private = |path: &Path| {
+        let mut options = File::options();
+        options
+            .write(true)
+            .create_new(true)
+            .mode(PRIVATE)
+            .open(path)
+    };
     let mut new = tempfile::Builder::new()
         .prefix(&format!(".{name}."))
         .suffix(".tmp")
-        .tempfile_in(folder)?;
+        .make_in(folder, private)?;
     let file = new.as_file_mut();
     file.set_permissions(Permissions::from_mode(mode))?;
     file.write_all(data)?;
     file.sync_all()?;
-    new.persist(path)?;
+    new.persist(path).map_err(|failed| failed.error)?;
     Ok(())
 }
 
