@@ -54,6 +54,7 @@
     "search_files",
     "write_file",
     "run_command",
+    "disk_health",
     "create_document",
     "edit_document",
     "redact_xlsx",

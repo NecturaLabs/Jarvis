@@ -79,6 +79,8 @@ pub fn origin(name: &str) -> &'static str {
         "shell"
     } else if name.starts_with("spotify_") {
         "spotify"
+    } else if name == "disk_health" {
+        "disk"
     } else {
         "file"
     }
@@ -102,6 +104,7 @@ pub fn local(name: &str) -> bool {
                 | "run_command"
                 | "calculate"
                 | "read_guide"
+                | "disk_health"
         )
 }
 /// Documents are read and written, and one of them needs a helper program.
@@ -343,5 +346,32 @@ mod tests {
         ] {
             assert!(!check(value));
         }
+    }
+    #[test]
+    fn the_health_of_the_drives_may_be_read_in_every_mode() {
+        let offers = |mode, access, settings: &Settings| {
+            let abilities = Abilities::default();
+            let all = schemas(
+                &Given::default(),
+                settings,
+                mode,
+                access,
+                &abilities,
+                &|_| true,
+                &[],
+            );
+            all.iter()
+                .any(|tool| tool["function"]["name"] == "disk_health")
+        };
+        let modes = ["plan", "read_only", "ask", "auto", "yolo", "yolofr"];
+        assert!(
+            modes
+                .iter()
+                .all(|mode| offers(mode, true, &Settings::default()))
+        );
+        assert!(offers("ask", false, &Settings::default())); // a folder without trust
+        let mut denied = Settings::default();
+        denied.denied.insert("disk_health".into());
+        assert!(modes.iter().all(|mode| !offers(mode, true, &denied)));
     }
 }

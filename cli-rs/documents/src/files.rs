@@ -295,7 +295,7 @@ mod platform {
         };
         let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
         if let Some(mode) = create
-            && let Err(err) = at::mkdirat(dir, name, Mode::from_raw_mode(mode))
+            && let Err(err) = at::mkdirat(dir, name, Mode::from_raw_mode(mode as _))
             && err != rustix::io::Errno::EXIST
         {
             return Err(err.into());

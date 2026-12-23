@@ -1,20 +1,34 @@
 //! How healthy the computer's drives say they are.
 //!
-//! [`read`] asks the system what it already knows of each drive. It needs no rights that the user does not
-//! have, and it changes, wakes and tests no drive. No serial number or other name of a single drive is read
+//! [`read`] asks the system what each drive says. It needs no rights that the user does not have, asks for none,
+//! and changes and tests no drive. No serial number or other name of a single drive is read
 //! into anything here.
 //!
 //! Each system has a source of its own. What a figure means, when one is a warning and how it is said are the
 //! same for all of them: `health` and `words`. A system without a source says so.
 
+#[cfg(any(windows, test))]
+mod aside;
+#[cfg(any(target_os = "linux", windows, test))]
+mod ata;
 mod health;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(any(target_os = "macos", test))]
+mod macos;
+#[cfg(any(target_os = "macos", windows, test))]
+mod nvme;
+mod report;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod run;
+#[cfg(any(windows, test))]
+mod windows;
 mod words;
 
 use std::{path::PathBuf, time::Duration};
 
-pub use health::{Critical, Flaws, Health, Silent, Spare, Warning};
+pub use health::{Critical, Flaws, Health, Missing, Silent, Spare, Warning};
+pub use report::report;
 pub use words::{NO_DRIVES, line, summary};
 
 /// One drive, which may hold several file systems.
@@ -48,7 +62,11 @@ pub enum Unknown {
 pub fn read(time: Duration) -> Result<Vec<Drive>, Unknown> {
     #[cfg(target_os = "linux")]
     return linux::Source::default().read(time);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    return macos::read(time);
+    #[cfg(windows)]
+    return windows::read(time);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = time;
         Err(Unknown::NoSource)
@@ -57,7 +75,6 @@ pub fn read(time: Duration) -> Result<Vec<Drive>, Unknown> {
 
 /// A drive's name on one line, of letters, digits and few signs. The drive itself gives it, so it is not
 /// trusted as it is.
-#[cfg(any(target_os = "linux", test))]
 fn plain(name: &str) -> String {
     const LONGEST: usize = 80;
     const SIGNS: &str = "()@.,+-_/";
