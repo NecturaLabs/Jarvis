@@ -464,7 +464,12 @@ def test_a_kept_place_that_is_no_file_goes_too() -> None:
 
 
 NAMED = re.compile(r"""state_dir\(\) / (?:f?"([^"/]+)"|([A-Z_]+))""")
-SPLIT = {"FOLDER": "songs", "SANDBOX": "sandbox", "STRATA_KEY": "strata.env"}
+SPLIT = {
+    "FILE": "web-filters.json",
+    "FOLDER": "songs",
+    "SANDBOX": "sandbox",
+    "STRATA_KEY": "strata.env",
+}
 BESIDE = re.compile(r"""with_(?:name|suffix)\((?:f"[^"]*?\{[\w.()]*\}|[\w.()]*name \+ )([^)]*)\)""")
 # The ends of the files that the code writes beside another one of the state folder.
 ENDS = {
