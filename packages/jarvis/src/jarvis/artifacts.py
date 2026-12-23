@@ -203,7 +203,7 @@ def _version(target: Path) -> tuple[int, ...]:
     """Return what tells a file from another and from itself written again, nothing when none is."""
     try:
         found = target.lstat()
-    except FileNotFoundError:
+    except FileNotFoundError, NotADirectoryError:
         return ()
     return (found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
 
