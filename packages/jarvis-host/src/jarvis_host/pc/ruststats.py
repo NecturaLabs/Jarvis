@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, override
+from typing import TYPE_CHECKING, Any, ClassVar, Final, override
 
 from pydantic import BaseModel, ValidationError
 
 from jarvis.operations import OperationError, Result
 from jarvis.policy import Origin
 from jarvis_host.pc.rustprocesses import SESSION, WITHIN_S, RustProcesses
-from jarvis_host.pc.stats import StatsOps
+from jarvis_host.pc.stats import ABOUT, StatsOps
 from jarvis_host.sysinfo import Sampler
 
 if TYPE_CHECKING:
@@ -26,6 +27,10 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 MOUNTS: Final = "/proc/self/mountinfo"
+DISK_HEALTH: Final = "disk_health"
+NO_HEALTH: Final = (
+    "The health of the drives is not known: the program that reads it gave no answer."
+)
 LATE: Final = "the PC did not give its figures in time."
 
 
@@ -33,11 +38,14 @@ class _Report(BaseModel):
     text: str
     spoken: str
     written: str
-    names_programs: bool
+    outside: bool  # it names programs or drives, in their own words
 
 
 class RustStats(StatsOps):
-    """`pc_stats`, whose figures and words are the program's."""
+    """`pc_stats`, whose figures and words are the program's. Only it reads the drives' health."""
+
+    covers: ClassVar[str] = "disks, disk health"
+    about: ClassVar[tuple[str, ...]] = (*ABOUT, DISK_HEALTH)
 
     def __init__(self, processes: RustProcesses, sampler: Sampler, **given: Any) -> None:  # ruff: ignore[any-type] - as `StatsOps` takes them
         """Ask the program behind `processes`; the rest is as for `StatsOps`."""
@@ -61,14 +69,21 @@ class RustStats(StatsOps):
         except TimeoutError as exc:  # Python would wait for the same, and for longer
             raise OperationError(LATE) from exc
         if not said:
-            return super().stats(args)
+            return self._without_program(args)
         try:
             report = _Report.model_validate(said.get("done"))
         except ValidationError:  # its message may hold a program's name
             LOG.warning("the PC's figures from jarvis-tools have another form; Python reads them")
-            return super().stats(args)
-        origin = Origin.PROCESS if report.names_programs else Origin.TOOL_STATUS
+            return self._without_program(args)
+        origin = Origin.PROCESS if report.outside else Origin.TOOL_STATUS
         return Result(report.text, origin, spoken=report.spoken, written=report.written)
+
+    def _without_program(self, args: dict[str, Any]) -> Result:
+        """Return Python's own figures, and that it knows nothing of the drives when it is asked."""
+        said = super().stats(args)
+        if args.get("about") != DISK_HEALTH:
+            return said
+        return replace(said, text=f"{NO_HEALTH}\n{said.text}", spoken=NO_HEALTH)
 
     @staticmethod
     def places() -> list[tuple[str, str]]:

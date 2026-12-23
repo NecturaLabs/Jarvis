@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 base64 = "=0.23.1"
+jarvis-disks = { path = "../../cli-rs/disks" }
 jarvis-system = { path = "../system" }
 jarvis-tools-desktop = { path = "../tools-desktop" }
 jarvis-tools-web = { path = "../tools-web" }

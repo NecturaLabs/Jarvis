@@ -1,5 +1,8 @@
 //! The words of `pc_stats`: for the model, spoken, and laid out for a window.
 
+use std::path::PathBuf;
+
+use jarvis_disks::{Drive, Health, NO_DRIVES, Unknown, Warning, line, summary};
 use serde::{Deserialize, Serialize};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
@@ -35,6 +38,7 @@ enum Part {
     Memory,
     Graphics,
     Disks,
+    DiskHealth,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -56,6 +60,9 @@ pub struct Figures {
     pub card: Option<Card>,
     pub programs: Vec<Use>,
     pub disks: Vec<Disk>,
+    /// The names of the disks to tell of, each with where it is mounted: two may be one file system.
+    pub places: Vec<(String, PathBuf)>,
+    pub drives: Result<Vec<Drive>, Unknown>,
     pub up: Option<f64>,
 }
 
@@ -64,9 +71,10 @@ pub struct Report {
     text: String,
     /// Empty when nothing that was asked for is known.
     spoken: String,
-    /// Empty when it names programs, too: those are other programs' words.
+    /// Empty with `outside`, too.
     written: String,
-    names_programs: bool,
+    /// Whether it names programs or drives. What those call themselves is somebody else's words.
+    outside: bool,
 }
 
 /// What is near its limit first, or that nothing is, then the figures. The model reads them in words.
@@ -78,19 +86,22 @@ pub fn report(asked: &Asked, figures: &Figures, unit: Unit) -> Report {
     } else {
         Vec::new()
     };
-    let names_programs = !programs.is_empty();
+    let drives = figures.told_drives(asked.about);
+    let outside = !programs.is_empty() || !drives.is_empty();
     measured.extend(programs);
     measured.extend(figures.disks.iter().map(disk));
     measured.extend(figures.up.map(|up| told("up", &[("time", &time(up))])));
 
     let strained = figures.strained(unit);
+    let is_measured = !measured.is_empty();
     let verdict = if !strained.is_empty() {
         told("worth", &[("what", &strained.join("; "))])
-    } else if measured.is_empty() {
-        String::new() // nothing is known to be well
-    } else {
+    } else if is_measured {
         told("well", &[])
+    } else {
+        String::new() // nothing is known to be well
     };
+    measured.extend(figures.health(asked.about, &drives, unit));
     let lines: Vec<String> = std::iter::once(head).chain(measured).collect();
     let details: Vec<String> = lines.iter().map(|line| in_words(line)).collect();
     let details = details.join("\n");
@@ -100,7 +111,7 @@ pub fn report(asked: &Asked, figures: &Figures, unit: Unit) -> Report {
         format!("{verdict}\n{}\n{details}", told("details", &[]))
     };
     let spoken = spoken(&strained, &figures.asked(asked.about, unit));
-    let written = if names_programs || spoken.is_empty() {
+    let written = if outside || spoken.is_empty() {
         String::new()
     } else {
         written(&verdict, &lines)
@@ -109,7 +120,7 @@ pub fn report(asked: &Asked, figures: &Figures, unit: Unit) -> Report {
         text,
         spoken,
         written,
-        names_programs,
+        outside,
     }
 }
 
@@ -191,7 +202,82 @@ impl Figures {
             .iter()
             .filter(|disk| full(disk.space.used, disk.space.total));
         found.extend(disks.map(|disk| disk_said("disk_full", disk)));
+        found.extend(self.warned().map(|(drive, warnings)| {
+            let warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+            format!("{} {}", self.name(drive), warnings.join(" and "))
+        }));
         found
+    }
+
+    /// The drives that something is wrong with.
+    fn warned(&self) -> impl Iterator<Item = (&Drive, Vec<Warning>)> {
+        let drives = self.drives.iter().flatten().map(|drive| {
+            let health = drive.health.as_ref().ok();
+            (drive, health.map(Health::warnings).unwrap_or_default())
+        });
+        drives.filter(|(_, warnings)| !warnings.is_empty())
+    }
+
+    /// Every drive when their health was asked for, otherwise those that something is wrong with.
+    fn told_drives(&self, about: Option<Part>) -> Vec<&Drive> {
+        if about == Some(Part::DiskHealth) {
+            return self.drives.iter().flatten().collect();
+        }
+        self.warned().map(|(drive, _)| drive).collect()
+    }
+
+    /// What these drives say of themselves. Without one it says why, when it was asked for.
+    fn health(&self, about: Option<Part>, drives: &[&Drive], unit: Unit) -> Vec<String> {
+        let line = |drive: &&Drive| line(drive, &self.label(drive), |degrees| unit.shown(degrees));
+        if !drives.is_empty() || about != Some(Part::DiskHealth) {
+            return drives.iter().map(line).collect();
+        }
+        let why = match &self.drives {
+            Ok(_) => NO_DRIVES.to_owned(),
+            Err(unknown) => unknown.to_string(),
+        };
+        vec![sentence(&[why])]
+    }
+
+    /// What the user has on a drive, when that has a name of its own.
+    fn holds(&self, drive: &Drive) -> Option<&'static str> {
+        let holds = |name: &str| {
+            let mut places = self.places.iter();
+            places.any(|(place, point)| place == name && drive.folders.contains(point))
+        };
+        match (holds("/"), holds("~")) {
+            (true, true) => Some("the system and home disk"),
+            (true, false) => Some("the system disk"),
+            (false, true) => Some("the home disk"),
+            (false, false) => None,
+        }
+    }
+
+    /// A drive in a sentence, also spoken.
+    fn name(&self, drive: &Drive) -> String {
+        match (self.holds(drive), drive.model.as_str()) {
+            (Some(holds), _) => holds.to_owned(),
+            (None, "") => "another drive".to_owned(),
+            (None, model) => format!("the drive {model}"),
+        }
+    }
+
+    /// A drive at the head of its line. A folder tells two of one model apart.
+    fn label(&self, drive: &Drive) -> String {
+        /// Where a drive that is plugged in is mounted, by the name that it gives itself.
+        const PLUGGED: [&str; 2] = ["/run/media", "/media"];
+        if let Some(holds) = self.holds(drive) {
+            return capital(holds.strip_prefix("the ").unwrap_or(holds));
+        }
+        let is_own = |folder: &&PathBuf| !PLUGGED.iter().any(|at| folder.starts_with(at));
+        let folders = drive.folders.iter().filter(is_own);
+        let folder = folders.min_by_key(|folder| folder.as_os_str().len());
+        match folder.map(|folder| safe(&folder.to_string_lossy())) {
+            Some(folder) if !folder.is_empty() => {
+                capital(&told("disk_named", &[("name", &folder)]))
+            }
+            _ => "Drive".to_owned(),
+        }
     }
 
     /// What is said aloud: the part that was asked about, else the processor and the memory.
@@ -229,6 +315,12 @@ impl Figures {
         if about == Some(Part::Disks) {
             let disks = self.disks.iter().filter(|disk| disk.space.total > 0);
             parts.extend(disks.map(|disk| disk_said("disk_said", disk)));
+        }
+        if about == Some(Part::DiskHealth) {
+            match &self.drives {
+                Ok(drives) => parts.extend(summary(drives, |drive| self.name(drive))),
+                Err(unknown) => parts.push(unknown.to_string()),
+            }
         }
         parts
     }

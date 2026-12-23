@@ -13,7 +13,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, ClassVar, Final
 
 from jarvis import contract
 from jarvis.operations import Operation, Result
@@ -191,6 +191,10 @@ def _counted(count: int, unit: str) -> str:
 
 class StatsOps:
     """The `pc_stats` operation over one `Sampler`."""
+
+    # What the model is told that it reads, and which parts it may ask about: more in Rust.
+    covers: ClassVar[str] = "disks"
+    about: ClassVar[tuple[str, ...]] = ABOUT
 
     def __init__(  # ruff: ignore[too-many-parameters] - all but `sampler` keyword-only, three for tests
         self,
@@ -396,8 +400,8 @@ class StatsOps:
         return [
             Operation(
                 "pc_stats",
-                "Whole PC totals, specs, CPU load, RAM, graphics, VRAM, temperatures, disks and "
-                "uptime. For per-program rankings use find_processes. "
+                "Whole PC totals, specs, CPU load, RAM, graphics, VRAM, temperatures, "
+                f"{self.covers} and uptime. For per-program rankings use find_processes. "
                 "Report the verdict and the requested figure, not every figure. Use live data.",
                 {
                     "type": "object",
@@ -409,7 +413,7 @@ class StatsOps:
                         },
                         "about": {
                             "type": "string",
-                            "enum": list(ABOUT),
+                            "enum": list(self.about),
                             "description": "The part the owner asked about, whose figure the "
                             "spoken line then gives; left out, it gives the CPU and memory.",
                         },

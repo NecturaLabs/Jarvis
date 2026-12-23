@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Final, override
 
 from pydantic import TypeAdapter, ValidationError
@@ -91,7 +91,9 @@ class RustWatch(ScreenWatch):
         except OperationStoppedError as exc:
             raise AbandonedError from exc
         except TimeoutError:
-            return Look(watch.wait, watch.freeze, failed=LATE)
+            # Nobody saw it wait for a disk this time.
+            unseen = replace(watch.wait, since=0.0, looks=0)
+            return Look(unseen, watch.freeze, failed=LATE)
         seen = _read(said) if said else None
         if seen is None:
             return super().look(watch, stop, judged=judged)

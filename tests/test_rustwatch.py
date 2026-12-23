@@ -15,7 +15,7 @@ from jarvis_host.pc import rustwatch
 from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.pc.rustprocesses import RustProcesses
 from jarvis_host.pc.rustwatch import RustWatch, screen_watch
-from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.watch import ScreenWatch, Wait, Watch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -177,6 +177,19 @@ def test_a_program_that_hangs_is_a_failed_check(
 
     assert rig.grim.calls == []  # Python does not wait for the same once more
     assert rig.events()[-1] == "watch_check_failed"
+
+
+def test_a_look_that_came_too_late_breaks_a_wait_on_a_disk(
+    rig: Rig, program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rustwatch, "WITHIN_S", 0.3)
+    _behind(rig, program("hear()\nhear()\n"))
+    waits = Wait("stuck", since=50.0, looks=4)
+    watch = Watch(1, "process", "", 10, repeat=True, ends_at=1.0, next_at=1.0, pid=7, wait=waits)
+
+    seen = rig.watch.look(watch, lambda: False, judged=False)
+
+    assert (seen.failed, seen.wait) == (rustwatch.LATE, Wait("stuck"))
 
 
 @pytest.mark.parametrize(

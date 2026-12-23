@@ -16,7 +16,10 @@ use std::{
 
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Systemd, Trouble};
 use jarvis_tools::Place;
-use jarvis_tools_processes::{Pc, Space};
+use jarvis_tools_processes::{
+    Pc, Space,
+    drives::{Drive, Unknown},
+};
 use jarvis_tools_spotify::world::{Computer, World};
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde_json::{Value, json};
@@ -118,6 +121,11 @@ impl Pc for Relay {
             total: total.parse().ok()?,
             used: used.parse().ok()?,
         })
+    }
+
+    /// A test never meets the drives of the PC.
+    fn drives(&self, _: Duration) -> Result<Vec<Drive>, Unknown> {
+        Err(Unknown::NoAnswer)
     }
 }
 
