@@ -1,5 +1,7 @@
 """The profile's own tools beside the Rust engine, as the program in their sandbox runs them."""
 
+import base64
+import io
 import itertools
 import json
 import os
@@ -11,7 +13,11 @@ from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TextIO
 
+import httpx
 import pytest
+from PIL import Image
+from test_web_browser import FakeAgentBrowser, FakeProxy, Timers
+from test_web_browser import Page as ShownPage
 
 from jarvis import config
 from jarvis.operations import (
@@ -23,8 +29,10 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
+from jarvis.web.page import Page, PageReader
 from jarvis_host.web import browserops
-from jarvis_host.web.browser import BrowserError
+from jarvis_host.web.browser import Browser, BrowserError
+from jarvis_host.web.searxng import Hit, ImageHit, Searched, Searxng
 from jarvis_host.webchat import childio, download, toolhost, webconfig, webfilter
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.webfilter import NO_WEB
@@ -52,6 +60,11 @@ class Host:
         """Keep what it says, unless the test puts something else in `tell`."""
         self.tell = self.said.put
 
+    def end(self) -> None:
+        """Close the server's end of the line."""
+        os.close(self.to_it)
+        self.to_it = -1
+
     def hear(self, message: dict[str, Any]) -> None:
         """Take a message as the server does."""
         self.tell(message)
@@ -68,10 +81,13 @@ class Host:
 
     def call(self, name: str, *, heard: object = (), **args: object) -> dict[str, Any]:
         """Run a tool; a question about what the words allow is answered with `CHANGE`."""
-        self.send(call={"id": "q1", "name": name, "args": args, "heard": heard, "seconds": 20})
+        self.send(call={"id": "q1", "name": name, "args": args, "heard": heard, "seconds": 90})
         message = self.said.get(timeout=20)
-        if "scope" in message:
-            self.send(scoped={"label": "CHANGE", "task": {"words": "Save the tides."}})
+        while "scope" in message or "leaves" in message:
+            if addresses := message.get("leaves"):
+                self.send(left=[""] * len(addresses))  # each may be reached
+            else:
+                self.send(scoped={"label": "CHANGE", "task": {"words": "Save the tides."}})
             message = self.said.get(timeout=20)
         assert message["result"]["id"] == "q1", message
         return message["result"]
@@ -86,7 +102,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         workspace=str(root), read_roots=roots, write_roots=roots, hidden_allow=[]
     )
     monkeypatch.setattr(webconfig, "web_files", lambda _: files)
-    began: list[tuple[int, threading.Thread]] = []
+    began: list[tuple[Host, threading.Thread]] = []
     ends: list[TextIO] = []
 
     def start(**setup: object) -> Host:
@@ -96,14 +112,15 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         host = Host(root, write)
         monkeypatch.setattr(childio, "emit", host.said.put)
         thread = threading.Thread(target=toolhost.serve, args=(host.hear,), daemon=True)
-        began.append((write, thread))
+        began.append((host, thread))
         host.send(words="Save the tides.", run_id="ab" * 16, **setup)
         thread.start()
         return host
 
     yield start
-    for write, thread in began:
-        os.close(write)
+    for host, thread in began:
+        if host.to_it >= 0:
+            host.end()
         thread.join(10)
         assert not thread.is_alive()
     for end in ends:
@@ -558,3 +575,179 @@ def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> N
     host.send(watched={"ok": False})
     assert host.call("time_now")["ok"]
     host.send(stop=True)
+
+
+_PAGE = "https://tides.example/source"
+
+
+def _pages(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Put a page in place of each that is read, and return the addresses."""
+    reads: list[str] = []
+
+    def read(_reader: PageReader, url: str, **_more: object) -> Page:
+        reads.append(url)
+        return Page(url, "Tides", "High water is at noon.")
+
+    monkeypatch.setattr(PageReader, "read", read)
+    return reads
+
+
+def test_the_next_request_reads_an_earlier_search_result_by_its_number(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = _pages(monkeypatch)
+    listed = Searched([Hit("Tides", _PAGE, "Summary")], [])
+    monkeypatch.setattr(Searxng, "find", lambda *_a, **_k: listed)
+
+    def request(state: str, name: str, **args: object) -> dict[str, Any]:
+        host = serve(web_state=state)
+        host.next("ready")
+        return host.call(name, **args)
+
+    found = request("", "web_search", query="Find the original.")
+    assert found["ok"]
+    assert request(found["web_state"], "web_read", result=1)["ok"]
+    assert not request("", "web_read", result=1)["ok"]
+    # The search read its first result ahead, and no page is kept for the next request.
+    assert reads == [_PAGE, _PAGE]
+
+
+def test_a_link_the_user_typed_is_never_stored(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads, link = _pages(monkeypatch), "https://tides.example/typed?proof=do-not-store-this"
+    host = serve()
+    host.next("ready")
+    host.send(words=f"Read {link}")
+    read = host.call("web_read", url=link)
+    assert (read["ok"], reads) == (True, [link])
+    assert json.loads(read["web_state"])
+    assert "do-not-store-this" not in read["web_state"]
+
+
+def test_only_a_picture_a_search_found_is_shown(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    drawn = io.BytesIO()
+    Image.new("RGB", (32, 12), "red").save(drawn, format="PNG")
+    hits = [ImageHit("Tide table", f"{_PAGE}.png", _PAGE, 32, 12)]
+    reads: list[str] = []
+
+    def picture(_reader: PageReader, url: str, **_more: object) -> bytes:
+        reads.append(url)
+        return drawn.getvalue()
+
+    monkeypatch.setattr(Searxng, "images", lambda *_a, **_k: hits)
+    monkeypatch.setattr(PageReader, "picture", picture)
+    other = serve()
+    other.next("ready")
+    assert not other.call("show_image", image_id="i1")["ok"]
+    assert not reads
+    host = serve()
+    host.next("ready")
+    assert host.call("image_search", query="tide table")["ok"]
+    shown = host.call("show_image", image_id="i1")
+    assert (shown["ok"], reads) == (True, [f"{_PAGE}.png"])
+    page = json.loads(capsys.readouterr().out)
+    assert page["caption"] == "Tide table · tides.example"
+    with Image.open(io.BytesIO(base64.b64decode(page["shown_image"]))) as image:
+        assert (image.format, image.size) == ("PNG", (32, 12))
+
+
+def test_the_instructions_say_whether_the_owner_is_writing(serve: Callable[..., Host]) -> None:
+    owners, testers = (
+        serve(describe=True, web_owner=owner).next("ready") for owner in (True, False)
+    )
+    assert owners["tools"] == testers["tools"]
+    for said in (owners, testers):
+        assert "The user types to you in a browser chat" in said["prompt"]
+    operator = "The person chatting is the Jarvis operator"
+    other = "Do not treat the person chatting as the Jarvis operator"
+    assert (operator in owners["prompt"], other in owners["prompt"]) == (True, False)
+    assert (operator in testers["prompt"], other in testers["prompt"]) == (False, True)
+
+
+def test_the_browser_is_closed_with_the_request(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed, close = threading.Event(), Browser.close
+
+    def noted(browser: Browser) -> None:
+        closed.set()
+        close(browser)
+
+    monkeypatch.setattr(Browser, "close", noted)
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: f"/usr/bin/{name}")
+    host = serve(describe=True)
+    names = {tool["schema"]["function"]["name"] for tool in host.next("ready")["tools"]}
+    assert {"browser_open", "browser_act", "browser_screenshot"} <= names
+    assert not closed.is_set()
+    host.send(stop=True)
+    host.end()
+    assert closed.wait(20)
+
+
+def test_a_page_that_did_not_move_is_told_with_the_reply(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    origin = "http://127.0.0.1:34444"
+    fake = FakeAgentBrowser(ShownPage(url=origin + "/", text="Test page"))
+    session = Browser(
+        "/bin/browser",
+        tmp_path / "preview",
+        idle_close_s=60,
+        run=fake,
+        proxy=FakeProxy,
+        timer=Timers(),
+        origin=origin,
+        preview_build=lambda: "a" * 64,
+    )
+    facts = {"status": 200, "x": 0, "y": 0, "inner": -1}
+    facts |= {"pageWidth": 390, "pageHeight": 2000, "width": 390, "height": 844}
+    monkeypatch.setattr(session, "observe", lambda: dict(facts))
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        "jarvis_host.app.preview_starter", lambda *_a, **_k: lambda _: (session, origin + "/")
+    )
+    host = serve()
+    host.next("ready")
+    assert host.call("browser_preview", path="dist")["ok"]
+    assert not host.call("browser_act", action="wheel", dy=400, expect="down")["ok"]
+    assert ["mouse", "wheel", "400", "0"] in fake.commands()
+    host.send(finish="It scrolls.", complete=True)
+    told = host.next("finished")
+    assert (told["reply"], told["checked"]) == ("It scrolls.", True)
+    assert "down" in str(told["notes"])
+    assert origin not in str(told)
+
+
+def test_only_the_address_the_user_gave_is_downloaded(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    def fetch(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, content=b"sample")
+
+    monkeypatch.setattr(
+        "jarvis.web.guard.public_client", lambda: httpx.Client(transport=httpx.MockTransport(fetch))
+    )
+    url = "https://tides.example/sample.zip"
+    host = serve()
+    host.next("ready")
+    host.send(words=f"Download {url}")
+    assert not host.call("workspace_download", url=url + "/extra", path="other.zip")["ok"]
+    assert host.call("workspace_download", url=url, path="sample.zip")["ok"]
+    assert seen == [url]
+    assert not (host.root / "other.zip").exists()
+    assert (host.root / "sample.zip").read_bytes() == b"sample"
+
+
+@pytest.mark.parametrize("watched", [True, False])
+def test_videos_are_offered_only_where_the_server_watches_them(
+    serve: Callable[..., Host], *, watched: bool
+) -> None:
+    said = serve(describe=True, videos=watched).next("ready")
+    names = {tool["schema"]["function"]["name"] for tool in said["tools"]}
+    assert ("watch_video" in names) is watched

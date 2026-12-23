@@ -3,7 +3,6 @@
 import json
 import logging
 import os
-import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import replace
@@ -15,12 +14,14 @@ import pytest
 from test_voice import CFG, REQUEST, SILENCE, Idle, Mic, PcAudio, Speaker, Vad, Wake
 from test_voice import Agent as VoiceAgent
 from waiting import wait_until
+from web_turn import unscoped
+from webchat_engine import PROGRAM, FilterProgram, require_sandbox
 
 from jarvis import logfiles, logline, steplog
 from jarvis.agent import Hooks
 from jarvis.agent.turn import Cues
 from jarvis.audit import AuditLog
-from jarvis.config import ModelConfig
+from jarvis.config import ModelConfig, ToolsConfig
 from jarvis.model import StrataModel
 from jarvis_host.audio import Speaker as RealSpeaker
 from jarvis_host.audioerror import AudioError
@@ -30,6 +31,7 @@ from jarvis_host.voice import PcListener, VoiceLoop
 from jarvis_host.webchat import sandbox, weblog
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.chaterrors import ChatStoppedError
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.workspaces import Workspaces
@@ -238,16 +240,15 @@ def _send(
     monkeypatch: pytest.MonkeyPatch,
     ids: tuple[str, ...] = (REQUEST_ID,),
 ) -> list[dict[str, Any]]:
-    """Send messages to a whole Jarvis Web, its worker a process of its own; the last's events."""
-    monkeypatch.setattr(
-        sandbox,
-        "worker_command",
-        lambda *_args, **_kwargs: [sys.executable, "-P", "-s", "-m", "jarvis_host.webchat.worker"],
-    )
+    """Send messages to a whole Jarvis Web on the real engine; return the last one's events."""
+    require_sandbox()
+    monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
+    monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", unscoped)
     monkeypatch.setattr(Handler, "_session_key", lambda _self: DIGEST)
-    service = ChatService(
-        strata.model(), sandbox=sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
-    )
+    python = sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
+    tools = ToolsConfig.without_program()
+    engine = EngineSandbox(python, PROGRAM, tools=tools, filters=FilterProgram())
+    service = ChatService(strata.model(), sandbox=engine)
     server = Server(0, Site("", tmp_path / "web", service))
     before = set(threading.enumerate())
     origin = f"http://127.0.0.1:{server.server_address[1]}"
@@ -271,7 +272,7 @@ def _send(
     return events
 
 
-def test_a_web_message_is_followed_by_the_pages_own_id_through_its_worker(
+def test_a_web_message_is_followed_by_the_pages_own_id_through_its_engine(
     logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     events = _send(tmp_path, strata, monkeypatch)
@@ -281,10 +282,11 @@ def test_a_web_message_is_followed_by_the_pages_own_id_through_its_worker(
     lines = [line for line in logs() if line.get("request") == REQUEST_ID]
     names = [line.get("event") for line in lines]
     assert names.count("web.run.ended") == 1
-    worker = [line for line in lines if line["process"] == "web-worker"]
-    assert {"model.call.ended", "tool.call.started", "tool.call.ended"} <= {
-        line.get("event") for line in worker
-    }
+    by_process: dict[str, set[str | None]] = {}
+    for line in lines:
+        by_process.setdefault(line["process"], set()).add(line.get("event"))
+    assert {"jarvis-engine", "web-tools"} <= by_process.keys()
+    assert "model.call.ended" in by_process["jarvis-engine"]
     assert len({line["account"] for line in lines if "account" in line}) == 1
 
     def naming() -> set[str]:  # the call that names the chat, which starts once the answer is out
@@ -302,11 +304,9 @@ def test_a_web_message_the_model_fails_says_so_under_the_same_id(
 
     _send(tmp_path, strata, monkeypatch)
 
-    failed = [
-        line for line in _named(logs, "model.call.ended") if line.get("request") == REQUEST_ID
-    ]
-    assert failed[0]["process"] == "web-worker"
-    assert (failed[0]["outcome"], failed[0]["error"]) == ("failed", "ModelError")
+    calls = [line for line in _named(logs, "model.call.ended") if line.get("request") == REQUEST_ID]
+    (failed,) = (line for line in calls if line["process"] == "jarvis-engine")  # asked once
+    assert (failed["outcome"], failed["error"]) == ("failed", "model")
     (ended,) = _named(logs, "web.run.ended")  # the page shows a reply that says so, not an error
     assert (ended["outcome"], ended["error"], ended["level"]) == ("failed", "ModelError", "WARNING")
 
@@ -318,7 +318,7 @@ def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
         msg = f"cannot answer: Buy {ASKED}."
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(sandbox.Sandbox, "reply", fail)
+    monkeypatch.setattr(EngineSandbox, "reply", fail)
 
     events = _send(tmp_path, strata, monkeypatch)
 

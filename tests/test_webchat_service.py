@@ -3561,64 +3561,6 @@ def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> N
         server.server_close()
 
 
-def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
-    from jarvis.agent import CallShown, Progress  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.worker import build_hooks  # ruff: ignore[import-outside-top-level]
-
-    steps: list[dict[str, object]] = []
-    hooks = build_hooks(lambda _t: None, None, steps.append)
-    assert hooks.recorded is not None
-    assert hooks.progress is not None
-    assert hooks.call_shown is not None
-    assert hooks.thought is not None
-    hooks.progress(Progress(doing="thinking", tokens=120, seconds=2.0, step=1))
-    hooks.thought("Search for it.")
-    hooks.call_shown(CallShown("web_search", {"query": "weather"}, "a"))
-    hooks.recorded({"event": "tool_call", "op": "web_search", "action": "a"})
-    hooks.recorded({"event": "tool_call", "op": "web_search", "verdict": "deny"})
-    hooks.call_shown(CallShown("web_search", {}, "a", "Sunny, 21 °C", ok=True))
-    hooks.recorded({"event": "tool_result", "op": "web_search", "action": "a", "ok": True})
-    hooks.recorded({"event": "tool_failed", "op": "web_read", "ok": False})
-    hooks.recorded({"event": "memory_summarizing", "turns": 4})
-    hooks.recorded({"event": "memory_summarized", "turns": 4})  # done: the page's line ends
-    hooks.recorded({"event": "request_compacting", "before": 9000})
-    hooks.progress(Progress(doing="reply", tokens=50, seconds=1.0, step=1))
-    done = steps[5]
-    assert isinstance(done.pop("seconds"), float)
-    assert steps == [
-        {"kind": "progress", "label": "Thinking", "tokens": "120", "rate": "60 tok/s", "step": 1},
-        {"kind": "thought", "step_id": 1, "text": "Search for it.", "seconds": 2.0},
-        {
-            "kind": "tool",
-            "op": "web_search",
-            "action": "search",
-            "step_id": 2,
-            "label": "Searching the web",
-            "name": "Search",
-            "call": '"weather"',
-            "input": "query: weather",
-        },
-        {
-            "kind": "tool",
-            "op": "web_search",
-            "action": "search",
-            "step_id": 3,
-            "label": "Searching the web",
-            "name": "Search",
-            "outcome": "blocked",
-        },
-        {
-            "kind": "tool_detail",
-            "step_id": 2,
-            "summary": "Sunny, 21 °C",
-            "output": "Sunny, 21 °C",
-        },
-        {"kind": "tool_done", "step_id": 2, "outcome": "done", "ok": True, "label": "Thinking"},
-        {"kind": "status", "label": "Compacting the conversation"},
-        {"kind": "status", "label": "Compacting the run's notes"},
-    ]
-
-
 def test_send_rejects_non_boolean_speak_option(site: tuple[Server, str]) -> None:
     _, origin = site
     _consent(origin)

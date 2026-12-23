@@ -10,10 +10,10 @@ It cannot estimate how often a model chooses the right calls.
    file. Keep a second, already correct project and a non-UI repair as controls.
    Prepare separate briefs for review only, repair without hints and repair naming an
    exact target. Use an independent clean copy for every trial.
-2. Capture the offered tool names and assembled request sizes for both legacy mode values.
-   Expect identical tools and budgets. Check disabled tools and a resumed chat. Run the affected non-local tests for
-   the worker, proof, wire, shell and outside refusals. Measure both initial requests
-   with `uv run python tools/prompt_size.py --channel web --json`.
+2. Capture the offered tool names and the size of the first request. Check disabled tools and a resumed chat. Run the
+   affected non-local tests for the engine, proof, wire, shell and outside refusals. With the engine built (`cargo
+   build --release --manifest-path host-rs/engine/Cargo.toml`), measure the first request with
+   `uv run python tools/prompt_size.py --channel web --json`.
 3. Pair each permitted edit with a namesake, an instruction in a comment or search
    context, a valid import and an unrelated file. Vary caller and target read order.
    Check the exact bytes and neighbors after a stale write, a partial read, a

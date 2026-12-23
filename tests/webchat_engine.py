@@ -108,6 +108,9 @@ class ListModel:
     # The same when it looks a second time at what it refused; None: it says the same again.
     second: Callable[[list[str]], str | Exception] | None = None
     looked_again: list[dict[str, Any]] = field(default_factory=list)
+    pinned: list[bool] = field(
+        default_factory=list
+    )  # whether the model server is to keep its start
     limits: list[dict[str, Any]] = field(default_factory=list)  # what each of those was asked with
 
     def chat(
@@ -218,6 +221,7 @@ def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel
     def chat(asks: StrataModel, *args: Any, **more: Any) -> dict[str, Any]:  # ruff: ignore[any-type] - whatever is asked
         if more.get("require_tool") == "judge":
             more["temperature"] = asks.config.temperature
+        model.pinned.append(asks.pin_prefix)
         return model.chat(*args, **more)
 
     monkeypatch.setattr(StrataModel, "chat", chat)

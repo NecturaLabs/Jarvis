@@ -1298,6 +1298,7 @@ def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
         "tools", "require_tool", "timeout_s", "on_delta", "max_tokens", "thinking", "cancelled",
     }  # fmt: skip
     assert given["max_tokens"] <= MAX_TOKENS
+    assert model.pinned == [False]  # an idle chat gives its place in the model's memory up
 
 
 @pytest.mark.parametrize("name", ["", "checks", "transcripts", "transcripts/pictures"])
