@@ -23,8 +23,6 @@ use crate::{
 };
 
 const EVENTS: &str = "application/x-ndjson; charset=utf-8";
-/// Events on their way to a page, beside those that wait for it: whoever signed out gets no more.
-const AT_ONCE: usize = 1;
 pub(super) const RUN: Json = TEXTS.at("run");
 pub(super) const MESSAGE: Json = TEXTS.at("message");
 const COMPACTION: Json = TEXTS.at("compaction");
@@ -159,12 +157,11 @@ fn events(taken: mpsc::Receiver<Bytes>) -> Said {
 
 /// An answer that is one event and its end.
 fn only(event: Bytes) -> Said {
-    let (out, taken) = mpsc::channel(AT_ONCE);
-    Handle::current().spawn(async move {
-        for piece in [event, Bytes::new()] {
-            let _ = out.send(piece).await; // the page may have left
-        }
-    });
+    let pieces = [event, Bytes::new()];
+    let (out, taken) = mpsc::channel(pieces.len());
+    for piece in pieces {
+        let _ = out.try_send(piece); // there is room for both
+    }
     events(taken)
 }
 
@@ -250,7 +247,6 @@ impl Api {
         is_told: bool,
         place: OwnedSemaphorePermit,
     ) -> Said {
-        let (out, taken) = mpsc::channel(AT_ONCE);
         let who: Arc<(String, String)> = Arc::new((asked.session(), user.profile.clone()));
         let access = Arc::clone(&self.access);
         // Whether the session is still the account's own.
@@ -262,11 +258,7 @@ impl Api {
                 Some(user.is_some_and(|user| user.profile == who.1))
             }
         };
-        Handle::current().spawn(async move {
-            let _place = place;
-            page.send(out, is_told, may_follow).await;
-        });
-        events(taken)
+        events(page.stream(is_told, may_follow, place))
     }
 
     /// `/api/run/follow`: the events of a chat's request, from the one after `after`.
@@ -312,6 +304,10 @@ impl Api {
             return Ok(said);
         }
         let run = Handle::current().block_on(self.life.expected(profile, chat));
+        // That may have taken a while.
+        if !self.is_still(asked, user)? {
+            return Ok(Said::error(StatusCode::UNAUTHORIZED, super::SIGN_IN_FIRST));
+        }
         if let Some(run) = run.filter(|run| request.is_none_or(|request| run.request == request)) {
             let page = run.feed.follow(after);
             return Ok(self.follows(asked, user, page, true, place));

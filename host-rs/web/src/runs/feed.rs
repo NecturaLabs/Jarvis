@@ -29,6 +29,8 @@ const MOST_BEHIND: usize = LIMITS.at("run").at("page_bytes").whole();
 const PING: Duration = Duration::from_secs(5);
 /// How often it is asked whether the page may still follow.
 const CHECK: Duration = Duration::from_secs(1);
+/// Events on their way to a page, beside those that wait for it: whoever signed out gets no more.
+const AT_ONCE: usize = 1;
 /// How much of a run's file is read at once.
 const BATCH: usize = 256 * 1024;
 
@@ -208,7 +210,8 @@ enum End {
 struct Reply<M> {
     out: mpsc::Sender<Bytes>,
     may_follow: M,
-    checked: Instant,
+    /// When that was asked last. Nothing goes out before the first time.
+    checked: Option<Instant>,
 }
 
 impl<M, F> Reply<M>
@@ -219,9 +222,9 @@ where
     async fn give(&mut self, line: Bytes) -> Result<(), End> {
         // It is asked once there is room, so that nothing goes out that waited since the answer.
         let room = self.out.reserve().await.map_err(|_| End::Cut)?;
-        if self.checked.elapsed() >= CHECK {
+        if self.checked.is_none_or(|at| at.elapsed() >= CHECK) {
             match (self.may_follow)().await {
-                Some(true) => self.checked = Instant::now(),
+                Some(true) => self.checked = Some(Instant::now()),
                 Some(false) => return Err(End::Well),
                 None => return Err(End::Cut),
             }
@@ -232,17 +235,34 @@ where
 }
 
 impl Page {
-    /// Sends the page all of it on `out`, while `may_follow` says that it still may. It `is_told` first
-    /// which request this is, unless it sent that. An empty piece
-    /// ends it well: without one the page knows that something is missing.
-    pub async fn send<F>(self, out: mpsc::Sender<Bytes>, is_told: bool, may_follow: impl Fn() -> F)
+    /// The page's answer, made while it is taken, as long as `may_follow` says that it still may. It
+    /// `is_told` first which request this is, unless it sent that. An empty piece ends it well: without
+    /// one the page knows that something is missing. `place` is let go at the end.
+    pub fn stream<F>(
+        self,
+        is_told: bool,
+        may_follow: impl Fn() -> F + Send + Sync + 'static,
+        place: impl Send + 'static,
+    ) -> mpsc::Receiver<Bytes>
+    where
+        F: Future<Output = Option<bool>> + Send,
+    {
+        let (out, taken) = mpsc::channel(AT_ONCE);
+        tokio::spawn(async move {
+            let _place = place;
+            self.send(out, is_told, may_follow).await;
+        });
+        taken
+    }
+
+    async fn send<F>(self, out: mpsc::Sender<Bytes>, is_told: bool, may_follow: impl Fn() -> F)
     where
         F: Future<Output = Option<bool>>,
     {
         let mut reply = Reply {
             out,
             may_follow,
-            checked: Instant::now(),
+            checked: None,
         };
         if !matches!(self.pass_on(&mut reply, is_told).await, Err(End::Cut)) {
             let _ = reply.out.send(Bytes::new()).await;
@@ -388,17 +408,28 @@ mod tests {
         feed.pass(&made(2, "two"));
         let may = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let asked = Arc::clone(&may);
-        let (out, mut taken) = mpsc::channel(1);
-        let page = tokio::spawn(feed.follow(0).send(out, true, move || {
-            std::future::ready(Some(asked.load(Ordering::Relaxed)))
-        }));
+        let may_follow = move || std::future::ready(Some(asked.load(Ordering::Relaxed)));
+        let mut taken = feed.follow(0).stream(true, may_follow, ());
         tokio::time::sleep(CHECK).await; // the first waits for the page, and the next for room
         may.store(false, Ordering::Relaxed);
         let first = taken.recv().await.unwrap();
         assert!(first.starts_with(b"{\"type\": \"run\""));
         let last = taken.recv().await.unwrap();
         assert_eq!(last, Bytes::new(), "it ends well, without the two");
-        page.await.unwrap();
+        assert!(taken.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_page_whose_session_is_over_by_then_gets_nothing_at_all() {
+        let feed = feed();
+        feed.pass(&made(1, "one"));
+        feed.end();
+        for (may_follow, end) in [(Some(false), Some(Bytes::new())), (None, None)] {
+            let may_follow = move || std::future::ready(may_follow);
+            let mut taken = feed.follow(0).stream(true, may_follow, ());
+            assert_eq!(taken.recv().await, end);
+            assert!(taken.recv().await.is_none());
+        }
     }
 
     #[tokio::test]

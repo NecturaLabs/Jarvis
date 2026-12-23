@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field, replace
 from functools import partial
 from http import HTTPStatus
+from itertools import chain
 from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
@@ -115,6 +116,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
+SIGN_IN_FIRST = "Sign in to Jarvis first."
 MAX_CONNECTIONS = 32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS  # at once
 MAX_BODY: int = contract.LIMITS["json_body"]["bytes"]
 MAX_DEVICE_BODY: int = contract.LIMITS["json_body"]["device_bytes"]
@@ -360,7 +362,7 @@ class Handler(HttpHandler):
         """Return the signed-in user who accepted the terms, answering for anyone else."""
         user = self._identity()
         if user is None:
-            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to Jarvis first.")
+            self._error(HTTPStatus.UNAUTHORIZED, SIGN_IN_FIRST)
             return None
         if not self._consented(user):
             self._json(
@@ -1006,7 +1008,7 @@ class Handler(HttpHandler):
     def _consent(self, body: dict[str, object]) -> None:
         user = self._identity()
         if user is None:
-            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to Jarvis first.")
+            self._error(HTTPStatus.UNAUTHORIZED, SIGN_IN_FIRST)
             return
         try:
             self._site.terms().accept(self._profile(user), body.get("version"))
@@ -1241,6 +1243,11 @@ class Handler(HttpHandler):
         except TypeError, ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
+        if not self._is_still(profile):  # it may have waited for the run
+            if not isinstance(result, dict):
+                result.run.unsubscribe(result)
+            self._error(HTTPStatus.UNAUTHORIZED, SIGN_IN_FIRST)
+            return
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
         if isinstance(result, dict):
             self._finished(str(result.pop("type")), **result)
@@ -1264,33 +1271,27 @@ class Handler(HttpHandler):
             return  # the page went away; the run goes on without it
         finally:
             lines.close()
+            sub.run.unsubscribe(sub)  # `lines` does that only once it was read from
             self._end_stream()
 
     def _relay(
         self, run: Run, lines: Iterable[bytes | None], profile: str, *, announce: bool
     ) -> None:
-        authenticated = self._site.auth_store is not None
-        checked = time.monotonic()
-        if announce:
-            self._event(
-                "run",
-                chat=run.chat,
-                title=run.title,
-                started_at=run.started_at,
-                request=run.request,
-                message=run.words,
-            )
-        for line in lines:
+        """Send each line. The session is looked at before the first, then about each second."""
+        looks_at = 0.0
+        for line in chain((b"",) if announce else (), lines):
+            if time.monotonic() >= looks_at:
+                if not self._is_still(profile):
+                    return
+                looks_at = time.monotonic() + 1.0
             if line is None:
                 self._event("ping")
-            else:
+            elif line:
                 self._line(line)
-            now = time.monotonic()
-            if authenticated and now >= checked + 1.0:
-                checked = now
-                user = self._identity()
-                if user is None or user.profile != profile:
-                    return
+            else:  # the first says which request this is
+                told = run.info()
+                names = ("chat", "title", "started_at", "request", "message")
+                self._event("run", **{name: told[name] for name in names})
 
     def _finished(self, kind: str, /, **values: object) -> None:
         """Send one last event and end the stream."""
@@ -1347,12 +1348,12 @@ class Handler(HttpHandler):
 
     def _here(self, profile: str) -> bool:
         """Whether the account a socket was opened for is still signed in and served."""
+        return self._is_still(profile) and not maintenance.turns_away(self._site, profile)
+
+    def _is_still(self, profile: str) -> bool:
+        """Whether the browser is still signed in to this account."""
         now = self._identity()
-        return (
-            now is not None
-            and self._profile(now) == profile
-            and not maintenance.turns_away(self._site, profile)
-        )
+        return now is not None and self._profile(now) == profile
 
     def _wake_listen(self) -> None:
         """Server-side VAD-gated wake-listen and STT over one WebSocket (Jarvis Web)."""

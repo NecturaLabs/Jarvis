@@ -635,6 +635,12 @@ impl Api {
         Ok(self.with_provider(user))
     }
 
+    /// Whether the browser is still signed in to the same account.
+    fn is_still(&self, asked: &Asked<'_>, user: &Identity) -> anyhow::Result<bool> {
+        let now = self.identity(asked)?;
+        Ok(now.is_some_and(|now| now.profile == user.profile))
+    }
+
     fn with_provider(&self, user: Option<Identity>) -> Option<Identity> {
         user.filter(|user| self.provider(user.provider()).is_some())
     }

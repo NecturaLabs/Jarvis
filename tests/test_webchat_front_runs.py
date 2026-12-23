@@ -4,6 +4,7 @@ import json
 import queue
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -13,11 +14,12 @@ import httpx
 import pytest
 from front_files import Box, Workspaces
 from front_program import needs_program
-from front_sides import Side, post, serving
+from front_sides import TESTER, Side, identity, post, serving
 from waiting import settle, wait_until
 
 from jarvis.model import ModelCancelledError
 from jarvis_host.webchat import runs
+from jarvis_host.webchat.chat import ChatService
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -237,6 +239,54 @@ def test_a_session_that_ended_gets_no_more_of_what_it_missed(running: _Running) 
         assert len(page.rest()) < 48
 
 
+def _browser(side: Side, name: str) -> None:
+    """Sign the tester in with another browser."""
+    side.kept[name] = side.store.grant(identity(TESTER, "subject-of-tester")) or ""
+
+
+def test_a_page_whose_session_ends_before_its_run_begins_gets_nothing(side: Side) -> None:
+    chat, profile = "c" * 32, side.kept["tester profile"]
+    _browser(side, "phone")
+
+    def queue(words: str) -> None:
+        with _Page(side, {"chat": chat, "message": words}, "phone", "/api/queue/add") as page:
+            assert page.reply.status_code == HTTPStatus.OK
+
+    follow = {"chat": chat, "after": 0}
+    with ThreadPoolExecutor(1) as pool:
+        with side.site.chat.workspace_change(profile):  # nothing of the account starts meanwhile
+            queue("Will it rain?")
+            asked = pool.submit(_Page, side, follow)
+            settle(0.3)
+            with _Page(side, {}, path="/auth/logout") as page:
+                assert page.reply.status_code == HTTPStatus.NO_CONTENT
+        queue("And later?")
+        with _Page(side, follow, "phone") as other:
+            assert (other.next() or {})["type"] == "run"
+        with asked.result(8) as page:
+            assert page.reply.status_code == HTTPStatus.UNAUTHORIZED
+            assert "run" not in json.loads(page.reply.read())
+
+
+@pytest.mark.parametrize("side", ["python"], indirect=True)
+def test_a_page_whose_session_ends_as_its_request_begins_gets_nothing(
+    side: Side, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`runs/feed.rs` has the same rule for the program."""
+    begins = side.site.chat.start_run
+
+    def ends(_self: object, *given: Any, **more: Any) -> runs.Run:  # ruff: ignore[any-type] - as it is
+        run = begins(*given, **more)
+        run.emit("todos", todos=[{"content": "already there", "status": "pending"}])
+        _Running(side, cast("_Worker", side.site.chat.sandbox), {}).sign_out()
+        return run
+
+    monkeypatch.setattr(ChatService, "start_run", ends)
+    body = {"message": "Will it rain?", "request": REQUEST, "announce": True}
+    with _Page(side, body, path="/api/send") as page:
+        assert page.rest() == []
+
+
 def test_nobody_else_follows_a_run(running: _Running) -> None:
     body = {"chat": running.run["chat"], "after": 0}
     none = [{"type": "error", "error": runs.NO_RUN}]
@@ -282,6 +332,9 @@ def test_what_names_no_run_is_refused(side: Side, body: dict[str, object]) -> No
 
 @pytest.mark.parametrize("side", [pytest.param("rust", marks=needs_program)], indirect=True)
 def test_pages_cost_the_python_server_no_thread(running: _Running) -> None:
+    running.tell("at work")  # and so its own threads are there
+    with running.page() as page:
+        _until(page, "at work")
     before = threading.active_count()
     with ExitStack() as opened:
         for _ in range(12):
