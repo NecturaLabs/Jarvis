@@ -4246,9 +4246,10 @@ def test_a_job_that_came_too_late_is_not_done_but_audited_as_missed() -> None:
     _run(_loop(agent, Mic(SILENCE), speaker, audit=audit, due=jobs))
 
     assert agent.calls == []
-    # The request is owed an answer: it is said, not run. The late reminder is past its use.
+    # Each is said, so that the owner knows, and neither is done.
     assert speaker.said == [
-        "A scheduled request came too late to run, so it was not done: pause the music"
+        "A scheduled request came too late to run, so it was not done: pause the music",
+        "This reminder may have been missed: stretch",
     ]
     assert [
         (e["event"], e["id"], e["late_s"]) for e in audit.events if e["event"] != "voice_state"
@@ -4256,6 +4257,15 @@ def test_a_job_that_came_too_late_is_not_done_but_audited_as_missed() -> None:
         ("schedule_missed", 4, 3600),
         ("schedule_missed", 5, 7 * 3600),
     ]
+
+
+def test_a_repeating_reminder_that_came_too_late_is_not_told_of() -> None:
+    speaker = Speaker()  # its next one comes soon enough
+    job = replace(_job(5, "remind", "stretch"), repeat="every", every=30)
+
+    _run(_loop(Agent(), Mic(SILENCE), speaker, due=DueJobs([Due(job, 3600.0)])))
+
+    assert speaker.said == []
 
 
 def test_due_jobs_wait_while_the_owner_dictates_or_a_meeting_runs() -> None:
@@ -5000,7 +5010,9 @@ def test_how_late_a_due_request_is_counts_from_when_it_is_run() -> None:
     ]
 
 
-def test_a_reminder_due_as_jarvis_stops_is_kept_as_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_reminder_due_as_jarvis_stops_is_left_for_the_next_service_to_tell_of(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runs = Runs()
     due = DueJobs([Due(_job(3, "remind", "stretch"), 1.0)])
     loop = _loop(Agent(), Mic(SILENCE), Speaker(), due=due, ran=runs)
@@ -5014,7 +5026,7 @@ def test_a_reminder_due_as_jarvis_stops_is_kept_as_stopped(monkeypatch: pytest.M
     monkeypatch.setattr(loop, "_say", say)
     loop.run(stop.is_set)
 
-    assert runs.kept == [(3, "started"), (3, "stopped")]
+    assert runs.kept == [(3, "started")]
 
 
 def test_a_job_given_again_while_it_is_held_is_missed_once() -> None:
@@ -5056,7 +5068,7 @@ def test_a_job_that_may_have_run_is_not_run_but_said_to_be_perhaps_missed(late_s
         "This scheduled request may not have been done: pause the music",
         "This reminder may have been missed: stretch",
     ]
-    assert runs.kept == [(6, "missed"), (7, "missed")]
+    assert runs.kept == []  # `begin` noted it, so that it is not done when the clock goes back
 
 
 @dataclass
@@ -5070,22 +5082,107 @@ class _Jobs:
     def store(self) -> JobStore:
         return JobStore(self.path, lambda: self.now)
 
-    def run(self, *, dictating: bool = False) -> list[str]:
+    def run(
+        self,
+        *mic: Step,
+        dictating: bool = False,
+        paused: Callable[[], bool] = lambda: False,
+        speaker: Speaker | None = None,
+        agent: Agent | None = None,
+        stop: Callable[[], bool] = lambda: False,
+    ) -> list[str]:
         """Return what a service says until it is stopped."""
-        speaker, agent, store = Speaker(), Agent(), self.store()
-        _run(
-            _loop(
-                agent,
-                Mic(*[SILENCE] * 3),
-                speaker,
-                due=store.take_due,
-                begin=store.begin,
-                ran=store.note,
-                dictating=lambda: dictating,
-            )
-        )
+        speaker, agent, store = speaker or Speaker(), agent or Agent(), self.store()
+        _loop(
+            agent,
+            Mic(*(mic or [SILENCE] * 3)),
+            speaker,
+            due=store.take_due,
+            begin=store.begin,
+            ran=store.note,
+            dictating=lambda: dictating,
+            paused=paused,
+        ).run(stop)
         self.asked = [text for text, _ in agent.calls]
         return speaker.said
+
+
+class _EndingSpeaker(Speaker):
+    """Sets `ends` as it says its first words."""
+
+    def __init__(self, ends: threading.Event) -> None:
+        super().__init__()
+        self._ends = ends
+
+    @override
+    def queue(self, text: str, *args: Any, **kwargs: Any) -> Any:
+        self._ends.set()
+        return super().queue(text, *args, **kwargs)
+
+
+def _three_due(tmp_path: Path) -> _Jobs:
+    jobs = _Jobs(tmp_path / "jobs.json")
+    for text, action in (("stretch", "remind"), ("tea", "remind"), ("pause the music", "do")):
+        jobs.store().add({"text": text, "in_minutes": 5, "action": action})
+        jobs.now += 0.01  # so that they come in this order
+    jobs.now += 5 * 60
+    return jobs
+
+
+def test_a_stop_leaves_the_jobs_it_kept_from_starting_to_the_next_service(tmp_path: Path) -> None:
+    jobs = _three_due(tmp_path)
+    stop = threading.Event()
+
+    jobs.run(speaker=_EndingSpeaker(stop), stop=stop.is_set)
+    assert jobs.asked == []
+    jobs.now += 5
+
+    assert jobs.run() == [
+        "This reminder may have been missed: stretch",  # the stop cut it off
+        "Reminder: tea",
+        "Done.",
+    ]
+    assert len(jobs.asked) == 1
+    assert jobs.run() == []
+
+
+def test_a_pause_keeps_the_jobs_it_held_back_until_it_is_over(tmp_path: Path) -> None:
+    jobs = _three_due(tmp_path)
+    paused = threading.Event()
+    speaker = _EndingSpeaker(paused)
+
+    def resume() -> None:
+        assert not any("tea" in line for line in speaker.said)
+        speaker._ends = threading.Event()  # only the first words were paused
+        paused.clear()
+
+    said = jobs.run(*[SILENCE] * 2, resume, *[SILENCE] * 3, paused=paused.is_set, speaker=speaker)
+
+    assert said[-2:] == ["Reminder: tea", "Done."]
+    assert len(jobs.asked) == 1
+
+
+@pytest.mark.parametrize("done", [False, True])
+def test_a_request_that_a_stop_cuts_off_is_told_of_by_the_next_service(
+    tmp_path: Path, *, done: bool
+) -> None:
+    jobs = _Jobs(tmp_path / "jobs.json")
+    jobs.store().add({"text": "pause the music", "in_minutes": 5, "action": "do"})
+    jobs.now += 5 * 60
+    stop = threading.Event()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        stop.set()
+        hooks.finished("completed" if done else "stopped")
+        return ""
+
+    jobs.run(agent=Agent(reply), stop=stop.is_set)
+    assert len(jobs.asked) == 1
+
+    told = ["This scheduled request may not have been done: pause the music"]
+    assert jobs.run() == ([] if done else told)
+    assert jobs.asked == []
+    assert jobs.run() == []
 
 
 def test_a_reminder_held_as_the_service_ends_is_said_by_the_next(tmp_path: Path) -> None:

@@ -1340,7 +1340,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.
 - A scheduled request runs once, even when it is given out twice or the clock is set back meanwhile. When Jarvis cannot
   tell whether a reminder or a request was done, it says so once, also after a crash or a power cut.
-- A reminder that waits for your dictation or meeting to end is no longer lost when Jarvis restarts meanwhile.
+- A reminder that waits for your dictation or meeting to end is no longer lost when Jarvis restarts meanwhile, nor is one
+  that comes at the same time as others when Jarvis is stopped or paused.
+- A reminder that is more than six hours late is said once to be perhaps missed. When the saved reminders were damaged,
+  Jarvis says once that they are lost, and keeps a copy of the file.
 - Reminders come again as soon as you have made their file private, as Jarvis asks. A restart was needed.
 - Repeating reminders and requests come again at once after the PC's clock was ahead and is set right.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just

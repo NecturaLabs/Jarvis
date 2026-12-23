@@ -9,9 +9,9 @@ like any other: policy, the refusal of a serious call (ADR 0033), the cap on act
 
 A job whose time passed while the voice service was not running, the PC slept or Jarvis was
 paused is late: a one-off reminder is still said up to `LATE_REMINDER_S` late, and says when it
-was due; anything else later than `LATE_S` is not done, but audited as missed, and a repeating job
-moves on to its next time. A request is never run hours late: "pause the music at midnight" is
-wrong at breakfast.
+was due, and later than that Jarvis says once that it may have been missed; anything else later
+than `LATE_S` is not done, but audited as missed, and a repeating job moves on to its next time. A
+request is never run hours late: "pause the music at midnight" is wrong at breakfast.
 
 The file also keeps how each job's latest run went (`Ran`): due, missed, started, completed,
 stopped, failed or cancelled (declined, for a run from before ADR 0041), and when, so
@@ -70,6 +70,8 @@ LATE_S: Final = float(
 # A one-off reminder is still said this late.
 LATE_REMINDER_S: Final = float(_LIMITS["late_reminder_s"])
 POLL_S = 1.0  # how often the voice service looks at the jobs file
+# A time that a clock that was ahead had moved is told of when it is found no later than this.
+_FOUND_LATE_S = 86400.0
 # A run's result is listed this long after its job is gone.
 RESULT_KEEP_S: Final = float(_LIMITS["result_keep_s"])
 MAX_RESULTS: Final[int] = _LIMITS["results"]
@@ -405,17 +407,32 @@ def spoken_when(job: Job, now: float, *, twelve_hour: bool) -> str:
 class JobStore:
     """The jobs file: read and changed under a lock, so every Jarvis process sees one list."""
 
-    def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
-        """Keep the jobs in `path` (with a lock file beside it); `clock` is wall time (tests)."""
+    def __init__(
+        self,
+        path: Path,
+        clock: Callable[[], float] = time.time,
+        *,
+        tell: Callable[[str], None] = lambda _text: None,
+    ) -> None:
+        """Keep the jobs in `path` (with a lock file beside it); `clock` is wall time (tests).
+
+        `tell` says to the owner, once, that the jobs were lost with a damaged file (`take_due`).
+        """
         super().__init__()
         self._path = path
         self._file = StateFile(path, FILE_VERSION, "the saved reminders")
         self._clock = clock
+        self._tell = tell
         self._seen: tuple[int, ...] | None = None
         self._soonest: float | None = None
         self._looked = float("-inf")
         self._hands_off: str | None = None  # why the file as read must never be written over
         self._results: list[Ran] = []  # as the file held them at the last read
+        self._damaged = 0  # how many entries of the file could not be used, at the last read
+        self._lost = False  # whether a damaged file was set aside, and that was not told yet
+        # What was told of and not run, though the file could not be told so (`begin`). The next
+        # write notes it.
+        self._unnoted: list[Job] = []
         self._first = True  # no due jobs were looked for yet
         # What an earlier service began and never ended, until it was told of (`begin`).
         self._left: dict[int, Job] = {}
@@ -430,7 +447,15 @@ class JobStore:
         fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            yield self._read()
+            was_there = os.path.lexists(self._path)
+            free, jobs = self._read()
+            if was_there and not os.path.lexists(self._path):  # it was damaged, and set aside
+                self._lost = True
+                try:  # for the voice service to tell, whichever process found it
+                    self._write(free, jobs)
+                except OSError:
+                    log.exception("could not keep that the saved reminders were damaged")
+            yield free, jobs
         finally:
             os.close(fd)
 
@@ -443,6 +468,8 @@ class JobStore:
         """
         self._hands_off = None
         self._results = []
+        self._damaged = 0
+        self._lost = False
         try:
             data = self._file.read_strict() or {}
         except OSError as exc:
@@ -453,16 +480,33 @@ class JobStore:
             log.warning("the jobs file is from a newer Jarvis: %s", exc)
             self._hands_off = f"{_UNREAD['newer']}."
             return 1, []
-        jobs: list[Job] = []
-        for item in objs(data.get("jobs")):
-            with contextlib.suppress(KeyError, TypeError, ValueError):
-                jobs.append(_job(item))
-        for item in objs(data.get("results")):
-            with contextlib.suppress(KeyError, TypeError, ValueError):
-                self._results.append(_ran(item))
+        self._lost = data.get("lost") is True
+        jobs = self._entries(data.get("jobs"), _job)
+        self._results = self._entries(data.get("results"), _ran)
+        self._note_told()
         free = data.get("next_id")
         start = free if isinstance(free, int) else 1
         return max([start, *(job.id + 1 for job in jobs)]), jobs
+
+    def _entries[T](self, value: object, read: Callable[[dict[str, Any]], T]) -> list[T]:
+        """Return what `read` makes of each entry of a list in the file; count the damaged ones."""
+        entries: list[T] = []
+        for item in objs(value):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                entries.append(read(item))
+        listed = cast("list[object]", value) if isinstance(value, list) else []
+        self._damaged += len(listed) - len(entries)
+        return entries
+
+    def _note_told(self) -> None:
+        """Note the jobs that were told of and not run, where the file still says otherwise."""
+        latest = self._latest()
+        told: list[Job] = []
+        for job in self._unnoted:
+            ran = latest.get(job.id)
+            if ran is not None and ran.job == job and ran.outcome in {"due", "started"}:
+                told.append(job)
+        self._told(told, "stopped")
 
     @property
     def unread(self) -> str:
@@ -478,12 +522,22 @@ class JobStore:
         """
         if self._hands_off is not None:
             raise OperationError(self._hands_off)
-        data = {
+        if self._damaged and (copy := self._file.keep_copy()) is not None:
+            log.warning(
+                "%s of the saved reminders %s damaged and left out; the file was kept as %s",
+                "1 entry" if self._damaged == 1 else f"{self._damaged} entries",
+                "was" if self._damaged == 1 else "were",
+                copy.name,
+            )
+        data: dict[str, Any] = {
             "next_id": free,
             "jobs": [asdict(job) for job in jobs],
             "results": [_ran_entry(ran) for ran in self._kept_results(jobs)],
         }
+        if self._lost:
+            data["lost"] = True
         self._file.write(data, ensure_ascii=False, indent=1)
+        self._unnoted.clear()
         self._seen = None  # look again at once
 
     def _kept_results(self, jobs: list[Job]) -> list[Ran]:
@@ -596,22 +650,34 @@ class JobStore:
 
         It may only while its latest result is `due`: it was not cancelled, and nobody began it,
         whoever else holds it. Nor did it come due again since: it is run at its latest time.
-        None says that nobody knows whether it ran, and it is noted as missed: an earlier service
-        began it and never ended it, or the file was damaged or removed meanwhile. Another job may
-        have its number then, and what is known of that one stays.
+        None says that nobody knows whether it ran, so it is told of and never run: an earlier
+        service began it and never ended it, or the file was damaged or removed meanwhile. That is
+        noted here. Another job may have its number then, and what is known of that one stays.
+        A file that cannot be read or written now raises. The job is told of then, too, and the
+        next write notes it.
         All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
         """
         left = self._left.pop(job.id, None) == job
+        self._seen = None  # look again: another time of it may be due, or a note may not be kept
+        try:
+            return self._begin(job, left=left)
+        except Exception:
+            self._unnoted.append(job)
+            raise
+
+    def _begin(self, job: Job, *, left: bool) -> bool | None:
         with self._locked() as (free, jobs):
             latest = self._latest().get(job.id)
             if latest is not None and latest.job != job:
                 return False if same_job(latest.job, job) else None
             if latest is not None and latest.outcome == "due":
                 self._told([job], "started")
-            elif latest is None or (left and latest.outcome == "started"):
-                latest = None
+            elif latest is None:
                 self._told([job], "missed")
+            elif left and latest.outcome == "started":
+                latest = None
+                self._told([job], "stopped")  # a time that was missed may come again
             else:
                 return False
             self._write(free, jobs)
@@ -655,7 +721,11 @@ class JobStore:
                 self._left = {i: ran.job for i, ran in latest.items() if ran.outcome == "started"}
                 unended = [ran.job for ran in latest.values() if ran.outcome in {"due", "started"}]
             sooner = {job: self._due_at(job, now, latest.get(job.id)) for job in jobs}
-            self._sooner = {job: at for job, at in sooner.items() if at < job.next}
+            self._sooner = {  # not of one that is taken now: its next time may be the same again
+                job: at
+                for job, at in sooner.items()
+                if at < job.next and (at > now or job.id in self._left)
+            }
             due: list[Job] = []
             kept: list[Job] = []
             for job in jobs:
@@ -670,10 +740,19 @@ class JobStore:
                 # one that this one did not run, and one held back until the owner stops
                 # dictating can still be cancelled.
                 self._told(due, "due")
-            if kept != jobs:
+            # A time can come with nothing else to write: what a clock that is ahead by less than a
+            # day takes has the same next time as before.
+            to_note = self._unnoted or self._damaged or self._lost
+            lost, self._lost = self._lost, False
+            if due or kept != jobs or (to_note and self._hands_off is None):
                 self._write(free, kept)
+            if lost:
+                self._tell(_DUE["damaged"])
             self._first = self._first and self._hands_off is not None
-            self._soonest = min((self._sooner.get(job, job.next) for job in kept), default=None)
+            self._soonest = min(
+                (self._sooner.get(job, job.next) for job in kept if job.id not in self._left),
+                default=None,
+            )
             self._seen = self._stamp()
         again = {job.id for job in due}
         due += [job for job in unended if job.id not in again]
@@ -684,13 +763,15 @@ class JobStore:
 
         A clock that was ahead may have set its next time too far off. The time that was found
         for it stays until it comes, but one that the clock then left far behind was wrong itself.
+        So may be one before the job's first time, which only a clock that is behind finds.
         """
         if job.next <= now or job.repeat == "none":
             return job.next
         sooner = self._sooner.get(job)
         if sooner is not None and sooner <= now:
             due = Due(replace(job, next=sooner), now - sooner)
-            if not due.missed:
+            known = last is not None and same_job(last.job, job)
+            if not due.missed or (known and due.late_s < _FOUND_LATE_S):
                 return sooner
         return _next_of(job, now, last)
 
@@ -715,10 +796,10 @@ def _next_of(job: Job, now: float, last: Ran | None) -> float:
 
     `last` is what is known of its number. A time that is done does not come again, but one that was
     missed does, as it may have been missed by that clock. The first time of an `every` job may
-    rightly be far off, so its time changes only when it ran later than `now`.
+    rightly be far off, so its time changes only once it came.
     """
     ran = last if last is not None and same_job(last.job, job) else None
-    if job.repeat == "none" or (job.repeat == "every" and (ran is None or ran.at <= now)):
+    if job.repeat == "none" or (job.repeat == "every" and ran is None):
         return job.next
     first = earliest(job, now)
     if ran is not None and ran.job.next == first and ran.outcome != "missed":

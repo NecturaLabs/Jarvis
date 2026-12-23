@@ -873,8 +873,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         handler.prewarm()  # made below, as above
 
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
-    jobs = JobStore(paths.schedule_file())
     notices = _Notices()
+    jobs = JobStore(paths.schedule_file(), tell=notices.put)
     # A download's end is said like the service's notices.
     rustmedia.downloads(cfg.tools).speak_with(notices.put)
     sweep()  # song files a chat left behind when it died mid-handover

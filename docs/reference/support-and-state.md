@@ -298,7 +298,7 @@ those of the conversations.
 | `conversation.json`, `chat-conversation.json`, `acp-sessions/*.memory.json` | `memory.py` | 1 | set aside |
 | `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
 | `acp-sessions/<session>.json` (a kept session's model and effort) | `acp.py` | 1 | set aside |
-| `schedule.json` | `schedule.py` | 1 | kept in place; no reminder can be changed |
+| `schedule.json` | `schedule.py` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and that is said once; one with a damaged entry is copied, and the entry left out |
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |

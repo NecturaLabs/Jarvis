@@ -69,10 +69,17 @@ class VoiceDue(VoicePc):
             notices = self._ready_notices()
             for text in notices:
                 self._serve(functools.partial(self._say_notice, text), "job")
+            served = bool(notices)
             due = self._take_due()
-            for item, taken_at in due:
+            while due:
+                if self._should_stop() or self._paused():
+                    # Still to be done, after the pause or by the next service.
+                    self._held = [*due, *self._held]
+                    break
+                item, taken_at = due.pop(0)
                 self._serve(functools.partial(self._run_due, item, taken_at), "job")
-        if not due and not notices:
+                served = True
+        if not served:
             return False
         self._mic.drain()
         self._wake.reset()
@@ -154,10 +161,11 @@ class VoiceDue(VoicePc):
 
         It is asked again by whoever asked for it: the owner, or PC audio for a request first
         heard there, with the outside text its request had seen counted as in the
-        conversation. One that came too late is not done but audited as missed, and a request so
-        missed is said, so the owner knows it did not run. So is any job of which nobody knows
-        whether it ran. How late is counted now, as jobs served before it took time since it was
-        taken at `taken_at`.
+        conversation. One that came too late is not done but audited as missed, and that is said,
+        so the owner knows, but not of a repeating reminder, as its next time comes. A job of which
+        nobody knows whether it ran is said so, too. One that the end of the service cuts off stays
+        "started", so that the next service tells of it. How late is counted now, as jobs served
+        before it took time since it was taken at `taken_at`.
         """
         due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
@@ -176,11 +184,12 @@ class VoiceDue(VoicePc):
             log.info("job %d is %.0f s late, or may have run: not done", job.id, due.late_s)
             if self._audit is not None:
                 self._audit.record("schedule_missed", **fields)
-            self._note_run(job, "missed")
-            # A late reminder is past its use. A request is still owed, and so is what is not known.
-            if job.action != "remind" or wanted is None:
+            if wanted is not None:  # else `begin` noted it, or will
+                self._note_run(job, "missed")
+            if wanted is None or job.action != "remind" or job.repeat == "none":
                 self.state = State.SPEAK
-                words = unsure_words(job) if wanted is None else missed_words(job)
+                unsure = wanted is None or job.action == "remind"
+                words = unsure_words(job) if unsure else missed_words(job)
                 kind = announce.REMINDER if job.action == "remind" else announce.SCHEDULE
                 announce.publish(words, kind)
                 self._chime()
@@ -208,4 +217,5 @@ class VoiceDue(VoicePc):
             )
             outcome = self._outcome or ("stopped" if self._cancelled() else "completed")
         finally:
-            self._note_run(job, outcome)
+            if outcome != "stopped" or not self._should_stop():
+                self._note_run(job, outcome)
