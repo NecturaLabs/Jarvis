@@ -247,6 +247,7 @@ def end_scope(unit: str) -> bool:
 def _end_scope(unit: str) -> bool:
     """Kill every process in the scope, then wait until the user manager no longer has it.
 
+    It is stopped as well: one whose launcher was killed as it was made stays, with nothing in it.
     True once the manager answers that the scope is gone; False if it never does in time or
     cannot be asked, so the caller can say so.
     """
@@ -256,14 +257,15 @@ def _end_scope(unit: str) -> bool:
     deadline = time.monotonic() + STOP_WAIT_S
     env = launcher_environment()
     try:
-        subprocess.run(
-            [SYSTEMCTL, "--user", "kill", "--signal=SIGKILL", scope],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=STOP_WAIT_S,
-            check=False,
-            env=env,
-        )
+        for end in (["kill", "--signal=SIGKILL"], ["stop", "--no-block"]):
+            subprocess.run(
+                [SYSTEMCTL, "--user", *end, scope],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=STOP_WAIT_S,
+                check=False,
+                env=env,
+            )
         while time.monotonic() < deadline:
             shown = subprocess.run(
                 [SYSTEMCTL, "--user", "show", "--property=ActiveState", "--value", scope],

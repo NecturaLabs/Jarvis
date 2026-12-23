@@ -69,6 +69,13 @@ could say what had changed.
 - **What is tied to its starter is tied to a thread**, not to the program: `bwrap --die-with-parent` and
   `setpriv --pdeathsig` end a command with the thread that started it. So a command in the background is started by a
   thread of its own, which stays as long as the command does, in Python as in Rust.
+- **A `run_command` begins only once its sandbox ends with Jarvis.** `bwrap` starts the sandbox's first process, which
+  ties itself to `bwrap` in its own time. The script of the network fence, which runs before the command, waits until that
+  is done and then looks whether that `bwrap` is still there. It hears so from a pipe whose writing end that `bwrap` alone
+  holds (`--json-status-fd`), and it leaves when the pipe has hung up. The script and the line of bash that makes the pipe
+  are in `contracts/coding.json`, so both languages do the same, and nothing new runs in the sandbox.
+- **The end of a scope is a kill and then a stop.** A scope whose launcher was killed as it was made holds nothing, and a
+  kill alone never ends that one.
 - **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
   past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
   command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.

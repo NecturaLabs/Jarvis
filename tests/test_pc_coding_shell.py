@@ -5,6 +5,8 @@
 import errno
 import io
 import os
+import select
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -409,13 +411,96 @@ def test_a_fence_that_could_not_be_put_up_runs_nothing_and_says_so(home: Path) -
     assert "fence" not in result.spoken
 
 
+def _fence(tmp_path: Path, first: str, parent: int) -> tuple[list[str], Path, Path]:
+    """Return the script that runs first in the sandbox, what its process 1 does and what it runs.
+
+    `first` is the state of process 1: running until it is tied to its parent, asleep from then on.
+    `parent` is the pipe that hangs up when that parent ends.
+    """
+    state, ran = tmp_path / "stat", tmp_path / "ran"
+    state.write_text(f"1 (bwrap) {first} 0 1 1", encoding="ascii")
+    script = FENCE.replace("/proc/1/stat", str(state))
+    # Up to where it puts up the fence, which not every kernel can.
+    looks = script[: script.index("libc = ")] + f"open({str(ran)!r}, 'w').close()\n"
+    return [PYTHON, "-I", "-S", "-c", looks, "6", "443", "true", str(parent)], state, ran
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_command_begins_in_its_sandbox_only_while_the_sandbox_has_its_parent(
+    tmp_path: Path, *, there: bool
+) -> None:
+    hears, held = os.pipe()
+    command, _, ran = _fence(tmp_path, "S", hears)
+    if not there:
+        os.close(held)
+
+    done = subprocess.run(
+        command, pass_fds=(hears,), stderr=subprocess.PIPE, timeout=20, check=False
+    )
+
+    os.close(hears)
+    if there:
+        os.close(held)
+    assert done.stderr == b""
+    assert ran.exists() is there
+
+
+def test_a_command_begins_in_its_sandbox_only_once_that_ends_with_its_parent(
+    tmp_path: Path,
+) -> None:
+    hears, held = os.pipe()
+    command, state, ran = _fence(tmp_path, "R", hears)
+    with subprocess.Popen(command, pass_fds=(hears,)) as process:
+        time.sleep(0.4)
+        assert process.poll() is None
+        assert not ran.exists()
+
+        new = tmp_path / "new"
+        new.write_text("1 (bwrap (S) x) S 0 1 1", encoding="ascii")
+        new.replace(state)
+        assert process.wait(20) == 0
+
+    os.close(hears)
+    os.close(held)
+    assert ran.exists()
+
+
+def test_the_pipe_that_the_sandbox_listens_to_hangs_up_when_bwrap_ends(home: Path) -> None:
+    runner = FakeRunner()
+    _run(_shell(home, runner), "bun test", str(home / "Projects" / "game"))
+    argv = runner.calls[0]
+    command = argv[argv.index("--no-new-privs") + 1 :]
+    # What stands in for bwrap says what it was started with, and stays.
+    bwrap = home / "bwrap"
+    bwrap.write_text('#!/bin/sh\nprintf "%s\\0" "$@" end\nread -r _\n', encoding="ascii")
+    bwrap.chmod(0o755)
+
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        assert process.stdout is not None
+        heard = b""
+        while not heard.endswith(b"\0end\0"):
+            heard += os.read(process.stdout.fileno(), 65536) or b"\0end\0"
+        said = heard.decode().split("\0")[:-2]
+        assert said[0] == "--json-status-fd"  # bwrap keeps this one from the sandbox
+        assert said[2:-1] == command[command.index(str(bwrap)) + 1 :]
+        hears = os.open(f"/proc/{process.pid}/fd/{said[-1]}", os.O_RDONLY)
+        parent = select.poll()
+        parent.register(hears, 0)
+        assert parent.poll(0) == []
+
+        process.kill()
+        process.wait(20)
+        assert parent.poll(5000) == [(hears, select.POLLHUP)]
+    os.close(hears)
+
+
 @pytest.mark.local
 def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> None:
     # Run the fence itself (no sandbox): a connect to a loopback listener on an unlisted port is
     # refused, the same connect to a port the fence lists (here the listener's own) gets through.
     import socket  # ruff: ignore[import-outside-top-level] - only this real test opens one
-    import subprocess  # ruff: ignore[import-outside-top-level] - only this real test runs the fence
 
+    hears, held = os.pipe()
     with socket.create_server(("127.0.0.1", 0)) as server:
         port = server.getsockname()[1]
         probe = (
@@ -424,7 +509,8 @@ def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> Non
         )
         fenced, listed = (
             subprocess.run(
-                [PYTHON, "-I", "-S", "-c", FENCE, str(LANDLOCK_ABI), ports, probe],
+                [PYTHON, "-I", "-S", "-c", FENCE, str(LANDLOCK_ABI), ports, probe, str(hears)],
+                pass_fds=(hears,),
                 check=False,
                 capture_output=True,
                 text=True,
@@ -433,6 +519,8 @@ def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> Non
             for ports in ("443", f"443,{port}")
         )
 
+    os.close(hears)
+    os.close(held)
     assert fenced.returncode != 0, fenced.stderr  # EACCES: refused by the fence
     assert listed.returncode == 0, listed.stderr
 
@@ -763,6 +851,28 @@ def test_a_stopped_background_command_that_was_not_seen_to_end_is_said_so(home: 
 
     with pytest.raises(UncertainOutcomeError, match="may still be running"):
         _start_background(shell, home, lambda: bool(started))
+
+
+def test_a_stop_beside_another_end_answers_once_that_is_over(home: Path) -> None:
+    shell, _ = _background_shell(home, FakeScopes(listening=set(), takes_s=0.5))
+    _start_background(shell, home)
+    (job,) = shell.background.running()
+    ends = shell.background._ended  # the watching thread ends it just after `stop` looked at it
+    other = threading.Thread(target=ends, args=(job, "it ended"))
+
+    def ended(one: Job, why: str) -> None:
+        other.start()
+        while not one.ended:
+            time.sleep(0.01)
+        ends(one, why)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shell.background, "_ended", ended)
+        stopped = shell.background.stop(job.id)
+
+    assert stopped is job
+    assert not job.left
+    other.join()
 
 
 @pytest.mark.parametrize("gone", [True, False])

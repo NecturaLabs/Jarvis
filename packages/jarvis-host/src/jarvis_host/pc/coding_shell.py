@@ -104,10 +104,16 @@ OWN_TEXT = frozenset(
     {origin.value for origin in ON_THE_PC}
     | {REMEMBERED_OWN, REMEMBERED_LISTING, REMEMBERED_PRIVATE}
 )
-# Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command: a
+# Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command. It waits
+# until the sandbox ends with its parent: its process 1 sees to that and then sleeps. Then it leaves
+# if that parent (the outer bwrap, which ends with Jarvis) is gone already. Then it puts up a
 # Landlock domain that allows TCP connects only to `ports` and keeps abstract Unix sockets
 # and signals inside, then the shell. Binding stays open, so a project's own server can listen.
 FENCE = "".join(f"{line}\n" for line in _FACTS["fence"]["script"])
+# Starts bwrap with a pipe whose writing end the outer bwrap alone holds: it keeps its status file
+# to itself. The fence gets the reading end, its number as the last argument: it hangs up as soon as
+# the outer bwrap ends, which is before the sandbox could be killed for that.
+HELD: list[str] = _FACTS["fence"]["held"]
 
 
 class CodingShell:
@@ -304,6 +310,7 @@ class CodingShell:
             "--",
             SETPRIV,
             "--no-new-privs",
+            *HELD,
             self._bwrap,
             *_FACTS["sandbox"],
             *[part for key, value in environment.items() for part in ("--setenv", key, value)],

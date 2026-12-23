@@ -365,13 +365,21 @@ fn wait(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
     child.try_wait().ok().flatten()
 }
 
-/// Kills everything in the scope and waits until the user manager has it no more. False when that
-/// was not seen in time.
+/// Kills everything in the scope and waits until the user manager has it no more. It is stopped as
+/// well: one whose launcher was killed as it was made stays, with nothing in it. False when its end was
+/// not seen in time.
 pub fn end(unit: &str) -> bool {
+    end_by(unit, ask)
+}
+
+/// `ask` asks the user manager, as [`ask`] does.
+fn end_by(unit: &str, ask: impl Fn(&[&str]) -> Option<(bool, String)>) -> bool {
     let scope = format!("{unit}.scope");
     let deadline = Instant::now() + END;
-    if ask(&["kill", "--signal=SIGKILL", &scope]).is_none() {
-        return false;
+    for how in [["kill", "--signal=SIGKILL"], ["stop", "--no-block"]] {
+        if ask(&[how[0], how[1], &scope]).is_none() {
+            return false;
+        }
     }
     while Instant::now() < deadline {
         match ask(&["show", "--property=ActiveState", "--value", &scope]) {
@@ -501,6 +509,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.folder);
         }
+    }
+
+    /// The launcher can be killed just as its scope is made, and nothing is in that then.
+    #[test]
+    fn a_scope_that_was_left_empty_is_gone_at_once() {
+        let asked = Mutex::new(Vec::new());
+        let began = Instant::now();
+        let gone = end_by("jarvis-x", |args| {
+            let mut asked = asked.lock().unwrap();
+            asked.push(args[0].to_owned());
+            let stopped = asked.iter().any(|one| one == "stop");
+            Some((true, if stopped { "inactive" } else { "active" }.to_owned()))
+        });
+        assert!(gone && began.elapsed() < Duration::from_secs(5));
+        assert_eq!(*asked.lock().unwrap(), ["kill", "stop", "show"]);
     }
 
     #[test]

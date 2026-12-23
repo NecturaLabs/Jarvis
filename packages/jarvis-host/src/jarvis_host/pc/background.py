@@ -220,6 +220,7 @@ class Background:
         if job is None or job.ended:
             return None
         self._ended(job, why)
+        job.over.wait()  # the thread that watches it may be ending it now
         return job
 
     def stop_all(self, why: str = "stopped") -> None:

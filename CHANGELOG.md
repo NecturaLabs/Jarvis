@@ -1353,8 +1353,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   to end, Jarvis says that something of it may still be running.
 - A server that `run_command` keeps in the background runs until it is stopped, its time is over or Jarvis ends, from
   whichever window you asked for it.
-- When Jarvis is killed, the command it runs ends with it. What a `pc_shell` command had started may go on until its time
-  limit.
+- When Jarvis is killed, the command it runs ends with it, and a `run_command` begins only once that is sure. What a
+  `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a

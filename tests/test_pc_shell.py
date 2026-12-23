@@ -767,7 +767,21 @@ def test_the_scope_is_killed_then_waited_for_until_it_is_gone(
         "--signal=SIGKILL",
         "jarvis-shell-x.scope",
     ]
-    assert [call[2] for call in fake.calls[1:]] == ["show", "show", "show"]
+    assert [call[2] for call in fake.calls[1:]] == ["stop", "show", "show", "show"]
+
+
+def test_a_scope_that_was_left_empty_is_gone_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeSystemctl(["active"])
+
+    def answer(argv: list[str], **given: object) -> subprocess.CompletedProcess[str]:
+        if "stop" in argv:  # there is nothing in it to kill
+            fake.states = ["inactive"]
+        return fake(argv, **given)
+
+    monkeypatch.setattr(subprocess, "run", answer)
+    monkeypatch.setattr(shell, "STOP_WAIT_S", 0.2)
+
+    assert shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
 
 
 def test_a_failed_scope_counts_as_gone(monkeypatch: pytest.MonkeyPatch) -> None:
