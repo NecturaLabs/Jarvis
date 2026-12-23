@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, cast
 
+import httpx
 import pytest
 
 from jarvis.config import ModelConfig
@@ -52,9 +53,13 @@ def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
                 stopped = True
             return "Stopped later." if stopped else ""
 
-    site = ChatService(
-        StrataModel(ModelConfig(), "fixture"), sandbox=cast("sandbox.Sandbox", FakeSandbox())
+    loaded = {"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1"),
+        "fixture",
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=loaded)),
     )
+    site = ChatService(model, sandbox=cast("sandbox.Sandbox", FakeSandbox()))
     events: list[str] = []
     site.reply(
         chats, "fixture", "Follow up", lambda: stopped, lambda kind, **_v: events.append(kind)

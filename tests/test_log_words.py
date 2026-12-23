@@ -56,6 +56,12 @@ REQUEST_ID = "a1" * 16
 
 
 @pytest.fixture
+def sandboxed() -> None:
+    """Skip a test of the engine where it cannot run, before `logs` wants something logged."""
+    require_sandbox()
+
+
+@pytest.fixture
 def logs(
     tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Logs]:
@@ -241,7 +247,6 @@ def _send(
     ids: tuple[str, ...] = (REQUEST_ID,),
 ) -> list[dict[str, Any]]:
     """Send messages to a whole Jarvis Web on the real engine; return the last one's events."""
-    require_sandbox()
     monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
     monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", unscoped)
     monkeypatch.setattr(Handler, "_session_key", lambda _self: DIGEST)
@@ -272,6 +277,7 @@ def _send(
     return events
 
 
+@pytest.mark.usefixtures("sandboxed")
 def test_a_web_message_is_followed_by_the_pages_own_id_through_its_engine(
     logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -297,6 +303,7 @@ def test_a_web_message_is_followed_by_the_pages_own_id_through_its_engine(
     assert naming() == {REQUEST_ID}
 
 
+@pytest.mark.usefixtures("sandboxed")
 def test_a_web_message_the_model_fails_says_so_under_the_same_id(
     logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -311,6 +318,7 @@ def test_a_web_message_the_model_fails_says_so_under_the_same_id(
     assert (ended["outcome"], ended["error"], ended["level"]) == ("failed", "ModelError", "WARNING")
 
 
+@pytest.mark.usefixtures("sandboxed")
 def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
     logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -352,6 +360,7 @@ def test_a_web_request_that_breaks_has_its_id_beside_the_traceback(
     assert (ended["outcome"], broken["request"]) == ("failed", ended["request"])
 
 
+@pytest.mark.usefixtures("sandboxed")
 def test_a_message_stopped_in_line_does_not_show_the_waits_of_the_one_before(
     logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

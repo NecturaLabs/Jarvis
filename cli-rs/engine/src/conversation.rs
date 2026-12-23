@@ -471,7 +471,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::added;
+    use crate::agent::{added, notes};
 
     fn chat(turns: &[Value]) -> Conversation {
         let mut chat = Conversation::new(Path::new("."), "low", 0.);
