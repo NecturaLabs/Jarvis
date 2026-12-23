@@ -25,6 +25,7 @@
     "no_words": "give the words to look for, or an earlier session's tag",
     "unread": "the transcripts could not be read",
     "too_slow": "reading the transcripts took too long",
+    "ended": "the request ended before the search did",
     "no_session": "No earlier session has the tag [{tag}].",
     "nothing": "No earlier session searched mentions {query}.",
     "found": "Earlier sessions mentioning {query}, newest first:",

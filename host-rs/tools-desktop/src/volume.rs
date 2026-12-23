@@ -6,7 +6,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    control::run, facts::say, failed::Failed, going::Going, open::may_begin, run::Environment,
+    control::{ask, run},
+    facts::say,
+    failed::Failed,
+    going::Going,
+    open::may_begin,
+    run::Environment,
 };
 
 /// `wpctl`'s name for the default output, whichever device it is.
@@ -120,7 +125,11 @@ impl Volume<'_> {
     }
 
     fn wpctl(&self, args: &[&str], is_command: bool) -> Result<String, Failed> {
-        let who = say("control", "sound", &[]);
-        run("wpctl", args, self.environment).map_err(|trouble| trouble.failed(&who, is_command))
+        let said = if is_command {
+            run("wpctl", args, self.environment)
+        } else {
+            ask("wpctl", args, self.environment, self.going)
+        };
+        said.map_err(|trouble| trouble.failed("volume", is_command))
     }
 }

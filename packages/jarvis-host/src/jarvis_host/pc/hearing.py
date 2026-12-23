@@ -16,9 +16,9 @@ import math
 import threading
 import time
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import operationdata, wording
+from jarvis import contract, operationdata, wording
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     Operation,
@@ -59,6 +59,7 @@ SLEPT_S = 2.0  # the boot clock ahead of the steady one by this much: the PC sle
 # Of a request's time (`agent.max_seconds`), what a listen leaves for its transcription and the
 # reply after it.
 RESERVE_S = 15.0
+_SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["hearing"]
 NOTHING_PLAYED = "Nothing played in PC audio then"
 NOTHING_SAID = "No speech was heard in PC audio then"
 PC_AUDIO_ONLY_FOR_OWNER = "only the owner's own request can listen to PC audio"
@@ -400,11 +401,10 @@ class HearingOps:
         request = current_request()
         if request is None or (request.foreign and not request.delegated) or request.scheduled:
             raise OperationRefusedError(
-                wording.owner_only("listen to PC audio", not_owner_because(request))
+                wording.owner_only(_SAID["action"], not_owner_because(request))
             )
         if self._listening is None:
-            msg = f"PC audio can be heard only while the voice service runs. {wording.TELL_OWNER}"
-            raise OperationError(msg)
+            raise OperationError(_SAID["no_service"])
         if self._listening.muted():
             msg = f"the owner muted PC audio, so Jarvis hears none of it. {wording.TELL_OWNER}"
             raise OperationError(msg)

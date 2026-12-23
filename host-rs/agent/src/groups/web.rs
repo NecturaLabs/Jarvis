@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{
     desktop,
-    links::{Links, WEB, clock, is_after_outside, kept, say, text, withheld},
+    links::{Links, WEB, kept, of_a_place, say, text, withheld},
     stats::{entries, hyprland},
 };
 use crate::tool::{Asked, Done, Facts, Failed, Group, How, Nobody, OWN};
@@ -54,24 +54,7 @@ impl Web {
     }
 
     fn weather(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
-        let values = &asked.desk.values;
-        let set = &values["weather"];
-        let point = &set["coordinates"];
-        let is_set = point.as_array().is_some_and(|point| !point.is_empty());
-        let mut setting = Value::Object(clock(values));
-        setting["home"] = json!({
-            "place": set["place"],
-            "point": if is_set { point.clone() } else { Value::Null },
-        });
-        for name in ["temperature_unit", "wind_unit"] {
-            setting[name] = set[name].clone();
-        }
-        setting["outside"] = is_after_outside(asked).into();
-        let missing = format!(
-            "{}. {}",
-            say("weather", "down", &[]),
-            say("step", "no_retry", &[])
-        );
+        let (setting, missing) = of_a_place(asked);
         let session = &self.0.session;
         let args = json!(asked.args);
         let answer = asked

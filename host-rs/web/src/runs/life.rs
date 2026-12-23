@@ -318,8 +318,8 @@ impl Life {
         lock(&self.last).get(profile).cloned().unwrap_or_default()
     }
 
-    /// The run in a chat, waiting a moment for the one its queue is starting, and until one that ended
-    /// has left what it did not get done.
+    /// The run in a chat, waiting a moment for the one its queue is starting or that a restart cut, and
+    /// until one that ended has left what it did not get done.
     pub async fn expected(&self, profile: &str, chat: &str) -> Option<Arc<Run>> {
         let end = Instant::now() + STARTING;
         loop {
@@ -330,7 +330,9 @@ impl Life {
             };
             let may_come = !self.line.is_draining()
                 && self.run_of(profile, None).is_none()
-                && (ends() || self.queues.expects(profile, chat));
+                && (ends()
+                    || self.queues.expects(profile, chat)
+                    || self.line.is_for(profile, chat));
             if run.is_some() || !may_come || Instant::now() >= end {
                 // It may have started since the look before.
                 return run.or_else(|| self.run_of(profile, Some(chat)));

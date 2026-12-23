@@ -3,6 +3,7 @@
 import contextlib
 import errno
 import fcntl
+import hashlib
 import itertools
 import json
 import operator
@@ -232,6 +233,26 @@ def test_a_note_without_outside_text_is_kept(tmp_path: Path) -> None:
     agent.handle("my name is Sam", Hooks())
 
     assert store.notes() == ["The owner's name is Sam."]
+
+
+def test_the_audit_log_keeps_no_words_of_a_note(tmp_path: Path) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["The kettle is blue."])
+    model = ScriptedModel(
+        [call("remember", {"note": "The kettle is green.", "remove": 1}), say("Got it.")]
+    )
+    log = tmp_path / "audit.jsonl"
+    agent = Agent(model, Registry([store.operation()]), "You are Jarvis.", AuditLog(log), {})
+
+    agent.handle("it has another colour now", Hooks())
+
+    assert store.notes() == ["The kettle is green."]
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    kept = {line["event"]: line for line in lines if line.get("op") == "remember"}
+    assert kept["tool_call"]["args"]["note"]["chars"] == len("The kettle is green.")
+    assert kept["tool_call"]["args"]["remove"] == 1
+    assert kept["tool_result"]["text_sha256"]
+    assert "kettle" not in json.dumps(list(kept.values()))
 
 
 def test_a_note_is_kept_on_one_line_so_it_cannot_add_lines_to_the_list(tmp_path: Path) -> None:
@@ -529,7 +550,9 @@ def test_through_the_agent_a_removal_after_outside_text_is_bound_to_the_notes_te
 
     assert store.notes() == ["A.", "C."]
     removal = next(e for e in audit.events if e["event"] == "tool_call" and e["op"] == "remember")
-    assert removal["args"] == {"remove": 2, "drops": ["B."]}
+    drops = str(["B."])  # its words stay out of the log, which can still tell which note it was
+    digest = hashlib.sha256(drops.encode()).hexdigest()
+    assert removal["args"] == {"remove": 2, "drops": {"sha256": digest, "chars": len(drops)}}
     assert removal["serious"] == SERIOUS
 
 

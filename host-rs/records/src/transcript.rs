@@ -123,6 +123,15 @@ impl Transcript {
         }))
     }
 
+    /// Notes that the conversation was forgotten. A transcript that is gone stays gone.
+    pub fn cleared(&self) -> anyhow::Result<()> {
+        let ends = [TRANSCRIPT, COLD].map(|end| format!("{}.{end}", self.session));
+        if !ends.iter().any(|name| self.folder.has(name)) {
+            return Ok(());
+        }
+        self.write(json!({"type": "system", "subtype": "cleared"}))
+    }
+
     /// Names a recording that is kept beside the transcript, a spoken `request` or `reply`, by its path
     /// below the state folder.
     pub fn speech(&self, kind: &str, file: &str) -> anyhow::Result<()> {

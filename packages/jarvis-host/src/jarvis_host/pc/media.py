@@ -149,9 +149,10 @@ class MediaOps:
                 return self._in_part(action, targets[:done], _SAID["ended"], targets[done:])
             try:
                 self._playerctl(["-p", name, action])
-            except UncertainOutcomeError:
+            except UncertainOutcomeError as exc:
                 if action in {"next", "previous"}:
-                    raise  # a skip may have gone through: never sent twice
+                    # A skip may have gone through: never sent twice. The call's summary has names.
+                    raise UncertainOutcomeError(str(exc), origin=Origin.PROCESS) from exc
                 why = _SAID["silent"].format(name=_said(name))
             except OperationError:
                 why = _SAID["not_taken"].format(name=_said(name))  # never the player's own words
@@ -176,16 +177,8 @@ class MediaOps:
     def summary(args: dict[str, Any]) -> str:
         """The words of a question about the call, naming the players it is bound to."""
         action = str(args["action"])
-        if action == "status":
-            return "say what plays"
-        bound = [str(name) for name in args.get("players", [])]
-        names = _names(bound) or "no player"
-        return {
-            "play": f"play {names} again",
-            "pause": f"pause {names}",
-            "next": f"skip to the next track in {names}",
-            "previous": f"go back a track in {names}",
-        }[action]
+        names = _names([str(name) for name in args.get("players", [])]) or _SAID["no_player"]
+        return _SAID[f"asked_{action}"].format(names=names)
 
     def operations(self) -> list[Operation]:
         """Return `pc_media`."""

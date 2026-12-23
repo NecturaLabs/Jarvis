@@ -105,6 +105,7 @@ impl Home {
             limits: setup.limits,
             channel: Front::Ask.channel(),
             offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
+            version: "1.2.3".into(),
             request: "a".into(),
             stop: Stop::default(),
         }

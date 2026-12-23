@@ -76,6 +76,8 @@ pub struct Done {
     pub is_uncertain: bool,
     /// The request is to end without a word.
     pub is_quiet: bool,
+    /// The conversation is to be forgotten once the request has ended.
+    pub forgets: bool,
     pub is_truncated: bool,
     /// How hard the model is to think from now on, and the mode the request is to go on in.
     pub effort: String,
@@ -104,6 +106,7 @@ impl Default for Done {
             has_acted: false,
             is_uncertain: false,
             is_quiet: false,
+            forgets: false,
             is_truncated: false,
             effort: String::new(),
             mode: String::new(),
@@ -226,7 +229,8 @@ pub fn reported(failed: &Failed, what: &str) -> Reported {
             Done::not(line(prefix(1), word("reason"), word("step")), "failed")
         }
         How::Failed | How::Refused | How::Nudged => {
-            let prefix = prefix(usize::from(failed.how != How::Refused));
+            // A nudge is a refusal, too. Only the same call may come again.
+            let prefix = prefix(usize::from(failed.how == How::Failed));
             // Words of others are passed on as they came.
             let text = if own {
                 line(prefix, &failed.why, "")
@@ -387,6 +391,8 @@ pub struct Desk {
     pub channel: Channel,
     /// The names of the tools that the model is offered.
     pub offered: Vec<String>,
+    /// Jarvis's own.
+    pub version: String,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.
@@ -598,6 +604,11 @@ impl Once {
     /// The same, without telling it.
     pub fn knows(&self, what: &str) -> bool {
         self.said().told.contains(what)
+    }
+
+    /// Takes back that the model was told: it is not so any more.
+    pub fn forget(&self, what: &str) {
+        self.said().told.remove(what);
     }
 }
 

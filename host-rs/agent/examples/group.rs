@@ -5,7 +5,8 @@
 //! all but the first two left out where they are the usual ones. `request` is that of
 //! `contracts/cases/gate.json`, and `gave` what a file showed before. With a port the network is a test's.
 //! With `goes_on` it is a call of the same request as the one before. The model reads all of a result, or
-//! what `reads` says: so many characters of its text.
+//! what `reads` says: so many characters of its text. `given` has the texts whose numbers somebody gave:
+//! `{"words", "remembered", "results"}`. The conversation is the one in `JARVIS_SESSION`.
 //! The answer is a line, too: what the gate must know, the bound arguments, the summary, and the result
 //! or why there is none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
 
@@ -59,12 +60,18 @@ fn told(done: Result<Done, Failed>) -> Value {
             "truncated": done.is_truncated,
             "effort": done.effort,
             "mode": done.mode,
+            "forgets": done.forgets,
             "prose": done.prose,
             "entries": done.entries.iter().map(|entry| {
                 [&entry.path, &entry.source, &entry.namespace, &entry.spelling]
             }).collect::<Vec<_>>(),
         }),
     }
+}
+
+fn texts(given: &Value) -> Vec<Arc<str>> {
+    let given = given.as_array().into_iter().flatten();
+    given.filter_map(Value::as_str).map(Arc::from).collect()
 }
 
 /// One call from its line.
@@ -110,7 +117,11 @@ fn call(
         beside: 1,
         has_acted: asked["has_acted"] == true,
         until: Instant::now() + Duration::from_secs(90),
-        given: Arc::new(Given::default()),
+        given: Arc::new(Given {
+            words: texts(&asked["given"]["words"]),
+            remembered: texts(&asked["given"]["remembered"]),
+            results: texts(&asked["given"]["results"]),
+        }),
         once: once.clone(),
     };
     for group in groups {
@@ -183,10 +194,12 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         limits: setup.limits.clone(),
         channel: front.channel(),
         offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
+        version: "1.2.3".into(),
         request: "a".into(),
         stop: Stop::default(),
     };
-    let groups = groups::all(&desk.values, &desk.place, "a");
+    let session = std::env::var("JARVIS_SESSION").unwrap_or_else(|_| "a".into());
+    let groups = groups::all(&desk.values, &desk.place, &session);
     let mut once = Arc::default();
     for line in io::stdin().lock().lines() {
         let asked = serde_json::from_str(&line?)?;

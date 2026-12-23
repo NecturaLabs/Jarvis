@@ -15,7 +15,7 @@ mod names;
 mod open;
 pub mod page;
 pub mod picture;
-mod players;
+pub mod players;
 mod power;
 mod run;
 pub mod screenshot;

@@ -232,13 +232,13 @@ class Forgetter:
     def _run(self, _args: dict[str, Any]) -> Result:
         request = current_request()
         if request is None or not request.may_act_for_owner or request.scheduled:
-            msg = "Only the owner's own request can clear the conversation."
+            msg = contract.MEMORY_TOOLS["conversation"]["refused"]
             raise OperationError(msg)
         if self._agent is None:
             msg = "There is no conversation to clear here."
             raise OperationError(msg)
         self._agent.forget_after_request()
-        return Result("The conversation is forgotten once this reply ends. Say so in a few words.")
+        return Result(contract.MEMORY_TOOLS["conversation"]["forgotten"])
 
     def operation(self) -> Operation:
         """Return `forget_conversation`."""
