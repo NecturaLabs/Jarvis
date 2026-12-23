@@ -32,7 +32,7 @@ WAIT_S = 30.0
 LOGGED = re.compile(r"^(WARNING|ERROR) \S+: .*\n", re.MULTILINE)
 # What differs from one run to the next, and says nothing of how a request was answered.
 VARIES = {"ts", "timestamp", "request_id", "session", "seconds", "rate", "uuid", "parentUuid"}
-VARIES |= {"sessionId", "duration_ms", "took_s", "prompt_id", "id", "call"}
+VARIES |= {"sessionId", "duration_ms", "took_s", "prompt_id", "id", "call", "available"}
 
 
 def says(words: str, **more: object) -> dict[str, Any]:
@@ -97,7 +97,9 @@ class _Answers(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        listed = {"data": [{"id": "m", "status": {"value": self._model.state}}]}
+        listed = {
+            "data": [{"id": "m", "status": {"value": self._model.state}, "context_length": 40_000}]
+        }
         self._give(200, json.dumps(listed).encode())
 
     def do_POST(self) -> None:
@@ -201,13 +203,17 @@ class Side:
         """The value without what differs from one home or moment to the next."""
         if isinstance(value, dict):
             found = cast("dict[str, object]", value)
-            return {name: self.clean(one) for name, one in found.items() if name not in VARIES}
+            return {
+                name: type(one).__name__ if name in VARIES else self.clean(one)
+                for name, one in found.items()
+            }
         if isinstance(value, list):
             return [self.clean(one) for one in cast("list[object]", value)]
         if isinstance(value, str):
             value = value.replace(str(self.root), "<root>")
             # The words of either library, not of Jarvis.
             value = re.sub(r"(model server unreachable): .*", r"\1", value)
+            value = re.sub(r"\d+(\.\d+)? (GiB|GB)", "<memory>", value)
             return re.sub(r"\b\d\d:\d\d(:\d\d)?\b", "<time>", value)
         return value
 

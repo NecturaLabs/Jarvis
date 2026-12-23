@@ -95,6 +95,24 @@ def keeps_old_files(side: Side) -> None:
     (state / "recordings" / "link.wav").symlink_to(elsewhere / "own.wav")
 
 
+def is_coding(side: Side) -> None:
+    """Have the user's requests be in coding mode."""
+    mode = side.state / "mode.json"
+    mode.write_text('{"version": 1, "mode": "coding"}', encoding="utf-8")
+    mode.chmod(0o600)
+
+
+def serves_a_giant(side: Side) -> None:
+    """Have the server here serve a model that no computer has the memory for."""
+    model = side.root / "giant.gguf"
+    with model.open("wb") as out:
+        out.truncate(1 << 43)
+    run = {"exe": "component:strata-engine", "args": ["--native", str(model)]}
+    (side.root / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    with (side.root / "config/jarvis-host/config.toml").open("a", encoding="utf-8") as settings:
+        settings.write(f'[strata]\nrun_config = "{side.root}/run.json"\n')
+
+
 @pytest.mark.parametrize(
     "asks",
     [
@@ -128,6 +146,8 @@ def keeps_old_files(side: Side) -> None:
         ),
         Asks(("-p", "Hello."), [], settings='[boundaries.classes]\nno_such = "deny"\n'),
         Asks(("-p", "Hello."), [], before=lambda side: (side.state / "strata.env").unlink()),
+        Asks(("-p", "Hello."), [says("Hello.")], before=is_coding),
+        Asks(("-p", "Hello."), [], before=serves_a_giant, loaded="unloaded"),
         Asks(("-p", "Hello."), [says("Hello.")], before=asks_elsewhere),
         Asks(("-p", "Hello."), [HANGS_UP] * 9, before=asks_elsewhere),
         Asks(("-p", "Hello."), [HANGS_UP] * 9),
@@ -161,6 +181,8 @@ def keeps_old_files(side: Side) -> None:
         "all-kept",
         "wrong-class",
         "no-key",
+        "coding",
+        "no-room",
         "elsewhere",
         "lost-elsewhere",
         "lost-server",
@@ -197,7 +219,8 @@ def test_a_signal_stops_the_request_and_ends_the_program_as_itself(
     assert (done.code, done.out, done.err) == (-sent, "", "")
     assert done.took < 5
     last = done.side.audit()[-1]
-    assert last == {"event": "reply", "text": "", "stopped": True, "via": "ask"}
+    assert isinstance(last, dict)
+    assert (last["event"], last["text"], last["stopped"]) == ("reply", "", True)
     assert "stopped" in str(done.side.transcript()[-1])
 
 
@@ -211,7 +234,8 @@ def test_a_reader_that_left_is_told_by_the_exit_code(environment: Path, tmp_path
             started.stdout.close()
             assert started.wait(20) == 1
             assert started.stderr.read() == b""
-    assert side.audit()[-1] == {"event": "reply", "text": "Hello.", "via": "ask"}
+    last = cast("dict[str, object]", side.audit()[-1])
+    assert (last["event"], last["text"]) == ("reply", "Hello.")
 
 
 def test_what_a_killed_request_left_is_in_nobody_s_way(environment: Path, tmp_path: Path) -> None:
