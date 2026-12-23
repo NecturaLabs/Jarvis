@@ -32,11 +32,14 @@ carries nothing of the host.
 The remaining host registration steps apply only to host operations.
 ## 1. The operation
 
-- Name the operation in a group of `packages/jarvis/src/jarvis/toolgroups.py` (a test fails for one no group names); the group's
-  summary says what its tools are for, so extend it when the new tool widens that.
-- Add an `Operation` (`packages/jarvis/src/jarvis/operations.py`) to the owning module's `operations()` list, for example
-  `SpotifyOps.operations()` in `packages/jarvis-host/src/jarvis_host/spotify/ops.py`. Give it:
-  - a `name` with its area prefix (`spotify_…`); never a name that delegates to another agent (one agent only);
+- Define it in the file of its group in `contracts/operations/`; `contracts/README.md`, Operations, says how. Its file is
+  its group, whose summary says what its tools are for, so extend that when the new tool widens it. Take a limit or
+  list that another contract holds from there (`{schedule.repeats}`).
+- Build it with `Operation.of("name", self.run, {…})` in the owning module's `operations()` list, for example
+  `SpotifyOps.operations()` in `packages/jarvis-host/src/jarvis_host/spotify/ops.py`. The names in braces of the definition go
+  in the dict; `prepare`, `serious` and what else is code are keyword arguments. A limit the code needs too is read with
+  `operationdata.limit`. The definition holds:
+  - a name with its area prefix (`spotify_…`); never a name that delegates to another agent (one agent only);
   - a `description` the model reads: what it does and when to pick it, in one or two sentences;
   - `parameters`: a JSON schema object with `"additionalProperties": false`, an `enum` for every closed set
     (a `pattern` for a closed form: it must match the whole value, as `re.fullmatch` checks it), bounds for
@@ -45,20 +48,20 @@ The remaining host registration steps apply only to host operations.
   - no class: every operation ships `safe` and the owner can only set it to `deny` (`boundaries.classes`,
     `packages/jarvis/src/jarvis/policy.py`), so whatever the tool can do, it does when called. Build its limits into `run`
     and the schema;
-  - `contained=True` only when the effect stays inside the profile's own folders or the call only reads from
+  - `contained` only when the effect stays inside the profile's own folders or the call only reads from
     the web ([ADR 0043](../../../docs/adr/0043-sandbox-environment.md)): in the sandbox, PC audio then runs it with
-    no grant. Default False; never on a PC operation, Spotify, the browser, files or the shell, or a serious call;
-  - `side_effect=False` only for a pure read (a request heard in PC audio without the owner's grant may still
+    no grant. Never on a PC operation, Spotify, the browser, files or the shell, or a serious call;
+  - `"side_effect": false` only for a pure read (a request heard in PC audio without the owner's grant may still
     run it; a side effect is refused there);
   - `clamped`: the amounts (a volume, a count, a timer's minutes) that run at the nearest end of their range
     instead of being refused (owner, 2026-12-02), each with both a `minimum` and a `maximum`; never a number
     that picks something (an id, a PID, a listed number); add it to the pinned set in
     `tests/test_prompt_size.py`;
-  - `concurrent=True` on a pure read that waits on the network, when its `run` is safe in several threads at
+  - `concurrent` on a pure read that waits on the network, when its `run` is safe in several threads at
     once (shared state behind a lock): calls of one model message to such reads then run side by side;
-  - `hashed` for arguments the audit log must keep only as a SHA-256 and a length, and `audit_text=False` when a
+  - `hashed` for arguments the audit log must keep only as a SHA-256 and a length, and `"audit_text": false` when a
     result can hold anything the owner can read (a shell command's output);
-  - `serious` when some calls are serious (power off, a command that deletes or publishes): it returns why, or "".
+  - in the code, `serious` when some calls are serious (power off, a command that deletes or publishes): it returns why, or "".
     A serious call is refused when heard in PC audio, made just after PC audio played, or made by a scheduled job
     (ADR 0033, ADR 0041), and is marked in the audit log;
   - `targets` (ADR 0042): once outside text is in the request, a side effect is refused when a string argument
@@ -70,9 +73,9 @@ The remaining host registration steps apply only to host operations.
     not refused by its own text. `tests/test_outside_refusals_bench.py` fails until the new operation has its row;
   - an owner-only tool (one only the owner's own words, with no outside text, may use) calls
     `refuse_unless_owner` (`packages/jarvis-host/src/jarvis_host/pc/ownerrequest.py`) in its `run`;
-  - `spoken_summary`: the action in a few words, naming the exact target; the model hears it when the outcome is
+  - `summary`: the action in a few words (`spoken_summary` in the code when it has to work something out), naming the exact target; the model hears it when the outcome is
     uncertain;
-  - `prepare` when the call acts on "whatever is current" (the current song, the active device): it binds the exact
+  - in the code, `prepare` (and `prepares` in the definition) when the call acts on "whatever is current" (the current song, the active device): it binds the exact
     target, so the audit log records the target the call ran on.
 - `run` returns a `Result`; text from outside (Spotify names, web text) keeps its `origin` so it stays data. Raise
   `UncertainOutcomeError` when the call may or may not have happened: it is not retried.
