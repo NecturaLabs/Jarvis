@@ -118,7 +118,13 @@ LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
 SIGN_IN_FIRST = "Sign in to Jarvis first."
 _PICTURE: Final[dict[str, str]] = contract.TEXTS["picture"]
-MAX_CONNECTIONS = 32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS  # at once
+# At once: those that ask and go, and those that stay open.
+MAX_CONNECTIONS: int = (
+    contract.LIMITS["web_server"]["connections"]
+    + gateway_socket.MAX_SOCKETS
+    + MAX_DICTATIONS
+    + MAX_WAKE_SESSIONS
+)
 MAX_BODY: int = contract.LIMITS["json_body"]["bytes"]
 MAX_DEVICE_BODY: int = contract.LIMITS["json_body"]["device_bytes"]
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096

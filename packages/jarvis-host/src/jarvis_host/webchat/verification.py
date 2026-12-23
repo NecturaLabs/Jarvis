@@ -20,8 +20,9 @@ _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 RECEIPT_SENTENCE = re.compile(
     r"(?:"
     + "|".join(re.escape(note) for note in KNOWN.values())
-    + r"|(?:Blocked checks|Failed checks|Measured in the preview): [a-z_]+(?:, [a-z_]+)*\."
-    + r"|Workspace files changed: (?:0|unknown)\.)(?=\s|$)"
+    + "|"
+    + contract.PATTERNS["receipt_check"]
+    + r")(?=\s|$)"
 )
 
 

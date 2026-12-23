@@ -87,7 +87,8 @@ A program that no Python process started has nobody to read its standard error. 
 - What the disk does not take is counted, and the next line says how many (`dropped`). When someone deletes the open
   file, the next line begins another.
 
-No program uses it yet.
+`jarvis-web serve` was the first program to use it (ADR 0070). It also checks and writes the lines of the page reader, which it
+starts.
 
 ## Related
 

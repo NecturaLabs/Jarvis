@@ -28,11 +28,14 @@ class WebchatConfig(BaseModel):
 
     Empty `program`: the one built in the checkout's `host-rs/`.
 
+    With `start = "rust"` that program is the first, too, and starts the Python server behind it.
+
     `engine_program` answers the requests. Empty: the one built in the checkout's `cli-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     server: Literal["python", "rust"] = "rust"
+    start: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
     engine_program: Annotated[str, AfterValidator(whole_path)] = ""

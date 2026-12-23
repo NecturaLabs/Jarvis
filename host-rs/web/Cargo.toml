@@ -32,6 +32,7 @@ jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }
 jarvis-local = { path = "../../cli-rs/local" }
+jarvis-logs = { path = "../logs" }
 jarvis-memory = { path = "../../cli-rs/memory" }
 jarvis-model = { path = "../model" }
 jarvis-operations = { path = "../operations" }
@@ -41,6 +42,7 @@ jarvis-program = { path = "../program" }
 jarvis-records = { path = "../records" }
 jarvis-reports = { path = "../reports" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
+jarvis-serving = { path = "../serving" }
 jarvis-settings = { path = "../settings" }
 jarvis-speech = { path = "../speech" }
 jarvis-system = { path = "../system" }

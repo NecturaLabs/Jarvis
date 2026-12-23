@@ -20,7 +20,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use jarvis_tools_web::{
     Session, Web,
     page::Gate,
-    wire::{Later, Opened, Secure, System, Wire},
+    wire::{Later, Opened, Secure, System, Wire, authorities},
 };
 use rcgen::{CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::{HandshakeKind, RootCertStore, ServerConfig, pki_types::PrivateKeyDer};
@@ -151,6 +151,32 @@ fn certified(
         )
         .unwrap();
     (server, roots)
+}
+
+/// One whose key nobody has.
+const AUTHORITY: &str = include_str!("authority.crt");
+/// Well written, but no certificate.
+const OTHER: &str = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+const UNREADABLE: &str = "-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----\n";
+
+#[test]
+fn an_authority_of_no_use_is_left_out_and_the_others_count() {
+    let folder = std::env::temp_dir().join(format!("jarvis-authorities-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("cert.pem");
+    let used = |pem: &str| {
+        std::fs::write(&file, pem).unwrap();
+        authorities(&file).map(|roots| roots.len())
+    };
+    assert_eq!(used(AUTHORITY), Ok(1));
+    for useless in [OTHER, UNREADABLE] {
+        assert_eq!(used(&format!("{useless}{AUTHORITY}{useless}")), Ok(1));
+        assert_eq!(used(useless), Err("no certificate authorities"));
+    }
+    assert_eq!(used(""), Err("no certificate authorities"));
+    assert!(authorities(&folder).is_err());
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(authorities(&file).is_err());
 }
 
 struct Any;

@@ -20,7 +20,7 @@ use jarvis_program::{
     build::{HOST, digest},
     pyjson,
 };
-use jarvis_services::unfinished;
+use jarvis_services::{Place, unfinished};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
     change::{self, Call},
     control, doctor, forget, help, journal, lifecycle,
     line::{Asked, LINE, is_agent},
-    logs, memory, migrate, overview, profile, setup, shown, spotify,
+    logs, memory, migrate, overview, setup, shown, spotify,
     status::{self, Settings},
     tools, update, webchat,
 };
@@ -154,12 +154,18 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             || (asked.command == "doctor" && !doctor::has_python(python))
             || (matches!(asked.command, "doctor" | "update") && was_cut_short(python))
     };
-    (knows && is_right()).then(|| command(&asked, agent, python))?
+    if !(knows && is_right()) {
+        return None;
+    }
+    match &*words {
+        ["webchat", "serve", options @ ..] => webchat::serve(&asked, options, environment),
+        _ => command(&asked, agent, python),
+    }
 }
 
 /// The overview, which is the answer without a command.
 fn all(python: &Path) -> Option<Answer> {
-    let place = &profile::place(python)?;
+    let place = &Place::chosen(python)?;
     let Settings { values, notes } = status::settings(place)?;
     let answer = overview::answer(&values, place)?;
     Some(noted(notes, answer, false))
@@ -190,7 +196,7 @@ fn page(environment: &Path, words: &[&str]) -> Option<String> {
 
 /// What a command answers.
 fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
-    let place = &profile::place(python)?;
+    let place = &Place::chosen(python)?;
     let state = Path::new(&place.state);
     let reads_records = asked.command == "logs" && !asked.is_bare() && !asked.has("--follow");
     match asked.command {
@@ -344,7 +350,7 @@ fn current(environment: &Path) -> bool {
 /// Whether an update was cut short. The checkout may be of the new version then and all else of the
 /// one before, Python's packages too. This program does the rest of that update, as it had begun.
 fn was_cut_short(python: &Path) -> bool {
-    profile::place(python).is_some_and(|place| unfinished::is_left(&place))
+    Place::chosen(python).is_some_and(|place| unfinished::is_left(&place))
 }
 
 /// The line of `--version`, with the version that Python has installed.

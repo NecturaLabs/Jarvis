@@ -1,5 +1,5 @@
 //! `jarvisctl webchat`: who may enter Jarvis Web, what each account may use and has used, and what
-//! the owner switches. `serve` is Python's.
+//! the owner switches. `serve` starts `jarvis-web` or is Python's.
 //!
 //! Every rule about an account is `jarvis_accounts`', which the web server has too. The two share
 //! the files, so a server that runs goes by a change from its next request on. All this acts, so once
@@ -9,8 +9,9 @@ use std::{
     env,
     fmt::Display,
     io::{self, Write as _},
+    os::unix::process::CommandExt as _,
     path::{Component, Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
     time::Duration,
 };
 
@@ -23,12 +24,12 @@ use jarvis_accounts::{
 };
 use jarvis_program::pyjson;
 use jarvis_services::{Place, files};
-use jarvis_settings::words::quoted;
+use jarvis_settings::{folders::Folders, words::quoted};
 use serde_json::Value;
 
 use crate::{
-    doctor::printable,
-    door::Answer,
+    doctor::{printable, programs},
+    door::{Answer, noted},
     line::{Asked, LINE, filled},
     status::{self, Settings},
 };
@@ -36,6 +37,10 @@ use crate::{
 /// How long to wait while a server or another command writes to a file, as the server waits.
 const ACCESS_WAIT: Duration = Duration::from_secs(5);
 const USAGE_WAIT: Duration = Duration::from_secs(10);
+/// How the script ends without its program, too: systemd does not start the server again then.
+const NO_PROGRAM: u8 = 127;
+/// `MEMORY` in `webchat/front.py` says why.
+const LARGE: (&str, &str) = ("MALLOC_MMAP_THRESHOLD_", "1048576");
 /// How far back `usage` looks at what the model server had in its cache.
 const DAY: f64 = 86_400.0;
 
@@ -85,6 +90,46 @@ impl Failed {
 /// Whether this program does it, and not Python.
 pub fn does(asked: &Asked) -> bool {
     asked.action.is_some_and(|action| action != "serve") && asked.is_whole()
+}
+
+/// Becomes `jarvis-web`, when the settings say that it is the first program of Jarvis Web. `None` for
+/// Python, which starts that program otherwise and says what is wrong with a line or the settings.
+///
+/// Nothing serves in its place when it cannot be used: the owner chose it, and is told what to do.
+pub fn serve(asked: &Asked, options: &[&str], environment: &Path) -> Option<Answer> {
+    if !asked.is_whole() {
+        return None;
+    }
+    let python = environment.join("bin/python");
+    let place = Place::chosen(&python)?;
+    let Settings { values, notes } = status::settings(&place)?;
+    if !programs::starts_the_web(&values) {
+        return None;
+    }
+    let home = Folders::of_user()?.home;
+    let program = programs::of_the_web(&values, environment.parent()?, &home);
+    let mut command = Command::new(program.as_deref().unwrap_or(Path::new("")));
+    command
+        .arg("serve")
+        .arg(python)
+        .args(options)
+        .env(LARGE.0, LARGE.1);
+    let goes = Answer::Goes(Box::new(move || {
+        let (why, fix) = match program {
+            Ok(path) => {
+                let failed = command.exec();
+                (
+                    format!("{} cannot be started: {failed}", path.display()),
+                    String::new(),
+                )
+            }
+            Err(wrong) => wrong,
+        };
+        let why = said("not_whole", &[("why", &why), ("fix", &fix)]);
+        eprintln!("{}", said("wrong", &[("why", why.trim_end())]));
+        ExitCode::from(NO_PROGRAM)
+    }));
+    Some(noted(notes, goes, false))
 }
 
 /// Does what is asked for when the answer is given, once. `None` for Python.
