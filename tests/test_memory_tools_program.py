@@ -8,6 +8,7 @@ import contextlib
 import itertools
 import shutil
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast, override
@@ -268,6 +269,51 @@ def test_a_recall_given_up_ends_and_notes_no_use(
     kept = store.get(1)
     assert kept is not None
     assert len(kept.recalled) == 1
+
+
+def test_a_recall_given_up_ends_no_other_call(tmp_path: Path, program: ToolProgram) -> None:
+    """The program goes on with what else it was asked, in the same process."""
+    path = tmp_path / "state" / "memory.sqlite"
+    MemoryStore(path).save(MINE[0])
+    ops = _own(path, program)
+    assert program.call("memory_recall", {}, session="memory", within=5) is None  # it is started
+    before = program.pid
+    said: list[object] = []
+
+    def save() -> None:
+        said.append(
+            _said(ops, "memory_save", {"text": "The canoe is green."}, (True, *[False] * 4))
+        )
+
+    with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as busy:
+        busy.execute("BEGIN EXCLUSIVE")  # both calls wait for this
+        other = threading.Thread(target=save)
+        other.start()
+        assert not ops.recall("What colour is the bike of Ann?").text
+        time.sleep(0.2)
+        assert other.is_alive()
+        busy.execute("ROLLBACK")
+        other.join(10)
+    assert "Memory [2] kept" in str(said)
+    assert before == program.pid != 0
+
+
+@pytest.mark.parametrize("named", ["other/state", "/nowhere/../state", ""])
+def test_a_state_folder_that_is_not_absolute_is_the_usual_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: str
+) -> None:
+    """Python and the program name the same folder, whatever the variable says."""
+    monkeypatch.setenv("XDG_STATE_HOME", named)
+    folder = paths.xdg_state_home()
+    assert folder.is_absolute()
+    path = folder / paths.HOST_APP / "memory.sqlite"
+    relay = Relay(Nowhere(), tmp_path)
+    try:
+        ops = _own(path, relay.program, account=True)
+        said = _said(ops, "memory_search", {"query": "bike"}, (True, *[False] * 4))
+    finally:
+        relay.close()
+    assert contract.MEMORY_TOOLS["refused"]["not_theirs"] in str(said)
 
 
 def test_a_change_whose_request_ended_is_not_made(tmp_path: Path, program: ToolProgram) -> None:
