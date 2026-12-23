@@ -89,12 +89,7 @@ impl Steps<'_> {
 
     fn run(&mut self, args: &[&str], within: &Path, seconds: u64) -> Result<Ended, Trouble> {
         let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        let call = Call {
-            args: &args,
-            within,
-            most: Duration::from_secs(seconds),
-            with: &[],
-        };
+        let call = Call::of(&args, within, Duration::from_secs(seconds));
         let ended = self.ways.run(&call);
         ended.map_err(|why| self.trouble(why))
     }
@@ -211,12 +206,11 @@ impl Steps<'_> {
         let mut args = vec![python, "-c".into(), UPDATES.own.updated.clone()];
         args.push("programs".into());
         args.extend(self.quiet.then(|| "--quiet".into()));
-        let call = Call {
-            args: &args,
-            within: root,
-            most: Duration::from_secs(UPDATES.own.programs_s + UPDATES.own.health_s),
-            with: &[],
-        };
+        let call = Call::of(
+            &args,
+            root,
+            Duration::from_secs(UPDATES.own.programs_s + UPDATES.own.health_s),
+        );
         let code = self.ways.shown(&call);
         let code = code.map_err(|why| self.trouble(why))?;
         Ok(code == 0)

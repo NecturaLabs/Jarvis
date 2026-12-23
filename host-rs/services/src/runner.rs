@@ -35,8 +35,10 @@ const TO_END: Duration = Duration::from_secs(5);
 const TO_HEAR: Duration = Duration::from_millis(200);
 /// How long the output of a program that ended is waited for. One it left running may keep it open.
 const TO_READ: Duration = Duration::from_secs(1);
+/// How often it is asked whether a program is to be stopped.
+const TO_ASK: Duration = Duration::from_millis(500);
 /// So much of its output is kept.
-const MOST: usize = 16 << 20;
+pub const MOST: usize = 16 << 20;
 
 /// Runs each program as the user, without the variables that lead Git to another checkout.
 ///
@@ -85,12 +87,16 @@ impl<'a> Runner<'a> {
         let mut command = Command::new(&call.args[0]);
         command.args(&call.args[1..]).current_dir(call.within);
         command.stdin(Stdio::null());
-        for name in &UPDATES.own.git_context {
-            command.env_remove(name);
+        if call.alone {
+            command.env_clear();
+        } else {
+            for name in &UPDATES.own.git_context {
+                command.env_remove(name);
+            }
+            command.envs(&UPDATES.own.environment);
+            command.env("UV_PROJECT_ENVIRONMENT", call.within.join(".venv"));
         }
-        command.envs(&UPDATES.own.environment);
         command.env("PATH", &self.place.search);
-        command.env("UV_PROJECT_ENVIRONMENT", call.within.join(".venv"));
         command.envs(call.with.iter().copied());
         if self.undisturbed {
             // Ctrl+C reaches every program of the terminal's group.
@@ -103,6 +109,7 @@ impl<'a> Runner<'a> {
     fn ended(&self, mut child: Child, call: &Call<'_>) -> Result<ExitStatus, String> {
         let until = Instant::now() + call.most;
         let mut pause = Duration::from_millis(1);
+        let mut asked = Instant::now();
         loop {
             let ended = child.try_wait().map_err(|why| named(&why, call))?;
             if ended.is_some_and(|status| !status.success()) && !self.stopped() {
@@ -120,7 +127,12 @@ impl<'a> Runner<'a> {
                 let seconds = call.most.as_secs().to_string();
                 let about = [("name", &*short(call)), ("seconds", &seconds)];
                 Some(of_updates("too_slow", &about))
+            } else if asked.elapsed() >= TO_ASK && call.too_much.is_some_and(|is| is()) {
+                Some(of_updates("was_stopped", &[("name", &short(call))]))
             } else {
+                if asked.elapsed() >= TO_ASK {
+                    asked = Instant::now();
+                }
                 None
             };
             if let Some(why) = why {
@@ -256,10 +268,8 @@ mod tests {
         let args = ["/bin/sh", "-c", does].map(str::to_owned);
         let with = [("MINE", "1")];
         let call = Call {
-            args: &args,
-            within,
-            most,
             with: &with,
+            ..Call::of(&args, within, most)
         };
         runner.run(&call).unwrap_or_else(|why| Ended {
             code: i32::MIN,
@@ -300,12 +310,7 @@ mod tests {
         let place = place(home.path());
         let runner = runner(&place);
         let args = ["git".to_owned()];
-        let call = Call {
-            args: &args,
-            within: home.path(),
-            most: LONG,
-            with: &[],
-        };
+        let call = Call::of(&args, home.path(), LONG);
         let command = runner.command(&call);
         for name in [
             "GIT_DIR",
@@ -371,16 +376,41 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_alone_gets_nothing_of_the_user() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let args = ["/usr/bin/env".to_owned()];
+        let call = Call {
+            with: &[("MINE", "1")],
+            alone: true,
+            ..Call::of(&args, home.path(), LONG)
+        };
+        let done = runner(&place).run(&call).map(|done| done.out);
+        let mut lines: Vec<_> = done.iter().flat_map(|out| out.lines()).collect();
+        lines.sort_unstable();
+        let path = format!("PATH={}", place.search.to_string_lossy());
+        assert_eq!(lines, ["MINE=1", &path]);
+    }
+
+    #[test]
+    fn a_program_that_makes_too_much_is_told_to_end() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let args = ["/bin/sleep", "30"].map(str::to_owned);
+        let call = Call {
+            too_much: Some(&|| true),
+            ..Call::of(&args, home.path(), LONG)
+        };
+        let done = runner(&place).run(&call).map(|done| done.code);
+        assert_eq!(done, Err("sleep was stopped".to_owned()));
+    }
+
+    #[test]
     fn a_program_that_is_not_there_is_named() {
         let home = tempfile::tempdir().unwrap();
         let place = place(home.path());
         let args = ["/nowhere/git".to_owned()];
-        let call = Call {
-            args: &args,
-            within: home.path(),
-            most: LONG,
-            with: &[],
-        };
+        let call = Call::of(&args, home.path(), LONG);
         let Err(why) = runner(&place).run(&call) else {
             panic!("it ran");
         };

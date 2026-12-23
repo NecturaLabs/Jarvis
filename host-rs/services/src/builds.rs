@@ -87,13 +87,8 @@ fn run(
     within: &Path,
     most: Duration,
 ) -> Result<Ended, NoBuild> {
-    let call = Call {
-        args,
-        within,
-        most,
-        with: &[],
-    };
-    ways.run(&call).map_err(NoBuild::Failed)
+    ways.run(&Call::of(args, within, most))
+        .map_err(NoBuild::Failed)
 }
 
 /// The programs a checkout needs: their names, and the digest of what they are built from.

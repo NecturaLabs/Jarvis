@@ -184,7 +184,7 @@ checkout, the program and every folder between them belong to the user, and no o
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload` and `doctor`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins` and `doctor`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
@@ -206,6 +206,7 @@ checkout, the program and every folder between them belong to the user, and no o
 | `ctl/src/doctor/digests.rs` | The digests of the model files, kept in `model-digests.json`: a file is read whole again when its size, inode or times changed |
 | `ctl/src/doctor/children.rs` | Ends what the doctor started, and what that had started, when the doctor ends |
 | `ctl/src/doctor/python.rs`, `ran.rs` | What only Python can tell (`doctorfacts.py`), and a program run with a limit |
+| `ctl/src/plugins.rs` | `plugins`: what it prints and saves. The work is in `services/src/plugins/` |
 | `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
 | `ctl/src/shown.rs` | The settings commands when they only show: the setting, and the voices and languages there are |
 | `ctl/src/change.rs` | The settings commands with a value. All of it is checked first, and Python gets what is not certain; once something is saved, nothing is left to Python. Only a voice service that runs is restarted, and the model never |
@@ -225,7 +226,7 @@ into the contract, the Python model, `docs/configuration.md` and `config.example
 
 ## `services`: the units, and what starts and stops them
 
-A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
+A library for `jarvisctl`, which uses `plugins/` of it and parts for the doctor. The rest is not in use yet: Python's `services.py` still writes these files. Both write from
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
 of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
@@ -260,9 +261,13 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/apply.rs` | One update while the services are down, and the way back. What was stopped stays so |
 | `services/src/ran.rs` | Which services ran before an update, and which it still has to bring back |
 | `services/src/steps.rs`, `ways.rs`, `runner.rs` | The steps of an update, one program each, and how a program is run and ended |
+| `services/src/plugins/mod.rs`, `git.rs` | The plugins the user enabled: their lock, what a killed run left, and Git with only the settings and variables of `contracts/plugins.json` |
+| `services/src/plugins/fetch.rs`, `heads.rs` | A commit brought beside, judged and put in its place whole, and the record of when each was first seen |
+| `services/src/plugins/sync.rs`, `review.rs`, `install.rs`, `list.rs`, `change.rs` | What `jarvisctl plugins` does, and the doctor's notes |
 | `services/src/signals.rs` | Which signals stay ignored, as after `nohup` |
 | `services/src/statefile.rs` | A private file with a version |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
+| `services/examples/plugins.rs` | One thing done with the plugins of a made-up home, at a time and with a size limit that a test sets |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
 
 ## `engine`: `jarvis-engine`
@@ -281,6 +286,8 @@ cargo build --release --locked --bins --examples
 export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
 cd .. && uv run pytest tests/test_webchat_front*.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
+export JARVIS_CTL_PROGRAM=$PWD/host-rs/target/release/jarvis-ctl JARVIS_PLUGINS_PROGRAM=$PWD/host-rs/target/release/examples/plugins
+uv run pytest -p rust_plugins_plugin tests/test_plugins.py tests/test_pluginsync_git.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
@@ -304,7 +311,7 @@ uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools, the file tools, the shell command, the memory tools, the search of earlier sessions, the notes, the style, the user's details and the calculator with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+the media tools, the file tools, the shell command, the memory tools, the search of earlier sessions, the notes, the style, the user's details and the calculator with `jarvis-tools` doing the work. `rust_plugins_plugin` puts `jarvisctl plugins` behind the tests of the plugins, with a `git` that asks the test. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
 request. `test_notes_program.py` has six processes of both languages change one file of notes at once, and also ends the
 program meanwhile; `test_persona_program.py` does the same with the style and the settings file. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names

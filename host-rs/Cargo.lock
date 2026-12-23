@@ -1194,6 +1194,7 @@ dependencies = [
  "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
+ "jarvis-tools-guides",
  "jiff",
  "regex",
  "rustix",
@@ -1207,6 +1208,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml_edit",
+ "unicode-properties",
 ]
 
 [[package]]

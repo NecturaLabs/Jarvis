@@ -297,6 +297,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
+  `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
+  keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
 - `jarvisctl doctor` looks at every part at the same time, and reads a model file whole only when it is new or changed
   since the last look; before, it read all of them each time. A service, a program or a drive that hangs costs a
   limited time, and is named. The doctor also works when the Python part of Jarvis does not run, which it then says.

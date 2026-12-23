@@ -8,16 +8,16 @@
 mod facts;
 mod front;
 mod json;
-mod market;
+pub mod market;
 mod omarchy;
-mod opened;
+pub mod opened;
 mod own;
 mod parts;
-mod plugins;
+pub mod plugins;
 mod prompt;
 mod read;
 mod shipped;
-mod text;
+pub mod text;
 
 use std::path::{Path, PathBuf};
 

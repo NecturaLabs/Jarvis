@@ -71,6 +71,7 @@
     "server": "the model server",
     "memory": "the memory for the model",
     "around": "T3 Code and your skills",
+    "plugins": "the plugins",
     "updates": "what is newer"
   },
   "said": {
@@ -231,7 +232,6 @@
     "python_fix": "run uv sync --locked in {checkout}",
     "python_slow": "nothing within {seconds} s",
     "python_wake": "whether the wake word models load",
-    "python_plugins": "how the plugins are",
     "python_server": "whether the model server answers",
     "slow": "{what} (no answer within {seconds} s)",
     "slow_fix": "try again; a drive or a service that hangs holds it up",

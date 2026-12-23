@@ -22,7 +22,6 @@ pub struct Told {
     pub wake: Part,
     /// The check of a model server on another computer, or for others.
     pub server: Part,
-    pub plugins: Part,
 }
 
 /// How long Python may take for everything.
@@ -46,8 +45,6 @@ pub fn ask(known: &Known, wants: Wants) -> Told {
         }
         false => (Told::default(), Vec::new()),
     };
-    let enabled = known.values["plugins"]["enabled"].as_array();
-    let has_plugins = here && !wants.quick && enabled.is_some_and(|all| !all.is_empty());
     let asks_server = role != Role::Local && !wants.no_service;
     let mut asked = Map::new();
     let mut what = Vec::new();
@@ -57,9 +54,6 @@ pub fn ask(known: &Known, wants: Wants) -> Told {
     };
     if !files.is_empty() {
         ask("wake", json!(files));
-    }
-    if has_plugins {
-        ask("plugins", true.into());
     }
     if asks_server {
         ask("server", how(wants));
@@ -90,8 +84,6 @@ pub fn ask(known: &Known, wants: Wants) -> Told {
                 let check = Check::of(false, "wake_broken", "wake_broken_fix", &about);
                 told.wake.check(check);
             }
-            let notes = answers["plugins"].as_array().into_iter().flatten();
-            told.plugins.notes = notes.map(|note| text(note).to_owned()).collect();
             if let Some([ok, what, fix]) = answers["server"].as_array().map(Vec::as_slice) {
                 let (what, fix) = (text(what).to_owned(), text(fix).to_owned());
                 told.server.check(Check::new(*ok == true, what, fix));
