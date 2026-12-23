@@ -19,13 +19,14 @@ import socket
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePath
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from jarvis.logline import LEVELS
 from jarvis_host.childlog import ChildLog
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
 type Process = subprocess.Popen[bytes]  # a program that was started
 
@@ -236,15 +237,21 @@ def _is_current(said: list[str], checkout: Path) -> bool:
 
 
 def start(
-    path: Path, theirs: socket.socket, *, session: bool = False, answers: bool = False
+    path: Path,
+    theirs: socket.socket,
+    *,
+    session: bool = False,
+    answers: bool = False,
+    also: Mapping[str, str] = MappingProxyType({}),
 ) -> Process:
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
 
     With `session` it can start scopes with the user's systemd and tell the time (`SESSION`). With
-    `answers` it writes to its standard output, which is then the same socket. A file that cannot be
-    started raises `OSError`.
+    `answers` it writes to its standard output, which is then the same socket. `also` is added to
+    its environment. A file that cannot be started raises `OSError`.
     """
     env = {name: os.environ[name] for name in SESSION if session and name in os.environ}
+    env.update(also)
     said = ChildLog(path.name, trusted=True)
     try:
         process = subprocess.Popen(
