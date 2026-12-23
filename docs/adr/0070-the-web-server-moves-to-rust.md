@@ -450,6 +450,8 @@ behind it, over the same socket and with the same messages, for what only that o
   vouch for whoever signs people in.
 - **`rcgen` makes the certificate of `--https`.** It was in the lock for tests already and brings no other library. The
   certificate has the same names, dates and key as Python's, and each of the two keeps what the other made.
+- **The program writes its own log lines,** to a file beside the Python server's of the same day and to the journal, by
+  the same settings (`host-rs/logs`).
 - **An address of the site** must be written as a browser writes it, in small letters without a name or path. Python took
   a few more spellings, which no browser sends and which so matched no request.
 - `tests/test_webchat_serve.py` holds the two starts together: every value that the program knows of a site, and the

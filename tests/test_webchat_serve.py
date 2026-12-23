@@ -16,6 +16,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -351,6 +352,23 @@ def _asked(step: Step, on: Asked, host: str = "") -> str:
     return said
 
 
+def _logged() -> Counter[tuple[object, ...]]:
+    """Return what the log files say of the requests, and start them anew."""
+    logs = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "logs"
+    lines = [
+        json.loads(line)
+        for file in logs.rglob("*-web*.jsonl")
+        for line in file.read_text("utf-8").splitlines()
+    ]
+    shutil.rmtree(logs)
+    about = ("level", "process", "program", "method", "route", "status", "outcome", "msg")
+    return Counter(
+        tuple(line.get(name) for name in about)
+        for line in lines
+        if line.get("event") == "web.request.ended"
+    )
+
+
 def _rights(folder: Path) -> dict[str, str]:
     """Return who may read each file of a site, and each folder."""
     return {
@@ -368,7 +386,7 @@ def test_both_ways_to_start_serve_the_same_site(site: Path, tmp_path: Path, secu
     shutil.copytree(site, second)
     _set(APART, "https://127.0.0.1:1/v1")
     more = [f"--origin={SITE}", f"--page={PAGE}", *(["--https"] if secure else [])]
-    answers = []
+    answers, logged = [], []
     for folder, start in ((site, _by_python), (second, _by_itself)):
         port = _free()
         with _running(start(*_options(folder, *more, port=port)), "listening") as server:
@@ -380,6 +398,9 @@ def test_both_ways_to_start_serve_the_same_site(site: Path, tmp_path: Path, secu
             if start is _by_itself:
                 server.send_signal(signal.SIGTERM)
                 assert server.wait(40) == 0
+        logged.append(_logged())
+    assert logged[1] == logged[0]
+    assert sum(logged[1].values()) > 5
     for name, said in answers[0].items():
         assert answers[1][name] == said, name
     assert "HTTP/1.1 200" in answers[1]["me, the owner"]

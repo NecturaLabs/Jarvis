@@ -17,8 +17,11 @@ use std::{
 };
 
 use anyhow::Context as _;
+use jarvis_logs::Labels;
+use jarvis_program::log::write_all_to;
 use jarvis_serving::{Site, Stop, options::Options};
 use rustix::process::{Pid, Signal, kill_process};
+use serde_json::{Map, Value};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
@@ -30,6 +33,7 @@ use crate::{
 const PRIVATE: rustix::fs::Mode = rustix::fs::Mode::from_bits_truncate(0o077);
 /// `LAST_S` in `hostprogram.py`: the Python server may be setting running requests aside.
 const LAST: Duration = Duration::from_secs(30);
+const NAME: &str = "program.jarvis-web";
 const AGAIN: Duration = Duration::from_millis(20);
 
 /// Serves until the Python server ends, or says why not.
@@ -49,6 +53,14 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
             return ExitCode::from(code);
         }
     };
+    let logs = site.logs.place(Labels::default());
+    write_all_to(Arc::new(move |line| {
+        logs(line);
+        // As Python's lines are in the journal, for who looks there.
+        if let Some(line) = plain(line) {
+            eprintln!("{line}");
+        }
+    }));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(THREADS)
         .enable_all()
@@ -64,6 +76,21 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
             jarvis_program::failed(why.copied().unwrap_or("something unexpected"))
         }
     }
+}
+
+/// A line of the log as the journal has it (`PlainFormatter` in `jarvis/logline.py`).
+fn plain(line: &str) -> Option<String> {
+    let mut line: Map<String, Value> = serde_json::from_str(line).ok()?;
+    let mut taken = |name: &str| Some(line.shift_remove(name)?.as_str()?.to_owned());
+    let (_, level, said) = (taken("ts"), taken("level")?, taken("msg")?);
+    let about: Vec<_> = line
+        .iter()
+        .map(|(name, value)| match value.as_str() {
+            Some(text) => format!("{name}={text}"),
+            None => format!("{name}={value}"),
+        })
+        .collect();
+    Some(format!("{level} {NAME}: {said} [{}]", about.join(" ")))
 }
 
 /// Whether it ended because it was asked to.
@@ -122,4 +149,17 @@ fn end(mut child: Child) -> bool {
     let _ = child.kill();
     let _ = child.wait();
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_journal_has_a_line_as_python_writes_it() {
+        let line = r#"{"ts":"2026-12-23T11:53:50.278Z","level":"INFO","event":"web.x","msg":"It ended","n":2}"#;
+        let expected = "INFO program.jarvis-web: It ended [event=web.x n=2]";
+        assert_eq!(plain(line).as_deref(), Some(expected));
+        assert_eq!(plain("no line"), None);
+    }
 }

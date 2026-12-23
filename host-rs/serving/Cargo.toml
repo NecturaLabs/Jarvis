@@ -17,6 +17,7 @@ base64 = "=0.23.1"
 jarvis-accounts = { path = "../accounts" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-line = { path = "../line" }
+jarvis-logs = { path = "../logs" }
 jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }

@@ -15,6 +15,7 @@ use std::{
 };
 
 use jarvis_line::{LINE, filled};
+use jarvis_logs::LogFiles;
 use jarvis_services::{Mode, Place, Strata, keys};
 use jarvis_settings::folders::Folders;
 use serde_json::Value;
@@ -64,6 +65,8 @@ pub struct Site {
     pub sockets: Vec<OwnedFd>,
     /// What is said once it serves.
     pub listening: String,
+    /// Where what it does is logged, by the settings.
+    pub logs: LogFiles,
 }
 
 /// Reads what a site is served with. Nothing is made and nothing bound yet.
@@ -71,7 +74,7 @@ pub struct Site {
 /// # Errors
 ///
 /// What is asked for cannot be served.
-pub fn read(options: &Options, python: &Path) -> Result<Value, Stop> {
+pub fn read(options: &Options, python: &Path) -> Result<(Value, LogFiles), Stop> {
     let tls = match &options.certificate {
         Certificate::None => None,
         Certificate::Files { chain, key } => Some((chain.clone(), key.clone())),
@@ -84,6 +87,7 @@ pub fn read(options: &Options, python: &Path) -> Result<Value, Stop> {
     let settings = place
         .settings()
         .map_err(|refused| Stop::wrong(&refused.0))?;
+    let logs = LogFiles::open(Path::new(&place.state), "web", Some(&settings));
     let values = settings.values;
     let defaults = Folders::of_user().and_then(|folders| jarvis_settings::parse("", &folders).ok());
     let defaults = defaults.ok_or_else(|| Stop::wrong(&said("no_place", &[])))?;
@@ -101,7 +105,7 @@ pub fn read(options: &Options, python: &Path) -> Result<Value, Stop> {
         defaults: &defaults.values,
         key: &key,
     };
-    known.told(tls.as_ref())
+    Ok((known.told(tls.as_ref())?, logs))
 }
 
 /// Makes what a site keeps and binds its address.
@@ -110,7 +114,7 @@ pub fn read(options: &Options, python: &Path) -> Result<Value, Stop> {
 ///
 /// What is asked for cannot be served, or a file or the address cannot be had.
 pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
-    let hello = read(options, python)?;
+    let (hello, logs) = read(options, python)?;
     // The address first: while another server has it, that one also has the files.
     let sockets = bind(options)?;
     if options.certificate == Certificate::Own {
@@ -131,6 +135,7 @@ pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
         hello,
         sockets,
         listening: said("listening", &about),
+        logs,
     })
 }
 

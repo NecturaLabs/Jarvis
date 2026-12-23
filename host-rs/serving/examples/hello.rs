@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     let told = Options::read(&words)
         .and_then(|options| jarvis_serving::read(&options, Path::new(&python)));
     match told {
-        Ok(told) => {
+        Ok((told, _)) => {
             println!("{told}");
             ExitCode::SUCCESS
         }
