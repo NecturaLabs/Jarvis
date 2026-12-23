@@ -27,7 +27,7 @@ busy PC (2026-12-23).
 Chosen option: 1. The process is `jarvis-reader` (`jarvis_host/reader/`).
 
 **Its life.** `jarvis-web` starts it at the first question, as a child with one end of an unnamed pair of sockets
-(`host-rs/web/src/reader.rs`). It closes that socket after 60 seconds without use, and the process ends when the socket
+(`host-rs/reader`). It closes that socket after 60 seconds without use, and the process ends when the socket
 closes, however that comes. `jarvis-web` holds the clock, so no question meets a process that is about to end. When the
 process dies, its look-ups fail with the words of any look-up that failed, and the next one starts it anew. After
 five deaths within a minute it is not started until they are a minute old. One that says nothing for 240 seconds gets
@@ -61,6 +61,21 @@ Rust. Those tools, previews and pictures of pages get questions of their own bes
 The Python server tells `jarvis-web` how to start the reader, and still answers a request that `jarvis-web` hands on,
 such as one with an unusual address. It reads the page of such a look-up in the same sandbox, started for it alone. Both
 go with that server.
+
+## Amendment (2026-12-23): the requests of the PC ask it, too
+
+A request of this PC that Rust works out starts a reader of its own, as `jarvis-web` does. Both use one client,
+`host-rs/reader`. Beside `look_up` the reader answers four questions (`reader/questions.py`):
+
+| Question | What it does |
+|---|---|
+| `page` | Makes text of a page whose bytes Rust fetched |
+| `fetch` | Reads a page or a picture itself, where the site speaks no TLS that Rust knows. It asks before each redirect |
+| `browse` | Reads one page in a browser that is gone after it |
+| `browser` | Keeps a browser open for as long as the talk, and does in it what Rust says. It can show a preview of the user's own build |
+
+Rust decides what may be opened, clicked and typed, and what of a page is shown. The fences around the browser stay in
+Python (ADR 0016). When the program ends, its socket closes and the reader closes its browsers by itself.
 
 ## Consequences
 

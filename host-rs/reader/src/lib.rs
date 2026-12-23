@@ -1,7 +1,7 @@
 //! `jarvis-reader`, the small Python process that makes text of a page and drives a browser (ADR 0087).
 //!
 //! It starts with the first question, as a child of this program, with one end of an unnamed pair of
-//! sockets. Each question goes to it with a socket of its own, on which both then talk (`link::Talk`).
+//! sockets. Each question goes to it with a socket of its own, on which both then talk ([`Talk`]).
 //! It ends when its end of the pair closes: after a minute that nobody used it, or with this program.
 //! One that ends by itself is started anew with the next question, unless that came too often, and one
 //! that says nothing any more is left to end.
@@ -29,7 +29,10 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
-use crate::link::{Talk, send};
+mod talk;
+
+pub use jarvis_speech::Talk;
+pub use talk::send;
 
 /// How long it stays without a question.
 const IDLE: Duration = Duration::from_secs(60);
@@ -38,12 +41,11 @@ const LAST: Duration = Duration::from_secs(30);
 /// So many times within `CRASH_WINDOW` it may end by itself. Then nobody gets it for as long.
 const CRASHES: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
-
 /// The most that is read of one line of its log.
 const LONGEST_LINE: u64 = 64 * 1024;
 
 /// How it is started. The Python server says so while there is one.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Told {
     command: Vec<String>,
     /// All of it: it gets nothing of this program's own.
@@ -52,7 +54,18 @@ pub struct Told {
     first: Value,
 }
 
-/// What it is asked. What a request's tools, previews and pictures of pages need comes here, too.
+impl Told {
+    pub fn new(command: Vec<String>, environment: HashMap<String, String>, first: Value) -> Self {
+        Self {
+            command,
+            environment,
+            first,
+        }
+    }
+}
+
+/// What it is asked. All but a look-up are answered by [`Talk::whole`], and `left` is how many seconds
+/// the request still has.
 #[derive(Serialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum Question<'a> {
@@ -65,13 +78,41 @@ pub enum Question<'a> {
         args: &'a Map<String, Value>,
         judged: bool,
     },
+    /// The words and pictures of a page, whose bytes come over the talk.
+    Page {
+        request: &'a str,
+        url: &'a str,
+        kind: &'a str,
+        content_type: &'a str,
+    },
+    /// The same of a page, or the bytes of a `picture`, at an address that this program cannot fetch:
+    /// its site speaks no TLS that both know. Each redirect is asked about.
+    Fetch {
+        request: &'a str,
+        url: &'a str,
+        picture: bool,
+    },
+    /// A page as a browser reads it, which is gone after it.
+    Browse {
+        request: &'a str,
+        url: &'a str,
+        left: f64,
+    },
+    /// A browser that stays open until the talk ends, and is told what to do over it. With `preview` it
+    /// shows a folder of the user's and reaches nothing else.
+    Browser {
+        request: &'a str,
+        /// Seconds without use after which it closes.
+        idle: f64,
+        preview: Option<&'a Value>,
+    },
 }
 
 pub struct Reader {
     told: Told,
-    /// Where its log lines go. Without a place the Python server reads them on the standard error it
-    /// gave this program.
-    lines: Option<Place>,
+    /// Who takes the lines of its log. Without anybody the Python server reads them on the standard
+    /// error it gave this program.
+    log: Option<Place>,
     state: Arc<Mutex<State>>,
 }
 
@@ -110,7 +151,7 @@ impl Lease {
         Self(Arc::clone(running))
     }
 
-    #[cfg(test)]
+    /// Whether both hold the same process.
     pub fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -129,8 +170,18 @@ impl Reader {
     pub fn new(told: Told) -> Self {
         Self {
             told,
-            lines: place_of_all(),
+            log: place_of_all(),
             state: Arc::default(),
+        }
+    }
+
+    /// One whose lines `log` takes, for a program that has no Python server to read them.
+    pub fn logging(told: Told, log: Option<Place>) -> Self {
+        Self {
+            log: log
+                .or_else(place_of_all)
+                .or_else(|| Some(Arc::new(|_: &str| {}))),
+            ..Self::new(told)
         }
     }
 
@@ -190,7 +241,7 @@ impl Reader {
             .ok_or(io::ErrorKind::NotFound)?;
         // It is the first packet, so there is room for it.
         (&ours).write_all(&serde_json::to_vec(&self.told.first)?)?;
-        let said = match self.lines {
+        let said = match self.log {
             Some(_) => Stdio::piped(),
             None => Stdio::inherit(),
         };
@@ -202,10 +253,9 @@ impl Reader {
             .stdin(theirs)
             .stdout(Stdio::null())
             .stderr(said)
-            .kill_on_drop(true)
             .spawn()?;
-        if let (Some(place), Some(said)) = (&self.lines, started.stderr.take()) {
-            tokio::spawn(pass_on(said, Arc::clone(place)));
+        if let (Some(log), Some(said)) = (&self.log, started.stderr.take()) {
+            tokio::spawn(pass_on(said, Arc::clone(log)));
         }
         let running = Running {
             socket: UnixStream::from_std(ours)?,
@@ -219,8 +269,8 @@ impl Reader {
     }
 }
 
-/// Gives each line of its log to `place`, until it has ended.
-async fn pass_on(said: ChildStderr, place: Place) {
+/// Gives each line of its log to `log`, until it has ended.
+async fn pass_on(said: ChildStderr, log: Place) {
     let mut said = BufReader::new(said);
     let mut line = Vec::new();
     while matches!(
@@ -232,13 +282,14 @@ async fn pass_on(said: ChildStderr, place: Place) {
     ) {
         let text = String::from_utf8_lossy(&line);
         if !text.trim().is_empty() {
-            place(&of_child(text.trim_end()));
+            log(&of_child(text.trim_end()));
         }
         line.clear();
     }
 }
 
-/// Ends the process once nobody used it for a while, and notes when it ends by itself.
+/// Ends the process once nobody used it for a while, and notes when it ends by itself. A program that ends
+/// closes its socket, too: the process then closes what it opened by itself.
 async fn watch(state: Arc<Mutex<State>>, mut child: Child, running: Arc<Running>) {
     loop {
         let until = {
@@ -276,7 +327,9 @@ async fn watch(state: Arc<Mutex<State>>, mut child: Child, running: Arc<Running>
         }
     }
     let _ = rustix::net::shutdown(&running.socket, rustix::net::Shutdown::Both);
-    let _ = timeout(LAST, child.wait()).await;
+    if timeout(LAST, child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
 }
 
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -284,10 +337,10 @@ fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
 
-    pub fn reader(script: &str) -> Reader {
+    fn reader(script: &str) -> Reader {
         Reader::new(Told {
             command: ["/bin/sh", "-c", script].map(str::to_owned).to_vec(),
             environment: HashMap::new(),
@@ -295,7 +348,7 @@ pub mod tests {
         })
     }
 
-    pub fn question(args: &Map<String, Value>) -> Question<'_> {
+    fn question(args: &Map<String, Value>) -> Question<'_> {
         Question::LookUp {
             request: "1",
             profile: "2",
@@ -330,7 +383,7 @@ pub mod tests {
         let line = r#"{"msg": "It broke off", "process": "jarvis-reader", "pid": 7}"#;
         let mut reader = reader(&format!("echo '{line}' >&2; echo; echo 'no line' >&2; cat"));
         let (says, mut said) = tokio::sync::mpsc::unbounded_channel();
-        reader.lines = Some(Arc::new(move |line| {
+        reader.log = Some(Arc::new(move |line| {
             says.send(line.to_owned()).unwrap();
         }));
         let args = Map::new();
@@ -420,5 +473,25 @@ pub mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(!runs());
+    }
+
+    #[tokio::test]
+    async fn its_lines_go_to_who_takes_them() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&lines);
+        let told = reader("echo one >&2; echo two >&2; cat > /dev/null").told;
+        let log: Place = Arc::new(move |line: &str| lock(&kept).push(line.to_owned()));
+        let reader = Reader::logging(told, Some(log));
+        let args = Map::new();
+        let _talk = reader.ask(&question(&args)).await.unwrap();
+        while lock(&lines).len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let lines = lock(&lines);
+        let said = lines
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let said: Vec<_> = said.map(|line| line["msg"].clone()).collect();
+        assert_eq!(said, ["one", "two"]);
     }
 }

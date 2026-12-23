@@ -52,6 +52,10 @@
       "other": "the site refused or the connection failed"
     },
     "watch": {
+      "action": "watch a video",
+      "does": "watch {site}",
+      "that": "that video",
+      "not_one_to_watch": "only a web address (http or https) or a video file on this PC can be watched.",
       "busy": "another video is being watched; one is watched at a time. Ask again after it.",
       "too_long": "That video is {length} long; I watch at most an hour of one at a time. Say which part (start and end) to watch.",
       "late_start": "the video is only {length} long; give a start before its end.",

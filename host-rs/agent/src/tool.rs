@@ -9,22 +9,28 @@
 //! toolbox, place and settings make the same group one of another place.
 
 use std::{
+    any::Any,
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, LazyLock, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, channel},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
 use jarvis_gate::{Args, OwnerOnly, Request};
-use jarvis_operations::Operation;
-use jarvis_program::words::line;
+use jarvis_operations::{Channel, Operation};
+use jarvis_program::{log, words::line};
 use jarvis_services::Place;
 use jarvis_system::scope::Stop;
-use jarvis_toolbox::{Call, Toolbox, lookups};
-use jarvis_tools_media::Piece;
+use jarvis_toolbox::{Call, Running, Toolbox, lookups};
+use jarvis_tools_media::{Piece, facts::say as say_of_media};
 use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::{page, wire::Later};
 use serde_json::{Map, Value};
+use tokio::time::sleep;
 
 use crate::limits::Limits;
 
@@ -79,7 +85,8 @@ pub struct Done {
     /// The paths that Jarvis itself printed, and the text of others beside them.
     pub entries: Vec<Reference>,
     pub prose: String,
-    /// How long it waited for the user. The request gets that time back.
+    /// How long it took that is not the request's own time, such as a wait for the user. The request
+    /// gets it back.
     pub waited: Duration,
 }
 
@@ -151,6 +158,8 @@ pub struct Failed {
     /// Where the words of `why` come from.
     pub origin: String,
     pub note: String,
+    /// As that of [`Done`].
+    pub waited: Duration,
 }
 
 impl Failed {
@@ -160,6 +169,7 @@ impl Failed {
             why: why.into(),
             origin: OWN.into(),
             note: String::new(),
+            waited: Duration::ZERO,
         }
     }
 
@@ -229,6 +239,10 @@ pub fn reported(failed: &Failed, what: &str) -> Reported {
                 ..Done::not(text, "")
             }
         }
+    };
+    let done = Done {
+        waited: failed.waited,
+        ..done
     };
     Reported { done, event, field }
 }
@@ -357,6 +371,11 @@ impl<T: Answers> lookups::Caller for Back<T> {
     }
 }
 
+/// For a call that asks nothing back.
+pub(crate) fn nobody() -> Arc<dyn jarvis_toolbox::Caller> {
+    Arc::new(Back(Nobody))
+}
+
 /// What the calls of a request are done with.
 pub struct Desk {
     pub toolbox: Arc<Toolbox>,
@@ -365,6 +384,9 @@ pub struct Desk {
     pub values: Map<String, Value>,
     /// Those of the channel, such as how much of a result the model reads.
     pub limits: Limits,
+    pub channel: Channel,
+    /// The names of the tools that the model is offered.
+    pub offered: Vec<String>,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.
@@ -399,7 +421,59 @@ impl Answer {
     }
 }
 
+/// Why something gave nothing whose request ended.
+pub fn stopped() -> Failed {
+    Failed::new(How::Stopped, say_of_media("watch", "stopped", &[]))
+}
+
+/// Waits until the request is to end.
+pub async fn ended(stop: &Stop) {
+    while !stop.is_set() {
+        sleep(LOOK).await;
+    }
+}
+
+/// Looks at a call for a moment, and gives it back when it still goes on.
+fn look(running: Running, until: Instant) -> Result<Answer, Running> {
+    match running.wait(LOOK) {
+        Ok(Ok(Value::Null)) => Ok(Answer::NotTaken),
+        Ok(Ok(Value::Object(said))) if said.is_empty() => Ok(Answer::Unknown),
+        Ok(Ok(said)) => Ok(Answer::Said(said)),
+        Ok(Err(_)) => Ok(Answer::Unknown),
+        Err(_) if Instant::now() > until => Ok(Answer::Unknown),
+        Err(goes_on) => Err(goes_on),
+    }
+}
+
+fn wait(mut running: Running, until: Instant) -> Answer {
+    loop {
+        match look(running, until) {
+            Ok(answer) => return answer,
+            Err(goes_on) => running = goes_on,
+        }
+    }
+}
+
 impl Desk {
+    fn begin(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        session: &str,
+        answers: impl Answers + 'static,
+    ) -> Running {
+        let call = Call {
+            request: self.request.clone(),
+            session: session.into(),
+            name: name.into(),
+            args,
+            setting,
+        };
+        self.toolbox
+            .begin(call, &self.stop, Arc::new(Back(answers)))
+    }
+
     /// Has the toolbox do a call and waits for it, `within` this time at most. `answers` has what
     /// is asked back. When the request ends the call is told to stop, and still answers.
     pub fn ask(
@@ -411,25 +485,77 @@ impl Desk {
         session: &str,
         answers: impl Answers + 'static,
     ) -> Answer {
-        let call = Call {
-            request: self.request.clone(),
-            session: session.into(),
-            name: name.into(),
+        let until = Instant::now() + within;
+        let running = self.begin(name, args, setting, session, answers);
+        wait(running, until)
+    }
+
+    /// The same for a call that changes nothing. Nobody waits for it once the request ends.
+    pub fn look_up(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        within: Duration,
+        session: &str,
+        answers: impl Answers + 'static,
+    ) -> Result<Answer, Failed> {
+        let (_first, never) = channel();
+        self.look_up_first(
+            name,
             args,
             setting,
-        };
+            within,
+            session,
+            answers,
+            &never,
+            |_| {},
+        )
+    }
+
+    /// The same for one that may go on after its answer. Its `answers` hand that to `first`, and `over`
+    /// is told how the call ended.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "those of `look_up`, and what comes later"
+    )]
+    pub fn look_up_first(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        within: Duration,
+        session: &str,
+        answers: impl Answers + 'static,
+        first: &Receiver<Value>,
+        over: impl FnOnce(Answer) + Send + 'static,
+    ) -> Result<Answer, Failed> {
         let until = Instant::now() + within;
-        let mut running = self
-            .toolbox
-            .begin(call, &self.stop, Arc::new(Back(answers)));
+        let mut running = self.begin(name, args, setting, session, answers);
         loop {
-            match running.wait(LOOK) {
-                Ok(Ok(Value::Null)) => return Answer::NotTaken,
-                Ok(Ok(Value::Object(said))) if said.is_empty() => return Answer::Unknown,
-                Ok(Ok(said)) => return Answer::Said(said),
-                Ok(Err(_)) => return Answer::Unknown,
-                Err(_) if Instant::now() > until => return Answer::Unknown,
+            match look(running, until) {
+                Ok(ended) => {
+                    let Ok(said) = first.try_recv() else {
+                        return Ok(ended);
+                    };
+                    over(ended);
+                    return Ok(Answer::Said(said));
+                }
                 Err(goes_on) => running = goes_on,
+            }
+            if let Ok(said) = first.try_recv() {
+                let place = log::place();
+                // Without a thread to be had it ends here.
+                let _ = thread::Builder::new()
+                    .name("jarvis-ahead".into())
+                    .spawn(move || {
+                        log::write_to(place);
+                        over(wait(running, until));
+                    });
+                return Ok(Answer::Said(said));
+            }
+            if self.stop.is_set() {
+                return Err(stopped());
             }
         }
     }
@@ -619,11 +745,20 @@ pub trait Group: Send + Sync {
         None
     }
 
-    /// Hears the user's own words of each request, with those they add.
+    /// Hears the user's own words of each request, with those they add. What a scheduled one asks is the
+    /// model's and never told here: an address in it would count as given by the user.
     fn heard(&self, _words: &str) {}
 
     /// Hears what files and commands gave the model: an address in it was not made up.
     fn gave(&self, _text: &str) {}
+
+    /// What the same tools of another mode must know, when the request or the conversation goes on there.
+    fn memory(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        None
+    }
+
+    /// Goes on with the `memory` of the mode before.
+    fn go_on(&mut self, _memory: Arc<dyn Any + Send + Sync>) {}
 
     /// The conversation is over, or goes on in another mode: what works on for it ends.
     fn left(&self, _desk: &Desk) {}

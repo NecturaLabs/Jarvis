@@ -190,6 +190,9 @@
       "game_step": "Call open_app again now with that game's name; do not offer it or ask first. If they meant the Steam client itself, make the same call again."
     },
     "page": {
+      "does": "open {site} in your browser",
+      "port": "{host} port {port}",
+      "unknown_site": "a page",
       "action": "open a page in your browser",
       "unreadable": "the window list could not be read, so the page was not opened. Tell the owner in a few words.",
       "not_web": "only an http or https web address can be opened in the browser.",
