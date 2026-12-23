@@ -219,7 +219,8 @@ fn refused(why: &str, agent: bool) -> Answer {
     noted(vec![why], Answer::Said(String::new(), REFUSED), agent)
 }
 
-fn printable(text: &str) -> String {
+/// `text` without what a terminal would act on, or what begins a line of its own.
+pub fn printable(text: &str) -> String {
     let shown = |letter| match is_printable(letter) {
         true => letter,
         false => char::REPLACEMENT_CHARACTER,
