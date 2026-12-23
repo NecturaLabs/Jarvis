@@ -158,6 +158,7 @@ checkout, the program and every folder between them belong to the user, and no o
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
 | `settings/src/migrate.rs` | Files of older releases |
+| `settings/src/older.rs` | What TOML 1.1 allows and Python, which reads 1.0, refuses |
 | `settings/src/write.rs` | A change to a file that leaves the rest of it alone |
 | `settings/src/folders.rs`, `words.rs` | Folders, paths and text as Python reads them |
 
