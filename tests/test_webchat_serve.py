@@ -240,6 +240,18 @@ def test_it_knows_what_python_told(site: Path, tmp_path: Path, text: str, more: 
 
 
 @pytest.mark.skipif(not HELLO, reason="needs the built example")
+@pytest.mark.parametrize("level", ["notset", " debug ", "loud", ""])
+def test_a_level_that_says_nothing_leaves_that_of_the_settings(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: str
+) -> None:
+    monkeypatch.setenv("JARVIS_LOG_LEVEL", level)
+    options = [f"--state-dir={site}", f"--port={_free()}", "--local"]
+    python = _told_by_python(tmp_path, "[logging]\nlevel = 'warning'\n", options)
+    assert python["log_level"] == ("DEBUG" if "debug" in level else "WARNING")
+    assert _told_by_itself(options)["log_level"] == python["log_level"]
+
+
+@pytest.mark.skipif(not HELLO, reason="needs the built example")
 def test_a_site_without_accounts_is_told_so(site: Path, tmp_path: Path) -> None:
     options = [f"--state-dir={site}", f"--port={_free()}", "--local"]
     python = _told_by_python(tmp_path, "", options)
@@ -610,6 +622,40 @@ def test_credentials_that_others_can_read_are_not_used(site: Path, tmp_path: Pat
         ours = _refused(*options)
         assert ours == _refused_by_python(*options)
         assert ours[0] == 2
+
+
+@needs_web
+def test_a_key_that_others_can_read_is_not_used_and_said_to_be_open(site: Path) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    key = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "strata-remote.json"
+    options = _options(site, port=_free())
+    for spoil in (
+        lambda: key.chmod(0o644),
+        lambda: (key.rename(key.with_name("other")), key.symlink_to("other")),
+    ):
+        spoil()
+        ours = _refused(*options)
+        assert ours == _refused_by_python(*options)
+        assert ours[0] == 2
+        assert str(key) in ours[1]
+
+
+@needs_web
+def test_files_that_make_no_certificate_are_refused_by_name(site: Path, tmp_path: Path) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    chain, key = tmp_path / "chain.pem", tmp_path / "key.pem"
+    whole = [ensure_self_signed_cert(tmp_path / name, ("a.example.org",)) for name in ("a", "b")]
+    options = _options(site, f"--tls-cert={chain}", f"--tls-key={key}", port=_free())
+    for of_chain, of_key in ((None, None), (whole[0][0], None), (whole[0][0], whole[1][1])):
+        for file, content in ((chain, of_chain), (key, of_key)):
+            file.write_bytes(b"nothing" if content is None else content.read_bytes())
+        code, said = _refused(*options)
+        assert code == 2
+        assert str(chain) in said
+        assert str(key) in said
+    assert _rights(site) == {".": "700"}
+    chain.unlink()
+    assert "No such file" in _refused(*options)[1]
 
 
 @needs_web

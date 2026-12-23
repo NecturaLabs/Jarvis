@@ -397,7 +397,10 @@ def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Auth
         else None
     )
     sandbox = with_engine(setup, cfg.webchat, cfg.tools) if setup is not None else None
-    key = services.read_key(cfg)
+    try:
+        key = services.read_key(cfg)
+    except PermissionError as exc:  # it says what helps
+        parser.error(str(exc))
     if not key:
         parser.error(_SAID["no_key"])
     sweep(args.state_dir)  # pictures left waiting while the service was down

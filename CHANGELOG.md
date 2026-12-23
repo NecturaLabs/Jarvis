@@ -1502,7 +1502,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, and ends with 2.
+- `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, or that others can read the file
+  with the key of the model server, and ends with 2.
 - One unreadable certificate among those your system trusts no longer keeps Jarvis from making secure connections.
 - Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.
 - A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what

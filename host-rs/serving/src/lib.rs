@@ -9,6 +9,7 @@ pub mod options;
 mod told;
 
 use std::{
+    io::ErrorKind,
     net::{Ipv4Addr, TcpListener, UdpSocket},
     os::fd::OwnedFd,
     path::Path,
@@ -99,7 +100,13 @@ pub fn read(options: &Options, python: &Path) -> Result<(Value, LogFiles), Stop>
         return Err(Stop::wrong(&said("spotify", &[])));
     }
     let strata = Strata::of(&values, Mode::Normal);
-    let key = keys::read(&strata, &place).ok().flatten();
+    let key = match keys::read(&strata, &place) {
+        // Which says what helps.
+        Err(why) if why.kind() == ErrorKind::PermissionDenied => {
+            return Err(Stop::wrong(&why.to_string()));
+        }
+        key => key.ok().flatten(),
+    };
     let key = key.ok_or_else(|| Stop::wrong(&said("no_key", &[])))?;
     let known = Known {
         options,
@@ -118,6 +125,13 @@ pub fn read(options: &Options, python: &Path) -> Result<(Value, LogFiles), Stop>
 /// What is asked for cannot be served, or a file or the address cannot be had.
 pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
     let (hello, logs) = read(options, python)?;
+    if let Certificate::Files { chain, key } = &options.certificate {
+        certificate::given(chain, key).map_err(|why| {
+            let [chain, key] = [chain, key].map(|file| file.display().to_string());
+            let about = [("chain", &*chain), ("key", &key), ("why", &why.to_string())];
+            Stop::wrong(&said("no_https", &about))
+        })?;
+    }
     // The address first: while another server has it, that one also has the files.
     let sockets = bind(options)?;
     if options.certificate == Certificate::Own {

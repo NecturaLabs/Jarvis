@@ -118,7 +118,6 @@ impl Known<'_> {
         match strip(&asked).to_uppercase().as_str() {
             "WARN" => "WARNING".into(),
             "FATAL" => "CRITICAL".into(),
-            "NOTSET" => "INFO".into(),
             name if is_level(name) => name.into(),
             _ => set,
         }

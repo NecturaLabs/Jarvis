@@ -42,6 +42,15 @@ pub fn own(folder: &Path, host: &str) -> anyhow::Result<(PathBuf, PathBuf)> {
     Ok((chain, key))
 }
 
+/// Checks that a certificate and its key can be read and belong together.
+pub fn given(chain: &Path, key: &Path) -> anyhow::Result<()> {
+    let chain = CertificateDer::pem_file_iter(chain)?.collect::<Result<Vec<_>, _>>()?;
+    let key = PrivateKeyDer::from_pem_file(key)?;
+    anyhow::ensure!(!chain.is_empty(), "the first holds no certificate");
+    CertifiedKey::from_der(chain, key, &default_provider())?;
+    Ok(())
+}
+
 fn names(host: &str) -> anyhow::Result<Vec<ServerName<'static>>> {
     let mut names = vec![
         ServerName::from(IpAddr::V4(Ipv4Addr::LOCALHOST)),
