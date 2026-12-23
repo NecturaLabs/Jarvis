@@ -26,6 +26,8 @@ use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::{page, wire::Later};
 use serde_json::{Map, Value};
 
+use crate::limits::Limits;
+
 /// Jarvis's own words, not text from outside.
 pub const OWN: &str = "tool_status";
 /// How often a call that runs is looked at.
@@ -361,6 +363,8 @@ pub struct Desk {
     pub place: Place,
     /// The settings as the mode has them.
     pub values: Map<String, Value>,
+    /// Those of the channel, such as how much of a result the model reads.
+    pub limits: Limits,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.

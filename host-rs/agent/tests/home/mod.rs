@@ -91,10 +91,12 @@ impl Home {
 
     pub fn desk(&self, wire: Arc<Nowhere>) -> Desk {
         let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+        let setup = self.setup(Mode::Normal, false).unwrap();
         Desk {
             toolbox: Arc::new(Toolbox::new(here, wire).unwrap()),
             place: self.place.clone(),
-            values: self.place.settings().unwrap().values,
+            values: setup.values,
+            limits: setup.limits,
             request: "a".into(),
             stop: Stop::default(),
         }

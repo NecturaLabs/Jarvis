@@ -138,6 +138,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         toolbox: Arc::new(Toolbox::new(here, Arc::new(wire))?),
         place,
         values: setup.values.clone(),
+        limits: setup.limits.clone(),
         request: "a".into(),
         stop: Stop::default(),
     };
