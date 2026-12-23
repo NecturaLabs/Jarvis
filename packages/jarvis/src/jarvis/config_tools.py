@@ -16,7 +16,8 @@ class ToolsConfig(BaseModel):
     it talks, their details) and the search of earlier sessions,
     `commands` shell commands, `processes` running programs, `artifacts` what Jarvis saves under
     `artifacts/`, `calculate` sums, `schedule` reminders and scheduled requests, `guides` the
-    guides the model reads, and `documents` making and changing PDF, Word and Excel files in
+    guides the model reads, `about` what Jarvis says of itself and its own settings files, and
+    `documents` making and changing PDF, Word and Excel files in
     Jarvis Web. With `gate` on `compare` Python decides whether a call may run and the program is
     asked too. Empty `program`: the one built in the checkout's `host-rs/`.
     """
@@ -37,6 +38,7 @@ class ToolsConfig(BaseModel):
     schedule: Literal["python", "rust"] = "python"
     gate: Literal["python", "compare"] = "python"
     guides: Literal["python", "rust"] = "python"
+    about: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
@@ -57,4 +59,5 @@ class ToolsConfig(BaseModel):
             schedule="python",
             gate="python",
             guides="python",
+            about="python",
         )

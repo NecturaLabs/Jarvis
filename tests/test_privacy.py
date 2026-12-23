@@ -483,6 +483,7 @@ ENDS = {
     '{COLD_SUFFIX}"': "in the folder of the transcripts",
     '.part"': "a build of a program",
     '.new"': "a build of a program",
+    '.before"': "a build of a program",
     '.v{version}.bak"': "the settings",
     '{suffix}{name}.toml"': "the settings",
 }

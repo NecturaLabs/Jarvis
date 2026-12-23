@@ -87,13 +87,19 @@ pub(crate) fn set(path: &str) -> Option<&str> {
 impl Strata {
     /// The model server's settings in `mode`, from all of the settings.
     pub fn of(values: &Map<String, Value>, mode: Mode) -> Self {
-        let mut strata: Self = section(values, "strata");
-        let model = values["model"]["model"].as_str();
-        strata.far_model = model.unwrap_or_default().to_owned();
-        match (mode, strata.mode) {
-            (Mode::Coding, Role::Local) => strata.with(section(values, "coding")),
+        let strata = Self::read(values, mode);
+        strata.expect("the settings are checked against the contract that has these keys")
+    }
+
+    /// The same from settings that another program sent. `None` when they are not the ones known here.
+    pub fn read(values: &Map<String, Value>, mode: Mode) -> Option<Self> {
+        let mut strata: Self = section(values, "strata")?;
+        let model = values.get("model")?.get("model")?.as_str()?;
+        strata.far_model = model.to_owned();
+        Some(match (mode, strata.mode) {
+            (Mode::Coding, Role::Local) => strata.with(section(values, "coding")?),
             _ => strata,
-        }
+        })
     }
 
     fn with(self, coding: Coding) -> Self {
@@ -170,9 +176,8 @@ impl Strata {
     }
 }
 
-fn section<T: for<'de> Deserialize<'de>>(values: &Map<String, Value>, name: &str) -> T {
-    let section = T::deserialize(&values[name]);
-    section.expect("the settings are checked against the contract that has these keys")
+fn section<T: for<'de> Deserialize<'de>>(values: &Map<String, Value>, name: &str) -> Option<T> {
+    T::deserialize(values.get(name)?).ok()
 }
 
 #[cfg(test)]

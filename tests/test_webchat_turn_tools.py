@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 __all__ = ["both_sides"]
 
 SCRIPT = """
-import json, sys
+import json, sys, time
 FINISHES = HOW_IT_FINISHES
 FOUND = ["web_search", "tide_table", "web_read"]
 CHANGES = ["tide_save", "artifact_update", "browser_act", "site_manage", "show_image"]
@@ -72,6 +72,8 @@ while True:
             ask(question)
         if args.get("ends"):
             sys.exit()
+        if args.get("hangs"):
+            time.sleep(60)
         say({"result": {"id": call["id"], **args.get("gives", {})}})
 """
 PAGE = "https://tides.example/today"
@@ -110,8 +112,8 @@ def gives(text: str = "High at noon.", **more: object) -> dict[str, Any]:
 
 
 def uses(name: str, *more: dict[str, Any], **args: Any) -> dict[str, Any]:  # ruff: ignore[any-type] - as `called`
-    """A call of a tool that does what `gives`, `says`, `asks` and `ends` say, beside `more`."""
-    does = {key: args.pop(key) for key in ("gives", "says", "asks", "ends") if key in args}
+    """A call of a tool that does what the arguments of its script say, beside `more`."""
+    does = {key: args.pop(key) for key in ("gives", "says", "asks", "ends", "hangs") if key in args}
     made = called(name, args.pop("key", None) or f"call_{name}", does=json.dumps(does), **args)
     made["tool_calls"] += [call for one in more for call in one["tool_calls"]]
     return made
@@ -340,7 +342,7 @@ def test_two_videos_at_once_end_the_request(beside: Both) -> None:
 
     beside.videos = Slow(classes=dict)
     both = [{"watch": {"id": n}} for n in (1, 2)]
-    told = beside.ask(uses("watch_video", says=both, asks=[{"told": 1}]), turn=owner())
+    told = beside.ask(uses("watch_video", says=both, hangs=True), turn=owner())
     assert told.ended == "WorkspaceError"
 
 
@@ -427,3 +429,104 @@ def test_a_restart_goes_on_with_what_the_tools_did(beside: Both) -> None:
         beside.ask(*[said("At noon.")] * 1, words="Make a site.", turn=owner(), resume=at,
                    loose=True)  # fmt: skip
     assert len(seen) > 2
+
+
+def test_words_that_are_added_come_before_the_calls_that_wait(beside: Both) -> None:
+    told = beside.ask(
+        uses("web_search", query="tides", gives=gives()), said("At six."), turn=owner(),
+        adds={1: "I mean at night. See https://a.example/tides"},
+    )  # fmt: skip
+    assert told.of("steered") == [1]
+    assert not [one for one in told.tools if "call" in one]
+    assert {"words": "I mean at night. See https://a.example/tides"} in told.tools
+    assert "I mean at night." in told.asked[1]
+    assert not told.left
+
+
+def test_words_that_are_added_at_the_end_are_answered_too(beside: Both) -> None:
+    told = beside.ask(said("At noon."), said("At six."), turn=owner(), adds={1: "And low water?"})
+    assert told.ended.endswith("At six.")
+    assert told.of("steered") == [1]
+
+
+def test_what_is_added_may_be_looked_up_anew(beside: Both) -> None:
+    beside.limits = Limits({"max_lookups": 2}, {})
+    first = beside.ask(
+        uses("web_search", query="tides", gives=gives()),
+        uses("web_search", query="more", gives=gives()),
+        uses("web_search", query="low", key="low", gives=gives("Low at six.")),
+        said("At noon and six."),
+        turn=owner(),
+        adds={2: "And low water?", 3: "In metres."},
+    )
+    assert [kept["work"]["lookups"][0] for kept in first.whole][-1] in {0, 1}
+    kept = next(one for one in reversed(first.whole) if one["state"])
+    assert kept["steers"] == ["And low water?", "In metres."]
+    again = beside.ask(said("At six."), turn=owner(), resume=kept, loose=True)
+    assert "In metres." in again.asked[0]
+
+
+def test_words_that_are_added_while_a_call_is_judged_reach_the_next_one(beside: Both) -> None:
+    beside.has_filters = True
+    told = beside.ask(
+        uses("web_search", query="tides", gives=gives()), *judged("allow"),
+        uses("web_search", query="low", key="low", gives=gives("Low at six.")), *judged("allow"),
+        said("At noon."), adds={2: "At the pier."},
+    )  # fmt: skip
+    looks = [asked for asked in told.asked if '"verdict"' in asked]
+    assert ["At the pier." in asked for asked in looks] == [False, True]
+
+
+def test_what_is_added_changes_what_may_be_done(beside: Both) -> None:
+    told = beside.ask(
+        called("run_command", command="touch one"), allows("CHANGE"),
+        called("run_command", "c2", command="touch two"),
+        called("run_command", "c3", command="touch two"), allows("READ"), said("I left it."),
+        words="Make one and two.", turn=owner(), adds={3: "No, stop: change nothing more."},
+    )  # fmt: skip
+    assert "one" in told.files
+    assert "two" not in told.files
+
+
+def _was_called(workspace: Path) -> bool:
+    notes = workspace.parents[1] / "tools.jsonl"
+    return notes.exists() and '"call"' in notes.read_text(encoding="utf-8")
+
+
+def _is_asked(workspace: Path) -> bool:
+    notes = workspace.parents[1] / "tools.jsonl"
+    return notes.exists() and '"finish"' in notes.read_text(encoding="utf-8")
+
+
+STOPS: dict[str, tuple[list[Any], dict[str, Any]]] = {
+    "the first answer": ([], {"stops": 1}),
+    "a later answer": ([uses("web_search", query="tides", gives=gives())], {"stops": 2}),
+    "a tool": ([uses("web_search", query="tides", hangs=True)], {"stops": _was_called}),
+    "a tool that changes something": ([uses("tide_save", hangs=True)], {"stops": _was_called}),
+    "two tools": (
+        [uses("web_search", uses("web_search", key="b", query="b", hangs=True), hangs=True)],
+        {"stops": _was_called},
+    ),
+    "a verdict": ([uses("web_search", query="tides", gives=gives())], {"stops": 2}),
+    "what the words allow": ([called("run_command", command="ls")], {"stops": 2}),
+    "a command": (
+        [called("run_command", command="touch began; sleep 60"), allows("CHANGE")],
+        {"stops": lambda workspace: (workspace / "began").exists()},
+    ),
+    "the end of a site": (
+        [uses("site_manage", gives=gives("Ready.", origin="own")), said("It is there.")],
+        {"stops": _is_asked},
+    ),
+    "words that were added": ([said("At noon.")], {"stops": 2, "adds": {1: "And low water?"}}),
+}
+
+
+@pytest.mark.parametrize("step", STOPS)
+def test_a_request_can_be_stopped_at_every_step(beside: Both, step: str) -> None:
+    beside.has_filters = is_judged = step == "a verdict"
+    finishes(beside, asks=[{"told": 1}])  # which nobody answers
+    answers, more = STOPS[step]
+    turn = (lambda: WebTurn(run_id=RUN)) if is_judged else owner()
+    told = beside.ask(*answers, words="Make it so.", turn=turn, **more)
+    assert told.ended == "ModelCancelledError"
+    assert not told.site_change

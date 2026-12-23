@@ -222,6 +222,9 @@ curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/dev/install.sh |
   bash -s -- --branch dev --non-interactive --run-config /path/to/strata-model.json --enable
 ```
 
+When `jarvisctl` says that its program is damaged, run the line it shows: `install.sh --programs` in the checkout gets
+the right Rust programs again and changes nothing else.
+
 Use `--dry-run` to print the commands or `--help` for the full list of options and environment
 variables. If Strata's model is set to use all available VRAM (`--expert-cache auto`), pass
 `--strata-vram-reserve-mib MIB` to leave room for the desktop and other programs.

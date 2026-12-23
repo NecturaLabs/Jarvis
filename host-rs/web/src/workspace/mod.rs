@@ -6,6 +6,11 @@
 
 pub mod change;
 pub mod download;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for the engine, which nothing calls yet")
+)]
+pub mod fetch;
 
 use std::{
     io,
@@ -24,6 +29,8 @@ use crate::{
     words::is_format,
 };
 
+/// What one file that comes from outside may have.
+pub const LARGEST_FILE: usize = 50 * 1024 * 1024;
 pub const LARGEST_PREVIEW: usize = 128 * 1024;
 const MOST_LISTED: usize = 200;
 /// The entries that one count of folders looks at.
