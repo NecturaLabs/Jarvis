@@ -1830,6 +1830,32 @@ def test_nothing_is_deleted_when_the_list_cannot_be_shown(
     assert _left(state) == before
 
 
+def test_a_copy_the_user_made_of_the_memory_is_left(
+    environment: Path,
+    state: Path,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Jarvis makes no `memory.sqlite.backup`, so it is a file like any it does not know."""
+    units("inactive", "inactive")
+    monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
+    _keep(state / "memory.sqlite", "the memory")
+    copy = _keep(state / "memory.sqlite.backup", "the user's copy")
+    typed = "forget everything\n"
+
+    first = _forget(environment, typed, "--everything")
+
+    assert (first.returncode, "deleted long-term memory" in first.stdout) == (0, True)
+    assert not (state / "memory.sqlite").exists()
+    second = _forget(environment, typed, "--everything")
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    assert start.main(["forget", "--everything"]) == second.returncode == 0
+    assert second.stdout == capsys.readouterr().out
+    assert second.stdout == "Nothing is kept: there is nothing to forget.\n"
+    assert copy.read_text(encoding="utf-8") == "the user's copy"
+
+
 def test_nothing_kept_asks_nothing(
     environment: Path, state: Path, units: Units, capsys: pytest.CaptureFixture[str]
 ) -> None:
