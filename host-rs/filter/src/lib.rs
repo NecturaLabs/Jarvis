@@ -39,6 +39,11 @@ static FILTERS: LazyLock<Vec<Filter>> = LazyLock::new(|| {
         .expect("each file of contracts/filters is a filter")
 });
 
+/// Every filter, by name.
+pub fn filters() -> &'static [Filter] {
+    &FILTERS
+}
+
 /// One file of `contracts/filters/`. Its cases are for the tests and the measuring script.
 #[derive(Debug, Deserialize)]
 pub struct Filter {

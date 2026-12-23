@@ -4,6 +4,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from jarvis import contract
 from jarvis.operations import (
     FileReference,
     Operation,
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.proof import Proof
 
 
-INCOMPLETE = "\n\nSites made no change. Final verification is incomplete."
+INCOMPLETE = "\n\n" + contract.TEXTS["site_check"]["incomplete"]
 
 
 class SiteTools:

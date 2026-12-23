@@ -25,6 +25,36 @@ const WORKSPACE: &str = "/workspace";
 pub const FILE: &str = "file";
 pub const SHELL: &str = "shell";
 
+/// All places that text can come from (`Origin` of `jarvis/policy.py`).
+const ORIGINS: [&str; 14] = [
+    "file",
+    "model",
+    "os_skill",
+    "owner_speech",
+    "pc_audio",
+    "picture",
+    "plugin_skill",
+    "process",
+    "shell",
+    "spotify",
+    "system",
+    "tool_status",
+    "transcript",
+    WEB,
+];
+pub const WEB: &str = "web";
+
+/// Where a tool beside the engine says that its text came from. It is of the web when nobody knows the
+/// place. None: it is no outside text.
+pub fn place(result: &Object) -> Option<&'static str> {
+    let said = result.get("origin").and_then(Value::as_str);
+    if said == Some("own") {
+        return None;
+    }
+    let known = ORIGINS.into_iter().find(|known| said == Some(*known));
+    Some(known.unwrap_or(WEB))
+}
+
 /// The request as this server knows it, for all who ask about it at once.
 pub struct Outside {
     request: Mutex<Request>,
@@ -40,6 +70,11 @@ pub fn origin(name: &str) -> Option<&'static str> {
         "run_command" => Some(SHELL),
         _ => None,
     }
+}
+
+/// Whether an address in such a text is given, as one in the user's words is.
+pub fn origin_gives_addresses(origin: &str) -> bool {
+    [FILE, SHELL].contains(&origin)
 }
 
 /// The name of an engine's tool, where the page and the chat know it by another.
@@ -95,7 +130,8 @@ fn row(heard: &Heard) -> Value {
     row
 }
 
-fn again(row: &Value) -> Heard {
+/// The text that `row` was made of.
+pub fn again(row: &Value) -> Heard {
     let words = |name: &str| row[name].as_str().unwrap_or_default();
     let (origin, text) = (words("origin"), words("text"));
     let listing = row["listing"] == true;
@@ -140,22 +176,33 @@ impl Outside {
         }
     }
 
-    /// Takes back what a checkpoint kept: `rows` of texts, and where the text came from that is lost.
-    pub fn restore(&self, rows: &Value, lost: &Value) {
+    /// Takes back from where the text came that was lost before a restart.
+    pub fn restore(&self, lost: &Value) {
         let lost = lost.as_array().into_iter().flatten();
         let lost = lost.filter_map(|it| Some(it.as_str()?.to_owned()));
         self.request().lost.extend(lost);
-        for row in rows.as_array().into_iter().flatten() {
-            self.saw(again(row));
-        }
     }
 
     fn request(&self) -> MutexGuard<'_, Request> {
         self.request.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn saw(&self, heard: Heard) {
-        self.request().saw(heard, HashSet::new());
+    /// Takes a text in. It is given back as it is kept, if there is any of it.
+    pub fn saw(&self, heard: Heard) -> Option<Value> {
+        let has_text = !heard.text.is_empty();
+        let mut request = self.request();
+        request.saw(heard, HashSet::new());
+        request.heard.last().filter(|_| has_text).map(row)
+    }
+
+    /// What the tools beside the engine are told of it with each call.
+    pub fn marks(&self) -> Value {
+        let request = self.request();
+        json!({
+            "outside": request.outside,
+            "first": request.first_outside.iter().collect::<Vec<_>>(),
+            "lost": request.lost,
+        })
     }
 
     /// Notes from where text is in the request, when the text itself is not told.
@@ -239,7 +286,10 @@ mod tests {
             ])
         );
         let again = Outside::new(Vec::new(), nowhere());
-        again.restore(&rows, &json!(["web"]));
+        again.restore(&json!(["web"]));
+        for row in rows.as_array().unwrap() {
+            again.saw(super::again(row));
+        }
         assert_eq!(again.rows(), rows);
         assert_eq!(again.lost(), BTreeSet::from(["web".to_owned()]));
         // What a command may not contact follows from texts that are not the user's own files.

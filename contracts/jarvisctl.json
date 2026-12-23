@@ -369,7 +369,7 @@
           "usage": "jarvisctl doctor [options]",
           "arguments": [
             {"options": ["--no-service"], "help": "check the installation without a running service"},
-            {"options": ["--essential"], "help": "report Spotify login problems as notes"},
+            {"options": ["--essential"], "help": "report a problem with the Spotify login, or a speech server on another computer that is off, as a note"},
             {
               "options": ["--quick"],
               "help": "leave out what only adds notes and takes seconds: hashing the model files and looking for updates"

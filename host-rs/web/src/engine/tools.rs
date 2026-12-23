@@ -191,11 +191,12 @@ impl Drop for Host {
     }
 }
 
-pub type Starts = Box<dyn Fn() -> Later<'static, io::Result<Engine>> + Send + Sync>;
+/// Starts the program, once.
+pub type Starts = Box<dyn FnOnce() -> Later<'static, io::Result<Engine>> + Send + Sync>;
 
 /// One request's tools.
 pub struct Tools {
-    starts: Starts,
+    starts: Option<Starts>,
     /// What the program is told first.
     setup: Object,
     names: HashSet<String>,
@@ -214,7 +215,7 @@ impl Tools {
         said: mpsc::UnboundedSender<Said>,
     ) -> Self {
         Self {
-            starts,
+            starts: Some(starts),
             setup,
             names: HashSet::new(),
             acting: HashSet::new(),
@@ -242,6 +243,16 @@ impl Tools {
         self.names.contains(name)
     }
 
+    /// Whether a tool changes something.
+    pub fn acts(&self, name: &str) -> bool {
+        self.acting.contains(name)
+    }
+
+    /// The names of those that do.
+    pub fn acting(&self) -> impl Iterator<Item = &String> {
+        self.acting.iter()
+    }
+
     pub fn is_running(&self) -> bool {
         self.host.is_some()
     }
@@ -260,7 +271,8 @@ impl Tools {
     /// Starts the program, unless it runs: a call of it is about to come.
     pub async fn warm(&mut self) -> Result<(), NoTools> {
         if self.host.is_none() {
-            let engine = (self.starts)().await.map_err(|_| NoTools)?;
+            let starts = self.starts.take().ok_or(NoTools)?;
+            let engine = starts().await.map_err(|_| NoTools)?;
             let (lines, to_write) = mpsc::unbounded_channel();
             let (is_ready, ready) = oneshot::channel();
             let _ = lines.send((self.setup.clone().into(), None));
@@ -393,7 +405,13 @@ impl Tools {
         site: bool,
     ) -> Result<(), NoTools> {
         self.warm().await?;
-        self.shared.open().finishes += 1;
+        {
+            let mut open = self.shared.open();
+            if open.is_gone {
+                return Err(NoTools); // It said already that it is over.
+            }
+            open.finishes += 1;
+        }
         self.write(json!({"finish": reply, "complete": is_complete, "site": site}));
         Ok(())
     }
@@ -852,6 +870,14 @@ mod tests {
         for number in 1..=2 * u64::try_from(waits).unwrap() {
             assert_eq!(echoed(&mut comes).await, number);
         }
+    }
+
+    #[tokio::test]
+    async fn a_program_that_ended_is_not_asked_how_its_work_went() {
+        let (mut tools, mut comes) = tools(r#"read -r setup; echo '{"ready": {}}'"#);
+        tools.warm().await.unwrap();
+        assert_eq!(next(&mut comes).await, Said::Finished(None));
+        assert_eq!(tools.finish("Done.", true, true).await, Err(NoTools));
     }
 
     #[tokio::test]
