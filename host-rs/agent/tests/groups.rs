@@ -809,6 +809,13 @@ fn a_password_is_typed_and_never_shown_again() {
     let typed = call("browser_act", types.clone()).unwrap();
     assert!(typed.text.contains("You wrote [password]\nand [password]"));
     assert!(typed.text.contains("\"Send [password]\""), "{}", typed.text);
+    // Another field that is given it shows it no more than that one.
+    let tells = json!({"element": "e2", "text": format!("It is {PASSWORD}.")});
+    let (_, bound, _) = home.told(&groups, tells.clone());
+    assert_eq!(bound.unwrap()["text"], "It is [password].");
+    let mut logged = tells.as_object().unwrap().clone();
+    jarvis_secrets::typed::untyped("browser_act", &mut logged);
+    assert_eq!(logged["text"], jarvis_secrets::typed::TYPED);
     let file = call("browser_act", json!({"element": "e4", "text": "x"})).unwrap_err();
     assert_eq!(file.how, How::Refused);
 
@@ -837,6 +844,37 @@ fn a_password_is_typed_and_never_shown_again() {
     assert!(!is_unsteered);
     let shown = home.call_of(&others, "browser_open", json!({}), Request::default());
     assert!(shown.unwrap().text.contains("You wrote [password]"));
+    // A form sends it to the next page in its address.
+    let sent = json!({"url": "https://birds.example/?with=tide+%26+Moon%2F9"});
+    let sent = home.call_of(&others, "browser_open", sent, Request::default());
+    let sent = sent.unwrap().text;
+    assert!(sent.contains("birds.example/?with=[password]"), "{sent}");
+}
+
+#[test]
+fn what_a_file_or_a_preview_shows_gives_no_address_once_the_web_was_read() {
+    let home = Tools::browser();
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let call = |tool: &str, args: Value| home.call_of(&groups, tool, args, Request::default());
+    let address = |number: u8| format!("{}{number}", SIGNED.concat());
+    let shows = |of_file: u8, of_preview: u8| {
+        let file = format!("See {} there.", address(of_file));
+        groups.iter().for_each(|group| group.gave(&file));
+        call("browser_preview", json!({"path": "~/site"})).unwrap();
+        let types = json!({"element": "e2", "text": address(of_preview)});
+        call("browser_act", types).unwrap();
+    };
+    shows(1, 2);
+    for number in [1, 2] {
+        let opened = call("browser_open", json!({"url": address(number)}));
+        assert!(opened.is_ok(), "{number}");
+    }
+    // A page may have had the model write these there.
+    shows(3, 4);
+    for number in [3, 4] {
+        let refused = call("browser_open", json!({"url": address(number)}));
+        assert_eq!(refused.unwrap_err().how, How::Refused, "{number}");
+    }
 }
 
 #[test]
@@ -932,6 +970,7 @@ fn the_log_says_which_engines_of_a_search_answered() {
     let found = home.call("web_search", query, Request::default()).unwrap();
     log::write_to(None);
     assert!(found.text.contains("Tides"), "{}", found.text);
+    assert_eq!(found.origin, "web");
     let lines = lines.lock().unwrap();
     let ended = lines
         .iter()

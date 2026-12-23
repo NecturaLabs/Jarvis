@@ -709,3 +709,32 @@ impl Answers for LooksUp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use jarvis_settings::folders::Folders;
+
+    use super::*;
+
+    #[test]
+    fn an_address_that_the_toolbox_may_not_have_got_is_said_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let folders = Folders {
+            home: folder.path().into(),
+            config: folder.path().join("config"),
+            state: folder.path().join("state"),
+            data: folder.path().join("data"),
+        };
+        let place = Place::new(&folders, false, Path::new("/usr/bin/python3")).unwrap();
+        let links = Links::new(&Map::new(), &place);
+        let given = |news: &Value| news["given"].as_array().unwrap().len();
+        links.heard("Read https://birds.example/tides");
+        let news = links.news();
+        assert_eq!((given(&news), given(&links.news())), (1, 0));
+        links.heard("and https://birds.example/herons");
+        links.unsaid(&news["given"]);
+        assert_eq!(given(&links.news()), 2);
+    }
+}

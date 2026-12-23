@@ -71,7 +71,8 @@ def talk(asked: dict[str, Any], ours: socket.socket) -> None:
                 say_whole(lines, {"type": kinds.get(said["ref"], "text")})
                 continue
             case "fill":
-                if said["password"] != (said["expect"][0] == "e3"):
+                is_bound = said["page"] == url
+                if not is_bound or said["password"] != (said["expect"][0] == "e3"):
                     return
                 typed = said["text"]
             case "click" if place.endswith("/deaf"):
