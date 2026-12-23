@@ -213,6 +213,7 @@ fn a_job_that_came_late() {
 fn the_words_around_a_request() {
     let words = &CASES.words;
     let job = Job {
+        action: Action::Do,
         text: words.text.clone(),
         ..tea()
     };

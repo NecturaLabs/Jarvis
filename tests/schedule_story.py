@@ -46,8 +46,9 @@ class _Story:
 
     def _kept(self) -> str | None:
         """The file, as far as a line shows it: the numbers of the jobs, and what became of each."""
-        with request_scope(foreign=False):
-            jobs, results = self._store.listing()
+        with request_scope(foreign=False), self._store._locked() as (_, kept):  # ruff: ignore[private-member-access]
+            jobs = sorted(kept, key=lambda job: job.next)
+            results = self._store._kept_results(jobs)  # ruff: ignore[private-member-access]
         if self._store.unread:
             return None
         ran = [f"{ran.job.id} {ran.outcome}" for ran in results]
