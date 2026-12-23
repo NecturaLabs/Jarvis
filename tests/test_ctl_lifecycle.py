@@ -420,13 +420,17 @@ def test_a_restart_waits_for_another_that_writes_the_servers_files(both: Both) -
             fcntl.flock(held, fcntl.LOCK_EX)
             words = [NAMED, "command", str(both.environment), "restart"]
             with subprocess.Popen(words, env=both.env(), stdout=subprocess.DEVNULL) as started:
+                called = both.home / "stand-in/calls"
+                until = time.monotonic() + 10  # a busy computer takes a while to begin
+                while not called.exists() and time.monotonic() < until:
+                    time.sleep(0.01)
                 time.sleep(0.5)
-                calls = (both.home / "stand-in/calls").read_text()
+                calls = called.read_text()
                 assert started.poll() is None
                 assert "daemon-reload" not in calls
                 fcntl.flock(held, fcntl.LOCK_UN)
                 assert started.wait(20) == 0
-        assert "daemon-reload" in (both.home / "stand-in/calls").read_text()
+        assert "daemon-reload" in called.read_text()
 
 
 class _Loading(ThreadingHTTPServer):
