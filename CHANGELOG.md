@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvisctl` notices when its Rust program was damaged on the drive. It then starts nothing, names the command that
+  repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
+  programs are compared before they start, too.
+- `install.sh --programs` repairs the Rust programs of an installed Jarvis, also when neither they nor Python work. It
+  uses the build that is on the PC, else the published one once it is checked, else Cargo.
 - `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
   "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
   everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
@@ -1530,6 +1535,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
+- An update that replaces a damaged build of the Rust programs swaps the two in one step, so one that is killed never
+  leaves Jarvis without programs.
 - `jarvisctl update --apply` notices when one of Jarvis's Rust programs was damaged on the drive and gets it again, also
   without a newer version. Such a program was taken for whole as long as it could still start.
 - `jarvisctl update --apply` leaves a link that you made among Strata's old versions alone and goes on. It stopped there,

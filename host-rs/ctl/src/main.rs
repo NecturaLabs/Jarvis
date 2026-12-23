@@ -29,6 +29,7 @@ use std::{
     process::ExitCode,
 };
 
+use jarvis_services::Place;
 use jarvis_settings::{folders::Folders, parse};
 use serde_json::{Value, json};
 
@@ -47,6 +48,11 @@ fn main() -> ExitCode {
     if args == ["settings", "check"] {
         return check_settings();
     }
+    if let [first, environment] = &args[..]
+        && first == "repair"
+    {
+        return repair(Path::new(environment));
+    }
     if args == ["--version"] {
         let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));
         let done = jarvis_program::begin(NAME, version, PROTOCOL, sources);
@@ -54,6 +60,18 @@ fn main() -> ExitCode {
     }
     eprintln!("People run `jarvisctl`. {NAME} is a part of it, for Jarvis itself.");
     ExitCode::from(2)
+}
+
+/// Gets the programs of the checkout that this environment of Python belongs to. `install.sh
+/// --programs` asks the build before a damaged one. An older one ends with 2, as for any other word.
+fn repair(environment: &Path) -> ExitCode {
+    let folders = Folders::of_user();
+    let place = folders.and_then(|of| Place::new(&of, false, &environment.join("bin/python")));
+    let (Some(place), Some(checkout)) = (place, environment.parent()) else {
+        return jarvis_program::failed("no home folder");
+    };
+    let code = jarvis_services::update::repair(&place, checkout);
+    u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from)
 }
 
 /// Reads a settings file from the standard input and says what it holds.

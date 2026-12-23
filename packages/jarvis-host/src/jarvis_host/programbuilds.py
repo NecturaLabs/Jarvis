@@ -19,6 +19,7 @@ for as long as such installs exist.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import hashlib
 import os
 import platform
@@ -44,7 +45,7 @@ BRANCH: Final[str] = _FACTS["branch"]
 MACHINE: Final[str] = _FACTS["machine"]  # the only one that builds are published for
 ARCHIVE: Final[str] = _FACTS["archive"]
 SUM: Final = f"{ARCHIVE}.sha256"
-SUMS: Final[str] = _FACTS["sums"]  # beside the programs of a build
+SUMS: Final = hostprogram.SUMS
 ATTESTATION: Final = f"{ARCHIVE}.sigstore.json"
 MOST_BYTES: Final[int] = _FACTS["most_bytes"]  # of the archive, and of each program in it
 SMALL_BYTES: Final[int] = _FACTS["small_bytes"]  # of the two files beside it
@@ -52,6 +53,8 @@ EXPORT_S: Final[float] = _FACTS["export_s"]
 PUBLISHED_S: Final[float] = _FACTS["published_s"]  # to download a published build and check it
 BUILD_S: Final[float] = _FACTS["build_s"]
 _NOT_FOUND: Final = "404"
+_AT_FDCWD: Final = -100  # paths are seen from the folder this process is in
+_RENAME_EXCHANGE: Final = 2
 
 
 def _said(name: str, **about: object) -> str:
@@ -120,32 +123,13 @@ class Build:
         )
 
 
-def _sum(program: Path) -> str:
-    with program.open("rb") as opened:
-        return f"{hashlib.file_digest(opened, 'sha256').hexdigest()}  {program.name}\n"
-
-
 def sums(folder: Path, names: tuple[str, ...]) -> str:
     """Return what `sha256sum` writes about the programs in `folder`."""
-    return "".join(_sum(folder / name) for name in names)
+    return "".join(hostprogram.sum_of(folder / name) for name in names)
 
 
 def _is_whole(folder: Path, names: tuple[str, ...]) -> bool:
-    """Say whether each program in `folder` still is what the sums beside it say.
-
-    A build from before the sums has none, nor has what Cargo built in the checkout: both count as
-    whole.
-    """
-    try:
-        for name in names:
-            program = (folder / name).resolve(strict=True)  # a link, for a build that is in use
-            beside = program.with_name(SUMS)
-            # A whole line: it is as long as a line with this name can be.
-            if beside.exists() and _sum(program) not in beside.read_text("utf-8"):
-                return False
-    except OSError, ValueError:
-        return False
-    return True
+    return all(hostprogram.is_whole(folder / name) for name in names)
 
 
 def damaged(root: Path) -> bool:
@@ -193,8 +177,6 @@ def obtain(root: Path, revision: str, ways: Ways) -> str | None:
         if not build.is_in(_release(root)) and not build.is_in(kept):
             ready = _got(work, build, ways)
             kept.parent.mkdir(exist_ok=True)
-            if kept.exists():  # a part of one, a damaged one, or one that no longer runs
-                kept.rename(work / "before")  # it may be in use, so not for long without one
             _put(ready, kept, build.names)
     return build.digest
 
@@ -227,7 +209,9 @@ def in_use(root: Path) -> str:
         names = hostprogram.programs(root).names
     except OSError:
         return ""
-    digest = hostprogram.built_from(_release(root) / names[0]) if names else ""
+    if not names or not _is_whole(_release(root), names):  # and none of them is started
+        return ""
+    digest = hostprogram.built_from(_release(root) / names[0])
     return digest if digest and Build(names, digest).is_in(_release(root)) else ""
 
 
@@ -239,8 +223,9 @@ def save(root: Path) -> str:
     """
     digest = in_use(root)
     with _as_build_errors():
-        if digest and not (_builds(root) / digest).is_dir():  # Cargo built it in `root`
-            _keep(_release(root), _builds(root) / digest, hostprogram.programs(root).names)
+        names, kept = hostprogram.programs(root).names if digest else (), _builds(root) / digest
+        if digest and not Build(names, digest).is_in(kept):  # Cargo built it in `root`
+            _keep(_release(root), kept, names)
     return digest
 
 
@@ -530,13 +515,31 @@ def _keep(folder: Path, kept: Path, names: tuple[str, ...]) -> None:
 def _put(ready: Path, kept: Path, names: tuple[str, ...]) -> None:
     """Rename a whole build to `kept`, with its sums, and with every byte of it on the drive first.
 
-    Without that, a power cut soon after an update can leave programs that are empty.
+    Without that, a power cut soon after an update can leave programs that are empty. What was at
+    `kept` is damaged, a part of a build, or runs no longer. It may still be in use, so both change
+    places in one step and it is deleted afterwards.
     """
     (ready / SUMS).write_text(sums(ready, names), encoding="utf-8")
     for path in (*ready.iterdir(), ready):
         _written(path)
+    if kept.exists() and _swapped(ready, kept):
+        _written(kept.parent)
+        shutil.rmtree(ready, ignore_errors=True)  # the new one is in place
+        return
     ready.rename(kept)
     _written(kept.parent)
+
+
+def _swapped(one: Path, other: Path) -> bool:
+    """Have two folders change names in one step.
+
+    A drive that cannot do that has `other` moved out of the way: False, and `one` may be renamed.
+    """
+    names = (_AT_FDCWD, os.fsencode(one), _AT_FDCWD, os.fsencode(other))
+    if not ctypes.CDLL(None).renameat2(*names, _RENAME_EXCHANGE):
+        return True
+    other.rename(one.with_name(f"{one.name}.before"))
+    return False
 
 
 def _written(path: Path) -> None:

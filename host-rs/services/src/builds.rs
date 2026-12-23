@@ -24,6 +24,7 @@ use std::{
 };
 
 use jarvis_program::build::{self, HOST};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use ruzstd::decoding::StreamingDecoder;
 use sha2::{Digest as _, Sha256};
 use tar::{Archive, EntryType};
@@ -251,11 +252,6 @@ impl<'a> Wanted<'a> {
         if !build.is_in(&release(root)) && !build.is_in(&kept) {
             let ready = self.got(work.path(), &build, ways)?;
             fs::create_dir_all(builds(root))?;
-            if kept.exists() {
-                // A part of one, a damaged one, or one that no longer runs. It may be in use, so
-                // not for long without one.
-                fs::rename(&kept, work.path().join("before"))?;
-            }
             put(&ready, &kept, &build.names)?;
         }
         Ok(Some(build.digest))
@@ -588,6 +584,9 @@ fn stays(path: &Path, to: &Path) -> bool {
 /// The digest of the build that `root` runs. `None` when it has no whole one.
 pub fn in_use(root: &Path) -> Option<String> {
     let names = build::programs(root, &HOST).ok()?;
+    if !is_whole(&release(root), &names) {
+        return None; // and none of them is started
+    }
     let digest = built_from(&release(root).join(names.first()?))?;
     let build = Build { names, digest };
     build.is_in(&release(root)).then_some(build.digest)
@@ -604,11 +603,12 @@ pub fn save(root: &Path) -> Result<Option<String>, NoBuild> {
         return Ok(None);
     };
     let kept = builds(root).join(&digest);
-    if !kept.is_dir() {
-        // Cargo built it in `root`.
-        keep(&release(root), &kept, &build::programs(root, &HOST)?)?;
+    let names = build::programs(root, &HOST)?;
+    let build = Build { names, digest };
+    if !build.is_in(&kept) {
+        keep(&release(root), &kept, &build.names)?; // Cargo built it in `root`
     }
-    Ok(Some(digest))
+    Ok(Some(build.digest))
 }
 
 /// Makes the build with this digest the one that `root` runs, and deletes all but it and `before`.
@@ -617,13 +617,43 @@ pub fn save(root: &Path) -> Result<Option<String>, NoBuild> {
 ///
 /// That build is not there, or cannot be put in place.
 pub fn put_in_use(root: &Path, digest: &str, before: Option<&str>) -> Result<(), NoBuild> {
+    if !turn(root, digest)? {
+        return Ok(());
+    }
+    for other in fs::read_dir(builds(root))? {
+        let other = other?;
+        let name = other.file_name();
+        if other.file_type()?.is_dir()
+            && name != digest
+            && Some(&*name) != before.map(AsRef::as_ref)
+        {
+            fs::remove_dir_all(other.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Has the programs of the commit `root` is at put right, and touches no other build that is kept.
+///
+/// # Errors
+///
+/// There is no build to be had, or it cannot be put in place.
+pub fn repair(root: &Path, wanted: &Wanted<'_>, ways: &mut dyn Supply) -> Result<(), NoBuild> {
+    if let Some(digest) = wanted.obtain(root, "HEAD", ways)? {
+        turn(root, &digest)?;
+    }
+    Ok(())
+}
+
+/// Makes the build with this digest the one that `root` runs. Returns whether it was not already.
+fn turn(root: &Path, digest: &str) -> Result<bool, NoBuild> {
     let build = Build {
         names: build::programs(root, &HOST)?,
         digest: digest.to_owned(),
     };
     let (release, builds) = (release(root), builds(root));
     if build.is_in(&release) {
-        return Ok(());
+        return Ok(false);
     }
     if !build.is_in(&builds.join(digest)) {
         let about = [("digest", start_of(digest, 12))];
@@ -641,17 +671,7 @@ pub fn put_in_use(root: &Path, digest: &str, before: Option<&str>) -> Result<(),
     if !build.is_in(&release) {
         return Err(failed("not_put", &[("folder", &shown(&release))]));
     }
-    for other in fs::read_dir(&builds)? {
-        let other = other?;
-        let name = other.file_name();
-        if other.file_type()?.is_dir()
-            && name != digest
-            && Some(&*name) != before.map(AsRef::as_ref)
-        {
-            fs::remove_dir_all(other.path())?;
-        }
-    }
-    Ok(())
+    Ok(true)
 }
 
 /// A folder beside the builds, so that a rename can move one there. It goes with what is returned.
@@ -697,6 +717,9 @@ fn keep(folder: &Path, kept: &Path, names: &[String]) -> io::Result<()> {
 
 /// Renames a whole build to `kept`, with its sums, and with every byte of it on the drive first.
 /// Without that, a power cut soon after an update can leave programs that are empty.
+///
+/// What was at `kept` is damaged, a part of a build, or runs no longer. It may still be in use, so
+/// both change places in one step and it is deleted afterwards.
 fn put(ready: &Path, kept: &Path, names: &[String]) -> io::Result<()> {
     let sums = sums(ready, names)?;
     fs::write(ready.join(&UPDATES.programs.sums), sums)?;
@@ -704,8 +727,20 @@ fn put(ready: &Path, kept: &Path, names: &[String]) -> io::Result<()> {
         File::open(program?.path())?.sync_all()?;
     }
     File::open(ready)?.sync_all()?;
+    let above = || File::open(kept.parent().unwrap_or(kept))?.sync_all();
+    if kept.exists() {
+        if renameat_with(CWD, ready, CWD, kept, RenameFlags::EXCHANGE).is_ok() {
+            above()?;
+            let _ = fs::remove_dir_all(ready); // the new one is in place
+            return Ok(());
+        }
+        // This drive cannot do that.
+        let mut before = ready.as_os_str().to_owned();
+        before.push(".before");
+        fs::rename(kept, before)?;
+    }
     fs::rename(ready, kept)?;
-    File::open(kept.parent().unwrap_or(kept))?.sync_all()
+    above()
 }
 
 /// Makes `path` a link to `to` in one step, whatever file or link was there.
@@ -734,5 +769,25 @@ fn last_line(said: &str) -> String {
     match said.trim().lines().last() {
         Some(line) => line.trim().chars().take(200).collect(),
         None => of_updates("silent", &[]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_build_and_a_damaged_one_change_places_in_one_step() {
+        let folder = tempfile::tempdir().unwrap();
+        let (ready, kept) = (folder.path().join("ready"), folder.path().join("kept"));
+        for (place, content) in [(&ready, "whole"), (&kept, "damaged")] {
+            fs::create_dir(place).unwrap();
+            fs::write(place.join("jarvis-ctl"), content).unwrap();
+        }
+        put(&ready, &kept, &["jarvis-ctl".to_owned()]).unwrap();
+        assert_eq!(fs::read(kept.join("jarvis-ctl")).unwrap(), b"whole");
+        // Two renames, with nothing at `kept` in between, would have left `ready.before`.
+        let left: Vec<_> = fs::read_dir(folder.path()).unwrap().collect();
+        assert_eq!(left.len(), 1);
     }
 }

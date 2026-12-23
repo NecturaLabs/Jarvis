@@ -105,6 +105,27 @@ checkout has none.
 The file finds damage. It does not stop somebody who can write to the folder: the attestation says where a download came
 from, before it is unpacked.
 
+## Amended 2026-12-23: a damaged program is not started, and the repair needs neither it nor Python
+
+Python is about to go, and with it what takes over when the program behind `jarvisctl` is broken. So the script that starts
+`jarvisctl` compares that program with its `SHA256SUMS`, and the host compares each other program before it starts it.
+
+- **It starts nothing in place of a damaged program.** It names the command to run and ends with 127. The units of the voice
+  service and the speech models have `RestartPreventExitStatus=2 127`, for another try would end the same.
+- **It reads the program only when it has to:** when its size, inode or times changed since it was last found whole, and once
+  after each start of the PC. What a drive loses while the PC runs is noticed after the next start. That costs less than the
+  try with `--version` it replaces (median 6.6 ms for `jarvisctl --version`, 7.4 ms before), and 12 ms when it reads.
+- **`install.sh --programs` repairs, in shell alone.** It works out the digest of the sources itself and takes, in this order:
+  the right build if it is on this PC and only a link is wrong; the published build, fetched by a whole build that is kept
+  (`jarvis-ctl repair`), else by the shell with the same checks as above; Cargo. Whole programs ask nobody.
+- **A build changes places in one step.** The checkout runs the new build before the damaged one is moved away, and an update
+  swaps the two with one rename. A stop, a kill or a full disk leaves the build that was in use, or the right one. Programs that
+  Cargo made in `host-rs/target/release/` give way to links one by one, each of them whole. A drive that
+  cannot swap two names gets two renames from an update, as before.
+- A repair deletes no other build, since a service may still use it, and it holds the lock of an update meanwhile.
+
+What Cargo builds in the checkout still has no sums, so damage to it is noticed only when it no longer runs.
+
 ## Related
 
 - [ADR 0070](0070-the-web-server-moves-to-rust.md): the digest of the sources

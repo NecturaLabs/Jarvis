@@ -2,6 +2,7 @@
 Python where that cannot run.
 """
 
+import hashlib
 import os
 import pty
 import signal
@@ -228,6 +229,170 @@ def test_the_program_that_was_tried_is_the_one_that_starts(command: Path) -> Non
     assert _run(command, "logs")[1] == 5
     assert current.readlink() == Path("broken")
     assert _run(command, "logs")[1] == 6
+
+
+SAID = "jarvisctl: its program is damaged. Repair it with: bash "
+
+
+def _with_sums(command: Path, digest: str = "one", text: str = RUST) -> Path:
+    """Return the program of a build with its sums, as an update puts it into the checkout."""
+    builds, link = command.parents[2] / "host-rs" / "target" / "programs", _rust(command)
+    program = _program(builds / digest / "jarvis-ctl", text)
+    found = hashlib.sha256(program.read_bytes()).hexdigest()
+    others = f"{'0' * 64}  jarvis-engine\n", f"{'1' * 64}  not-jarvis-ctl\n"
+    sums = f"{others[0]}{found}  jarvis-ctl\n{others[1]}"
+    (program.parent / "SHA256SUMS").write_text(sums, encoding="ascii")
+    (builds / "current").unlink(missing_ok=True)
+    (builds / "current").symlink_to(digest)
+    link.unlink(missing_ok=True)
+    link.symlink_to("../programs/current/jarvis-ctl")
+    return program
+
+
+def _refusal(command: Path, *words: str) -> tuple[int, str, str]:
+    done = subprocess.run(
+        [command, *words], capture_output=True, text=True, check=False, timeout=20, env={}
+    )
+    return done.returncode, done.stdout, done.stderr
+
+
+def _change(program: Path, how: str) -> None:
+    """Do to a program what a drive, or a stop in the middle of a copy, does."""
+    whole = program.read_bytes()
+    match how:
+        case "one byte":
+            program.write_bytes(whole.replace(b"rust", b"rusT"))
+        case "cut short":
+            program.write_bytes(whole[:-9])
+        case "empty":
+            program.write_bytes(b"")
+        case "no file":
+            program.unlink()
+        case "no right to run it":
+            program.chmod(0o600)
+        case "no line in the sums":
+            (program.parent / "SHA256SUMS").write_text(f"{'0' * 64}  jarvis-web\n", "ascii")
+        case _:
+            (program.parent / "SHA256SUMS").write_bytes(b"")
+
+
+DAMAGE = [
+    "one byte",
+    "cut short",
+    "empty",
+    "no file",
+    "no right to run it",
+    "no line in the sums",
+    "empty sums",
+]
+
+
+@pytest.mark.parametrize("how", DAMAGE)
+def test_a_damaged_program_is_not_started_and_nothing_is_in_its_place(
+    command: Path, how: str
+) -> None:
+    _change(_with_sums(command), how)
+
+    for words in (["run"], ["--agent", "status"], []):
+        code, said, wrong = _refusal(command, *words)
+        assert (code, said) == (127, "")
+        assert wrong == f'{SAID}"{command.parents[2]}/install.sh" --programs\n'
+    # What mends it is Python's, as long as that is there.
+    for word in ("update", "doctor", "restart"):
+        assert _refusal(command, word)[0] == 6
+
+    _with_sums(command)
+    assert _run(command, "logs")[1] == 5
+
+
+def test_what_the_repair_line_says_can_be_run_as_it_is(command: Path) -> None:
+    _change(_with_sums(command), "one byte")
+    (command.parents[2] / "install.sh").write_text('echo "mended $*"\n', encoding="utf-8")
+
+    _, _, wrong = _refusal(command, "logs")
+
+    line = wrong.partition("Repair it with: ")[2]
+    done = subprocess.run(
+        ["/bin/sh", "-c", line],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert done.stdout == "mended --programs\n"
+
+
+def _noted(program: Path) -> bool:
+    """Say whether the program is known to be whole, once it is old enough for that."""
+    until = time.monotonic() + 10
+    note = program.parent / ".whole"
+    while not note.exists() and time.monotonic() < until:
+        time.sleep(0.2)
+        assert _run(program.parents[4] / ".venv" / "bin" / "jarvisctl", "logs")[1] == 5
+    return note.exists()
+
+
+def test_a_whole_program_is_read_again_only_when_something_changed(command: Path) -> None:
+    program = _with_sums(command)
+    assert _run(command, "logs")[1] == 5
+    assert not (program.parent / ".whole").exists()  # too new: it could change unseen
+    assert _noted(program)
+    note = program.parent / ".whole"
+    known = note.read_text("ascii")
+
+    boot, rest = known.split(" ", 1)
+    note.write_text(f"{'0' * len(boot)} {rest}", "ascii")  # as after a start of the PC
+    assert _run(command, "logs")[1] == 5
+    assert note.read_text("ascii") == known
+
+    # The same size and time of writing: the kernel's own time of the change still tells.
+    was = program.stat()
+    _change(program, "one byte")
+    os.utime(program, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert (program.stat().st_size, program.stat().st_mtime_ns) == (was.st_size, was.st_mtime_ns)
+    assert _refusal(command, "logs")[0] == 127
+
+
+def test_a_program_that_is_known_is_not_read(command: Path) -> None:
+    """The note is what saves the time, so one that says these sums are right is believed."""
+    program = _with_sums(command)
+    assert _noted(program)
+    sums = program.parent / "SHA256SUMS"
+    wrong = "f" * 64
+    found = hashlib.sha256(program.read_bytes()).hexdigest()
+    sums.write_text(sums.read_text("ascii").replace(found, wrong), "ascii")
+    assert _refusal(command, "logs")[0] == 127  # the note is about these sums, too
+    note = program.parent / ".whole"
+    note.write_text(note.read_text("ascii").replace(found, wrong), "ascii")
+    assert _run(command, "logs")[1] == 5
+
+
+def test_a_folder_that_takes_no_note_changes_nothing(command: Path) -> None:
+    program = _with_sums(command)
+    (program.parent / ".whole").mkdir()
+    time.sleep(2.1)
+    for _ in range(2):
+        assert _run(command, "logs")[1] == 5
+
+
+def test_an_update_that_turns_the_link_meanwhile_is_no_damage(command: Path) -> None:
+    """The first look falls on a build that is being taken away, the second on the new one."""
+    old, current = _with_sums(command, "old"), _rust(command).parents[1] / "programs" / "current"
+    _with_sums(command, "new")
+    current.unlink()
+    current.symlink_to("old")
+    old.unlink()
+    os.mkfifo(old, 0o700)  # the look at it lasts until something is written
+
+    with subprocess.Popen([command, "logs"], stdout=subprocess.PIPE, text=True, env={}) as started:
+        with old.open("w", encoding="ascii") as looked_at:
+            current.unlink()
+            current.symlink_to("new")
+            looked_at.write("a part")
+        said, _ = started.communicate(timeout=20)
+
+    assert (started.returncode, said.split()[0]) == (5, "rust")
 
 
 @pytest.mark.parametrize("change", ["open to all", "open to a group", "led outside"])

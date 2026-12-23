@@ -177,15 +177,23 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. The script
 [`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
-that name, starts it, and starts Python where it cannot run. `update`, `doctor` and `restart` always go to Python there, so
+that name, starts it, and starts Python where there is none. `update`, `doctor` and `restart` always go to Python there, so
 that a broken program never keeps an install from being mended.
-It starts the program only when that says its version within two seconds, and only in the `.venv` of a checkout: the
-checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
+It starts the program only in the `.venv` of a checkout: the checkout, the program and every folder between them belong to
+the user, and no one else, a group included, may write there.
+
+The program must also be the one that was put there, by the `SHA256SUMS` beside it. Where it is not, the script starts
+nothing, says to run `install.sh --programs` and ends with 127, for which systemd does not start a service again. A program
+that was found whole is noted in `.whole` beside it, with its size, inode and times and the start of the PC, and read again
+once one of them changed. A build without sums, such as one that Cargo made in the checkout, has to say its version within
+two seconds instead, and Python takes over when it does not.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
   journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory` and `unload`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+- `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
+  --programs` asks it of a whole build that is kept beside a damaged one.
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
   ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).

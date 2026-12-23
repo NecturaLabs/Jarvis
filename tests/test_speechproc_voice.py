@@ -374,7 +374,7 @@ def test_the_unit_has_the_voice_services_limits_and_comes_back_after_a_crash() -
     assert "SystemCallArchitectures=native" in lines
     assert "StartLimitIntervalSec=0" in lines
     assert "Restart=on-failure" in lines
-    assert "RestartPreventExitStatus=2" in lines
+    assert "RestartPreventExitStatus=2 127" in lines
     assert "Environment=PIPEWIRE_REMOTE=/nonexistent" in lines
     assert "UMask=0077" in lines  # it writes nothing for the owner, unlike the voice service
 

@@ -392,6 +392,78 @@ def test_a_build_from_before_the_sums_is_whole_and_gets_them(computer: Computer)
     assert programbuilds.damaged(computer.root)
 
 
+def _renames(monkeypatch: pytest.MonkeyPatch, computer: Computer) -> list[bool]:
+    """Note before and after each rename whether the checkout has all its programs."""
+    there: list[bool] = []
+    release = computer.target / "release"
+
+    def look() -> None:
+        there.append(all((release / name).is_file() for name in NAMES))
+
+    swapped, rename = programbuilds._swapped, Path.rename
+
+    def looked_at(one: Path, other: Path) -> bool:
+        look()
+        done = swapped(one, other)
+        look()
+        return done
+
+    def renamed(self: Path, target: Path) -> Path:
+        look()
+        done = rename(self, target)
+        look()
+        return done
+
+    monkeypatch.setattr(programbuilds, "_swapped", looked_at)
+    monkeypatch.setattr(Path, "rename", renamed)
+    return there
+
+
+def test_a_damaged_build_and_the_new_one_change_places_in_one_step(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kill between two renames would leave a checkout that has no programs."""
+    damage(computer.target / "release" / NAMES[1])
+    there = _renames(monkeypatch, computer)
+
+    assert computer.obtain("HEAD") == computer.old
+
+    assert there
+    assert all(there)
+    assert not programbuilds.damaged(computer.root)
+    assert {one.name for one in computer.target.iterdir()} == {"programs", "release"}
+
+
+def test_a_drive_that_cannot_swap_gets_the_new_build_too(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(programbuilds, "_RENAME_EXCHANGE", 1 << 30)  # no such way to rename
+    damage(computer.target / "release" / NAMES[1])
+
+    assert computer.obtain("HEAD") == computer.old
+
+    assert not programbuilds.damaged(computer.root)
+    assert computer.runs() == {computer.old}
+    assert {one.name for one in computer.target.iterdir()} == {"programs", "release"}
+
+
+def test_the_way_back_is_kept_whole_though_a_damaged_copy_is_there(computer: Computer) -> None:
+    kept = computer.target / "programs" / computer.old
+    shutil.rmtree(computer.target / "release")
+    write_programs(computer.target / "release", computer.old)
+    damage(kept / NAMES[0])
+
+    assert programbuilds.save(computer.root) == computer.old
+
+    assert programbuilds.Build(NAMES, computer.old).is_in(kept)
+    computer.obtain(computer.second)
+    computer.at(computer.second)
+    programbuilds.use(computer.root, computer.new, computer.old)
+    computer.at(computer.first)
+    programbuilds.use(computer.root, computer.old, computer.new)
+    assert computer.runs() == {computer.old}
+
+
 @pytest.mark.parametrize("said", ["", "x", "\xff", "0" * 64 + "  jarvis-engine\n"])
 def test_sums_that_do_not_name_each_program_vouch_for_none(computer: Computer, said: str) -> None:
     computer.obtain(computer.second)
