@@ -45,6 +45,7 @@ def checkout(tmp_path: Path) -> Path:
         "engine/a",
         "filter/a",
         "gate/a",
+        "logs/a",
         "reports/a",
         "web/a",
     ):

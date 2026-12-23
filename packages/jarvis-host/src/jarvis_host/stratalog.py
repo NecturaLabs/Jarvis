@@ -13,7 +13,8 @@ import threading
 from datetime import datetime
 from typing import TYPE_CHECKING, Final
 
-from jarvis import paths
+from jarvis import contract, paths
+from jarvis.logfiles import FILES
 from jarvis.logline import event, kind
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, flock_exclusive
 from jarvis.secretfile import private_folder
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-FULL_BYTES: Final = 20 * 1024 * 1024  # about half a day of steady use
+FULL_BYTES: Final[int] = FILES["model_log_bytes"]  # about half a day of steady use
 _PIECE: Final = 1024 * 1024
 
 
@@ -53,7 +54,7 @@ def _move(file: Path, full: int) -> None:
         event(
             log,
             "logs.model_log_moved",
-            "The model server's log was full and moved to the log folder",
+            contract.TEXTS["log_files"]["model_log_moved"],
             bytes=moved,
         )
 

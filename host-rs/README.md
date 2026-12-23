@@ -325,6 +325,19 @@ answers.
 | `operations/src/web.rs` | The same tools in the words of Jarvis Web, and as the engine of its chats takes them |
 | `operations/examples/told.rs`, `looked.rs` | Say what the library makes of a case, and compare what it finds on a PC, for a comparison with Python |
 
+## `logs`: the log files
+
+Writes Jarvis's log files for a program that no Python process started
+([ADR 0074](../docs/adr/0074-one-log-format-for-every-program.md)). The head of `logs/src/lib.rs` shows how a program uses it.
+
+| File | Holds |
+|---|---|
+| `logs/src/lib.rs` | `LogFiles`: opens the files for a program, and gives the places its lines go to |
+| `logs/src/line.rs` | One line: what may be in it, in Python's order |
+| `logs/src/files.rs` | The files of a process by day and size, the share of each account, and the clean-up of old files |
+| `logs/src/model_log.rs` | The model server's log, moved aside once it is large |
+| `logs/examples/written.rs` | Writes what `tests/test_log_program.py` says, which compares the files with Python's. Never installed. |
+
 ## `model`, `records`, `pictures`: what every request needs
 
 Libraries for whoever runs a request with the engine: Jarvis Web, and Jarvis on this PC.
@@ -378,6 +391,7 @@ uv run pytest -p rust_persona_plugin tests/test_persona.py tests/test_owner.py
 uv run pytest tests/test_persona_program.py
 uv run pytest -p rust_calc_plugin tests/test_calc.py
 uv run pytest tests/test_rustcalc.py
+JARVIS_LOG_PROGRAM=$PWD/host-rs/target/release/examples/written uv run pytest tests/test_log_program.py
 uv run python tools/engine_tests.py
 ~~~
 
