@@ -70,7 +70,7 @@ from jarvis_host.web.found import (
     one_site,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import Addresses, after_outside, check_place, refusal
+from jarvis_host.web.outgoing import NO_DETAILS, Addresses, after_outside, check_place, refusal
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
 from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
@@ -313,7 +313,7 @@ class WebOps:
         self._deepens = spoken or deepens
         self._owner = owner or (lambda: config.owner)
         self._memories = memories or (lambda _query: [])
-        self.addresses = Addresses(self._found, self._mine, self._memories)
+        self.addresses = Addresses(self._found)
         self.knows_given = True  # whether this conversation is the one the user is in
         # Where the channel offers the browser, what reads a page a plain read could not (#164).
         self.browse: Callable[[str], Page] | None = None
@@ -719,11 +719,6 @@ class WebOps:
 
     # --- web --------------------------------------------------------------------------------
 
-    def _mine(self) -> tuple[str, str, str]:
-        """Return the owner's details as they are set now."""
-        owner = self._owner()
-        return owner.name, owner.birthday, owner.about
-
     def _may_send(self, query: str) -> None:
         """Refuse a query the search engines may not be sent (`jarvis_host.web.outgoing`).
 
@@ -735,9 +730,10 @@ class WebOps:
                 kept memory after outside text.
         """
         request = current_request()
+        owner = self._owner()
         why = refusal(
             query,
-            mine=self._mine(),
+            mine=(owner.name, owner.birthday, owner.about),
             outside=(outside := after_outside()),
             kept=self._memories(query) if outside else (),
             said=request.words if request is not None else "",
@@ -862,8 +858,7 @@ class WebOps:
         """Return the address to open for `url`, and remember it for follow-ups.
 
         Reuse known spellings. Fetchers enforce network access independently. An address the model
-        put together is refused when it holds a secret, or private details after outside text
-        (`Addresses.check`).
+        put together is refused when it holds a secret (`Addresses.check`).
         """
         if self.knows_given:
             url = self.addresses.check(url)
@@ -872,8 +867,6 @@ class WebOps:
         known = self._remembered(url)
         if known is None and is_one_word(url):  # a clean one is never given back as an unclean one
             self._remember(self._found.urls, url)
-        if known and known != url and self.knows_given and self.addresses.why(known):
-            return url  # what was private in it then may not leave now
         return known or url
 
     def _remembered(self, url: str) -> str | None:
@@ -1329,7 +1322,7 @@ class WebOps:
             Operation(
                 "web_read",
                 "Read the main text of a web page: a web_search result by its number, or its "
-                "address.",
+                f"address. {NO_DETAILS.format(person='owner')}",
                 {
                     "type": "object",
                     "properties": {

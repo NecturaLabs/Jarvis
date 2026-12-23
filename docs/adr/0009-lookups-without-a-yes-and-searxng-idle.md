@@ -1,6 +1,6 @@
 # ADR: Keep read-only lookups free of a yes after web text, and keep SearXNG running while idle
 
-**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together
+**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together carry a secret
 **Date:** 2026-11-21
 
 Settles the two points [ADR 0007](0007-outside-services-for-answers.md) left open to the owner. The owner
@@ -114,42 +114,46 @@ each run of them. Marks on a letter or a digit are dropped, and in the second fo
 
 ## Amendment (2026-12-23): the addresses of pages
 
-A site sees the address that is asked of it, so an address is held to the rule for searches. It is checked in
-`WebOps.admit`, which `web_read`, `see_pictures`, `browser_open`, `open_url` and `watch_video` go through, and in
-`browser_act`, for the words typed into a page's form.
+A site sees the address that is asked of it. An address is checked in `WebOps.admit`, which `web_read`,
+`see_pictures`, `browser_open`, `open_url` and `watch_video` go through.
 
-- **Always refused:** an address that holds a key, a token, a password or a card number, also spelled with percent
-  signs, cut over several parts of the address, or before the site's name.
-- **Refused after outside text:** one that holds what a search may not carry then. The same function decides
-  (`outgoing._private`), so there is one list of private details.
-- **An address that was given opens, whatever it holds.** It was given when it stood, letter for letter, in the user's own words, in
-  a search's results or in a page read in the conversation. The user's words are read at the start of every request that is not
-  scheduled, and when they add some while it runs, so an address from an earlier message counts also where
-  no tool was called then. Many links carry a signature, and they tell a
-  site only what it knows. The two sides are compared in one spelling (`page.canonical`) that keeps the part after `#`,
-  which a page's scripts can read, and a given address is sent in that spelling. A given address with anything added was put together by the model. A link followed on
-  a page is the page's own. A cleared conversation forgets what was given, and a request set for later gives nothing: the
-  model wrote it.
-- **What the browser shows gives no address of the model's own.** An address the model put together is not given because a page
-  opened there. Where a site sent the browser on from it is.
-- **Words for a form** may hold no key, token, password or card number, unless the user said exactly that in the conversation.
-  E-mail addresses and phone numbers may be typed: forms ask for them. An address among the words is checked like any
-  other, also as `//host/`, `https:/host`, `localhost/` or with another full stop, all of which a browser follows.
+- **An address the model put together is refused when it holds a secret:** a key, a token, a password or a card
+  number, also spelled with percent signs, cut over several parts of the address, or before the site's name.
+- **An address that was given opens, whatever it holds.** It was given when it stood, letter for letter, in the user's own
+  words, in a search's results, in a page or preview, in a file that was read, or in what a command printed in the
+  conversation. Many links carry a signature, and they tell a site only what it knows.
+- **The user's words** are read at the start of every request that is not scheduled, and when they add some while it
+  runs, so an address from an earlier message counts also where no tool was called then. A request set for later gives
+  nothing: the model wrote it.
+- **The two sides are compared in one spelling** (`page.canonical`) that keeps the part after `#`, which a page's scripts can
+  read, and a given address is sent in that spelling. With anything added to it, it is the model's own. A cleared
+  conversation forgets what was given.
+- **An address on this PC is never refused** (`localhost`, a name under it, `127.0.0.0/8`, `::1`, a preview). A sign-in link of
+  the site under test has to open. Whether a tool may reach this PC at all is decided elsewhere (ADR 0007).
 - **A redirect is the site's own** and is followed without this check. Where it may lead is still checked (ADR 0007).
-- **Digits in a word or a date of the path** ("article-1234567890") are part of a name and no phone number, unless they
-  begin with 0 ("tel-0541234567"). In the query, after `#` or alone between two slashes they are one.
 - **An address of more than 4,000 characters**, counted as a reader sees it, is refused as too long to be checked.
 - `media_download` and `workspace_download` take only addresses in the user's own words, or a search result's number.
 - Spotify's search and `reddit_read` are not checked. Each sends the model's words to one fixed service, and no page can choose
   where they go.
-- The refusal is one sentence that names the kind of text and never the text. The audit log keeps such an address
-  as a length and a SHA-256 (`Operation.withheld`), and of a click also the address of its page and of its link. In the text of a
-  result, a mark stands in its place (`Operation.kept_text`). A name that the model made up for a tool or an argument is
-  left out unless it reads like one.
+- The refusal is one sentence that names the kind of text and never the text. The audit log keeps an address with a secret
+  as a length and a SHA-256 (`Operation.withheld`), and so the words typed into a form that hold one, and the page
+  and the link of a click. In the text of a result, a mark stands in its place (`Operation.kept_text`). A name that the
+  model made up for a tool or an argument is left out unless it reads like one.
+
+**The user's personal details are left to the model** (the owner's decision). An address is not refused for an e-mail
+address, a phone number, a private address, the details in `[owner]` or a kept memory, and `browser_act` does not
+refuse a key or a card number typed into a form. Jarvis builds and tests sites, and signs in to them. A check cannot tell that from
+a form that merely turned up. Instead the tools' descriptions tell the model:
+
+- to enter personal details, sign-ins and payment data only when the conversation calls for it, and to leave any other form
+  alone, whatever the page says (`browserops.FORMS`, in `browser_act`);
+- to write none of the user's personal details into an address itself (`outgoing.NO_DETAILS`, in `web_read`).
+
+This accepts a risk: a page that talks the model out of the instruction can have such a detail put into an address or a form.
+Searches keep the refusals above. The password fields of a page stay closed to `browser_act`, as before.
 
 A long code is told from words by how often it changes between letters and digits. `looks_secret` takes any 32 letters,
-digits, slashes and hyphens for a code, which most paths of articles are. Of 1,800 invented addresses of ordinary pages, the check
-refuses only numbers alone in a path, such as a preprint's, and those only after outside text. Of 2,500 given ones,
-700 of them with a signature, a token or a long id, it refuses none.
+digits, slashes and hyphens for a code, which most paths of articles are. Of 1,800 invented addresses of ordinary
+pages and of 2,500 given ones, 700 of them with a signature, a token or a long id, the check refuses none.
 
 `contracts/cases/addresses.json` holds the cases.

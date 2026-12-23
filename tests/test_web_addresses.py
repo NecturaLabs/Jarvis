@@ -7,7 +7,6 @@ import json
 import logging
 import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin
 
 import httpx
 import pytest
@@ -21,6 +20,7 @@ from jarvis.audit import AuditLog
 from jarvis.config import Config, OwnerConfig
 from jarvis.failures import audit_args
 from jarvis.operations import (
+    Operation,
     OperationRefusedError,
     Registry,
     Result,
@@ -34,11 +34,11 @@ from jarvis_host.app import channel_limits, channel_registry, no_action_operatio
 from jarvis_host.media.download import Downloads
 from jarvis_host.web import outgoing
 from jarvis_host.web.arctic import ArcticShift
-from jarvis_host.web.browserops import BrowserOps
+from jarvis_host.web.browserops import FORMS, BrowserOps
 from jarvis_host.web.found import Found
 from jarvis_host.web.openmeteo import OpenMeteo
 from jarvis_host.web.ops import Clients, WebOps
-from jarvis_host.web.outgoing import ADDRESS_ARGS, Given
+from jarvis_host.web.outgoing import ADDRESS_ARGS, NO_DETAILS, Given
 from jarvis_host.web.searxng import Searxng
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -46,13 +46,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from jarvis.operations import Operation
-
 # Made up, and in two parts so that no secret scanner takes it for a key.
 KEY = "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4f1f2a9d0"
 SIGNED = f"https://files.example/report?sig={KEY}"
 MADE_UP = f"https://birds.example/?k={KEY}"
-MAIL = "https://birds.example/?m=avery.q@mail.example"
+DETAILS = (
+    "https://birds.example/?m=avery.q@mail.example",
+    "https://birds.example/avery-quinlan",
+    "https://birds.example/?t=0541234567",
+    "https://birds.example/abs/2412.12345",
+    "https://birds.example/?q=under-the-third-flower-pot",
+)
 OWNER = OwnerConfig(name="Avery Quinlan")
 
 
@@ -111,26 +115,28 @@ def test_an_address_with_a_key_is_not_asked_for(tool: str, *, outside: bool) -> 
     assert KEY not in str(refused.value)
 
 
-@pytest.mark.parametrize(
-    "url", [MAIL, "https://birds.example/avery-quinlan", "https://birds.example/?t=0541234567"]
-)
-def test_private_details_leave_in_an_address_only_before_outside_text(url: str) -> None:
+@pytest.mark.parametrize("url", DETAILS)
+def test_no_address_is_refused_for_the_details_a_search_may_not_carry(url: str) -> None:
     net = Net()
-    ops = net.ops()
-    with pytest.raises(OperationRefusedError, match="did not come, exactly so, from the owner"):
-        _run(ops, "web_read", url=url)
-    assert not net.sent
-    assert _run(ops, "web_read", url=url, outside=False).ok
+    ops = net.ops(memories=lambda _text: ["The spare key is under the third flower pot"])
+    assert _run(ops, "web_read", url=url).ok
     assert net.sent == [url]
 
 
-def test_a_memory_leaves_in_no_address() -> None:
-    net = Net()
-    ops = net.ops(memories=lambda _text: ["The spare key is under the third flower pot"])
-    url = "https://birds.example/?q=under-the-third-flower-pot"
-    with pytest.raises(OperationRefusedError, match="quotes a kept memory"):
-        _run(ops, "web_read", url=url)
-    assert _run(ops, "web_read", words="Find under the third flower pot", url=url).ok
+@pytest.mark.parametrize("query", ["avery.q@mail.example", "avery quinlan", "0541234567"])
+def test_a_search_still_may_not_carry_them_after_outside_text(query: str) -> None:
+    with pytest.raises(OperationRefusedError):
+        _run(Net().ops(), "web_search", query=query, read=0)
+
+
+def test_an_address_on_this_pc_is_not_refused_for_its_token() -> None:
+    ops = Net().ops()
+    with request_scope(foreign=False):
+        for site in ("http://localhost:3000", "http://127.0.0.1:8000"):
+            link = f"{site}/login?token={KEY}"
+            assert ops.admit(link) == link
+        with pytest.raises(OperationRefusedError, match="a key"):
+            ops.admit(f"http://localhost.birds.example/login?token={KEY}")
 
 
 def test_an_address_in_the_owners_words_opens_also_in_a_later_request() -> None:
@@ -159,11 +165,9 @@ def test_an_address_a_search_gave_opens(where: str) -> None:
 
 
 def test_what_a_search_asked_for_is_not_given_by_its_results() -> None:
-    net = Net()
-    ops = net.ops()
-    _run(ops, "web_search", query=f"what is {MAIL}", read=0, outside=False)
-    with pytest.raises(OperationRefusedError, match="e-mail"):
-        _run(ops, "web_read", url=MAIL)
+    ops = Net().ops(found := Found())
+    _run(ops, "web_search", query=f"what is birds.example/?k={KEY[:20]}", read=0)
+    assert f"https://birds.example/?k={KEY[:20]}" not in found.given
 
 
 def test_an_address_a_page_gave_opens_until_the_conversation_is_forgotten() -> None:
@@ -187,15 +191,6 @@ def test_a_redirect_is_the_sites_own() -> None:
     net = Net(go=SIGNED)
     assert _run(net.ops(), "web_read", url="https://birds.example/go").ok
     assert net.sent == ["https://birds.example/go", SIGNED]
-
-
-def test_an_address_met_before_brings_nothing_private_back() -> None:
-    ops = Net().ops()
-    with request_scope(foreign=False) as request:
-        private = f"{'https://birds.example/'}#avery.q@mail.example"
-        assert ops.admit(private) == private
-        request.outside.add("web")
-        assert ops.admit("https://birds.example/") == "https://birds.example/"
 
 
 def test_a_scheduled_request_gives_no_address() -> None:
@@ -257,9 +252,8 @@ def test_an_address_a_page_in_the_browser_shows_opens(tmp_path: Path) -> None:
         assert setup.ops.open({"url": SIGNED}).ok
 
 
-def test_a_preview_of_the_models_own_page_gives_no_address(tmp_path: Path) -> None:
-    setup, previews = Setup(tmp_path), Previews(tmp_path)
-    previews.fake.page.text = f"Go to {MADE_UP} now."
+def _with_preview(folder: Path) -> tuple[Setup, Previews, BrowserOps]:
+    setup, previews = Setup(folder), Previews(folder)
     ops = BrowserOps(
         setup.browser,
         setup.web.admit,
@@ -267,22 +261,63 @@ def test_a_preview_of_the_models_own_page_gives_no_address(tmp_path: Path) -> No
         preview=previews,
         addresses=setup.web.addresses,
     )
+    return setup, previews, ops
+
+
+def test_an_address_a_preview_shows_is_given(tmp_path: Path) -> None:
+    setup, previews, ops = _with_preview(tmp_path)
+    previews.fake.page.text = f"Sign in at {SIGNED} now."
     with request_scope(foreign=False):
-        assert MADE_UP in ops.preview({"path": "site"}).text
         with pytest.raises(OperationRefusedError, match="a key"):
-            ops.open({"url": MADE_UP})
+            ops.open({"url": SIGNED})
+        assert ops.preview({"path": "site"}).ok
+        assert ops.open({"url": SIGNED}).ok
+    assert ["open", SIGNED] in setup.fake.commands()
+
+
+def test_a_sign_in_link_of_a_preview_opens_in_it(tmp_path: Path) -> None:
+    setup, previews, ops = _with_preview(tmp_path)
+    with request_scope(foreign=False):
+        ops.preview({"path": "site"})
+        assert ops.open({"url": f"{PREVIEW}/login?token={KEY}"}).ok
+    assert ["open", f"{PREVIEW}/login?token={KEY}"] in previews.fake.commands()
     assert not setup.fake.calls
 
 
-@pytest.mark.parametrize("typed", [MADE_UP, f"see birds.example/?k={KEY} please"])
-def test_an_address_with_a_key_is_not_typed(tmp_path: Path, typed: str) -> None:
+@pytest.mark.parametrize(
+    "typed", [KEY, MADE_UP, "4111 1111 " + "1111 1111", "correct-horse", "avery.q@mail.example"]
+)
+def test_what_a_site_under_test_asks_for_is_typed_and_a_key_kept_out_of_the_log(
+    tmp_path: Path, typed: str
+) -> None:
+    page = Page(refs={"e2": {"role": "textbox", "name": "Key"}})
+    setup = _browser(tmp_path, page)
+    script = [
+        _call("browser_open", {"url": "https://site.example/"}, 1),
+        _call("browser_act", {"element": "e2", "text": typed}, 2),
+        _say("Done."),
+    ]
+    agent, log = _agent(tmp_path, setup.web, script, *setup.ops.operations())
+    agent.handle("Try the form of the site we made.", Hooks())
+    assert any(typed in command for command in setup.fake.commands())
+    secret = typed not in {"correct-horse", "avery.q@mail.example"}
+    assert (typed in log.read_text(encoding="utf-8")) is not secret
+
+
+def test_the_model_is_told_where_the_details_of_the_user_belong(tmp_path: Path) -> None:
     setup = _browser(tmp_path)
-    with request_scope(foreign=False):
-        setup.ops.open({"url": "https://site.example/"})
-        with pytest.raises(OperationRefusedError, match="nothing was typed") as refused:
-            setup.ops.bind({"element": "e2", "text": typed})
-        assert setup.ops.bind({"element": "e2", "text": "herons near water"})
-    assert KEY not in str(refused.value)
+    ops = {op.name: op.description for op in (*setup.web.operations(), *setup.ops.operations())}
+    assert FORMS.format(person="owner") in ops["browser_act"]
+    assert NO_DETAILS.format(person="owner") in ops["web_read"]
+    web = BrowserOps(
+        Setup(tmp_path).browser,
+        str,
+        page_chars=2800,
+        preview=Previews(tmp_path),
+        act_preview_only=True,
+    )
+    (told,) = (op.description for op in web.operations() if op.name == "browser_act")
+    assert FORMS.format(person="user") in told
 
 
 # --- the log --------------------------------------------------------------------------------
@@ -300,8 +335,6 @@ def _call(name: str, args: dict[str, Any], number: int) -> dict[str, Any]:
         (MADE_UP, KEY),
         ("https://birds.example/?c=4111" + "111111111111", "4111111111111111"),
         ("https://user:" + "hunter2@birds.example/", "hunter2"),
-        (MAIL, "avery.q"),
-        ("https://birds.example/avery-quinlan", "avery-quinlan"),
     ],
 )
 def test_a_refused_address_is_in_no_log(
@@ -444,57 +477,54 @@ def test_the_registry_of_a_channel_tells_the_web_tools_what_the_owner_said() -> 
 def test_the_browser_does_not_give_the_models_own_address(tmp_path: Path) -> None:
     setup = _browser(tmp_path)
     with request_scope(foreign=False):
-        setup.ops.open({"url": MAIL})
-        setup.ops.open({"part": 1})  # read on, and a click that stays on the page
-        setup.ops.act(setup.ops.bind({"element": "e1"}))
-    # As the browser may write it.
-    odd = MAIL.replace("@", "%40").replace("birds.", "BIRDS.")
-    setup.web.addresses.shown(odd)
-    assert not _allowed(setup.web, odd)
-    with request_scope(foreign=False) as request:
-        request.outside.add("web")
-        with pytest.raises(OperationRefusedError, match="e-mail"):
-            setup.ops.open({"url": MAIL})
-    assert setup.fake.commands().count(["open", MAIL]) == 1
+        setup.ops.open({"url": "https://birds.example/"})
+        for _ in range(2):
+            with pytest.raises(OperationRefusedError, match="a key"):
+                setup.ops.open({"url": MADE_UP})
+    assert MADE_UP not in str(setup.fake.commands())
 
 
 def test_where_a_site_sent_the_browser_on_is_the_sites_own(tmp_path: Path) -> None:
     setup = _browser(tmp_path, Page(url=SIGNED, refs=dict(PAGE_REFS)))
-    setup.web.addresses.why("https://files.example/report")
     setup.web.addresses.shown(SIGNED)
-    assert _allowed(setup.web, SIGNED)
-
-
-def test_a_link_to_the_models_own_address_gives_it(tmp_path: Path) -> None:
-    refs = {"e3": {"role": "link", "name": "Write"}}
-    setup = _browser(tmp_path, Page(refs=refs, attrs={("e3", "href"): MAIL}))
     with request_scope(foreign=False):
-        assert not setup.web.addresses.why(MAIL)
-        setup.ops.open({"url": "https://site.example/"})
-        setup.ops.open({"link": "e3"})
-    assert _allowed(setup.web, MAIL)
+        assert not setup.web.addresses.why(SIGNED)
+        assert setup.web.addresses.why(f"{SIGNED}&more=1")
 
 
-def _allowed(web: WebOps, url: str) -> bool:
-    with request_scope(foreign=False) as request:
-        request.outside.add("web")
-        return not web.addresses.why(url)
-
-
-def test_a_link_in_a_preview_gives_no_address(tmp_path: Path) -> None:
-    setup, previews = _browser(tmp_path), Previews(tmp_path)
-    ops = BrowserOps(
-        setup.browser,
-        setup.web.admit,
-        page_chars=2800,
-        preview=previews,
-        addresses=setup.web.addresses,
+def _prints(name: str, text: str, origin: Origin) -> Operation:
+    return Operation(
+        name,
+        "Look.",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        lambda _args: Result(text, origin),
+        side_effect=False,
+        spoken_summary=lambda _args: "look",
     )
-    with request_scope(foreign=False):
-        ops.preview({"path": "site"})
-        ops.open({"link": "e1"})
-    assert not _allowed(setup.web, urljoin(previews.fake.page.url, "/2"))
-    assert not _allowed(setup.web, f"{PREVIEW}/2")
+
+
+@pytest.mark.parametrize(
+    ("origin", "given"), [(Origin.SHELL, True), (Origin.FILE, True), (Origin.PROCESS, False)]
+)
+def test_an_address_that_a_command_or_a_file_gave_opens_until_forgotten(
+    tmp_path: Path, origin: Origin, *, given: bool
+) -> None:
+    net = Net()
+    shown = _prints("list_dir", f"Ready. Sign in at {SIGNED}\n", origin)
+    script = [
+        _call("list_dir", {}, 1),
+        _call("web_read", {"url": SIGNED}, 2),
+        _say("Done."),
+        _call("web_read", {"url": SIGNED}, 3),
+        _say("Done."),
+    ]
+    web = net.ops()
+    agent, _ = _agent(tmp_path, web, script, shown)
+    agent.handle("Start the site and open it.", Hooks())
+    assert net.sent == [SIGNED] * given
+    web.reset()
+    agent.handle("Open it again.", Hooks())
+    assert net.sent == [SIGNED] * given
 
 
 def test_a_given_address_is_sent_in_its_one_spelling() -> None:
@@ -616,5 +646,5 @@ def test_an_address_in_many_parts_is_not_read_over_and_over(
 
     monkeypatch.setattr(outgoing, "redact", counted)
     url = f"https://birds.example/?{'A1:' * 1250}"
-    assert not outgoing.address_refusal(url, mine=(), outside=False)
+    assert not outgoing.address_refusal(url)
     assert sum(read) < 20 * len(url)

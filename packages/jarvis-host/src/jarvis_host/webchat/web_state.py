@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from jarvis.pictures import Picture
 from jarvis_host.web.ops import REMEMBERED, Found
+from jarvis_host.web.outgoing import Given
 from jarvis_host.web.searxng import MAX_TITLE as MAX_IMAGE_TITLE
 from jarvis_host.web.searxng import ImageHit
 from jarvis_host.webchat.steps import StepTrace
@@ -163,15 +164,18 @@ class WebTurn:
     checkpoint: dict[str, object] | None = None
     covered: int = 0
     work: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # what it had read
+    given: Given = field(default_factory=Given)  # by what it read beside the tools
     remembers: bool = False  # the chat before the request, or its pictures, held outside text
 
     def state(self, words: str) -> str | None:
-        """Return the link state to keep with the chat; the addresses in the user's words are given.
+        """Return the link state to keep with the chat, with the addresses the turn was given.
 
-        They are also where the turn made no call, or was stopped. None changes nothing.
+        They stand in the user's words, or in what its files and commands gave (`given`), also
+        where the turn called no tool that opens one, or was stopped. None changes nothing.
         """
         found = restore_web_state(self.current if self.current is not None else self.previous)
         given = found.given.newest(MAX_GIVEN)
+        found.given.restore(self.given.newest(MAX_GIVEN))
         found.given.read(words)
         return self.current if found.given.newest(MAX_GIVEN) == given else snapshot_web_state(found)
 

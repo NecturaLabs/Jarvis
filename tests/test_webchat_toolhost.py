@@ -27,6 +27,7 @@ from jarvis_host.web import browserops
 from jarvis_host.web.browser import BrowserError
 from jarvis_host.webchat import childio, download, toolhost, webconfig, webfilter
 from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.web_state import restore_web_state
 from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
@@ -549,6 +550,18 @@ def test_the_rust_program_makes_the_web_look_ups_where_the_sandbox_has_it(
     tools = toolhost.program()
     assert tools is not None
     assert (tools.web, tools.spotify, tools.program) == ("rust", "python", str(there))
+
+
+@pytest.mark.parametrize(("origin", "given"), [("shell", True), ("file", True), ("web", False)])
+def test_an_address_that_a_command_or_a_file_gave_is_known_to_the_tools(
+    serve: Callable[..., Host], origin: str, *, given: bool
+) -> None:
+    host = serve()
+    host.next("ready")
+    link = "https://files.example/login?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    heard = [{"origin": origin, "text": f"Ready. Sign in at {link}"}]
+    told = host.call("calculate_nothing", heard=heard)
+    assert (link in restore_web_state(told["web_state"]).given) is given
 
 
 def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> None:

@@ -31,10 +31,11 @@ from jarvis_host.webchat.engine_receipts import Receipts
 from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_shut import SCRATCH
 from jarvis_host.webchat.engine_tools import Described, HostTools, fingerprint
-from jarvis_host.webchat.engine_turn import read_by_engine
+from jarvis_host.webchat.engine_turn import EngineLines, read_by_engine
 from jarvis_host.webchat.sandbox import TOOL_PROGRAM, worker_command
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
+from jarvis_host.webchat.web_state import WebTurn, restore_web_state
 from jarvis_host.webchat.webfilter import Judge, Leaving
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -723,3 +724,21 @@ def test_what_the_user_ruled_out_outlasts_a_check_of_added_words_that_fails(
     limits.steered()
     held()
     assert failed == [1]
+
+
+@pytest.mark.parametrize(("origin", "given"), [("shell", True), ("file", True), ("web", False)])
+def test_an_address_that_a_command_or_a_file_gave_is_kept_with_the_chat(
+    origin: str, *, given: bool
+) -> None:
+    turn = WebTurn()
+    parts = cast("Any", SimpleNamespace(web_turn=turn, checkpoint=None))
+    request = Request(foreign=False, typed="Start the site.")
+    none = cast("Any", None)
+    lines = EngineLines(
+        "a" * 32, parts, none, none, none, none, request, none, none, bool, window=9000
+    )
+    link = "https://files.example/login?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    lines.begin({"heard": [{"origin": origin, "text": f"Ready. Sign in at {link}"}]})
+    state = turn.state("Start the site.")
+    assert (state is not None) is given
+    assert (link in restore_web_state(state or "").given) is given

@@ -939,7 +939,7 @@ class Registry:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
         `leaves` end what they keep running once Jarvis leaves the mode they belong to. `heard` are
-        told the owner's own words of each request.
+        told the owner's own words of each request, and what files and commands gave.
         """
         super().__init__()
         self.web_root = ""
@@ -963,10 +963,13 @@ class Registry:
         for reset in self._resets:
             reset()
 
-    def heard(self, words: str) -> None:
-        """Tell the operations words the owner said or typed, also when none of them is called."""
+    def heard(self, text: str) -> None:
+        """Tell the operations what the owner said or typed, or what a file or a command gave.
+
+        An address in it is given. It is told also when none of them is called.
+        """
         for hears in self._heard:
-            hears(words)
+            hears(text)
 
     def leave(self) -> None:
         """End what the operations keep running: Jarvis left their mode (a dev server)."""

@@ -35,7 +35,7 @@ from jarvis.operations import (
     FileReference,
     Heard,
 )
-from jarvis.policy import Origin
+from jarvis.policy import GIVES_ADDRESSES, Origin
 from jarvis.redact import named_plainly
 from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
@@ -534,8 +534,15 @@ class EngineLines:
     def _saw(self, heard: Heard) -> None:
         """Keep what the request read from outside, for the checks here and those of the tools."""
         take_in(self.request, heard)
+        if heard.origin in GIVES_ADDRESSES:
+            self._gave(heard.text)
         if heard.text and self.request.heard_text:
             self._heard.append(self.request.heard_text[-1])
+
+    def _gave(self, text: str) -> None:
+        """Keep with the chat that the addresses in `text` are given, also where no tool follows."""
+        if self.events.web_turn is not None:
+            self.events.web_turn.given.read(text)
 
     def _approve(self, message: dict[str, Any]) -> None:
         """Answer for the user, whom nobody asks in Jarvis Web.
@@ -651,6 +658,7 @@ class EngineLines:
             self.request.added(words)
             self.limits.steered()
             self.tools.added(words)
+            self._gave(words)
             self.kept.transcript.user(
                 self.kept.session, words, origin=Origin.OWNER_SPEECH.value, steering=True
             )

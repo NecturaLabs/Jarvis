@@ -263,12 +263,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
-- Jarvis opens an address that holds a key, a token, a password or a card number only when you wrote it, a search
-  returned it or a page showed it, exactly so, in the same conversation. After Jarvis has read text from outside, the same goes for an
-  address with an e-mail address, a phone number, a private address, your own details or words of a long-term memory.
-  An address from an earlier message of yours counts too. The same holds for addresses that Jarvis types into a page's
-  form, and there a key, a password or a card number goes in only if you said exactly that. Links with a signature or a token open
-  as before. The audit log keeps a refused address, and one with a secret in it, only as a length and a SHA-256.
+- Jarvis opens an address that holds a key, a token, a password or a card number only when the conversation gave it, exactly
+  so: you wrote it, also in an earlier message, a search returned it, or a page, a preview, a file or a command showed it.
+  Links with a signature or a token open as before, and an address on this PC is never refused for one. The audit log keeps
+  an address with a secret, and a key typed into a form, only as a length and a SHA-256.
+- Jarvis is told to enter your personal details, sign-ins and payment data into a page only when the conversation calls for it,
+  such as signing in to a site you build together. It leaves other forms alone, and writes no personal details into an
+  address itself.
 - Web searches and look-ups of places see through characters that never show: a card number, an e-mail address, a phone
   number or a private address with some of them in it is told like any other.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,

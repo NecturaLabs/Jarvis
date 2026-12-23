@@ -53,6 +53,8 @@ TRUSTED_ORIGINS = frozenset({Origin.SYSTEM, Origin.OWNER_SPEECH, Origin.TOOL_STA
 ON_THE_PC = frozenset(
     {Origin.FILE, Origin.SHELL, Origin.PROCESS, Origin.OS_SKILL, Origin.PLUGIN_SKILL}
 )
+# What a file holds or a command printed: an address in it is given, as one in the owner's words is.
+GIVES_ADDRESSES = frozenset({Origin.FILE, Origin.SHELL})
 
 
 class Classified(Protocol):
