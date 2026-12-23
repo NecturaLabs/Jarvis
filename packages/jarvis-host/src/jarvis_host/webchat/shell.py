@@ -86,20 +86,10 @@ def _elsewhere(_args: dict[str, object]) -> Result:
 
 def operation() -> Operation:
     """Describe Bash to the model. The engine runs it."""
-    return Operation(
-        "run_command",
-        capabilities(),
-        {
-            "type": "object",
-            "properties": {"command": {"type": "string", "minLength": 1, "maxLength": 4096}},
-            "required": ["command"],
-            "additionalProperties": False,
-        },
+    return Operation.of(
+        "run_command@web",
         _elsewhere,
-        hashed=frozenset({"command"}),
-        audit_text=False,
-        targets=(),
-        spoken_summary=lambda _args: "run a Bash command in this profile's workspace",
+        {"seconds": _limit},
     )
 
 

@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvisctl` notices when its Rust program was damaged on the drive. It then starts nothing, names the command that
+  repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
+  programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.
+- `install.sh --programs` repairs the Rust programs of an installed Jarvis, also when neither they nor Python work. It
+  uses the build that is on the PC, else the published one once it is checked, else Cargo.
 - `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
   "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
   everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
@@ -55,6 +60,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
+- The program `jarvis-tools` can say what Jarvis is and how it is set up, and read its own settings files for the model.
+  It is off by default: set `about = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
@@ -76,16 +83,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
-  shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
+  shows the hosted pages themselves, and makes a site and its releases from a folder of the workspace; one asked for
+  in a chat is still made in Python. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
-  holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
+  listens to the page and to the client, reads replies aloud and gives the samples of voices, while the speech models
+  stay in Python. A recording is not kept when its page has left before its words came, and an account may have three
+  replies or samples spoken at once. It decides what the client may
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
   model server off, a look-up that must be checked first is refused at once. It answers for an account's
   profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
-  restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
+  restart, with the pictures' names and what the memory held on it. A stop that arrives before its message now holds
+  over a restart, too. Queued messages and words you add to a
   request outlast a crash of the program, and a request that a restart cut goes on before a new message does. When one of the two servers
   hangs, a request that needs it ends after half a minute and your next message can go out. The
   Python server still makes the replies. It answers the rest, and everything without the program or with
@@ -300,6 +311,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
+- What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
+  secret in quotes is left out to its last word, and so is all under a heading such as `[credentials]`, a value on the
+  line after its key, and what is called `pass`, `cookie` or `password2`. A folder in the place of such a file is said
+  to be no file.
+- A file that Jarvis Web fetches for you is saved only when all of it came, and a site that answers too slowly is given
+  up after 30 seconds.
 - `jarvisctl doctor` looks at every part at the same time, and reads a model file whole only when it is new or changed
   since the last look; before, it read all of them each time. A service, a program or a drive that hangs costs a
   limited time, and is named. The doctor also works when the Python part of Jarvis does not run, which it then says.
@@ -1451,12 +1468,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl
   plugins review` shows. A repository with file names that are no text, or with folders nested without end, no longer
   ends an update of the others. `jarvisctl plugins install` puts back a marketplace that an update lost half-way.
+- When a site sends a download in Jarvis Web on to an address that cannot be read, Jarvis says that the download failed.
+- A site that holds a report or plan of Jarvis no longer carries what the report was made from in a hidden comment.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.
 - A watch on a program that cannot be checked any more names the program instead of the screen.
 - A watch on a program ends when three looks in a row fail, not after any three. The same goes for a watch for a freeze
   while its window is out of sight.
 - When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
+- In Jarvis Web, a request goes on after a restart also when you had just added words to it.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
@@ -1548,6 +1568,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
+- An update that replaces a damaged build of the Rust programs swaps the two in one step, so one that is killed never
+  leaves Jarvis without programs.
 - `jarvisctl update --apply` notices when one of Jarvis's Rust programs was damaged on the drive and gets it again, also
   without a newer version. Such a program was taken for whole as long as it could still start.
 - `jarvisctl update --apply` leaves a link that you made among Strata's old versions alone and goes on. It stopped there,

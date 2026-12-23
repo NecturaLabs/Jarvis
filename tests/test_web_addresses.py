@@ -34,11 +34,11 @@ from jarvis_host.app import channel_limits, channel_registry, no_action_operatio
 from jarvis_host.media.download import Downloads
 from jarvis_host.web import outgoing
 from jarvis_host.web.arctic import ArcticShift
-from jarvis_host.web.browserops import FORMS, BrowserOps
+from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found
 from jarvis_host.web.openmeteo import OpenMeteo
 from jarvis_host.web.ops import Clients, WebOps
-from jarvis_host.web.outgoing import ADDRESS_ARGS, NO_DETAILS, Given
+from jarvis_host.web.outgoing import ADDRESS_ARGS, Given
 from jarvis_host.web.searxng import Searxng
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -339,8 +339,8 @@ def test_what_a_site_under_test_asks_for_is_typed_and_a_key_kept_out_of_the_log(
 def test_the_model_is_told_where_the_details_of_the_user_belong(tmp_path: Path) -> None:
     setup = _browser(tmp_path)
     ops = {op.name: op.description for op in (*setup.web.operations(), *setup.ops.operations())}
-    assert FORMS.format(person="owner") in ops["browser_act"]
-    assert NO_DETAILS.format(person="owner") in ops["web_read"]
+    assert "Enter the owner's details, sign-ins or payment data only if" in ops["browser_act"]
+    assert "Never write the owner's details into an address." in ops["web_read"]
     web = BrowserOps(
         Setup(tmp_path).browser,
         str,

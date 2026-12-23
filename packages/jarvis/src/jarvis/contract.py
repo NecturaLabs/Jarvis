@@ -58,6 +58,17 @@ def filters() -> dict[str, dict[str, Any]]:
     return {said["name"]: said for said in found}
 
 
+def operations(name: str) -> dict[str, Any]:
+    """What the operations of one tool group are (`jarvis.operationdata`)."""
+    return _read(f"operations/{name}")
+
+
+@functools.cache
+def named(name: str) -> dict[str, Any]:
+    """Return a contract by its file's name, for one that takes a value from another."""
+    return globals().get(name.upper()) or _read(name)
+
+
 # What Git and the names of hosts are inside the sandbox of a web chat's command, as files to show.
 GITCONFIG: Final = _LINKS / "gitconfig"
 HOSTS: Final = _LINKS / "hosts"
@@ -111,6 +122,8 @@ GATE: Final[dict[str, Any]] = _read("gate")
 SKILLS: Final[dict[str, Any]] = _read("skills")
 # How the plugins are fetched and what is said of it, the same in Python and in Rust.
 PLUGINS: Final[dict[str, Any]] = _read("plugins")
+# What Jarvis says of itself and its own settings files, the same in Python and in Rust.
+ABOUT: Final[dict[str, Any]] = _read("about")
 # What reminders and scheduled requests know and say, the same in Python and in Rust.
 SCHEDULE: Final[dict[str, Any]] = _read("schedule")
 # What is said of a file that is not read, the same in Python and in Rust.

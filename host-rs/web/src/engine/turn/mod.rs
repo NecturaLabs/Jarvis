@@ -68,6 +68,7 @@ use super::{
     transcript::Picture,
 };
 use crate::{
+    runs::inbox::Inbox,
     shown::Shown,
     store::{chats::is_session, inside::Inside},
 };
@@ -354,12 +355,15 @@ impl Answers for Asked {
     }
 }
 
-/// Answers a request. `stop` ends it, and no event comes after that.
+/// Answers a request. `inbox` has what the user adds to it, and `TurnEvent::Steered` tells how many of
+/// those words the engine took. `stop` ends it. What the engine still says of its work after a stop is
+/// told, but nothing begins any more.
 pub async fn turn(
     server: &Server,
     asked: TurnAsked,
     events: mpsc::Sender<TurnEvent>,
     turns: Arc<dyn Turns>,
+    inbox: &Inbox,
     stop: watch::Receiver<bool>,
 ) -> TurnEnd {
     let resumes = asked.resume.as_ref();
@@ -384,7 +388,7 @@ pub async fn turn(
     if !asked.pictures.is_empty() && !asked.sees {
         return told(UNREAD_PICTURES);
     }
-    let mut run = Run::new(server, &asked, events, turns, stop);
+    let mut run = Run::new(server, &asked, events, turns, inbox, stop);
     let how = match run.reply().await {
         Ok(reply) => How::Reply(Box::new(reply)),
         Err(Ends::Stopped) => How::Stopped { memory: run.memory },
@@ -422,6 +426,7 @@ struct Run<'a> {
     asked: &'a TurnAsked,
     events: Option<mpsc::Sender<TurnEvent>>,
     turns: Arc<dyn Turns>,
+    inbox: &'a Inbox,
     stop: watch::Receiver<bool>,
     /// How long the engine may take, the waiting for the model not counted.
     limit: Duration,
@@ -436,6 +441,7 @@ impl<'a> Run<'a> {
         asked: &'a TurnAsked,
         events: mpsc::Sender<TurnEvent>,
         turns: Arc<dyn Turns>,
+        inbox: &'a Inbox,
         stop: watch::Receiver<bool>,
     ) -> Self {
         Self {
@@ -443,6 +449,7 @@ impl<'a> Run<'a> {
             asked,
             events: Some(events),
             turns,
+            inbox,
             stop,
             limit: Duration::from_secs_f64(start::longest_s(&server.limits)),
             memory: None,
@@ -634,6 +641,7 @@ impl<'a> Run<'a> {
         let reads = Reads::new(asked, &self.steers(), started, with);
         let began = Instant::now();
         let mut talk = Talk {
+            inbox: self.inbox,
             engine,
             calls: calls.clone(),
             turns,
@@ -667,7 +675,7 @@ impl<'a> Run<'a> {
     /// Gives the engine the request and answers it until its reply.
     async fn talk(
         &self,
-        talk: &mut Talk,
+        talk: &mut Talk<'_>,
         prepared: &Prepared,
         window: u64,
     ) -> Result<Replied, Ends> {
@@ -771,7 +779,8 @@ async fn hears(
 }
 
 /// A request while the engine works on it.
-struct Talk {
+struct Talk<'a> {
+    inbox: &'a Inbox,
     engine: Engine,
     calls: Arc<Calls>,
     turns: Arc<Waits>,
@@ -785,7 +794,7 @@ struct Talk {
     leaves: Option<Instant>,
 }
 
-impl Talk {
+impl Talk<'_> {
     /// Sends a line. An engine that does not take it is ended, once it could say what it had begun to.
     async fn write(&mut self, line: &Value) {
         let line = format!("{line}\n");
@@ -814,6 +823,7 @@ impl Talk {
         tokio::pin!(held);
         let mut looks = tokio::time::interval(LOOKS);
         let mut stop = self.stop.clone();
+        self.inbox.read();
         loop {
             let limit = self.late();
             let ends = self.leaves.map_or(limit, |leaves| leaves.min(limit));
@@ -824,6 +834,12 @@ impl Talk {
                 () = &mut held => return Err(Ends::Failed(Why::Model)),
                 heard = hears(&mut self.reads, &mut self.model_said, &mut self.waits) => {
                     self.hear(heard).await?;
+                }
+                steers = self.inbox.next() => {
+                    for steer in steers {
+                        self.reads.adds(steer.text);
+                    }
+                    self.says().await;
                 }
                 line = self.engine.output.next() => {
                     let line = match line {

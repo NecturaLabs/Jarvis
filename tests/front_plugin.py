@@ -6,8 +6,9 @@
 Each `Server` a test starts then listens through `jarvis-web`: what the test asks reaches the
 program first, as in the live service with `webchat.server = "rust"`.
 
-A server without accounts is Python's alone. The tests of requests and of what an account sees of
-itself start such ones, so theirs get the account `local`, which every page is signed in to.
+A server without accounts is Python's alone. The tests of requests, of what an account sees of
+itself and of the page's voice start such ones, so theirs get the account `local`, which every
+page is signed in to.
 """
 
 import os
@@ -16,10 +17,12 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
 from front_program import program
+from gateway_client import WebSocket
 
 from jarvis_host.webchat import front
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
@@ -28,12 +31,15 @@ from jarvis_host.webchat.front import FrontServer
 from jarvis_host.webchat.server import Server, Site
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from jarvis_host.webchat.auth import OAuthProvider
 
 _fronts: dict[Server, FrontServer] = {}
 _starting = threading.Lock()
 _close = Server.server_close
 _send = httpx.Client.send
+_dial = WebSocket.__init__
 _run_of = ChatService.run_of
 
 ABOUT_REQUESTS = (
@@ -44,6 +50,14 @@ ABOUT_REQUESTS = (
     "test_the_profiles_memories_are_listed_searched_and_forgotten",
     "test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten",
     "test_image_upload_reencodes_attaches_and_enforces_limits",
+    # The page's voice.
+    "test_webchat_listen.py",
+    "test_nothing_is_served_until_the_current_terms_are_accepted",
+    "test_speech_routes_take_only_recordings_and_saved_replies",
+    "test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it",
+    "test_speech_uses_request_after_the_oldest_turn_is_evicted",
+    "test_voice_demos",
+    "test_webchat_hardening.py",
 )
 # They change the Python server from within, so it answers them by itself.
 # `test_webchat_front_queue.py` checks the same on both.
@@ -55,18 +69,25 @@ PYTHONS_OWN = (
     "test_a_new_chat_is_found_while_its_next_message_starts",
 )
 LOCAL = Identity("1", "Owner", email="owner@example.com", linked_profile="local")
-_pages: dict[Server, str] = {}  # the sessions of the servers that got an account here
+# The servers that got an account here, and the session of their pages.
+_accounts: dict[Server, DiscordAuth] = {}
+_pages: dict[Server, str] = {}
 
 
 def _with_account(server: Server, site: Site) -> Site:
     test = os.environ.get("PYTEST_CURRENT_TEST", "")
     is_ours = any(name in test for name in ABOUT_REQUESTS)
-    if site.auth_store is not None or not is_ours or any(name in test for name in PYTHONS_OWN):
+    if site.auth is not None:
+        if site.auth is not _accounts.get(server):  # the test has accounts of its own
+            _pages.pop(server, None)
+        return site
+    if not is_ours or any(name in test for name in PYTHONS_OWN):
         return site
     store = AuthStore(site.root / "access.sqlite3")
     store.allow_discord(LOCAL.principal, permitted=True, owner=True)
     _pages[server] = store.grant(LOCAL) or ""
-    return replace(site, auth=DiscordAuth("2000", "a secret", "http://127.0.0.1/x", store))
+    _accounts[server] = DiscordAuth("2000", "a secret", "http://127.0.0.1/x", store)
+    return replace(site, auth=_accounts[server])
 
 
 def _signed_in(self: httpx.Client, request: httpx.Request, **how: object) -> httpx.Response:
@@ -74,6 +95,15 @@ def _signed_in(self: httpx.Client, request: httpx.Request, **how: object) -> htt
         if server.server_address[1] == request.url.port:
             request.headers.setdefault("Cookie", f"{SESSION_COOKIE}={token}")
     return _send(self, request, **how)  # ty: ignore[invalid-argument-type] - as they came
+
+
+def _dialled(
+    self: WebSocket, origin: str, path: str, headers: Mapping[str, str], **how: float
+) -> None:
+    for server, token in _pages.items():
+        if server.server_address[1] == urlsplit(origin).port:
+            headers = {"Cookie": f"{SESSION_COOKIE}={token}", **headers}
+    _dial(self, origin, path, headers, **how)
 
 
 @dataclass(frozen=True)
@@ -117,6 +147,7 @@ def _shutdown(self: Server) -> None:
         time.sleep(0.01)
     _fronts[self].shutdown()
     _pages.pop(self, None)
+    _accounts.pop(self, None)
 
 
 def _server_close(self: Server) -> None:
@@ -145,17 +176,26 @@ def _set(self: Server, name: str, value: object) -> None:
 
 
 _CLOCK = "it moves the clock of the Python server"
+_LIMIT = "it lowers a limit of the Python server"
 _LINE = "it watches the line of the Python server"
+_SITES = "it changes how the Python server releases a site"
 # What these change in the Python server, the program does not have.
 OF_PYTHON = {
     "test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days": _CLOCK,
     "test_a_cookie_a_browser_may_soon_drop_is_given_again": _CLOCK,
     "test_a_host_from_before_saves_nothing_of_a_report": "it makes an older Python server",
     "test_without_the_program_a_report_is_not_the_clients_fault": "Rust has the builder in itself",
+    # `api/gateway/voice.rs` has tests of these limits, with a clock of their own.
+    "test_a_page_that_sends_next_to_nothing_is_let_go": _LIMIT,
+    "test_a_page_that_stops_sending_is_let_go": _LIMIT,
+    "test_a_dictation_ends_by_itself_at_its_limit": _LIMIT,
     # The order in which the Python server lets go of its line and queues.
     "test_a_sign_out_or_revoke_drops_the_queue_before_it_stops_the_run": _LINE,
     "test_a_browser_is_signed_out_before_its_messages_are_dropped": _LINE,
     "test_logout_cancels_only_its_own_session_request": _LINE,
+    # `test_webchat_front_releases.py` checks what is refused, and that the old page stays.
+    "test_actual_serving_failure_rolls_back_before_readers_switch": _SITES,
+    "test_failed_or_ambiguous_relay_has_no_receipt_or_effect": _SITES,
 }
 
 
@@ -187,4 +227,5 @@ def pytest_configure() -> None:
     ):
         setattr(Server, name, change)
     setattr(httpx.Client, "send", _signed_in)  # ruff: ignore[setattr-with-constant] - as above
+    setattr(WebSocket, "__init__", _dialled)  # ruff: ignore[setattr-with-constant] - as above
     setattr(ChatService, "run_of", _program_runs)  # ruff: ignore[setattr-with-constant] - as above

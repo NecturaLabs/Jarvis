@@ -75,7 +75,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_PATH = 1000
 MAX_CONTENT = 20000
 _LIMITS: dict[str, Any] = contract.FILES["limits"]
 MAX_ENTRIES: int = _LIMITS["entries"]
@@ -87,7 +86,7 @@ KIB = 1024
 # A result's header without its path, its closing line and the agent's wrapper around it.
 HEADROOM = 200 + DATA_WRAP_CHARS
 # What one result always holds, however long its path: a few spelled-out brackets, so reading
-# in parts always moves on. Only a path near MAX_PATH at the lowest cap makes a result overshoot.
+# in parts always moves on. Only a path near the longest at the lowest cap makes a result overshoot.
 MIN_ROOM: int = _LIMITS["least_room"]
 FILE_MODE = 0o644
 FOLDER_MODE = 0o755
@@ -104,7 +103,6 @@ MAX_SEARCH_FILE: int = _LIMITS["search_file_bytes"]  # a file bigger than this i
 MAX_SEARCH_BYTES: int = _LIMITS["search_bytes"]  # text read in one search
 SEARCH_SECONDS: float = _LIMITS["search_s"]
 MAX_SEARCH_DEPTH: int = _LIMITS["search_depth"]
-MAX_PATTERN = 300
 MATCH_WIDTH: int = _LIMITS["match_width"]  # how much of a line a regular expression looks at
 SNIPPET_WIDTH: int = _LIMITS["snippet"]  # how much of a matching line is shown
 _SKIPPED_FOLDERS = VERSION_CONTROL.union(contract.FILES["skipped"])
@@ -1089,134 +1087,28 @@ class FileOps:
         path_desc, list_desc, list_note, search_path_desc = file_ops_wording(
             ws, self._boundary.read_roots, self._boundary.write_roots, label, LIST_NOTE
         )
-        path = {"type": "string", "minLength": 1, "maxLength": MAX_PATH, "description": path_desc}
         return [
-            Operation(
+            Operation.of(
                 "list_dir",
-                list_desc,
-                {
-                    "type": "object",
-                    "properties": {
-                        "path": path,
-                        "pattern": {
-                            "type": "string",
-                            "maxLength": 100,
-                            "description": "Only names like this, such as *.md",
-                        },
-                        "hidden": {
-                            "type": "boolean",
-                            "default": False,
-                            "description": "Also list hidden (dot) files",
-                        },
-                    },
-                    "required": ["path"],
-                    "additionalProperties": False,
-                },
                 self.list_dir,
-                side_effect=False,
-                concurrent=True,  # a read keeps no state of its own: it runs beside others
-                first_note=list_note,
-                spoken_summary=lambda a: f"list {a.get('path', 'that folder')}",
+                {"path": path_desc, "listing": list_desc, "note": list_note},
             ),
-            Operation(
+            Operation.of(
                 "read_file",
-                "Read a text file in parts, or see a picture file.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "path": path,
-                        "from_line": {"type": "integer", "minimum": 1, "maximum": 10_000_000},
-                        "from_char": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
-                    },
-                    "required": ["path"],
-                    "additionalProperties": False,
-                },
                 self.read_file,
-                side_effect=False,
-                concurrent=True,  # a read keeps no state of its own: it runs beside others
-                first_note="" if self._boundary.opens_every_name else READ_NOTE,
-                spoken_summary=lambda a: f"read {a.get('path', 'that file')}",
+                {"path": path_desc, "every_name": self._boundary.opens_every_name},
             ),
-            Operation(
+            Operation.of(
                 "search_files",
-                "Find which file mentions something, or a file by name, in a folder and below it, "
-                "then read_file the one it names. Use it, not a shell command.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "path": {**path, "description": search_path_desc},
-                        "pattern": {
-                            "type": "string",
-                            "maxLength": MAX_PATTERN,
-                            "description": "Text to find in files; leave out to find by glob only",
-                        },
-                        "glob": {
-                            "type": "string",
-                            "maxLength": 100,
-                            "description": "Only files named like this, such as *.py",
-                        },
-                        "mode": {
-                            "type": "string",
-                            "enum": ["content", "files", "count"],
-                            "default": "content",
-                            "description": "Matching lines, just the files, or matches per file",
-                        },
-                        "regex": {
-                            "type": "boolean",
-                            "default": False,
-                            "description": "Read pattern as a regular expression",
-                        },
-                        "case_insensitive": {"type": "boolean", "default": False},
-                        "context": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 3,
-                            "default": 0,
-                            "description": "Lines to show around each match",
-                        },
-                        "limit": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": MAX_SEARCH_LIMIT,
-                            "default": SEARCH_LIMIT,
-                        },
-                    },
-                    "required": ["path"],
-                    "additionalProperties": False,
-                },
                 self.search_files,
-                clamped=frozenset({"context", "limit"}),
-                side_effect=False,
-                concurrent=True,  # a read keeps no state of its own: it runs beside others
-                first_note=SEARCH_NOTE,
-                verbatim=frozenset({"pattern"}),
-                spoken_summary=lambda a: f"search {a.get('path', 'those files')}",
+                {"folder": search_path_desc},
             ),
-            Operation(
+            Operation.of(
                 "write_file",
-                "Write a text file: create (the default) makes a new one; to change one, read it "
-                "first, then edit (find, exactly as read, becomes content), replace or append. "
-                "Past content's limit, write in parts: create, then append.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "path": path,
-                        "content": {"type": "string", "maxLength": part},
-                        "mode": {
-                            "type": "string",
-                            "enum": ["create", "replace", "append", "edit"],
-                        },
-                        "find": {"type": "string", "maxLength": part},
-                    },
-                    "required": ["path", "content"],
-                    "additionalProperties": False,
-                },
                 self.write_file,
-                first_note=WRITE_NOTE,
+                {"path": path_desc, "part": part},
                 spoken_summary=self.write_summary,
                 prepare=self.bind_write,
-                hashed=frozenset({"content", "find"}),
-                verbatim=frozenset({"content", "find"}),
             ),
         ]
 
@@ -1225,17 +1117,6 @@ class FileOps:
 LIST_NOTE = (
     "Paths start with ~/. Narrow a big folder with pattern, and list a subfolder rather than guess "
     "a path."
-)
-SEARCH_NOTE = (
-    "This finds which file mentions the words: read_file the one it names, not file after file."
-)
-READ_NOTE = (
-    "Keys, tokens, password stores and browser profiles are never read, whatever the path: when "
-    "one is refused, say why in a few words and don't try another way."
-)
-WRITE_NOTE = (
-    "To change a file, read it first, then use edit (find exactly as read) or replace; content is "
-    "the complete text, never 'rest unchanged'. Text files only."
 )
 
 

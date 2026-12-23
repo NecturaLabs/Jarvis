@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
     from jarvis_host.pc.files import Boundary
 
+_SAID: Final = contract.TEXTS["file_change"]
 DOCUMENTS: Final[frozenset[str]] = frozenset(contract.GATE["web"]["documents"])
 MAX_FILES = 20000
 MAX_DEPTH = 48
@@ -187,11 +188,7 @@ class Edits:
         ops = [*document_tools.operations(self.root, access), *office.operations(self.root, access)]
         if pdf.available() and classes.get("run_command") != "deny":
             ops.append(pdf.operation(self.root, access))
-        return [
-            replace(op, offered=None, description=op.description.replace("local", "workspace"))
-            for op in ops
-            if classes.get(op.name) != "deny"
-        ]
+        return [replace(op, offered=None) for op in ops if classes.get(op.name) != "deny"]
 
     def _save_document(
         self, source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]
@@ -218,8 +215,7 @@ class Edits:
     def _check_name(self, path: Path) -> None:
         request = current_request()
         if request and workspace_source(str(path), str(self.root), request):
-            msg = "Outside text or a namesake supplied this target. Report the remaining edit."
-            raise OperationRefusedError(msg, category="target")
+            raise OperationRefusedError(_SAID["named_outside"], category="target")
 
     def _writable(self, raw: str) -> Path:
         path = self.boundary.writable(raw)
@@ -228,8 +224,7 @@ class Edits:
             or ".." in Path(raw).parts
             or not unicodedata.is_normalized("NFC", raw)
         ):
-            msg = "Use the exact workspace path without aliases, links or parent traversal."
-            raise OperationRefusedError(msg, category="target")
+            raise OperationRefusedError(_SAID["not_exact"], category="target")
         return path
 
     def read_by_engine(self, raw: str, revision: str) -> None:
@@ -304,14 +299,11 @@ class Edits:
         except workspaces.WorkspaceStaleError as exc:
             raise OperationRefusedError(STALE, category="stale") from exc
         except (ValueError, workspaces.WorkspaceTooLargeError) as exc:
-            msg = "The file could not be changed. Check its path, encoding, size and permissions."
-            raise OperationRefusedError(msg) from exc
+            raise OperationRefusedError(_SAID["refused"]) from exc
         except FolderBusyError as exc:
-            msg = "Another change is at work in this folder. The file was not changed. Try again."
-            raise OperationRefusedError(msg) from exc
+            raise OperationRefusedError(_SAID["busy"]) from exc
         except OSError as exc:
-            msg = "The write could not be confirmed. Inspect the workspace before continuing."
-            raise UncertainOutcomeError(msg) from exc
+            raise UncertainOutcomeError(_SAID["unconfirmed"]) from exc
 
     def _write(self, op: Operation, args: dict[str, Any]) -> Result:
         if op.name == "workspace_download":

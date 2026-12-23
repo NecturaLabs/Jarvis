@@ -16,7 +16,7 @@ import pytest
 from gateway_client import Computer
 
 from jarvis import config_testers
-from jarvis.config import ModelConfig
+from jarvis.config import Config, ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.contract import TEXTS
 from jarvis.model import ModelStatus, StrataModel
@@ -717,6 +717,8 @@ def test_gateway_voice_uses_the_signed_in_profile(
     ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Speaker:
+        cfg = Config()
+
         @staticmethod
         def can_speak() -> bool:
             return True

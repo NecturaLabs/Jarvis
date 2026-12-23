@@ -21,28 +21,10 @@ def use_tools_operation(groups: Sequence[str]) -> Operation:
     It changes nothing by itself: the agent offers the groups' tools from the next model call on
     and tells the model which tools it got.
     """
-    return Operation(
-        "use_tools",  # the agent's USE_TOOLS
-        "Ask for the tools of the groups in your toolbox that the request needs, before calling "
-        "them. Name every group the request needs in one call. They are offered from your next "
-        "reply to the end of this request. Never needed for what no_action answers.",
-        {
-            "type": "object",
-            "properties": {
-                "groups": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": list(groups)},
-                    "minItems": 1,
-                    "maxItems": max(1, len(groups)),
-                    "description": "The groups to get the tools of",
-                }
-            },
-            "required": ["groups"],
-            "additionalProperties": False,
-        },
+    return Operation.of(
+        "use_tools",
         lambda args: Result("Getting the tools.", groups=tuple(map(str, args["groups"]))),
-        side_effect=False,
-        spoken_summary=lambda _args: "get the tools it needs",
+        {"groups": list(groups), "most": max(1, len(groups))},
     )
 
 

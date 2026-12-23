@@ -1,7 +1,8 @@
 """One public GET into a new workspace file. No workspace bytes reach the server."""
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
     from jarvis.operations import Request
     from jarvis_host.web.found import Found
 
+_SAID: Final = contract.TEXTS["download"]
+
 
 def _fetch(url: str, request: Request, found: Found) -> bytes:
     try:
@@ -32,7 +35,7 @@ def _fetch(url: str, request: Request, found: Found) -> bytes:
     except NotSentError as exc:
         raise OperationRefusedError(str(exc), category="blocked") from exc
     except PageError as exc:
-        raise OperationError("Public download failed. Check the address and 50 MiB limit.") from exc
+        raise OperationError(_SAID["failed"]) from exc
 
 
 def operation(root: Path, found: Found) -> Operation:
@@ -42,37 +45,22 @@ def operation(root: Path, found: Found) -> Operation:
         request = current_request()
         url = args.get("url")
         if not request or not request.owner_asked or request.scheduled:
-            raise OperationRefusedError("Download requires a user request.")
+            raise OperationRefusedError(_SAID["not_asked"])
         if "result" in args and url is None:
             with found.lock:
                 url = found.listed.items.get(args["result"])
         elif "result" in args or url not in written_addresses(request):
-            raise OperationRefusedError("Use a user-supplied URL or a search result number.")
+            raise OperationRefusedError(_SAID["not_given"])
         if not url:
-            raise OperationRefusedError("No matching search result.")
+            raise OperationRefusedError(_SAID["no_result"])
         data = _fetch(url, request, found)
         if request.cancelled() or request.time_left() <= 0:
-            raise OperationRefusedError("Download stopped.", category="cancelled")
+            raise OperationRefusedError(_SAID["stopped"], category="cancelled")
         path = str((root / args["path"]).relative_to(root))
         workspaces.create_file(root, path, data)
-        return Result(f"Saved {len(data)} bytes in Files at {args['path']}.")
+        return Result(_SAID["saved"].format(size=len(data), path=args["path"]))
 
-    return Operation(
+    return Operation.of(
         "workspace_download",
-        "Download a user URL or search result to a new file, even after research.",
-        {
-            "type": "object",
-            "properties": {
-                "url": {"type": "string", "maxLength": 2048},
-                "result": {"type": "integer", "minimum": 1, "maximum": 1000000},
-                "path": {"type": "string", "minLength": 1, "maxLength": 512},
-            },
-            "required": ["path"],
-            "additionalProperties": False,
-        },
         run,
-        side_effect=True,
-        targets=("path",),
-        hashed=frozenset({"url"}),
-        audit_text=False,
     )

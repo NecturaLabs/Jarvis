@@ -100,7 +100,7 @@ struct Known {
     /// Whether it read what is the user's alone.
     is_private: bool,
     /// The words added to it that the engine took.
-    steers: Value,
+    steers: Vec<String>,
     /// What was done, for the notes under the reply.
     work: Object,
 }
@@ -114,7 +114,7 @@ impl Known {
         Self {
             is_private: kept("provenance")
                 .is_some_and(|it| it.get("private") == Some(&true.into())),
-            steers: steers.into(),
+            steers: steers.to_vec(),
             work,
         }
     }
@@ -159,6 +159,9 @@ pub struct Reads {
     pub checks: Checks,
     /// What the engine is to be told next.
     pub says: Vec<Value>,
+    /// The words that were added since it began, and how many of them it took.
+    added: Vec<String>,
+    taken: usize,
     chat: Object,
     /// Whether the engine said how the request ended.
     is_over: bool,
@@ -220,6 +223,8 @@ impl Reads {
             kept,
             checks,
             says: Vec::new(),
+            added: Vec::new(),
+            taken: 0,
             chat: Object::new(),
             is_over: false,
             is_stopping: false,
@@ -359,7 +364,7 @@ impl Reads {
                     .await?;
                 self.goes_on().await?;
             }
-            Line::Steered { .. } => self.events.tell(TurnEvent::Steered(0)).await?,
+            Line::Steered { ids } => self.takes(ids.len()).await?,
             Line::Event { event } => self.event(&event).await?,
             Line::Audit { event } => self.kept.decided(&event).await,
             Line::Checkpoint { state, id } => {
@@ -394,6 +399,38 @@ impl Reads {
             line.extend(fields);
         }
         self.says.push(line);
+    }
+
+    /// Has the engine told of words that the user added.
+    pub fn adds(&mut self, words: String) {
+        let count = (self.added.len() + 1).to_string();
+        self.say("steer", json!({"id": count, "text": words}));
+        self.added.push(words);
+    }
+
+    /// The engine took so many more of the words that were added. Now they are the user's for all that
+    /// is decided here.
+    async fn takes(&mut self, count: usize) -> Result<(), Ends> {
+        let fresh: Vec<_> = self.added[self.taken..]
+            .iter()
+            .take(count)
+            .cloned()
+            .collect();
+        self.taken += fresh.len();
+        if !fresh.is_empty() {
+            self.beside.lookups.renewed();
+            // Whoever judges anew from now on has them.
+            self.outside.added(&fresh);
+            self.checks.added(&fresh);
+        }
+        for words in fresh {
+            self.beside.tools.added(&words);
+            self.links.gave(&words);
+            self.kept.added(&words).await;
+            self.known.steers.push(words);
+        }
+        self.events.tell(TurnEvent::Steered(self.taken)).await?;
+        self.save().await // The engine's own checkpoint holds them already.
     }
 
     /// Takes what came of a call to the model. What the engine is told of it.
@@ -669,7 +706,7 @@ impl Reads {
         let asked: Object = asked.map(|name| (name.clone(), true.into())).collect();
         work.insert("asked".to_owned(), asked.into());
         for (name, value) in [
-            ("steers", known.steers.clone()),
+            ("steers", known.steers.clone().into()),
             ("provenance", provenance),
             ("work", work.into()),
             ("heard", self.outside.rows()),

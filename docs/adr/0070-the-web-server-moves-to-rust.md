@@ -111,9 +111,17 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - WebSocket frames are read and written in `socket.rs`, without a library. The ones there are hand over a message
     when all of it has come, and here its bytes must count before that. No extension is offered.
 - The program also answers for hosted sites (ADR 0061): `/api/sites`, `/gateway/v1/sites` and the pages below `/sites/`.
-  - Making a release, `create` and the action `release`, stays with the Python server for now: it reads the HTML of
-    the build. So does what a chat does with a site.
-  - It looks at everything that can be refused before it changes the file, so nothing has to be taken back.
+  - It makes sites and their releases, too. It reads a page as Python's `html.parser` does, takes the files that
+    the page names from the account's own workspace, and puts what a page needs into it. No link is followed, a file
+    with a second name or one that changes while it is read is refused, and so are files that hold keys or logins.
+  - A build that names more files than a site may have is refused at once, and only so many names are held of it.
+  - A release is one transaction. Visitors get the one before it until then, also when the program ends on the way.
+    Right before it the program asks once more whether the account may still use the site and is signed in, and a
+    computer's account is not paused.
+  - One release of an account is built at a time, and four in all. Another one waits up to 5 seconds and then hears
+    that the server is busy.
+  - What a chat does with a site stays with the Python server until requests are answered in Rust. The tool of a
+    request will call the same functions (`api/releases.rs`), with its own stop.
   - Everyone who opens a file at the same time shares one copy of it. A visitor who asks for a large file many times
     and takes nothing costs its bytes once.
 - The program also answers the terminal client's voice: dictation, listening for the wake word, and speech. It
@@ -373,6 +381,34 @@ the photo):
 | A photo of 12 megapixels | 888 ms | 626 ms |
 
 Four pictures of 23.6 megapixels at once took the program to 559 MB, and it was back at 20 MB when they were kept.
+
+## Amendment (2026-12-23): the page's voice
+
+The program answers `/api/listen`, `/api/wake-listen`, `/api/wake`, `/api/vad/model`, `/api/transcribe`, `/api/speak` and
+`/api/voice-preview` with the code that already does it for the terminal client. The page has its cookie, its terms and
+its origin where a computer has a token.
+
+- **The speech models stay where they are,** in the Python server or in the speech service (ADR 0069), and speech to text
+  on the user's own speech server. The program asks for them on a socket for each piece of work. Closing it ends the work.
+- **The files stay Python's:** a recording that waits for its request, and a reply that was read aloud, are kept in the
+  same folders with the same rights and for as long. A recording whose page has left before its words came is not kept.
+- **A reply is read aloud while it is written,** as before. Each event goes on as soon as it is spoken, and no more than
+  the page takes. The sign-in is looked at again every second, also while the next event is waited for.
+- **An account has at most three** replies and samples at once. One more is told that the server is busy.
+- **A page that is slow or silent** has a time for each step: for a recording to arrive, for the models to answer, and for
+  each event to be taken.
+
+**What a request takes,** as the median of 40, in two rounds on a busy PC with stand-ins for the models. "Before" is
+the program that passes the request on to Python. The program was built without optimisation:
+
+| | Before | Now |
+|---|---|---|
+| A reply to its first sound | 5.6 and 7.6 ms | 5.2 and 4.8 ms |
+| A recording of 2 seconds | 0.8 and 1.1 ms | 1.2 and 1.1 ms |
+| Until the page may speak | 1.1 and 0.8 ms | 0.8 and 0.6 ms |
+| Until the wake word is listened for | 1.2 and 0.8 ms | 0.7 and 0.6 ms |
+| The wake words | 0.6 and 1.1 ms | 0.4 and 0.3 ms |
+| The model that finds speech | 1.0 and 1.4 ms | 0.7 and 0.6 ms |
 
 ## Related
 

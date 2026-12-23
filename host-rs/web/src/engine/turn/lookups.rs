@@ -100,6 +100,11 @@ impl Lookups {
         Some(json!({"seconds": seconds, "steps": deeper, "calls": deeper}))
     }
 
+    /// The user said more, and that may be looked up anew.
+    pub fn renewed(&self) {
+        self.state().done = 0;
+    }
+
     /// The most look-ups of a thorough request.
     pub fn deep(&self) -> u64 {
         self.deep

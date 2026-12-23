@@ -1,0 +1,79 @@
+{
+  "summary": "The time or date anywhere, the weather, and exact arithmetic.",
+  "operations": {
+    "time_now": {
+      "description": "The current time or date, here or in a city, state or country (each of its time zones); never search the web for it. Ask for the time or the date; call it twice only when the owner wants both.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "what": {"type": "string", "enum": ["time", "date"], "default": "time"},
+          "place": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "A city, state or country; leave out for here"
+          }
+        },
+        "additionalProperties": false
+      },
+      "summary": "tell you the time",
+      "web": {
+        "description": "Time or date for a specified place. Ask if missing. Never search. Call twice for both.",
+        "brief": true
+      },
+      "side_effect": false,
+      "concurrent": true
+    },
+    "weather": {
+      "description": "The weather now, today, tomorrow or this week, or at an hour of today or tomorrow, at home or in a named place.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "when": {"type": "string", "enum": ["now", "today", "tomorrow", "week"], "default": "now"},
+          "hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23,
+            "description": "An hour of the day, 0 to 23 on the place's clock, for the weather then; leave `when` out for the next such hour"
+          },
+          "place": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "A city, state or place the owner named; leave out for the owner's home"
+          },
+          "details": {
+            "type": "boolean",
+            "description": "Also the wind, the amount of rain and every chance of rain; only when the owner asked about them"
+          }
+        },
+        "additionalProperties": false
+      },
+      "summary": "check the weather",
+      "web": {
+        "description": "Weather for the user's specified location. Ask if no place was given."
+      },
+      "side_effect": false,
+      "concurrent": true
+    },
+    "calculate": {
+      "description": "Exact arithmetic, only for a sum the user requested or numbers a tool returned. Never use invented numbers. Write it as an expression, numbers without commas: 48 * 31; 30 / 120 * 100 for a percentage; 15% * 80; 100 * (1 - 20%) for 20 percent off. n% is a percentage; use mod for the remainder. Has // ** ! mod sqrt round(x, places) log(x, base; 10 if none) ln sin cos tan min max pi e.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "expression": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": "{calculator.most.characters}"
+          }
+        },
+        "required": ["expression"],
+        "additionalProperties": false
+      },
+      "summary": "work out {expression|that}",
+      "web": {
+        "description": "Calculate from inputs or prior results. No commas. % means percent. Use mod for remainder."
+      },
+      "prepares": true,
+      "side_effect": false
+    }
+  }
+}

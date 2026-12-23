@@ -24,11 +24,6 @@ if TYPE_CHECKING:
     from jarvis_host.web.browser import View
 
 REMEMBERED = 60
-SOURCE_NOTE = (
-    "Credit snippets as snippets. Seek the paper or abstract for research claims. "
-    "Credit secondary reports when those are all you read. Keep namesakes separate "
-    "unless evidence connects them."
-)
 
 
 def one_site(url: str) -> str:

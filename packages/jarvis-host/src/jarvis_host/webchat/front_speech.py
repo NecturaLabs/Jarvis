@@ -1,7 +1,8 @@
 """What the Rust program `jarvis-web` asks of speech (ADR 0070).
 
-The program holds the terminal client's voice sockets and answers its requests. The models, who has
-the one dictation of an account, and what is said of a failure stay in this process. Each of these
+The program holds the voice sockets of the page and of the terminal client, and answers their
+requests. The models, the recordings, who has the one dictation of an account, and what is said of a
+failure stay in this process. Each of these
 holds one socket to the program and speaks as the speech process does (`speechproc/wire.py`): JSON
 lines, each with raw sound. The first answer says that it is ready, or the status and the words of a
 refusal.
@@ -23,8 +24,8 @@ from jarvis import contract, logfiles
 from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import wire
 from jarvis_host.speechproc.turns import StoppedError
-from jarvis_host.webchat import gateway_voice, listen, wake_listen
-from jarvis_host.webchat.speech import SpeechBusyError, SpeechError, Worker
+from jarvis_host.webchat import gateway_voice, listen, page_voice, wake_listen
+from jarvis_host.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, Worker
 from jarvis_host.webchat.weblog import speech_timed
 from jarvis_host.webchat.workspace_api import Answer
 
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 type Question = dict[str, object]
 PIECE = 64 * 1024  # of a recording that the program sends on as its client reads it
+LARGEST_REPLY = 16 * 1024 * 1024  # bytes of a text to read aloud, far past what a model writes
 SENDING_S: float = contract.LIMITS["speech"]["sending_s"]
 LEFT_S = 30.0  # how long work goes on that nobody waits for, before it is given up
 MOST_LEFT = 4  # of each kind that was given up and still goes on, over all accounts
@@ -229,21 +231,43 @@ def _line(
         line.close()
 
 
-def _give(line: wire.Wire, answer: Answer) -> None:
+def _give(line: wire.Wire, answer: Answer, **about: object) -> None:
     """Send an answer with its bytes, or why there is none."""
     if answer.body is not None:
         line.send(_refusal(answer))
         return
-    line.send({"kind": answer.mime, "name": answer.name, "size": len(answer.data)})
-    whole = memoryview(answer.data)
+    about |= {"kind": answer.mime, "name": answer.name, "size": len(answer.data)}
+    _send(line, about, answer.data)
+
+
+def _send(line: wire.Wire, about: wire.Message, data: bytes) -> None:
+    line.send(about)
+    whole = memoryview(data)
     for first in range(0, len(whole), PIECE):
         line.send({}, whole[first : first + PIECE])
+
+
+def _whole(line: wire.Wire, most: int) -> bytes:
+    """Return what the program sends until it says that this is all.
+
+    Raises:
+        GarbledError: it is more than `most` bytes.
+    """
+    whole = bytearray()
+    while True:
+        message, piece = line.receive()
+        whole += piece
+        if len(whole) > most:
+            raise wire.GarbledError
+        if message.get("end"):
+            return bytes(whole)
 
 
 def vad_model(site: Site, question: Question, held: socket.socket) -> None:
     """Give the public model that finds speech."""
     with _line(question, held) as line:
-        _give(line, gateway_voice.vad_model(site.chat.speech))
+        answer = gateway_voice.vad_model(site.chat.speech)
+        _give(line, answer, digest=dict(answer.extra).get("X-Content-SHA256"))
 
 
 def speak(site: Site, question: Question, held: socket.socket) -> None:
@@ -261,6 +285,57 @@ def speak(site: Site, question: Question, held: socket.socket) -> None:
             _closed(held, SENDING_S)
 
 
+def hear(site: Site, question: Question, held: socket.socket) -> None:
+    """Turn a recording into words, and keep it until its request is sent.
+
+    Raises:
+        WireError: the page is gone, or the program.
+    """
+    with _line(question, held) as line:
+        speech = site.chat.speech
+        if speech is None:
+            line.send(_refusal(Answer.error(HTTPStatus.NOT_FOUND, page_voice.SAID["none"])))
+            return
+        recording = _whole(line, MAX_AUDIO_BYTES)
+        work, root = _work(question, held, "hear"), _root(site, question)
+        try:
+            answer = page_voice.transcribed(speech, root, recording, work)
+        except wire.WireError:
+            raise
+        except OSError as exc:
+            answer = page_voice.not_kept(exc)
+        line.send((answer.body or {}) if answer.status == HTTPStatus.OK else _refusal(answer))
+
+
+def sample(site: Site, question: Question, held: socket.socket) -> None:
+    """Speak a few words in one of the owner's own voices."""
+    with _line(question, held, SENDING_S) as line:
+        work = _work(question, held, "sample")
+        _give(line, page_voice.sample(site.chat.speech, str(question["voice"]), work))
+
+
+def reply(site: Site, question: Question, held: socket.socket) -> None:
+    """Read a saved reply aloud: as one recording, or as the page's events when it `streams`."""
+    with _line(question, held, SENDING_S) as line:
+        speech = site.chat.speech
+        if speech is None:
+            line.send(_refusal(Answer.error(HTTPStatus.NOT_FOUND, page_voice.SAID["no_reply"])))
+            return
+        line.send({"ready": True})
+        text = _whole(line, LARGEST_REPLY).decode()
+        root, session = _root(site, question), str(question["session"])
+        work = _work(question, held, "reply")
+        if not question["streams"]:
+            _give(line, page_voice.whole_reply(speech, root, session, text, work))
+            return
+        opus = question["opus"] is True
+        events = page_voice.read_aloud(speech, root, session, text, opus=opus, worker=work)
+        with contextlib.closing(events):
+            for event in events:
+                _send(line, {"event": len(event)}, event)
+        line.send({"over": True})
+
+
 def dictation(site: Site, question: Question, held: socket.socket) -> None:
     """Turn the sound that comes into words, until the program says it is over or closes `held`."""
     speech = site.chat.speech
@@ -270,19 +345,24 @@ def dictation(site: Site, question: Question, held: socket.socket) -> None:
             return
         by_itself = question["ends_by_itself"] is True
         work, root = _work(question, held, "dictation"), _root(site, question)
+        keeps = root if question["keeps"] is True else None
         try:
             opened = speech.dictation(root, request=by_itself, worker=work)
             with opened as listening:
                 line.send({"ready": True})
-                _hear(line, speech, listening, work)
+                _hear(line, speech, listening, work, keeps)
         except SpeechBusyError:
             line.send(_refusal(Answer.error(*listen.BUSY)))
         except SpeechError:
             line.send(_refusal(Answer.error(*listen.DOWN)))
 
 
-def _hear(line: wire.Wire, speech: Speech, listening: Listening, work: Work) -> None:
+def _hear(
+    line: wire.Wire, speech: Speech, listening: Listening, work: Work, keeps: Path | None
+) -> None:
     """Say what is heard while sound comes, and at its end all the words, or why there are none.
+
+    A page's recording is kept for the account whose folder is `keeps`, until its request is sent.
 
     Raises:
         WireError: the client is gone.
@@ -291,12 +371,14 @@ def _hear(line: wire.Wire, speech: Speech, listening: Listening, work: Work) -> 
         _follow(line, listening, work)
         with speech_timed("dictate"):
             words = work.do(listening.finish)
+        kept = keeps is not None and words and not work.is_over()
+        clip = speech.keep_pending(keeps, listening.recording(), words) if kept else ""
     except wire.WireError:
         raise
     except (HearingError, OSError) as exc:
         line.send({"error": listen.not_heard(speech, exc)})
     else:
-        line.send({"final": words})
+        line.send({"final": words, "clip": clip})
 
 
 def _follow(line: wire.Wire, listening: Listening, work: Work) -> None:

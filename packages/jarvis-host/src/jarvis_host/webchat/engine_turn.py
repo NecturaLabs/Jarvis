@@ -24,7 +24,7 @@ from jarvis.agent.content import ON_THE_PC_VALUES
 from jarvis.agent.hooks import CallShown, Progress
 from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.failures import with_digests
-from jarvis.jsonutil import obj, objs, read_json
+from jarvis.jsonutil import obj, objs, read_json, strings
 from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, origin_name
 from jarvis.model import ModelCancelledError, ModelError
@@ -212,6 +212,8 @@ class EngineLines:
     window: int
     steering: Steering | None = None
     steers: list[str] = field(default_factory=list[str])  # those the engine has taken, in order
+    # What this server put beside the user's words. The engine is given it again after a restart.
+    beside: list[str] = field(default_factory=list[str])
     chat: Mapping[str, object] = field(default_factory=dict[str, object])  # `start.chat.data`
     clock: Callable[[], float] = time.monotonic
     outcome: str = ""  # of a finished request
@@ -720,6 +722,7 @@ class EngineLines:
                 self.kept.session, words, origin=Origin.OWNER_SPEECH.value, steering=True
             )
         self._tell({"steered": self._taken})
+        self._save()  # the engine's own checkpoint holds them already
 
     # What is kept
 
@@ -731,6 +734,7 @@ class EngineLines:
     def begin(self, resume: Mapping[str, object] | None) -> None:
         """Note, before the engine starts, that it is the one that answers this request."""
         self._checkpoint = dict(resume) if resume else self._fresh(None)
+        self.beside = strings(self._checkpoint.get("beside"))
         work = obj(self._checkpoint.get("work"))
         self.receipts.restore(obj(work.get("receipts")))
         self.asked.update(obj(work.get("asked")))
@@ -779,6 +783,7 @@ class EngineLines:
         if self._checkpoint is not None:
             origins = sorted(self._origins | self.request.outside)
             self._checkpoint["steers"] = list(self.steers)
+            self._checkpoint["beside"] = list(self.beside)
             private = self._private or "private" in self._strict
             lost = sorted(self.request.lost_sources)
             self._checkpoint["provenance"] = {

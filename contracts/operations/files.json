@@ -1,0 +1,122 @@
+{
+  "summary": "The owner's files: list a folder, search files for text or names, read a file, write or change a file.",
+  "operations": {
+    "list_dir": {
+      "description": "{listing}",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{path}"},
+          "pattern": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Only names like this, such as *.md"
+          },
+          "hidden": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also list hidden (dot) files"
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "summary": "list {path|that folder}",
+      "side_effect": false,
+      "concurrent": true,
+      "first_note": "{note}"
+    },
+    "search_files": {
+      "description": "Find which file mentions something, or a file by name, in a folder and below it, then read_file the one it names. Use it, not a shell command.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{folder}"},
+          "pattern": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Text to find in files; leave out to find by glob only"
+          },
+          "glob": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Only files named like this, such as *.py"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["content", "files", "count"],
+            "default": "content",
+            "description": "Matching lines, just the files, or matches per file"
+          },
+          "regex": {
+            "type": "boolean",
+            "default": false,
+            "description": "Read pattern as a regular expression"
+          },
+          "case_insensitive": {"type": "boolean", "default": false},
+          "context": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "default": 0,
+            "description": "Lines to show around each match"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": "{files.limits.search_most}",
+            "default": "{files.limits.search_shown}"
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "summary": "search {path|those files}",
+      "side_effect": false,
+      "verbatim": ["pattern"],
+      "clamped": ["context", "limit"],
+      "concurrent": true,
+      "first_note": "This finds which file mentions the words: read_file the one it names, not file after file."
+    },
+    "read_file": {
+      "description": "Read a text file in parts, or see a picture file.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{path}"},
+          "from_line": {"type": "integer", "minimum": 1, "maximum": 10000000},
+          "from_char": {"type": "integer", "minimum": 1, "maximum": "{files.limits.read_bytes}"}
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "summary": "read {path|that file}",
+      "side_effect": false,
+      "concurrent": true,
+      "first_note": [
+        {
+          "$when": "!every_name",
+          "$say": "Keys, tokens, password stores and browser profiles are never read, whatever the path: when one is refused, say why in a few words and don't try another way."
+        }
+      ]
+    },
+    "write_file": {
+      "description": "Write a text file: create (the default) makes a new one; to change one, read it first, then edit (find, exactly as read, becomes content), replace or append. Past content's limit, write in parts: create, then append.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{path}"},
+          "content": {"type": "string", "maxLength": "{part}"},
+          "mode": {"type": "string", "enum": ["create", "replace", "append", "edit"]},
+          "find": {"type": "string", "maxLength": "{part}"}
+        },
+        "required": ["path", "content"],
+        "additionalProperties": false
+      },
+      "prepares": true,
+      "hashed": ["content", "find"],
+      "verbatim": ["content", "find"],
+      "first_note": "To change a file, read it first, then use edit (find exactly as read) or replace; content is the complete text, never 'rest unchanged'. Text files only."
+    }
+  }
+}

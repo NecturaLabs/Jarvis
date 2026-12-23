@@ -541,26 +541,8 @@ def skill_operation(
             return read(skill, part)
         return read_part(skill, part, max_chars=max_chars, values=values)
 
-    return Operation(
+    return Operation.of(
         "read_skill",
-        "Read the instructions for a kind of task (see Skills in your instructions) before "
-        "doing it, once per request. A long one is read in parts.",
-        {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "enum": sorted(by_name), "description": "The skill"},
-                "part": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": most,
-                    "description": "From 1; the next part when the skill says there is more",
-                },
-            },
-            "required": ["name"],
-            "additionalProperties": False,
-        },
         run,
-        side_effect=False,
-        spoken_summary=lambda args: f"read the {args.get('name', '')} instructions",
-        contained=True,
+        {"names": sorted(by_name), "parts": most},
     )

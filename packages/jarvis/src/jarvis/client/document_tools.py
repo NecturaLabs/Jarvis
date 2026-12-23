@@ -35,59 +35,7 @@ def _edit(data: bytes, ext: str, args: dict[str, Any]) -> tuple[bytes, str]:
 
 def operations(root: Path, gate: documents.Workspace) -> list[Operation]:
     """Expose creation and editing independently of automatic field detection."""
-    value = {"type": "string", "maxLength": 512}
-    number = {"type": "integer", "minimum": 0, "maximum": 14400}
-    fields = {
-        "type": "object",
-        "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 64}, "value": value},
-        "required": ["name"],
-        "additionalProperties": False,
-    }
-    change = {
-        "type": "object",
-        "properties": {
-            "action": {
-                "type": "string",
-                "enum": ["set", "clear", "add", "remove", "replace", "redact"],
-            },
-            "target": documents.PATH,
-            "value": value,
-            "page": {**number, "minimum": 1},
-            "x": number,
-            "y": number,
-            "width": {**number, "minimum": 1},
-        },
-        "required": ["action", "target"],
-        "additionalProperties": False,
-    }
     return [
-        documents.local_tool(
-            root,
-            gate,
-            "create_document",
-            "Create a local form from a title and name/value pairs. PDF with text "
-            "widgets, DOCX table or XLSX Sheet1 with title then fields in columns A and "
-            "B.",
-            {
-                "output": documents.PATH,
-                "title": {"type": "string", "minLength": 1, "maxLength": 80},
-                "fields": {"type": "array", "items": fields, "minItems": 1, "maxItems": 16},
-            },
-            convert=_create,
-        ),
-        documents.local_tool(
-            root,
-            gate,
-            "edit_document",
-            "Save a new local copy. Set, clear (blank), add or remove a PDF text field by"
-            " name, DOCX table row by label or XLSX cell by Sheet!A1. PDF add needs x,y "
-            "from bottom left in points. Replace exact unique text in Word or simple PDF."
-            " Redact replaces a phrase or Excel cell with [REDACTED].",
-            {
-                "path": documents.PATH,
-                "output": documents.PATH,
-                "changes": {"type": "array", "items": change, "minItems": 1, "maxItems": 32},
-            },
-            convert=_edit,
-        ),
+        documents.local_tool(root, gate, "create_document", convert=_create),
+        documents.local_tool(root, gate, "edit_document", convert=_edit),
     ]

@@ -5,7 +5,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 
 | File | Holds |
 |---|---|
-| `limits.json` | How large and how long things may be, which fields a computer’s model call may have, by the type each must be, how many chat sockets there are and for how long, and how long a client may be silent while it is listened to. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
+| `limits.json` | How large and how long things may be, which fields a computer’s model call may have, by the type each must be, how many chat sockets there are and for how long, how long a client may be silent while it is listened to, and how long who hears a reply waits for its next words. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
 | `choices.json` | The values each option may have, in order, most with the label shown. |
 | `texts.json` | Sentences that more than one side says, or that one side recognizes when the other says it. Installed clients compare some of them, so reword one only if it is acceptable that an older client no longer recognizes it. |
 | `errors.json` | The error numbers an editor gets over ACP. |
@@ -24,6 +24,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `session_search.json` | The search of earlier sessions (`search_transcripts`): how much it reads and shows, why it refuses, and the words of its answers. |
 | `messages.json` | What the server, the page and the terminal client send each other, by channel: for each message the fields it always has and the ones it may have, each with an example whose JSON kind is its type. An example of `null` may be a number. Every event of a run but `audio` and `ping` also has its number, `seq`. |
 | `engine.json` | What the engine's process and the program that runs it send each other, in the form of `messages.json`. `call` and `turn` may be null. [Its README](../cli-rs/process/README.md) says what each message means. |
+| `operations/` | What each operation of the host is, one file for each tool group: what the model is told of it, its arguments, how it is treated, and its words for Jarvis Web. `index.json` has the order of the groups. [How to write one](#operations) is below. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `callers.json` | What the people in a call may have the terminal client do ([ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md)): the `tools` of the catalog that are theirs with each argument they may use (`true`, or its only values), the arguments and values that are `withheld`, other `descriptions` for those tools, and every tool that is `refused`. A test fails when a tool, or an argument of theirs, is on neither side. The client and the server's Spotify route keep to it and refuse what is not listed. `refusal`, `failed` and `done` are what the model reads in place of an answer that would tell of the user's account, player or queue. `running` names the file in the runtime folder that the client holds locked while the mode runs, so that the voice service on the same PC can tell. |
 | `help.json` | The terminal client's commands, help text and settings names. |
@@ -40,6 +41,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `updates.json` | What Python and Rust share about updates: where the builds of the Rust programs are published and by which workflow, their limits, and the words of each failure. An installed Jarvis updates itself with what it has, so the addresses and names stay as they are. |
 | `media.json` | What Python and Rust share about downloading and watching videos: the limits, and the words of each answer and failure. |
 | `desktop.json` | What Python and Rust share about the desktop: the limits, how a game's window and a program's entry are told, and the words of the window list, of a screenshot, of what is opened, and of what is done to a window, the volume, the media players and the power. |
+| `about.json` | What Python and Rust share about what Jarvis says of itself: every sentence, the limits of a settings file that is read, and which names of a setting say that it holds a secret. |
 | `skills.json` | What Python and Rust share about the guides the model reads: their limits, which of Jarvis's own are for the web only, what is said of Omarchy's, and the words of the prompt's list, of each part and of why a file is left out. |
 | `processes.json` | What Python and Rust share about running programs: the limits, the words of a spoken name that name no program, what is never stopped and why (`programs` by name, `beginnings` by how a name begins, `units` by systemd unit, `rules` for what a process is), and the words of the lists and of a stop that is not made. `stats` and `watch` hold the limits of `pc_stats` and of a look of a watch, with how long each part is waited for. |
 | `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. `document` is what an HTML artifact may do in its frame, with the hashes of the scripts that may run and the tags that are left out. |
@@ -59,7 +61,7 @@ How each side reads them:
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `web` reads `web.json`, `limits.json` and `texts.json` among others, `tools-web` `web.json`, `tools-spotify` `spotify.json` and `texts.json`, `tools-media` `media.json` and
-  `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-desktop` `desktop.json`, `tools` through `cli-rs/documents` `document.json`, `tools-processes` `processes.json`, `tools-memory` `memory_tools.json`, `languages.json` and `session_search.json`, `tools-guides` `skills.json` and `guides/`, `gate` `gate.json`, `schedule` `schedule.json`, `settings` `settings.json`, `voices.json` and `languages.json`,
+  `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-about` `about.json`, `tools-desktop` `desktop.json`, `tools` through `cli-rs/documents` `document.json`, `tools-processes` `processes.json`, `tools-memory` `memory_tools.json`, `languages.json` and `session_search.json`, `tools-guides` `skills.json` and `guides/`, `gate` `gate.json`, `schedule` `schedule.json`, `settings` `settings.json`, `voices.json` and `languages.json`,
   `ctl` `jarvisctl.json`, `kept.json`, `doctor.json` and `models.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json` and `updates.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
@@ -67,6 +69,26 @@ How each side reads them:
   link. Jarvis's own guides are read through their links in `jarvis/prompts/`.
 - **The page:** `import { message } from "@contracts/limits.json"`. Types come from the file, too. A list whose
   values make a type is an object, because TypeScript keeps only the names of an object.
+
+## Operations
+
+A file of `operations/` holds the `summary` of its group, `parts` where a summary names only what is there, and
+its `operations` by name. One operation has:
+
+- `description` and `parameters`, the JSON schema, both as the model gets them;
+- `summary`, what the call does in a few words: `{path|that folder}` is its argument `path`, or "that folder" when it
+  has none. One that has to work something out stays in the code;
+- the fields of `Operation` (`packages/jarvis/src/jarvis/operations.py`) that are not their default, such as
+  `side_effect`, `targets`, `clamped` or `contained`. `prepares` says that it finds what a request names before it runs;
+- `web`, for Jarvis Web: another `description`, others for single `arguments`, and `brief` when the rest have none.
+
+A name in braces is filled in by the code that builds the operation. With dots it is a value of another contract:
+`{schedule.repeats}`. A text that is nothing but such a name becomes the value itself, a number or a list, and
+`{*names}` puts each item of a list into another. `"$when": "flag"` keeps an argument for when `flag` is given as true,
+`"!flag"` for when it is not. Within a list, `{"$when": "flag", "$say": "…"}` does the same for one item, and a
+`description` may be such a list, whose pieces are joined. A name that is missing or that nobody asked for is an error.
+
+`name@web` is the same tool with another definition for Jarvis Web.
 
 `tests/test_contract_copies.py` fails when code names a constant with the number of one of these limits and a word of
 its name, writes out a whole list of two or more options, or repeats a sentence. A constant that has the same number
