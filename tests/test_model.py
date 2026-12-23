@@ -1273,9 +1273,7 @@ def test_only_a_line_feed_or_a_carriage_return_ends_a_line_of_a_stream(
 
     assert answer["content"] == words
     with model.relay("POST", "/chat/completions", {}, stream=True) as relayed:
-        assert [line for line in relayed.lines() if letter in line] == [
-            said.decode().split("\r")[0]
-        ]
+        assert list(relayed.lines()) == [said.decode().split("\r")[0], "", "data: [DONE]"]
 
 
 def test_a_connection_that_drops_after_a_refused_bias_is_tried_again() -> None:

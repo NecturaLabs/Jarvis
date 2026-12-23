@@ -209,3 +209,15 @@ def test_the_command_refuses_a_folder_that_is_not_the_sites(
     assert main(["webchat", "maintenance", "--state-dir", str(tmp_path), "on"]) == 2
     assert "is not Jarvis Web's state" in capsys.readouterr().err
     assert not any(tmp_path.iterdir())
+
+
+def test_a_site_is_open_only_where_there_is_no_mark(tmp_path: Path) -> None:
+    mark = tmp_path / maintenance.FILE
+    assert not maintenance.on(tmp_path)
+    for target in ("gone/else", maintenance.FILE):
+        mark.symlink_to(target)  # it leads nowhere, or to itself
+        assert maintenance.on(tmp_path)
+        assert maintenance.switch(tmp_path, closed=False)
+        assert not mark.is_symlink()
+    (tmp_path / "file").touch()
+    assert maintenance.on(tmp_path / "file")  # it cannot be looked for

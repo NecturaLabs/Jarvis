@@ -1,5 +1,7 @@
 """Helpers: Jarvis Web on the real Rust engine in its real sandbox, with a model that is a list."""
 
+import base64
+import io
 import json
 import os
 import subprocess
@@ -7,9 +9,10 @@ import sys
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
+from PIL import Image
 
 from jarvis import contract
 from jarvis.config import ModelConfig, ToolsConfig
@@ -19,6 +22,7 @@ from jarvis_host.enginelink import BUILT, problem
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox, worker_command
 from jarvis_host.webchat.shell import BWRAP
+from jarvis_host.webchat.videos import VideoHost
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -189,6 +193,29 @@ class FilterProgram:
         if word == "refuse":
             return {"allowed": False, "filter": "tides", "says": REFUSED}
         return {"allowed": None}
+
+
+class Videos(VideoHost):
+    """The server's side of `watch_video`, which finds the same in every video."""
+
+    def __init__(self) -> None:
+        """Keep what is asked, and for which workspace."""
+        super().__init__(classes=dict)
+        self.asked: list[dict[str, object]] = []
+        self.places: list[Path] = []
+
+    @override
+    def answer(
+        self, asked: object, workspace: Path, cancelled: Callable[[], bool]
+    ) -> dict[str, Any]:
+        call = cast("dict[str, object]", asked)
+        self.asked.append(call)
+        self.places.append(workspace)
+        file = io.BytesIO()
+        Image.new("RGB", (64, 64), "teal").save(file, "PNG")
+        look = {"name": "frame at 0m08s", "data": base64.b64encode(file.getvalue()).decode()}
+        text = "Video: 2:10 long. The harbour is full at noon."
+        return {"id": call["id"], "text": text, "note": "Answer from it.", "looks": [look]}
 
 
 @dataclass

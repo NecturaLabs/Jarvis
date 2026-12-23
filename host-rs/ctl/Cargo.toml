@@ -15,12 +15,14 @@ name = "jarvis-ctl"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "=1.0.105"
 fancy-regex = "=0.21.0"
 form_urlencoded = "=1.2.3"
 http = "=1.6.0"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
+jarvis-accounts = { path = "../accounts" }
 jarvis-acp = { path = "../acp" }
 jarvis-agent = { path = "../agent" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }

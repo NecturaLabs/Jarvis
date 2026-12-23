@@ -124,6 +124,8 @@ HERE: Final = (
     "todo_write",
 )
 OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
+SITES: Final = "site_manage"
+SITE_LOOKS: Final = frozenset({"list", "inspect"})  # what it does that changes nothing
 _ENDED: Final = {
     "ok": "tool_result",
     "failed": "tool_result",
@@ -222,6 +224,8 @@ class EngineLines:
     began: int = field(default_factory=lambda: int(time.time()))  # also before a restart
     done: dict[str, object] = field(default_factory=dict[str, object])  # for the chat
     asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
+    staged: bool = False  # the change of a site was made ready
+    lost_change: bool = False  # it was before a restart, so the tools of now know nothing of it
     lookups: Lookups = field(default_factory=Lookups)
     commands: bool = True  # whether one can be kept from what the user shut
     runs: Callable[[str], None] = lambda _command: None  # hears each command that may run
@@ -689,6 +693,8 @@ class EngineLines:
         code = how_it_ended(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         self.receipts.ended(name, args, code, event.get("exit_code"))
+        if name == SITES and ok and args.get("action") not in SITE_LOOKS:
+            self.staged, self.lost_change = True, False
         told = self.steps.call(CallShown(op, untyped(name, args), key, text=text, ok=ok))
         about: dict[str, object] = {"op": op, "action": key}
         ended = {"event": _ENDED.get(outcome, "tool_result"), "ok": ok}
@@ -738,6 +744,7 @@ class EngineLines:
         work = obj(self._checkpoint.get("work"))
         self.receipts.restore(obj(work.get("receipts")))
         self.asked.update(obj(work.get("asked")))
+        self.staged = self.lost_change = work.get("staged") is True
         match work.get("lookups"):
             case [int(done), bool(thorough)]:
                 self.lookups.done, self.lookups.thorough = done, thorough
@@ -767,6 +774,7 @@ class EngineLines:
             "began": self.began,
             "lookups": [self.lookups.done, self.lookups.thorough],
             "asked": dict.fromkeys(self.asked, True),
+            **({"staged": True} if self.staged else {}),
             "receipts": self.receipts.kept(),
             "read": dict(self._whole),
             "open": {key: [name, json.dumps(args)] for key, (name, args) in waiting.items()},

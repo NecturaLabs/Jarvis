@@ -6,13 +6,6 @@
 
 mod api;
 mod door;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "until a request runs here, only the look-ups call it"
-    )
-)]
 mod engine;
 mod files;
 mod hardware;

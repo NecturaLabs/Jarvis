@@ -19,8 +19,17 @@ WORDS: str = contract.TEXTS["service"]["maintenance"]
 
 
 def on(root: Path) -> bool:
-    """Whether the site whose state is in `root` is closed."""
-    return (root / FILE).exists()
+    """Whether the site whose state is in `root` is closed.
+
+    It is while the file is there, whatever it is, and when nobody can look for it.
+    """
+    try:
+        (root / FILE).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def switch(root: Path, *, closed: bool) -> bool:

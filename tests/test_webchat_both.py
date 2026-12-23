@@ -4,7 +4,6 @@ Each test runs the Rust engine itself in its own sandbox, with a scripted model 
 A test here names what a user gets, never how the engine does it.
 """
 
-import base64
 import contextlib
 import io
 import json
@@ -19,7 +18,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
-from webchat_engine import REFUSED, ListModel, called, engine_sandbox, judged, said
+from webchat_engine import REFUSED, ListModel, Videos, called, engine_sandbox, judged, said
 
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
@@ -28,7 +27,6 @@ from jarvis.pictures import Picture
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
-from jarvis_host.webchat.videos import VideoHost
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import clean_checkpoint
 
@@ -37,6 +35,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.webchat.engine import EngineSandbox
+    from jarvis_host.webchat.videos import VideoHost
 
 SAVED = "**Verification** Changes saved. Behavior remains unverified.\n\n"
 CHAT, NEXT = "20261222-101500-aaaaaa", "20261222-101600-bbbbbb"
@@ -895,26 +894,6 @@ def test_a_picture_reaches_the_model_and_the_workspace(web: Program) -> None:
     assert kept.read_bytes() == file.getvalue()
 
 
-class _Videos(VideoHost):
-    """The server's side of `watch_video`, which finds the same in every video."""
-
-    def __init__(self) -> None:
-        super().__init__(classes=dict)
-        self.asked: list[dict[str, object]] = []
-
-    @override
-    def answer(
-        self, asked: object, workspace: Path, cancelled: Callable[[], bool]
-    ) -> dict[str, Any]:
-        call = cast("dict[str, object]", asked)
-        self.asked.append(call)
-        file = io.BytesIO()
-        Image.new("RGB", (64, 64), "teal").save(file, "PNG")
-        look = {"name": "frame at 0m08s", "data": base64.b64encode(file.getvalue()).decode()}
-        text = "Video: 2:10 long. The harbour is full at noon."
-        return {"id": call["id"], "text": text, "note": "Answer from it.", "looks": [look]}
-
-
 def test_files_are_found_by_name_and_counted_without_a_command(web: Program) -> None:
     files = web.files()
     for name, text in {"a.py": "tide\ntide\n", "b.txt": "tide\n", ".rules": "tide\n"}.items():
@@ -938,7 +917,7 @@ def test_files_are_found_by_name_and_counted_without_a_command(web: Program) -> 
 
 
 def test_a_video_is_watched_by_the_server_and_its_pictures_are_seen(web: Program) -> None:
-    videos = _Videos()
+    videos = Videos()
     web.sandbox = replace(web.sandbox, setup=replace(web.sandbox.setup, videos=videos))
     model = ListModel(
         [

@@ -65,7 +65,7 @@ impl Api {
         };
         let said = match work(&wish)? {
             Ok((site, views)) => {
-                let site = self.entry(asked, &site, views);
+                let site = Self::entry(self.origin(asked), &site, views);
                 Said::json(StatusCode::OK, &json!({"site": site}))
             }
             Err(said) => said,
@@ -89,7 +89,7 @@ impl Api {
     }
 
     /// Puts a folder of the workspace online under an address nobody can guess.
-    fn make_site(&self, wish: &Wish<'_>, body: &Map<String, Value>) -> Made {
+    pub(super) fn make_site(&self, wish: &Wish<'_>, body: &Map<String, Value>) -> Made {
         let Some(folder) = folder(body) else {
             return Ok(Err(invalid("path")));
         };
