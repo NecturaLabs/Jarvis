@@ -72,6 +72,7 @@
     "tool.call.refused": "A tool call was refused: why",
     "tool.call.ended": "A tool call ended: which tool, how it ended and how long it took",
     "services.log_not_private": "The log of the model server could not be made private: why",
+    "services.state_unused": "A state file could not be read or used, and what became of it: which file, and why it could not be kept",
     "model.call.ended": "A model call ended: its time to the first piece and in all, and its tokens",
     "voice.request.ended": "A spoken request ended, from the wake word to the last sound",
     "web.request.ended": "An HTTP request ended. One that only read, quickly and well, is DEBUG",

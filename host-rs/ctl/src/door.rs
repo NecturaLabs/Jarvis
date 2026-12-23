@@ -37,6 +37,7 @@ const REFUSED: u8 = 2;
 
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
+    jarvis_program::log::plain();
     if let Some(answer) = tried(|| answer(environment, words)) {
         return answer.given();
     }
