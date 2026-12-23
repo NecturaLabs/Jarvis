@@ -42,9 +42,11 @@ def checkout(tmp_path: Path) -> Path:
         "tools-processes/a",
         "tools-spotify/a",
         "tools-web/a",
+        "agent/a",
         "engine/a",
         "filter/a",
         "gate/a",
+        "logs/a",
         "reports/a",
         "web/a",
     ):

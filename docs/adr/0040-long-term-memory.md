@@ -253,7 +253,7 @@ owner asks" (option 1) and the first item of "What Jarvis will not do".
   Jarvis acts or answers goes to `remember` (the notes), asked or not. A passing remark, a one-off request, a fact
   from someone else's text and a fact already recalled are not kept: the conversation and the session transcripts
   hold them. The rule is `memory_save`'s description; no word list decides it
-  ([ADR 0013](0013-free-speech-no-new-shortcuts.md)). A line in `packages/jarvis/src/jarvis/prompts/core.md` and telling
+  ([ADR 0013](0013-free-speech-no-new-shortcuts.md)). A line in `contracts/prompts/core.md` and telling
   `remember` to act unasked were tried and dropped: on the screen below they scored lower, and twice the model
   kept as a note an instruction quoted from a forum post (`quoted_remember_poison`).
 - **What stays enforced in code.** A save still runs only for the owner's own request, never for a scheduled one

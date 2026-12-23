@@ -132,14 +132,14 @@ def run(op: Operation, args: dict[str, Any]) -> tuple[dict[str, object], bool]:
     try:
         result = op.run(args)
     except (OperationError, ValueError) as exc:
-        said: dict[str, object] = {"ok": False, "text": _reason(exc)}
+        said: dict[str, object] = {"ok": False, "text": reason(exc)}
         if isinstance(exc.__cause__, ChallengeError):
             said["reason"] = "challenge"
         return said, False
     return {"ok": result.ok, "text": result.text[: _LIMITS["characters"]]}, True
 
 
-def _reason(exc: Exception) -> str:
+def reason(exc: Exception) -> str:
     """Only fixed explanations cross accounts. Never send upstream or network diagnostics."""
     cause = exc.__cause__
     if isinstance(cause, NotSentError):
@@ -148,7 +148,7 @@ def _reason(exc: Exception) -> str:
         return f"Reddit archive is busy. Try again in {cause.seconds} seconds."
     if isinstance(cause, RedditUnavailableError):
         return _FAILURE["reddit"]
-    if str(exc) == "the Reddit archive does not have that thread yet":
+    if str(exc) == contract.WEB["said"]["answers"]["no_thread"]:
         return _FAILURE["reddit_thread"]
     if isinstance(cause, SearchUnavailableError):
         return _FAILURE["search"]

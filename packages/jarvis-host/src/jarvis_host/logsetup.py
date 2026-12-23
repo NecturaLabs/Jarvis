@@ -8,7 +8,7 @@ import logging
 import os
 from typing import Literal
 
-from jarvis import __version__, config, logfiles, paths
+from jarvis import __version__, config, contract, logfiles, paths
 from jarvis.logline import PlainFormatter, event, ms_since
 from jarvis_host.childlog import log_crashes
 
@@ -78,7 +78,7 @@ def setup_logging(
                     handler.setLevel(max(level, logging.WARNING))
     logging.getLogger().setLevel(level)
     if name and name not in named:
-        log.warning("JARVIS_LOG_LEVEL=%s is not a log level; logging at the configured level", name)
+        log.warning("%s", contract.TEXTS["log_files"]["no_level"].format(name=name))
     quiet_libraries()
     if process:
         logfiles.install(
