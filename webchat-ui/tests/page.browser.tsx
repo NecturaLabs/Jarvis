@@ -260,6 +260,61 @@ const tests = {
     assert(!document.querySelector('#main [role="alert"]') && !shows("no longer exists"), "the home page tells of the removed chat");
     assert(!document.querySelector("#main form")!.inert && visited.at(-1) === "/", "the page did not go home");
   },
+  async firstReply() {
+    const encoder = new TextEncoder();
+    // The page's own file stays what is open: only the query of an address counts here.
+    const change = history.replaceState.bind(history);
+    history.pushState = history.replaceState = (state, _title, url) => {
+      change(state, "", location.pathname + new URL(String(url), "https://a.example").search);
+    };
+    const at = () => new URLSearchParams(location.search).get("chat");
+    const status = { state: "up", busy: 0, slots: 1, queue: 0, ui_build: "" };
+    let say = (_event: Record<string, unknown>) => {};
+    let end = noop;
+    let request = "";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/me")) return Response.json({ ...member, status });
+      if (url.includes("/api/send")) {
+        ({ request } = JSON.parse(String(init?.body)) as { request: string });
+        return new Response(new ReadableStream({
+          start(stream) {
+            say = (event) => stream.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+            end = () => stream.close();
+          },
+        }), { headers: { "Content-Type": "application/x-ndjson" } });
+      }
+      return Response.json({ status, usage: null, subject: "u1" });
+    }) as typeof fetch;
+    const send = async (words: string) => {
+      say = noop;
+      const box = document.querySelector<HTMLTextAreaElement>("#main textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, words);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      await settle();
+      box.form!.requestSubmit();
+      await wait(() => say !== noop, "the message was not sent");
+    };
+    root.render(<App />);
+    await wait(() => document.querySelector("#main textarea"), "the page did not load");
+
+    await send("Will it rain?");
+    say({ type: "run", seq: 1, chat: "new-one", title: "Rain", started_at: 1700000000, request, message: "Will it rain?" });
+    await wait(() => at() === "new-one", "the first reply runs without an address to come back to");
+    say({ type: "started", seq: 2, id: "new-one", title: "Rain" });
+    say({ type: "error", seq: 3, error: "Fixture failure" });
+    end();
+    await wait(() => at() === null && document.querySelector<HTMLTextAreaElement>("#main textarea")!.value, "the address of a chat that was not kept stayed");
+
+    // Who left for the home page meanwhile stays there.
+    await send("Another one");
+    press([...document.querySelectorAll<HTMLElement>("aside button, aside a")].find((el) => el.textContent?.includes("New chat"))!);
+    await settle();
+    say({ type: "run", seq: 1, chat: "new-two", title: "Another", started_at: 1700000000, request, message: "Another one" });
+    say({ type: "started", seq: 2, id: "new-two", title: "Another" });
+    await settle();
+    assert(at() === null, "a reply in another chat took the address");
+  },
   async maintenance() {
     const heading = () => document.querySelector("#main h1")?.textContent;
     const link = () => document.querySelector<HTMLElement>('#main a[href$="/auth/start"]');

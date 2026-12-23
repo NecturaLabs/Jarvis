@@ -31,6 +31,7 @@ from jarvis.jsonutil import obj
 from jarvis.model import ModelError, RelayConnectError, RelayError
 from jarvis_host.webchat import maintenance, weblog
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
+from jarvis_host.webchat.gateway_filter import Asker, request_words
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
 
@@ -370,7 +371,9 @@ class Gateway:
 
     def _dispatch(self, exchange: Exchange, computer: Computer, used: Usage) -> None:
         if exchange.path in WEB_ROUTES:
-            self.research.serve(exchange)
+            owner = self.usage.owner(computer.profile)
+            asker = Asker(computer.id, computer.profile, owner, self.chat, exchange.gone)
+            self.research.serve(exchange, asker)
         else:
             self._complete(exchange, computer, used)
 
@@ -451,6 +454,7 @@ class Gateway:
         if body is None:
             exchange.answer(HTTPStatus.BAD_REQUEST, error(TEXTS["no_call"], "invalid_request"))
             return
+        self.research.filter.recent.said(computer.id, request_words(body["messages"]))
         line_key = f"{computer.profile}:cli"
         if self.chat.holds(line_key):
             exchange.answer(
@@ -569,8 +573,9 @@ class Gateway:
             with guard:
                 exchange.head(answer.status, extra, kind="text/event-stream")
                 _pass_on(exchange, answer, tally)
-                tally.finish(body)
-                exchange.end()
+            # Nobody listens for a cancel now: the next message may be the next call.
+            tally.finish(body)
+            exchange.end()
         except OSError:  # the computer left: closing the stream stops the reply on Strata's side
             LOG.info("a computer left during its gateway call")
         except RelayError:
@@ -628,7 +633,8 @@ def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> No
         if usage is not None and not tally.noted:
             tally.count(usage)
             tally.noted.append(usage)
-        exchange.chunk(shown.encode() + b"\n")
+        if shown is not None:
+            exchange.chunk(shown.encode() + b"\n")
 
 
 def _parse_event(data: str | bytes) -> dict[str, Any] | None:
@@ -655,11 +661,19 @@ def _unnamed(event: dict[str, Any]) -> str:
     return json.dumps(event, separators=(",", ":"))  # escapes: half an emoji cannot be encoded
 
 
-def _event(line: str) -> tuple[Spent | None, int, str]:
-    """Read one server-sent line: its usage, whether it is a piece, and the line to pass on."""
+def _event(line: str) -> tuple[Spent | None, int, str | None]:
+    """Read one server-sent line: its usage, whether it is a piece, and the line to pass on.
+
+    None for a line nobody knows: it could say anything, such as the model's real name.
+    """
+    if not line or line.startswith(":"):  # the end of an event, or a sign of life
+        return None, 0, line[:1]
     if not line.startswith("data:"):
-        return None, 0, line
-    event = _parse_event(line.removeprefix("data:").strip())
+        return None, 0, None
+    data = line.removeprefix("data:").strip()
+    if data == "[DONE]":
+        return None, 0, f"data: {data}"
+    event = _parse_event(data)
     if event is None:
-        return None, 0, line
+        return None, 0, None
     return *_cost(event), f"data: {_unnamed(event)}"

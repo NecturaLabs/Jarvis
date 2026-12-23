@@ -46,6 +46,7 @@ from jarvis.web.page import (
     PageError,
     check_url,
     hidden_parts,
+    site_of,
     without_hidden,
 )
 from jarvis_host.web import inspection
@@ -199,6 +200,15 @@ class View:
     def element(self, ref: str) -> Element | None:
         """Return the element with this reference, or None."""
         return next((e for e in self.elements if e.ref == ref), None)
+
+
+@dataclass(frozen=True, slots=True)
+class Shot:
+    """A picture of the page, with the title and the addresses it had before and after it."""
+
+    data: bytes
+    title: str
+    urls: tuple[str, str]
 
 
 class Runner(Protocol):
@@ -661,24 +671,30 @@ class Browser:
         raise BrowserError(msg)
 
     def _read(self, rows: list[dict[str, Any]]) -> View:
-        """Make the view from the rows of `_LOOK`: url, title, text, HTML and snapshot.
+        """Make the view from the rows of `_LOOK`: url, title, text, HTML, snapshot and url.
 
         The text leaves out what the page hides, by the rules `web_read` uses (`without_hidden`),
         and so do the elements: none named by text inside a hidden element is offered.
 
         Raises:
-            BrowserError: the page is an error page (the site could not be reached).
+            BrowserError: the page is an error page (the site could not be reached), or another
+                site's took its place meanwhile, so nobody knows whose words these are.
         """
-        url, title, text, html, snapshot = rows[-len(self._LOOK) :]
+        before, title, text, html, snapshot, url = rows[-len(self._LOOK) :]
         address = _field(url, "url")
         if address.startswith(_CHROME_ERROR) or not address:
             msg = "that site can't be reached from here"
             raise BrowserError(msg)
         proxy = self._proxy
         parts = urlsplit(address)
-        port = _port(parts.port, parts.scheme)
-        if proxy is not None and proxy.was_refused(parts.hostname or "", port):
+        if proxy is not None and proxy.was_refused(
+            parts.hostname or "", _port(parts.port, parts.scheme)
+        ):
             msg = "that address is not a public web address, so it isn't opened"
+            raise BrowserError(msg)
+        _web_address(address)
+        if site_of(_field(before, "url")) != site_of(address):
+            msg = "the page moved on to another site while it was read; open the page you want"
             raise BrowserError(msg)
         if self.preview_build is not None:
             self._checked(address)
@@ -702,6 +718,7 @@ class Browser:
         ["get", "text", "body"],
         ["get", "html", "body"],
         ["snapshot", "-i", "-u"],
+        ["get", "url"],  # again: a page can move on by itself while it is read
     )
 
     def _act(self, commands: list[list[str]], what: str, *, acting: bool = False) -> View:
@@ -961,8 +978,10 @@ class Browser:
                 commands += [["focus", f"@{expect.ref}"], ["press", "Enter"]]
             return self._act(commands, "type there", acting=True)
 
-    def screenshot(self, part: int) -> bytes:
+    def screenshot(self, part: int) -> Shot:
         """Return a PNG of one screen of the current page: part 1 is its top.
+
+        The page may have moved on since it was read, so its address and title are read with it.
 
         Raises:
             BrowserError: no page is open, or the picture could not be taken or read.
@@ -974,9 +993,12 @@ class Browser:
             path = self._dir / "work" / "screen.png"
             path.unlink(missing_ok=True)
             commands = [
+                ["get", "url"],
                 ["scroll", "up", "1000000"],
                 *([["scroll", "down", str((part - 1) * SCREEN_STEP_PX)]] if part > 1 else []),
                 ["screenshot", str(path)],
+                ["get", "title"],
+                ["get", "url"],
             ]
             try:
                 rows = self._batch(commands)
@@ -993,7 +1015,11 @@ class Browser:
                 raise BrowserError(msg) from exc
             finally:
                 path.unlink(missing_ok=True)
-            return data
+            return Shot(
+                data,
+                _one_line(_field(rows[-2], "title"), 160),
+                (_web_address(_field(rows[0], "url")), _web_address(_field(rows[-1], "url"))),
+            )
 
 
 class PageBrowser:
@@ -1071,6 +1097,19 @@ def _time_for_batch() -> float:
     request = current_request()
     left = request.time_left() if request is not None else BATCH_LIMIT_S + RESERVE_S
     return min(BATCH_LIMIT_S, left - RESERVE_S)
+
+
+def _web_address(address: str) -> str:
+    """Return the address of an open page, when it is one on the web.
+
+    Raises:
+        BrowserError: a page made it (`blob:`, `data:`) or nothing is open there, so nobody can
+            say whose words it shows.
+    """
+    if not address.lower().startswith(("http://", "https://")):
+        msg = "that page has no web address, so it isn't shown"
+        raise BrowserError(msg)
+    return address
 
 
 def _port(port: int | None, scheme: str) -> int:

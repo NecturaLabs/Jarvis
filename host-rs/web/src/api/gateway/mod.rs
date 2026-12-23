@@ -4,8 +4,11 @@
 //! let in by the computer's sign-in and by how its account stands now.
 
 mod calls;
+pub mod chat;
 mod messages;
 pub mod model;
+mod trust;
+mod words;
 
 use std::{sync::atomic::AtomicBool, time::Duration};
 
@@ -22,6 +25,7 @@ use crate::{store::devices::Holder, told};
 const PREFIX: &str = "/gateway/v1/";
 pub const USAGE: &str = "/gateway/v1/usage";
 const MODELS: &str = "/gateway/v1/models";
+pub const CHAT: &str = "/gateway/v1/chat/ws";
 const COMPLETIONS: &str = "/gateway/v1/chat/completions";
 pub const DELETE_IF_CURRENT: &str = "/gateway/v1/workspace/delete-if-current";
 /// A file of 50 MB as Base64, and what is around it.
@@ -107,7 +111,7 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "usage") => Api::own_usage,
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
-        (true, "chat/completions") => |_, _, _| Err(Halt::HandOn),
+        (true, "chat/completions") | (false, "chat/ws") => |_, _, _| Err(Halt::HandOn),
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
         (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
         (false, "workspace/download") => Api::download,

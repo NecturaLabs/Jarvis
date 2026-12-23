@@ -154,6 +154,15 @@
     "template_fields": ["enable_thinking"],
     "message_fields": ["role", "content", "reasoning_content", "tool_calls", "tool_call_id", "name"]
   },
+  "chat_socket": {
+    "in_all": 32,
+    "an_account": 8,
+    "idle_s": 90,
+    "life_s": 1800,
+    "around_a_call": 128,
+    "capabilities": ["cancel", "zlib"],
+    "capabilities_characters": 128
+  },
   "editor": {
     "sessions": 32,
     "prompt_characters": 131072

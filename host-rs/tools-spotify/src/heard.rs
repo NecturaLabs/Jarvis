@@ -8,6 +8,8 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use jarvis_tools_web::alike::ratio;
+
 use crate::{
     Caller,
     names::{self, Item, objs},
@@ -49,7 +51,7 @@ impl Heard {
     pub fn likeness(&self, heard: &str, name: &str) -> f64 {
         let known = self.known();
         let sound = |name: &str| known.get(name).cloned().unwrap_or_default();
-        names::similarity(heard, name).max(names::ratio(&sound(heard), &sound(name)))
+        names::similarity(heard, name).max(ratio(&sound(heard), &sound(name)))
     }
 }
 

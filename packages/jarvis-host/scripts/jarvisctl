@@ -1,0 +1,73 @@
+#!/bin/sh
+# Starts `jarvisctl`: the Rust program of this checkout, which leaves to Python what it does not do.
+# Without one that runs, Python does all of it.
+#
+# Everything ends in `exec`, so the process that was started is the command itself: its ID, its
+# signals, its exit code and what it tells systemd are the command's.
+
+unset -f command # one that someone exported to this shell
+
+# The place of this file, also through the link in `~/.local/bin`. A unit may have no `PATH`.
+case $0 in
+  */*) here=$(command -p readlink -f -- "$0") || exit 127 ;;
+  *)
+    echo "jarvisctl: start it by its path, not as a word for sh" >&2
+    exit 127
+    ;;
+esac
+bin=${here%/*}
+environment=${bin%/*}
+checkout=${environment%/*}
+# The build itself and not the link to it, which an update may turn to another at any moment.
+program=$(command -p readlink -f -- "${checkout}/host-rs/target/release/jarvis-ctl")
+
+# Whether the checkout, the program and each folder between them are the user's, and no one else may
+# write there. An environment in a shared folder has only a stranger's program beside it.
+is_own() {
+  [ "${environment##*/}" = .venv ] || return 1
+  path=${program}
+  set -- "${path}"
+  while [ "${path}" != "${checkout}" ]; do
+    case ${path} in
+      "${checkout}"/*) path=${path%/*} ;;
+      *) return 1 ;;
+    esac
+    set -- "$@" "${path}"
+  done
+  user=
+  for found in $(command -p stat -c %u:%a -- /proc/self/ "$@" 2>/dev/null); do
+    user=${user:-${found%:*}} # of the process itself, which comes first
+    case ${found} in
+      *[2367]? | *[2367]) return 1 ;;
+      "${user}":*) ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
+runs() {
+  for word in "$@"; do
+    case ${word} in
+      # What mends a broken install must not need the program that may be broken.
+      update | doctor | restart) return 1 ;;
+      *) ;;
+    esac
+  done
+  is_own || return 1
+  # One for another processor, or cut short, fails here and not in the middle of a command. One
+  # that hangs is ended. An empty one ends well, so what it says counts. The braces keep what the
+  # shell says of a crash off the terminal, too.
+  {
+    said=$(command -p timeout --foreground -s KILL 2 "${program}" --version </dev/null)
+  } 2>/dev/null
+  case ${said} in
+    "jarvis-ctl "*" protocol 1 sources "*) ;;
+    *) return 1 ;;
+  esac
+}
+
+if runs "$@"; then
+  exec "${program}" command "${environment}" "$@"
+fi
+# `-P`: the folder a command is run in holds none of Jarvis's code.
+exec "${bin}/python" -P -m jarvis_host.cli "$@"

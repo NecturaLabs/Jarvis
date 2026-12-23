@@ -18,6 +18,7 @@ from itertools import starmap
 from typing import TYPE_CHECKING, Final, Literal
 
 from jarvis import contract
+from jarvis_host.webchat.waldb import write_ahead
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -173,7 +174,7 @@ class DeviceStore:
             db.execute("PRAGMA foreign_keys = ON")
             if not ready:
                 with db:
-                    db.execute("PRAGMA journal_mode = WAL")
+                    write_ahead(db)
                     db.executescript("""
                         CREATE TABLE IF NOT EXISTS pending (
                             code TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE,

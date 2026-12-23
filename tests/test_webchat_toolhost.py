@@ -8,6 +8,7 @@ import shutil
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TextIO
 
 import pytest
@@ -22,8 +23,11 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
-from jarvis_host.webchat import download, toolhost, worker
+from jarvis_host.web import browserops
+from jarvis_host.web.browser import BrowserError
+from jarvis_host.webchat import childio, download, toolhost, webconfig, webfilter
 from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -81,7 +85,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
     files = config.FilesConfig(
         workspace=str(root), read_roots=roots, write_roots=roots, hidden_allow=[]
     )
-    monkeypatch.setattr(worker, "web_files", lambda _: files)
+    monkeypatch.setattr(webconfig, "web_files", lambda _: files)
     began: list[tuple[int, threading.Thread]] = []
     ends: list[TextIO] = []
 
@@ -90,7 +94,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         ends.append(os.fdopen(read, encoding="utf-8"))
         monkeypatch.setattr("sys.stdin", ends[-1])
         host = Host(root, write)
-        monkeypatch.setattr(worker, "emit", host.said.put)
+        monkeypatch.setattr(childio, "emit", host.said.put)
         thread = threading.Thread(target=toolhost.serve, args=(host.hear,), daemon=True)
         began.append((write, thread))
         host.send(words="Save the tides.", run_id="ab" * 16, **setup)
@@ -117,6 +121,84 @@ def test_what_a_request_is_offered_leaves_out_the_engines_own_tools(
     assert set(said["described"]) == set(toolhost.SAME_ARGUMENTS)
     effects = {tool["schema"]["function"]["name"]: tool["effect"] for tool in said["tools"]}
     assert (effects["create_document"], effects["time_now"]) == (True, False)
+
+
+def test_every_tool_is_known_to_reach_the_web_or_not(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(webconfig.TokenStore, "has_login", lambda _self: True)
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: f"/usr/bin/{name}")
+    setup = {"videos": True, "vision": True, "spotify": "ab" * 16, "effort": "low"}
+    said = serve(describe=True, **setup).next("ready")
+    functions = {(f := tool["schema"]["function"])["name"]: f for tool in said["tools"]}
+    unknown = set(functions) - set(webfilter.ROADS) - webfilter.STAY
+    assert not unknown, "say in webchat/webfilter.py what these tools send"
+    assert set(webfilter.ROADS) <= set(functions)
+    # What does not leave is named, so an argument that comes later is judged.
+    leaves = {
+        name: set(functions[name]["parameters"]["properties"]) - road.stays
+        for name, road in webfilter.ROADS.items()
+    }
+    assert leaves == {
+        "web_search": {"query"},
+        "image_search": {"query"},
+        "reddit_search": {"query", "subreddit"},
+        "web_read": {"url"},
+        "reddit_read": {"post_id"},
+        "see_pictures": {"url"},
+        "show_image": set(),
+        "browser_open": {"url"},
+        "workspace_download": {"url"},
+        "watch_video": {"source"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ([""], ""),
+        (["Not looked up."], "Not looked up."),
+        # Anything but an answer for each address is a no.
+        (None, NO_WEB),
+        ([], NO_WEB),
+        ([None], NO_WEB),
+        (["", ""], NO_WEB),
+        ("", NO_WEB),
+    ],
+)
+def test_where_a_link_leads_is_asked_before_it_is_followed(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, answer: object, why: str
+) -> None:
+    opened: list[str] = []
+
+    def opens(address: str) -> None:
+        opened.append(address)
+        raise BrowserError
+
+    address = "https://tides.example/"
+    view = SimpleNamespace(url=address, host="tides.example", title="Tides", text="", elements=())
+    page = SimpleNamespace(
+        view=view, link=lambda _ref: "https://harbour.example/?q=boats", open=opens
+    )
+    real = browserops.BrowserOps.open
+
+    def on_page(self: browserops.BrowserOps, args: dict[str, Any]) -> Result:
+        monkeypatch.setattr(self, "_browser", page)
+        return real(self, args)
+
+    monkeypatch.setattr(browserops.BrowserOps, "open", on_page)
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: f"/usr/bin/{name}")
+    host = serve()
+    host.next("ready")
+    host.send(call={"id": "q1", "name": "browser_open", "args": {"link": "e1"}, "seconds": 20})
+    assert host.next("leaves") == ["https://harbour.example/?q=boats"]
+    assert not opened
+    host.send(left=answer)
+    result = host.next("result")
+    assert not result["ok"]
+    assert opened == ([] if why else ["https://harbour.example/?q=boats"])
+    if why:
+        assert (result["reason"], why in result["text"]) == ("blocked", True)
 
 
 def test_a_guide_that_needs_the_engines_own_tools_is_still_named(

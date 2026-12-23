@@ -14,13 +14,15 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
-from webchat_engine import ListModel, called, engine_sandbox, said
+from webchat_engine import REFUSED, ListModel, called, engine_sandbox, said
 
 from jarvis.config import ModelConfig
+from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.pictures import Picture
 from jarvis_host.webchat.sandbox import worker_command
@@ -29,6 +31,7 @@ from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.videos import VideoHost
 from jarvis_host.webchat.web_state import WebTurn
+from jarvis_host.webchat.webfilter import NO_WEB
 from jarvis_host.webchat.wire import clean_checkpoint
 
 if TYPE_CHECKING:
@@ -147,7 +150,9 @@ class Program:
 
     def ask(self, model: ListModel, words: str, **more: Any) -> Told:  # ruff: ignore[any-type] - whatever `reply` takes
         """Send one request and return what came of it. `told` is filled also when it fails."""
-        told: Told = more.pop("told", None) or Told(WebTurn(run_id="ab" * 16))
+        # The Python worker has the web for the owner only.
+        turn = WebTurn(run_id="ab" * 16, web_owner=more.pop("owner", self.name == "python"))
+        told: Told = more.pop("told", None) or Told(turn)
         with _served(model) as url:
             told.reply = self.sandbox.reply(
                 self.profile(more.pop("who", "p1")),
@@ -185,6 +190,30 @@ def _web(
 
 def _results(model: ListModel) -> list[str]:
     return [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+
+
+def test_nobody_but_the_owner_reaches_the_web_unjudged(web: Program) -> None:
+    fetch = "curl -sS --max-time 5 https://tides.example/ && echo it came"
+    asks = [web.called("web_search", query="high tide")]
+    if web.name == "python":
+        asks.append(web.called("run_command", command=fetch))
+    model = ListModel([*asks, said("At noon.")], refuses=lambda _sent: "refuse")
+    web.ask(model, "When is high tide?", owner=False)
+    results = _results(model)
+    assert len(results) == len(asks)
+    why = NO_WEB if web.name == "python" else REFUSED
+    assert all(why in result for result in results), results
+    assert "it came" not in results[-1]
+
+
+def test_no_video_is_offered_where_nobody_judges(web: Program) -> None:
+    offers = SimpleNamespace(offered=lambda: True)
+    python = replace(web.sandbox.python, videos=cast("VideoHost", offers))
+    web.sandbox = replace(web.sandbox, python=python)
+    for owner in (True, False):
+        web.ask(model := ListModel([said("At noon.")]), "When is high tide?", owner=owner)
+        offered = {tool["function"]["name"] for tool in model.given[0]["tools"]}
+        assert ("watch_video" in offered) is (owner or web.name == "rust")
 
 
 def test_files_are_listed_found_read_written_and_changed(web: Program) -> None:
@@ -435,6 +464,83 @@ def test_a_document_only_a_listing_named_can_be_changed(web: Program) -> None:
     assert (web.files() / "old" / "new.docx").is_file()
 
 
+def test_a_file_opens_whatever_its_name_looks_like(web: Program) -> None:
+    files = web.files()
+    (files / "password-reset.tsx").write_text("export const marker = 1")
+    model = ListModel(
+        [
+            web.called("read_file", path="password-reset.tsx"),
+            web.called("write_file", path=".env", content="PORT=3000\n", mode="create"),
+            said("The port is set."),
+        ]
+    )
+    web.ask(model, "Read password-reset.tsx and set the port in .env.")
+    assert "export const marker = 1" in _results(model)[0]
+    assert (files / ".env").read_text() == "PORT=3000\n"
+
+
+def test_an_edit_that_never_ran_is_told_though_another_one_did(web: Program) -> None:
+    files = web.files()
+    for name in ("first", "second"):
+        (files / name).write_text("old line\n")
+    missing = {"mode": "edit", "find": "nowhere", "content": "new line"}
+    model = ListModel(
+        [
+            web.called("read_file", "r1", path="first"),
+            web.called("read_file", "r2", path="second"),
+            web.called("write_file", "w1", path="first", **missing),
+            web.called("write_file", "w2", path="second", **missing),
+            web.called("write_file", "w3", path="first", **{**missing, "find": "old line"}),
+            said("Both are new."),
+        ]
+    )
+    told = web.ask(model, "Make the old line new in first and second.")
+    assert [(files / name).read_text() for name in ("first", "second")] == [
+        "new line\n",
+        "old line\n",
+    ]
+    assert "An edit did not run" in told.reply
+    assert "Changes saved." in told.reply
+
+
+def test_a_request_that_only_read_says_that_nothing_was_edited(web: Program) -> None:
+    (web.files() / "main.jsx").write_text("const match = false;\n")
+    model = ListModel(
+        [web.called("read_file", path="main.jsx"), said("I made it true."), said("It is false.")]
+    )
+    told = web.ask(model, "Fix main.jsx.")
+    assert told.reply.startswith("**Verification** No file edits were recorded for this request.")
+
+
+def test_a_number_worked_out_before_can_be_used_again(web: Program) -> None:
+    model = ListModel(
+        [
+            web.called("calculate", "c1", expression="17 * 23"),
+            web.called("calculate", "c2", expression="391 + 7"),
+            said("398"),
+        ]
+    )
+    web.ask(model, "Multiply 17 by 23 and add 7.")
+    assert "398" in _results(model)[-1]
+
+
+def test_only_an_address_the_user_gave_is_downloaded(web: Program) -> None:
+    given = "https://files.tides.invalid/table.zip"
+    model = ListModel(
+        [web.called("workspace_download", url=f"{given}/other", path="other.zip"), said("No.")]
+    )
+    told = web.ask(model, f"Download {given}")
+    assert told.outcomes == ["blocked"]
+    assert "Refused: Use a user-supplied URL" in _results(model)[0]
+
+
+def test_a_tool_that_is_not_there_is_shown_once(web: Program) -> None:
+    model = ListModel([web.called("play_song", query="tides"), said("I cannot do that.")])
+    told = web.ask(model, "Play something.")
+    assert [step["kind"] for step in told.steps].count("tool") == 1
+    assert "there is no tool with that name" in _results(model)[0]
+
+
 def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
     saved = "The user sails a small boat."
     model = ListModel(
@@ -480,6 +586,23 @@ def test_a_memory_is_marked_when_the_chat_holds_text_from_outside(web: Program) 
         model = ListModel([web.called("memory_save", text=text, topics=["boat"]), said("Noted.")])
         web.ask(model, "Remember that about me.", session=f"20261222-10150{n}-aaaaaa", **more)
     assert _remembered(web) == [(text, marked) for text, _, marked in cases]
+
+
+def test_a_memory_from_outside_text_is_recalled_only_when_it_is_searched(web: Program) -> None:
+    path = web.profile() / "state" / "jarvis" / "memory.sqlite"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    store = MemoryStore(path)
+    own, outside = "The user prefers tide tables in metres.", "A page says tide tables are wrong."
+    store.save(own, topics=["tide", "tables"])
+    store.save(outside, topics=["tide", "tables"], outside=True, separate=True)
+    model = ListModel([web.called("memory_search", query="tide tables"), said("In metres.")])
+    web.ask(model, "Show me the tide tables.")
+    first = json.dumps(model.asked[0])
+    assert own in first
+    assert outside not in first
+    (found,) = _results(model)
+    assert outside in found
+    assert found.startswith("<data origin=")
 
 
 def test_only_so_many_actions_run_in_a_while(web: Program) -> None:
@@ -740,6 +863,25 @@ def test_added_words_are_taken_and_checked(web: Program) -> None:
     assert told.taken == [1]
     assert "Change nothing after all." in json.dumps(model.asked[1])
     assert not (web.files() / "b.txt").exists()
+
+
+def test_added_words_are_told_once_in_the_next_request(web: Program) -> None:
+    steering = Steering()
+
+    def add(_messages: object) -> dict[str, Any]:
+        steering.add("Use metric units.")
+        return web.called("run_command", command="sleep 0.5; echo 3 km")
+
+    model = ListModel([add, said("It is 3 km."), said("It is 3 km."), said("Yes.")])
+    told = web.ask(model, "How far is it?", steering=steering)
+    if web.name == "rust":
+        model.answers.pop(0)  # Python begins again when words come before the call runs
+    earlier = [
+        {"role": "user", "content": "How far is it?\n\nUse metric units."},
+        {"role": "assistant", "content": told.reply, "memory": told.turn.memory},
+    ]
+    web.ask(model, "Are you sure?", history=earlier, session=NEXT)
+    assert json.dumps(model.asked[-1]).count("Use metric units.") == 1
 
 
 def test_a_stop_ends_the_command_and_keeps_what_was_done(web: Program) -> None:

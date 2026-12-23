@@ -1,5 +1,6 @@
 """`pc_screenshot`: grim and the clipboard faked, the picture saved where screenshots go."""
 
+import contextlib
 import io
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from jarvis.operations import OperationError, request_scope
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis_host.pc.screenshot import CaptureError, ScreenshotOps, save_folder
+from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.pc.windows import Monitor, WindowOps
 
 COLOURS = {"a1": (255, 0, 0), "a2": (0, 255, 0), "b1": (0, 0, 255)}
@@ -163,6 +165,27 @@ def test_a_listed_window_is_taken_by_its_id_and_named_as_other_programs_words(
     assert result.origin is Origin.PROCESS
     assert not result.spoken
     assert "the kitty window, on workspace 2" in result.text
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_taking_a_listed_window_forgets_what_a_call_opened_and_is_closed(
+    desktop: FakeDesktop, tmp_path: Path, *, fails: bool
+) -> None:
+    spawns = CallerSpawns()
+    windows = WindowOps(desktop, spawns=spawns)
+    shots = ScreenshotOps(
+        windows, tmp_path, capture=Grim(desktop, fails=fails), copy=lambda _: True, now=lambda: NOW
+    )
+
+    with request_scope(foreign=False):
+        seen(windows)
+        spawns.add(gone := WindowId("0xc1", "c1", "kitty", 0), since=0)
+        spawns.add(still := desktop.open[0].identity, since=0)
+        with pytest.raises(OperationError) if fails else contextlib.nullcontext():
+            shots.screenshot({"of": "window", "window": 1})
+
+    assert not spawns.opened_window(gone)
+    assert spawns.opened_window(still)
 
 
 def test_a_window_number_must_come_from_this_requests_listing(

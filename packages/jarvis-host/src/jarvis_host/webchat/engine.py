@@ -28,7 +28,8 @@ from jarvis_host import enginelink, hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import toolhost
+from jarvis_host.webchat import filterswitch, toolhost
+from jarvis_host.webchat.attachments import UNREAD_PICTURES, attachment_note
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
@@ -54,18 +55,13 @@ from jarvis_host.webchat.sandbox import (
     write_within,
 )
 from jarvis_host.webchat.site_tools import INCOMPLETE
+from jarvis_host.webchat.taskcheck import site_complete
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.videos import TurnVideos
 from jarvis_host.webchat.web_state import clean_web_state
+from jarvis_host.webchat.webconfig import apply_limits, effort_limits, workspace_limits
+from jarvis_host.webchat.webfilter import Asks, Checks, Judge
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
-from jarvis_host.webchat.worker import (
-    UNREAD_PICTURES,
-    apply_limits,
-    attachment_note,
-    effort_limits,
-    site_complete,
-    workspace_limits,
-)
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -127,6 +123,7 @@ class EngineSandbox:
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
     tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
+    filters: Asks | None = None  # what judges requests to the web; none: `jarvis-tools`
     looked: _Program = field(init=False)  # `with_engine` looked at it just before
 
     def __post_init__(self) -> None:
@@ -203,6 +200,19 @@ class EngineSandbox:
             turns=turns,
             model_wait=model_wait,
         )
+
+    def checks(self, own: OwnCalls, request: Request, wake: Callable[[], None]) -> Checks:
+        """Return what judges what a request of anybody but the owner sends to the web."""
+        program = self.filters or toolprogram.shared(toolprogram.chosen(self.tools))
+        judge = Judge(
+            program,
+            own.model,
+            own.turn,
+            lambda: "\n".join((request.typed, *request.steered)),
+            filterswitch.off,
+            request.cancelled,
+        )
+        return Checks(judge, wake)
 
     def tool_program(self) -> Path | None:
         """Return the program for the web look-ups, or None when Python makes them.
@@ -424,9 +434,21 @@ class _Run:
             if not write_within(process.stdin.fileno(), line, WRITE_S):
                 process.kill()
 
+    def _owner(self) -> bool:
+        turn = self.events.web_turn
+        return turn is not None and turn.web_owner
+
     def answer(self, message: Mapping[str, object]) -> None:
         """Send one line of this request."""
         self.write({"request": self.id, **message})
+
+    def _asking(
+        self, model: StrataModel, request: Request, bell: _Wake, relay: Callable[[], TurnRelay]
+    ) -> tuple[OwnCalls, Checks | None]:
+        """Return who asks the model, and what judges requests to the web but the owner's own."""
+        exact = replace(model, pin_prefix=False, on_answer=None)
+        own = OwnCalls(ModelCalls(exact, relay, self.answer, wake=bell.ring))
+        return own, None if self._owner() else self.sandbox.checks(own, request, bell.ring)
 
     def reply(
         self,
@@ -448,11 +470,13 @@ class _Run:
         shut = Shut.of(settings_of(self.profile).files.deny, workspace)
         start["shut"] = shut.told()
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+        bell = _Wake(wake)
+        own, checks = self._asking(model, request, bell, lambda: relay)
         with (
-            contextlib.closing(_Wake(wake)) as bell,
+            contextlib.closing(bell),
             self._records() as kept,
             prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
-            CommandNetwork(ready.shared, request),
+            CommandNetwork(ready.shared, request, checks.judge if checks else None) as network,
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
         ):
@@ -460,23 +484,16 @@ class _Run:
                 raise WorkspaceError
             self.process = process
             os.set_blocking(process.stdin.fileno(), False)
-            calls = ModelCalls(
-                replace(model, pin_prefix=False, on_answer=None),
-                lambda: relay,
-                self.answer,
-                wake=bell.ring,
-            )
-            own = OwnCalls(calls)
             limits = RequestLimits(
                 workspace, self.session, self.id, request, self.history, own, kept.checks
             )
-            tools = self._tools(workspace, own, limits, start, bell)
-            relay = TurnRelay(turns, lambda _go: calls.begin(), waiting=model_wait)
+            tools = self._tools(workspace, own, limits, start, checks)
+            relay = TurnRelay(turns, lambda _go: own.calls.begin(), waiting=model_wait)
             self.events.relay = relay
             lines = EngineLines(
                 self.id,
                 self.events,
-                calls,
+                own.calls,
                 own,
                 limits,
                 tools,
@@ -490,18 +507,20 @@ class _Run:
                 chat=self.chat,
                 lookups=self.lookups,
                 commands=ready.commands,
+                runs=network.runs,
+                reworded=network.reworded,
+                checks=checks,
             )
             for mark in marks(self.chat):
                 request.saw(mark)
             if self.pictures:
                 request.saw(Origin.PICTURE.value)
             if self.resume is None:
-                origin = Origin.OWNER_SPEECH.value
-                kept.audit.record("request", text=self.words, origin=origin)
+                kept.audit.record("request", text=self.words, origin=Origin.OWNER_SPEECH.value)
                 kept.transcript.user(
                     self.session,
                     self.words,
-                    origin=origin,
+                    origin=Origin.OWNER_SPEECH.value,
                     words=self.words,
                     pictures=self.pictures,
                 )
@@ -518,7 +537,7 @@ class _Run:
                 finished = lines.outcome == "completed" and _made_good(lines.seen)
                 reply = lines.close(*self._told(lines, relay, reply, complete=finished))
             finally:
-                calls.close()
+                own.calls.close()
                 relay.close()
                 if self.events.videos is not None:
                     self.events.videos.end()
@@ -558,7 +577,7 @@ class _Run:
         own: OwnCalls,
         limits: RequestLimits,
         start: Mapping[str, object],
-        bell: _Wake,
+        checks: Checks | None,
     ) -> HostTools:
         """Return what runs the tools that need the network or the profile, not yet started."""
         python, turn = self.sandbox.python, self.events.web_turn
@@ -581,14 +600,16 @@ class _Run:
                 "effort": self.effort,
                 "run_id": self.id,
                 "web_state": turn.previous if turn is not None else "",
-                "web_owner": turn is not None and turn.web_owner,
+                "web_owner": self._owner(),
                 "sites": turn.sites if turn is not None else [],
                 "words": "\n".join((self.words, *self.steers)),
             },
             limits.scope,
             lambda reply: site_complete(own.model, own.turn, self.words, reply),
-            wake=bell.ring,
+            wake=own.calls.wake,
         )
+        if checks is not None:
+            tools.follow = checks.judge.links
         if python.videos is not None:
             self.events.videos = TurnVideos(
                 python.videos, workspace, tools.write_line, self.cancelled
