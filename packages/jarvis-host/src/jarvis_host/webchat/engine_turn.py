@@ -561,7 +561,8 @@ class EngineLines:
         return allowed
 
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
-        self._tell({"web_state": result.pop("web_state", None)})
+        if (state := result.pop("web_state", None)) is not None:  # a call refused here has none
+            self._tell({"web_state": state})
         result.pop("more", None)  # only this server grants it
         typed_there(*self._calls.get(call, ("", {})), result.pop("typed", None))
         began, granted = self._open.pop(question, ""), dict[str, object]()

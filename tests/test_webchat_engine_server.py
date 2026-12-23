@@ -648,6 +648,36 @@ def test_what_an_allowed_search_listed_is_free_in_the_same_request_too(line: Lin
     assert [asked["requests"][0]["sends"] for asked in model.judged] == ["https://a.example/"]
 
 
+def test_what_a_search_listed_stays_after_a_call_that_was_refused(line: Line) -> None:
+    road = webfilter.Road("open a web page", frozenset({"state"}))
+    line.monkeypatch.setattr(webfilter, "ROADS", {"tide_table": road})
+    found, wait = Found(), {"wait": "tool_result"}
+    model = ListModel([], refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow")
+    found.listed.last, found.listed.items[1] = 1, "https://listed.example/"
+    line.ask(
+        _asks("q1", url="https://a.example/", state=snapshot_web_state(found)),
+        wait,
+        _asks("q2", url="https://bad.example/"),
+        wait,
+        _asks("q3", url="https://listed.example/"),
+        wait,
+        _asks("q4", url="https://bad.example/again"),
+        wait,
+        DONE,
+        model=model,
+    )
+    assert [result["ok"] for result in _ran(line).values()] == [True, False, True, False]
+    assert not any("listed.example" in str(asked["requests"]) for asked in model.judged)
+    assert "https://listed.example/" in str(line.turn.current)
+
+
+def test_a_question_that_names_no_call_gets_its_result_all_the_same(line: Line) -> None:
+    ask = {**_asks("q1"), "call": None}
+    line.ask(ask, {"wait": "tool_result"}, DONE)
+    assert _ran(line)["q1"]["ok"]
+    assert line.saved[-1]["finished"] == {}
+
+
 def test_one_request_reaches_only_so_many_sites_nobody_named(line: Line) -> None:
     model = ListModel([])
     links = [[f"https://s{n}.example/" for n in range(webfilter.MOST_SITES)], "https://s0.example/"]

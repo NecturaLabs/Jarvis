@@ -920,6 +920,21 @@ impl<H: Host> Runtime<H> {
         &mut self,
         progress: &mut Progress,
         schemas: &[Value],
+        limits: &Limits,
+        finished: &HashMap<String, Value>,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<Option<Answered>> {
+        let ended = self.each_call(progress, schemas, limits, finished, cancel, ui);
+        self.host.begins("");
+        ended
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn each_call(
+        &mut self,
+        progress: &mut Progress,
+        schemas: &[Value],
         base: &Limits,
         finished: &HashMap<String, Value>,
         cancel: &AtomicBool,
@@ -980,6 +995,7 @@ impl<H: Host> Runtime<H> {
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .context("Missing tool call identifier")?;
+            self.host.begins(uid);
             // It was running when the last checkpoint was made, and Jarvis started again since.
             let kept = (progress.running.as_deref() == Some(uid)).then(|| {
                 progress.running = None;
@@ -1034,15 +1050,22 @@ impl<H: Host> Runtime<H> {
                             ui.emit(json!({"type":"call","id":call["id"],"name":name,"args":args}));
                         }
                     }
+                    let ids = tools[at..].iter().map(|call| call["id"].as_str());
                     let calls: Vec<_> = group
                         .iter()
-                        .map(|(name, args)| Call {
-                            name,
-                            args,
-                            outside: &progress.state.outside,
-                            reviewed: false,
-                            automatic: self.automatic(),
-                            early: true,
+                        .zip(ids)
+                        .map(|((name, args), id)| {
+                            (
+                                id.unwrap_or_default(),
+                                Call {
+                                    name,
+                                    args,
+                                    outside: &progress.state.outside,
+                                    reviewed: false,
+                                    automatic: self.automatic(),
+                                    early: true,
+                                },
+                            )
                         })
                         .collect();
                     self.host.ahead(&calls);
