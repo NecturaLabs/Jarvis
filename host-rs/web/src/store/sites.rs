@@ -511,6 +511,15 @@ mod tests {
             showing: &|| Ok(None),
             is_stopped: &|| false,
         };
+        let hidden = Asks {
+            showing: &|| {
+                Ok(Some(Showing {
+                    left: None,
+                    is_shown: false,
+                }))
+            },
+            is_stopped: &|| false,
+        };
         let failed = Asks {
             showing: &|| anyhow::bail!("no answer"),
             is_stopped: &|| false,
@@ -519,6 +528,9 @@ mod tests {
         assert_eq!(stopped.unwrap_err(), Refused::Invalid(words));
         let gone = sites.change(&site.id, &change, &gone).unwrap();
         assert_eq!(gone.unwrap_err(), Refused::Unwelcome);
+        let hidden = sites.change(&site.id, &change, &hidden).unwrap();
+        let words = TEXTS.at("not_shown").words();
+        assert_eq!(hidden.unwrap_err(), Refused::Invalid(words));
         assert!(sites.change(&site.id, &change, &failed).is_err());
         let now = sites.get(&site.id).unwrap().unwrap();
         assert_eq!((now.version, now.revision), (1, 1));

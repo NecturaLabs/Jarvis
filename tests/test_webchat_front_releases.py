@@ -622,18 +622,18 @@ def test_a_kill_leaves_the_release_before_or_the_next(rust: Side) -> None:
             thread.start()
             assert wait_until(lambda count=count: len(asked) > count, 5)
             time.sleep(0.005 * at)
-            _kill(rust)
+            assert rust.front
+            killed = rust.front.pid
+            os.kill(killed, signal.SIGKILL)
             thread.join(10)
+        assert wait_until(lambda killed=killed: _is_new(rust, killed), 10)
         version, shown = _whole(rust, names)
         assert version - before in ({0} if at == 0 else {0, 1})
         assert wait_until(lambda shown=shown: _lost(rust, page).endswith(shown), 10)
 
 
-def _kill(side: Side) -> None:
-    assert side.front
-    killed = side.front.pid
-    os.kill(killed, signal.SIGKILL)
-    assert wait_until(lambda: side.front is not None and side.front.pid != killed, 10)
+def _is_new(side: Side, killed: int) -> bool:
+    return side.front is not None and side.front.pid != killed
 
 
 def _whole(side: Side, names: list[str]) -> tuple[int, bytes]:
