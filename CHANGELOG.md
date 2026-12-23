@@ -1339,6 +1339,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it
+  does for `[agent] engine_program`.
 - With the Rust engine, look-ups that begin together are all decided and logged before the first one runs, for the voice
   service and for Jarvis Web. The engine now says with each call how many follow, so it and Jarvis have to be of the
   same version: `jarvisctl update` builds both.

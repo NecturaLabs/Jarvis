@@ -111,7 +111,7 @@ def earlier(profile: Path, session: str) -> str:
 
 @dataclass(slots=True)
 class _Program:
-    """The engine's file as it was last looked at, and why it cannot be used, or ""."""
+    """The engine's file as it was last looked at, if it was, and why it cannot be used, or ""."""
 
     file: tuple[int, ...] = ()
     why: str = ""
@@ -126,11 +126,7 @@ class EngineSandbox:
     known: Described = field(default_factory=Described)
     tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
     filters: Asks | None = None  # what judges requests to the web; none: `jarvis-tools`
-    looked: _Program = field(init=False)  # `with_engine` looked at it just before
-
-    def __post_init__(self) -> None:
-        """Remember the file the engine is started from now."""
-        object.__setattr__(self, "looked", _Program(hostprogram.as_it_is(self.program)))
+    looked: _Program = field(default_factory=_Program, init=False)
 
     @property
     def workspaces(self) -> Workspaces:
@@ -246,8 +242,12 @@ class EngineSandbox:
         return said
 
     def usable(self) -> bool:
-        """Whether the engine can be started. It is looked at again when its file has changed."""
-        if (file := hostprogram.as_it_is(self.program)) != self.looked.file or not file:
+        """Whether the engine can be started. Nothing else decides it, at the start or later.
+
+        One that fits is looked at again when its file has changed, any other each time.
+        """
+        file = hostprogram.as_it_is(self.program)
+        if not file or self.looked.why or file != self.looked.file:
             why = enginelink.problem(self.program)
             if why and why != self.looked.why:
                 shown = hostprogram.nameless(why, self.program)

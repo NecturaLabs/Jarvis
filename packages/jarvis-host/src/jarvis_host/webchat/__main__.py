@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from jarvis import config, logfiles
 from jarvis.logline import event, ms_since
-from jarvis_host import enginelink, hostprogram, services, stratalog
+from jarvis_host import enginelink, services, stratalog
 from jarvis_host.app import strata_model, switched_off
 from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.settingscheck import compare_in_background
@@ -342,10 +342,9 @@ def with_engine(sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig) -
 
     The chat then says that it is under maintenance, until the program is there.
     """
-    path = enginelink.program(settings.engine_program)
-    if why := enginelink.problem(path):
-        LOG.error("Jarvis Web answers nobody: %s.", hostprogram.nameless(why, path))
-    return EngineSandbox(sandbox, path, tools=tools)
+    answers = EngineSandbox(sandbox, enginelink.program(settings.engine_program), tools=tools)
+    answers.usable()  # the log says at once why not
+    return answers
 
 
 def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired together here

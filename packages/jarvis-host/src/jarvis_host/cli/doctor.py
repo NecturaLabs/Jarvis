@@ -1075,6 +1075,8 @@ def _finish_health(cfg: config.Config) -> int:
     # An engine the settings name by its path is not brought by an update. When it is one for
     # another protocol, this version would start and answer nothing.
     checks, _notes = agent_program_check(cfg)
+    if cfg.webchat.engine_program:
+        checks = [*checks, *engine_program_check(cfg)[0]]
     return int(bool(print_checks([check for check in checks if not check[0]])))
 
 

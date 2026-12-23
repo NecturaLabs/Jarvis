@@ -1723,6 +1723,19 @@ def test_web_standing_note_changes_must_match_the_requested_operation(
     assert notes.notes() == expected
 
 
+@pytest.mark.parametrize("decision", ["PREFERENCE", "CHANGE", "READ"])
+def test_a_wish_for_one_task_is_not_kept_for_all_chats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decision: str
+) -> None:
+    """The user's exact words are not enough: they have to be meant for the chats to come."""
+    _workspace(monkeypatch, tmp_path)
+    note = "Prefer concise replies."
+    model = _model([], ("keep_instruction", {"note": note}), decision=decision)
+    answer(model, [], note, lambda _: None)
+    kept = NotesStore(paths.notes_file(), person="user").notes()
+    assert kept == ([note] if decision == "PREFERENCE" else [])
+
+
 @pytest.mark.parametrize("words", ["Unpack it and fix the caller.", "חלץ אותו ותקן את הקוד"])
 def test_web_intent_receives_only_prior_user_context(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str

@@ -32,6 +32,7 @@ from jarvis_host.webchat import engine, engine_turn, filterswitch, webfilter
 from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_sandbox import Prepared
+from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_shut import UNMASKED
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox
@@ -149,6 +150,7 @@ class Line:
         """Run one request with an engine that says `plan`."""
         (self.root / "plan.json").write_text(json.dumps(plan))
         (self.root / "engine.py").write_text(ENGINE)
+        fits(self.root / "jarvis-engine")  # which is asked for its version only
         (self.root / "tools.py").write_text(TOOLS)
         profile = self.root / "profiles" / "p1"
         profile.mkdir(parents=True, exist_ok=True)
@@ -167,7 +169,7 @@ class Line:
         folders = cast("Workspaces", Folders(self.root / "workspaces"))
         return EngineSandbox(
             Sandbox(folders, limits=self.limits),
-            self.root / "engine.py",
+            self.root / "jarvis-engine",
             filters=self.filters,
         ).reply(
             profile,
@@ -189,6 +191,13 @@ class Line:
         """What the server said to the engine of this kind."""
         lines = (self.root / "heard.jsonl").read_text().splitlines()
         return [m for m in map(json.loads, lines) if m["type"] == kind]
+
+
+def fits(program: Path) -> None:
+    """Put a program there that says it is an engine for this version."""
+    says = f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {PROTOCOL}\n"
+    program.write_text(says, encoding="utf-8")
+    program.chmod(0o755)
 
 
 DONE = {"type": "finish", "outcome": "completed", "reply": "At noon."}
@@ -1167,6 +1176,37 @@ def test_only_calls_the_model_made_are_shown(line: Line) -> None:
     assert line.stats["outcomes"] == {"ok": 1}
 
 
+@pytest.mark.parametrize(
+    ("seen", "good"),
+    [
+        ({}, True),
+        ({"uncertain": True}, False),  # nobody knows how a command ended
+        ({"failed": [{"op": "write_file"}]}, False),
+        ({"open_tasks": ["Test it"]}, False),
+    ],
+    ids=["good", "uncertain", "failed", "open"],
+)
+def test_work_that_may_have_gone_wrong_is_not_told_as_complete(
+    line: Line, monkeypatch: pytest.MonkeyPatch, seen: dict[str, object], *, good: bool
+) -> None:
+    """Else a site is handed over as it is, and the user can no longer have the work go on."""
+    told: list[tuple[str, object]] = []
+    finish, ended = engine.HostTools.finish, RequestLimits.ended
+
+    def finishes(self: engine.HostTools, reply: str, *, complete: bool, site: bool) -> None:
+        told.append(("tools", complete))
+        finish(self, reply, complete=complete, site=site)
+
+    def ends(self: RequestLimits, *, complete: bool) -> None:
+        told.append(("limits", complete))
+        ended(self, complete=complete)
+
+    monkeypatch.setattr(engine.HostTools, "finish", finishes)
+    monkeypatch.setattr(RequestLimits, "ended", ends)
+    line.ask({**DONE, "proof": {"changed": ["a.md"], "built": True, **seen}})
+    assert told == [("tools", good), ("limits", good)]
+
+
 @pytest.mark.parametrize(("served", "planned"), [(65536, 65536), (None, 49152), (10**9, 49152)])
 def test_a_request_plans_with_the_window_the_model_server_serves(
     line: Line, served: int | None, planned: int
@@ -1191,7 +1231,7 @@ def test_nobody_is_answered_while_the_engines_program_is_gone(
     line: Line, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     program = line.root / "jarvis-engine"
-    program.write_text("one build")
+    fits(program)
     sandbox = EngineSandbox(cast("Any", None), program)
 
     def ask() -> str:
@@ -1216,8 +1256,7 @@ def test_nobody_is_answered_while_the_engines_program_is_gone(
     assert str(line.root) not in told[0]
     program.write_text("a build of another version")
     refused()
-    program.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {PROTOCOL}\n")
-    program.chmod(0o755)
+    fits(program)
     assert ask() == UNREAD_PICTURES
 
 
@@ -1238,8 +1277,7 @@ def test_an_interrupted_request_is_never_done_twice(
     """Only the engine's own checkpoint is gone on from, and only by the engine."""
     program = line.root / "jarvis-engine"
     if usable:
-        program.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {PROTOCOL}\n")
-        program.chmod(0o755)
+        fits(program)
     model = ListModel([])
     said = EngineSandbox(cast("Any", None), program).reply(
         line.root / "p1", with_model(line.monkeypatch, model), [], "When?",
