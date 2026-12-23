@@ -396,7 +396,9 @@ def test_what_a_review_fetches_is_not_larger_than_a_repository_may_be(
     installed.publish(MARKET, market("old", **{"skills/a/SKILL.md": os.urandom(3 << 20)}))
     assert ask_program(environment, "plugins", "update").returncode == 0
     installed.publish(MARKET, market("new"))
-    many = "head -c 60000000 /dev/zero >.git/objects/pack/tmp_pack_x; exec sleep 30"
+    # Git takes away what it made when it is told to end.
+    pack = ".git/objects/pack/tmp_pack_x"
+    many = f"trap ': >{pack}; exit 1' TERM; head -c 60000000 /dev/zero >{pack}; sleep 9 & wait"
     installed.first(f'case " $* " in *" --text "*) {many};; esac')
 
     code, _, err = by_both(environment, capsys, "review", "acme/market")
