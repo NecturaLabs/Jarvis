@@ -171,10 +171,9 @@ impl Memories {
     }
 
     /// What is told of a change that nobody saw the end of.
-    fn unknown(&self, asked: &Asked<'_>) -> Done {
-        let args = asked.args;
+    fn unknown(&self, tool: &str, args: &Args) -> Done {
         let id = args.get("id").map(Value::to_string).unwrap_or_default();
-        let (name, takes_away) = match &*asked.tool.name {
+        let (name, takes_away) = match tool {
             NOTES => ("notes", false),
             STYLE => ("style", false),
             DETAILS => ("details", false),
@@ -198,7 +197,7 @@ impl Memories {
     fn change(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         let Some(done) = self.ask(asked, "run")? else {
             return if asked.tool.side_effect {
-                Ok(self.unknown(asked))
+                Ok(self.unknown(&asked.tool.name, asked.args))
             } else {
                 Err(Failed::new(How::Failed, missing(&asked.tool.name)))
             };
@@ -301,5 +300,54 @@ impl Group for Memories {
         let given = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default();
         let is_search = tool == SESSIONS && given("session").is_empty();
         is_search.then(|| given("query").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use jarvis_memory::backup;
+
+    use super::*;
+
+    #[test]
+    fn a_change_that_nobody_saw_the_end_of_is_told_with_what_it_may_have_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let memories = Memories {
+            state: folder.path().into(),
+            settings: String::new(),
+            is_sandbox: false,
+            session: String::new(),
+        };
+        let told = |tool: &str, args: Value| {
+            let done = memories.unknown(tool, args.as_object().unwrap());
+            assert!(done.is_uncertain && !done.is_ok, "{}", done.text);
+            let ends = "Don't try it again in this request. Tell the owner you don't know.";
+            assert!(done.text.ends_with(ends), "{}", done.text);
+            assert!(!done.text.contains(['{', '}']), "{}", done.text);
+            done.text
+        };
+        let new = json!({"text": "a"});
+        let corrects = json!({"text": "a", "replaces": 2});
+        for (tool, args, says) in [
+            (SAVES, &new, "it may or may not have been kept"),
+            (SAVES, &corrects, "it may or may not have been kept"),
+            (FORGETS, &json!({"id": 7}), "memory [7] may or may not"),
+            (NOTES, &new, "the notes may or may not"),
+            (STYLE, &new, "the way you talk may or may not"),
+            (DETAILS, &new, "the owner's details may or may not"),
+        ] {
+            let text = told(tool, args.clone());
+            assert!(text.starts_with(&format!("Uncertain: {says}")), "{text}");
+        }
+
+        // A folder in the place of the copy of the memories is never deleted.
+        let copy = backup(&folder.path().join("memory.sqlite"));
+        fs::create_dir_all(copy.join("a")).unwrap();
+        let copy = copy.file_name().unwrap().to_str().unwrap();
+        assert!(told(FORGETS, json!({"id": 7})).contains(copy));
+        assert!(told(SAVES, corrects).contains(copy));
+        assert!(!told(SAVES, new).contains(copy));
     }
 }
