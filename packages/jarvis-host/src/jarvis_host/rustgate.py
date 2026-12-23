@@ -171,17 +171,11 @@ def _known() -> dict[str, Any]:
     """Return a call that may be made, with a text in it for each way to read one."""
     request = Request(foreign=False, typed="Write notes.txt")
     request.saw("web", "\u05d3\u05dc\u05ea \u00c9 http://localhost/a 12")
-    op = Operation(
-        "write_file",
-        "Write a file.",
-        {"type": "object", "properties": {"path": {"type": "string"}}},
-        lambda _args: Result("Done."),
-        side_effect=True,
-        targets=("path",),
-    )
+    op = Operation.of("write_file", lambda _args: Result("Done."), {"path": "", "part": 1000})
     gate = CallGate(AuditLog(None), {}, ActionRate(None))
     who = SimpleNamespace(foreign=False, private=False, request=request)
-    return gatewire.asked(gate, op, {"path": "notes.txt"}, who, serious="")
+    args = {"path": "notes.txt", "content": "A line"}
+    return gatewire.asked(gate, op, args, who, serious="")
 
 
 class RustGate:
