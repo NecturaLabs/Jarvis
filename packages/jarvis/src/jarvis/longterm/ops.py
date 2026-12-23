@@ -17,6 +17,7 @@ text wherever its words are shown (a search, a recall, a close memory a save was
 """
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Final
@@ -185,14 +186,16 @@ class MemoryOps:
 
     # --- recall -----------------------------------------------------------------------------
 
-    def recall(self, words: str, *, include_outside: bool = True) -> Recalled:
+    def recall(
+        self, words: str, *, include_outside: bool = True, until: float = math.inf
+    ) -> Recalled:
         """Return what bears on the owner's `words`, as a note to follow them in the request.
 
         Exclude outside-derived rows before rendering when the caller disables them. A store
-        that cannot be read gives nothing and is logged.
+        that cannot be read gives nothing and is logged. `until` is as for `MemoryStore.recall`.
         """
         try:
-            found = self._store.recall(words, include_outside=include_outside)
+            found = self._store.recall(words, include_outside=include_outside, until=until)
         except StoreError:
             log.warning("long-term memory could not be read for a request", exc_info=True)
             return Recalled()

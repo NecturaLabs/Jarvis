@@ -16,7 +16,7 @@ use jarvis_memory::{
     Error, Memory, New, Read, SEARCH_HITS, Saved, Store, rules::KEPT, rules::has_words,
 };
 use jarvis_settings::words::quoted;
-use jarvis_system::scope::Stop;
+use jarvis_system::{scope::Stop, until::Until};
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -132,6 +132,16 @@ impl Failed {
             _ => Self::new(text()),
         }
     }
+}
+
+/// Holds the recall that `store` is asked for to the time in which its answer is of use. It waits no
+/// longer for another program, and later it ends and notes no use.
+pub fn in_time(store: &mut Store<'_>, until: Until) {
+    store.wait = facts::recall_limit().min(until.left());
+    let stop = store.stop.take();
+    store.stop = Some(Arc::new(move || {
+        until.is_over() || stop.as_ref().is_some_and(|stop| stop())
+    }));
 }
 
 pub fn knows(name: &str) -> bool {
@@ -430,7 +440,10 @@ impl<'a> Memories<'a> {
 
     /// The memories that bear on a request's words, as a note to follow them.
     fn recall(mut self, args: &Map<String, Value>) -> Done {
-        self.store.wait = facts::recall_limit();
+        let until = args
+            .get("until")
+            .and_then(|until| Until::deserialize(until).ok());
+        in_time(&mut self.store, until.unwrap_or_default());
         let outside = args.get("outside").and_then(Value::as_bool) == Some(true);
         let found = self.store.recall(words(args, "words"), outside);
         let found = found.map_err(|error| not_read(&error))?;

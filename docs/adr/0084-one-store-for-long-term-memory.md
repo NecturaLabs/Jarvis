@@ -52,9 +52,10 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **The crate** `cli-rs/memory` holds the file, its checks, ranking, refusals and changes. The client links it, later
   `jarvisctl` and the web server too.
 - **The tools** `memory_save`, `memory_search`, `memory_forget` and each request's recall follow the same setting
-  (`host-rs/tools-memory`). The program does a call whole. Python tells it five facts of the request with every call: the
-  user asked for it, it was heard, it was scheduled, outside text came into it, and it was told that nothing is kept. One
-  that is missing or not understood is a refusal. Python keeps what an operation is for the model, and the audit events. The
+  (`host-rs/tools-memory`). The program does a call whole. Python tells it five facts of the request with every call of a
+  tool: the user asked for it, it was heard, it was scheduled, outside text came into it, and it was told that nothing is
+  kept. One that is missing or not understood is a refusal. A recall is no tool of the model's: it says only whose memories
+  these are, whether those saved beside outside text count, and until when the answer is of use. Python keeps what an operation is for the model, and the audit events. The
   text the model reads stays the same (`contracts/memory_tools.json`).
 - **Whose memories.** A call says whether they are the owner's or an account's. For an account the program refuses the
   owner's file, by whatever path, link or second name it comes. For that it is told at its start where the owner's state is.
@@ -68,7 +69,8 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **The program keeps nothing.** Each call names the file, and nothing of a memory stays in the program after its answer. No
   log line, error text or panic message holds a memory's words.
 - **A recall has a limit of its own,** 250 ms: 125 times the slowest median above, and short beside the first word of a
-  reply. When it is over, the request goes on without memories, and nothing is asked twice.
+  reply. It holds for all of it: a program that has to start, a file that another program has, and Python's own reading when
+  there is no program. When it is over, the request goes on without memories, no use is noted, and nothing is asked twice.
 - **The file** keeps its format, so either version opens it. A stricter rule never changes or drops what is kept.
 - **Links.** The folder of the file may be reached by a link, as when `~/.local/state` is on another drive. The store looks
   up once where that is, and uses that folder for the file, its copy and SQLite's own files. A link at one of these files

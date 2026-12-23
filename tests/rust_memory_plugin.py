@@ -49,9 +49,14 @@ class Sure(RustMemoryOps):
 
     @override
     def _call(
-        self, name: str, args: dict[str, Any], *, stopped: Callable[[], bool] | None = None
+        self,
+        name: str,
+        args: dict[str, Any],
+        *,
+        stopped: Callable[[], bool] | None = None,
+        only_reads: bool = False,
     ) -> dict[str, Any] | None:
-        said = super()._call(name, args, stopped=stopped)
+        said = super()._call(name, args, stopped=stopped, only_reads=only_reads)
         if not said:
             pytest.fail(f"the program has no answer to {name}")
         ANSWERED.append(name)

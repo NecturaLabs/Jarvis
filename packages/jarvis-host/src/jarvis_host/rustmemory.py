@@ -9,8 +9,10 @@ program. A change that was sent is never made again here.
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import threading
+import time
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis import logfiles
@@ -31,7 +33,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
-from jarvis_host.memoryprogram import RECALL_S, SESSION, WITHIN_S, store
+from jarvis_host.memoryprogram import RECALL_S, SESSION, WITHIN_S, answer_by, store
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,17 +66,24 @@ class RustMemoryOps(MemoryOps):
         self._language = language
 
     def _call(
-        self, name: str, args: dict[str, Any], *, stopped: Callable[[], bool] | None = None
+        self,
+        name: str,
+        args: dict[str, Any],
+        *,
+        stopped: Callable[[], bool] | None = None,
+        only_reads: bool = False,
     ) -> dict[str, Any] | None:
         """Return the program's answer, None when it does not take the call, empty without one."""
+        theirs = self._web or self._person == "user"
         try:
             return self._program.call(
                 name,
-                {**args, "whose": "account" if self._person == "user" else "owner"},
+                {**args, "whose": "account" if theirs else "owner"},
                 session=SESSION,
                 within=WITHIN_S,
                 setting={"file": str(self._path.absolute()), "language": self._language()},
                 stopped=stopped,
+                only_reads=only_reads,
             )
         except TimeoutError:
             return {}
@@ -145,35 +154,46 @@ class RustMemoryOps(MemoryOps):
         return _told(done) if done else super()._search(args)
 
     @override
-    def recall(self, words: str, *, include_outside: bool = True) -> Recalled:
+    def recall(
+        self, words: str, *, include_outside: bool = True, until: float = math.inf
+    ) -> Recalled:
         """Return what bears on the owner's `words`, or nothing when that takes over `RECALL_S`.
 
-        The limit covers all of it, also a program that has to start first. When it is over, the
-        program is told so and ends its work.
+        The limit covers all of it, also a program that has to start first, and Python's own
+        reading when there is none. The program knows it and ends its work by then.
         """
         if not words.strip():
             return Recalled()
         done: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
+        ends = min(until, time.monotonic() + RECALL_S)
         over = threading.Event()
 
         def work() -> None:
-            args = {"args": {"words": words, "outside": include_outside}}
+            asked = {"words": words, "outside": include_outside, "until": answer_by(ends)}
             try:
-                done.put(self._call("memory_recall", args, stopped=over.is_set))
+                said = self._call(
+                    "memory_recall", {"args": asked}, stopped=over.is_set, only_reads=True
+                )
+                done.put(said)
+            except OperationStoppedError:
+                pass  # nobody waits for it by now
             except Exception:
                 LOG.exception("Long-term memory could not be asked for a request.")
                 done.put({})
 
         run = logfiles.carrying(work)  # the program's log line carries this request's number
         threading.Thread(target=run, name="memory-recall", daemon=True).start()
+        late: dict[str, Any] = {"failed": {"kind": "stopped"}}
         try:
-            said = done.get(timeout=RECALL_S)
+            said = done.get(timeout=max(0.0, ends - time.monotonic()))
         except queue.Empty:
             over.set()
+            said = late
+        if said and said.get("failed", {}).get("kind") == "stopped":  # the program saw it first
             LOG.warning("Long-term memory took too long, so the request goes on without it.")
             return Recalled()
         if said is None:
-            return super().recall(words, include_outside=include_outside)
+            return super().recall(words, include_outside=include_outside, until=ends)
         if (found := said.get("done")) is None:
             LOG.warning("Long-term memory could not be read for a request.")
             return Recalled()

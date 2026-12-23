@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use jarvis_memory::{Error, Memory, New, Read, Saved, Store};
+use jarvis_system::until::Until;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -42,6 +43,9 @@ enum What {
     Recall {
         words: String,
         outside: bool,
+        /// When the request goes on without it.
+        #[serde(default)]
+        until: Until,
     },
     Unused {
         days: u64,
@@ -83,6 +87,9 @@ impl Held {
 pub fn call(asked: &Asked) -> Value {
     let mut store = Store::new(&asked.path);
     store.language = &asked.language;
+    if let What::Recall { until, .. } = asked.what {
+        jarvis_tools_memory::in_time(&mut store, until);
+    }
     done(&store, &asked.what).unwrap_or_else(|error| {
         let (kind, says) = match &error {
             Error::File(why) => ("file", why.as_str()),
@@ -91,7 +98,7 @@ pub fn call(asked: &Asked) -> Value {
             Error::Full => ("full", ""),
             Error::Missing(_) => ("missing", ""),
             Error::Changed(_) => ("changed", ""),
-            // This call gives the store nothing that could stop it.
+            // Only a recall is stopped, once the request went on without it.
             Error::Stopped => ("file", ""),
         };
         let mut said = json!({"error": kind, "says": says});
@@ -113,7 +120,7 @@ fn done(store: &Store<'_>, what: &What) -> Result<Value, Error> {
             limit,
             offset,
         } => rows(&store.search(words, *limit, *offset)?),
-        What::Recall { words, outside } => rows(&store.recall(words, *outside)?),
+        What::Recall { words, outside, .. } => rows(&store.recall(words, *outside)?),
         What::Unused { days } => rows(&store.unused(*days)?),
         What::Save {
             text,

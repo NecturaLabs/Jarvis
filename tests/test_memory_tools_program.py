@@ -77,9 +77,14 @@ class Counted(RustMemoryOps):
 
     @override
     def _call(
-        self, name: str, args: dict[str, Any], *, stopped: Callable[[], bool] | None = None
+        self,
+        name: str,
+        args: dict[str, Any],
+        *,
+        stopped: Callable[[], bool] | None = None,
+        only_reads: bool = False,
     ) -> dict[str, Any] | None:
-        said = super()._call(name, args, stopped=stopped)
+        said = super()._call(name, args, stopped=stopped, only_reads=only_reads)
         self.answered += bool(said)
         return said
 
@@ -205,11 +210,16 @@ def test_one_wrong_fact_is_seen(
     class Wrong(Counted):
         @override
         def _call(
-            self, name: str, args: dict[str, Any], *, stopped: Callable[[], bool] | None = None
+            self,
+            name: str,
+            args: dict[str, Any],
+            *,
+            stopped: Callable[[], bool] | None = None,
+            only_reads: bool = False,
         ) -> dict[str, Any] | None:
             if request := args.get("request"):
                 args = {**args, "request": {**request, said: not request[said]}}
-            return super()._call(name, args, stopped=stopped)
+            return super()._call(name, args, stopped=stopped, only_reads=only_reads)
 
     # The user's own request, and for what is heard one that is refused with that reason.
     mixes: list[tuple[bool, ...]] = [(fact != "foreign", False, False, False, False)]

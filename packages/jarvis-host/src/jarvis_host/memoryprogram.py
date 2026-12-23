@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 import queue
 import threading
+import time
 from typing import TYPE_CHECKING, Any, Final, Literal, override
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -43,6 +45,7 @@ SESSION: Final = "memory"  # the program keeps nothing between two calls
 WITHIN_S: Final = 15.0  # for a program that hangs: it waits for a busy file by itself
 # A request does not wait longer for its memories. When it is over, it goes on without them.
 RECALL_S: Final = 0.25
+_ANSWER_S: Final = 0.03  # of it, for the answer to come back
 
 type _Row = tuple[int, str, tuple[str, ...], float, float, bool, tuple[str, ...], int]
 
@@ -80,6 +83,12 @@ _ERRORS: Final[dict[str, type[Exception]]] = {  # what the store in Python raise
 }
 
 
+def answer_by(ends: float) -> float:
+    """Return until when the program works on what must be answered by `ends`, on its own clock."""
+    left = ends - _ANSWER_S - time.monotonic()
+    return time.clock_gettime(time.CLOCK_BOOTTIME) + left
+
+
 class ProgramStore(MemoryStore):
     """The memories in one private file, which the program reads and changes."""
 
@@ -102,11 +111,19 @@ class ProgramStore(MemoryStore):
         self._copy.left = None
         return super().drop_copy() if left is None else left
 
-    def _ask(self, what: str, *, changes: bool = False, **args: object) -> _Answer | None:
+    def _ask(
+        self,
+        what: str,
+        *,
+        changes: bool = False,
+        given_up: Callable[[], bool] | None = None,
+        **args: object,
+    ) -> _Answer | None:
         """Return the program's answer, None when it does not take the call.
 
         It raises what the store in Python does, `StoreError` too when a call that only reads got no
         answer, and `UnknownError` when a change was sent and got none: it may have been made.
+        `given_up` says of a call that only reads that nobody waits for it any more.
         """
         asked: dict[str, Any] = {
             "do": what,
@@ -117,7 +134,14 @@ class ProgramStore(MemoryStore):
         self._copy.left = None  # what it said before is of another call
         why = "the memory program gave no answer"
         try:
-            said = self._program.call("memory", asked, session=SESSION, within=WITHIN_S)
+            said = self._program.call(
+                "memory",
+                asked,
+                session=SESSION,
+                within=WITHIN_S,
+                stopped=given_up,
+                only_reads=given_up is not None,
+            )
             if said is None:
                 return None
             answer = _Answer.model_validate(said, strict=False) if said else None
@@ -222,24 +246,35 @@ class ProgramStore(MemoryStore):
         chars: int = RECALL_CHARS,
         *,
         include_outside: bool = True,
+        until: float = math.inf,
     ) -> list[Memory]:
         """Return what bears on `words`, or nothing when that takes over `RECALL_S`.
 
         The limit covers all of it: a program that has to start first, or that another call keeps
-        busy. The work itself goes on by then, and nobody hears of it. Raises `StoreError` when the
-        file cannot be used.
+        busy, and Python's own reading when there is no program. Nothing is noted once it is over.
+        Raises `StoreError` when the file cannot be used.
         """
         if (limit, chars) != (RECALL_ITEMS, RECALL_CHARS):
-            return super().recall(words, limit, chars, include_outside=include_outside)
+            return super().recall(words, limit, chars, include_outside=include_outside, until=until)
         if not words.strip():
             return []
         done: queue.SimpleQueue[list[Memory] | Exception] = queue.SimpleQueue()
+        ends = min(until, time.monotonic() + RECALL_S)
+        over = threading.Event()
 
         def work() -> None:
             try:
-                answer = self._ask("recall", words=words, outside=include_outside)
+                answer = self._ask(
+                    "recall",
+                    given_up=over.is_set,
+                    words=words,
+                    outside=include_outside,
+                    until=answer_by(ends),
+                )
                 done.put(
-                    super(ProgramStore, self).recall(words, include_outside=include_outside)
+                    super(ProgramStore, self).recall(
+                        words, include_outside=include_outside, until=ends - _ANSWER_S
+                    )
                     if answer is None
                     else answer.found()
                 )
@@ -249,8 +284,9 @@ class ProgramStore(MemoryStore):
         run = logfiles.carrying(work)  # the program's log line carries this request's number
         threading.Thread(target=run, name="memory-recall", daemon=True).start()
         try:
-            found = done.get(timeout=RECALL_S)
+            found = done.get(timeout=max(0.0, ends - time.monotonic()))
         except queue.Empty:
+            over.set()
             LOG.warning("Long-term memory took too long, so the request goes on without it.")
             return []
         if isinstance(found, Exception):

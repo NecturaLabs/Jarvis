@@ -116,7 +116,7 @@ fn a_call_that_does_not_say_whose_the_memories_are_is_refused() {
 }
 
 /// The path alone says nothing: here it comes as an account's, by its name, by a link to its folder
-/// or to the file, and by a second name of the file.
+/// or to the file, and by a second name of the file, also one that no file of the owner has.
 #[test]
 fn an_account_never_gets_the_file_of_the_owner() {
     let folder = tempfile::tempdir().unwrap();
@@ -140,14 +140,16 @@ fn an_account_never_gets_the_file_of_the_owner() {
         std::os::unix::fs::symlink(&own, &link).unwrap();
         assert!(!Whose::Account.may_have(&link.join("memory.sqlite"), &folders));
         std::fs::remove_file(&link).unwrap();
-        for second in [0, 1] {
-            if second == 0 {
-                std::os::unix::fs::symlink(&file, &theirs).unwrap();
-            } else {
-                std::fs::hard_link(&file, &theirs).unwrap();
+        for theirs in [&theirs, &profile.join("other.sqlite")] {
+            for second in [0, 1] {
+                if second == 0 {
+                    std::os::unix::fs::symlink(&file, theirs).unwrap();
+                } else {
+                    std::fs::hard_link(&file, theirs).unwrap();
+                }
+                assert!(!Whose::Account.may_have(theirs, &folders), "{second}");
+                std::fs::remove_file(theirs).unwrap();
             }
-            assert!(!Whose::Account.may_have(&theirs, &folders), "{second}");
-            std::fs::remove_file(&theirs).unwrap();
         }
         assert!(Whose::Owner.may_have(&file, &folders));
     }
@@ -166,6 +168,26 @@ fn a_call_that_nobody_waits_for_changes_nothing_and_says_so() {
         assert_eq!(said["failed"]["kind"], "stopped", "{name}: {said}");
     }
     assert_eq!(count(&setting), 1);
+}
+
+/// Its answer comes too late for the request, so it says nothing and notes no use.
+#[test]
+fn a_recall_ends_when_the_request_goes_on_without_it() {
+    let (_folder, setting) = place();
+    save(&setting, "The bike is red.");
+    let recall = |until: Option<Until>| {
+        let args = json!({"words": "Which bike is red?", "outside": true, "until": until});
+        asked(RECALL, args, Value::Null, json!("owner"), &setting)
+    };
+    for late in [None, Some(Until::after(Duration::ZERO))] {
+        assert_eq!(recall(late)["failed"]["kind"], "stopped");
+    }
+    let file = PathBuf::from(setting["file"].as_str().unwrap());
+    let days = || Store::new(&file).get(1).unwrap().unwrap().recalled.len();
+    assert_eq!(days(), 0);
+    let found = recall(Some(Until::after(Duration::from_secs(60))));
+    assert_eq!(found["done"]["ids"], json!([1]));
+    assert_eq!(days(), 1);
 }
 
 #[test]

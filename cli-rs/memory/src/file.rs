@@ -249,6 +249,9 @@ pub fn open<T>(
     stop: Option<&Stopped>,
     work: impl FnOnce(&Connection) -> Result<T, Error>,
 ) -> Result<Option<T>, Error> {
+    if stop.is_some_and(|stop| stop()) {
+        return Err(Error::Stopped); // it does not wait for a file that another program has
+    }
     let checked = match check(path)? {
         Some(checked) => checked,
         None if what != Use::Add => return Ok(None),

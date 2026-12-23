@@ -98,7 +98,7 @@ impl Whose {
     }
 }
 
-/// Whether `file` is one of `own`, by any name.
+/// Whether `file` is one of those in `own`, whatever it is called where it was asked for.
 fn is_in(file: &Path, own: &Path) -> bool {
     let same = |one: &Path, other: &Path| match (fs::metadata(one), fs::metadata(other)) {
         (Ok(one), Ok(other)) => (one.dev(), one.ino()) == (other.dev(), other.ino()),
@@ -109,4 +109,9 @@ fn is_in(file: &Path, own: &Path) -> bool {
         || file
             .file_name()
             .is_none_or(|name| same(file, &own.join(name)))
+        || fs::read_dir(own)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|one| same(file, &one.path()))
 }

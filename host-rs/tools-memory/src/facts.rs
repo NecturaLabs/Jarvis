@@ -23,7 +23,7 @@ pub fn wrapper() -> &'static str {
     &FACTS.wrapper
 }
 
-/// How long a request waits for its memories.
+/// How long a request waits for its memories at most.
 pub fn recall_limit() -> Duration {
     Duration::from_secs_f64(FACTS.recall_s)
 }
