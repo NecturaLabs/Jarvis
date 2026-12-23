@@ -293,6 +293,53 @@ async fn a_reply_is_kept_as_one_recording_when_its_sentences_can_be_joined() {
     assert_eq!(kept(&server), 0, "one recording has one rate");
 }
 
+/// The speech process leaves who does not take its sound (`WRITE_S` in `speechproc/wire.py`).
+#[tokio::test(start_paused = true)]
+async fn a_page_that_takes_a_reply_slowly_hears_all_of_it() {
+    const PATIENCE: Duration = Duration::from_secs(10);
+    let server = Server::new();
+    server.runs(|mut line| async move {
+        while let Ok((said, _)) = line.answer().await {
+            let id = said["id"].clone();
+            if said.get("end") != Some(&true.into()) {
+                continue;
+            }
+            let sound = vec![1; jarvis_speech::MOST_BYTES];
+            for _ in 0..4 {
+                let about = json!({"id": id, "rate": 24_000});
+                let Ok(Ok(())) = timeout(PATIENCE, line.say(about, &sound)).await else {
+                    return;
+                };
+                let said = line.say(json!({"id": id, "said": 5}), &[]);
+                let Ok(Ok(())) = timeout(PATIENCE, said).await else {
+                    return;
+                };
+            }
+            let _ = line.say(json!({"id": id, "done": true}), &[]).await;
+        }
+    });
+    let mut line = server.asks("one", reply(true));
+    line.answer().await.unwrap();
+    line.give(b"One. Two. Three. Four.").await.unwrap();
+    let mut told = Vec::new();
+    loop {
+        let (about, piece) = line.answer().await.unwrap();
+        if about.get("over").is_some() {
+            break;
+        }
+        if about.get("event").is_some() {
+            sleep(PATIENCE * 2).await;
+        }
+        told.extend_from_slice(&piece);
+    }
+    let told = String::from_utf8(told).unwrap();
+    let types: Vec<_> = told
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["type"].clone())
+        .collect();
+    assert_eq!(types, ["audio", "audio", "audio", "audio", "done"]);
+}
+
 #[tokio::test]
 async fn a_long_sound_is_told_as_a_short_one() {
     let server = Server::new();

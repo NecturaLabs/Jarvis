@@ -9,6 +9,7 @@ import threading
 from contextlib import closing
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -26,6 +27,8 @@ from jarvis_host.webchat.usage import Spent, UsageStore
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from jarvis_host.webchat.server import Site
 
 
 @pytest.mark.parametrize("seconds", ["0", "3601", "-5"])
@@ -306,3 +309,30 @@ def test_a_started_server_asks_for_the_speech_process(
     run_admin(monkeypatch, tmp_path, "--local")
     assert running == [True, True]  # before its voices are loaded, and while it serves
     assert scope.held[0].poll() == 0
+
+
+@pytest.mark.parametrize("has_accounts", [True, False])
+def test_the_voices_are_loaded_by_whichever_server_speaks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, has_accounts: bool
+) -> None:
+    """The Rust program does where it has the accounts; a preview without any speaks from Python."""
+    config.save(Config())
+    warmed: list[bool] = []
+    _Scope(monkeypatch)
+    monkeypatch.setattr(entry.services, "read_key", lambda _: "test")
+    monkeypatch.setattr(entry.services, "reads_pictures", lambda _: False)
+    monkeypatch.setattr(entry, "start_sweeper", lambda *_: None)
+    monkeypatch.setattr(entry.Speech, "warm", lambda _self: warmed.append(True))
+    monkeypatch.setattr(entry, "drain_on_term", lambda *_: None)
+    monkeypatch.setattr(entry.front, "resume", lambda _site: None)
+    server = MagicMock(spec=entry.front.FrontServer)
+    server.__enter__.return_value = server
+
+    def listener(_port: int, site: Site, *_: object) -> MagicMock:
+        site.chat.keeper = MagicMock() if has_accounts else None
+        return server
+
+    monkeypatch.setattr(entry, "listener", listener)
+    run_admin(monkeypatch, tmp_path, "--local")
+    server.serve_forever.assert_called_once()
+    assert warmed == ([] if has_accounts else [True])

@@ -34,6 +34,7 @@ use jarvis_speech::{Client, Failed, Listening, Reading, Request, Sentence, Talk,
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
+    sync::mpsc,
     task::spawn_blocking,
     time::{Instant, timeout},
 };
@@ -830,23 +831,39 @@ impl Work {
             Ok(begun) => reading.insert(begun),
             Err(failed) => return Ok(Err(failed)),
         };
-        let (mut all, mut rate, mut is_even, mut said) = (Vec::new(), 0, true, 0);
-        for number in 0.. {
-            let sentence = match waited(&mut self.line, reading.next()).await? {
-                Ok(Some(sentence)) => sentence,
-                Ok(None) => break,
-                Err(failed) => return Ok(Err(failed)),
-            };
-            said += sentence.said;
-            is_even &= number == 0 || sentence.rate == rate;
-            rate = sentence.rate;
-            if number > 0 {
-                let pause = (f64::from(rate) * PAUSE) as usize * 2;
-                all.resize(all.len() + pause, 0);
+        // Its sound is taken as it is made, however slowly the page takes it: the process leaves who
+        // keeps it waiting.
+        let (made, mut sentences) = mpsc::unbounded_channel();
+        let reads = async move {
+            while let Some(sentence) = reading.next().await? {
+                let _ = made.send(sentence); // who takes them is gone only when this is, too
             }
-            all.extend_from_slice(&sentence.pcm);
-            let wav = sound::wav(&sentence.pcm, rate).into();
-            self.audio(number, &wav, opus, false).await?;
+            Ok(())
+        };
+        let (mut all, mut rate, mut is_even, mut said) = (Vec::new(), 0, true, 0);
+        let sends = async {
+            for number in 0.. {
+                let Some(sentence) = waited(&mut self.line, sentences.recv()).await? else {
+                    break;
+                };
+                let Sentence { pcm, .. } = sentence;
+                said += sentence.said;
+                is_even &= number == 0 || sentence.rate == rate;
+                rate = sentence.rate;
+                if number > 0 {
+                    let pause = (f64::from(rate) * PAUSE) as usize * 2;
+                    all.resize(all.len() + pause, 0);
+                }
+                all.extend_from_slice(&pcm);
+                let wav = sound::wav(&pcm, rate).into();
+                drop(pcm);
+                self.audio(number, &wav, opus, false).await?;
+            }
+            Done::Ok(())
+        };
+        let (_, read) = tokio::try_join!(sends, async { Ok(reads.await) })?;
+        if let Err(failed) = read {
+            return Ok(Err(failed));
         }
         let has_all = is_even && !all.is_empty();
         Ok(Ok((has_all.then(|| sound::wav(&all, rate).into()), said)))

@@ -323,6 +323,13 @@ def test_settings_that_are_none_are_refused(path: Path, hello: dict[str, object]
         assert _said(sock).get("error") == "refused"
 
 
+def test_a_web_server_from_before_an_update_is_still_answered(path: Path) -> None:
+    """An update restarts this process and not the web server, whose settings may have gone."""
+    with serving(path), _raw(path) as sock:
+        sock.sendall(_hello(audio={"speech_process": True, "speech_speed": 1.5}))
+        assert _said(sock) == {"hello": wire.NAME, "version": wire.VERSION}
+
+
 def test_a_request_over_a_limit_is_refused(
     path: Path, voice: _Voice, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -628,6 +635,28 @@ def test_two_people_take_turns_and_the_voice_goes_first(path: Path, voice: _Voic
             thread.join(5)
             assert not thread.is_alive()
     assert voice.made[2:] == ["j1", "j2", "a2", "b2", "a3"]
+
+
+def test_who_leaves_speech_unread_keeps_nobody_else_waiting(
+    path: Path, voice: _Voice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    more_than_a_socket_holds = b"x" * 4 * wire.MAX_BYTES
+    pieces = voice.pieces
+
+    def long_pieces(text: str, between: Callable[[], None]) -> Iterator[np.ndarray]:
+        for piece in pieces(text, between):
+            long = np.frombuffer(more_than_a_socket_holds, dtype=np.int16)
+            yield long if text.startswith("long") else piece
+
+    monkeypatch.setattr(voice, "pieces", long_pieces)
+    with serving(path), _client(path) as slow, _client(path) as other:
+        unread = slow.spoken("long speech", "a voice")
+        next(unread)  # and no more of it
+        assert wait_until(lambda: voice.made == ["long"])
+        began = time.monotonic()
+        assert _words(other.spoken("hello", "a voice")) == ["hello"]
+        assert time.monotonic() - began < wire.WRITE_S / 2
+        cast("Generator[object]", unread).close()
 
 
 def test_a_long_request_says_that_it_is_worked_on(
