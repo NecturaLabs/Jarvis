@@ -388,6 +388,7 @@ fn a_call_is_a_chat_of_its_own_that_no_other_finds() {
         file.set_modified(old).unwrap();
     }
     let recent = dir.join(format!("{}.conv.json", again.host.session.conv.sid));
+    drop(rt); // While the call runs, it stays.
     host::open_for_callers(p, "low").unwrap();
     assert!(!kept.exists() && !talk.exists());
     assert!(other.exists() && recent.exists());
@@ -418,19 +419,48 @@ fn runs(folder: &std::path::Path) -> bool {
 fn the_voice_service_can_tell_that_the_mode_runs() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let tmp = tempfile::tempdir().unwrap();
-    let first = announce(tmp.path()).unwrap();
-    let second = announce(tmp.path()).unwrap();
+    let held = alone::announce(tmp.path()).unwrap();
     assert!(runs(tmp.path()));
-    drop(first);
-    assert!(runs(tmp.path()), "the other client still runs");
-    drop(second);
+    drop(held);
     assert!(!runs(tmp.path()));
     let file = tmp.path().join(callers::running());
     assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
 
     std::fs::remove_file(&file).unwrap();
     symlink(tmp.path().join("elsewhere"), &file).unwrap();
-    assert!(announce(tmp.path()).is_err());
+    assert!(alone::announce(tmp.path()).is_err());
     assert!(!tmp.path().join("elsewhere").exists());
-    assert!(announce(&tmp.path().join("none")).unwrap().is_none());
+    let none = tmp.path().join("none");
+    let why = alone::announce(&none).unwrap_err().to_string();
+    assert!(why.contains(none.to_str().unwrap()), "{why}");
+}
+
+/// Two would answer every caller twice.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_one_client_listens_to_a_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path();
+    let p = profile(folder, "http://127.0.0.1:1");
+    // Signed out, so that it ends before it hears anything, also without the lock.
+    std::fs::remove_file(p.state.join("tester-auth.json")).unwrap();
+    let begins = || enter(p.clone(), None, folder).err().unwrap().to_string();
+    let first = alone::announce(folder).unwrap();
+    let began = Instant::now();
+    let why = begins();
+    assert!(why.starts_with("Another Jarvis listens"), "{why}");
+    assert!(began.elapsed() < alone::HELD * 5, "it gives up");
+    drop(first);
+    let why = begins();
+    assert!(!why.starts_with("Another Jarvis listens"), "{why}");
+    // The voice service looks for a moment, and that keeps nobody from beginning.
+    let looks = std::fs::File::open(folder.join(callers::running())).unwrap();
+    looks.try_lock().unwrap();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            thread::sleep(alone::HELD / 5);
+            drop(looks);
+        });
+        drop(alone::announce(folder).unwrap());
+    });
 }

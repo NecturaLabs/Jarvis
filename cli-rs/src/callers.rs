@@ -14,6 +14,7 @@ use jarvis_gateway::{Gateway, callers};
 use serde_json::{Value, json};
 use sound::FollowUp;
 use std::{
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
@@ -46,34 +47,6 @@ pub fn closed(p: &Profile) -> Option<String> {
             file.display()
         )
     })
-}
-
-/// Says to the voice service of the same user that the mode runs, for as long as this is held: a
-/// caller's voice from the speakers must not count there as the user at the microphone. The kernel
-/// lets go of the lock when this program ends, however that happens.
-#[cfg(target_os = "linux")]
-fn announce(folder: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
-    use std::os::unix::fs::OpenOptionsExt;
-    if !folder.is_dir() {
-        return Ok(None); // Without the folder of a session, no voice service runs.
-    }
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(folder.join(callers::running()))?;
-    file.lock_shared()?; // The voice service looks for a moment only.
-    Ok(Some(file))
-}
-/// The runtime folder as the voice service finds it (`jarvis.paths.runtime_dir`).
-#[cfg(target_os = "linux")]
-fn session() -> std::path::PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .unwrap_or_else(|| format!("/run/user/{}", rustix::process::getuid().as_raw()).into())
 }
 
 #[derive(Default)]
@@ -304,13 +277,14 @@ fn serve(
 }
 
 pub fn run(p: Profile, effort: Option<&str>) -> Result<Reply> {
+    enter(p, effort, &alone::session())
+}
+/// `folder`: where the voice service of the same user looks whether the mode runs.
+fn enter(p: Profile, effort: Option<&str>, folder: &Path) -> Result<Reply> {
+    let _runs = alone::announce(folder)?;
     let apps = p.callers_apps();
     let effort = effort.unwrap_or_else(|| p.effort()).to_owned();
     let vad = p.vad_path();
-    #[cfg(target_os = "linux")]
-    let _runs = announce(&session()).map_err(|why| {
-        anyhow!("--pc-audio could not tell the voice service that it runs: {why}")
-    })?;
     let mut rt = host::open_for_callers(p, &effort)?;
     let call = Call::default();
     let ears = Gateway::new(rt.host.p.state.clone()).map_err(anyhow::Error::msg)?;
@@ -365,6 +339,75 @@ pub fn run(p: Profile, effort: Option<&str>) -> Result<Reply> {
         shown?;
         Ok(Reply::message(0, ""))
     })
+}
+
+/// Says that the mode runs, and lets it run only once.
+#[cfg(target_os = "linux")]
+mod alone {
+    use super::{Duration, Instant, Path, Result, callers, ensure, thread};
+    use anyhow::{Context, bail};
+    use std::{
+        fs::{File, TryLockError},
+        os::unix::fs::OpenOptionsExt,
+        path::PathBuf,
+    };
+
+    /// How long somebody else may hold the lock. The voice service looks for a moment only.
+    pub const HELD: Duration = Duration::from_secs(1);
+    const UNTOLD: &str = "--pc-audio could not tell the voice service that it runs";
+
+    /// The mode runs for as long as this is held. The voice service of the same user must not take a
+    /// caller's voice from the speakers for the user at the microphone, and a second client would
+    /// answer every caller twice. The kernel lets go of the lock when this program ends, however
+    /// that happens.
+    pub fn announce(folder: &Path) -> Result<File> {
+        ensure!(
+            folder.is_dir(),
+            "--pc-audio needs the folder of your session, and {} is not there.",
+            folder.display()
+        );
+        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+        let file = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(flags.bits() as i32)
+            .open(folder.join(callers::running()))
+            .context(UNTOLD)?;
+        let began = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) if began.elapsed() < HELD => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    bail!("Another Jarvis listens to a call already. End that one first.")
+                }
+                Err(TryLockError::Error(why)) => return Err(why).context(UNTOLD),
+            }
+        }
+    }
+    /// The runtime folder as the voice service finds it (`jarvis.paths.runtime_dir`).
+    pub fn session() -> PathBuf {
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute())
+            .unwrap_or_else(|| format!("/run/user/{}", rustix::process::getuid().as_raw()).into())
+    }
+}
+/// Elsewhere the mode never begins: `closed` says why.
+#[cfg(not(target_os = "linux"))]
+mod alone {
+    use super::{Path, Result};
+
+    pub fn announce(_: &Path) -> Result<()> {
+        Ok(())
+    }
+    pub fn session() -> std::path::PathBuf {
+        Default::default()
+    }
 }
 
 #[cfg(feature = "voice")]

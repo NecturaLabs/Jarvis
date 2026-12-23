@@ -152,6 +152,52 @@ fn editor_stdio_replays_only_the_checked_reply() {
     assert_eq!(server.join().unwrap().len(), 1);
 }
 
+/// What people said in old calls does not stay without a word. The editor knows a session only once it was
+/// told of it.
+#[cfg(unix)]
+#[test]
+fn an_editor_is_told_that_old_calls_could_not_be_deleted() {
+    let (tmp, mut command, _socket) = fixture();
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let sessions = tmp.path().join("state/jarvis/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    std::os::unix::fs::symlink(tmp.path(), sessions.join("callers")).unwrap();
+    let mut proc = command.args(["acp", "--coding"]).spawn().unwrap();
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = BufReader::new(proc.stdout.take().unwrap());
+    // Gives the answer, after what else was told until then.
+    let mut ask = |method: &str, params: Value| {
+        let asked = json!({"jsonrpc":"2.0","id":method,"method":method,"params":params});
+        writeln!(stdin, "{asked}").unwrap();
+        let mut told = vec![];
+        loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0);
+            let said: Value = serde_json::from_str(&line).unwrap();
+            if said["id"] == method {
+                return (said["result"].clone(), told);
+            }
+            told.push(said);
+        }
+    };
+    ask("initialize", json!({"protocolVersion":1}));
+    let (opened, early) = ask("session/new", json!({"cwd":cwd,"mcpServers":[]}));
+    let sid = &opened["sessionId"];
+    assert_eq!(early, [] as [Value; 0]);
+    // It is closed only after all was told that belongs to its opening.
+    let (_, told) = ask("session/close", json!({"sessionId":sid}));
+    drop(stdin);
+    assert!(proc.wait().unwrap().success());
+    let [told] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(told["params"]["sessionId"], *sid);
+    let update = &told["params"]["update"];
+    assert_eq!(update["sessionUpdate"], "agent_message_chunk");
+    let text = update["content"]["text"].as_str().unwrap();
+    assert!(text.starts_with("Old calls could not be deleted"), "{text}");
+}
+
 #[test]
 fn disabled_voice_precedes_even_an_explicit_listen() {
     let (_tmp, mut command, _socket) = fixture();

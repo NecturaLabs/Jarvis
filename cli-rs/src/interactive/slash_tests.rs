@@ -75,6 +75,24 @@ impl Chat {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_new_chat_says_that_old_calls_could_not_be_deleted() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let calls = chat.rt.host.p.state.join("sessions/callers");
+    fs::create_dir_all(calls.parent().unwrap())?;
+    std::os::unix::fs::symlink(chat.tmp.path(), &calls)?;
+    slash(&mut chat.rt, &mut chat.ui, "/clear")?;
+    let told = |event: Value| {
+        event["type"] == "notice"
+            && event["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("Old calls"))
+    };
+    assert!(chat.events.try_iter().any(told));
+    Ok(())
+}
+
 #[test]
 fn clear_starts_fresh_and_preserves_saved_history() -> Result<()> {
     let mut chat = Chat::new()?;

@@ -361,6 +361,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         &effort,
         resume.as_deref().filter(|s| !s.is_empty()),
     )?;
+    let unwell = session.notice.clone();
     let gateway = jarvis_gateway::Gateway::new(p.state.clone()).map_err(anyhow::Error::msg)?;
     let cancel = Arc::new(AtomicBool::new(false));
     let (model, spotify) = if trusted || forced {
@@ -406,6 +407,9 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let (events, input) = mpsc::channel::<Value>();
     let (relay, rx) = mpsc::channel();
     let (tx, display) = mpsc::channel();
+    if let Some(text) = unwell {
+        let _ = tx.send(json!({"type":"notice","text":text}));
+    }
     let live = Arc::new(Mutex::new(snapshot));
     let exiting = Arc::new(AtomicBool::new(false));
     let update_relay = relay.clone();
@@ -1143,6 +1147,9 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             rt.context = context;
             ensure!(rt.active(), "Sign-in or session changed");
             ui.status(rt, true);
+            if let Some(text) = &rt.host.session.notice {
+                ui.notice(text);
+            }
         }
         _ => ui.notice(UNKNOWN_COMMAND),
     }

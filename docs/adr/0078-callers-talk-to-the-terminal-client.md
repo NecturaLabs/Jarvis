@@ -77,7 +77,8 @@ Discord is working on sound per app, which may change all of this.
 
 **The voice service on the same PC** must not take a caller's voice from the speakers for the user at the microphone. So the
 client holds a file in the runtime folder locked (`running` in `contracts/callers.json`) while the mode runs. The kernel
-lets go of the lock when the client ends, even when it is killed. Where the file cannot be locked, the mode does not start.
+lets go of the lock when the client ends, even when it is killed. Only one client can hold it, since two would answer
+every caller twice. Where the file cannot be locked within a second, or the folder is missing, the mode says why and does not start.
 The voice service asks for it once PC audio has left it.
 
 ## Consequences

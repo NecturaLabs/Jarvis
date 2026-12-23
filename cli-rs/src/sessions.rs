@@ -5,7 +5,7 @@ use jarvis_engine::conversation::{Conversation, digest, id, now};
 use jarvis_local::ProfileDir;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -60,14 +60,7 @@ fn session_lock(p: &Profile) -> Result<fs::File> {
         #[cfg(windows)]
         let lock = storage::lock(&p.state.join("sessions.lock"));
         match lock {
-            Err(e)
-                if e.downcast_ref::<io::Error>().is_some_and(|v| {
-                    matches!(
-                        v.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::AlreadyExists
-                    )
-                }) && Instant::now() < deadline =>
-            {
+            Err(e) if is_held(&e) && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(guard) => {
@@ -479,37 +472,80 @@ fn prune_editor(dir: &Path, days: usize, keep: usize) -> Result<()> {
 }
 
 /// Delete old calls as any other chat opens: who tried the mode once may never start it again.
-/// The caller holds the session lock. A failure keeps no chat of the user's from opening.
-fn expire_calls_beside(p: &Profile) {
+/// The caller holds the session lock. A failure keeps no chat of the user's from opening, and what to
+/// tell the user of it comes back.
+fn expire_calls_beside(p: &Profile) -> Option<String> {
     let root = p.state.join("sessions").join(CALLERS);
-    if root.is_dir() {
-        let _ = expire_calls(&root, p.number("privacy", "keep_days", 30));
+    if !root.is_dir() {
+        return None;
     }
+    let why = expire_calls(&root, p.number("privacy", "keep_days", 30)).err()?;
+    Some(storage::redacted(&format!(
+        "Old calls could not be deleted from {}. They hold what other people said. {why}",
+        root.display()
+    )))
 }
 
-/// Delete the calls that were last used longer ago than this. They hold what other people said.
+/// Whether another client holds the lock that could not be had.
+fn is_held(why: &anyhow::Error) -> bool {
+    why.downcast_ref::<io::Error>().is_some_and(|why| {
+        matches!(
+            why.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::AlreadyExists
+        )
+    })
+}
+
+/// Delete the calls that were last used longer ago than this. They hold what other people said. One
+/// that still runs is passed over, and one that cannot be deleted does not keep the others.
 fn expire_calls(root: &Path, days: usize) -> Result<()> {
     let age = Duration::from_secs((days as u64).saturating_mul(86400));
     let Some(cutoff) = SystemTime::now().checked_sub(age).filter(|_| days > 0) else {
         return Ok(());
     };
     let directory = ProfileDir::open(root, false)?;
+    // Each call with its files, and when each was written.
+    let mut calls = BTreeMap::<String, Vec<(String, SystemTime)>>::new();
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let name = entry.file_name();
-        let ours = name.to_str().filter(|name| {
-            let id = name.split('.').next().unwrap_or_default();
-            id.len() < name.len() && scoped_id(id)
-        });
+        let Some((name, (id, _))) = name.to_str().and_then(|n| Some((n, n.split_once('.')?)))
+        else {
+            continue;
+        };
         let meta = entry.path().symlink_metadata()?;
-        if let Some(name) = ours
-            && meta.is_file()
-            && meta.modified()? < cutoff
-        {
-            directory.remove(name)?;
+        if scoped_id(id) && meta.is_file() {
+            let file = (name.to_owned(), meta.modified()?);
+            calls.entry(id.into()).or_default().push(file);
         }
     }
-    Ok(())
+    let mut failed = None;
+    for (id, files) in calls {
+        let lock = format!("{id}.lock");
+        // The lock is no sign of use: an attempt to delete makes one, too.
+        let words = files.iter().filter(|(name, _)| *name != lock);
+        let last = words.map(|(_, written)| *written).max();
+        if last.unwrap_or(files[0].1) >= cutoff {
+            continue;
+        }
+        let _lease = match editor_lease(&root.join(&lock)) {
+            Ok(lease) => lease,
+            Err(why) if is_held(&why) => continue,
+            Err(why) => {
+                failed.get_or_insert(why);
+                continue;
+            }
+        };
+        // The lock goes last, so that a call that was deleted in part is found again.
+        let others = files.iter().map(|(name, _)| name);
+        for name in others.filter(|name| **name != lock).chain([&lock]) {
+            if let Err(why) = directory.remove(name) {
+                failed.get_or_insert(why.into());
+                break;
+            }
+        }
+    }
+    failed.map_or(Ok(()), Err)
 }
 
 /// A conversation and where it is kept.
@@ -521,6 +557,8 @@ pub struct Session {
     generation: Option<String>,
     old: Option<String>,
     lease: Option<fs::File>,
+    /// What the user is told as it opens, when something was wrong.
+    pub notice: Option<String>,
 }
 impl Session {
     pub fn new(folder: &Path, effort: &str) -> Self {
@@ -532,6 +570,7 @@ impl Session {
             generation: None,
             old: None,
             lease: None,
+            notice: None,
         }
     }
     fn path(&self, directory: &Path) -> PathBuf {
@@ -551,7 +590,7 @@ impl Session {
         let project = folder_id(folder)?;
         let root = p.state.join("sessions");
         let _guard = session_lock(p)?;
-        expire_calls_beside(p);
+        c.notice = expire_calls_beside(p);
         c.generation = Some(generation(&root)?);
         if let Some(prefix) = resume {
             c.conv.sid = resolve(p, folder, prefix)?;
@@ -586,6 +625,8 @@ impl Session {
         c.conv.meta["owner"] = json!(account(p)?);
         c.conv.meta["project"] = json!(folder_id(&root)?);
         c.conv.meta["kind"] = json!(CALLERS);
+        // While it is held, no other chat takes the call for an old one.
+        c.lease = Some(editor_lease(&root.join(format!("{}.lock", c.conv.sid)))?);
         c.root = Some(root);
         ensure!(c.current_owner(p) && c.retained(), "Session unavailable");
         Ok(c)
@@ -633,7 +674,7 @@ impl Session {
         });
         let dir = p.state.join("sessions").join("editor");
         let _lock = session_lock(p)?;
-        expire_calls_beside(p);
+        c.notice = expire_calls_beside(p);
         ensure!(c.current_owner(p), "Editor session scope changed");
         ProfileDir::open(&p.state.join("sessions"), true)?.restrict()?;
         c.generation = Some(generation(&dir)?);
@@ -697,6 +738,7 @@ impl Session {
             old: self.old.as_ref().map(|_| String::new()),
             editor: false,
             lease: None,
+            notice: None,
         };
         std::sync::Arc::new(move || {
             binding.retained()
@@ -741,12 +783,7 @@ impl Session {
         };
         let guard =
             editor_lease(&root.join(format!("{}.compact.lock", self.conv.sid))).map_err(|e| {
-                if e.downcast_ref::<io::Error>().is_some_and(|v| {
-                    matches!(
-                        v.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::AlreadyExists
-                    )
-                }) {
+                if is_held(&e) {
                     e.context("Compaction is already running for this session")
                 } else {
                     e
@@ -1232,43 +1269,142 @@ mod tests {
         Ok(())
     }
 
+    const OPENS: [fn(&Profile, &Path) -> Result<Session>; 2] = [
+        |p, folder| Session::terminal(p, folder, "low", None),
+        |p, folder| Session::editor(p, folder, "low", None, &account(p)?, false),
+    ];
+
+    /// The files of a call.
+    fn files(p: &Profile, id: &str) -> Vec<PathBuf> {
+        let all = fs::read_dir(p.state.join("sessions").join(CALLERS)).unwrap();
+        all.map(|one| one.unwrap().path())
+            .filter(|one| one.file_name().unwrap().to_str().unwrap().starts_with(id))
+            .collect()
+    }
+    /// As if the call had been used last a day before it is deleted.
+    fn age(p: &Profile, id: &str) {
+        let old = SystemTime::now() - Duration::from_secs(31 * 86400);
+        for path in files(p, id) {
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        }
+    }
+    /// A call that is over, and was used last so long ago.
+    fn old_call(p: &Profile) -> Result<String> {
+        let mut call = Session::callers(p, "low")?;
+        call.save(p)?;
+        let id = call.conv.sid.clone();
+        drop(call);
+        age(p, &id);
+        Ok(id)
+    }
+
     /// Who tries the mode for callers once may never start it again.
     #[test]
     fn any_chat_that_opens_deletes_the_calls_past_their_days() -> Result<()> {
         let (root, p, _) = fixture()?;
-        let folder = root.path().join("project");
-        fs::create_dir(&folder)?;
-        let calls = p.state.join("sessions").join(CALLERS);
-        let old = SystemTime::now() - Duration::from_secs(31 * 86400);
-        let opens: [fn(&Profile, &Path) -> Result<Session>; 2] = [
-            |p, folder| Session::terminal(p, folder, "low", None),
-            |p, folder| Session::editor(p, folder, "low", None, &account(p)?, false),
-        ];
-        for open in opens {
-            let mut call = Session::callers(&p, "low")?;
-            call.save(&p)?;
+        for open in OPENS {
             let mut recent = Session::callers(&p, "low")?;
             recent.save(&p)?;
-            let kept = |of: &Session| {
-                let id = of.conv.sid.trim_start_matches("jarvis-").to_owned();
-                fs::read_dir(&calls).map(|all| {
-                    all.flatten()
-                        .filter(|one| one.file_name().to_string_lossy().starts_with(&id))
-                        .map(|one| one.path())
-                        .collect::<Vec<_>>()
-                })
-            };
-            assert!(!kept(&call)?.is_empty() && !kept(&recent)?.is_empty());
-            for file in kept(&call)? {
-                fs::File::options()
-                    .write(true)
-                    .open(file)?
-                    .set_modified(old)?;
-            }
-            open(&p, &folder)?;
-            assert!(kept(&call)?.is_empty(), "an old call stayed");
-            assert!(!kept(&recent)?.is_empty(), "a recent call went");
+            let recent = recent.conv.sid.clone();
+            let old = old_call(&p)?;
+            assert!(!files(&p, &old).is_empty());
+            assert_eq!(open(&p, root.path())?.notice, None);
+            assert_eq!(files(&p, &old), [] as [PathBuf; 0], "an old call stayed");
+            assert!(files(&p, &recent).len() > 1, "a recent call went");
         }
+        Ok(())
+    }
+
+    /// An attempt that failed leaves a new lock.
+    #[test]
+    fn an_old_call_with_a_new_lock_is_old() -> Result<()> {
+        let (root, p, _) = fixture()?;
+        let old = old_call(&p)?;
+        let lock = p
+            .state
+            .join("sessions")
+            .join(CALLERS)
+            .join(format!("{old}.lock"));
+        fs::remove_file(&lock)?;
+        fs::write(&lock, "")?;
+        Session::terminal(&p, root.path(), "low", None)?;
+        assert_eq!(files(&p, &old), [] as [PathBuf; 0]);
+        Ok(())
+    }
+
+    /// A call may be open for days without a word.
+    #[test]
+    fn a_call_that_still_runs_is_not_deleted_as_an_old_one() -> Result<()> {
+        let (root, p, _) = fixture()?;
+        let another = |p: &Profile, _: &Path| Session::callers(p, "low");
+        for open in [OPENS[0], OPENS[1], another] {
+            let mut call = Session::callers(&p, "low")?;
+            call.save(&p)?;
+            let id = call.conv.sid.clone();
+            age(&p, &id);
+            let before = files(&p, &id);
+            assert_eq!(open(&p, root.path())?.notice, None);
+            assert_eq!(files(&p, &id), before, "a running call lost its files");
+            call.save(&p)?;
+            drop(call);
+            age(&p, &id);
+            open(&p, root.path())?;
+            assert_eq!(
+                files(&p, &id),
+                [] as [PathBuf; 0],
+                "it stayed after its end"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_that_opens_says_that_old_calls_could_not_be_deleted() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, p, _) = fixture()?;
+        let calls = p.state.join("sessions").join(CALLERS);
+        for open in OPENS {
+            let old = old_call(&p)?;
+            fs::set_permissions(&calls, fs::Permissions::from_mode(0o500))?;
+            let told = open(&p, root.path());
+            fs::set_permissions(&calls, fs::Permissions::from_mode(0o700))?;
+            let told = told?.notice.unwrap();
+            assert!(told.starts_with("Old calls could not be deleted"), "{told}");
+            assert!(told.contains(calls.to_str().unwrap()), "{told}");
+            assert!(!files(&p, &old).is_empty());
+            assert_eq!(open(&p, root.path())?.notice, None);
+            assert!(files(&p, &old).is_empty());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_call_that_cannot_be_deleted_does_not_keep_the_others() -> Result<()> {
+        let (root, p, _) = fixture()?;
+        let calls = p.state.join("sessions").join(CALLERS);
+        let mut old = vec![];
+        for _ in 0..3 {
+            let mut call = Session::callers(&p, "low")?;
+            call.save(&p)?;
+            old.push(call.conv.sid.clone());
+        }
+        for one in &old {
+            age(&p, one);
+        }
+        // The first that is come to. Its lock is a link, which is never followed.
+        let stuck = old.iter().min().unwrap();
+        let lock = calls.join(format!("{stuck}.lock"));
+        fs::remove_file(&lock)?;
+        std::os::unix::fs::symlink(root.path().join("elsewhere"), &lock)?;
+        let chat = Session::terminal(&p, root.path(), "low", None)?;
+        assert!(chat.notice.is_some());
+        for one in &old {
+            assert_eq!(files(&p, one).is_empty(), one != stuck);
+        }
+        assert!(!root.path().join("elsewhere").exists());
         Ok(())
     }
 
@@ -1280,11 +1416,12 @@ mod tests {
         fs::create_dir(&elsewhere)?;
         fs::create_dir_all(p.state.join("sessions"))?;
         // Never followed, so what is behind it stays and the calls cannot be read.
-        std::os::unix::fs::symlink(&elsewhere, p.state.join("sessions").join(CALLERS))?;
         let calls = p.state.join("sessions").join(CALLERS);
+        std::os::unix::fs::symlink(&elsewhere, &calls)?;
         assert!(expire_calls(&calls, 30).is_err(), "the link was followed");
-        Session::terminal(&p, root.path(), "low", None)?;
-        Session::editor(&p, root.path(), "low", None, &account(&p)?, false)?;
+        for open in OPENS {
+            assert!(open(&p, root.path())?.notice.is_some());
+        }
         Ok(())
     }
 

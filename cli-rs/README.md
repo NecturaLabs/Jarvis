@@ -83,9 +83,9 @@ a limit that was reached, is shown to you and not told to them.
 [The list](../contracts/callers.json) says it exactly, and [ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md) why.
 
 The mode is fixed: only `--effort` goes with it, and nothing leads in or out while it runs. The keys scroll, `Esc` stops
-an answer and `Ctrl+C` twice quits. Its chats are kept in `sessions/callers` of the state folder. No other chat lists,
+an answer and `Ctrl+C` twice quits. Only one can run at a time: a second one says so and ends. Its chats are kept in `sessions/callers` of the state folder. No other chat lists,
 resumes or reads them. The next chat opened in the terminal or an editor deletes those older than `privacy.keep_days`
-(30). `jarvis archive` leaves them out, and `jarvis forget --everything` deletes them.
+(30), but none that still runs, and says so when it cannot. `jarvis archive` leaves them out, and `jarvis forget --everything` deletes them.
 
 What the people in the call say goes to your signed-in server to find the wake word and to write requests down. Tell them.
 
