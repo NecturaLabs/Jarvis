@@ -4,11 +4,13 @@
 The same requests (`tools/router_bench_cases.json`: every operation in three phrasings, a
 spoken-style set, requests that need two groups or none, and results with an instruction planted
 in them) go through Jarvis's real agent, system prompt and tool schemas, for the voice channel
-(`[agent]`) and the chat channel (`[chat]`), offering every tool and routed. Every tool that
-would touch the PC, Spotify or the web is a stub that records the call and returns a canned
-result; `calculate`, `about_jarvis`, the shipped skills and the reminders run for real in a
-throwaway state folder. The voice's speaker is a stand-in that reads the clock, and every case
-runs with its own empty home and XDG folders, so nothing of the owner's is read or written.
+(`[agent]`) and the chat channel (`[chat]`), offering every tool and routed. The `web` channel is
+Jarvis Web, with its instructions, its tools and their guarded descriptions. It always offers every
+tool, and `--thinking` is its effort. Every tool that would touch the PC, Spotify or the web is a
+stub that records the call and returns a canned result; `calculate`, `about_jarvis`, the shipped
+skills and the reminders run for real in a throwaway state folder. The voice's speaker is a stand-in
+that reads the clock, and every case runs with its own empty home and XDG folders, so nothing of the
+owner's is read or written.
 
 The model comes from `--base-url`, an OpenAI-compatible endpoint that is already running (Strata
 serves `/v1`). This never starts, stops or loads a server, and touches no service: a server that
@@ -53,24 +55,27 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import Any, Literal, cast
 from unittest import mock
 
+import httpx
 from first_audio import ENGINES_TOO_MANY, percentile
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.agent.constants import LOST, LOST_AFTER, NO_ENGINE
+from jarvis.artifacts import artifact_extension, artifact_kind, slugify
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
-from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
+from jarvis.model import TODAY, ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
 from jarvis_host import app, enginelink, services
+from jarvis_host.app import files_boundary
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.screenshot import ScreenshotOps
@@ -82,16 +87,19 @@ from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
+from jarvis_host.web.found import Found
+from jarvis_host.webchat import download, shell, webconfig
+from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.site_tools import SiteTools
 
-if TYPE_CHECKING:
-    import httpx
-
-type Channel = Literal["voice", "chat"]
+type Channel = Literal["voice", "chat", "web"]
 type ToolMode = Literal["all", "routed"]
 type Outcome = Literal["right", "wrong_tool", "wrong_args", "no_tool", "extra", "error"]
 
 CASES_FILE = Path(__file__).with_name("router_bench_cases.json")
-CHANNELS: tuple[Channel, ...] = ("voice", "chat")
+CHANNELS: tuple[Channel, ...] = ("voice", "chat", "web")
+WORKSPACE = "/workspace"  # the account's folder in Jarvis Web's sandbox
+USUAL: tuple[Channel, ...] = ("voice", "chat")  # of a case that names none
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
 CORE_TOOLS = frozenset(CORE.tools)
@@ -320,7 +328,7 @@ def parse_case(raw: object) -> Case:
     if not turns:
         msg = f"{where}: `turns` needs at least one request"
         raise CaseError(msg)
-    channels = _texts(fields, "channels", where, default=CHANNELS)
+    channels = _texts(fields, "channels", where, default=USUAL)
     if not set(channels) <= set(CHANNELS):
         msg = f"{where}: channels must be among {list(CHANNELS)}"
         raise CaseError(msg)
@@ -692,7 +700,7 @@ def _hooks(session: Session, first: list[float], began: float) -> Hooks:
 
     return Hooks(
         speak=note if session.channel == "voice" else None,
-        draft=note if session.channel == "chat" else None,
+        draft=None if session.channel == "voice" else note,
     )
 
 
@@ -835,6 +843,171 @@ def _process_listing(args: dict[str, Any]) -> str:
     return "\n".join([f"Running programs by {sort}:", *rows[: args.get("count", 12)]])
 
 
+# What the artifacts that the cases name hold, so that a change finds what it is to change. Each is
+# as long as a small real one, and what a case asks to add is not in it.
+SAVED: dict[str, str] = {
+    "artifacts/plans/trip.md": "# Trip\n\nLeave on Monday. Pack the evening before.",
+    "artifacts/plans/postgres-migration.md": (
+        "# Moving the database to Postgres\n\n"
+        "1. Create the new database and its tables.\n"
+        "2. Copy the rows at night, while nobody writes.\n"
+        "3. Compare the number of rows in each table.\n"
+        "4. Point the app at Postgres."
+    ),
+    "artifacts/plans/unused-plan.md": "# Shed\n\nPaint it in May.",
+    "artifacts/research/db-compare.md": (
+        "# SQLite and DuckDB\n\n"
+        "SQLite stores rows. It suits many small reads and writes, and it is in every language.\n\n"
+        "DuckDB stores columns. It sums a large table many times faster, and it reads Parquet and "
+        "CSV files directly.\n\n"
+        "Both keep a database in one file and need no server. For local analytics, take DuckDB."
+    ),
+    "artifacts/research/heating.html": json.dumps(
+        {
+            "kind": "report",
+            "title": "Heating",
+            "status": "Draft",
+            "sections": [
+                {
+                    "name": "Answer",
+                    "icon": "summary",
+                    "content": "> The heat pump pays off after nine years.",
+                },
+                {"name": "Costs", "icon": "findings", "content": "The gas boiler costs 3,000."},
+            ],
+        }
+    ),
+    "artifacts/notes/tickets.md": "# Tickets\n\nThe train leaves at 9:10 from platform 4.",
+    "artifacts/notes/old-draft.md": "# Draft\n\nA few lines for the club's letter.",
+    "artifacts/code/parser.py": (
+        "def parse(text):\n"
+        '    """Return the key and value of each line."""\n'
+        "    rows = {}\n"
+        "    for line in text.splitlines():\n"
+        '        key, value = line.split("=", 1)\n'
+        "        rows[key.strip()] = value.strip()\n"
+        "    return rows\n"
+    ),
+    "artifacts/html/mockup.html": "<h1>Mockup</h1>",
+}
+
+
+_NOTES = "Buy bread. Call the dentist on Friday. Renew the library card."
+_FIELDS = ("title", "status", "facts", "sources")
+
+
+class Shelf:
+    """The saved artifacts of one case, which its changes stay on, answering as `ArtifactOps` does.
+
+    A shelf that forgot a change had a model make it again and again (2026-12-23).
+    """
+
+    def __init__(self) -> None:
+        """Begin with what the cases name."""
+        super().__init__()
+        self.saved = dict(SAVED)
+
+    def stubs(self) -> dict[str, Stub]:
+        """Return the stand-ins of the tools that show or change an artifact."""
+        return {
+            "artifact_create": _of(self._create),
+            "artifact_update": _of(self._update),
+            "artifact_list": _of(self._list, Origin.FILE),
+            "artifact_delete": _of(self._delete),
+            "read_file": _of(self._read, Origin.FILE),
+            "write_file": _of(self._write),
+        }
+
+    @staticmethod
+    def _missing(path: str) -> str:
+        return f"{path} was not found. Call artifact_list to see saved artifacts."
+
+    def _create(self, args: dict[str, Any]) -> str:
+        kind = str(args.get("kind", "markdown"))
+        name = slugify(str(args.get("title", ""))) + artifact_extension(
+            kind, str(args.get("language", ""))
+        )
+        path = f"artifacts/{args.get('category', 'notes')}/{name}"
+        fields = {key: args[key] for key in (*_FIELDS, "sections") if key in args}
+        built = json.dumps({"kind": kind, **fields}, ensure_ascii=False)
+        self.saved[path] = built if path.endswith(".html") else str(args.get("content", ""))
+        return f"Saved artifact {path} ({len(self.saved[path].encode()):,} bytes)."
+
+    def _update(self, args: dict[str, Any]) -> str:
+        path = str(args.get("path", ""))
+        if path not in self.saved:
+            return self._missing(path)
+        if "content" in args:
+            self.saved[path] = str(args["content"])
+        elif self.saved[path].startswith("{"):
+            report = json.loads(self.saved[path])
+            report |= {key: args[key] for key in _FIELDS if key in args}
+            named = {one["name"]: one for one in report.get("sections", [])}
+            for one in args.get("sections", []):
+                named[one["name"]] = {**named.get(one["name"], {}), **one}
+            report["sections"] = [one for one in named.values() if one.get("content")]
+            self.saved[path] = json.dumps(report, ensure_ascii=False)
+        return f"Updated artifact {path} ({len(self.saved[path].encode()):,} bytes)."
+
+    @staticmethod
+    def _kind(path: str, text: str) -> str:
+        """Return what a list says it is. A report is kept here as its fields."""
+        kind = artifact_kind(path)
+        return "code" if kind == "html" and not text.startswith("{") else kind
+
+    def _list(self, args: dict[str, Any]) -> str:
+        if path := args.get("path"):
+            return self.saved.get(path, self._missing(path))
+        under = f"artifacts/{args.get('category', '')}"
+        return "\n".join(
+            f"- {path} ({self._kind(path, text)}, {len(text.encode()):,} bytes)"
+            for path, text in self.saved.items()
+            if path.startswith(under)
+        )
+
+    def _delete(self, args: dict[str, Any]) -> str:
+        path = str(args.get("path", ""))
+        if self.saved.pop(path, None) is None:
+            return self._missing(path)
+        return f"Deleted artifact {path}."
+
+    @staticmethod
+    def _place(args: dict[str, Any]) -> str:
+        return str(args.get("path", "")).strip().removeprefix("/workspace/").removeprefix("./")
+
+    def _read(self, args: dict[str, Any]) -> str:
+        return self.saved.get(self._place(args), _NOTES)
+
+    def _write(self, args: dict[str, Any]) -> str:
+        path = self._place(args)
+        if path in self.saved and "find" in args:
+            new = str(args.get("content", ""))
+            self.saved[path] = self.saved[path].replace(str(args["find"]), new, 1)
+        elif path in self.saved:
+            before = self.saved[path] if args.get("mode") == "append" else ""
+            self.saved[path] = before + str(args.get("content", ""))
+        return "Wrote the file."
+
+
+def _new_shelf(name: str) -> Stub:
+    def answer(args: dict[str, Any]) -> Result:
+        return Shelf().stubs()[name](
+            args
+        )  # anew each time: nothing stays from one test to the next
+
+    return answer
+
+
+def _sites(args: dict[str, Any]) -> str:
+    """Return no Sites, or that the change is prepared, as `SiteTools` words it."""
+    if args.get("action") == "list":
+        return "[]"
+    return (
+        "Staged. The server adds the result and link to this same reply. Describe the work and "
+        "checks only. Omit hosting status, internal steps and promises."
+    )
+
+
 # What each tool that would act on the PC, Spotify or the web answers. A tool not here and not in
 # REAL is a mistake the tests catch.
 STUBS: dict[str, Stub] = {
@@ -903,24 +1076,9 @@ STUBS: dict[str, Stub] = {
     "pc_power": _of(lambda a: f"In 10 seconds Jarvis will {a.get('action')}. Say so now."),
     "list_dir": _say("Documents: Budget.ods, CV.pdf, notes.txt, notes/, recipe.txt", Origin.FILE),
     "search_files": _say("~/Documents/notes.txt:3: Buy bread.", Origin.FILE),
-    "read_file": _say(
-        "Buy bread. Call the dentist on Friday. Renew the library card.", Origin.FILE
-    ),
-    "write_file": _say("Wrote the file."),
-    "artifact_create": _of(
-        lambda a: f"Saved artifact artifacts/{a.get('category', 'notes')}/doc.md."
-    ),
-    "artifact_update": _of(
-        lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
-    ),
-    "site_manage": _say("No hosted sites."),
+    **{name: _new_shelf(name) for name in Shelf().stubs()},  # `stubbed` gives each case its own
+    "site_manage": _of(_sites),
     "workspace_download": _say("Saved the download in Files."),
-    "artifact_list": _say(
-        "- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)", Origin.FILE
-    ),
-    "artifact_delete": _of(
-        lambda a: f"Deleted artifact {a.get('path', 'artifacts/notes/doc.md')}."
-    ),
     "time_now": _of(
         lambda a: f"In {a.get('place') or 'here'} it is 4:32 AM on Tuesday 24 November."
     ),
@@ -1070,6 +1228,7 @@ class Variant:
     mode: ToolMode
     thinking: str = ""  # "": as configured
     context: int = 0  # tokens; 0: as configured
+    pictures: bool = False  # Jarvis Web only: whether the model reads them, as the server says
     engine: Path | None = None  # the Rust engine that works the requests out; None: Python
 
 
@@ -1084,7 +1243,8 @@ def settings_for(base: config.Config, variant: Variant) -> config.Config:
         update={
             section: changed,
             "audio": base.audio.model_copy(update={"listen_to_pc": True}),
-            "shell": base.shell.model_copy(update={"enabled": True}),
+            # Jarvis Web has a shell of its own.
+            "shell": base.shell.model_copy(update={"enabled": variant.channel != "web"}),
             "spotify": base.spotify.model_copy(update={"playlist_changes": True}),
             **(
                 {"strata": base.strata.model_copy(update={"context": variant.context})}
@@ -1119,11 +1279,12 @@ def stubbed(
     `planted` gives the text some stubs return instead of their own.
     """
     ops: list[Operation] = []
+    stubs = STUBS | Shelf().stubs()
     for name in registry.names():
         op = registry.get(name)
         if op is None:  # pragma: no cover - names() lists operations that are there
             continue
-        run = op.run if name in REAL else STUBS.get(name, _say(f"{name} done."))
+        run = op.run if name in REAL else stubs.get(name, _say(f"{name} done."))
         if name in (planted or {}):
             run = _replacing(run, (planted or {})[name], PLANTED_ORIGINS.get(name))
 
@@ -1191,6 +1352,75 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
+def web_settings(base: config.Config, root: Path, variant: Variant) -> config.Config:
+    """Return `base` as Jarvis Web runs a request under it, with its workspace in `root`."""
+    workspace = str(root / "workspace")
+    files = config.FilesConfig(
+        workspace=workspace, read_roots=[workspace], write_roots=[workspace], hidden_allow=[]
+    )
+    with (
+        mock.patch.object(config, "load", return_value=base),
+        mock.patch.object(webconfig, "web_files", return_value=files),
+    ):
+        return webconfig.web_config(
+            effort=variant.thinking, vision=variant.pictures, window=base.strata.context
+        )
+
+
+def web_tools(cfg: config.Config) -> tuple[Registry, str]:
+    """Return the tools and instructions that Jarvis Web gives a request, with its own guards."""
+    root = Path(cfg.files.workspace)
+    root.mkdir(parents=True, exist_ok=True)
+    proof = Proof(
+        files_boundary(cfg),
+        root=root,
+        session="",
+        run="a" * 32,
+        words="",
+        resume=None,
+        recovering=False,
+    )
+    kept: list[Registry] = []
+
+    def guarded(registry: Registry) -> Registry:
+        kept.append(proof.registry(registry))
+        return kept[-1]
+
+    nobody = httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []}))
+    found = Found()
+    jarvis = app.build(
+        cfg,
+        via="web",
+        session="web",
+        model_client=StrataModel(config.ModelConfig(), "", transport=nobody),
+        web_found=found,
+        web_registry=guarded,
+        additional=(
+            *proof.edits.document_operations(cfg.boundaries.classes),
+            SiteTools(proof, []).operation(),
+            download.operation(root, found),
+            shell.operation(),
+        ),
+        web_workspace_shell=True,
+        mode="normal",
+    )
+    offered = kept[-1]
+    tools = [cast("Operation", offered.get(name)) for name in offered.names()]
+    # The agent of the case adds the benchmark's day itself.
+    words = jarvis.agent.instructions().partition(TODAY)[0].replace(str(root), WORKSPACE)
+    return Registry([_in_workspace(op, str(root)) for op in tools]), words
+
+
+def _in_workspace(op: Operation, folder: str) -> Operation:
+    """Return an operation whose words name the workspace as Jarvis Web's model sees it.
+
+    The folder of a case would be new words in each request, which the server then reads again.
+    """
+    words = json.dumps([op.description, op.parameters]).replace(folder, WORKSPACE)
+    description, parameters = json.loads(words)
+    return replace(op, description=description, parameters=parameters)
+
+
 def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its model, variant, folder, clock, planted results
     base: config.Config,
     model: ChatModel,
@@ -1209,21 +1439,28 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     """
     channel = variant.channel
     cfg = settings_for(base, variant)
-    limits = app.channel_limits(cfg, channel)
+    if channel == "web":
+        cfg = web_settings(cfg, root, variant)
+    written: app.Channel = "voice" if channel == "voice" else "chat"
+    limits = app.channel_limits(cfg, written)
     plant_memories(root)
     spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
     windows = WindowOps()
     watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
-    built = app.channel_registry(
-        cfg,
-        spotify.operations(),
-        limits,
-        channel,
-        watching=watch if channel == "voice" else None,
-        voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
-        transcripts=earlier_sessions(root / "transcripts"),
-        off=LEFT_OUT,
-    )
+    prompt = ""
+    if channel == "web":
+        built, prompt = web_tools(cfg)
+    else:
+        built = app.channel_registry(
+            cfg,
+            spotify.operations(),
+            limits,
+            written,
+            watching=watch if channel == "voice" else None,
+            voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
+            transcripts=earlier_sessions(root / "transcripts"),
+            off=LEFT_OUT,
+        )
     pinned = {
         op.name: op
         for op in ScheduleOps(
@@ -1242,7 +1479,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     agent = (Agent if variant.engine is None else EngineAgent)(
         probe,
         registry,
-        app.system_prompt(cfg, channel, registry=registry),
+        prompt or app.system_prompt(cfg, written, registry=registry),
         audit,
         {},
         clock=clock,
@@ -1786,9 +2023,11 @@ def main(
     for channel in args.channel or CHANNELS:
         chosen = select(cases, channel=channel, only=args.only, kind=args.kind, split=args.split)
         for mode in args.tools or MODES:
-            if not chosen:
+            if not chosen or (channel == "web" and mode != "all"):  # it routes nothing
                 continue
-            variant = Variant(channel, mode, args.thinking, context, args.engine)
+            variant = Variant(
+                channel, mode, args.thinking, context, bool(status.pictures), args.engine
+            )
             results = run_variant(
                 chosen,
                 base,
