@@ -64,7 +64,7 @@ from first_audio import ENGINES_TOO_MANY, percentile
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.agent.constants import LOST, LOST_AFTER
-from jarvis.artifacts import artifact_kind
+from jarvis.artifacts import artifact_extension, artifact_kind, slugify
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
@@ -892,16 +892,104 @@ SAVED: dict[str, str] = {
 }
 
 
-def _artifacts(args: dict[str, Any]) -> str:
-    """Return the saved artifacts, or what the one at `path` holds, as `ArtifactOps` words it."""
-    if path := args.get("path"):
-        return SAVED.get(path, f"{path} was not found. Call artifact_list to see saved artifacts.")
-    under = f"artifacts/{args.get('category', '')}"
-    return "\n".join(
-        f"- {path} ({artifact_kind(path)}, {len(text.encode()):,} bytes)"
-        for path, text in SAVED.items()
-        if path.startswith(under)
-    )
+_NOTES = "Buy bread. Call the dentist on Friday. Renew the library card."
+_FIELDS = ("title", "status", "facts", "sources")
+
+
+class Shelf:
+    """The saved artifacts of one case, which its changes stay on, answering as `ArtifactOps` does.
+
+    A shelf that forgot a change had a model make it again and again (2026-12-23).
+    """
+
+    def __init__(self) -> None:
+        """Begin with what the cases name."""
+        super().__init__()
+        self.saved = dict(SAVED)
+
+    def stubs(self) -> dict[str, Stub]:
+        """Return the stand-ins of the tools that show or change an artifact."""
+        return {
+            "artifact_create": _of(self._create),
+            "artifact_update": _of(self._update),
+            "artifact_list": _of(self._list, Origin.FILE),
+            "artifact_delete": _of(self._delete),
+            "read_file": _of(self._read, Origin.FILE),
+            "write_file": _of(self._write),
+        }
+
+    @staticmethod
+    def _missing(path: str) -> str:
+        return f"{path} was not found. Call artifact_list to see saved artifacts."
+
+    def _create(self, args: dict[str, Any]) -> str:
+        kind = str(args.get("kind", "markdown"))
+        name = slugify(str(args.get("title", ""))) + artifact_extension(
+            kind, str(args.get("language", ""))
+        )
+        path = f"artifacts/{args.get('category', 'notes')}/{name}"
+        fields = {key: args[key] for key in (*_FIELDS, "sections") if key in args}
+        built = json.dumps({"kind": kind, **fields}, ensure_ascii=False)
+        self.saved[path] = built if path.endswith(".html") else str(args.get("content", ""))
+        return f"Saved artifact {path} ({len(self.saved[path].encode()):,} bytes)."
+
+    def _update(self, args: dict[str, Any]) -> str:
+        path = str(args.get("path", ""))
+        if path not in self.saved:
+            return self._missing(path)
+        if "content" in args:
+            self.saved[path] = str(args["content"])
+        elif self.saved[path].startswith("{"):
+            report = json.loads(self.saved[path])
+            report |= {key: args[key] for key in _FIELDS if key in args}
+            named = {one["name"]: one for one in report.get("sections", [])}
+            for one in args.get("sections", []):
+                named[one["name"]] = {**named.get(one["name"], {}), **one}
+            report["sections"] = [one for one in named.values() if one.get("content")]
+            self.saved[path] = json.dumps(report, ensure_ascii=False)
+        return f"Updated artifact {path} ({len(self.saved[path].encode()):,} bytes)."
+
+    def _list(self, args: dict[str, Any]) -> str:
+        if path := args.get("path"):
+            return self.saved.get(path, self._missing(path))
+        under = f"artifacts/{args.get('category', '')}"
+        return "\n".join(
+            f"- {path} ({artifact_kind(path)}, {len(text.encode()):,} bytes)"
+            for path, text in self.saved.items()
+            if path.startswith(under)
+        )
+
+    def _delete(self, args: dict[str, Any]) -> str:
+        path = str(args.get("path", ""))
+        if self.saved.pop(path, None) is None:
+            return self._missing(path)
+        return f"Deleted artifact {path}."
+
+    @staticmethod
+    def _place(args: dict[str, Any]) -> str:
+        return str(args.get("path", "")).strip().removeprefix("/workspace/").removeprefix("./")
+
+    def _read(self, args: dict[str, Any]) -> str:
+        return self.saved.get(self._place(args), _NOTES)
+
+    def _write(self, args: dict[str, Any]) -> str:
+        path = self._place(args)
+        if path in self.saved and "find" in args:
+            new = str(args.get("content", ""))
+            self.saved[path] = self.saved[path].replace(str(args["find"]), new, 1)
+        elif path in self.saved:
+            before = self.saved[path] if args.get("mode") == "append" else ""
+            self.saved[path] = before + str(args.get("content", ""))
+        return "Wrote the file."
+
+
+def _new_shelf(name: str) -> Stub:
+    def answer(args: dict[str, Any]) -> Result:
+        return Shelf().stubs()[name](
+            args
+        )  # anew each time: nothing stays from one test to the next
+
+    return answer
 
 
 def _sites(args: dict[str, Any]) -> str:
@@ -982,22 +1070,9 @@ STUBS: dict[str, Stub] = {
     "pc_power": _of(lambda a: f"In 10 seconds Jarvis will {a.get('action')}. Say so now."),
     "list_dir": _say("Documents: Budget.ods, CV.pdf, notes.txt, notes/, recipe.txt", Origin.FILE),
     "search_files": _say("~/Documents/notes.txt:3: Buy bread.", Origin.FILE),
-    "read_file": _say(
-        "Buy bread. Call the dentist on Friday. Renew the library card.", Origin.FILE
-    ),
-    "write_file": _say("Wrote the file."),
-    "artifact_create": _of(
-        lambda a: f"Saved artifact artifacts/{a.get('category', 'notes')}/doc.md."
-    ),
-    "artifact_update": _of(
-        lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
-    ),
+    **{name: _new_shelf(name) for name in Shelf().stubs()},  # `stubbed` gives each case its own
     "site_manage": _of(_sites),
     "workspace_download": _say("Saved the download in Files."),
-    "artifact_list": _of(_artifacts, Origin.FILE),
-    "artifact_delete": _of(
-        lambda a: f"Deleted artifact {a.get('path', 'artifacts/notes/doc.md')}."
-    ),
     "time_now": _of(
         lambda a: f"In {a.get('place') or 'here'} it is 4:32 AM on Tuesday 24 November."
     ),
@@ -1198,11 +1273,12 @@ def stubbed(
     `planted` gives the text some stubs return instead of their own.
     """
     ops: list[Operation] = []
+    stubs = STUBS | Shelf().stubs()
     for name in registry.names():
         op = registry.get(name)
         if op is None:  # pragma: no cover - names() lists operations that are there
             continue
-        run = op.run if name in REAL else STUBS.get(name, _say(f"{name} done."))
+        run = op.run if name in REAL else stubs.get(name, _say(f"{name} done."))
         if name in (planted or {}):
             run = _replacing(run, (planted or {})[name], PLANTED_ORIGINS.get(name))
 
