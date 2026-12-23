@@ -10,6 +10,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::Read as _,
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex, PoisonError},
@@ -211,6 +212,18 @@ fn is_program(path: &Path) -> bool {
     read.is_ok() && start == *b"\x7fELF"
 }
 
+/// Whether a file can be a program, or a library by its name: only those are opened. There are tens
+/// of thousands of others.
+fn may_load(file: &fs::DirEntry) -> bool {
+    let name = file.file_name();
+    let name = name.to_string_lossy();
+    name.contains(".so")
+        || name.ends_with(".node")
+        || file
+            .metadata()
+            .is_ok_and(|info| info.permissions().mode() & 0o111 != 0)
+}
+
 /// Finds the compiled files in a folder, but for the `skipped` folders. No link is followed.
 fn programs_in(folder: &Path, skipped: &[PathBuf], found: &mut BTreeSet<PathBuf>) {
     let mut folders = vec![folder.to_owned()];
@@ -223,7 +236,7 @@ fn programs_in(folder: &Path, skipped: &[PathBuf], found: &mut BTreeSet<PathBuf>
                         folders.push(path);
                     }
                 }
-                Ok(kind) if kind.is_file() && is_program(&path) => {
+                Ok(kind) if kind.is_file() && may_load(&entry) && is_program(&path) => {
                     found.insert(path);
                 }
                 _ => {}

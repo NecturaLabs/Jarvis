@@ -65,6 +65,19 @@ def _is_program(path: Path) -> bool:
         return False
 
 
+def _may_load(path: Path) -> bool:
+    """Whether a file can be a program, or a library by its name: only those are opened.
+
+    There are tens of thousands of others, and to open each took a first request half a minute.
+    """
+    if ".so" in path.name or path.name.endswith(".node"):
+        return True
+    try:
+        return path.stat().st_mode & 0o111 != 0
+    except OSError:
+        return False
+
+
 def _programs_in(folder: Path, skipped: tuple[Path, ...] = ()) -> list[str]:
     """Return the compiled files in `folder`, leaving out the `skipped` folders."""
     found = []
@@ -73,7 +86,7 @@ def _programs_in(folder: Path, skipped: tuple[Path, ...] = ()) -> list[str]:
         found += [
             str(path)
             for name in names
-            if not (path := Path(root, name)).is_symlink() and _is_program(path)
+            if not (path := Path(root, name)).is_symlink() and _may_load(path) and _is_program(path)
         ]
     return found
 
