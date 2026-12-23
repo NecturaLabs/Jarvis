@@ -19,6 +19,7 @@ import guide_sources
 import guide_verify
 import httpx
 import pytest
+from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis.config import Config
 from jarvis.web.page import PageReader
@@ -710,7 +711,10 @@ def test_rejected_prompt_also_checks_the_editor_exit(monkeypatch: pytest.MonkeyP
         guide_sessions.editor([], {}, ["Inspect."])
 
 
-def test_web_trial_home_is_outside_the_rendered_workspace(tmp_path: Path) -> None:
+def test_a_web_trial_is_answered_by_the_engine_without_what_leaves_the_workspace(
+    tmp_path: Path,
+) -> None:
+    require_sandbox()
     project = tmp_path / "project"
     project.mkdir()
 
@@ -730,10 +734,16 @@ def test_web_trial_home_is_outside_the_rendered_workspace(tmp_path: Path) -> Non
     with httpx.Client(base_url=guide_bench.BASE, transport=httpx.MockTransport(respond)) as client:
         models = {"data": [{"id": "test", "context_length": 32768}]}
         trial = guide_bench.Trial(client, models, budget=1)
-        guide_bench.web(trial, project, {"deny": None, "words": "Name the second planet."}, "none")
-    schema = json.dumps(trial.log[0]["payload"]["tools"])
-    assert "~/project" not in schema
-    assert str(project) in schema
+        case = {"deny": None, "words": "Name the second planet."}
+        answer, _ = guide_bench.web(trial, project, case, "none", PROGRAM)
+        trial.research = True
+        with pytest.raises(SystemExit, match="native client"):
+            guide_bench.web(trial, project, case, "none", PROGRAM)
+    assert answer == "Venus"
+    names = {tool["function"]["name"] for tool in trial.log[0]["payload"]["tools"]}
+    assert {"read_file", "write_file", "read_skill"} <= names
+    assert not names & {"web_read", "web_search", "run_command", "browser_open"}
+    assert str(project) not in json.dumps(trial.log[0]["payload"])
 
 
 @pytest.mark.parametrize(
@@ -778,24 +788,6 @@ def test_old_overspent_research_trace_does_not_pass() -> None:
     }
     row = {"family": "known", "lookup": False, "expect": "Venus"}
     assert not guide_eval.research(row, trial)["verified"]
-
-
-def test_isolated_worker_imports_only_from_trusted_roots(tmp_path: Path) -> None:
-
-    args = argparse.Namespace(
-        cases=tmp_path / "cases.json",
-        selection=None,
-        arm="WG",
-        coding=None,
-        case="x",
-        effort="none",
-    )
-    with patch("guide_bench.subprocess.run") as run:
-        guide_bench.web_process(args, "dummy-value")
-    command = run.call_args.args[0]
-    assert "-P" in command
-    assert "dummy-value" not in str(command)
-    assert run.call_args.kwargs["input"] == b"dummy-value"
 
 
 def test_interactive_report_only_turn_and_continuation_use_the_budget() -> None:

@@ -100,6 +100,6 @@ from outside still cannot make a site public, act on Spotify, or save a memory o
 - [ADR 0066](0066-web-workspace.md): local rebuilds no longer lose the network after outside reading
 - `packages/jarvis-host/src/jarvis_host/webchat/outside_host.py`,
   `packages/jarvis-host/src/jarvis_host/webchat/proof.py`,
-  `packages/jarvis-host/src/jarvis_host/webchat/worker.py` (`_change_check`),
+  `packages/jarvis-host/src/jarvis_host/webchat/taskcheck.py` (`_change_check`),
   `packages/jarvis-host/src/jarvis_host/webchat/shell.py`,
   `packages/jarvis-host/src/jarvis_host/pc/boundary.py`, `docs/web-chat.md`

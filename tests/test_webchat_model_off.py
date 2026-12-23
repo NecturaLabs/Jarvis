@@ -23,7 +23,6 @@ from jarvis.model import ModelOffError, StrataModel
 from jarvis_host import enginelink
 from jarvis_host.app import strata_model
 from jarvis_host.webchat import chat, gateway
-from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
@@ -78,17 +77,6 @@ def _serving(site: Site, store: AuthStore | None = None) -> Generator[str]:
         finally:
             server.shutdown()
             thread.join(timeout=5)
-
-
-@pytest.fixture
-def turns(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Grant each model call its turn at once, as the server does with nobody else waiting."""
-
-    @contextlib.contextmanager
-    def granted(_turns: object) -> Generator[None]:
-        yield
-
-    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 @pytest.mark.parametrize("lists", [False, True], ids=["off", "goes off"])
@@ -158,16 +146,6 @@ def test_the_gateway_tells_a_computer_only_that_the_server_did_not_answer(
     for answer in answers:
         _assert_general(f"{answer.headers}{answer.text}")
     _assert_general(json.dumps(frames))
-
-
-@pytest.mark.usefixtures("turns")
-def test_the_worker_of_an_account_says_only_that_it_is_under_maintenance() -> None:
-    shown: list[str] = []
-
-    reply = worker_module.answer(_model(lists=True), [], "Hello", shown.append)
-
-    assert MAINTENANCE in reply
-    _assert_general(f"{reply}{shown}")
 
 
 def test_a_request_worked_on_by_the_engine_says_so_too() -> None:

@@ -166,6 +166,9 @@ class Picture(Protocol):
         ...
 
 
+type _Waiting = tuple[str, dict[str, Any], Mapping[str, Any]]
+
+
 @dataclass(slots=True)
 class Transcript:
     """Writes one channel's records into the session transcripts in `folder`.
@@ -182,7 +185,7 @@ class Transcript:
     _lock: threading.Lock = field(default_factory=threading.Lock)
     # A model's answer that types into a page. It is written before what comes next, once it is
     # known whether that is a password.
-    _waiting: tuple[str, dict[str, Any], Mapping[str, Any]] | None = None
+    _waiting: _Waiting | None = None
 
     def user(  # ruff: ignore[too-many-parameters] - a request's words and where each came from
         self,
@@ -250,7 +253,7 @@ class Transcript:
             "message": kept,
         }
         if untyped_message(message) != message and not heard:
-            self._waiting = (session, record, message)  # until the page was asked what it is
+            self._file_waiting((session, record, message))  # until the page was asked what it is
             return
         self._write(session, record)
 
@@ -339,10 +342,21 @@ class Transcript:
         return block
 
     def _write(self, session: str, record: dict[str, Any], *, create: bool = True) -> None:
-        if self._waiting is not None:
-            (before, answer, message), self._waiting = self._waiting, None
-            answer["message"]["content"] = assistant_content(message)
-            self._write(before, answer)
+        self._file_waiting(None)
+        self._file(session, record, create=create)
+
+    def _file_waiting(
+        self, following: tuple[str, dict[str, Any], Mapping[str, Any]] | None
+    ) -> None:
+        """File the answer that waits, and let the one after it wait."""
+        with self._lock:
+            waiting, self._waiting = self._waiting, following
+        if waiting is not None:
+            session, record, message = waiting
+            record["message"]["content"] = assistant_content(message)
+            self._file(session, record)
+
+    def _file(self, session: str, record: dict[str, Any], *, create: bool = True) -> None:
         if not SESSION_ID.fullmatch(session):
             return  # no session yet (a request before the conversation has one): nothing to file
         try:

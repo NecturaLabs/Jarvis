@@ -80,6 +80,7 @@ on:
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
+      - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
@@ -144,6 +145,7 @@ on:
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
+      - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -339,6 +341,12 @@ jobs:
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           uv sync --locked
-          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py
+          uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
+          coding=$!
+          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
+            tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
+            tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py
+          wait "$coding" || { cat coding.txt; exit 1; }
+          tail -n 1 coding.txt
           uv run --no-sync python tools/engine_tests.py
           EOF

@@ -17,6 +17,7 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis_host import enginelink
 from jarvis_host.webchat import site_api
 from jarvis_host.webchat.artifact_store import ArtifactStore
 from jarvis_host.webchat.auth import (
@@ -28,6 +29,7 @@ from jarvis_host.webchat.auth import (
     Identity,
 )
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.preview import persona_prompt
 from jarvis_host.webchat.run_control import chat_detail
 from jarvis_host.webchat.sandbox import Sandbox
@@ -134,7 +136,7 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
     store = AuthStore(tmp_path / "auth.sqlite3")
     usage = UsageStore(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
     artifacts = ArtifactStore(tmp_path / "artifacts.sqlite3")
-    chat = ChatService(model, sandbox=Sandbox(workspaces))
+    chat = ChatService(model, sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT))
     site = Site(
         "",
         tmp_path,
