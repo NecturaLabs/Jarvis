@@ -429,6 +429,18 @@ fn a_request_that_waited_does_not_begin_after_a_stop() {
 }
 
 #[test]
+fn nothing_is_written_of_a_session_after_it_was_closed() {
+    let mut app = App::new(|_, _, _| String::new());
+    let session = app.open();
+    let server = Arc::clone(app.server());
+    assert!(server.say(&session, None, "agent_message_chunk", "open"));
+    app.close(&session);
+    assert!(!server.say(&session, None, "agent_message_chunk", "closed"));
+    app.read();
+    assert_eq!(app.said(), "open");
+}
+
+#[test]
 fn a_worker_flushing_announcements_does_not_hold_off_cancel() {
     let mut app = App::new(|_, _, _| "Done.".into());
     let session = app.open();

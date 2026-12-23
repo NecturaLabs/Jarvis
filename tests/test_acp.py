@@ -2014,22 +2014,22 @@ def test_clears_that_wait_for_a_stopped_request_are_counted_too(tmp_path: Path) 
     agent.script = slow
     with Client(agent, store=tmp_path / "acp") as client:
         session = client.start()
-        first = client.prompt(session, text("work"))
-        until(lambda: bool(agent.calls), "the request began")
-        client.notify("session/cancel", {"sessionId": session})
-        clears = [client.prompt(session, text("/clear")) for _ in range(acp.MAX_DEFERRED)]
-        extra = [client.prompt(session, text(words)) for words in ("/clear", "one too many")]
-        try:
-            for request in extra:
-                assert client.response(request)["error"]["code"] == acp.BUSY
-        finally:
-            release.set()
-        client.response(first)
-        for request in clears:
-            assert client.response(request)["result"]["stopReason"] == "end_turn"
-        # None waits now, so there is room again.
-        assert "result" in client.response(client.prompt(session, text("next")))
-    assert agent.forgotten == acp.MAX_DEFERRED
+        for began in (1, 2):  # the second time there is room again
+            release.clear()
+            first = client.prompt(session, text("work"))
+            until(lambda began=began: len(agent.calls) == began, "the request began")
+            client.notify("session/cancel", {"sessionId": session})
+            clears = [client.prompt(session, text("/clear")) for _ in range(acp.MAX_DEFERRED)]
+            extra = [client.prompt(session, text(words)) for words in ("/clear", "one too many")]
+            try:
+                for request in extra:
+                    assert client.response(request)["error"]["code"] == acp.BUSY
+            finally:
+                release.set()
+            client.response(first)
+            for request in clears:
+                assert client.response(request)["result"]["stopReason"] == "end_turn"
+    assert agent.forgotten == 2 * acp.MAX_DEFERRED
 
 
 def test_a_clear_that_waited_and_failed_is_answered(tmp_path: Path) -> None:
