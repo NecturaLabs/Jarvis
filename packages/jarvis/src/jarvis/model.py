@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from jarvis import logfiles, statusbell
+from jarvis import contract, logfiles, statusbell
 from jarvis.addresses import private_endpoint
 from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN
 from jarvis.efforts import Routing
@@ -61,6 +61,9 @@ class RamVerdict(Protocol):
 
 
 log = logging.getLogger(__name__)
+
+# What a call that failed is told as in the audit log.
+_FAILED: dict[str, str] = contract.MODEL_SERVER["failed"]
 
 # A load request waits as long as Strata may take to answer it: up to 3 engine starts of 900 s each
 # (`engine_ready_s`), and a margin. A cold load from disk took about 110 s.
@@ -123,7 +126,7 @@ def _overflow(response: httpx.Response) -> ModelContextError | None:
     if _OVERFLOW not in response.text:
         return None
     found = _PROMPT_COUNT.search(response.text)
-    msg = f"model server answered {response.status_code}: {response.text[:200]}"
+    msg = _FAILED["answered"].format(status=response.status_code, why=response.text[:200])
     return ModelContextError(msg, prompt_tokens=int(found[1]) if found else None)
 
 
@@ -192,7 +195,7 @@ class Relayed:
             RelayError: the stream broke.
         """
         try:
-            yield from self.response.iter_lines()
+            yield from _lines(self.response.iter_text())
         except httpx.HTTPError as exc:
             raise RelayError(str(exc)) from exc
 
@@ -339,7 +342,7 @@ def _message(response: httpx.Response) -> dict[str, Any]:
         too_long = _overflow(response)
         if too_long is not None:
             raise too_long
-        msg = f"model server answered {response.status_code}: {response.text[:200]}"
+        msg = _FAILED["answered"].format(status=response.status_code, why=response.text[:200])
         refusal = ModelError(msg)
         refusal.refused = _refused(response)
         raise refusal
@@ -347,11 +350,11 @@ def _message(response: httpx.Response) -> dict[str, Any]:
         data = obj(response.json())
         choices = objs(data.get("choices"))
     except ValueError as exc:
-        msg = f"model server sent an unexpected answer: {exc}"
+        msg = _FAILED["unread"].format(why=exc)
         raise ModelError(msg) from exc
     message = choices[0].get("message") if choices else None
     if not isinstance(message, dict):
-        msg = "model server sent an answer without a message"
+        msg = _FAILED["no_message"]
         raise ModelError(msg)
     answer = dict(cast("dict[str, Any]", message))
     finish = choices[0].get("finish_reason")
@@ -364,6 +367,26 @@ def _message(response: httpx.Response) -> dict[str, Any]:
     if isinstance(timings, dict):
         answer["timings"] = timings
     return answer
+
+
+_LINE_ENDS = re.compile(r"[\r\n]")
+
+
+def _lines(texts: Iterator[str]) -> Iterator[str]:
+    """Yield the lines of a stream of events, which only a line feed or a carriage return ends.
+
+    httpx also ends one at letters that a text may hold, such as U+2028, and so tears an event.
+    Between the two characters of a CRLF an empty line comes, which says nothing in such a stream.
+    """
+    begun: list[str] = []
+    for text in texts:
+        *ended, rest = _LINE_ENDS.split(text)
+        for line in ended:
+            yield "".join((*begun, line))
+            begun.clear()
+        begun.append(rest)
+    if last := "".join(begun):
+        yield last
 
 
 def _events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
@@ -381,7 +404,7 @@ def _events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
         try:
             yield obj(json.loads(data))
         except ValueError as exc:
-            msg = f"model server sent an unexpected stream event: {exc}"
+            msg = _FAILED["unread"].format(why=exc)
             raise ModelError(msg) from exc
 
 
@@ -409,7 +432,7 @@ class _Assembly:
         for part in objs(delta.get("tool_calls")):
             index = part.get("index")
             if not isinstance(index, int) or isinstance(index, bool):
-                msg = "model server streamed a tool call without its position"
+                msg = _FAILED["no_position"]
                 raise ModelError(msg)
             call = self.calls.setdefault(
                 index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}}
@@ -679,7 +702,7 @@ class StrataModel:
         if self.remote:
             host = urlsplit(self.config.base_url).hostname or ""
             if not private_endpoint(host, self.resolve):
-                msg = f"remote model server {NOT_PRIVATE}"
+                msg = _FAILED["elsewhere"]
                 raise RemoteModelError(msg)
         return httpx.Client(
             base_url=self.config.base_url,
@@ -996,26 +1019,43 @@ class StrataModel:
         body = cast("dict[str, Any]", unbroken_json(body))  # httpx sends UTF-8: no lone surrogate
         for attempt in (1, 2):
             try:
-                return self._exchange(body, deadline, on_delta, passed_on, cancelled)
-            except ModelError as exc:
-                # The bias is only a nudge against stock openers (`replyguard`): an engine that
-                # refuses it is asked again without it, and never sent it again.
-                if "logit_bias" not in body or _NO_BIAS not in str(exc) or passed_on:
-                    raise
-                self._unbiased.note(self.served_file())
-                log.info("the model's engine takes no token biases: asking without them")
-                body = {key: value for key, value in body.items() if key != "logit_bias"}
-                return self._exchange(body, deadline, on_delta, passed_on, cancelled)
+                return self._with_or_without_bias(body, deadline, on_delta, passed_on, cancelled)
             except httpx.TransportError as exc:
                 retry = attempt == 1 and not passed_on and not isinstance(exc, httpx.ReadTimeout)
                 self._recover_connection(exc, deadline, retry=retry)
             except OSError as exc:
                 if not self.remote:
                     raise
-                msg = "remote model server TLS CA could not be read"
+                msg = _FAILED["untrusted"]
                 raise RemoteModelError(msg) from exc
         msg = "unreachable"
         raise ModelError(msg)
+
+    def _with_or_without_bias(
+        self,
+        body: dict[str, Any],
+        deadline: float,
+        on_delta: Callable[[Delta], None] | None,
+        passed_on: list[Delta],
+        cancelled: Callable[[], bool] | None,
+    ) -> dict[str, Any]:
+        """Make one request, and once more without `logit_bias` when the engine refuses that.
+
+        The bias is only a nudge against stock openers (`replyguard`), so it is taken out of
+        `body` and never sent to that engine again.
+
+        Raises:
+            ModelError: there is no answer, for another reason.
+        """
+        try:
+            return self._exchange(body, deadline, on_delta, passed_on, cancelled)
+        except ModelError as exc:
+            if "logit_bias" not in body or _NO_BIAS not in str(exc) or passed_on:
+                raise
+        self._unbiased.note(self.served_file())
+        log.info("the model's engine takes no token biases: asking without them")
+        del body["logit_bias"]
+        return self._exchange(body, deadline, on_delta, passed_on, cancelled)
 
     def _exchange(
         self,
@@ -1104,7 +1144,7 @@ class StrataModel:
             ModelCancelledError: the caller cancelled the request.
             ModelError: the time ran out.
         """
-        late = "model server took too long to answer"
+        late = _FAILED["late"]
         while True:
             if cancelled is not None and cancelled():
                 raise ModelCancelledError
@@ -1133,18 +1173,18 @@ class StrataModel:
             if retry and self.clock() < deadline and (down is None or down.reachable):
                 self.sleep(min(REMOTE_RETRY_PAUSE_S, max(0.0, deadline - self.clock())))
                 return
-            msg = "remote model server unreachable or timed out"
+            msg = _FAILED["remote_unreached"]
             raise RemoteModelError(msg) from error
         if self.file_missing():  # systemd skips Strata then: nothing to wait for
-            msg = f"model server down and its model file is missing: {self.served_file()}"
+            msg = _FAILED["missing"].format(file=self.served_file())
             raise ModelMissingError(msg) from error
         if why := self._no_room():  # its unit's own check refused the start
             raise ModelMemoryError(why) from error
         if self.server_off is not None and self.server_off():
-            msg = "the model server is turned off"
+            msg = _FAILED["off"]
             raise ModelOffError(msg) from error
         if not retry:
-            msg = f"model server unreachable: {error}"
+            msg = _FAILED["unreached"].format(why=error)
             raise ModelError(msg) from error
         self._wait_ready(min(30.0, max(0.0, deadline - self.clock())))
 
@@ -1153,7 +1193,7 @@ class StrataModel:
             too_long = _overflow(response)
             if too_long is not None:
                 raise too_long
-            msg = f"remote model server returned HTTP {response.status_code}"
+            msg = _FAILED["remote_answered"].format(status=response.status_code)
             refusal = RemoteModelError(msg)
             refusal.refused = _refused(response)
             raise refusal
@@ -1196,7 +1236,7 @@ class StrataModel:
                 answer.finish_reason = reason
                 finished = True
         if not finished:  # cut off: what arrived is not the whole answer
-            msg = "model server's answer ended before it was finished"
+            msg = _FAILED["cut_off"]
             raise ModelError(msg)
         return answer.message()
 
@@ -1214,7 +1254,7 @@ class StrataModel:
 
         def read() -> None:
             try:
-                for line in response.iter_lines():
+                for line in _lines(response.iter_text()):
                     lines.put(line)
             except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised on the caller's thread
                 lines.put(exc)
@@ -1222,7 +1262,7 @@ class StrataModel:
                 lines.put(None)
 
         threading.Thread(target=read, name="jarvis-model-stream", daemon=True).start()
-        late = "model server took too long to answer"
+        late = _FAILED["late"]
         while True:
             try:
                 line = lines.get(timeout=max(0.0, deadline - self.clock()))

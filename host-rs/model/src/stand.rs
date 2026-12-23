@@ -25,6 +25,9 @@ use crate::{
 
 const CASES: &str = include_str!("../../../contracts/cases/web_engine.json");
 
+/// A key that is no part of a word, for tests that look for it in what is said.
+pub const KEY: &str = "k3y-0f-a-test";
+
 pub fn cases(part: &str) -> anyhow::Result<Vec<Value>> {
     let cases = serde_json::from_str::<Value>(CASES)?[part].take();
     let cases = cases.as_array().context("the cases are missing")?;
@@ -40,6 +43,8 @@ pub enum Does {
     Hangs(String),
     /// This much, and then the connection ends.
     Drops(String),
+    /// This over and over, for as long as somebody reads it.
+    Floods(u64, String),
 }
 
 #[derive(Default)]
@@ -53,6 +58,8 @@ struct Seen {
 #[derive(Clone)]
 pub struct Stand {
     does: Arc<Mutex<VecDeque<Does>>>,
+    /// What it says of its models.
+    lists: Arc<Mutex<(u64, String)>>,
     seen: Arc<Mutex<Seen>>,
     /// How many bytes it sends at once.
     piece: usize,
@@ -64,6 +71,7 @@ impl Stand {
         let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let stand = Self {
             does: Arc::new(Mutex::new(does.into_iter().collect())),
+            lists: Arc::new(Mutex::new((200, "{}".to_owned()))),
             seen: Arc::default(),
             piece,
             port: door.local_addr().unwrap().port(),
@@ -88,13 +96,15 @@ impl Stand {
         }
         let head = String::from_utf8(head).unwrap().to_lowercase();
         if head.starts_with("get /v1/models ") {
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-                .await;
+            let (status, said) = lock(&self.lists).clone();
+            let length = said.len();
+            let said = format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\n\r\n{said}");
+            let _ = stream.write_all(said.as_bytes()).await;
             return;
         }
         assert!(head.starts_with("post /v1/chat/completions "), "{head}");
-        assert!(head.contains("\r\nauthorization: bearer k\r\n"), "{head}");
+        let has = |key: &str| head.contains(&format!("\r\nauthorization: bearer {key}\r\n"));
+        assert!(has("k") || has(KEY), "{head}");
         let length = head.split("content-length: ").nth(1).unwrap();
         let length = length.split("\r\n").next().unwrap().parse().unwrap();
         let mut body = vec![0; length];
@@ -103,12 +113,21 @@ impl Stand {
         self.seen.lock().unwrap().asked.push(asked);
         let does = self.does.lock().unwrap().pop_front();
         let does = does.expect("a question nobody expected");
+        if let Does::Floods(status, words) = does {
+            let head = format!("HTTP/1.1 {status} X\r\n\r\n");
+            let mut next = head.as_bytes();
+            while stream.write_all(next).await.is_ok() {
+                next = words.as_bytes();
+            }
+            return;
+        }
         let waits = matches!(does, Does::Hangs(_));
         let (status, words, length) = match does {
             Does::Says(status, words) => (status, words.clone(), words.len()),
             Does::Hangs(words) | Does::Drops(words) if words.is_empty() => (0, words, 0),
             Does::Hangs(words) => (200, words, usize::MAX >> 8),
             Does::Drops(words) => (200, words.clone(), words.len() + 9),
+            Does::Floods(..) => unreachable!("it was done above"),
         };
         if status != 0 {
             let head = format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\n\r\n");
@@ -128,6 +147,16 @@ impl Stand {
         }
     }
 
+    /// Has it say this of its models.
+    pub fn lists(&self, status: u64, said: &str) {
+        *lock(&self.lists) = (status, said.to_owned());
+    }
+
+    /// Where it is asked.
+    pub fn address(&self) -> String {
+        format!("http://127.0.0.1:{}/v1", self.port)
+    }
+
     pub fn asked(&self) -> Vec<Value> {
         self.seen.lock().unwrap().asked.clone()
     }
@@ -138,7 +167,7 @@ impl Stand {
 
     pub fn client(&self, served: Served, is_lasting: bool) -> Client {
         let model = Model::try_from(server::Told {
-            address: format!("http://127.0.0.1:{}/v1", self.port),
+            address: self.address(),
             key: "k".to_owned(),
             patience_s: 5.0,
             connect_s: 2.0,
