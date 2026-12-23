@@ -1,0 +1,179 @@
+{
+  "summary": "Windows and the screen",
+  "parts": {
+    "list, focus, move and close windows": ["pc_windows", "pc_window", "pc_window_close"],
+    "take screenshots": ["pc_screenshot"],
+    "watch for screen conditions, window freezes or process trouble": [
+      "pc_watch",
+      "pc_watches",
+      "pc_watch_stop"
+    ]
+  },
+  "operations": {
+    "pc_windows": {
+      "description": "List the open windows by number: program, title, workspace, whether it shows. Other windows tools take these numbers.",
+      "parameters": {
+        "type": "object",
+        "properties": {"workspace": {"type": "string", "enum": ["{*workspaces}", "background"]}},
+        "additionalProperties": false
+      },
+      "summary": "list the open windows",
+      "side_effect": false
+    },
+    "pc_window": {
+      "description": "Change a window, by `program` or a `window` pc_windows listed in this request, as the owner asks. `action`: focus shows it and gives it the keyboard; move sends it to `workspace` (a number, or background); fullscreen_on makes it fill the screen and fullscreen_off puts it back; float_on lets it be moved freely and float_off tiles it again. A fullscreen window can only be focused, taken out of fullscreen, or moved.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "window": {"type": "integer", "minimum": 1, "maximum": "{desktop.limits.listed}"},
+          "program": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Instead of window: a program with one window open"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["focus", "move", "fullscreen_on", "fullscreen_off", "float_on", "float_off"],
+            "description": "What to do to the window."
+          },
+          "workspace": {
+            "type": "string",
+            "enum": ["{*workspaces}", "background"],
+            "description": "Where to move it; only for action move."
+          }
+        },
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "prepares": true
+    },
+    "pc_window_close": {
+      "description": "Close a window, by `program` or a `window` pc_windows listed in this request, as its close button does.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "window": {"type": "integer", "minimum": 1, "maximum": "{desktop.limits.listed}"},
+          "program": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Instead of window: a program with one window open"
+          }
+        },
+        "additionalProperties": false
+      },
+      "prepares": true
+    },
+    "pc_screenshot": {
+      "description": "Take a screenshot: the screen, a workspace (even off screen), a window pc_windows listed, or the focused one. It is saved and copied to the clipboard.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "of": {
+            "type": "string",
+            "enum": ["screen", "workspace", "window", "active_window"],
+            "description": "What to take: the whole screen, one workspace, one window from pc_windows, or the focused window."
+          },
+          "workspace": {
+            "type": "string",
+            "enum": ["{*workspaces}", "background"],
+            "description": "The workspace to take; only for of=workspace."
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": "{desktop.limits.listed}",
+            "description": "A number pc_windows listed in this request; only for of=window."
+          }
+        },
+        "required": ["of"],
+        "additionalProperties": false
+      },
+      "summary": "take a screenshot of the {of|screen}"
+    },
+    "pc_watch": {
+      "description": "Watch a listed window, workspace or the screen, and say aloud when something shows (a condition, which needs the picture reader) or when a window freezes (frozen=true; leave the condition out for a freeze alone). Or watch a process (of=process, with a PID find_processes listed) and say when it exits, stops or gets stuck.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "of": {
+            "type": "string",
+            "enum": ["window", "workspace", "screen", "process"],
+            "description": "What to watch."
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": "{desktop.limits.listed}",
+            "description": "A number pc_windows listed in this request; for of=window."
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 2,
+            "description": "A PID find_processes listed in this request; for of=process."
+          },
+          "workspace": {
+            "type": "string",
+            "enum": ["{*workspaces}", "background"],
+            "description": "The workspace to watch; for of=workspace."
+          },
+          "condition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "What to look for, as a short phrase about what is on the screen (a finished download, an error dialog). It is judged from a picture, so it needs the picture reader."
+          },
+          "frozen": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also say if the window's picture stops changing."
+          },
+          "say": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "A few words to say instead of the condition when it shows; written when the watch begins, never read off the screen."
+          },
+          "every_s": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 300,
+            "default": 20,
+            "description": "Seconds between looks."
+          },
+          "for_min": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720,
+            "default": 120,
+            "description": "Minutes until the watch ends by itself."
+          },
+          "repeat": {
+            "type": "boolean",
+            "default": true,
+            "description": "Say it each time the condition starts to show; false says it once and ends the watch."
+          }
+        },
+        "required": ["of"],
+        "additionalProperties": false
+      },
+      "prepares": true,
+      "hashed": ["window_identity"],
+      "clamped": ["every_s", "for_min"]
+    },
+    "pc_watches": {
+      "description": "List the running watches.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "summary": "list the watches",
+      "side_effect": false
+    },
+    "pc_watch_stop": {
+      "description": "Stop a watch by its number, or all of them.",
+      "parameters": {
+        "type": "object",
+        "properties": {"watch": {"type": "integer", "minimum": 1}},
+        "additionalProperties": false
+      },
+      "summary": "stop watching"
+    }
+  }
+}

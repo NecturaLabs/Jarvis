@@ -1,0 +1,235 @@
+{
+  "summary": "The web",
+  "parts": {
+    "search it": ["web_search"],
+    "read pages": ["web_read"],
+    "open a page in the owner's own browser": ["open_url"],
+    "search Reddit and read its threads": ["reddit_search", "reddit_read"],
+    "find pictures": ["image_search"],
+    "show pictures": ["show_image"],
+    "download a video or its sound": ["media_download"],
+    "watch a video, a link or a file: what it says and shows": ["watch_video"],
+    "look at pictures on the web yourself": ["see_pictures"]
+  },
+  "operations": {
+    "web_search": {
+      "description": "Search the web for current facts, news or anything you don't know, with key words, not a sentence (add the year for what changes). Returns titles, addresses and snippets; web_read one when they aren't enough.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "minLength": 1, "maxLength": 200},
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "How many results"
+          },
+          "read": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Also read this many of the first results now and give their best parts, when the snippets alone may not answer"
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Search with keywords. Set read to fetch top results. Credit snippets as such."
+      },
+      "side_effect": false,
+      "clamped": ["count", "read"],
+      "concurrent": true,
+      "first_note": [
+        {
+          "$when": "!check_sources",
+          "$say": "When the snippets answer, stop there; otherwise web_read the page most likely to. Answer from what you read and say where it came from."
+        },
+        {
+          "$when": "check_sources",
+          "$say": "Credit snippets as snippets. Seek the paper or abstract for research claims. Credit secondary reports when those are all you read. Keep namesakes separate unless evidence connects them."
+        }
+      ],
+      "slow": true,
+      "narrated": "{spoken}",
+      "deepens": "{deepens}",
+      "contained": true,
+      "sends_out": true
+    },
+    "web_read": {
+      "description": "Read the main text of a web page: a web_search result by its number, or its address. Never write the owner's details into an address.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "result": {"type": "integer", "minimum": 1},
+          "url": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "find": {"type": "string", "minLength": 1, "maxLength": 200}
+        },
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Open by URL or result. After a challenge use another source. Never write the user's details into an address."
+      },
+      "side_effect": false,
+      "concurrent": true,
+      "slow": true,
+      "narrated": "{spoken}",
+      "contained": true
+    },
+    "open_url": {
+      "description": "Open a web page in the owner's own browser, only when they ask for that: a web_search result by its number, or its address.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "result": {"type": "integer", "minimum": 1},
+          "url": {"type": "string", "minLength": 1, "maxLength": 2000}
+        },
+        "additionalProperties": false
+      },
+      "prepares": true
+    },
+    "reddit_search": {
+      "description": "Find Reddit threads about something (what people say, recommendations, experiences), optionally in one subreddit. Read the best with reddit_read (on a tie, the one with more comments).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "minLength": 1, "maxLength": 200},
+          "subreddit": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Only this subreddit, when the owner named one"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "How many results"
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      },
+      "web": {
+        "description": "Find Reddit discussions. Restrict subreddit only when named. Read via reddit_read."
+      },
+      "side_effect": false,
+      "clamped": ["count"],
+      "concurrent": true,
+      "first_note": "Answer from the thread you read, and say it is what people on Reddit think.",
+      "slow": true,
+      "narrated": "{spoken}",
+      "deepens": "{deepens}",
+      "contained": true,
+      "sends_out": true
+    },
+    "reddit_read": {
+      "description": "Read a thread from a reddit_search, by its result number: the post and its top comments.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "result": {"type": "integer", "minimum": 1},
+          "post_id": {"type": "string", "minLength": 1, "maxLength": 12}
+        },
+        "additionalProperties": false
+      },
+      "summary": "read that Reddit thread",
+      "web": {"description": "Read post and top comments by result."},
+      "side_effect": false,
+      "concurrent": true,
+      "slow": true,
+      "narrated": "{spoken}",
+      "contained": true
+    },
+    "image_search": {
+      "description": "Search for pictures of something to show the owner. Returns titles and an image_id for each; show one with show_image.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "minLength": 1, "maxLength": 200},
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "How many results"
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      },
+      "web": {"description": "Find image IDs for show_image.", "brief": true},
+      "side_effect": false,
+      "clamped": ["count"],
+      "concurrent": true,
+      "slow": true,
+      "contained": true,
+      "sends_out": true
+    },
+    "show_image": {
+      "description": "Show the owner a picture that image_search or web_read returned, by its image_id. You can't see it yourself.",
+      "parameters": {
+        "type": "object",
+        "properties": {"image_id": {"type": "string", "minLength": 1, "maxLength": 12}},
+        "required": ["image_id"],
+        "additionalProperties": false
+      },
+      "summary": "show you a picture",
+      "web": {"description": "Show a found image to the user. Use see_pictures for your own view."},
+      "side_effect": false,
+      "contained": true
+    },
+    "media_download": {
+      "description": "Download a video, or only its sound, from a web address the owner gave, into Downloads. Runs in the background and says when done. No playlists or live.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {"type": "string", "maxLength": 2000},
+          "kind": {"type": "string", "enum": ["video", "audio"]}
+        },
+        "required": ["url", "kind"],
+        "additionalProperties": false
+      },
+      "targets": ["url"]
+    },
+    "watch_video": {
+      "description": "Watch a video (a web address or a video file): its transcript, frames you see, and facts. Slow. Up to an hour; start and end (seconds) pick a part.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "source": {"type": "string", "minLength": 1, "maxLength": 4000},
+          "start": {"type": "integer", "minimum": 0, "maximum": 86400},
+          "end": {"type": "integer", "minimum": 1, "maximum": 86400},
+          "frames": {"type": "integer", "minimum": 1, "maximum": "{media.limits.most_frames}"}
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "side_effect": false,
+      "clamped": ["frames"],
+      "slow": true,
+      "targets": ["source"]
+    },
+    "see_pictures": {
+      "description": "See web pictures yourself: image_ids image_search or web_read listed, or a picture's or page's address (then its pictures).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "image_ids": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1, "maxLength": 12},
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "result": {"type": "integer", "minimum": 1},
+          "url": {"type": "string", "minLength": 1, "maxLength": 2000}
+        },
+        "additionalProperties": false
+      },
+      "summary": "look at the pictures",
+      "web": {"description": "Inspect images by ID or URL."},
+      "side_effect": false,
+      "concurrent": true,
+      "slow": true,
+      "contained": true
+    }
+  }
+}

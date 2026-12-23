@@ -1,0 +1,133 @@
+{
+  "operations": {
+    "create_document": {
+      "description": "Create PDF text fields, DOCX table or XLSX Sheet1 (title then A/B pairs) in Files.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "output": {"type": "string", "minLength": 1, "maxLength": 512},
+          "title": {"type": "string", "minLength": 1, "maxLength": 80},
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 64},
+                "value": {"type": "string", "maxLength": 512}
+              },
+              "required": ["name"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": ["output", "title", "fields"],
+        "additionalProperties": false
+      },
+      "hashed": ["fields", "output", "title"],
+      "audit_text": false,
+      "targets": ["output", "title"]
+    },
+    "edit_document": {
+      "description": "Save a new workspace copy. Set, clear (blank), add or remove a PDF text field by name, DOCX table row by label or XLSX cell by Sheet!A1. PDF add needs x,y from bottom left in points. Replace exact unique text in Word or simple PDF. Redact replaces a phrase or Excel cell with [REDACTED].",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 512},
+          "output": {"type": "string", "minLength": 1, "maxLength": 512},
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": ["set", "clear", "add", "remove", "replace", "redact"]
+                },
+                "target": {"type": "string", "minLength": 1, "maxLength": 512},
+                "value": {"type": "string", "maxLength": 512},
+                "page": {"type": "integer", "minimum": 1, "maximum": 14400},
+                "x": {"type": "integer", "minimum": 0, "maximum": 14400},
+                "y": {"type": "integer", "minimum": 0, "maximum": 14400},
+                "width": {"type": "integer", "minimum": 1, "maximum": 14400}
+              },
+              "required": ["action", "target"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 32
+          }
+        },
+        "required": ["path", "output", "changes"],
+        "additionalProperties": false
+      },
+      "hashed": ["changes", "output", "path"],
+      "audit_text": false,
+      "targets": ["path", "output"]
+    },
+    "redact_xlsx": {
+      "description": "Remove matches across all sheets including hidden ones into a new Files copy.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 512},
+          "output": {"type": "string", "minLength": 1, "maxLength": 512},
+          "fields": {
+            "type": "array",
+            "items": {"type": "string", "enum": "{document.values}"},
+            "minItems": 1,
+            "maxItems": 4
+          }
+        },
+        "required": ["path", "output", "fields"],
+        "additionalProperties": false
+      },
+      "hashed": ["fields", "output", "path"],
+      "audit_text": false,
+      "targets": ["path", "output"]
+    },
+    "redact_docx": {
+      "description": "Remove matches across simple Word text parts into a new Files copy.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 512},
+          "output": {"type": "string", "minLength": 1, "maxLength": 512},
+          "fields": {
+            "type": "array",
+            "items": {"type": "string", "enum": "{document.values}"},
+            "minItems": 1,
+            "maxItems": 4
+          }
+        },
+        "required": ["path", "output", "fields"],
+        "additionalProperties": false
+      },
+      "hashed": ["fields", "output", "path"],
+      "audit_text": false,
+      "targets": ["path", "output"]
+    },
+    "redact_pdf": {
+      "description": "Flatten a text PDF without images. New Files copy loses links, text layer and metadata.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 512},
+          "output": {"type": "string", "minLength": 1, "maxLength": 512},
+          "fields": {
+            "type": "array",
+            "items": {"type": "string", "enum": "{document.values}"},
+            "minItems": 1,
+            "maxItems": 4
+          }
+        },
+        "required": ["path", "output", "fields"],
+        "additionalProperties": false
+      },
+      "hashed": ["fields", "output", "path"],
+      "audit_text": false,
+      "targets": ["path", "output"]
+    }
+  }
+}

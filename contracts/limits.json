@@ -90,6 +90,10 @@
     "source_characters": 600,
     "all_bytes": 98304
   },
+  "sing": {
+    "seconds": 30,
+    "loop_seconds": 300
+  },
   "site": {
     "hours_default": 12,
     "hours_min": 1,

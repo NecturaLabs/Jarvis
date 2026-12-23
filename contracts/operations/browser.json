@@ -1,0 +1,138 @@
+{
+  "summary": "A headless browser for pages that need scripts or clicking",
+  "parts": {
+    "open a page": ["browser_open"],
+    "click or type in it": ["browser_act"],
+    "show a screenshot of it": ["browser_screenshot"],
+    "preview a page you built to check it works": ["browser_preview"]
+  },
+  "operations": {
+    "browser_open": {
+      "description": [
+        {
+          "$when": "!web",
+          "$say": "Open a page in a real browser when web_read can't read it (built by scripts) or to use it: a url, or a link ref the open page shows. Returns text and element refs; part reads on."
+        },
+        {
+          "$when": "web",
+          "$say": "Open a page in a real browser when web_read can't read it (built by scripts): a url, or a link ref the open page shows. Read-only; returns text and element refs; part reads on."
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The address to open; give this or link, not both"
+          },
+          "link": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 12,
+            "description": "The ref of a link on the open page, to follow it instead of a url"
+          },
+          "part": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Which part of the page, counted from 1 at the top"
+          }
+        },
+        "additionalProperties": false
+      },
+      "summary": "open that page",
+      "web": {
+        "description": "Read scripted pages by URL or current link ref. Returns text and refs. Part starts at 1."
+      },
+      "side_effect": false,
+      "slow": true
+    },
+    "browser_preview": {
+      "description": "Open what you built (an HTML page, or its folder for index.html) in a browser that reaches only that folder, to check it works; then use browser_act and its link refs on it (a ?query or #hash after a path goes to the page). Never open your own files as file:// in browser_open.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 1000},
+          "part": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Which part of the page, counted from 1 at the top"
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "summary": "preview {path|that page}",
+      "web": {
+        "description": "Inspect a local static build folder or page. This is an internal preview."
+      },
+      "side_effect": false
+    },
+    "browser_act": {
+      "description": [
+        {
+          "$when": "!web",
+          "$say": "Click an element of the open page, or with text type into a text box (then Enter unless submit is false). A password only in a preview, or one the owner wrote here. Enter the owner's details, sign-ins or payment data only if the conversation calls for it, as in testing a site. Leave other forms alone."
+        },
+        {
+          "$when": "web",
+          "$say": "Click an element or type into a text box, only on the open browser_preview page (then Enter unless submit is false). Or action key (key), wheel (dx, dy), resize (width, height), reload or observe. Set expect to test one result."
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$when": "web",
+            "type": "string",
+            "enum": ["element", "key", "wheel", "resize", "reload", "observe"]
+          },
+          "key": {"$when": "web", "type": "string", "enum": "{keys}"},
+          "dx": {"$when": "web", "type": "integer", "minimum": -3000, "maximum": 3000},
+          "dy": {"$when": "web", "type": "integer", "minimum": -3000, "maximum": 3000},
+          "width": {"$when": "web", "type": "integer", "minimum": 240, "maximum": 2048},
+          "height": {"$when": "web", "type": "integer", "minimum": 240, "maximum": 2048},
+          "expect": {"$when": "web", "type": "string", "enum": "{expect}"},
+          "element": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 12,
+            "description": "An element's ref from the open page, like e12"
+          },
+          "text": {"type": "string", "maxLength": 200},
+          "submit": {"type": "boolean"}
+        },
+        "required": [{"$when": "!web", "$say": "element"}],
+        "additionalProperties": false
+      },
+      "prepares": true,
+      "slow": true,
+      "targets": ["text"]
+    },
+    "browser_screenshot": {
+      "description": "Show the owner a picture of the open page: part 1 is the top, each next part a screen lower. You see it too when you can read pictures.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Which part of the page, counted from 1 at the top"
+          }
+        },
+        "required": ["part"],
+        "additionalProperties": false
+      },
+      "summary": "show you the page",
+      "web": {
+        "description": "Inspect one screen. Private captures stay internal. Part 1 is the top.",
+        "brief": true
+      },
+      "prepares": true,
+      "side_effect": false
+    }
+  }
+}

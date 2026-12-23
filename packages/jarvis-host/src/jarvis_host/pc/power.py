@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import contract
+from jarvis import contract, operationdata
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -35,9 +35,8 @@ SYSTEMCTL = "/usr/bin/systemctl"
 UWSM = "/usr/bin/uwsm"
 UNIT: Final[str] = contract.DESKTOP["power"]["unit"]
 DELAY_S: Final[int] = contract.DESKTOP["power"]["delay_s"]
-_SPOKEN_DELAY = "ten seconds"  # `DELAY_S` in words, for what is said aloud
 RUN_WAIT_S: Final[float] = contract.DESKTOP["limits"]["power_s"]
-ACTIONS = ("suspend", "restart", "shut_down", "log_out", "cancel")
+ACTIONS = tuple(operationdata.limit("pc_power", "action", "enum"))
 _SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["power"]
 _WORDS = {action: _SAID[action] for action in ACTIONS}
 # What a set change does, for the model: the owner is "the owner", never "you".
@@ -182,17 +181,8 @@ class PowerOps:
     def operations(self) -> list[Operation]:
         """Return `pc_power`."""
         return [
-            Operation(
+            Operation.of(
                 "pc_power",
-                "Suspend, restart or shut down the PC, or log the owner out, only when the "
-                "owner asks; or cancel one that is waiting. "
-                f"A change happens {_SPOKEN_DELAY} later.",
-                {
-                    "type": "object",
-                    "properties": {"action": {"type": "string", "enum": list(ACTIONS)}},
-                    "required": ["action"],
-                    "additionalProperties": False,
-                },
                 self.set_change,
                 spoken_summary=lambda a: _WORDS.get(str(a.get("action")), "change the power"),
                 prepare=self.allowed,

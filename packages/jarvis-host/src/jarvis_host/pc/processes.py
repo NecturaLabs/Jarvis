@@ -59,16 +59,12 @@ _SAID: Final[dict[str, dict[str, str]]] = _FACTS["said"]
 MAX_SHOWN: Final[int] = _LIMITS["shown"]
 # Programs a listing without a name shows: by default, at most.
 LIST_COUNT: Final[int] = _LIMITS["listed"]
-MAX_LISTED: Final[int] = _LIMITS["listed_most"]
 CPU_SAMPLE_S: Final[float] = _LIMITS["sample_s"]  # how long such a listing measures CPU use
-SORTS: Final[list[str]] = _FACTS["sorts"]
 GIB, MIB = 1 << 30, 1 << 20
 MAX_PROTECTED_SHOWN: Final[int] = _LIMITS["protected_shown"]
-MAX_NAME: Final[int] = _LIMITS["name"]
 MAX_TITLE: Final[int] = _LIMITS["title"]
 MAX_PROGRAM: Final[int] = _LIMITS["program"]
 MIN_SPOKEN: Final[int] = _LIMITS["spoken_least"]  # one letter is no name
-MAX_PID = 4_194_304  # PID_MAX_LIMIT on 64-bit Linux
 STOP_WAIT_S: Final[float] = _LIMITS["stop_wait_s"]
 MAX_GAME: Final[int] = _LIMITS["game"]  # characters shown of a fullscreen game's name
 COMM_MAX: Final[int] = _LIMITS["command"]  # a command name is cut to this many characters
@@ -1095,56 +1091,12 @@ class ProcessOps:
     def operations(self) -> list[Operation]:
         """Return `find_processes` and `stop_process`."""
         return [
-            Operation(
+            Operation.of(
                 "find_processes",
-                "Rank programs by CPU or RAM. Set sort explicitly and omit name "
-                "for rankings. To stop a program, use its exact spoken name "
-                "to list PIDs for stop_process. If several match, ask which, never guess. "
-                "If none match, never widen the name.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "name": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_NAME,
-                            "description": "As the owner said it; leave out to list every program.",
-                        },
-                        "sort": {
-                            "type": "string",
-                            "enum": list(SORTS),
-                            "description": (
-                                "cpu for processor use, memory for RAM, newest for start time."
-                            ),
-                        },
-                        "count": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": MAX_LISTED,
-                            "default": LIST_COUNT,
-                        },
-                    },
-                    "additionalProperties": False,
-                },
                 self.find,
-                clamped=frozenset({"count"}),
-                side_effect=False,
-                spoken_summary=lambda a: f"look for {a.get('name', 'a program')}",
             ),
-            Operation(
+            Operation.of(
                 "stop_process",
-                "Stop one program the owner named, by a PID find_processes listed in this "
-                "request; never any other. Refused when the request also read outside text (a "
-                "page, a file, a picture). force=true only if the owner asks to force it.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "pid": {"type": "integer", "minimum": 2, "maximum": MAX_PID},
-                        "force": {"type": "boolean", "default": False},
-                    },
-                    "required": ["pid"],
-                    "additionalProperties": False,
-                },
                 self.stop,
                 spoken_summary=_stop_summary,
                 prepare=self.prepare,
