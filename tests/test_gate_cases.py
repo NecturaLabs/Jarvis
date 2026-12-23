@@ -76,9 +76,13 @@ def _happens(request: Request, one: Json) -> None:
     match one:
         case {"listed": tool}:
             printed = grounding.printed_paths(tool, text)
-            request.saw(Origin.FILE.value, text, printed=printed)
+            prose = grounding.unprinted(tool, text)
+            request.saw(Origin.FILE.value, text, printed=printed, prose=prose)
         case {"file": path}:
-            request.saw(Origin.FILE.value, text, printed=grounding.read_path(path))
+            itself = FileReference(path, "", "read_file", "", path)
+            printed = grounding.read_path(path)
+            shown = "\n".join(filter(None, (one.get("heading"), text)))
+            request.saw(Origin.FILE.value, shown, printed=printed, entries=(itself,), prose=text)
         case {"names": names}:  # a listing of the web, whose names are apart from its text
             entries = tuple(
                 FileReference(path, "", "list_dir", space, shown) for path, space, shown in names
@@ -187,6 +191,7 @@ def test_a_call_runs_or_not_as_the_shared_case_says(case: Json) -> None:
 def test_a_listing_prints_the_paths_of_the_shared_cases() -> None:
     for case in CALLS["printed"]:
         assert sorted(grounding.printed_paths(case["tool"], case["text"])) == case["paths"], case
+        assert grounding.unprinted(case["tool"], case["text"]) == case["besides"], case
     for case in CALLS["read"]:
         assert sorted(grounding.read_path(case["path"])) == case["paths"], case
 
