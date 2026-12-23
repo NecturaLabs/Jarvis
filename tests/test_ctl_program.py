@@ -1267,9 +1267,9 @@ def test_settings_no_longer_read_are_named_once_when_python_has_to_answer(
     """The settings are right here, and what comes after them is for Python."""
     units("inactive", "inactive")
     paths.config_dir().mkdir(parents=True, exist_ok=True)
-    settings = OLD_SETTINGS + '[strata]\nmode = "remote"\n[audio]\n'
-    settings = settings.replace("[model]\n", '[model]\nbase_url = "https://x.example/v1"\n')
+    settings = OLD_SETTINGS + '[strata]\nmode = "remote"\nurl = "https://x.example"\n'
     (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
+    assert config.load().strata.mode == "remote"
 
     done = _ask(environment, *words)
 
