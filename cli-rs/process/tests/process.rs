@@ -1691,14 +1691,14 @@ fn a_defined_tool_can_only_raise_the_effort_and_only_for_the_request() {
 fn a_question_too_long_to_send_ends_the_request_and_not_the_process() {
     let mut other = Other::new(false);
     other.hello();
-    let list = tools(&["use_tools", "artifact_create"], "there");
-    let start = json!({"tools":list,"window":4_000_000});
+    let mut save = definition("journal_save", true, json!({}));
+    let body = &mut save["definition"]["schema"]["function"]["parameters"]["properties"]["body"];
+    *body = json!({"type":"string"}); // of any length
+    let start = json!({"tools":[save],"window":4_000_000});
     other.start("r1", "Save my notes", start);
-    other.calls("use_tools", json!({"groups":["artifacts"]}));
     // The question holds it twice: to show it, and in the arguments.
     let text = "<p>tide</p>".repeat(800 * 1024);
-    let args = json!({"title":"Tides","category":"notes","kind":"markdown","content":text});
-    other.calls("artifact_create", args);
+    other.calls("journal_save", json!({"query":"Tides","body":text}));
     let done = other.next("finish");
     assert_eq!(done["code"], "too_large", "{:.300}", done.to_string());
     other.start("r2", "Say hello", json!({}));
