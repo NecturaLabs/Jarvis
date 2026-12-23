@@ -35,6 +35,23 @@
     "watching": "The voice service can watch the screen",
     "workspace": "There is a workspace to keep files in"
   },
+  "classes": {
+    "flags": [
+      "authority",
+      "browser",
+      "coding_shell",
+      "listen_to_pc",
+      "os_guides",
+      "recording",
+      "routed",
+      "skills",
+      "spotify",
+      "switches",
+      "voice_control",
+      "watching"
+    ],
+    "names": ["ask_owner", "site_manage", "workspace_download"]
+  },
   "answer": {
     "token_characters": 3,
     "token_characters_most": 8,

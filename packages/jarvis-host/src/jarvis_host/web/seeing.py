@@ -9,7 +9,7 @@ picture (`pictures.prepare`, metadata dropped), and handed to the model as outsi
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
 from jarvis import logfiles
@@ -18,7 +18,7 @@ from jarvis.pictures import MAX_SIDE, SHOWN_SIDE, Picture, PictureError, prepare
 from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
 from jarvis.policy import Origin
 from jarvis.web.page import Page, PageError
-from jarvis_host.web.found import NotSentError
+from jarvis_host.web.found import LIMITS, SAID, NotSentError
 from jarvis_host.web.searxng import ImageHit
 
 if TYPE_CHECKING:
@@ -28,11 +28,13 @@ if TYPE_CHECKING:
     from jarvis.web.page import PageReader
     from jarvis_host.web.ops import Found
 
-MAX_SEEN_PICTURES = 8  # pictures one see_pictures call shows the model
-FULL_SIZE_PICTURES = 2  # up to this many are seen at full size; more are seen smaller
+MAX_SEEN_PICTURES: Final[int] = LIMITS["seen_pictures"]  # that one see_pictures call shows
+# Up to this many are seen at full size; more are seen smaller.
+FULL_SIZE_PICTURES: Final[int] = LIMITS["full_size_pictures"]
 MANY_PICTURES_SIDE = 1280  # so eight pictures fit the context: about 900 tokens each
-SEEN_TOGETHER = 4  # pictures fetched at once
-MAX_LISTED_PICTURES = 12  # of a page's pictures, listed with web_read
+SEEN_TOGETHER: Final[int] = LIMITS["seen_together"]  # pictures fetched at once
+# Of a page's pictures, listed with web_read.
+MAX_LISTED_PICTURES: Final[int] = LIMITS["listed_pictures"]
 
 
 def page_pictures(page: Page, refused: Callable[[str], bool]) -> list[ImageHit]:
@@ -87,8 +89,7 @@ class Seeing:
             return [ImageHit("", url, url, 0, 0)]
         found = page_pictures(page, self._refused)
         if not found:
-            msg = "that page shows no pictures Jarvis can see"
-            raise OperationError(msg)
+            raise OperationError(SAID["no_page_pictures"])
         found = found[:MAX_SEEN_PICTURES]
         self._ask(found)
         return found
@@ -141,14 +142,12 @@ class Seeing:
         ids = [str(i).strip().lower() for i in args.get("image_ids") or []]
         named = args.get("url") is not None or args.get("result") is not None
         if bool(ids) == named:
-            msg = "give image_ids, or one address (url or result), not both."
-            raise OperationError(msg)
+            raise OperationError(SAID["ids_or_address"])
         if ids:
             with self._found.lock:
                 hits = [self._found.images.get(i) for i in ids]
             if any(hit is None for hit in hits):
-                msg = "an image_id is not one listed in this conversation; use the ids as listed"
-                raise OperationError(msg)
+                raise OperationError(SAID["unknown_picture"])
             found = [hit for hit in hits if hit is not None]
             pairs = list(zip(ids, found, strict=True))[:MAX_SEEN_PICTURES]
             self._ask([hit for key, hit in pairs if key not in self._found.searched])
@@ -162,7 +161,7 @@ class Seeing:
         seen = [picture for picture in got if isinstance(picture, Picture)]
         if not seen:
             reasons = "; ".join(dict.fromkeys(str(why) for why in got))
-            msg = f"no picture could be seen: {reasons}"
+            msg = SAID["none_seen"].format(why=reasons)
             raise OperationError(msg, origin=Origin.WEB)  # a reason may hold a page's address
         lines = []
         for number, (hit, picture) in enumerate(zip(found, got, strict=True), start=1):
@@ -175,7 +174,7 @@ class Seeing:
             )
             lines.append(f"{number}.{title} ({where}), {said}")
         return Result(
-            "Pictures, in the order they follow:\n" + "\n".join(lines),
+            "\n".join([SAID["pictures"], *lines]),
             Origin.WEB,
             looks=tuple(seen),
         )
@@ -193,11 +192,9 @@ class Seeing:
             found = self._found.images.get(image_id)
             searched = image_id in self._found.searched
         if shown is None:
-            msg = "pictures can only be shown in the chat window"
-            raise OperationError(msg)
+            raise OperationError(SAID["only_chat"])
         if found is None:
-            msg = "no picture has that image_id in this conversation; use an id as it was listed"
-            raise OperationError(msg)
+            raise OperationError(SAID["no_such_picture"])
         candidates = [found.image_url]
         if found.thumbnail_url and found.thumbnail_url != found.image_url:
             candidates.append(found.thumbnail_url)
@@ -211,22 +208,22 @@ class Seeing:
                 follow = self._found.followed(candidate, self._refused)
                 data = self._pages.picture(candidate, refuse=follow)
             except PageError as exc:
-                last_error = f"the picture could not be fetched: {exc}"
+                last_error = SAID["not_fetched"].format(why=exc)
                 last_exc = exc
                 continue
             try:
                 picture = prepare(data, found.title, max_side=SHOWN_SIDE)
                 break
             except PictureError as exc:
-                last_error = f"the picture could not be shown: {exc}"
+                last_error = SAID["not_shown"].format(why=exc)
                 last_exc = exc
         if picture is None:
-            msg = f"{last_error}; try another image_id from the search results"
+            msg = SAID["try_another"].format(why=last_error)
             raise OperationError(msg) from last_exc
         try:
             path = shown.keep(picture)
         except OSError as exc:
-            msg = f"the picture could not be kept to show: {exc.strerror or type(exc).__name__}"
+            msg = SAID["not_kept"].format(why=exc.strerror or type(exc).__name__)
             raise OperationError(msg) from exc
         host = urlsplit(found.page_url or found.image_url).hostname or ""
         return Result(
@@ -234,8 +231,5 @@ class Seeing:
             Origin.WEB,
             picture=str(path),
             caption=f"{found.title} · {host}",
-            note=(
-                "That picture is displayed in the chat. You can't see it, so say no "
-                "more about it than its title does."
-            ),
+            note=SAID["displayed"],
         )

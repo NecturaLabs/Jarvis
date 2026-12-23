@@ -28,7 +28,7 @@ use jarvis_settings::{folders::Folders, words::quoted};
 use serde_json::Value;
 
 use crate::{
-    doctor::programs,
+    doctor::{printable, programs},
     door::{Answer, noted},
     line::{Asked, LINE, filled},
     status::{self, Settings},
@@ -354,7 +354,7 @@ fn shown(
                 false => String::new(),
             };
             let about = [
-                ("label", label),
+                ("label", &*printable(label)),
                 ("tier", used["tier"].as_str().unwrap_or_default()),
                 ("paused", &paused),
                 ("windows", &windows.join(", ")),

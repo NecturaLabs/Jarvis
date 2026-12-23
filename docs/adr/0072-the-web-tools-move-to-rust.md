@@ -144,6 +144,27 @@ A Rust program that runs a request in its own process needs the same calls witho
   their terminal. `jarvisctl -p` and `jarvisctl acp` give it Jarvis's log files, in the form of
   [ADR 0074](0074-one-log-format-for-every-program.md), once they use one.
 
+## Amendment (2026-12-23): whole look-ups
+
+`jarvis-tools` can also work out the whole answer of a web search, a page, a picture search and a Reddit thread
+(`[tools] web_answers`): which parts of a long page are given, how it is worded, and which results and pictures a
+conversation may name by number. It needs `web = "rust"`, and unlike the groups above it is off by default.
+
+- `jarvis_tools_web::answers` is one library for all callers. `Conversation` holds the links of one conversation. The
+  trait `World` is what only the caller has: a page's text, the browser, the filters' verdict on an address no call
+  named, the user's memories, and a picture made ready. `jarvis-tools` asks Python for these.
+- The program holds the links while it runs. Every answer that changed them brings the whole record, and Python's
+  `Found` takes it over: the browser's tools and the chat's own record go on reading that. So a crash loses no link and
+  gives no number twice. What is lost with the program are the pages it read, cookies and Reddit's pauses.
+- When the program has no answer, Python does the call on the same links. Its calls and the program's never change
+  the links at the same time. Before the program's next call it asks for the record again.
+- A call that is stopped gives up the pages it was reading ahead. What Python said with it, such as an address you
+  gave, is said again with the next call.
+- A question back has a number and is answered beside the others. While one is open, the program's time stands still.
+- Every sentence and limit of these answers is in `contracts/web.json`, for both languages.
+- `tests/test_web_answers_program.py` sends conversations over a made-up web through both languages and compares the
+  words, notes, pictures, links, requests and what the filter was asked.
+
 ## Related
 
 - [ADR 0075](0075-spotify-moves-to-rust.md) and [ADR 0076](0076-videos-move-to-rust.md): the next groups, Spotify and

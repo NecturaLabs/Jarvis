@@ -11,25 +11,36 @@ use crate::{
 /// What the prompt is for, and what may be listed in it.
 #[derive(Deserialize)]
 pub struct Args {
-    guides: Vec<Listed>,
-    omarchy: Vec<omarchy::Guide>,
-    web: bool,
-    channel: String,
-    coding: bool,
+    pub(crate) guides: Vec<Listed>,
+    pub(crate) omarchy: Vec<omarchy::Guide>,
+    pub(crate) web: bool,
+    pub(crate) channel: String,
+    pub(crate) coding: bool,
     /// The tools the model has. Without them every guide counts as usable.
-    offered: Option<Vec<String>>,
+    pub(crate) offered: Option<Vec<String>>,
     /// Whether the model can read a guide at all.
-    reads: bool,
+    pub(crate) reads: bool,
     /// The guides whose whole text is in this prompt.
-    always_on: Vec<String>,
+    pub(crate) always_on: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct Listed {
+pub(crate) struct Listed {
     name: String,
     description: String,
     kind: Kind,
     requires: Vec<String>,
+}
+
+impl Listed {
+    pub(crate) fn of(guide: &crate::Guide) -> Self {
+        Self {
+            name: guide.name.clone(),
+            description: guide.description.clone(),
+            kind: guide.kind,
+            requires: guide.requires.clone(),
+        }
+    }
 }
 
 pub fn section(args: &Args) -> String {

@@ -322,6 +322,15 @@ def test_each_action_answers_a_site_with_an_owner_and_a_tester(two: Two) -> None
     ]
 
 
+def test_a_name_is_printed_as_plain_text(two: Two) -> None:
+    two.start.mkdir(mode=0o700)
+    store = AuthStore(two.start / "access.sqlite3")
+    store.allow("ada@example.org", permitted=True)
+    assert store.grant(_who("ada@example.org", "google", "A\x1b[2Kb\x07 \u202eדנה\u2066"))
+    left = two.same(_words("usage", two.work))
+    assert left.out.startswith("A\ufffd[2Kb\ufffd \ufffdדנה\ufffd (T1): ")
+
+
 def test_a_new_site_is_made_private(two: Two) -> None:
     folder = two.work / "a new" / "site"
     left = two.same(_words("allow", folder, "ada@example.org", "--owner"))
@@ -366,6 +375,16 @@ def test_an_owner_stays_in_unless_the_command_says_revoke(two: Two) -> None:
     assert not AuthStore(two.work / "access.sqlite3").is_owner(profile)
 
 
+@pytest.mark.parametrize("account", ["ada@example.org", "1000"])
+def test_an_owner_who_is_approved_again_stays_one(two: Two, account: str) -> None:
+    two.start.mkdir(mode=0o700)
+    store = AuthStore(two.start / "access.sqlite3")
+    allow = store.allow if "@" in account else store.allow_discord
+    allow(account, permitted=True, owner=True)
+    assert two.same(_words("allow", two.work, account)).code == 0
+    assert [one["owner"] for one in AuthStore(two.work / "access.sqlite3").list_access()] == [True]
+
+
 @pytest.mark.parametrize("words", [["on"], ["off"], []])
 def test_maintenance_asks_for_a_site(two: Two, words: list[str]) -> None:
     left = two.same(_words("maintenance", two.work, *words))
@@ -373,6 +392,17 @@ def test_maintenance_asks_for_a_site(two: Two, words: list[str]) -> None:
     two.start.mkdir()
     (two.start / "access.sqlite3").mkdir()
     assert two.same(_words("maintenance", two.work, *words)).code == 2
+
+
+@pytest.mark.parametrize("target", ["gone/else", "maintenance"])
+def test_a_mark_that_leads_nowhere_keeps_a_site_closed(two: Two, target: str) -> None:
+    two.start.mkdir()
+    AuthStore(two.start / "access.sqlite3").prepare()
+    (two.start / "maintenance").symlink_to(target)
+    for words in ([], ["on"]):
+        assert two.same(_words("maintenance", two.work, *words)).out == SAID["closed"] + "\n"
+    assert two.same(_words("maintenance", two.work, "off")).out == SAID["open"] + "\n"
+    assert not (two.work / "maintenance").is_symlink()
 
 
 def test_the_command_reads_a_folder_as_python_does(

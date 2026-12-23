@@ -1,6 +1,6 @@
 //! Which crate does a call, and how its end is told.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use jarvis_filter::{Filters, Verdict};
 use jarvis_schedule::tools;
@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Call, Caller, Held, Session, documents, memory};
+use crate::{Call, Caller, Held, Session, documents, lookups, memory};
 
 impl Held {
     /// Answers one call, as the crate says. `asks` is asked back meanwhile.
@@ -21,7 +21,7 @@ impl Held {
         call: Call,
         session: &Session,
         stop: Stop,
-        asks: &dyn Caller,
+        asks: Arc<dyn Caller>,
     ) -> Value {
         let _turn = tokio::select! {
             turn = self.turns.acquire() => match turn {
@@ -31,6 +31,10 @@ impl Held {
             // It says itself that it changed nothing, and that needs no turn.
             () = stopped(&stop), if jarvis_tools_memory::knows(&call.name) => None,
         };
+        if lookups::knows(&call.name) {
+            return lookups::call(&self.web, session, call, &stop, asks).await;
+        }
+        let asks = &*asks;
         if Spotify::knows(&call.name) {
             let Ok(Operation { step, args }) = Operation::deserialize(call.args) else {
                 return Value::Null;

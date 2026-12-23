@@ -32,6 +32,13 @@
     "left_out": "Lines of a program were left out of the logs",
     "logged": "A sandboxed program logged what `logger` has at `at_line`"
   },
+  "log_files": {
+    "day_full": "Today's log files passed the size limit, so less is written",
+    "account_full": "The requests of one account filled its share of today's logs",
+    "not_written": "jarvis: could not write the log files in {folder}: {error}",
+    "model_log_moved": "The model server's log was full and moved to the log folder",
+    "no_level": "JARVIS_LOG_LEVEL={name} is not a log level; logging at the configured level"
+  },
   "download": {
     "not_asked": "Download requires a user request.",
     "not_given": "Use a user-supplied URL or a search result number.",
@@ -466,8 +473,5 @@
     "state": "chats, history and sign-in",
     "config": "settings",
     "cache": "the voice detection model"
-  },
-  "persona": {
-    "web": "Jarvis helps you research, write, code and build sites in your workspace. It explains decisions in plain language, checks its work and says what it could not verify."
   }
 }

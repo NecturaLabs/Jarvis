@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import urlsplit
 
-from jarvis import config, contract, logfiles
+from jarvis import cliout, config, contract, logfiles
 from jarvis.logline import event, ms_since
 from jarvis_host import enginelink, services, stratalog
 from jarvis_host.app import strata_model, switched_off
@@ -220,7 +220,7 @@ def print_usage(store: AuthStore, usage: UsageStore, now: float | None = None) -
                 f"{name} {window.used:,}" + (f"/{window.limit:,}" if window.limit else "")
                 for name, window in windows
             ]
-            label = person["label"] or person["id"]
+            label = cliout.printable(str(person["label"] or person["id"]))
             paused = _SAID["paused"] if used.paused else ""
             said = _SAID["account"]
             print(said.format(label=label, tier=used.tier, paused=paused, windows=", ".join(parts)))

@@ -40,6 +40,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   listening models. It is off by default.
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
+- `jarvis-tools` can also work out the whole answers of web searches, pages, pictures and Reddit threads, in the same
+  words as Python. It is off by default; `web_answers = "rust"` under `[tools]` turns it on.
 - `jarvis-tools` also does everything Jarvis does on Spotify, for you and for the accounts connected to your
   server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
   without the program, and always with `spotify = "python"` under `[tools]`.
@@ -318,6 +320,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
+- The Rust program behind `jarvisctl` also starts, stops and restarts Jarvis and copies the host's older files
+  (`migrate-paths`). They take about 75 ms where they took 400, beside what systemd needs. Python still answers when the
+  settings are wrong or the program is damaged. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
+  short is copied again the next time. The new folders are private.
 - Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
   is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
   its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
@@ -417,6 +423,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl webchat` is answered by the Rust program too, all but `serve`, in about 10 ms instead of most of a
   second, with the same words and exit codes. A file that is damaged, or locked for too long, is told in one line.
   A tier for a person with several sign-ins is set for all of them or for none.
+- `jarvisctl webchat usage` prints each account's name as plain text, and Jarvis Web is open only where no file
+  `maintenance` is, whatever kind of file it is.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.

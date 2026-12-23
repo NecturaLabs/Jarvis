@@ -51,6 +51,7 @@ static PAGE: LazyLock<Value> = contract!("page");
 static SIGN_IN: LazyLock<Value> = contract!("sign_in");
 static CHOICES: LazyLock<Value> = contract!("choices");
 static TEXTS: LazyLock<Value> = contract!("texts");
+static PROMPT: LazyLock<Value> = contract!("prompt");
 static PATTERNS: LazyLock<Value> = contract!("patterns");
 static DOCTOR: LazyLock<Value> = contract!("doctor");
 static LOGS: LazyLock<Value> = contract!("logs");
@@ -296,7 +297,7 @@ impl Known<'_> {
             "profile": {
                 "audio": {"bluetts": voices("bluetts"), "pockettts": voices("pockettts")},
                 "usual": usual,
-                "shown": TEXTS["persona"]["web"],
+                "shown": PROMPT["persona"]["web"],
                 "wait_s": self.place.save_wait.as_secs_f64(),
             },
             "diagnostics": {"search": search},

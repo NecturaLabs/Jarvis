@@ -16,6 +16,7 @@ pub mod keys;
 pub mod lifecycle;
 pub mod loading;
 pub mod memory;
+pub mod migrate;
 pub mod mode;
 mod newer;
 mod place;
@@ -44,6 +45,7 @@ pub mod workspace;
 
 use std::fmt;
 
+pub use contract::said as sentence;
 pub use engine::{control_in_use, stranded_files, version_key};
 pub use place::Place;
 pub use profile::{due_expert_seed, strata_profile, write_strata_profile};
@@ -54,6 +56,11 @@ pub use strata::{Mode, Role, Strata};
 /// The sentence `name` of `contracts/services.json`, which is about nothing else.
 pub fn said(name: &str) -> String {
     contract::said(name, &[])
+}
+
+/// The same about something, each value in place of its `{name}`.
+pub fn said_of(name: &str, about: &[(&str, String)]) -> String {
+    contract::said(name, about)
 }
 
 /// Why something cannot be served or written, in the words people see.

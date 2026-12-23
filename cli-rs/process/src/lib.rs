@@ -3,7 +3,8 @@
 mod host;
 mod link;
 mod log;
-mod messages;
+pub mod memory;
+pub mod messages;
 mod request;
 
 #[cfg(target_os = "linux")]

@@ -60,7 +60,6 @@ OWN_NUMBERS = {
     "speechproc/server.py:MAX_WAITING": "connections that said nothing yet",
     "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
-    "web/seeing.py:FULL_SIZE_PICTURES": "pictures of a page the model sees at full size",
     "webchat/program_line.py:ANSWER_S": "the wait for the web program, not for speech",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
     "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",

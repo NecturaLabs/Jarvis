@@ -1008,6 +1008,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-agent"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-engine",
+ "jarvis-operations",
+ "jarvis-program",
+ "jarvis-services",
+ "jarvis-settings",
+ "jarvis-tools-guides",
+ "jarvis-tools-memory",
+ "jarvis-tools-pc",
+ "jiff",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "jarvis-contracts"
 version = "0.1.0"
 
@@ -1028,6 +1048,7 @@ dependencies = [
  "jarvis-filter",
  "jarvis-line",
  "jarvis-local",
+ "jarvis-logs",
  "jarvis-memory",
  "jarvis-operations",
  "jarvis-program",
@@ -1186,6 +1207,22 @@ dependencies = [
 [[package]]
 name = "jarvis-log"
 version = "0.1.0"
+
+[[package]]
+name = "jarvis-logs"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-log",
+ "jarvis-program",
+ "jarvis-secrets",
+ "jarvis-settings",
+ "jarvis-system",
+ "jiff",
+ "rustix",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "jarvis-memory"
@@ -1413,6 +1450,7 @@ dependencies = [
 name = "jarvis-toolbox"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "jarvis-documents",
  "jarvis-filter",
  "jarvis-gate",

@@ -1090,7 +1090,7 @@ never fetches remote images from Markdown; a Markdown image reference renders as
 instead.
 
 Replies render rich visuals natively in React and SVG with zero raw HTML or inline script
-injection. The browser chat's instructions (`packages/jarvis/src/jarvis/prompts/chat-web.md`) tell the model which
+injection. The browser chat's instructions (`contracts/prompts/chat-web.md`) tell the model which
 blocks the chat draws, and the local preview (`--local`) gets the same instructions:
 
 - **Charts** (`chart` fenced JSON blocks): interactive bar, horizontal bar, line, area, donut, and

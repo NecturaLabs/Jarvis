@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File, Permissions},
     io::{self, Write as _},
-    os::unix::fs::{MetadataExt as _, PermissionsExt as _},
+    os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::Path,
 };
 
@@ -11,6 +11,8 @@ use rustix::{
     fs::{CWD, Mode, OFlags, fchmod, fstat, openat},
     process::geteuid,
 };
+
+pub use jarvis_system::folder::private_folder;
 
 /// The rights of a file that only its owner may read.
 pub const PRIVATE: u32 = 0o600;
@@ -25,15 +27,24 @@ pub fn write(path: &str, data: &[u8], mode: u32) -> io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("/"));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     fs::create_dir_all(folder)?;
+    // One that `tempfile` opens itself fails in words that hold no number of the system's.
+    let private = |path: &Path| {
+        let mut options = File::options();
+        options
+            .write(true)
+            .create_new(true)
+            .mode(PRIVATE)
+            .open(path)
+    };
     let mut new = tempfile::Builder::new()
         .prefix(&format!(".{name}."))
         .suffix(".tmp")
-        .tempfile_in(folder)?;
+        .make_in(folder, private)?;
     let file = new.as_file_mut();
     file.set_permissions(Permissions::from_mode(mode))?;
     file.write_all(data)?;
     file.sync_all()?;
-    new.persist(path)?;
+    new.persist(path).map_err(|failed| failed.error)?;
     Ok(())
 }
 
@@ -49,17 +60,6 @@ pub fn write_if_changed(path: &str, text: &str, mode: u32) -> io::Result<()> {
     let now = fs::metadata(path)?.permissions().mode() & 0o7777;
     if now & !mode != 0 {
         fs::set_permissions(path, Permissions::from_mode(now & mode))?;
-    }
-    Ok(())
-}
-
-/// Makes a folder that only the user may enter, with those above it, and takes the rights of others
-/// away from one that is there. Somebody else's stays as it is.
-pub fn private_folder(folder: &Path) -> io::Result<()> {
-    jarvis_system::folder::make(folder)?;
-    let found = fs::metadata(folder)?;
-    if found.uid() == geteuid().as_raw() && found.mode() & 0o077 != 0 {
-        fs::set_permissions(folder, Permissions::from_mode(0o700))?;
     }
     Ok(())
 }
@@ -101,7 +101,7 @@ pub fn private_file(path: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::{
-        os::unix::fs::symlink,
+        os::unix::fs::{MetadataExt as _, symlink},
         time::{Duration, SystemTime},
     };
 

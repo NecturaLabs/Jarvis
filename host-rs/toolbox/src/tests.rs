@@ -178,6 +178,14 @@ impl jarvis_tools_spotify::Caller for Nobody {
     }
 }
 
+impl lookups::Caller for Nobody {
+    fn look_up<'a>(&'a self, _: &'a str, _: Value) -> Later<'a, Value> {
+        Box::pin(async { Value::Null })
+    }
+
+    fn tell(&self, _: Value) {}
+}
+
 /// A toolbox with all that stands around it.
 struct Made {
     toolbox: Toolbox,
