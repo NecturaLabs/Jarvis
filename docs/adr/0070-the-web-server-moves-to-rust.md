@@ -140,7 +140,7 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   sends them once for each run over a socket of their own, so a page takes no thread there.
   - The program keeps the newest 4 MiB of a run and reads what is older from the run's file. A page that falls
     8 MiB behind is let go, and follows again from the last event it read.
-  - It checks each second that something is sent whether the page's session still stands.
+  - It looks at the page's session before it sends anything, and then each second that something is sent.
   - Sound is passed on and never kept, as before.
   - The Python server says when a run is over. If its socket ends without that, the pages' answers are cut off,
     and they follow again.
@@ -230,6 +230,11 @@ does it. `contracts/cases/turn.json` has one such conversation, and a test in ea
 
 A wait therefore always ends in the program, or with the end of one of the two processes.
 
+**When one hangs.** Each side says `here` every 5 seconds while a request's socket is open. One that says nothing, or
+takes nothing, for 30 seconds is left as if it had ended (`work` in `contracts/limits.json`). This limits silence, not the
+work: a long command or a long wait for the model goes on as before. The page then hears that Jarvis is not available,
+and the account is free for its next message.
+
 **When one ends.** The program ends with the Python server, as before. When the program ends first, every
 request's socket closes. The Python server stops that work and saves nothing of it. The next program asks what is left of
 each request. The answer comes only after the old work has ended and says whether its reply was saved in the last moment.
@@ -237,7 +242,8 @@ So no request runs twice, and none is lost.
 
 The Python server takes anything that ends the reading as that end: a closed socket, half a line, or a line it cannot
 read. Cut work ends within seconds, because its sandbox is ended. If it does not, a new message or command of the account
-waits a minute for it and then hears that the account has a request already. What a restart left goes on only once the
+waits a minute for it and then hears that the account has a request already. One that someone stops or replaces meanwhile
+is kept as it would be in the line. What a restart left goes on only once the
 old work has ended.
 
 ## Amendment (2026-12-23): the Rust program starts, stops and resumes requests

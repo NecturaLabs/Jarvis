@@ -473,7 +473,7 @@ impl Life {
             Err(Ends::Refused(words)) => run.tell("error", json!({"error": words})),
             Err(Ends::Limited(words)) => run.tell("error", json!({"error": words})),
             Err(Ends::Broken) => {
-                if timeout(GONE, self.link.over()).await.is_ok() {
+                if timeout(GONE, self.link.ended()).await.is_ok() {
                     // The Python server is gone, and this program with it: the next start goes on.
                     run.suspend();
                     return None;
@@ -626,27 +626,24 @@ impl Life {
             run.inbox.waiting()
         };
         let ended = run.ended().0;
-        block_in_place(|| {
-            for Steer { id, text } in left.into_iter().rev() {
-                let words = Queued {
-                    id,
-                    speak: send.speak,
-                    opus: send.opus,
-                    effort: meta.effort.clone(),
-                    web_owner: meta.web_owner,
-                    session: run.session.clone(),
-                    ..Queued::new(text).unwrap_or_default()
-                };
-                self.put_back(profile, chat, words);
-            }
-            let sent = self.queues.finished(profile, &run.request);
-            if ended == Some("error") {
-                if let Some(sent) = sent {
-                    self.put_back(profile, chat, sent); // it failed before its reply was saved
-                }
-                self.queues.hold(profile, chat, true);
-            }
-        });
+        let words = |Steer { id, text }| Queued {
+            id,
+            speak: send.speak,
+            opus: send.opus,
+            effort: meta.effort.clone(),
+            web_owner: meta.web_owner,
+            session: run.session.clone(),
+            ..Queued::new(text).unwrap_or_default()
+        };
+        let mut back: Vec<Queued> = left.into_iter().rev().map(words).collect();
+        let sent = self.queues.finished(profile, &run.request);
+        let has_failed = ended == Some("error");
+        // It failed before its reply was saved.
+        back.extend(sent.filter(|_| has_failed));
+        let lost = block_in_place(|| self.queues.give_back(profile, chat, back, has_failed));
+        for _ in 0..lost {
+            log_lost(profile);
+        }
         let is_asked = told.asked && !told.cut && !is_gone;
         match ended {
             Some("done") => self.start_next(profile, Some(chat)).await,
@@ -718,10 +715,7 @@ impl Life {
     /// Puts a message first in its chat's queue again.
     pub fn put_back(&self, profile: &str, chat: &str, item: Queued) {
         if self.queues.add(profile, chat, item, Place::First).is_err() {
-            let line = "A message that waited is lost: its queue is full";
-            Event::new(Level::Warning, "web.queue.unsaved", line)
-                .code("account", profile)
-                .write();
+            log_lost(profile);
         }
     }
 
@@ -847,14 +841,10 @@ impl Life {
             file: &file,
         };
         let work = self.work(&asked).await?;
-        let stopped = async {
-            ticket.stop.wait().await;
-            ticket.told()
-        };
-        let left = work.answer(stopped).await;
-        if ticket.told().asked {
-            block_in_place(|| run::forget(&file)); // someone stopped it before it went on
-            return Ok(false);
+        // Whoever stops it meanwhile stops it in the line: what it did before the cut is kept.
+        let left = work.answer(std::future::pending()).await;
+        if left.is_err() && ticket.told().asked {
+            block_in_place(|| run::forget(&file));
         }
         let left = left?;
         if !left.is_object() {
@@ -965,6 +955,13 @@ fn lease(folder: &Path) -> io::Result<File> {
     Ok(folder)
 }
 
+fn log_lost(profile: &str) {
+    let line = "A message that waited is lost: its queue is full";
+    Event::new(Level::Warning, "web.queue.unsaved", line)
+        .code("account", profile)
+        .write();
+}
+
 fn millis(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
@@ -1005,3 +1002,6 @@ fn log_end(
     }
     line.write();
 }
+
+#[cfg(test)]
+mod tests;

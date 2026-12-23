@@ -4,10 +4,13 @@
 //! Both sides write lines of JSON at any time, each with a `say`. The Python server waits for this
 //! program in two places, a turn of the model and a checkpoint. Neither answer may ever need one from
 //! there, or both would wait (ADR 0070).
+//!
+//! Each side shows now and then that it is there. One that says or takes nothing for `SILENT` hangs, and
+//! is left as if it had ended. The work itself may take as long as it needs.
 
-use std::{io, path::Path};
+use std::{io, path::Path, time::Duration};
 
-use jarvis_contracts::CHOICES;
+use jarvis_contracts::{CHOICES, Json, LIMITS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, value::RawValue};
 use tokio::{
@@ -16,6 +19,7 @@ use tokio::{
         UnixStream,
         unix::{OwnedReadHalf, OwnedWriteHalf},
     },
+    time::{Instant, Interval, MissedTickBehavior, interval_at, timeout, timeout_at},
 };
 
 use super::{
@@ -24,6 +28,10 @@ use super::{
 };
 
 const ENDS: [&str; 3] = CHOICES.at("run_end").names();
+const WORK: Json = LIMITS.at("work");
+/// How often this side shows that it is there.
+const PING: Duration = Duration::from_millis(WORK.at("sign_ms").whole() as u64);
+const SILENT: Duration = Duration::from_millis(WORK.at("silence_ms").whole() as u64);
 
 /// What is asked for.
 #[derive(Serialize)]
@@ -112,6 +120,8 @@ enum Said {
     Answer(Value),
     Over(Over),
     End,
+    /// It only shows that it is there.
+    Here,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +145,13 @@ enum Tells<'a> {
     Steer(&'a Steer),
     Kept { at: u64 },
     Stop(Told),
+    Here,
+}
+
+fn pings() -> Interval {
+    let mut pings = interval_at(Instant::now() + PING, PING);
+    pings.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    pings
 }
 
 /// What is done with a request's events. None of it may ask the Python server and wait.
@@ -151,6 +168,8 @@ pub struct Work {
     out: OwnedWriteHalf,
     /// The line that is read.
     line: Vec<u8>,
+    /// When the worker last said something.
+    heard: Instant,
 }
 
 impl Work {
@@ -160,6 +179,7 @@ impl Work {
             lines: BufReader::new(lines),
             out,
             line: Vec::new(),
+            heard: Instant::now(),
         };
         work.write(asked).await?;
         Ok(work)
@@ -168,18 +188,31 @@ impl Work {
     async fn write(&mut self, said: &impl Serialize) -> io::Result<()> {
         let mut line = serde_json::to_vec(said)?;
         line.push(b'\n');
-        self.out.write_all(&line).await
+        timeout(SILENT, self.out.write_all(&line)).await?
     }
 
-    /// The next line. Whoever stops waiting for it loses nothing.
+    /// The next line that says more than that the worker is there. Whoever stops waiting for it loses
+    /// nothing.
     async fn hear(&mut self) -> io::Result<Said> {
-        self.lines.read_until(b'\n', &mut self.line).await?;
-        if self.line.last() != Some(&b'\n') {
-            return Err(io::ErrorKind::UnexpectedEof.into()); // it ended, or its process did
+        loop {
+            let piece = timeout_at(self.heard + SILENT, self.lines.fill_buf()).await??;
+            if piece.is_empty() {
+                return Err(io::ErrorKind::UnexpectedEof.into()); // it ended, or its process did
+            }
+            self.heard = Instant::now();
+            let end = piece.iter().position(|byte| *byte == b'\n');
+            let taken = end.map_or(piece.len(), |end| end + 1);
+            self.line.extend_from_slice(&piece[..taken]);
+            self.lines.consume(taken);
+            if end.is_none() {
+                continue;
+            }
+            let said = read(&self.line);
+            self.line.clear();
+            if !matches!(said, Ok(Said::Here)) {
+                return said;
+            }
         }
-        let said = read(&self.line);
-        self.line.clear();
-        said
     }
 
     /// Does what a request's worker asks until its reply is made. `rest` is what comes after that.
@@ -190,9 +223,11 @@ impl Work {
         hears: &mut impl Hears,
     ) -> io::Result<Over> {
         let (mut is_stopped, mut wants, mut ahead) = (false, false, None);
+        let mut pings = pings();
         loop {
             tokio::select! {
                 biased;
+                _ = pings.tick() => self.write(&Tells::Here).await?,
                 () = ticket.stop.wait(), if !is_stopped => {
                     is_stopped = true;
                     self.write(&Tells::Stop(ticket.told())).await?;
@@ -236,7 +271,9 @@ impl Work {
                     Said::Ending => ticket.ends(),
                     Said::Title(title) => hears.title(title),
                     Said::Over(over) => return Ok(over),
-                    Said::Answer(_) | Said::End => return Err(io::ErrorKind::InvalidData.into()),
+                    Said::Answer(_) | Said::End | Said::Here => {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
                 }
             }
         }
@@ -244,10 +281,11 @@ impl Work {
 
     /// Passes on what is still said once the reply is made: its sound.
     pub async fn rest(mut self, stop: &Stop, hears: &mut impl Hears) -> io::Result<()> {
-        let mut is_stopped = false;
+        let (mut is_stopped, mut pings) = (false, pings());
         loop {
             tokio::select! {
                 biased;
+                _ = pings.tick() => self.write(&Tells::Here).await?,
                 () = stop.wait(), if !is_stopped => {
                     is_stopped = true;
                     self.write(&Tells::Stop(Told::default())).await?;
@@ -264,10 +302,11 @@ impl Work {
     /// The answer to what is asked for in one line, which is told of `stop` once that comes.
     pub async fn answer(mut self, stop: impl Future<Output = Told>) -> io::Result<Value> {
         tokio::pin!(stop);
-        let mut is_stopped = false;
+        let (mut is_stopped, mut pings) = (false, pings());
         loop {
             tokio::select! {
                 biased;
+                _ = pings.tick() => self.write(&Tells::Here).await?,
                 told = &mut stop, if !is_stopped => {
                     is_stopped = true;
                     self.write(&Tells::Stop(told)).await?;
@@ -281,7 +320,12 @@ impl Work {
     }
 }
 
+/// Reads a line. An error has only its kind: the line may hold someone's words.
 fn read(line: &[u8]) -> io::Result<Said> {
+    parsed(line).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+fn parsed(line: &[u8]) -> io::Result<Said> {
     #[derive(Deserialize)]
     struct Says<'a> {
         say: &'a str,
@@ -304,6 +348,7 @@ fn read(line: &[u8]) -> io::Result<Said> {
         "answer" => Said::Answer(serde_json::from_slice::<Answer>(line)?.value),
         "over" => Said::Over(serde_json::from_slice(line)?),
         "end" => Said::End,
+        "here" => Said::Here,
         _ => return Err(io::ErrorKind::InvalidData.into()),
     })
 }
@@ -620,6 +665,69 @@ mod tests {
             (heard.checkpoints.len(), steers),
             (TIMES, inbox.waiting().len())
         );
+    }
+
+    /// What each way of waiting for a worker comes to, whose other end does nothing by itself.
+    async fn waits(how: &str, mut work: Work) -> io::Result<()> {
+        let line = Line::new(1);
+        let own = ticket(&line, "own").await;
+        let (inbox, mut heard) = (Inbox::default(), Heard::default());
+        match how {
+            "run" => work.run(&own, &inbox, &mut heard).await.map(drop),
+            "rest" => work.rest(&own.stop, &mut heard).await,
+            _ => work.answer(std::future::pending()).await.map(drop),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_worker_that_hangs_is_left_after_a_while() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        for how in ["run", "rest", "answer"] {
+            let (work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+            worker.1.write_all(b"{\"say\": ").await.unwrap(); // it stops in the middle of a line
+            let began = Instant::now();
+            let ended = timeout(SILENT * 2, waits(how, work)).await;
+            let error = ended.expect("nobody waits without an end").unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{how}");
+            assert!(began.elapsed() >= SILENT);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quiet_work_goes_on_while_each_side_shows_that_it_is_there() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        for (how, end) in [
+            ("run", json!({"say": "over", "timings": null, "failed": ""})),
+            ("rest", json!({"say": "end"})),
+            ("answer", json!({"say": "answer", "value": 1})),
+        ] {
+            let (work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+            worker.hear().await;
+            let plays = async {
+                let began = Instant::now();
+                while began.elapsed() < SILENT * 3 {
+                    assert_eq!(worker.hear().await, json!({"say": "here"}));
+                    worker.say(&json!({"say": "here"})).await;
+                }
+                worker.say(&end).await;
+            };
+            let ((), ended) = tokio::join!(plays, waits(how, work));
+            assert!(ended.is_ok(), "{how}");
+        }
+    }
+
+    #[test]
+    fn an_error_holds_none_of_the_words_of_its_line() {
+        for line in [
+            json!({"say": "event", "kind": "text", "values": "A secret"}),
+            json!({"say": "over", "timings": "A secret", "failed": ""}),
+            json!({"say": "A secret"}),
+            json!("A secret"),
+        ] {
+            let error = read(line.to_string().as_bytes()).err().unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(!format!("{error} {error:?}").contains("secret"));
+        }
     }
 
     #[tokio::test]

@@ -275,6 +275,140 @@ def test_no_work_waits_for_a_program_that_ended_or_cannot_be_read(
     assert "say" not in caplog.text
 
 
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make both sides impatient, for tests in which one of them hangs."""
+    monkeypatch.setattr(turn_worker, "PING_S", 0.1)
+    monkeypatch.setattr(turn_worker, "SILENT_S", 0.5)
+
+
+@pytest.mark.usefixtures("quick")
+@pytest.mark.parametrize("waits", ["checkpoint", "turn", "sending"])
+def test_work_ends_when_the_program_hangs(program: _Program, waits: str) -> None:
+    """Its end of the socket stays open, and it neither says nor reads anything."""
+
+    def does(turn: SimpleNamespace) -> str:
+        if waits == "checkpoint":
+            turn.checkpoint({"version": 1})
+        elif waits == "turn":
+            turn.turns.want()
+        else:
+            for _ in range(400):
+                turn.todos([{"text": "x" * 50_000, "status": "pending"}])
+        assert wait_until(turn.cancelled, 20)
+        raise ModelCancelledError
+
+    program.engine(does)
+    work = program.begin(_message())
+    work.thread.join(20)
+    assert not work.thread.is_alive()
+    assert not program.service.holds(PROFILE)
+    assert program.chats.get(CHAT) is None
+
+
+@pytest.mark.usefixtures("quick")
+def test_a_program_that_hangs_before_it_asked_for_anything_is_left(program: _Program) -> None:
+    ours, theirs = socket.socketpair()
+    site = Site("", program.root, program.service)
+    thread = threading.Thread(target=turn_worker.work, args=(site, {}, theirs), daemon=True)
+    with ours:
+        thread.start()
+        ours.sendall(b'{"do": "rep')
+        thread.join(10)
+        assert not thread.is_alive()
+
+
+@pytest.mark.usefixtures("quick")
+def test_quiet_work_goes_on_while_each_side_shows_that_it_is_there(program: _Program) -> None:
+    lets_go = threading.Event()
+
+    def does(_turn: SimpleNamespace) -> str:
+        assert lets_go.wait(20)  # a long call: nothing to tell
+        return "Here."
+
+    program.engine(does)
+    work = program.begin(_message())
+    signs = 0
+    for _ in range(15):
+        signs += work.until("here") is not None
+        work.tell({"say": "here"})
+    lets_go.set()
+    assert signs == 15  # three times the silence that ends it
+    assert not work.until("over")["failed"]
+
+
+def test_a_request_that_did_something_goes_on_after_the_program_ended(program: _Program) -> None:
+    """Nothing of it is saved as stopped, or the next program would take it for answered."""
+    file = _cut_short(program)
+    program.engine(_until_stopped)
+    work = program.begin(_message())
+    assert [work.hear().get("kind") for _ in range(2)] == ["started", "step"]
+    work.leave()
+    work.thread.join(10)
+    assert program.chats.get(CHAT) is None
+    after = program.begin({"do": "recover", "profile": PROFILE, "file": str(file)})
+    assert after.until("answer")["value"]["request"] == REQUEST
+
+
+def test_a_message_that_is_being_kept_is_not_answered_after_a_crash(
+    program: _Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = _cut_short(program)
+    saves, lets_go, add = threading.Event(), threading.Event(), Chats.add
+
+    def slowly(*given: Any, **more: Any) -> object:  # ruff: ignore[any-type] - as `add` takes it
+        saves.set()
+        assert lets_go.wait(10)
+        return add(*given, **more)
+
+    monkeypatch.setattr(Chats, "add", slowly)
+    keeping = program.begin(_message(do="keep", replaced=True))
+    assert saves.wait(10)
+    keeping.leave()  # the program is gone, and the next one asks what is left to do
+    after = program.begin({"do": "recover", "profile": PROFILE, "file": str(file)})
+    after.socket.settimeout(0.3)
+    with pytest.raises(TimeoutError):
+        after.socket.recv(1, socket.MSG_PEEK)
+    after.socket.settimeout(10)
+    lets_go.set()
+    assert after.until("answer")["value"] == CHAT  # it has all of it
+    _, messages = program.chats.get(CHAT) or ("", [])
+    assert [m["content"] for m in messages] == ["Read my notes", ""]
+
+
+@pytest.mark.parametrize("how", ["replaced", "asked", "signed_out"])
+def test_a_message_stopped_as_it_waits_for_cut_work_is_kept_as_in_the_line(
+    program: _Program, how: str
+) -> None:
+    lets_go = threading.Event()
+
+    def never(turn: SimpleNamespace) -> str:
+        turn.step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        assert lets_go.wait(60)  # a call that hears no stop
+        raise ModelCancelledError
+
+    program.engine(never)
+    cut = program.begin(_message())
+    assert [cut.until("event")["kind"] for _ in range(2)] == ["started", "step"]
+    cut.leave()
+    began = time.monotonic()
+    waits = program.begin(_message(request="f" * 32, display="New words", words="New words"))
+    waits.socket.settimeout(0.3)
+    with pytest.raises(TimeoutError):
+        waits.socket.recv(1, socket.MSG_PEEK)
+    waits.socket.settimeout(10)
+    stops = {"signed_out": ("signed_out",), "replaced": ("asked", "replaced"), "asked": ("asked",)}
+    waits.tell(_stop(**dict.fromkeys(stops[how], True)))
+    said = waits.rest()
+    assert time.monotonic() - began < turn_worker.ENDS_WITHIN_S / 4
+    is_kept = how == "replaced"  # the page gives the words back when nothing took their place
+    stopped = {"say": "event", "kind": "stopped", "values": {"saved": True} if is_kept else {}}
+    assert said[0] == stopped
+    _, messages = program.chats.get(CHAT) or ("", [])
+    assert [m["content"] for m in messages] == (["New words", ""] if is_kept else [])
+    lets_go.set()
+
+
 def test_a_message_waits_only_so_long_for_work_that_does_not_end(
     program: _Program, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,12 +417,12 @@ def test_a_message_waits_only_so_long_for_work_that_does_not_end(
 
     def never(turn: SimpleNamespace) -> str:
         turn.step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
-        assert lets_go.wait(10)  # a call that hears no stop
+        assert lets_go.wait(60)  # a call that hears no stop
         raise ModelCancelledError
 
     program.engine(never)
     cut = program.begin(_message())
-    cut.until("event")
+    assert [cut.until("event")["kind"] for _ in range(2)] == ["started", "step"]
     cut.leave()
     said = program.begin(_message(request="f" * 32)).rest()
     assert [line["say"] for line in said] == ["event", "over", "end"]

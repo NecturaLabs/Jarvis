@@ -286,19 +286,32 @@ class ChatService:
         return ticket.keeper or _TicketTurns(self, ticket)
 
     @contextmanager
-    def lent(self, ticket: _Ticket, job: _Job | None, wait_s: float) -> Generator[None]:
+    def lent(
+        self,
+        ticket: _Ticket,
+        job: _Job | None,
+        wait_s: float,
+        stopped: Callable[[], None] = lambda: None,
+    ) -> Generator[None]:
         """Let a request run here that the Rust program keeps in its line (`turn_worker.py`).
 
         One of the profile that a crash of the program cut may still be ending: it is waited for
-        (`run_meta.wait_ended`), so that two never write to one chat.
+        (`run_meta.wait_ended`), so that two never write to one chat. A request that is stopped
+        meanwhile is told to `stopped`.
+
+        Raises:
+            ChatStoppedError: the request was stopped before it could run.
         """
         profile = ticket.profile
-        with self._turn:
-            ended = partial(self._turn.wait_for, lambda: profile not in self._active)
-            run_meta.wait_ended(ended, ticket.stop, wait_s)
-            self._active[profile] = ticket
-            if job is not None:
-                self._runs[profile] = job
+        ended = partial(self._turn.wait_for, lambda: profile not in self._active)
+        try:
+            with self._turn:
+                run_meta.wait_ended(ended, ticket.stop, wait_s)
+                self._active[profile] = ticket
+                self._runs.update({} if job is None else {profile: job})
+        except ChatStoppedError:
+            stopped()
+            raise
         try:
             yield
         finally:

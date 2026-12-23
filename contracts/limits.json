@@ -17,6 +17,10 @@
     "page_bytes": 8388608,
     "steers": 8
   },
+  "work": {
+    "sign_ms": 5000,
+    "silence_ms": 30000
+  },
   "early_stop": {
     "seconds": 60,
     "account": 32

@@ -46,7 +46,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -227,13 +227,7 @@ impl Link {
             .context("jarvisctl starts this program, with a socket to it")?;
         let socket = StdUnixStream::from(socket);
         socket.set_nonblocking(true)?;
-        let link = Self {
-            socket: UnixStream::from_std(socket)?,
-            numbers: AtomicU64::new(1),
-            open: Mutex::default(),
-            status: Mutex::default(),
-            is_over: watch::channel(false).0,
-        };
+        let link = Self::over(UnixStream::from_std(socket)?);
         let (said, sockets) = link.receive().await?;
         let spoken: Spoken = serde_json::from_slice(&said).context("unreadable first message")?;
         anyhow::ensure!(
@@ -242,6 +236,26 @@ impl Link {
         );
         let hello = serde_json::from_slice(&said).context("unreadable first message")?;
         Ok((link, hello, sockets))
+    }
+
+    fn over(socket: UnixStream) -> Self {
+        Self {
+            socket,
+            numbers: AtomicU64::new(1),
+            open: Mutex::default(),
+            status: Mutex::default(),
+            is_over: watch::channel(false).0,
+        }
+    }
+
+    /// A pair of ends, for a test in the place of the Python server.
+    #[cfg(test)]
+    pub fn pair() -> (Self, Self) {
+        use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+        let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
+        let ends = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None).unwrap();
+        let end = |end| Self::over(UnixStream::from_std(StdUnixStream::from(end)).unwrap());
+        (end(ends.0), end(ends.1))
     }
 
     pub async fn ready(&self) -> io::Result<()> {
@@ -305,7 +319,7 @@ impl Link {
     }
 
     /// Waits until the Python server is gone.
-    pub async fn over(&self) {
+    pub async fn ended(&self) {
         let _ = self.is_over.subscribe().wait_for(|is_over| *is_over).await;
     }
 

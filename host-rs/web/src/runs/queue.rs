@@ -269,46 +269,25 @@ impl Queues {
     }
 
     pub fn add(&self, profile: &str, chat: &str, item: Queued, place: Place) -> Result<(), Full> {
-        let added = self.change(profile, |chats| {
-            let in_all: usize = chats.iter().map(|chat| chat.items.len()).sum();
-            let at = chats.iter().position(|found| found.id == chat);
-            let held = at.map_or(0, |at| chats[at].items.len());
-            if held >= MOST || in_all >= MOST_IN_ALL {
-                if held == 0
-                    && let Some(at) = at
-                {
-                    chats.remove(at);
-                }
-                return None;
-            }
-            let found = match at {
-                Some(at) => &mut chats[at],
-                None => {
-                    chats.push(Chat {
-                        id: chat.to_owned(),
-                        items: Vec::new(),
-                        is_held: false,
-                    });
-                    chats.last_mut()?
-                }
-            };
-            let at = match place {
-                Place::Last => {
-                    if found.items.is_empty() {
-                        found.is_held = false; // a new message, not one that comes back
-                    }
-                    found.items.len()
-                }
-                Place::First => {
-                    let is_later = found.items.first().is_some_and(|first| first.priority);
-                    usize::from(is_later && !item.priority)
-                }
-                Place::At(at) => at.min(found.items.len()),
-            };
-            found.items.insert(at, item);
-            Some(())
-        });
+        let added = self.change(profile, |chats| put(chats, chat, item, place));
         added.ok_or(Full)
+    }
+
+    /// Puts what a request did not get done first in its chat, one after the other, and holds the
+    /// queue in the same step when the request failed. Returns how many there was no room for.
+    pub fn give_back(&self, profile: &str, chat: &str, items: Vec<Queued>, holds: bool) -> usize {
+        if items.is_empty() && !holds {
+            return 0;
+        }
+        let lost = self.change(profile, |chats| {
+            let put = |item| put(chats, chat, item, Place::First);
+            let lost = items.into_iter().map(put).filter(Option::is_none).count();
+            if let Some(found) = named(chats, chat).filter(|_| holds) {
+                found.is_held = true;
+            }
+            Some(lost)
+        });
+        lost.unwrap_or(0)
     }
 
     /// Each chat with messages that wait, its first message and how many there are. The chat whose
@@ -484,6 +463,47 @@ impl Chat {
     fn sends(&self) -> bool {
         !self.is_held && !self.items.is_empty()
     }
+}
+
+/// Puts an entry in a chat's queue, unless the chat or the account holds as many as it may.
+fn put(chats: &mut Vec<Chat>, chat: &str, item: Queued, place: Place) -> Option<()> {
+    let in_all: usize = chats.iter().map(|chat| chat.items.len()).sum();
+    let at = chats.iter().position(|found| found.id == chat);
+    let held = at.map_or(0, |at| chats[at].items.len());
+    if held >= MOST || in_all >= MOST_IN_ALL {
+        if held == 0
+            && let Some(at) = at
+        {
+            chats.remove(at);
+        }
+        return None;
+    }
+    let found = match at {
+        Some(at) => &mut chats[at],
+        None => {
+            chats.push(Chat {
+                id: chat.to_owned(),
+                items: Vec::new(),
+                is_held: false,
+            });
+            chats.last_mut()?
+        }
+    };
+    let at = match place {
+        Place::Last => {
+            if found.items.is_empty() {
+                found.is_held = false; // a new message, not one that comes back
+            }
+            found.items.len()
+        }
+        Place::First => {
+            let is_later = found.items.first().is_some_and(|first| first.priority);
+            usize::from(is_later && !item.priority)
+        }
+        Place::At(at) => at.min(found.items.len()),
+    };
+    found.items.insert(at, item);
+    Some(())
 }
 
 fn named<'a>(chats: &'a mut [Chat], chat: &str) -> Option<&'a mut Chat> {
@@ -803,6 +823,26 @@ mod tests {
         let first: Vec<_> = queues.waiting("me").into_iter().map(|row| row.0).collect();
         assert_eq!(first, [CHAT, OTHER]); // the one queued last
         assert_eq!(queues.oldest("me").as_deref(), Some(OTHER));
+    }
+
+    #[test]
+    fn what_a_failed_request_gives_back_is_held_in_the_same_step() {
+        let folder = Folder::new();
+        let queues = folder.queues();
+        queues
+            .add("me", CHAT, item("later", 9, "s"), Place::Last)
+            .unwrap();
+        let back = || vec![item("added", 2, "s"), item("sent", 1, "s")];
+        assert_eq!(queues.give_back("me", CHAT, back(), true), 0);
+        assert_eq!(words(&queues, CHAT), ["sent", "added", "later"]);
+        assert_eq!(queues.view("me", CHAT)["held"], true);
+        assert_eq!(queues.oldest("me"), None);
+        assert_eq!(queues.give_back("me", OTHER, back(), false), 0);
+        assert_eq!(queues.oldest("me").as_deref(), Some(OTHER));
+        queues.give_back("me", OTHER, Vec::new(), true);
+        assert_eq!(queues.view("me", OTHER)["held"], true);
+        let many = (0..MOST).map(|at| item("x", 9, &at.to_string())).collect();
+        assert_eq!(queues.give_back("me", CHAT, many, true), 3);
     }
 
     #[test]

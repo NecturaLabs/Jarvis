@@ -14,6 +14,9 @@ It waits for the program in two places only, a turn of the model and a checkpoin
 held. The program answers both out of its own line and disk, never by asking here first. So a wait
 always ends (ADR 0070). When the program ends, the work stops, and saves nothing that the next
 program will do again.
+
+A side that has nothing to say for `PING_S` says `here`. One that says nothing for `SILENT_S`, or
+takes nothing, hangs, and is left as if it had ended. The work itself may take as long as it needs.
 """
 
 import contextlib
@@ -31,6 +34,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, override
 
+from jarvis import contract
 from jarvis.logline import event
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host import stratalog
@@ -59,6 +63,8 @@ LOG = logging.getLogger(__name__)
 # How long a message waits for work of its profile that a crash of the program cut. A stopped
 # sandbox is ended within seconds. What outlives that keeps the profile, and the page hears "busy".
 ENDS_WITHIN_S = 60.0
+PING_S: float = contract.LIMITS["work"]["sign_ms"] / 1000
+SILENT_S: float = contract.LIMITS["work"]["silence_ms"] / 1000
 
 
 @dataclass(slots=True)
@@ -114,12 +120,21 @@ class _Program:
             threads[1].join()
 
     def _send(self) -> None:
-        with contextlib.suppress(OSError):  # the program is gone, which the other thread sees
-            while (line := self._out.get()) is not None:
+        with contextlib.suppress(OSError):
+            while (line := self._next()) is not None:
                 self._held.sendall(line)
             return
+        with contextlib.suppress(OSError):  # the other thread hears that the program is gone
+            self._held.shutdown(socket.SHUT_RDWR)
         while self._out.get() is not None:
             pass
+
+    def _next(self) -> bytes | None:
+        """Wait for what to send next, or for the time to show that this side is there."""
+        try:
+            return self._out.get(timeout=PING_S)
+        except queue.Empty:
+            return event_line({"say": "here"})
 
     def _listen(self, lines: BinaryIO) -> None:
         try:
@@ -127,8 +142,9 @@ class _Program:
                 if not line.endswith(b"\n"):
                     break  # the program ended as it wrote this
                 self._hear(json.loads(line))
-        except OSError:
-            pass
+        except OSError:  # a silent program's, too
+            with contextlib.suppress(OSError):  # what is being sent to it ends
+                self._held.shutdown(socket.SHUT_RDWR)
         except (ValueError, TypeError, LookupError) as exc:
             event(
                 LOG,
@@ -229,9 +245,13 @@ class _Run(Run):
 
 def work(site: Site, _question: dict[str, object], held: socket.socket) -> None:
     """Do what the first line on `held` asks for. The last line says that it is over."""
+    held.settimeout(SILENT_S)
     with held, held.makefile("rb") as lines:
-        if not (first := lines.readline()).endswith(b"\n"):
-            return  # the program ended
+        first = b""
+        with contextlib.suppress(OSError):
+            first = lines.readline()
+        if not first.endswith(b"\n"):
+            return  # the program ended, or hangs
         asked: Asked = json.loads(first)
         program = _Program(held, asked["profile"])
         with program.heard(lines):
@@ -266,8 +286,15 @@ def _reply(service: ChatService, program: _Program, chats: Chats, asked: Asked) 
     run, meta, stop = job.run, job.meta, job.ticket.stop
     speaking: threading.Thread | None = None
     before = service.last_timings(run.profile)
+
+    def stopped() -> None:
+        """Keep a message that is stopped as it waits for cut work, like one in the line."""
+        if job.ticket.asked and not job.ticket.cut:
+            replaced = job.ticket.replaced
+            job.ticket.kept = keep_waiting(chats, run, meta, request.resume, replaced=replaced)
+
     with run_labels(run, str(meta["session"])):
-        with end_told(run, job.ticket), service.lent(job.ticket, job, ENDS_WITHIN_S):
+        with end_told(run, job.ticket), service.lent(job.ticket, job, ENDS_WITHIN_S, stopped):
             speaking = service.reply(
                 chats,
                 request.key,
@@ -337,10 +364,16 @@ def _title(service: ChatService, program: _Program, chats: Chats, asked: Asked) 
     program.say("answer", value=True)
 
 
-def _keep(_service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:
+def _keep(service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:
     """Save a message that was stopped in the line, and answer whether there was a reason to."""
     job, request = _job(program, chats, asked)
-    kept = keep_waiting(chats, job.run, job.meta, request.resume, replaced=asked["replaced"])
+    kept = False
+    # The next program that asks what is left of the message waits until it is saved.
+    with (
+        contextlib.suppress(ChatStoppedError, ChatBusyError),
+        service.lent(job.ticket, None, ENDS_WITHIN_S),
+    ):
+        kept = keep_waiting(chats, job.run, job.meta, request.resume, replaced=asked["replaced"])
     program.say("answer", value=kept)
 
 
@@ -349,7 +382,10 @@ def _recover(service: ChatService, program: _Program, chats: Chats, asked: Asked
 
     That is what to go on with, the chat that has its reply already, or null for nothing.
     """
-    with service.lent(program.ticket, None, math.inf):
+    with (
+        contextlib.suppress(ChatStoppedError),  # the program is gone
+        service.lent(program.ticket, None, math.inf),
+    ):
         program.say("answer", value=run_meta.cut_meta(Path(asked["file"]), chats))
 
 

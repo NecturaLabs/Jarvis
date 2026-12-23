@@ -464,10 +464,13 @@ impl Ticket {
     }
 
     /// Waits for the first turn at the model. `place` hears the place in the line at once and about
-    /// each second, 1 for the next.
+    /// each second, 1 for the next. One that was stopped by then gets none.
     pub async fn seat(&self, mut place: impl FnMut(usize)) -> Result<(), Refused> {
         let slots = self.line.slots;
         loop {
+            if self.stop.is_set() {
+                return Err(Refused::Stopped);
+            }
             let waits = self.line.change(|state| {
                 if state.is_next(self.id, slots) {
                     state.take(self.id);
@@ -482,8 +485,7 @@ impl Ticket {
             place(at);
             let next = |state: &mut State| state.is_next(self.id, slots).then_some(());
             tokio::select! {
-                biased;
-                () = self.stop.wait() => return Err(Refused::Stopped),
+                () = self.stop.wait() => {}
                 _ = timeout(PLACE_TOLD, self.line.until(None, next)) => {}
             }
         }
@@ -690,6 +692,30 @@ mod tests {
         one.turn().await;
         assert_eq!(line.shown("a").waiting, 0);
         assert!(line.holds("b"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_makes_no_more_calls_gives_its_turn_back() {
+        let line = Line::new(1);
+        let one = run(&line, "a", "1", "x").await;
+        let two = run(&line, "b", "2", "y").await;
+        one.seat(|_| ()).await.unwrap();
+        one.leaves(); // in the middle of a call
+        assert!(is_ready(two.seat(|_| ())).await);
+        one.want();
+        one.leaves(); // as it waits for the next
+        two.done();
+        assert_eq!(line.shown("a").waiting, 0);
+        assert!(line.holds("a"), "its reply is not over");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_is_stopped_by_then_gets_no_turn() {
+        let line = Line::new(1);
+        let one = run(&line, "a", "1", "x").await;
+        assert!(line.stop("a", "1", "", Manner::default()));
+        assert_eq!(one.seat(|_| ()).await, Err(Refused::Stopped));
+        assert_eq!(line.shown("a").running, 0);
     }
 
     #[tokio::test(start_paused = true)]
