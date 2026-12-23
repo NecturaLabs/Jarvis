@@ -241,6 +241,20 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_is_swept_when_its_folder_is_opened() -> io::Result<()> {
+        let place = place()?;
+        let old = place.path().join(TMP).join("old");
+        let scratch = Scratch::default();
+        for is_swept in [true, false] {
+            fs::create_dir_all(&old)?;
+            aged(&old, IDLE + Duration::from_secs(60))?;
+            scratch.open(place.path())?;
+            assert_ne!(old.exists(), is_swept);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_workspace_is_swept_now_and_then() {
         let scratch = Scratch::default();
         let (one, other) = (Path::new("/one"), Path::new("/other"));

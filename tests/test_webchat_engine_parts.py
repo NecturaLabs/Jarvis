@@ -22,6 +22,7 @@ from jarvis.grounding import workspace_source
 from jarvis.model import Delta, ModelCancelledError, ModelContextError, ModelError
 from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
+from jarvis_host.childlog import ChildLog
 from jarvis_host.cli import doctor
 from jarvis_host.web.found import Found
 from jarvis_host.web.proxy import EgressProxy
@@ -40,7 +41,7 @@ from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_shut import SCRATCH
 from jarvis_host.webchat.engine_tools import Described, HostTools, fingerprint
 from jarvis_host.webchat.engine_turn import EngineLines, read_by_engine
-from jarvis_host.webchat.sandbox import TOOL_PROGRAM, worker_command
+from jarvis_host.webchat.sandbox import TOOL_PROGRAM, open_sandbox, worker_command
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.web_state import WebTurn, restore_web_state, snapshot_web_state
@@ -829,3 +830,20 @@ def test_only_what_was_no_password_is_in_a_step_of_a_chat(  # ruff: ignore[too-m
     assert seen == ["[typed words]", typed if how == "words" else "[typed words]"]
     assert b"[typed words]" in b"".join(told)
     assert b"gl1der" not in b"".join(told)
+
+
+def test_what_starts_a_sandbox_gets_little_of_the_servers_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JARVIS_MADE_UP", "words")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/7")
+    log = ChildLog("web-tools", trusted=False)
+    with log, open_sandbox(["/usr/bin/env"], log) as process:
+        assert process.stdout is not None
+        told = process.stdout.read().decode().splitlines()
+
+    assert "XDG_RUNTIME_DIR=/run/user/7" in told
+    assert {line.partition("=")[0] for line in told} <= {
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    }

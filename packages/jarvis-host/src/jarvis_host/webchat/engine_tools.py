@@ -22,7 +22,7 @@ from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.agent.longrun import heard_row
 from jarvis.jsonutil import json_line, obj, objs, read_json
 from jarvis.model import ModelCancelledError
@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+SAID: Final = contract.TEXTS["tools"]
 TOOLS: Final = "web-tools"  # its name in the logs
 START_S: Final = 60.0  # to start Python and read the profile's settings
 END_S: Final = 1.0
@@ -204,7 +205,7 @@ class HostTools:
                 raise WorkspaceError
             self._asked[question] = (str(call.get("call") or ""), name)
         if name not in self.names:
-            self._over(question, failed("Not run: there is no such tool.", started=False))
+            self._over(question, failed(SAID["unknown"], started=False))
             return
         text, reason = barred(name, name in self.acting)
         if text:
@@ -214,7 +215,7 @@ class HostTools:
         with self._lock:
             gone = self._gone
         if gone:  # a call begun before it ended is answered by `_read`
-            self._over(question, failed("Not run: the tools ended early.", started=False))
+            self._over(question, failed(SAID["over"], started=False))
             return
         asked = {"id": question, "name": name, "args": call.get("args")}
         if read := call.get("read"):
@@ -306,7 +307,7 @@ class HostTools:
                 self._over(
                     question,
                     failed(
-                        "The tools ended early. What this call did is unknown.",
+                        SAID["lost"],
                         started=True,
                         reason="cancelled",
                     ),

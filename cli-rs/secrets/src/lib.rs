@@ -10,6 +10,8 @@ use regex::{Captures, Regex};
 use serde_json::Value;
 use std::{borrow::Cow, sync::LazyLock};
 
+pub mod typed;
+
 pub const MARK: &str = "[redacted]";
 
 struct Secrets {
