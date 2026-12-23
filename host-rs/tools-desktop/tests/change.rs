@@ -197,8 +197,9 @@ fn windows_are_changed_as_the_cases_say() {
         .collect();
     let left = Mutex::new(left);
     let wrong = Mutex::new(Vec::new());
+    // Most of a case is waiting, but a busy PC must still answer each socket in time.
     thread::scope(|scope| {
-        for _ in 0..100 {
+        for _ in 0..24 {
             scope.spawn(|| {
                 loop {
                     let Some((folders, case)) = left.lock().unwrap().pop() else {

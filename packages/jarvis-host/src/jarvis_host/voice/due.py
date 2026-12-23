@@ -9,6 +9,8 @@ from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis_host import announce, modes
 from jarvis_host.schedule import (
+    PAUSE_DUE_S,
+    BusyError,
     missed_words,
     reminder_words,
     same_job,
@@ -76,9 +78,9 @@ class VoiceDue(VoicePc):
             served = bool(notices)
             due = self._take_due()
             while due:
-                if self._should_stop() or self._paused():
-                    # Still to be done, after the pause or by the next service.
-                    self._held = [*due, *self._held]
+                if self._should_stop() or self._paused() or self._clock() < self._busy_until:
+                    # Still to be done: after the pause, by the next service or in a while.
+                    self._held = [*self._held, *due]
                     break
                 item, taken_at = due.pop(0)
                 self._serve(functools.partial(self._run_due, item, taken_at), "job")
@@ -125,6 +127,9 @@ class VoiceDue(VoicePc):
 
         None when the store cannot say either: it may have been cancelled. So for a request that
         a pause cut off, which is only told of.
+
+        Raises:
+            BusyError: another program holds the jobs file, so the job is still to be done.
         """
         if job in self._cut_off:
             self._cut_off.remove(job)
@@ -132,6 +137,8 @@ class VoiceDue(VoicePc):
             return None
         try:
             return self._begin(job)
+        except BusyError:
+            raise
         except Exception:
             log.exception("could not read whether job %d may run", job.id)
             return None
@@ -166,6 +173,17 @@ class VoiceDue(VoicePc):
         self._say(text)
 
     def _run_due(self, due: Due, taken_at: float) -> None:
+        """Do a job whose time came, or keep it for later while another program holds the file."""
+        try:
+            wanted = self._wanted(due.job)
+        except BusyError:
+            log.info("the jobs file is in use: job %d is tried again", due.job.id)
+            self._busy_until = self._clock() + PAUSE_DUE_S
+            self._held.append((due, taken_at))
+        else:
+            self._do_due(due, taken_at, wanted=wanted)
+
+    def _do_due(self, due: Due, taken_at: float, *, wanted: bool | None) -> None:
         """Say a due reminder, or carry out a due request as if it had just been asked.
 
         It is asked again by whoever asked for it: the owner, or PC audio for a request first
@@ -179,7 +197,6 @@ class VoiceDue(VoicePc):
         """
         due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
-        wanted = self._wanted(job)
         if wanted is False:
             log.info("job %d was cancelled or begun after it came due: not done", job.id)
             return

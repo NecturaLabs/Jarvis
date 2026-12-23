@@ -1,12 +1,17 @@
 """Reminders and scheduled requests: when they fall due, the jobs file, and the operations."""
 
+import fcntl
 import json
+import os
 import re
+import signal
 import stat
+import subprocess
+import sys
 import time
 from dataclasses import replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -15,13 +20,16 @@ from jarvis.clock import boot_clock
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
 from jarvis.policy import Origin
 from jarvis.statefile import StateFile
+from jarvis_host import schedule
 from jarvis_host.schedule import (
     LATE_REMINDER_S,
     LATE_S,
     MAX_JOBS,
     MAX_RESULTS,
+    PAUSE_DUE_S,
     POLL_S,
     RESULT_KEEP_S,
+    BusyError,
     Due,
     Job,
     JobStore,
@@ -2058,3 +2066,81 @@ def test_reminders_that_cannot_be_read_are_not_said_to_be_none(tmp_path: Path, w
         assert "Tell the owner" in str(caught.value)
     assert ops.cancel_summary({"id": "1"}) == "cancel job number 1"
     assert path.read_text(encoding="utf-8") == kept
+
+
+HOLDS: Final = """
+import fcntl, sys
+file = open(sys.argv[1])
+fcntl.flock(file, fcntl.LOCK_EX)
+print("held", flush=True)
+sys.stdin.read()
+"""
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_job_that_a_busy_file_keeps_from_beginning_is_still_to_be_done(
+    tmp_path: Path, *, restarted: bool
+) -> None:
+    _unused, _also, clock = _ops_and_clock(tmp_path)
+    path = tmp_path / "state" / "schedule.json"
+    store = JobStore(path, clock, clock)
+    job = store.add({"text": "pause the music", "action": "do", "in_minutes": 5})
+    clock.now += 300
+    assert [due.job for due in store.take_due()] == [job]
+    if restarted:  # it began then, and nobody knows whether it was done
+        assert store.begin(job) is True
+        store = JobStore(path, clock, clock)
+        assert [due.job for due in store.take_due()] == [job]
+    known = store.memory()
+
+    with path.with_name(f"{path.name}.lock").open() as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        began = time.monotonic()
+        with pytest.raises(BusyError):
+            store.begin(job)
+        assert store.memory() == known
+        with pytest.raises(BusyError):
+            store.look(clock.now, clock.now)
+        assert time.monotonic() - began < 4  # the voice hears nothing meanwhile
+
+    assert store.begin(job) is (None if restarted else True)
+
+
+def test_a_program_stopped_with_the_lock_holds_nobody_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="stretch", in_minutes=30)
+    path = tmp_path / "state" / "schedule.json"
+    kept = path.read_text(encoding="utf-8")
+    clock.now += 30 * 60
+    monkeypatch.setattr(schedule, "WAIT_S", 0.1)
+    with subprocess.Popen(
+        [sys.executable, "-c", HOLDS, f"{path}.lock"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as other:
+        assert other.stdout is not None
+        assert other.stdout.readline() == b"held\n"
+        os.kill(other.pid, signal.SIGSTOP)
+        try:
+            began = time.monotonic()
+            with pytest.raises(OperationError, match="in use by another program"):
+                store.take_due()
+            assert time.monotonic() - began < 2  # the voice hears nothing meanwhile
+            clock.now += POLL_S
+            assert store.take_due() == []  # it goes on listening, and does not wait again
+            for name, args in (("schedule_list", {}), ("schedule_cancel", {"id": "1"})):
+                with pytest.raises(OperationError, match="nothing was changed"):
+                    _run(ops, name, **args)
+            assert ops.cancel_summary({"id": "1"}) == "cancel job number 1"
+            assert path.read_text(encoding="utf-8") == kept
+        finally:
+            other.kill()
+
+    clock.now += PAUSE_DUE_S
+    (due,) = store.take_due()  # nothing was lost, and it says how late it is
+    assert (due.job.text, due.late_s) == ("stretch", POLL_S + PAUSE_DUE_S)
+    store.add({"text": "tea", "in_seconds": 1})
+    clock.now += POLL_S
+    assert [due.job.text for due in store.take_due()] == ["tea"]  # at once again

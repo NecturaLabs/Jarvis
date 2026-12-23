@@ -278,7 +278,7 @@ def _numbers(run: str) -> Generator[str]:
     spaced, start = run.split(" "), 0
     while start < len(spaced):
         after = start + 1
-        for end in range(len(spaced), start, -1):
+        for end in range(min(len(spaced), start + most), start, -1):  # each group has a digit
             part = " ".join(spaced[start:end])
             number = re.sub(r"[ -]", "", part)
             if _CARD_DIGITS["least"] <= len(number) <= most and part.strip("-") == part:
