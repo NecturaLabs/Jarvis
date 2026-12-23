@@ -256,6 +256,20 @@ def test_the_owners_look_ups_are_judged_only_for_people_in_a_call(
     assert web.left == ([] if checks else ["bad herons"])
 
 
+def test_what_an_unjudged_search_listed_is_judged_for_people_in_a_call(
+    served: Served, web: Web
+) -> None:
+    served.store.allow_discord(ACCOUNT, permitted=True, owner=True)
+    assert _asks(served, SEARCH, query="tides")["ok"]
+    assert not web.judged
+    assert _asks(served, READ, url=LISTED, callers=True)["ok"]
+    assert len(web.judged) == 1
+    # What was searched for them is theirs to open.
+    assert _asks(served, SEARCH, query="tides", callers=True)["ok"]
+    assert _asks(served, READ, url=LISTED, callers=True)["ok"]
+    assert len(web.judged) == 2
+
+
 def test_a_user_is_judged_whoever_they_say_asks(served: Served, web: Web) -> None:
     for callers in (True, False):
         assert not _asks(served, SEARCH, query="bad herons", callers=callers)["ok"]

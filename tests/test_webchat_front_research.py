@@ -305,6 +305,13 @@ def test_the_owner_is_judged_only_for_people_in_a_call(two: Two) -> None:
     assert '"ok": false' in said
 
 
+def test_what_an_unjudged_search_listed_is_judged_for_people_in_a_call(two: Two) -> None:
+    two.same(SEARCH, {"query": "tides"}, "owner")
+    assert not two.webs[1].judged
+    two.same(READ, {"url": LISTED, "callers": True}, "owner")
+    assert len(two.webs[1].judged) == 1
+
+
 def test_a_search_with_a_secret_or_an_address_is_not_handed_to_the_reader(two: Two) -> None:
     for path, query in (
         (SEARCH, f"what is {KEY}"),

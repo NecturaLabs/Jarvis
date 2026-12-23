@@ -122,6 +122,7 @@ The gateway judges what a signed-in computer looks up: `jarvis-web` in `api/gate
 the address, so the words come from that computer's last model call: what the user said since the last finished answer. `contracts/cases/request_words.json` holds both languages to one result, and `jarvis-web` also
 sends them with its question for a turn of the model. Each server
 keeps them for five minutes, in memory only and in no log, with the addresses that its allowed searches listed.
+A search that nobody judged, because it was the owner's own, adds none.
 A client that is changed can send other words, or none. That is accepted, because the look-up itself is judged as it is. A look-up that says it is for people in
 a call (`"callers": true`, [ADR 0078](0078-callers-talk-to-the-terminal-client.md)) is judged on the owner's account, too.
 

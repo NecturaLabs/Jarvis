@@ -387,7 +387,7 @@ impl Api {
             return Ok(nothing(FAILED));
         };
         let listed: Vec<String> = serde_json::from_value(said["listed"].take()).unwrap_or_default();
-        if !listed.is_empty() {
+        if judge.is_some() && !listed.is_empty() {
             set.recent.lists(asker.computer, listed);
         }
         let mut answer = json!({"ok": ok, "text": text});
