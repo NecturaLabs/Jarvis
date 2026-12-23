@@ -11,7 +11,7 @@ use std::{
         fd::{AsFd, AsRawFd as _, OwnedFd},
         unix::{
             ffi::OsStrExt as _,
-            fs::{DirBuilderExt as _, PermissionsExt as _},
+            fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _},
         },
     },
     path::{Path, PathBuf},
@@ -19,7 +19,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use rustix::fs::{AtFlags, CWD, Dir, Mode, OFlags, openat, renameat, unlinkat};
+use rustix::{
+    fs::{AtFlags, CWD, Dir, Mode, OFlags, openat, renameat, unlinkat},
+    process::geteuid,
+};
 
 /// The part of a private folder that its work gets to see.
 const INNER: &str = "job";
@@ -31,6 +34,17 @@ const LONGEST: Duration = Duration::from_secs(60);
 /// Makes a folder that only the user may enter, and those on the way to it.
 pub fn make(folder: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(folder)
+}
+
+/// Makes a folder that only the user may enter, with those above it, and takes the rights of others
+/// away from one that is there. Somebody else's stays as it is.
+pub fn private_folder(folder: &Path) -> io::Result<()> {
+    make(folder)?;
+    let found = fs::metadata(folder)?;
+    if found.uid() == geteuid().as_raw() && found.mode() & 0o077 != 0 {
+        fs::set_permissions(folder, Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 /// A new folder with a name of its own. It goes, with all in it, when this is dropped.

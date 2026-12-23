@@ -134,6 +134,29 @@ impl Kept {
         })
         .unwrap_or_default()
     }
+
+    /// The start of a transcript, at most `most` bytes of it, without a line that goes on after them.
+    /// Nothing when it cannot be read.
+    pub fn start(&self, session: &Session, most: u64) -> Vec<u8> {
+        let name = format!("{}.{}", session.name, session.ending);
+        let folder = self.folder.as_ref();
+        let file = folder.and_then(|folder| open_regular_in(folder, OsStr::new(&name), false).ok());
+        let read = |file: File| {
+            let mut text = Vec::new();
+            if session.ending == COLD {
+                text = thawed(&packed(file)?, &|| false).0?;
+            } else {
+                file.take(most + 1).read_to_end(&mut text).ok()?;
+            }
+            let most = usize::try_from(most).unwrap_or(usize::MAX);
+            if text.len() > most {
+                let end = text[..most].iter().rposition(|byte| *byte == b'\n');
+                text.truncate(end.map_or(0, |end| end + 1));
+            }
+            Some(text)
+        };
+        file.and_then(read).unwrap_or_default()
+    }
 }
 
 /// What was read of a transcript.

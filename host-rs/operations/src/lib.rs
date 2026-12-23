@@ -14,9 +14,12 @@ pub mod pc;
 mod reading;
 pub mod web;
 
-pub use contract::{always_offered, names, needing};
+pub use contract::{INDEX, always_offered, names};
+pub use given::part;
 pub use groups::{Group, core, groups};
-pub use offer::{Ask, Channel, Front, Limits, There, Voice, of_music, of_web, offered};
+pub use offer::{
+    Ask, Channel, Front, Limits, There, VIEWS, Voice, of_music, of_web, offered, unknown_classes,
+};
 pub use operation::Operation;
 
 #[cfg(test)]
