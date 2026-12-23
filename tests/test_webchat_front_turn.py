@@ -10,7 +10,7 @@ import signal
 import sqlite3
 import threading
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Self, override
 
@@ -132,6 +132,14 @@ class _Serves:
         headers = dict(line.split(": ", 1) for line in head.split("\r\n")[1:])
         del headers["Content-Length"]
         return httpx.get(f"http://127.0.0.1:{self.side.port}{path}", headers=headers)
+
+    def keeps(self, request: str) -> bool:
+        """Whether the reply of a request is in its chat, also of one that a restart cut."""
+        find = "SELECT 1 FROM turn_link WHERE request = ?"
+        with closing(sqlite3.connect(self.kept / "chat.sqlite3")) as db:
+            with suppress(sqlite3.OperationalError):  # no reply was ever kept
+                return db.execute(find, [request]).fetchone() is not None
+            return False
 
     def _spends(self, profile: str, spent: Spent) -> None:
         assert profile == self.profile
@@ -411,7 +419,7 @@ def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str, told
             if step == "an answer":
                 assert waits.wait(20)
             os.kill(front.pid, signal.SIGKILL)
-        assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+        assert wait_until(lambda: server.keeps(page.request), 30)
         chat = server.gets(f"/api/chat?chat={page.chat}", "owner")
         assert chat.status_code == 200, chat.text
         assert (server.workspace / "done.txt").read_text() == "once\n"
@@ -513,7 +521,7 @@ def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
                 os.kill(front.pid, signal.SIGKILL)
             else:
                 assert page.end()["text"].endswith("It is noon.")
-        assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+        assert wait_until(lambda: server.keeps(page.request), 30)
         assert _judged(server) == 2
 
 
@@ -608,9 +616,103 @@ def test_a_change_of_a_site_that_a_restart_cut_is_not_made_again(
                 claims = "UPDATE site_turn SET claimed = ? WHERE run = ?"
                 assert db.execute(claims, [was != "ready", page.request]).rowcount == 1
             os.kill(front.pid, signal.SIGKILL)
-        assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+        assert wait_until(lambda: server.keeps(page.request), 30)
         told = server.gets(f"/api/chat?chat={server.chat}", "owner").json()["messages"][-1]
         assert told["content"].endswith("It is offline.\n\n" + says)
         rows = server.gets("/api/sites", "owner").json()["sites"]
         assert [row["revision"] for row in rows] == ([] if was == "made" else [site["revision"]])
         assert server.gets(site["url"], "owner").status_code == (404 if was == "made" else 200)
+
+
+def _makes_a_site(server: _Serves, comes: Callable[[], None]) -> pytest.MonkeyPatch:
+    """Have the next request make a site. `comes` is called as it is asked whether all is done."""
+    (server.workspace / "tides").mkdir(parents=True)
+    (server.workspace / "tides" / "index.html").write_text(PAGE)
+    server.model.scope = allows("CHANGE", site="build")
+    server.model.answers = [
+        called("browser_preview", path="tides/index.html"),
+        called("site_manage", action="build", path="tides", title="Tides"),
+        said("Your site is ready."),
+        called("site_completion", complete=True) | {"content": None},
+        said("Tides"),
+    ]
+    patch = pytest.MonkeyPatch()
+    patch.setattr(server.model, "comes", lambda count: comes() if count == 5 else None)
+    return patch
+
+
+def _memory(server: _Serves) -> dict[str, Any]:
+    """What the next request is told of the last one."""
+    with closing(sqlite3.connect(server.kept / "chat.sqlite3")) as db:
+        last = "SELECT snapshot FROM turn_memory ORDER BY turn DESC"
+        return json.loads(db.execute(last).fetchone()[0])
+
+
+def test_a_reply_stays_when_nobody_knows_how_its_site_ended(tmp_path: Path) -> None:
+    with _serving(tmp_path, rust=True) as server:
+
+        def breaks() -> None:
+            with closing(sqlite3.connect(server.side.site.root / "sites.sqlite3")) as db, db:
+                db.execute("DROP TABLE site_turn")
+
+        patch = _makes_a_site(server, breaks)
+        with server.page(SITE_WORDS) as page:
+            done = page.end()
+        patch.undo()
+        assert done["type"] == "done", done
+        assert done["text"].endswith("Your site is ready.\n\n" + SAID["unconfirmed"])
+        # The next request knows what this one did and where its text came from.
+        assert "unfinished" not in _memory(server)
+        assert wait_until(lambda: not server.model.answers)
+
+
+def test_no_site_is_made_for_a_request_that_nobody_follows(tmp_path: Path) -> None:
+    with _serving(tmp_path, rust=True) as server:
+        keepers: list[Any] = []
+        follows = FrontTurn.reply
+
+        def reply(turn: FrontTurn, *args: Any, **more: Any) -> str:  # ruff: ignore[any-type] - passed on
+            keepers.append(turn.front)
+            return follows(turn, *args, **more)
+
+        sites = sqlite3.connect(server.side.site.root / "sites.sqlite3", check_same_thread=False)
+
+        def holds() -> None:
+            sites.execute("BEGIN IMMEDIATE")  # the change waits for this
+            threading.Thread(target=leaves).start()
+
+        def leaves() -> None:
+            time.sleep(1.5)  # by now the reply is done
+            keepers[0].say("over", timings=None, failed="KeyError")
+            time.sleep(0.5)
+            sites.rollback()
+
+        patch = _makes_a_site(server, holds)
+        patch.setattr(FrontTurn, "reply", reply)
+        with closing(sites), server.page(SITE_WORDS) as page:
+            page.until("started")
+            assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+        patch.undo()
+        assert not server.gets("/api/sites", "owner").json()["sites"]
+
+
+def test_a_stop_after_a_site_was_made_does_not_hide_it(tmp_path: Path) -> None:
+    with _serving(tmp_path, rust=True) as server, pytest.MonkeyPatch.context() as patch:
+        ends = FrontTurn.reply
+
+        def reply(turn: FrontTurn, *args: Any, **more: Any) -> str:  # ruff: ignore[any-type] - passed on
+            told = ends(turn, *args, **more)
+            server.posts("/api/stop", {"request": page.request})
+            assert wait_until(more["cancelled"])
+            return told
+
+        patch.setattr(FrontTurn, "reply", reply)
+        made = _makes_a_site(server, lambda: None)
+        with server.page(SITE_WORDS) as page:
+            assert page.end()["type"] == "stopped"
+        made.undo()
+        server.model.answers.clear()
+        site = server.gets("/api/sites", "owner").json()["sites"][0]
+        chat = server.gets(f"/api/chat?chat={page.chat}", "owner").json()["messages"][-1]
+        assert chat["content"].endswith(f"[Open site]({SITE}{site['url']}) · private · revision 1")
+        assert site["url"] in _memory(server)["reply"]

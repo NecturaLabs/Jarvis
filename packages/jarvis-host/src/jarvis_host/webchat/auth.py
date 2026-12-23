@@ -11,7 +11,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, ClassVar, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 from urllib.parse import urlencode
 
 import httpx
@@ -31,6 +31,8 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
+# The tables of the file, and the columns that one of an earlier release may lack.
+_MADE: dict[str, list[Any]] = contract.accounts()["access"]
 DISCORD = re.compile(contract.PATTERNS["discord_id"])
 EMAIL = re.compile(contract.PATTERNS["email"])
 EMAIL_HASH = re.compile(r"[0-9a-f]{64}")
@@ -145,61 +147,7 @@ class AuthStore(BrowserSessions):
             if not ready:
                 with db:
                     write_ahead(db)
-                    db.executescript("""
-                        CREATE TABLE IF NOT EXISTS email_access (
-                            email TEXT PRIMARY KEY, permitted INTEGER NOT NULL,
-                            owner INTEGER NOT NULL,
-                            invited_at INTEGER NOT NULL DEFAULT 0
-                        );
-                        CREATE TABLE IF NOT EXISTS discord_access (
-                            principal TEXT PRIMARY KEY, owner INTEGER NOT NULL,
-                            invited_at INTEGER NOT NULL DEFAULT 0
-                        );
-                        CREATE TABLE IF NOT EXISTS email_account (
-                            email TEXT NOT NULL REFERENCES email_access(email),
-                            provider TEXT NOT NULL, principal TEXT NOT NULL UNIQUE,
-                            profile TEXT NOT NULL,
-                            name TEXT NOT NULL, avatar TEXT NOT NULL,
-                            joined_at INTEGER NOT NULL DEFAULT 0,
-                            last_seen_at INTEGER NOT NULL DEFAULT 0,
-                            last_activity_at INTEGER NOT NULL DEFAULT 0,
-                            last_activity TEXT NOT NULL DEFAULT '',
-                            PRIMARY KEY (email, provider)
-                        );
-                        CREATE INDEX IF NOT EXISTS email_account_profile ON email_account(profile);
-                        CREATE TABLE IF NOT EXISTS flow (
-                            state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires INTEGER NOT NULL
-                        );
-                        CREATE TABLE IF NOT EXISTS email_session (
-                            token TEXT PRIMARY KEY,
-                            principal TEXT NOT NULL,
-                            expires INTEGER NOT NULL,
-                            FOREIGN KEY (principal) REFERENCES email_account(principal)
-                        );
-                        CREATE INDEX IF NOT EXISTS email_session_principal
-                            ON email_session(principal);
-                        CREATE TABLE IF NOT EXISTS session_browser (
-                            token TEXT PRIMARY KEY
-                                REFERENCES email_session(token) ON DELETE CASCADE,
-                            name TEXT NOT NULL, system TEXT NOT NULL, seen INTEGER NOT NULL
-                        );
-                        CREATE TABLE IF NOT EXISTS session_cookie (
-                            token TEXT PRIMARY KEY
-                                REFERENCES email_session(token) ON DELETE CASCADE,
-                            until INTEGER NOT NULL
-                        );
-                        -- A sign-in from before this table has a cookie that ends with it.
-                        INSERT OR IGNORE INTO session_cookie
-                            SELECT token, expires FROM email_session;
-                        CREATE VIEW IF NOT EXISTS approved_email AS
-                            SELECT email FROM email_access WHERE permitted = 1
-                            UNION
-                            SELECT a.email FROM email_account a
-                            JOIN discord_access d ON d.principal = a.principal;
-                        CREATE VIEW IF NOT EXISTS approved_profile AS
-                            SELECT DISTINCT a.profile FROM email_account a
-                            JOIN approved_email e ON e.email = a.email;
-                        """)
+                    db.executescript(";\n".join(_MADE["tables"]))
                     self._ensure_columns(db)
                 info = resolved.stat()
                 with _READY_LOCK:
@@ -216,16 +164,8 @@ class AuthStore(BrowserSessions):
 
     @staticmethod
     def _ensure_columns(db: sqlite3.Connection) -> None:
-        migrations = (
-            ("email_access", "invited_at", "INTEGER NOT NULL DEFAULT 0"),
-            ("discord_access", "invited_at", "INTEGER NOT NULL DEFAULT 0"),
-            ("email_account", "joined_at", "INTEGER NOT NULL DEFAULT 0"),
-            ("email_account", "last_seen_at", "INTEGER NOT NULL DEFAULT 0"),
-            ("email_account", "last_activity_at", "INTEGER NOT NULL DEFAULT 0"),
-            ("email_account", "last_activity", "TEXT NOT NULL DEFAULT ''"),
-        )
         existing: dict[str, set[str]] = {}
-        for table, column, spec in migrations:
+        for table, column, spec in _MADE["columns"]:
             cols = existing.get(table)
             if cols is None:
                 cols = {str(r[1]) for r in db.execute(f"PRAGMA table_info({table})").fetchall()}

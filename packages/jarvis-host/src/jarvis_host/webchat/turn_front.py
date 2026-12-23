@@ -262,6 +262,7 @@ class FrontTurn:
         turn.memory, turn.summary = said.get("memory"), said.get("summary")
         turn.current = said.get("web_state")
         turn.site = said.get("site") or {}
+        turn.changed = said["text"] if said.get("is_changed") else ""
         stats.update(said.get("stats") or {})
         match said.get("end"):
             case "reply":

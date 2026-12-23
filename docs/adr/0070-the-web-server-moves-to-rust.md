@@ -424,6 +424,20 @@ still runs the tools beside the engine. It asks for the engine's part on the soc
 - **When either side ends,** the engine and its tools end with it, and the next program goes on from the checkpoint, as before.
 - **Python answers requests itself** only when the program could not be started.
 
+## Amendment (2026-12-23): `jarvisctl webchat` works on the same files in Rust
+
+`jarvisctl webchat` answers in Rust, but for `serve`: `allow`, `revoke`, `tier`, `usage`, `reset-usage`, `maintenance`
+and `filter`. The rules about accounts, tiers and use moved from `jarvis-web` to the library `host-rs/accounts`, which
+both programs use.
+
+- `jarvisctl` works on a site that has never run, so Rust makes and completes the tables of `access.sqlite3` and
+  `usage.sqlite3`, too. Python and Rust read them from `contracts/accounts.json`. The program that serves still
+  makes none; the Python server does that before it starts it.
+- A server that runs is not told of a change. It reads the same files, so its next request goes by it.
+- The page and the command take back access differently, as before. The page takes back a person, and never an
+  owner. The command takes back the one approval it names, an owner's too; what else was approved of that person stays.
+- Making the tables, a tier for all profiles of a person and a reset are one transaction each.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

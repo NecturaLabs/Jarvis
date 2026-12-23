@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from jarvis import contract
 from jarvis.config_testers import TestersConfig, TierLimits
@@ -31,40 +31,8 @@ HOUR: int = contract.LIMITS["usage_window"]["transfer_s"]
 FIVE_HOURS: int = contract.LIMITS["usage_window"]["five_hours_s"]
 WEEK: int = contract.LIMITS["usage_window"]["week_s"]
 MAX_TOKENS_A_CALL = 10_000_000  # what one call may report: more is a damaged count, not a call
-_SCHEMA = (
-    (
-        "CREATE TABLE IF NOT EXISTS account ("
-        "profile TEXT PRIMARY KEY, tier TEXT, paused INTEGER NOT NULL DEFAULT 0, "
-        "five_start REAL, five_used INTEGER NOT NULL DEFAULT 0, "
-        "week_anchor REAL, week_start REAL, week_used INTEGER NOT NULL DEFAULT 0, "
-        "upload_start REAL, upload_used INTEGER NOT NULL DEFAULT 0, "
-        "download_start REAL, download_used INTEGER NOT NULL DEFAULT 0)"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS call ("
-        "id INTEGER PRIMARY KEY, at REAL NOT NULL, profile TEXT NOT NULL, device TEXT NOT NULL, "
-        "channel TEXT NOT NULL, prompt INTEGER NOT NULL, completion INTEGER NOT NULL, "
-        "cached INTEGER NOT NULL, counted INTEGER NOT NULL)"
-    ),
-    "CREATE INDEX IF NOT EXISTS call_profile ON call (profile, at)",
-    (
-        "CREATE TABLE IF NOT EXISTS transfer ("
-        "id INTEGER PRIMARY KEY, at REAL NOT NULL, profile TEXT NOT NULL, "
-        "direction TEXT NOT NULL, bytes INTEGER NOT NULL, source TEXT NOT NULL)"
-    ),
-    "CREATE INDEX IF NOT EXISTS transfer_profile ON transfer (profile, at)",
-    (
-        "CREATE TABLE IF NOT EXISTS change ("
-        "id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL, profile TEXT NOT NULL, "
-        "action TEXT NOT NULL, detail TEXT NOT NULL)"
-    ),
-)
-_ACCOUNT_MIGRATIONS: tuple[tuple[str, str], ...] = (
-    ("upload_start", "REAL"),
-    ("upload_used", "INTEGER NOT NULL DEFAULT 0"),
-    ("download_start", "REAL"),
-    ("download_used", "INTEGER NOT NULL DEFAULT 0"),
-)
+# The tables of the file, and the columns that one of an earlier release may lack.
+_MADE: dict[str, list[Any]] = contract.accounts()["usage"]
 _RESETS: dict[str, str] = {
     "all": (
         "UPDATE account SET five_start = NULL, five_used = 0, week_used = 0, "
@@ -287,12 +255,12 @@ class UsageStore:
             with suppress(OSError):
                 self.file.chmod(0o600)
             write_ahead(db)
-            for statement in _SCHEMA:
+            for statement in _MADE["tables"]:
                 db.execute(statement)
             columns = {row[1] for row in db.execute("PRAGMA table_info(account)").fetchall()}
-            for name, kind in _ACCOUNT_MIGRATIONS:
+            for table, name, kind in _MADE["columns"]:
                 if name not in columns:
-                    db.execute(f"ALTER TABLE account ADD COLUMN {name} {kind}")
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db

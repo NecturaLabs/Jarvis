@@ -11,31 +11,23 @@ use super::{
     sites,
 };
 use crate::{
-    runs::engine::{Begun, Proposal, Sites},
+    runs::engine::{Begun, Proposal, Receipt, Sites},
     store::sites::Site,
 };
 
 const SAID: Json = TEXTS.at("site_receipt");
 
-/// What the reply says of it.
-#[derive(Debug, Default, PartialEq)]
-pub struct Receipt {
-    pub text: String,
-    /// The site that is online now, for the card of the reply.
-    pub site: Option<Value>,
-}
-
 fn says(name: &str) -> Receipt {
     Receipt {
         text: SAID.at(name).words().to_owned(),
-        site: None,
+        ..Receipt::default()
     }
 }
 
 fn unchanged(said: &Said) -> Receipt {
     Receipt {
         text: SAID.at("unchanged").words().replace("{why}", &said.words()),
-        site: None,
+        ..Receipt::default()
     }
 }
 
@@ -60,15 +52,8 @@ impl Sites for Api {
         })
     }
 
-    fn end(&self, asked: &Proposal) -> anyhow::Result<(String, Option<Value>)> {
-        let receipt = self.changes_for_turn(asked)?;
-        Ok((receipt.text, receipt.site))
-    }
-}
-
-impl Api {
-    /// Makes the change that a request proposed, once and only as the user saw it.
-    fn changes_for_turn(&self, asked: &Proposal) -> anyhow::Result<Receipt> {
+    /// Makes it once, and only as the user saw it.
+    fn end(&self, asked: &Proposal) -> anyhow::Result<Receipt> {
         if asked.has_words_left {
             return Ok(says("waiting"));
         }
@@ -79,7 +64,7 @@ impl Api {
         if !sites.claim(&asked.profile, &asked.request)? {
             return Ok(says("unconfirmed"));
         }
-        let is_stopped = || asked.stop.is_set();
+        let is_stopped = &*asked.is_stopped;
         if is_stopped() {
             return Ok(Receipt::default());
         }
@@ -106,7 +91,7 @@ impl Api {
         let wish = Wish {
             profile: &asked.profile,
             refusal: &|| Ok(None), // Whoever signs out or loses the site has the request stopped.
-            is_stopped: &is_stopped,
+            is_stopped,
         };
         let id = id.and_then(Value::as_str);
         if action == "stop" {
@@ -115,15 +100,26 @@ impl Api {
                 Err(said) => return Ok(unchanged(&said)),
             };
             let revision = change.get("revision");
-            let done = self.stop_hosting(&site, revision, &is_stopped)?;
-            return Ok(done.map_or_else(|said| unchanged(&said), |()| says("stopped")));
+            let done = self.stop_hosting(&site, revision, is_stopped)?;
+            return Ok(done.map_or_else(
+                |said| unchanged(&said),
+                |()| Receipt {
+                    may_be_made: true,
+                    ..says("stopped")
+                },
+            ));
         }
         match self.proposed(&wish, id, action, change)? {
-            Ok((site, _)) => self.receipt(&site),
+            Ok((site, _)) => Ok(Receipt {
+                may_be_made: true,
+                ..self.receipt(&site)?
+            }),
             Err(said) => Ok(unchanged(&said)),
         }
     }
+}
 
+impl Api {
     fn proposed(
         &self,
         wish: &Wish<'_>,
@@ -199,6 +195,7 @@ impl Api {
         Ok(Receipt {
             text,
             site: Some(site),
+            ..Receipt::default()
         })
     }
 }

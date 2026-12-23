@@ -35,6 +35,8 @@ const WORK: Json = LIMITS.at("work");
 /// How often this side shows that it is there.
 const PING: Duration = Duration::from_millis(WORK.at("sign_ms").whole() as u64);
 const SILENT: Duration = Duration::from_millis(WORK.at("silence_ms").whole() as u64);
+/// The longest line of a worker. A whole chat with its pictures and a checkpoint is far below it.
+const LONGEST_LINE: usize = 512 * 1024 * 1024;
 
 /// What is asked for.
 #[derive(Serialize)]
@@ -190,6 +192,7 @@ pub struct Work {
     out: OwnedWriteHalf,
     /// The line that is read.
     line: Vec<u8>,
+    longest: usize,
     /// When the worker last said something.
     heard: Instant,
 }
@@ -201,6 +204,7 @@ impl Work {
             lines: BufReader::new(lines),
             out,
             line: Vec::new(),
+            longest: LONGEST_LINE,
             heard: Instant::now(),
         };
         work.write(asked).await?;
@@ -228,6 +232,9 @@ impl Work {
             self.heard = Instant::now();
             let end = piece.iter().position(|byte| *byte == b'\n');
             let taken = end.map_or(piece.len(), |end| end + 1);
+            if self.line.len() + taken > self.longest {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             self.line.extend_from_slice(&piece[..taken]);
             self.lines.consume(taken);
             if end.is_none() {
@@ -267,6 +274,7 @@ impl Work {
         engaged: &mut Option<Engaged<'a>>,
     ) -> io::Result<Over> {
         let (mut is_stopped, mut wants, mut ahead) = (false, false, None);
+        let mut has_begun = false;
         let mut pings = pings();
         loop {
             tokio::select! {
@@ -321,19 +329,23 @@ impl Work {
                     Said::Checkpoint(Checkpoint { at, state }) => {
                         hears.checkpoint(state).await;
                         self.write(&Tells::Kept { at }).await?;
+                        if let Some(engaged) = engaged {
+                            engaged.saved();
+                        }
                     }
                     Said::Reads => inbox.read(),
                     Said::Ending => ticket.ends(),
                     Said::Title(title) => hears.title(title),
                     Said::Over(over) => return Ok(over),
-                    Said::Engine(asked) if engaged.is_none() => {
+                    Said::Engine(asked) if !has_begun && asked.asked.is_for(ticket) => {
+                        has_begun = true; // What a request does is not done twice.
                         let turns = Arc::new(ticket.calls());
                         let began = begin(engines, *asked, turns, inbox, ticket.stop.clone());
                         *engaged = Some(began.map_err(|_| io::ErrorKind::InvalidData)?);
                     }
                     Said::Took => {
-                        if let Some(engaged) = engaged {
-                            engaged.kept();
+                        if engaged.as_mut().is_some_and(|engaged| !engaged.kept()) {
+                            return Err(io::ErrorKind::InvalidData.into());
                         }
                     }
                     Said::Watched(answer) => {
@@ -525,6 +537,21 @@ mod tests {
             let read = timeout(Duration::from_secs(10), self.0.read_line(&mut line));
             assert!(read.await.unwrap().unwrap() > 0, "the program ended");
             serde_json::from_str(&line).unwrap()
+        }
+
+        /// The next line that says more than that the program is there, and none once that is gone.
+        async fn answer(&mut self) -> Option<Value> {
+            loop {
+                let mut line = String::new();
+                let read = timeout(Duration::from_secs(10), self.0.read_line(&mut line));
+                if read.await.unwrap().ok()? == 0 {
+                    return None;
+                }
+                let said: Value = serde_json::from_str(&line).unwrap();
+                if said["say"] != "here" {
+                    return Some(said);
+                }
+            }
         }
     }
 
@@ -853,6 +880,129 @@ mod tests {
             };
             let ((), ended) = tokio::join!(plays, waits(how, work));
             assert!(ended.is_ok(), "{how}");
+        }
+    }
+
+    /// What the worker asks of the engine for the request `own`. `script` stands for the engine.
+    fn engine_line(folder: &Path, account: &str, request: &str, script: Option<&str>) -> Value {
+        let at = |name: &str| folder.join(name);
+        let command = ["/bin/sh", "-c", script.unwrap_or_default()];
+        let server = json!({
+            "is_usable": script.is_some(),
+            "engine": {"command": [command, true]},
+            "tools": {"command": command},
+            "modules": folder,
+            "model": {
+                "address": "http://127.0.0.1:9/v1", "key": "", "patience_s": 1.0, "connect_s": 1.0,
+                "is_remote": false, "certificates": "",
+            },
+            "served": {
+                "name": "m", "temperature": null, "thinking_temperature": null, "logit_bias": {},
+                "efforts": {}, "patience_s": 1.0,
+            },
+            "shown": {"private": [], "receipt_label": "Done", "receipt": "^$"},
+            "chat": {}, "coding": {}, "shell_s": 1, "setup": {}, "log_level": "INFO",
+            "filters": at("filters"),
+            "folders": [at("home"), at("home/config"), at("home/state"), at("home/data")],
+        });
+        let asked = json!({
+            "profile": at("profiles").join(account), "workspace": at("workspaces").join(account),
+            "request": request, "logged": "", "account": "", "session": "20261222-101500-aaaaaa",
+            "words": "When is high water?", "history": [], "summary": null, "pictures": [],
+            "effort": "", "sees": false, "window": null, "resume": null, "goes_on": false,
+            "web_state": "", "sites": [], "is_owner": false, "watches": false, "todos": null,
+        });
+        json!({"say": "engine", "asked": asked, "server": server})
+    }
+
+    /// How a request of the account `own` ends whose worker does what `plays` says.
+    async fn ends<F: Future<Output = Worker>>(plays: impl FnOnce(Worker) -> F) -> io::ErrorKind {
+        let engines = unasked();
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        let own = ticket(&Line::new(1), "own").await;
+        let (inbox, mut heard) = (Inbox::default(), Heard::default());
+        let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+        worker.hear().await;
+        let plays = async { drop(plays(worker).await) };
+        let works = async {
+            let over = work.run(&own, &inbox, &mut heard, &engines).await;
+            drop(work); // its end is what the worker hears of it
+            over
+        };
+        let ((), over) = tokio::join!(plays, works);
+        over.err().unwrap().kind()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worker_has_the_engine_do_its_own_request_and_that_once() {
+        let folder = Path::new("/nonexistent");
+        let ended = |line: Value| async move {
+            let kind = ends(|mut worker| async move {
+                worker.say(&line).await;
+                worker.answer().await;
+                worker
+            });
+            kind.await
+        };
+        let own = engine_line(folder, "own", "own", None);
+        assert_eq!(ended(own.clone()).await, io::ErrorKind::UnexpectedEof);
+        let mut mixed = own.clone();
+        mixed["asked"]["workspace"] = json!(folder.join("workspaces/other"));
+        for line in [
+            engine_line(folder, "other", "own", None),
+            engine_line(folder, "own", "other", None),
+            mixed,
+        ] {
+            assert_eq!(ended(line).await, io::ErrorKind::InvalidData);
+        }
+        let twice = ends(|mut worker| async move {
+            worker.say(&own).await;
+            assert_eq!(worker.answer().await.unwrap()["end"], "model");
+            worker.say(&own).await;
+            worker.answer().await;
+            worker
+        });
+        assert_eq!(twice.await, io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_engine_goes_on_only_once_its_checkpoint_was_kept() {
+        for is_kept in [true, false] {
+            let folder = super::super::files::Scratch::new();
+            for name in ["profiles/own/state/jarvis", "workspaces/own"] {
+                std::fs::create_dir_all(folder.0.join(name)).unwrap();
+            }
+            let line = engine_line(&folder.0, "own", "own", Some("cat > /dev/null"));
+            let kind = ends(|mut worker| async move {
+                worker.say(&line).await;
+                let told = worker.answer().await.unwrap();
+                assert_eq!(told["kind"], "checkpoint", "{told}");
+                if is_kept {
+                    let state = json!({"say": "checkpoint", "at": 1, "state": told["value"]});
+                    worker.say(&state).await;
+                    assert_eq!(worker.answer().await.unwrap()["say"], "kept");
+                }
+                worker.say(&json!({"say": "took"})).await;
+                worker
+            });
+            let how = [io::ErrorKind::InvalidData, io::ErrorKind::UnexpectedEof];
+            assert_eq!(kind.await, how[usize::from(is_kept)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_without_an_end_is_not_kept_for_ever() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        for (longest, kind) in [
+            (99, io::ErrorKind::InvalidData),
+            (100, io::ErrorKind::UnexpectedEof),
+        ] {
+            let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+            worker.hear().await;
+            work.longest = longest;
+            worker.1.write_all(&[b' '; 100]).await.unwrap();
+            drop(worker);
+            assert_eq!(waits("rest", work).await.unwrap_err().kind(), kind);
         }
     }
 

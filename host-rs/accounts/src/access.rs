@@ -5,10 +5,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use jarvis_records::bytes::{hashed, token};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
-use super::{Db, hashed, limit, now, token};
+use super::{Db, MADE, limit, now};
 use crate::words::{Patterns, TEXTS, lower, strip};
 
 /// A session ends when it is unused for so long.
@@ -102,6 +103,11 @@ pub struct Access {
 }
 
 impl Access {
+    /// Makes the file and its tables, or adds what one of an earlier release lacks.
+    pub fn prepare(&self) -> anyhow::Result<()> {
+        self.db.prepare(&MADE.access)
+    }
+
     /// The account behind a session that is current and still approved. The session then lasts
     /// from now on.
     pub fn session(&self, key: &str) -> anyhow::Result<Option<Identity>> {
@@ -492,46 +498,88 @@ impl Access {
         Ok(listed.into_iter().map(|(_, listed)| listed).collect())
     }
 
-    /// Approves an account. Returns its ID on the list and whether it was there before, or
-    /// `None` when what was typed is no account of that provider.
-    pub fn approve(&self, provider: &str, typed: &str) -> anyhow::Result<Option<(String, bool)>> {
+    /// The ID on the access list of what was typed: the hash of an email, or a Discord ID.
+    fn named(&self, provider: &str, typed: &str) -> Option<String> {
         let typed = strip(typed);
-        let (table, id, known, statement) = match provider {
-            "google" => {
-                let Some(email) = self.patterns.email(typed) else {
-                    return Ok(None);
-                };
-                (
-                    "email_access",
-                    hashed(&email),
-                    "email = ? AND permitted = 1",
-                    "INSERT INTO email_access (email, permitted, owner, invited_at) \
-                     VALUES (?, 1, 0, ?) \
-                     ON CONFLICT(email) DO UPDATE SET permitted = 1, \
-                     invited_at = CASE WHEN email_access.permitted = 0 \
-                     OR email_access.invited_at = 0 \
-                     THEN excluded.invited_at ELSE email_access.invited_at END",
-                )
-            }
-            "discord" if self.patterns.is_discord(typed) => (
-                "discord_access",
-                typed.to_owned(),
-                "principal = ?",
-                "INSERT INTO discord_access (principal, owner, invited_at) VALUES (?, 0, ?) \
-                 ON CONFLICT(principal) DO UPDATE SET \
+        match provider {
+            "google" => self.patterns.email(typed).map(|email| hashed(&email)),
+            "discord" => self.patterns.is_discord(typed).then(|| typed.to_owned()),
+            _ => None,
+        }
+    }
+
+    /// The profiles of the person behind an approval, none when nobody approved is named, or `None`
+    /// when what was typed is no account of that provider.
+    pub fn profiles_of(&self, provider: &str, typed: &str) -> anyhow::Result<Option<Vec<String>>> {
+        let Some(id) = self.named(provider, typed) else {
+            return Ok(None);
+        };
+        let person = self
+            .db
+            .read(|db| Ok(behind(people(db)?, provider, &id)))?
+            .unwrap_or_default();
+        Ok(Some(person.profiles.into_iter().collect()))
+    }
+
+    /// Approves an account, `as_owner` or as it was. Returns its ID on the list and whether it was
+    /// there before, or `None` when what was typed is no account of that provider.
+    pub fn approve(
+        &self,
+        provider: &str,
+        typed: &str,
+        as_owner: bool,
+    ) -> anyhow::Result<Option<(String, bool)>> {
+        let Some(id) = self.named(provider, typed) else {
+            return Ok(None);
+        };
+        let (known, statement) = if provider == "google" {
+            (
+                "SELECT 1 FROM email_access WHERE email = ? AND permitted = 1",
+                "INSERT INTO email_access (email, permitted, owner, invited_at) \
+                 VALUES (?, 1, ?, ?) \
+                 ON CONFLICT(email) DO UPDATE SET permitted = 1, \
+                 owner = MAX(owner, excluded.owner), \
+                 invited_at = CASE WHEN email_access.permitted = 0 \
+                 OR email_access.invited_at = 0 \
+                 THEN excluded.invited_at ELSE email_access.invited_at END",
+            )
+        } else {
+            (
+                "SELECT 1 FROM discord_access WHERE principal = ?",
+                "INSERT INTO discord_access (principal, owner, invited_at) VALUES (?, ?, ?) \
+                 ON CONFLICT(principal) DO UPDATE SET owner = MAX(owner, excluded.owner), \
                  invited_at = CASE WHEN discord_access.invited_at = 0 \
                  THEN excluded.invited_at ELSE discord_access.invited_at END",
-            ),
-            _ => return Ok(None),
+            )
         };
         let already = self.db.change(|db| {
-            let already = db
-                .prepare(&format!("SELECT 1 FROM {table} WHERE {known}"))?
-                .exists([&id])?;
-            db.execute(statement, params![id, now()])?;
+            let already = db.prepare(known)?.exists([&id])?;
+            db.execute(statement, params![id, as_owner, now()])?;
             Ok(already)
         })?;
         Ok(Some((id, already)))
+    }
+
+    /// Takes back one approval, an owner's too, and ends the sessions of the profiles it let in. What
+    /// else was approved of that person stays. False when what was typed is no account.
+    ///
+    /// Only the command on the server does this. The page takes back a person (`revoke`).
+    pub fn withdraw(&self, provider: &str, typed: &str) -> anyhow::Result<bool> {
+        let Some(id) = self.named(provider, typed) else {
+            return Ok(false);
+        };
+        self.db.change(|db| {
+            let email = match provider {
+                "google" => Some(id.clone()),
+                _ => email_of(db, &id)?,
+            };
+            take_back(db, provider, &id)?;
+            match email {
+                Some(email) => end_sessions(db, &email),
+                None => Ok(()),
+            }
+        })?;
+        Ok(true)
     }
 
     /// Takes back every approval of the person behind one of them, and ends their sessions.
@@ -543,30 +591,21 @@ impl Access {
         asking: &str,
     ) -> anyhow::Result<Result<Vec<String>, Kept>> {
         let target = strip(target);
-        let (id, missing) = match provider {
-            "google" => {
-                let id = if is_hash(target) {
-                    Some(target.to_owned())
-                } else {
-                    self.patterns.email(target).map(|email| hashed(&email))
-                };
-                (id, TEXTS.at("revoke_no_google").words())
-            }
-            "discord" => (
-                self.patterns.is_discord(target).then(|| target.to_owned()),
-                TEXTS.at("revoke_no_discord").words(),
-            ),
-            _ => (None, ""),
+        let id = if provider == "google" && is_hash(target) {
+            Some(target.to_owned())
+        } else {
+            self.named(provider, target)
+        };
+        let missing = if provider == "google" {
+            TEXTS.at("revoke_no_google").words()
+        } else {
+            TEXTS.at("revoke_no_discord").words()
         };
         let Some(id) = id else {
             return Ok(Err(Kept::Invalid));
         };
         self.db.change(|db| {
-            let person = people(db)?.into_iter().find(|person| {
-                let mut approvals = person.approvals.iter();
-                approvals.any(|approval| approval.provider == provider && approval.id == id)
-            });
-            let Some(person) = person else {
+            let Some(person) = behind(people(db)?, provider, &id) else {
                 return Ok(Err(Kept::Missing(missing)));
             };
             if person.owner {
@@ -578,12 +617,7 @@ impl Access {
                 return Ok(Err(Kept::Forbidden(words)));
             }
             for approval in &person.approvals {
-                let statement = if approval.provider == "google" {
-                    "UPDATE email_access SET permitted = 0, owner = 0 WHERE email = ?"
-                } else {
-                    "DELETE FROM discord_access WHERE principal = ?"
-                };
-                db.execute(statement, [&approval.id])?;
+                take_back(db, approval.provider, &approval.id)?;
             }
             for profile in &person.profiles {
                 db.execute(
@@ -602,6 +636,46 @@ fn is_hash(words: &str) -> bool {
         && words
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The person whom one approval lets in.
+fn behind(people: Vec<Person>, provider: &str, id: &str) -> Option<Person> {
+    people.into_iter().find(|person| {
+        let mut approvals = person.approvals.iter();
+        approvals.any(|approval| approval.provider == provider && approval.id == id)
+    })
+}
+
+/// Takes one line off the access list.
+fn take_back(db: &Transaction<'_>, provider: &str, id: &str) -> rusqlite::Result<()> {
+    let statement = if provider == "google" {
+        "UPDATE email_access SET permitted = 0, owner = 0 WHERE email = ?"
+    } else {
+        "DELETE FROM discord_access WHERE principal = ?"
+    };
+    db.execute(statement, [id])?;
+    Ok(())
+}
+
+/// Ends the sessions of every profile that has a sign-in with this email.
+fn end_sessions(db: &Transaction<'_>, email: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "DELETE FROM email_session WHERE principal IN \
+         (SELECT principal FROM email_account WHERE profile IN \
+         (SELECT profile FROM email_account WHERE email = ?))",
+        [email],
+    )?;
+    Ok(())
+}
+
+/// The hash of the email with which a Discord login signed in last.
+fn email_of(db: &Transaction<'_>, principal: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT email FROM email_account WHERE principal = ?",
+        [principal],
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 /// Keeps an approved Discord login with the email it now has. A new email ends the old sessions.
@@ -630,12 +704,7 @@ fn remember_discord_email(
             [key, principal],
         )?;
         if changed > 0 {
-            db.execute(
-                "DELETE FROM email_session WHERE principal IN \
-                 (SELECT principal FROM email_account WHERE profile IN \
-                 (SELECT profile FROM email_account WHERE email = ?))",
-                [previous],
-            )?;
+            end_sessions(db, &previous)?;
             db.execute("DELETE FROM email_session WHERE principal = ?", [principal])?;
         }
     }

@@ -420,6 +420,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl tools` is answered by the Rust program too, in about 10 ms instead of half a second, with the same words and
   exit codes. It says once that Jarvis's own folder cannot be used, no longer repeats which of Omarchy's guides do not fit,
   and does not make the folder only to list the tools.
+- `jarvisctl webchat` is answered by the Rust program too, all but `serve`, in about 10 ms instead of most of a
+  second, with the same words and exit codes. A file that is damaged, or locked for too long, is told in one line.
+  A tier for a person with several sign-ins is set for all of them or for none.
+- `jarvisctl webchat usage` prints each account's name as plain text, and Jarvis Web is open only where no file
+  `maintenance` is, whatever kind of file it is.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.
