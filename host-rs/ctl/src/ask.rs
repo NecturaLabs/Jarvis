@@ -38,7 +38,6 @@ use crate::{
     agent,
     door::{Answer, PYTHON, installed, noted},
     line::LINE,
-    profile,
     status::{self, Settings},
 };
 
@@ -76,7 +75,7 @@ pub fn answer(words: &str, for_agent: bool, environment: &Path) -> Option<Answer
         let said = agent::told("print", Map::new(), &[said("agent").into()], REFUSED);
         return Some(Answer::Said(said, REFUSED));
     }
-    let place = profile::place(&environment.join(PYTHON))?;
+    let place = Place::chosen(&environment.join(PYTHON))?;
     let version = installed(environment)?;
     let Settings { values, notes } = status::settings(&place)?;
     if values["agent"]["engine"] != "rust" {

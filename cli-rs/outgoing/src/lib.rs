@@ -15,9 +15,9 @@ mod search;
 pub mod text;
 pub mod url;
 
-pub use address::refusal;
+pub use address::{refusal, without_secrets};
 pub use given::{Given, canonical, spelled};
-pub use search::{Known, place_refusal, search_refusal, why};
+pub use search::{Known, hides, place_refusal, search_refusal, why};
 
 use std::sync::LazyLock;
 

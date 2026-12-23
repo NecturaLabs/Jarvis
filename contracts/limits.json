@@ -35,6 +35,9 @@
     "pc_pixels": 40000000,
     "pc_file_bytes": 20971520,
     "side": 2560,
+    "many_side": 1280,
+    "shown_side": 1024,
+    "shown_kept": 50,
     "png_bytes": 3145728,
     "jpeg_quality": 85,
     "decoded_at_once": 2,
@@ -182,6 +185,7 @@
     "hangover_s": 1.0
   },
   "listen": {
+    "in_all": 8,
     "idle_s": 10,
     "answer_s": 30,
     "late_s": 60,
@@ -189,6 +193,7 @@
     "text_bytes": 1024
   },
   "wake_listen": {
+    "in_all": 16,
     "burst_s": 30,
     "after_burst_s": 10,
     "ping_s": 60,
@@ -243,6 +248,12 @@
   "editor": {
     "sessions": 32,
     "prompt_characters": 131072
+  },
+  "web_server": {
+    "connections": 32,
+    "waiting": 128,
+    "slots": 8,
+    "command_s": 3600
   },
   "settings": {
     "schema_version": 4

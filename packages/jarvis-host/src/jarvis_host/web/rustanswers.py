@@ -26,7 +26,7 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.pictures import MAX_SIDE, SHOWN_SIDE, Picture, PictureError, prepare
+from jarvis.pictures import MANY_PICTURES_SIDE, MAX_SIDE, SHOWN_SIDE, Picture, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.web.guard import public_client
 from jarvis.web.page import NoTextError, Page, PageError, PageReader, fetched
@@ -36,7 +36,6 @@ from jarvis_host.web.ops import Clients, WebOps
 from jarvis_host.web.outgoing import after_outside, own_words
 from jarvis_host.web.rustclients import AGAIN_S, RustTools
 from jarvis_host.web.searxng import SearchUnavailableError, Searxng
-from jarvis_host.web.seeing import MANY_PICTURES_SIDE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

@@ -1301,7 +1301,7 @@ Search needs the SearXNG container running; without it Jarvis says search isn't 
 else keeps working. Search engines sometimes refuse a PC for a while (a CAPTCHA, a rate limit). When every
 engine refuses, Jarvis says which ones refused and why rather than that nothing was found. SearXNG retries
 them on its own later, so a Jarvis restart does not help. Each search logs which engines gave results and
-which did not answer, by name, so a refusing engine shows in the logs (`jarvis.web.searxng`). To start it:
+which did not answer, by name, so a refusing engine shows in the logs (`jarvis.web.searxng`, or `web.search.answered` where the Rust agent answers). To start it:
 
 ```sh
 (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > deploy/searxng/.env)
@@ -1462,6 +1462,7 @@ After its sources change, it is not used until there is a new build.
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
+| `start` | `"python"` | `"python"`, `"rust"` | Which of the two is started first. With `"python"` the Python server reads the settings, makes the tables of accounts and starts `jarvis-web` in front of it. With `"rust"` `jarvis-web` does that itself and starts the Python server for what only that one does. This needs `server = "rust"` and a usable program. Without one Jarvis Web does not start and says what to do. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 

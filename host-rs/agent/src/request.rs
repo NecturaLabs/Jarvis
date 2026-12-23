@@ -27,6 +27,7 @@ use crate::{
     calls::Calls,
     endings,
     gate::Rules,
+    groups::go_on,
     model::Model,
     notes,
     room::for_memory,
@@ -217,6 +218,7 @@ impl Jarvis<'_> {
             hears: None,
         };
         let mut before: Option<Turn> = None;
+        let mut earlier: Vec<Box<dyn Group>> = Vec::new();
         loop {
             audit.record("request", json!({"text": words, "origin": OWN}));
             if before.is_none() {
@@ -240,10 +242,13 @@ impl Jarvis<'_> {
                 place: self.place.clone(),
                 values: setup.values.clone(),
                 limits: setup.limits.clone(),
+                channel: self.front.channel(),
+                offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
                 request: audit.request.clone(),
                 stop: stop.within(),
             };
-            let groups = (self.groups)(&setup.values, self.place, &session);
+            let mut groups = (self.groups)(&setup.values, self.place, &session);
+            go_on(&mut groups, &earlier);
             groups.iter().for_each(|group| group.heard(words));
             let rules = Rules::of(&Value::Object(setup.values.clone()), self.place)
                 .map_err(|error| error.to_string())?;
@@ -299,6 +304,7 @@ impl Jarvis<'_> {
                 };
                 *now.lock().unwrap_or_else(PoisonError::into_inner) = to;
                 before = Some(turn);
+                earlier = groups;
                 setup = self.setup(to)?;
                 continue;
             }

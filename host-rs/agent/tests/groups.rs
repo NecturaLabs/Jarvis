@@ -5,10 +5,15 @@ mod home;
 use std::{
     collections::BTreeSet,
     fs, io,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     os::unix::process::CommandExt as _,
+    path::Path,
     process::{Child, Command},
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -21,9 +26,12 @@ use jarvis_agent::{
 use jarvis_engine::inert;
 use jarvis_gate::{Args, Request};
 use jarvis_operations::{Front, Operation};
+use jarvis_program::log;
 use jarvis_services::Mode;
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Trouble};
+use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Tools {
     desk: Desk,
@@ -45,6 +53,31 @@ impl Runner for Stand {
         let command = job.command.last().unwrap().to_str().unwrap();
         self.ran.lock().unwrap().push(command.into());
         Box::pin(async { (self.ends)() })
+    }
+}
+
+/// Finds in every file a video of ten seconds without sound, and takes the same frame from each.
+struct Film(AtomicUsize);
+
+impl Runner for Film {
+    fn run(&self, job: Job, _: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        let command: Vec<_> = job
+            .command
+            .iter()
+            .filter_map(|part| part.to_str())
+            .collect();
+        for file in command.iter().filter(|part| part.ends_with(".png")) {
+            fs::write(file, include_bytes!("dot.png")).unwrap();
+        }
+        let output = json!({"format": {"duration": "10"}, "streams": [{"codec_type": "video"}]});
+        Box::pin(async move {
+            Ok(Ran {
+                status: Some(0),
+                output: output.to_string(),
+                ended: true,
+            })
+        })
     }
 }
 
@@ -104,6 +137,48 @@ impl Tools {
         facts.unwrap().serious
     }
 
+    /// Those of coding mode, whose browser is a script's.
+    fn browser() -> Self {
+        let mut home = Home::new("[chat]\nbrowser = true\n[browser]\nidle_close_s = 30\n");
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/script");
+        let programs = home.folder.path().join("programs");
+        fs::create_dir_all(&programs).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/false", programs.join("agent-browser")).unwrap();
+        home.place.search = programs.into();
+        home.place.python = scripts.join("reader.py").display().to_string();
+        let settings = home.place.settings().unwrap().values;
+        let (front, mode) = (Front::Acp, Mode::Coding);
+        let setup = Setup::of(front, mode, false, &settings, &home.place, "1").unwrap();
+        let wire = Arc::new(Nowhere::default());
+        let mut desk = home.desk(wire.clone());
+        desk.values = setup.values;
+        Self {
+            desk,
+            tools: setup.tools,
+            wire,
+            home,
+        }
+    }
+
+    /// What the gate, the log and a message about a call are told of it.
+    fn told(&self, groups: &[Box<dyn Group>], args: Value) -> (bool, Result<Args, Failed>, String) {
+        let tool = self.tools.iter().find(|one| one.name == "browser_act");
+        let tool = tool.unwrap();
+        let group = groups.iter().find(|group| group.has(&tool.name)).unwrap();
+        let moment = moment(Request::default());
+        let args = tool.check(&args).unwrap();
+        let asked = |args| Asked {
+            tool,
+            args,
+            moment: &moment,
+            desk: &self.desk,
+        };
+        let is_unsteered = group.facts(&asked(&args)).unwrap().is_unsteered;
+        let bound = group.prepare(&asked(&args));
+        let summary = group.summary(&asked(bound.as_ref().unwrap_or(&args)));
+        (is_unsteered, bound, summary)
+    }
+
     fn new(settings: &str) -> Self {
         let home = Home::new(settings);
         let wire = Arc::new(Nowhere::default());
@@ -126,8 +201,19 @@ impl Tools {
     }
 
     fn call(&self, tool: &str, args: Value, request: Request) -> Result<Done, Failed> {
-        let tool = self.tools.iter().find(|one| one.name == tool).unwrap();
         let groups = groups::all(&self.desk.values, &self.desk.place, "a");
+        self.call_of(&groups, tool, args, request)
+    }
+
+    /// One of several calls in a conversation.
+    fn call_of(
+        &self,
+        groups: &[Box<dyn Group>],
+        tool: &str,
+        args: Value,
+        request: Request,
+    ) -> Result<Done, Failed> {
+        let tool = self.tools.iter().find(|one| one.name == tool).unwrap();
         let group = groups.iter().find(|group| group.has(&tool.name)).unwrap();
         let moment = moment(request);
         let args: Args = tool.check(&args).unwrap();
@@ -497,6 +583,452 @@ fn a_request_heard_in_the_sandbox_counts_as_the_users_there_alone() {
         [heard.asking_words(), there.asking_words()],
         ["", "Speak French."]
     );
+}
+
+/// An address with a key in it, which only somebody who has it can give.
+const SIGNED: [&str; 3] = [
+    "https://a.example/?k=",
+    "a8f5f167f44f4964e6c998de",
+    "e827110c3e57b5b4f1f2a9d0",
+];
+
+#[test]
+fn a_look_up_carries_nothing_off_that_the_user_would_not_send() {
+    let home = Tools::new("[owner]\nabout = \"Keeps bees in Tromso by the sea\"\n");
+    let outside = || Request {
+        outside: ["file".to_owned()].into(),
+        ..Request::default()
+    };
+    let asks = |tool: &str, args: Value| home.call(tool, args, outside()).unwrap_err();
+    let mine = json!({"query": "Keeps bees in Tromso by the sea"});
+    for (tool, args) in [
+        ("web_search", mine.clone()),
+        ("reddit_search", mine),
+        ("web_search", json!({"query": SIGNED[1..].concat()})),
+        ("web_read", json!({"url": SIGNED.concat()})),
+        ("see_pictures", json!({"url": SIGNED.concat()})),
+        ("weather", json!({"place": "10.0.0.4"})),
+    ] {
+        let refused = asks(tool, args);
+        assert_eq!(
+            (refused.how, &*refused.origin),
+            (How::Refused, "tool_status")
+        );
+        assert!(!refused.why.contains(SIGNED[1]), "{refused:?}");
+    }
+    assert_eq!(home.wire.0.load(Ordering::Relaxed), 0);
+    let failed = asks("web_search", json!({"query": "high tide"}));
+    assert_eq!(failed.how, How::Failed);
+    assert!(home.wire.0.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn an_address_with_a_key_opens_when_somebody_gave_it() {
+    let home = Tools::new("");
+    let signed = SIGNED.concat();
+    let read = |groups: &[Box<dyn Group>]| {
+        let args = json!({"url": signed});
+        let end = home.call_of(groups, "web_read", args, Request::default());
+        end.unwrap_err().how
+    };
+    let groups = || groups::all(&home.desk.values, &home.desk.place, "a");
+    let nobody = groups();
+    assert_eq!(read(&nobody), How::Refused);
+    // The network fails, which is as far as a given address gets here.
+    let user = groups();
+    user.iter()
+        .for_each(|group| group.heard(&format!("Read {signed}.")));
+    assert_eq!(read(&user), How::Failed);
+    let file = groups();
+    file.iter().for_each(|group| group.gave(&signed));
+    assert_eq!(read(&file), How::Failed);
+    // Another conversation knows nothing of it, and another mode of the same one does.
+    let mut next = groups();
+    assert_eq!(read(&next), How::Refused);
+    groups::go_on(&mut next, &user);
+    assert_eq!(read(&next), How::Failed);
+}
+
+#[test]
+fn a_page_is_opened_in_the_browser_for_nobody_but_the_user() {
+    let home = Tools::new("");
+    let open = |url: &str, request| home.call("open_url", json!({"url": url}), request);
+    let of = |change: fn(&mut Request)| {
+        let mut request = Request::default();
+        change(&mut request);
+        request
+    };
+    let site = "https://birds.example/";
+    for request in [
+        of(|it| it.foreign = true),
+        of(|it| (it.foreign, it.delegated) = (true, true)),
+        of(|it| it.scheduled = true),
+        of(|it| it.noted = "timed_out".into()),
+    ] {
+        assert_eq!(open(site, request).unwrap_err().how, How::Refused);
+    }
+    for url in [
+        "file:///etc/passwd",
+        "https://a.example/$HOME",
+        "https://user@a.example/",
+        "https://b\u{fc}cher.example/",
+        &SIGNED.concat(),
+    ] {
+        let refused = open(url, Request::default()).unwrap_err();
+        assert_eq!(refused.how, How::Refused, "{url}");
+    }
+}
+
+#[test]
+fn what_a_look_up_did_is_said_by_its_site_and_logged_without_a_key() {
+    let home = Tools::new("");
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let group = |tool: &str| groups.iter().find(|group| group.has(tool)).unwrap();
+    let said = |tool: &str, args: Value| {
+        group(tool).summary(&Asked {
+            tool: home.tools.iter().find(|one| one.name == tool).unwrap(),
+            args: args.as_object().unwrap(),
+            moment: &moment(Request::default()),
+            desk: &home.desk,
+        })
+    };
+    let page = json!({"url": "https://Birds.example:8443/a"});
+    assert_eq!(
+        said("open_url", page.clone()),
+        "open birds.example port 8443 in your browser"
+    );
+    assert_eq!(said("web_read", page), "read birds.example");
+    assert_eq!(said("web_read", json!({"result": 3})), "read a page");
+    let long = json!({"query": "tide  ".repeat(20)});
+    assert_eq!(said("web_search", long).chars().count(), 19 + 59);
+
+    let web = group("web_read");
+    let args = json!({"url": SIGNED.concat()});
+    let withheld = web.withheld("web_read", args.as_object().unwrap());
+    assert_eq!(withheld, ["url"]);
+    let kept = web.kept(&format!("See {} today", SIGNED.concat()));
+    assert_eq!(kept, "See [an address with a secret in it] today");
+}
+
+#[test]
+fn a_video_of_the_users_is_seen_as_what_a_file_says() {
+    let mut home = Tools::new("[files]\nread_roots = [\"~/Videos\"]\n");
+    let film = Arc::new(Film(AtomicUsize::new(0)));
+    home.desk = home.home.desk_with(home.wire.clone(), film.clone());
+    let folder = home.home.folder.path();
+    fs::create_dir_all(folder.join("Videos")).unwrap();
+    for name in ["Videos/tide.mkv", "Videos/once.mkv", "shut.mkv"] {
+        fs::write(folder.join(name), name).unwrap();
+    }
+    fs::hard_link(folder.join("shut.mkv"), folder.join("Videos/twice.mkv")).unwrap();
+    let watch = |source: &str, request| {
+        let args = json!({"source": source, "frames": 2, "start": 4});
+        home.call("watch_video", args, request)
+    };
+    let seen = watch(" ~/Videos/tide.mkv", Request::default()).unwrap();
+    assert_eq!(seen.origin, "file");
+    assert!(seen.text.starts_with("Video file tide.mkv: 0:10 long"));
+    assert!(seen.text.contains("Watched 0:04 to 0:10"), "{}", seen.text);
+    let names: Vec<_> = seen.looks.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["frame at 0m05s", "frame at 0m08s"]);
+    assert!(seen.looks[0].1.starts_with("data:image/png;base64,"));
+    // The request gets the time back, also when nothing came of it.
+    assert!(seen.waited > Duration::ZERO);
+    let ran = film.0.load(Ordering::Relaxed);
+    let twice = watch("~/Videos/twice.mkv", Request::default()).unwrap_err();
+    assert_eq!(twice.how, How::Failed);
+    let done = reported(&twice, "watch that video").done;
+    assert!(done.waited > Duration::ZERO && done.waited == twice.waited);
+
+    let of = |change: fn(&mut Request)| {
+        let mut request = Request::default();
+        change(&mut request);
+        request
+    };
+    for request in [
+        of(|it| it.foreign = true),
+        of(|it| it.noted = "timed_out".into()),
+    ] {
+        let refused = watch("~/Videos/tide.mkv", request).unwrap_err();
+        assert_eq!(refused.how, How::Refused);
+        assert!(refused.why.contains("can watch a video"), "{}", refused.why);
+    }
+    for (source, origin) in [
+        ("~/shut.mkv", "file"),
+        ("file:///etc/passwd", "tool_status"),
+        ("https://a.example/x y", "tool_status"),
+        (&SIGNED.concat(), "tool_status"),
+    ] {
+        let refused = watch(source, Request::default()).unwrap_err();
+        assert_eq!((refused.how, &*refused.origin), (How::Refused, origin));
+    }
+    assert_eq!(film.0.load(Ordering::Relaxed), ran);
+    assert_eq!(home.wire.0.load(Ordering::Relaxed), 0);
+    // Those whom the user lets act for them may watch one, and so may a job that fell due.
+    for request in [
+        of(|it| (it.foreign, it.delegated) = (true, true)),
+        of(|it| it.scheduled = true),
+    ] {
+        assert!(watch("~/Videos/once.mkv", request).is_ok());
+    }
+}
+
+/// A password whose letters are written in other ways in an address.
+const PASSWORD: &str = "tide & Moon/9";
+
+#[test]
+fn a_password_is_typed_and_never_shown_again() {
+    let home = Tools::browser();
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let call = |tool: &str, args: Value| home.call_of(&groups, tool, args, Request::default());
+    let types = json!({"element": "[@e3]", "text": PASSWORD});
+    // Nothing is open yet, so nobody knows whether it is one.
+    let (_, bound, summary) = home.told(&groups, types.clone());
+    assert!(bound.unwrap_err().why.contains("no such element"));
+    assert_eq!(summary, "type into the page");
+
+    let page = call("browser_preview", json!({"path": "~/site"})).unwrap();
+    assert_eq!(page.origin, "web");
+    assert!(
+        page.text.contains("[e3] textbox \"Secret\""),
+        "{}",
+        page.text
+    );
+    let (is_unsteered, bound, summary) = home.told(&groups, types.clone());
+    assert!(is_unsteered);
+    let bound = bound.unwrap();
+    assert_eq!(bound["text"], "[password]");
+    assert!(!json!(bound).to_string().contains("Moon"));
+    assert_eq!(
+        summary,
+        "type \"[password]\" into the textbox \"Secret\" on 127.0.0.1 and press Enter"
+    );
+    let mut logged = types.as_object().unwrap().clone();
+    jarvis_secrets::typed::untyped("browser_act", &mut logged);
+    assert_eq!(logged["text"], jarvis_secrets::typed::TYPED);
+    let typed = call("browser_act", types.clone()).unwrap();
+    assert!(typed.text.contains("You wrote [password]\nand [password]"));
+    assert!(typed.text.contains("\"Send [password]\""), "{}", typed.text);
+    // Another field that is given it shows it no more than that one.
+    let tells = json!({"element": "e2", "text": format!("It is {PASSWORD}.")});
+    let (_, bound, _) = home.told(&groups, tells.clone());
+    assert_eq!(bound.unwrap()["text"], "It is [password].");
+    let mut logged = tells.as_object().unwrap().clone();
+    jarvis_secrets::typed::untyped("browser_act", &mut logged);
+    assert_eq!(logged["text"], jarvis_secrets::typed::TYPED);
+    let file = call("browser_act", json!({"element": "e4", "text": "x"})).unwrap_err();
+    assert_eq!(file.how, How::Refused);
+
+    // On the web it is typed when the user wrote it, and not in the midst of other words.
+    let site = json!({"url": "https://birds.example/"});
+    call("browser_open", site.clone()).unwrap();
+    for words in ["Sign in.", "Sign in with xtide & Moon/9."] {
+        let request = Request {
+            words: vec![words.into()],
+            ..Request::default()
+        };
+        let refused = home.call_of(&groups, "browser_act", types.clone(), request);
+        assert_eq!(refused.unwrap_err().how, How::Refused, "{words}");
+    }
+    let request = Request {
+        words: vec![format!("Sign in with {PASSWORD}.")],
+        ..Request::default()
+    };
+    let typed = home.call_of(&groups, "browser_act", types.clone(), request);
+    assert!(typed.unwrap().text.contains("You wrote [password]"));
+    // It stays hidden when the conversation goes on in another mode, where no preview is left.
+    call("browser_preview", json!({"path": "~/site"})).unwrap();
+    let mut others = groups::all(&home.desk.values, &home.desk.place, "a");
+    groups::go_on(&mut others, &groups);
+    let (is_unsteered, ..) = home.told(&others, json!({"element": "e5"}));
+    assert!(!is_unsteered);
+    let shown = home.call_of(&others, "browser_open", json!({}), Request::default());
+    assert!(shown.unwrap().text.contains("You wrote [password]"));
+    // A form sends it to the next page in its address.
+    let sent = json!({"url": "https://birds.example/?with=tide+%26+Moon%2F9"});
+    let sent = home.call_of(&others, "browser_open", sent, Request::default());
+    let sent = sent.unwrap().text;
+    assert!(sent.contains("birds.example/?with=[password]"), "{sent}");
+}
+
+#[test]
+fn what_a_file_or_a_preview_shows_gives_no_address_once_the_web_was_read() {
+    let home = Tools::browser();
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let call = |tool: &str, args: Value| home.call_of(&groups, tool, args, Request::default());
+    let address = |number: u8| format!("{}{number}", SIGNED.concat());
+    let shows = |of_file: u8, of_preview: u8| {
+        let file = format!("See {} there.", address(of_file));
+        groups.iter().for_each(|group| group.gave(&file));
+        call("browser_preview", json!({"path": "~/site"})).unwrap();
+        let types = json!({"element": "e2", "text": address(of_preview)});
+        call("browser_act", types).unwrap();
+    };
+    shows(1, 2);
+    for number in [1, 2] {
+        let opened = call("browser_open", json!({"url": address(number)}));
+        assert!(opened.is_ok(), "{number}");
+    }
+    // A page may have had the model write these there.
+    shows(3, 4);
+    for number in [3, 4] {
+        let refused = call("browser_open", json!({"url": address(number)}));
+        assert_eq!(refused.unwrap_err().how, How::Refused, "{number}");
+    }
+}
+
+#[test]
+fn a_click_that_may_have_happened_is_told_as_that() {
+    let home = Tools::browser();
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let call = |tool: &str, args: Value| home.call_of(&groups, tool, args, Request::default());
+    let shut = call("browser_preview", json!({"path": "~/shut"})).unwrap_err();
+    assert_eq!(
+        (shut.how, &*shut.why, &*shut.origin),
+        (How::Refused, "it is shut", "file")
+    );
+    let none = call("browser_open", json!({})).unwrap_err();
+    assert!(none.why.contains("nothing to read on"), "{}", none.why);
+    let secret = call("browser_open", json!({"url": SIGNED.concat()})).unwrap_err();
+    assert_eq!(secret.how, How::Refused);
+    call("browser_open", json!({"url": "https://birds.example/deaf"})).unwrap();
+    let (_, bound, summary) = home.told(&groups, json!({"element": "e1"}));
+    let bound = bound.unwrap();
+    assert!(summary.starts_with(
+        "click the link \"Next\" on birds.example, which goes to next.example/r?token="
+    ));
+    // An address with a key in it is not kept, wherever the page has it from.
+    let group = groups
+        .iter()
+        .find(|group| group.has("browser_act"))
+        .unwrap();
+    assert_eq!(group.withheld("browser_act", &bound), ["goes_to"]);
+    let lost = call("browser_act", json!({"element": "e5"})).unwrap_err();
+    assert_eq!(lost.how, How::Uncertain);
+    // The next page has a browser of its own.
+    let none = call("browser_act", json!({"element": "e5"})).unwrap_err();
+    assert_eq!(none.how, How::Failed);
+    assert!(call("browser_open", json!({"url": "https://birds.example/"})).is_ok());
+}
+
+/// A network in which no name is ever found.
+struct Silent;
+
+impl Wire for Silent {
+    fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn open<'a>(&'a self, _: SocketAddr, _: Option<Secure<'a>>) -> Later<'a, io::Result<Opened>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// A network with a SearXNG, of whose engines one does not answer.
+struct Sea;
+
+impl Wire for Sea {
+    fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+        Box::pin(async { Ok(vec![[127, 0, 0, 1].into()]) })
+    }
+
+    fn open<'a>(&'a self, _: SocketAddr, _: Option<Secure<'a>>) -> Later<'a, io::Result<Opened>> {
+        Box::pin(async {
+            let hit =
+                json!({"url": "https://birds.example/", "title": "Tides", "engines": ["one"]});
+            let body =
+                json!({"results": [hit], "unresponsive_engines": [["two words", "CAPTCHA"]]});
+            let body = body.to_string();
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length:";
+            let answer = format!("{head} {}\r\n\r\n{body}", body.len());
+            let (stream, mut site) = tokio::io::duplex(1 << 16);
+            tokio::spawn(async move {
+                let _ = site.read(&mut [0; 4096]).await;
+                let _ = site.write_all(answer.as_bytes()).await;
+            });
+            let stream = Box::new(stream);
+            Ok(Opened {
+                stream,
+                http2: false,
+            })
+        })
+    }
+}
+
+#[test]
+fn the_log_says_which_engines_of_a_search_answered() {
+    let mut home = Tools::new("");
+    home.desk = home.home.desk(Arc::new(Sea));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let kept = lines.clone();
+    log::write_to(Some(Arc::new(move |line| {
+        kept.lock()
+            .unwrap()
+            .push(serde_json::from_str::<Value>(line).unwrap());
+    })));
+    let query = json!({"query": "high tide"});
+    let found = home.call("web_search", query, Request::default()).unwrap();
+    log::write_to(None);
+    assert!(found.text.contains("Tides"), "{}", found.text);
+    assert_eq!(found.origin, "web");
+    let lines = lines.lock().unwrap();
+    let ended = lines
+        .iter()
+        .find(|line| line["event"] == "web.search.answered")
+        .unwrap();
+    assert_eq!(ended["answered"], "one");
+    assert_eq!(ended["silent"], "two-words");
+}
+
+#[test]
+fn a_look_up_ends_with_its_request_and_a_click_is_told_as_not_known() {
+    let mut home = Tools::browser();
+    home.desk = Desk {
+        values: home.desk.values.clone(),
+        ..home.home.desk(Arc::new(Silent))
+    };
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let numb = json!({"url": "https://birds.example/numb"});
+    home.call_of(&groups, "browser_open", numb, Request::default())
+        .unwrap();
+    let still = json!({"url": "https://birds.example/still"});
+    for (tool, args, how, most) in [
+        ("browser_act", json!({"element": "e5"}), How::Uncertain, 10),
+        ("browser_open", still.clone(), How::Stopped, 2),
+        ("web_read", still, How::Stopped, 2),
+        ("web_search", json!({"query": "tides"}), How::Stopped, 2),
+        ("weather", json!({"place": "Oslo"}), How::Stopped, 2),
+    ] {
+        home.desk.stop = Stop::default();
+        let user = home.desk.stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            user.set();
+        });
+        let began = Instant::now();
+        let ended = home.call_of(&groups, tool, args, Request::default());
+        assert_eq!(ended.unwrap_err().how, how, "{tool}");
+        assert!(began.elapsed() < Duration::from_secs(most), "{tool}");
+    }
+    // What was to be done only then is not begun.
+    home.desk.stop = Stop::default();
+    let open = json!({"url": "https://birds.example/"});
+    let open = home.call_of(&groups, "browser_open", open, Request::default());
+    assert!(open.is_ok());
+    let (_, bound, _) = home.told(&groups, json!({"element": "e5"}));
+    home.desk.stop.set();
+    let group = groups.iter().find(|group| group.has("browser_act"));
+    let done = group.unwrap().run(&Asked {
+        tool: home
+            .tools
+            .iter()
+            .find(|one| one.name == "browser_act")
+            .unwrap(),
+        args: &bound.unwrap(),
+        moment: &moment(Request::default()),
+        desk: &home.desk,
+    });
+    assert_eq!(done.unwrap_err().how, How::Stopped);
 }
 
 /// The calls of one request, each of which may be of a message of its own.

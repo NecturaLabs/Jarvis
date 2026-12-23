@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis Web can start with its Rust program instead of Python: set `start = "rust"` under `[webchat]`. The program then
+  reads the settings, makes the files of accounts and trusts the certificate authorities of your system. It is off by
+  default.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -1510,6 +1513,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A text that the speech service refuses is always told with its reason. When more of it was still on its way, it was said
+  that the service had ended.
+- `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, or that others can read the file
+  with the key of the model server, and ends with 2.
+- One unreadable certificate among those your system trusts no longer keeps Jarvis from making secure connections.
 - After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
   action did not finish cleanly.
 - Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.

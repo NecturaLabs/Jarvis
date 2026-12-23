@@ -13,12 +13,14 @@ use jarvis_settings::{
     folders::{Folders, pure},
 };
 
-use crate::{Refused, contract::CONTRACT};
+use crate::{
+    Refused,
+    contract::CONTRACT,
+    profiles::{self, SANDBOX},
+};
 
 /// The name of the host's folders. The terminal client has its own.
 pub(crate) const APP: &str = "jarvis-host";
-/// The folder of the second profile within those of the first (ADR 0043).
-const SANDBOX: &str = "sandbox";
 
 /// The folders and programs that units and profiles name. Every path is text, for that is all a
 /// unit can hold.
@@ -80,6 +82,18 @@ impl Place {
             server_wait: Duration::from_secs(CONTRACT.server_ready_s),
             folders: folders.clone(),
         })
+    }
+
+    /// The place of the profile the user chose. `None` without a home folder, when a path is no text,
+    /// and for a sandbox that holds a link: Python leaves that one, and says so.
+    pub fn chosen(python: &Path) -> Option<Self> {
+        let folders = Folders::of_user()?;
+        let live = Self::new(&folders, false, python)?;
+        if profiles::chosen(&live) != SANDBOX {
+            return Some(live);
+        }
+        let sandbox = Self::new(&folders, true, python)?;
+        profiles::link(&sandbox).is_none().then_some(sandbox)
     }
 
     /// Reads the settings as they are now.

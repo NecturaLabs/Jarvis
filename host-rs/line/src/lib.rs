@@ -130,6 +130,8 @@ pub struct Argument {
     /// The name of its value, when that is not its first option.
     pub to: Option<String>,
     pub takes: Option<Takes>,
+    /// Its value when it is not given.
+    pub default: Option<Value>,
     /// What its value is, when that is not text.
     #[serde(default, rename = "type")]
     kind: String,
@@ -155,6 +157,43 @@ impl Argument {
 
     fn allows(&self, value: &str) -> bool {
         self.choices.is_empty() || self.choices.iter().any(|choice| choice == value)
+    }
+}
+
+impl Argument {
+    /// What its value is called.
+    pub fn metavar(&self) -> String {
+        if let Some(shown) = &self.shown {
+            return shown.clone();
+        }
+        if !self.choices.is_empty() {
+            return format!("{{{}}}", self.choices.join(","));
+        }
+        match self.options.first() {
+            None => self.name.clone(),
+            Some(option) => {
+                let name = self.to.as_deref().unwrap_or(option.trim_start_matches('-'));
+                name.replace('-', "_").to_uppercase()
+            }
+        }
+    }
+
+    /// Its value as the usage shows it.
+    pub fn value(&self) -> String {
+        let name = self.metavar();
+        match self.takes {
+            Some(Takes::Optional) => format!("[{name}]"),
+            Some(Takes::Any) => format!("[{name} ...]"),
+            _ => name,
+        }
+    }
+
+    /// The option with the value it takes.
+    pub fn written(&self, option: &str) -> String {
+        match self.takes {
+            None => option.to_owned(),
+            Some(_) => format!("{option} {}", self.value()),
+        }
     }
 }
 
@@ -318,6 +357,16 @@ impl<'a> Asked<'a> {
     pub fn value(&self, option: &str) -> Option<&'a str> {
         let mut given = self.given.iter().rev();
         given.find(|(name, _)| *name == option)?.1
+    }
+
+    /// The whole number an option has, given or not. `None` when it is no number.
+    pub fn number(&self, option: &str) -> Option<i64> {
+        if let Some(given) = self.value(option) {
+            return given.parse().ok();
+        }
+        let mut arguments = self.of.arguments.iter();
+        let known = arguments.find(|one| one.options.iter().any(|name| name == option))?;
+        known.default.as_ref()?.as_i64()
     }
 
     /// Whether all it needs is given.

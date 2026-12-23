@@ -25,7 +25,8 @@ mod line;
 mod model_log;
 
 use std::{
-    env, io,
+    env,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     thread::{self, JoinHandle},
@@ -35,7 +36,7 @@ use jarvis_contracts::{Json, LOGS, TEXTS};
 use jarvis_log::{Event, Level, Place};
 use jarvis_settings::{Settings, folders::Folders};
 use jiff::Timestamp;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{files::Files, line::Line};
 
@@ -109,6 +110,19 @@ impl Rules {
     }
 }
 
+/// A line that a child wrote on its standard error, checked and without secrets, for a place of this
+/// program. What is no line of a log is one that says so much.
+pub fn of_child(said: &str) -> String {
+    let labels = Labels::default();
+    let now = Timestamp::now();
+    let line = Line::read(said, &labels, "", now).or_else(|| {
+        let output = json!({"level": "WARNING", "event": "program.output", "msg": said});
+        Line::read(&output.to_string(), &labels, "", now)
+    });
+    line.map(|line| line.text().trim_end().to_owned())
+        .unwrap_or_default()
+}
+
 /// `[logging]` of a file that does not name it.
 fn defaults() -> Value {
     let nowhere = PathBuf::from("/nonexistent");
@@ -143,7 +157,8 @@ impl LogFiles {
     pub fn open(state: &Path, process: &str, settings: Option<&Settings>) -> Self {
         let named = env::var(LEVEL).unwrap_or_default().trim().to_uppercase();
         if severity(&named) == 0 && !matches!(named.as_str(), "" | "NOTSET") {
-            eprintln!("{}", SAID.at("no_level").words().replace("{name}", &named));
+            let said = SAID.at("no_level").words().replace("{name}", &named);
+            let _ = writeln!(io::stderr(), "{said}");
         }
         let rules = Rules::of(settings, &named);
         jarvis_log::set_level(match rules.level {

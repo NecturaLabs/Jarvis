@@ -14,6 +14,8 @@ auto = false
 # (docs/web-chat.md). `program` names another build of it.
 [webchat]
 server = "rust"
+# "rust": that program starts first, and the Python server behind it.
+start = "python"
 program = ""
 # Another build of `jarvis-engine`, which answers the requests; empty: the checkout's.
 engine_program = ""

@@ -28,6 +28,10 @@ pub fn begin(name: &'static str, version: &str, protocol: u32, sources: &str) ->
             println!("{name} {version} protocol {protocol} sources {sources}");
             Some(ExitCode::SUCCESS)
         }
+        [first, ..] if first == "serve" && name == "jarvis-web" => {
+            quiet_panics(name);
+            None
+        }
         _ => {
             eprintln!("{name} takes no arguments but --version: Jarvis starts it, with a socket");
             Some(ExitCode::from(2))

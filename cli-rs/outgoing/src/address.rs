@@ -8,7 +8,7 @@ use regex::Regex;
 use crate::{
     FACTS, Given, SAID,
     alike::alike,
-    shown,
+    given, shown,
     text::{in_name, is_digit, is_space},
     url::split,
 };
@@ -78,7 +78,7 @@ pub fn refusal(address: &str, given: &Given) -> Option<String> {
 }
 
 /// Whether an address holds a secret, or is too long to be checked for one.
-fn exposes(address: &str) -> bool {
+pub(crate) fn exposes(address: &str) -> bool {
     if is_long(address) {
         return true;
     }
@@ -93,13 +93,29 @@ fn is_long(address: &str) -> bool {
 
 /// Whether an address in `text` holds a secret, also one cut over several of its parts.
 pub(crate) fn holds_address(text: &str) -> bool {
-    found(text).iter().any(|(address, _)| exposes(address))
+    found(text).iter().any(|(_, address, _)| exposes(address))
+}
+
+/// A text as the audit log keeps it, without each address in it that holds a secret. The log keeps its
+/// first `most` characters, and an address that begins there is read to its end.
+pub fn without_secrets(text: &str, most: usize) -> String {
+    let end = text.char_indices().nth(most + given::LONGEST);
+    let text = end.map_or(text, |(end, _)| &text[..end]);
+    let (mut kept, mut from) = (String::new(), 0);
+    for (at, address, _) in found(text) {
+        if exposes(address) {
+            kept.push_str(&text[from..at]);
+            kept.push_str(const { SAID.at("withheld").words() });
+            from = at + address.len();
+        }
+    }
+    kept + &text[from..]
 }
 
 /// Each address in `text`, as the ways it may be meant: whole, without the punctuation a sentence
 /// puts behind it, and with a scheme where it has none.
 pub(crate) fn written(text: &str) -> Vec<Vec<String>> {
-    let ways = |(whole, has_scheme): (&str, bool)| {
+    let ways = |(_, whole, has_scheme): (usize, &str, bool)| {
         // Markdown whose words are the address too.
         let mut way = whole.split_once("](").map_or(whole, |(address, _)| address);
         let mut ways = vec![way];
@@ -118,8 +134,8 @@ pub(crate) fn written(text: &str) -> Vec<Vec<String>> {
     found(text).into_iter().map(ways).collect()
 }
 
-/// Each address in `text`, as it stands there, and whether it has its scheme.
-fn found(text: &str) -> Vec<(&str, bool)> {
+/// Each address in `text`, where and as it stands there, and whether it has its scheme.
+fn found(text: &str) -> Vec<(usize, &str, bool)> {
     let mut found = vec![];
     let (mut at, mut before) = (0, None);
     while let Some(c) = text[at..].chars().next() {
@@ -127,9 +143,9 @@ fn found(text: &str) -> Vec<(&str, bool)> {
         let ends = |c: char| is_space(c) || matches!(c, '<' | '>' | '"' | '\'' | '`');
         let whole = beginning(rest, before).and_then(|(begin, has_scheme)| {
             let end = rest[begin..].find(ends).map_or(rest.len(), |n| begin + n);
-            (end > begin).then_some((&rest[..end], has_scheme))
+            (end > begin).then_some((at, &rest[..end], has_scheme))
         });
-        let taken = whole.map_or(&rest[..c.len_utf8()], |(whole, _)| whole);
+        let taken = whole.map_or(&rest[..c.len_utf8()], |(_, whole, _)| whole);
         before = taken.chars().next_back();
         at += taken.len();
         found.extend(whole);

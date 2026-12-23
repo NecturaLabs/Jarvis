@@ -1,0 +1,41 @@
+{
+  "files": {
+    "/": ["index.html", "text/html; charset=utf-8"],
+    "/device": ["index.html", "text/html; charset=utf-8"],
+    "/chat.css": ["chat.css", "text/css; charset=utf-8"],
+    "/chat.js": ["chat.js", "text/javascript; charset=utf-8"],
+    "/theme.js": ["theme.js", "text/javascript; charset=utf-8"],
+    "/mark.svg": ["mark.svg", "image/svg+xml"],
+    "/apple-touch-icon.png": ["apple-touch-icon.png", "image/png"],
+    "/mark-busy.svg": ["mark-busy.svg", "image/svg+xml"],
+    "/mark-ready.svg": ["mark-ready.svg", "image/svg+xml"],
+    "/google-signin.png": ["google-signin.png", "image/png"],
+    "/recorder.js": ["recorder.js", "text/javascript; charset=utf-8"],
+    "/chat-wake.js": ["chat-wake.js", "text/javascript; charset=utf-8"],
+    "/wake-engine.wasm.gz": ["wake-engine.wasm.gz", "application/gzip"],
+    "/schibsted-grotesk-latin.woff2": ["schibsted-grotesk-latin.woff2", "font/woff2"],
+    "/schibsted-grotesk-latin-ext.woff2": ["schibsted-grotesk-latin-ext.woff2", "font/woff2"],
+    "/young-serif-jarvis.woff2": ["young-serif-jarvis.woff2", "font/woff2"],
+    "/ibm-plex-sans-latin.woff2": ["ibm-plex-sans-latin.woff2", "font/woff2"],
+    "/ibm-plex-sans-latin-ext.woff2": ["ibm-plex-sans-latin-ext.woff2", "font/woff2"],
+    "/ibm-plex-sans-hebrew-400.woff2": ["ibm-plex-sans-hebrew-400.woff2", "font/woff2"],
+    "/ibm-plex-sans-hebrew-600.woff2": ["ibm-plex-sans-hebrew-600.woff2", "font/woff2"],
+    "/ibm-plex-mono-400-latin.woff2": ["ibm-plex-mono-400-latin.woff2", "font/woff2"],
+    "/ibm-plex-mono-500-latin.woff2": ["ibm-plex-mono-500-latin.woff2", "font/woff2"],
+    "/terms": ["terms.html", "text/html; charset=utf-8"],
+    "/chat-katex.js": ["chat-katex.js", "text/javascript; charset=utf-8"]
+  },
+  "fonts": {
+    "starts": "KaTeX_",
+    "ends": ".woff2",
+    "type": "font/woff2"
+  },
+  "demos": {
+    "folder": "voice-demos",
+    "type": "audio/mpeg"
+  },
+  "policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: {pictures}; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  "permissions": "microphone=(self), camera=(), geolocation=(), payment=(), usb=()",
+  "site_policy": "sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; script-src 'unsafe-inline' data: {source}; style-src 'unsafe-inline' data: {source}; img-src data: blob: {source}; font-src data: {source}; media-src data: blob: {source}; connect-src {source}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "terms": "2026-12-22"
+}

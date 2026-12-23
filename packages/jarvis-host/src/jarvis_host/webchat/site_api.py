@@ -95,17 +95,7 @@ def policy(site: ServerSite, site_id: str) -> str:
     """Sandboxed CSP for a hosted site: opaque origin, assets scoped to this site only."""
     origin = (site.origin or "").rstrip("/")
     source = f"{origin}{PUBLIC_PREFIX}{site_id}/" if origin else "'none'"
-    return (
-        "sandbox allow-scripts allow-popups allow-downloads; "
-        "default-src 'none'; "
-        f"script-src 'unsafe-inline' data: {source}; "
-        f"style-src 'unsafe-inline' data: {source}; "
-        f"img-src data: blob: {source}; "
-        f"font-src data: {source}; "
-        f"media-src data: blob: {source}; "
-        f"connect-src {source}; "
-        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    )
+    return contract.page()["site_policy"].format(source=source)
 
 
 def _entry(site: ServerSite, record: Site, views: int | None = None) -> dict[str, object]:

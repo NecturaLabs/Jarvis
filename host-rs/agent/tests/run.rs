@@ -25,7 +25,7 @@ use jarvis_gate::Request;
 use jarvis_model::fault::Kind;
 use jarvis_services::Mode;
 use jarvis_system::scope::Stop;
-use script::{Answers, Script, Scripted, calls, fault, replies, waits};
+use script::{Answers, FOUND, Script, Scripted, calls, fault, replies, waits};
 use serde_json::{Map, Value, json};
 
 /// Hears and keeps all that a request says.
@@ -353,6 +353,21 @@ fn too_many_actions_are_refused_without_running() {
     let after = ask.run(vec![twice, replies("Only one.")], paused);
     assert_eq!(after.line("action_limit")["op"], "spotify_shuffle");
     assert_eq!(after.turn.done.len(), 1);
+}
+
+#[test]
+fn an_address_that_a_call_found_is_withheld_from_the_log() {
+    let answers = vec![
+        calls(&[("open_url", json!({"result": 1}))]),
+        replies("Done."),
+    ];
+    let after = Ask::default().run(answers, |asked| {
+        assert_eq!(asked.args["url"], FOUND);
+        paused(asked)
+    });
+    let args = &after.line("tool_call")["args"];
+    assert_eq!(args["result"], 1);
+    assert!(args["url"]["sha256"].is_string(), "{args}");
 }
 
 #[test]

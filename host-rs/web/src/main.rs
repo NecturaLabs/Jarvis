@@ -3,6 +3,9 @@
 //! The Python server starts this program with a private socket as its standard input, and over it
 //! gives it the address to serve and what to know (`link`). A request this program does not answer
 //! itself goes back to the Python server on a socket of its own.
+//!
+//! `jarvis-web serve` is the other way round (`start`): this program reads what the site needs, and
+//! starts the Python server for what is left.
 
 mod api;
 mod door;
@@ -15,12 +18,12 @@ mod pages;
 mod plain;
 mod query;
 mod quic;
-mod reader;
 mod release;
 mod runs;
 mod shown;
 mod socket;
 mod speech;
+mod start;
 mod store;
 mod streams;
 mod tls;
@@ -28,12 +31,15 @@ mod told;
 mod words;
 mod workspace;
 
-use std::{process::ExitCode, sync::Arc, time::Duration};
+use std::{io::Write as _, os::fd::OwnedFd, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::{door::Door, link::Link};
+use crate::{
+    door::Door,
+    link::{Hello, Link},
+};
 
 /// How long the replies under way get to reach their readers once the Python server is gone.
 const LAST_REPLIES: Duration = Duration::from_secs(2);
@@ -43,6 +49,10 @@ fn main() -> ExitCode {
     let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));
     if let Some(done) = jarvis_program::begin("jarvis-web", version, link::PROTOCOL, sources) {
         return done;
+    }
+    let words: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [_, python, words @ ..] = &*words {
+        return start::serve(python.as_ref(), words);
     }
     let served = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(THREADS)
@@ -60,6 +70,7 @@ fn main() -> ExitCode {
     }
 }
 
+/// Serves for the Python server that started this program.
 async fn serve() -> anyhow::Result<()> {
     // A stop reaches this program and the Python server at once. The Python server first sets its
     // running requests aside and tells their pages, through here: the end is its socket closing.
@@ -68,8 +79,18 @@ async fn serve() -> anyhow::Result<()> {
         signal(SignalKind::interrupt())?,
         signal(SignalKind::hangup())?,
     ];
-    let (link, hello, mut sockets) = Link::open(std::io::stdin()).await?;
-    let link = Arc::new(link);
+    let (link, hello, sockets) = Link::open(std::io::stdin()).await?;
+    hold(hello, sockets, Arc::new(link), None).await
+}
+
+/// Holds the address until the Python server at the other end of `link` is gone. Once it serves, it
+/// says `listening`, or tells the Python server that waits to hear it.
+pub async fn hold(
+    hello: Hello,
+    mut sockets: Vec<OwnedFd>,
+    link: Arc<Link>,
+    listening: Option<&str>,
+) -> anyhow::Result<()> {
     anyhow::ensure!(!sockets.is_empty(), "no address to serve");
     let listener = std::net::TcpListener::from(sockets.remove(0));
     listener.set_nonblocking(true)?;
@@ -88,7 +109,13 @@ async fn serve() -> anyhow::Result<()> {
         // Before anyone may send: what waits longest goes on first.
         cut = Some((Arc::clone(life), life.reserve().await));
     }
-    link.ready().await?;
+    match listening {
+        Some(listening) => {
+            let mut out = std::io::stdout();
+            let _ = writeln!(out, "{listening}").and_then(|()| out.flush());
+        }
+        None => link.ready().await?,
+    }
     jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let tcp = match tls {
         Some(tls) => tokio::spawn(tls::accept(listener, tls, Arc::clone(&door))),

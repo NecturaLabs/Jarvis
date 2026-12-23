@@ -28,7 +28,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from jarvis.operations import OperationError
 from jarvis_host.pc.files import FileRefusalError
-from jarvis_host.web.browser import Browser, run_program
+from jarvis_host.web.browser import Browser
 from jarvis_host.web.proxy import LOOPBACK, EgressProxy, QuietErrors
 
 if TYPE_CHECKING:
@@ -336,23 +336,24 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def preview_browser(
+def preview_browser(  # ruff: ignore[too-many-parameters] - the server, what is started, and seams
     server: FolderServer,
     program: str,
     root: Path,
     *,
     idle_close_s: float,
-    run: Runner = run_program,
+    run: Runner | None = None,
+    make: Callable[..., Browser] = Browser,
 ) -> Browser:
     """Return a browser session that opens only `server`'s origin, reaching nothing else.
 
-    `server` must be started; closing the session stops it.
+    `server` must be started; closing the session stops it. `make` makes the browser.
     """
-    return Browser(
+    return make(
         program,
         root,
         idle_close_s=idle_close_s,
-        run=run,
+        **({} if run is None else {"run": run}),
         proxy=lambda: EgressProxy(
             local_port=server.port, local_header=(server.header, server.token)
         ),
@@ -436,8 +437,11 @@ def open_preview(  # ruff: ignore[too-many-parameters] - preview server options 
     *,
     idle_close_s: float,
     allow_workspace_root: bool = False,
+    make: Callable[..., Browser] = Browser,
 ) -> tuple[Browser, str]:
     """Start a read-only preview server and browser session for `path` within `boundary`.
+
+    `make` makes the browser.
 
     Raises:
         OperationError: the path is outside `boundary`, missing, or the server could not start.
@@ -456,5 +460,5 @@ def open_preview(  # ruff: ignore[too-many-parameters] - preview server options 
     except OSError as exc:
         msg = f"The preview could not start: {exc.strerror or exc}."
         raise OperationError(msg) from exc
-    session = preview_browser(server, program, runtime_dir, idle_close_s=idle_close_s)
+    session = preview_browser(server, program, runtime_dir, idle_close_s=idle_close_s, make=make)
     return session, f"{server.origin}/{quote(page)}{after}"
