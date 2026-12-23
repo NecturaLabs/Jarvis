@@ -506,7 +506,9 @@ async fn no_page_hears_that_a_cut_request_was_stopped() {
     let one = first.start(message("one", "1", CHAT)).await;
     let mut worker = first.work().await;
     let two = first.start(message("two", "2", CHAT)).await; // it waits in the line
+    assert!(!first.life.is_stopping());
     assert_eq!(first.life.line.drain().len(), 2); // before their runs are set aside
+    assert!(first.life.is_stopping(), "a page is told to ask again");
     assert_eq!(worker.hear().await["cut"], true);
     worker.ends("stopped").await;
     for (profile, run) in [("one", one), ("two", two)] {

@@ -15,7 +15,7 @@ auto = false
 [webchat]
 server = "rust"
 # "rust": that program starts first, and the Python server behind it.
-start = "python"
+start = "rust"
 program = ""
 # Another build of `jarvis-engine`, which answers the requests; empty: the checkout's.
 engine_program = ""
@@ -378,11 +378,11 @@ read_first = 0  # results a search reads when the call does not say (up to 3)
 # sums (`calculate`), what Jarvis saves as `artifacts`, the `documents` of Jarvis Web's accounts, the `guides` the
 # model reads, what Jarvis says `about` itself and the model's own changes of mode and profile (`switching`): "rust"
 # for the program built in host-rs/, with Python where there is none, or "python" alone (docs/configuration.md).
-# `gate` decides whether a tool call may run: "python", or "compare" to ask Rust as well and log where it would
-# decide otherwise. `program` names another build.
+# `gate` decides whether a tool call may run: "rust", where every call is refused while there is no program;
+# "python"; or "compare" to have Python decide and log where Rust would not. `program` names another build.
 [tools]
 web = "rust"
-web_answers = "python"
+web_answers = "rust"
 spotify = "rust"
 media = "rust"
 pc = "rust"
@@ -394,9 +394,9 @@ artifacts = "rust"
 documents = "rust"
 calculate = "rust"
 schedule = "rust"
-gate = "python"
+gate = "rust"
 guides = "rust"
-switching = "python"
+switching = "rust"
 about = "rust"
 program = ""
 

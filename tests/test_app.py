@@ -27,6 +27,7 @@ from jarvis.config import (
     PrivacyConfig,
     SpotifyConfig,
     StrataConfig,
+    ToolsConfig,
 )
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import StrataModel
@@ -86,6 +87,7 @@ from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import VoiceControl
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
+GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:
@@ -270,7 +272,7 @@ def test_the_chat_prompt_asks_for_markdown_and_the_voice_prompt_for_speech() -> 
 
 
 def test_a_spoken_reply_can_repeat_a_word_exactly_without_model_generated_copies() -> None:
-    config = Config()
+    config = Config(tools=GATE)
     limits = channel_limits(config, "voice")
     registry = channel_registry(config, [], limits, "voice")
     expected = " ".join(["hello"] * 100)
@@ -294,7 +296,7 @@ def test_a_spoken_reply_can_repeat_a_word_exactly_without_model_generated_copies
 @pytest.mark.parametrize("word", ["Okay.", "Sure!", "Perfect."])
 def test_words_asked_for_by_count_are_said_that_many_times_even_a_stock_opener(word: str) -> None:
     # Regression: the reply guard took the first copy for a stock interjection and dropped it.
-    config = Config()
+    config = Config(tools=GATE)
     limits = channel_limits(config, "voice")
     registry = channel_registry(config, [], limits, "voice")
     model = _Model([_tool(NO_ACTION, {"reply": word, "repeat": 3})])
@@ -339,7 +341,7 @@ def test_a_reply_too_long_to_repeat_at_all_is_said_once() -> None:
 
 
 def test_a_repeat_past_the_limit_is_answered_in_one_call() -> None:
-    config = Config()
+    config = Config(tools=GATE)
     limits = channel_limits(config, "voice")
     registry = channel_registry(config, [], limits, "voice")
     call = _tool(NO_ACTION, {"reply": "word " * 140, "repeat": 100})
@@ -1087,7 +1089,7 @@ def test_a_fixed_coding_request_holds_the_answering_mark_and_refreshes_coding_id
     modes.state_file().parent.mkdir(parents=True, exist_ok=True)
     modes.state_file().write_text('{"mode":"coding","used":1}', encoding="utf-8")
     modes.state_file().chmod(0o600)  # as Jarvis writes it
-    config = Config(agent=PYTHON, coding=CodingConfig(back_after_s=60))
+    config = Config(agent=PYTHON, tools=GATE, coding=CodingConfig(back_after_s=60))
     run = tmp_path / "coding.json"
     config = config.model_copy(
         update={"strata": config.strata.model_copy(update={"coding_run_config": run})}
@@ -1220,6 +1222,7 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
         boundaries=BoundariesConfig(),
         agent=PYTHON,
+        tools=GATE,
     )
     agent = build(cfg).agent
 
@@ -1253,6 +1256,7 @@ def test_a_voice_owner_grants_and_revokes_audio_authority_without_a_question(
     monkeypatch.setattr(app_module, "_agent_model", test_model)
     cfg = Config(
         agent=PYTHON,
+        tools=GATE,
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=["discord"]),
         boundaries=BoundariesConfig(),
     )
@@ -1325,7 +1329,10 @@ def test_the_running_voice_agent_follows_the_pc_audio_switch_between_requests(
     enabled = False
     listening = Listening(PcHearing(10, paused=lambda: False), lambda _frames: "")
     jarvis = build(
-        Config(agent=PYTHON), listening=listening, pc_enabled=lambda: enabled, via=VOICE_VIA
+        Config(agent=PYTHON, tools=GATE),
+        listening=listening,
+        pc_enabled=lambda: enabled,
+        via=VOICE_VIA,
     )
     agent = jarvis.agent
     memory = agent.memory
@@ -1384,7 +1391,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     # Review of the notes: nothing showed `build` wiring the notes into the prompt.
     ensure_api_key(strata_key_file())
     NotesStore(paths.notes_file()).save(["The owner's name is Sam."])
-    config = Config(agent=PYTHON)
+    config = Config(agent=PYTHON, tools=GATE)
     jarvis = build(config, via=via)
     model = ScriptedModel([say("Hi, Sam.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
@@ -1402,7 +1409,7 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
     ensure_api_key(strata_key_file())
-    jarvis = build(Config(agent=PYTHON), via=via)
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
     fact = "The owner's dentist is Dr. Okafor."
     model = ScriptedModel(
         [call("memory_save", {"text": fact}), say("Kept."), call("memory_search"), say("One.")]
@@ -1426,7 +1433,7 @@ def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     monkeypatch.setattr(memoryprogram, "RECALL_S", 10.0)  # a busy computer is not what this tests
     fact = "The owner's dentist is Dr. Okafor."
     MemoryStore(paths.memory_file()).save(fact)
-    jarvis = build(Config(agent=PYTHON), via=via)
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
     model = ScriptedModel([say("Dr. Okafor.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 
@@ -1821,7 +1828,7 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     Transcript(paths.transcripts_dir(), "chat").user(
         earlier, "x", origin="owner_speech", words="plan the garden beds"
     )
-    jarvis = build(Config(agent=PYTHON), via="acp")
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via="acp")
     model = ScriptedModel([say("Done.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 

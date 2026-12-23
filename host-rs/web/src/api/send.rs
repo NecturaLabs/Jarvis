@@ -325,8 +325,18 @@ impl Api {
             let page = run.feed.follow(after);
             return Ok(self.follows(asked, user, page, true, place));
         }
-        let none = || only(event("error", json!({"error": RUN.at("none").words()})));
-        Ok(over()?.unwrap_or_else(none))
+        if let Some(said) = over()? {
+            return Ok(said);
+        }
+        // The page asks again, and then hears the request go on.
+        if self.life.is_stopping() {
+            let words = RUN.at("restarting").words();
+            return Ok(Said::error(StatusCode::SERVICE_UNAVAILABLE, words));
+        }
+        Ok(only(event(
+            "error",
+            json!({"error": RUN.at("none").words()}),
+        )))
     }
 
     /// Whether the model takes pictures now.

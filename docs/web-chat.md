@@ -58,13 +58,13 @@ it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-r
 `jarvisctl update --apply` brings a new one, also after a `git pull`, or you run the command above. Then restart the
 server. After a `git pull` restart the speech service, too (`systemctl --user try-restart jarvis-speech`): it keeps
 running while the server restarts. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
-meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
-holds the address alone: people can sign in and read their chats, and every message is told that Jarvis is
+meanwhile wait. Where the Python server starts first (`start = "python"`), it holds the address alone after five crashes in a
+minute or without a usable program: people can sign in and read their chats, and every message is told that Jarvis is
 under maintenance. The log and `jarvisctl doctor` name the cause, the doctor also the repair. A request that was cut then goes on
 once the program runs again, unless it was stopped meanwhile. `server = "python"` under
 `[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) has the same effect, and the doctor fails on it.
 
-With `start = "rust"` there, `jarvis-web` starts first and the Python server behind it. When one of the two ends, so does the
+`jarvis-web` starts first and the Python server behind it (`start = "python"` turns that around). When one of the two ends, so does the
 other, and whatever keeps the server running starts both again. Without a usable program Jarvis Web then does not
 start, and says what to do.
 

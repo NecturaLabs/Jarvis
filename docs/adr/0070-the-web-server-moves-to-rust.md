@@ -472,8 +472,8 @@ optimisation:
 With `start = "rust"` under `[webchat]`, `jarvisctl webchat serve` becomes `jarvis-web serve`. That program reads the
 options, the settings, the key of the model server and the credentials of Google and Discord, makes the tables of
 accounts and the certificate of `--https`, binds the address and says that it serves. It starts the Python server
-behind it, over the same socket and with the same messages, for what only that one does yet. The default stays
-`"python"`.
+behind it, over the same socket and with the same messages, for what only that one does yet. The default was
+`"python"` at first and is `"rust"` since later the same day.
 
 - **A setting, and not a choice of the script.** The setting can be changed back without a new build, `jarvisctl doctor`
   knows it, and it stands beside `server`, which chooses the program that holds the address.
@@ -506,8 +506,8 @@ behind it, over the same socket and with the same messages, for what only that o
 The engine's part of a reply was in Python and in Rust. The Python one is removed: two versions of the same checks have to be
 changed and tested together, and only the Rust one was in use.
 
-- **Without a usable `jarvis-web`** the Python server still holds the address, so people can sign in and read their chats. A
-  message is told that Jarvis is under maintenance.
+- **Without a usable `jarvis-web`** a Python server that starts first (`start = "python"`) still holds the address, so people can
+  sign in and read their chats. A message is told that Jarvis is under maintenance. With `start = "rust"` nothing starts.
 - **A request that was cut** waits on disk until the program runs again. Python takes up none of the engine's. A stop is
   noted beside it, so the program does not go on with it.
 - **`jarvisctl doctor` fails** without the program, and for `[webchat] server = "python"`, and names the repair.

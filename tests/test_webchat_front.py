@@ -572,7 +572,7 @@ def test_the_program_holds_the_address_unless_python_is_chosen(tmp_path: Path) -
 
 def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) -> None:
     path = _script(tmp_path / "jarvis-web", f"echo jarvis-web 0.1.0 protocol {front.PROTOCOL}")
-    cfg = Config(webchat=WebchatConfig(server="rust", program=str(path)))
+    cfg = Config(webchat=WebchatConfig(server="rust", start="python", program=str(path)))
     assert doctor.web_program_check(cfg) == ([(True, "Jarvis Web's Rust program", "")], [])
     _script(path, "echo jarvis-web 0.1.0 protocol 0")
     ((ok, what, fix),), notes = doctor.web_program_check(cfg)

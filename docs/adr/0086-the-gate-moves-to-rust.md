@@ -50,7 +50,7 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   Python notes it, and a thread of its own tells `jarvis-tools`, in a second one of these programs, so that nothing waits
   for it and no tool shares its fate. A difference is one line in the log, `gate.differed`, with the tool and the
   name of what each side said. No answer is `gate.compare.failed`, and a call that finds 16 others waiting is
-  left out (`gate.compare.skipped`). The default is `"python"`.
+  left out (`gate.compare.skipped`). The default was `"python"` until 23 December 2026 and is `"rust"` since.
 - **With `"rust"` `jarvis-tools` decides each call of the owner's requests, and no rule of Python's is asked.** A
   program of its own answers one call at a time. No answer within 5 seconds, a broken one, an answer in a form Python
   does not know and a program that ended all refuse the call as `unanswered`; that program is ended, and the next call
