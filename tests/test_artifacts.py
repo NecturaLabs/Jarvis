@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+from rust_reports import SIDE, artifact_ops, both_sides
 
 from jarvis.artifacts import (
     MAX_ARTIFACT_BYTES,
-    ArtifactOps,
     artifact_extension,
     artifact_kind,
     slugify,
@@ -19,11 +19,22 @@ from jarvis.policy import Verdict, decide
 CASES = json.loads((Path(__file__).parent.parent / "contracts/cases/artifacts.json").read_text())
 
 
+pytestmark = pytest.mark.usefixtures("side")
+
+
+@pytest.fixture(params=both_sides())
+def side(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Have Python do the operations, then Rust."""
+    monkeypatch.setitem(SIDE, "now", request.param)
+    return request.param
+
+
 def test_slugify_and_extension_helpers() -> None:
     assert slugify("Q4 Migration Plan!") == "q4-migration-plan"
     assert slugify("   ???   ") == "untitled"
     assert artifact_extension("markdown") == ".md"
     assert artifact_extension("html") == ".html"
+    assert artifact_extension("report") == artifact_extension("plan") == ".html"
     assert artifact_extension("code", "python") == ".py"
     assert artifact_extension("code", "unknown") == ".txt"
     assert artifact_kind("artifacts/research/report.md") == "markdown"
@@ -49,9 +60,9 @@ def test_kinds_and_paths_are_the_same_as_in_the_client() -> None:
 
 
 def test_artifact_crud_lifecycle_and_sorting(tmp_path: Path) -> None:
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
 
-    # Create research, plan, html and code artifacts
+    # Create research and code artifacts
     created = ops["artifact_create"].run(
         {
             "title": "Database Comparison",
@@ -124,7 +135,7 @@ def test_artifact_crud_lifecycle_and_sorting(tmp_path: Path) -> None:
 
 
 def test_artifact_validation_limits_and_symlink_refusal(tmp_path: Path) -> None:
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
 
     # Argument validation rejects bad category, extra keys, and non-artifact paths
     with pytest.raises(ArgumentError):
@@ -178,8 +189,24 @@ def test_artifact_validation_limits_and_symlink_refusal(tmp_path: Path) -> None:
     assert outside.read_text(encoding="utf-8") == "keep"
 
 
+@pytest.mark.parametrize(
+    ("name", "to"),
+    [
+        ("artifact_create", {"title": "Tides", "category": "plans", "kind": "markdown"}),
+        ("artifact_update", {"path": "artifacts/plans/tides.md"}),
+    ],
+)
+def test_a_text_may_be_as_long_as_a_file(name: str, to: dict[str, object], tmp_path: Path) -> None:
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
+    longest = "a" * MAX_ARTIFACT_BYTES
+
+    assert validate_args(ops[name], {**to, "content": longest})["content"] == longest
+    with pytest.raises(ArgumentError, match="content is too long"):
+        validate_args(ops[name], {**to, "content": longest + "a"})
+
+
 def test_artifact_policy_deny_refuses_call(tmp_path: Path) -> None:
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
     verdict = decide(ops["artifact_delete"], "artifact_delete", {"artifact_delete": "deny"})
     assert verdict.verdict is Verdict.DENY
 
@@ -189,5 +216,5 @@ def test_artifact_names_cannot_add_lines_to_the_listing(tmp_path: Path) -> None:
     folder.mkdir(parents=True)
     (folder / "ok.md").write_text("ok")
     (folder / "extra\nforged.md").write_text("hidden")
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
     assert ops["artifact_list"].run({}).text == "- artifacts/notes/ok.md (markdown, 2 bytes)"

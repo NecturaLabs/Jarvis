@@ -117,10 +117,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   brought back online by asking Jarvis (`site_manage` `resume`) or choosing **Put online** in
   **Sites**.
 - Detailed research reports and plans now default to a local `.md` file on the user's computer in
-  the CLI (with explicit private Jarvis Web artifacts on request) and to a private one-page
-  sidebar-navigation hosted site artifact in Jarvis Web (with explicit `.md` files on request).
-  Jarvis Web ships consistent light/dark `report` and `plan` one-page sidebar HTML starter
-  templates accessible via `site_manage` (`action="template"`).
+  the CLI (with explicit private Jarvis Web artifacts on request) and to a private artifact in
+  Jarvis Web (with explicit `.md` files on request).
 - Improved live benchmark reliability across both the Rust CLI and Jarvis Web: removed the
   per-session random `TMPDIR` literal from the native system prompt to restore Strata prefix-cache
   reuse across sessions, added web-lookup stagnation detection and unread-URL hints (`web_search`,
@@ -263,6 +261,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under
+  `artifacts/`. Python does it by default. On either side, a file there that is changed keeps its rights, and one that
+  has a second name on disk (a hard link) is neither read nor changed.
+- Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
+  numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
+  is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
+  the artifacts, and a report edited by hand, is shown as its text. **New artifact** offers Markdown and code.
+- Whoever opens a shared report gets only what its page shows. A long report is shown to Jarvis by section, and it
+  changes only the sections it was shown whole.
+- **Terminal client: run `jarvis update` to save reports and plans.** Your server now builds their pages, so they look the
+  same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
+  Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
@@ -1338,6 +1348,26 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
+  read the file first, even when it had.
+- In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
+- Jarvis Web replaces a file only with its whole new text. A save that says it holds a part of one is refused at any
+  size, and a save whose encoding is not known says so.
+- `jarvisctl update --apply` starts again only what ran before it, also when the update is undone. A model server that
+  was off stays off, and a newer Strata waits until it runs, because Strata's test loads the model.
+- A model server or a voice service that ran before an update and does not come back is tried again. When it still
+  does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis. A
+  model server that cannot start, or a speech process that cannot restart, does not keep the voice service down.
+- An update that is told to end (`systemctl --user stop jarvis-update.service`) brings back what it had stopped, as it
+  does after Ctrl+C, also when it was undoing itself already. The timer's job now has 30 minutes for that. With automatic
+  updates on, the job you have is renewed by the first update after this one.
+- `jarvisctl update` says that a newer Strata waits while the model server is off, and `jarvisctl doctor` gives a
+  command that leaves the model server alone when the speech process does not answer.
+- A changed setting leaves a model server that is off alone: `jarvisctl tools`, `pc-audio`, `wake`, `language` and
+  `profile`, and a setting changed in the chat, restart only the voice service. The voice service itself starts no model
+  server that nobody has started since login.
+- Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
+  Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
 - Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
   long as it ran.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just

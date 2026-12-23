@@ -283,6 +283,17 @@ impl Artifacts {
         })
     }
 
+    /// Since when only reports that our code builds are shown as pages. The Python server keeps it
+    /// when a version that builds them first opens the file.
+    pub fn since(&self) -> anyhow::Result<f64> {
+        let since = self.0.read(|db| {
+            db.query_row("SELECT min(at) FROM built_since", [], |row| {
+                row.get::<_, Option<f64>>(0)
+            })
+        })?;
+        Ok(since.unwrap_or_default())
+    }
+
     /// The artifact with this public ID.
     pub fn by_id(&self, id: &str) -> anyhow::Result<Option<Share>> {
         let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_".contains(&byte);

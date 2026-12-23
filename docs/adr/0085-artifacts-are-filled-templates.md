@@ -3,7 +3,8 @@
 **Status:** proposed
 **Date:** 2026-12-22
 
-**Amends:** [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md)
+**Amends:** [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md) and
+[ADR 0070](0070-the-web-server-moves-to-rust.md)
 
 ## Context and problem statement
 
@@ -35,21 +36,65 @@ keeps the long writing.
   source. In a plan, a heading with a list of tasks is a phase, and the tasks say how far it has come. A chart that
   is not understood whole is shown as text.
 - **A page carries what it was made from** as JSON in a comment, so that a change names only the sections it is
-  about. Since the page may be public, whatever Markdown would leave out, such as an address that nothing links to,
-  is shown at the end of its section. A page that somebody edited by hand is not changed, because their edit would
-  be lost.
-- **Without the program there is no page.** Python does not have this a second time.
+  about. What Markdown would leave out, such as an address that nothing links to, is shown at the end of its
+  section, and letters that nobody can see are taken out. A page that somebody edited by hand is not changed,
+  because their edit would be lost.
+- **The servers send a page that they build anew.** They read what the file was made from, and send what our code
+  writes of it, without the comment. So nothing in the file has to be trusted, a forged one included, and nothing
+  leaves that the page does not show. The file itself, which its owner can download, holds everything.
+- **HTML that our code did not build is code.** It can come to `artifacts/` by a command, a download or as code,
+  so the rule is where an artifact is listed, opened and shared. Such a file stays there, can be shared, and is
+  shown as its text. The file tool refuses to write one, so that the model is told what to do instead.
+- **HTML from before stays a page.** `artifacts.sqlite3` keeps when this version first ran, and a file that last
+  changed before that is shown as [ADR 0070](0070-the-web-server-moves-to-rust.md) says. It goes by the time that
+  nobody can set. A file from before that is edited, renamed or restored from a copy becomes code.
+- **The model changes only what it was shown whole.** What is too long for one result is shown by section, and a long
+  section in parts. An update may touch the sections that the model got whole. To replace or delete another
+  artifact, it must have got all of it.
+- **Without the program there is no page.** Python does not have this a second time. The model is told that there is none and
+  that Markdown can still be saved, and the user sees the failed step.
 
 ## Consequences
 
 - **Good:** a shared report can hold no script but ours, whatever the model read before it wrote.
 - **Good:** the model writes the words and not the page.
-- **Good:** a better design reaches every new report at once.
+- **Good:** a better design also reaches the reports that were already shared.
+- **Bad:** a report that somebody edits by hand is shown as its text from then on.
+- **Bad:** a folder of HTML from before that is moved into `artifacts/` whole counts as from before, because the files
+  in it did not change.
 - **Bad:** a report cannot look different from the template. Such a page is a Site.
 - **Bad:** code is coloured by one simple reading for all languages, less exactly than the model did it.
 - How much time and how many tokens it saves is not measured yet.
 
-So far this is the library and its calls in `jarvis-tools`. No tool of Jarvis uses it yet.
+### The terminal client
+
+The client sends what a page is made from, and the server builds it: `report` stands in place of `content` when a file
+is created or changed, and beside it when one is read. So the client holds no template, and each of any age gets the
+design of today. It treats what a page was made from as text from outside, like any file it reads.
+
+- **A client from before** sends the page itself. The server refuses it and names `jarvis update`, in words that also
+  keep the model from saving the page elsewhere.
+- **A server from before** misses the content of a report and saves nothing. The client says that the server is too old.
+- **A page is built last.** The server first looks at the version and the revision that the request names and at the
+  hour's limit. The page of a shared artifact is built only while its owner's limit has room, too.
+- **A new name makes no page.** The server refuses to rename another file under `artifacts/` to `.html`, because its
+  content could be anything. An HTML artifact may get another name. No route moves a file to another folder.
+
+### The tools in Rust
+
+`host-rs/tools-artifacts` does what the four `artifact_*` tools do, and `jarvis-tools` serves it. `[tools] artifacts` is
+`python` or `rust`, with `python` as the default until Rust has been in use.
+
+- **The program keeps nothing between two calls.** Python says with each what the model was shown of the file, and by
+  which version. The program compares that with the file it opens itself. What has another form or another version
+  counts as not shown.
+- **Only what reached the model was shown.** Python notes a result after the model got it whole. One that was cut,
+  stopped or lost changes nothing.
+- **Files are written as the file tools write them** ([ADR 0080](0080-the-pc-tools-move-to-rust.md)): the shared part is
+  `host-rs/system/src/target.rs`. No link is followed, a file that changed since it was looked at stays, and nothing is
+  written after the time that the call names or once it was stopped.
+- **In Jarvis Web, Python still saves and deletes.** Its guard has one state for artifacts and documents: the version that
+  was read, the review and the undo. It moves with the program that runs the web's tools.
 
 ## Related
 

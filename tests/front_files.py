@@ -5,7 +5,10 @@ import hashlib
 import io
 import os
 import re
+import sqlite3
+import time
 import zipfile
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -15,6 +18,7 @@ from front_sides import Side, Step, alike
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
+    from jarvis_host.webchat.artifact_store import ArtifactStore
     from jarvis_host.webchat.sandbox import Sandbox
 
 
@@ -62,6 +66,13 @@ def files_of(side: Side, who: str = "tester") -> Path:
     """Return the workspace of an account."""
     assert side.site.chat.sandbox is not None
     return side.site.chat.sandbox.workspaces.mount(side.kept[f"{who} profile"])
+
+
+def count_as_older(store: ArtifactStore, *, older: bool = True) -> None:
+    """Make every artifact so far one from before reports were built, or none of them."""
+    store.prepare()
+    with closing(sqlite3.connect(store.file)) as db, db:
+        db.execute("UPDATE built_since SET at = ?", (time.time() + 3600 if older else 0,))
 
 
 WIDE = "Grüße, 世界\n".encode("utf-16")

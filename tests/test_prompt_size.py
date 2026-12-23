@@ -189,11 +189,13 @@ def test_web_measurement_uses_each_workers_actual_request(
     assert coding["channel"] == "web-coding"
     assert coding["tool_count"] == normal["tool_count"] > 0
     assert coding["system_prompt"] == normal["system_prompt"] > 0
-    assert 0 < coding["tools"] <= 8000
-    assert 0 < normal["tools"] <= 8000
+    # 750 more since 2026-12-23 (ADR 0085): the model gives the parts of a report or plan, where it
+    # read and wrote a page of about 10,000 tokens each. Measured 8,577 and 11,307.
+    assert 0 < coding["tools"] <= 8600
+    assert 0 < normal["tools"] <= 8600
     # Synthetic default Web worker with the full catalogue. Keep details on demand.
     # Allow guide examples, site TTL/resume/template options, clarification and settings rules.
-    assert normal["first_call"] <= 10650
+    assert normal["first_call"] <= 11350
     assert coding["first_call"] == normal["first_call"]
 
 

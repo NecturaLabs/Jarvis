@@ -71,6 +71,8 @@ _SCHEMA = (
         "name TEXT NOT NULL DEFAULT '', "
         "expires INTEGER NOT NULL)"
     ),
+    # Since when only reports that our code builds are shown as pages (ADR 0085).
+    "CREATE TABLE IF NOT EXISTS built_since (at REAL NOT NULL)",
 )
 
 
@@ -217,6 +219,10 @@ class ArtifactStore:
                 db.execute(stmt)
             db.execute("BEGIN IMMEDIATE")
             try:
+                db.execute(
+                    "INSERT INTO built_since SELECT ? WHERE NOT EXISTS (SELECT 1 FROM built_since)",
+                    (self.clock(),),
+                )
                 yield db
             except BaseException:
                 db.execute("ROLLBACK")
@@ -224,6 +230,11 @@ class ArtifactStore:
             db.execute("COMMIT")
         finally:
             db.close()
+
+    def since(self) -> float:
+        """Return when this version first opened the file: HTML from before is shown as it was."""
+        with self._open() as db:
+            return float(db.execute("SELECT min(at) FROM built_since").fetchone()[0])
 
     @staticmethod
     def _load_whitelist(db: sqlite3.Connection, artifact_id: str) -> tuple[WhitelistEntry, ...]:

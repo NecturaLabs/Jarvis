@@ -42,7 +42,12 @@ class UnitState:
 
     active: str  # ActiveState: active, activating, inactive, failed, ...
     result: str  # Result: success, oom-kill, start-limit-hit, exit-code, ...
-    condition: bool  # ConditionResult: False when a condition (the memory check) skipped a start
+    condition: bool  # False when a condition (the memory check) skipped the last start
+
+    @property
+    def turned_off(self) -> bool:
+        """Whether it was stopped, or never started, by whoever decides about it."""
+        return self.active == "inactive" and self.condition
 
 
 class Units(Protocol):

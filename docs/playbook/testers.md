@@ -77,7 +77,8 @@ editor. A second installation must preserve the selected gateway and sign-in.
 
 - Artifacts live under `artifacts/{research,plans,code,html,notes}/` in each account's workspace and
   are managed in **Files → Artifacts** or via `artifact_create` / `artifact_update` /
-  `artifact_list` / `artifact_delete`.
+  `artifact_list` / `artifact_delete`. The pages of reports and plans come from `jarvis-tools`; without it Jarvis
+  can save only Markdown and code.
 - Per-artifact sharing (`private`, `public` link `/a/<id>`, or per-artifact `whitelist` of Google
   emails or Discord IDs) uses `artifacts.sqlite3` and an isolated `jarvis-viewer` cookie kept strictly
   separate from `access.sqlite3` and Jarvis web chat approval.
