@@ -18,6 +18,8 @@ use super::{
     },
     actions::Actions,
     allowed::STOPPED,
+    download::{DOWNLOAD, Done, Downloading, Given},
+    heard::Unheard,
     kept::Kept,
     lookups::Lookups,
 };
@@ -46,6 +48,8 @@ pub struct Ended {
 pub struct Now<'a> {
     /// What searches of the chat listed. Sending it again tells nobody anything new.
     pub listed: &'a HashSet<String>,
+    /// The address that one of them listed under a number.
+    pub numbered: &'a dyn Fn(u64) -> Option<String>,
     /// The files the engine read whole, with their revisions.
     pub whole: &'a dyn Fn(&str) -> Option<String>,
     /// What this server knows of outside text in all.
@@ -72,6 +76,10 @@ pub struct Beside {
     checks: Option<filter::Checks>,
     /// Keeps `answers` open where nothing is judged.
     _judges: mpsc::UnboundedSender<(String, Option<Refusal>)>,
+    /// What is downloaded here.
+    pub downloads: Downloading,
+    /// An action may have run or not, and nobody looked.
+    pub is_unsure: bool,
     pub lookups: Arc<Lookups>,
     actions: Arc<Actions>,
     kept: Kept,
@@ -87,7 +95,7 @@ pub struct Beside {
     /// How many questions there were. The engine could give two calls one name.
     questions: u64,
     /// Outside text that the tools do not know yet.
-    heard: Vec<Value>,
+    heard: Unheard,
     /// Calls that ended here.
     ended: VecDeque<Ended>,
 }
@@ -97,6 +105,7 @@ impl Beside {
         tools: Tools,
         said: UnboundedReceiver<Said>,
         judge: Option<Arc<Judge>>,
+        downloads: Downloading,
         lookups: Arc<Lookups>,
         actions: Arc<Actions>,
         kept: Kept,
@@ -108,6 +117,8 @@ impl Beside {
             answers,
             checks: judge.map(|judge| filter::Checks::new(judge, judges.clone())),
             _judges: judges,
+            downloads,
+            is_unsure: false,
             lookups,
             actions,
             kept,
@@ -117,14 +128,14 @@ impl Beside {
             held: VecDeque::new(),
             groups: Vec::new(),
             questions: 0,
-            heard: Vec::new(),
+            heard: Unheard::default(),
             ended: VecDeque::new(),
         }
     }
 
     /// Has the tools told of a text with the next call.
     pub fn hears(&mut self, row: Value) {
-        self.heard.push(row);
+        self.heard.add(row);
     }
 
     /// Takes a call of the engine. It begins with those that belong to it, once all are here.
@@ -148,12 +159,14 @@ impl Beside {
             return Ok(());
         }
         let (mut together, mut asks) = (Together::default(), Vec::new());
-        while !self.held.is_empty() && !self.lookups.may_be_last(self.open.len()) {
+        while self.may_begin_next() && !self.lookups.may_be_last(self.open.len()) {
             let Some(call) = self.held.pop_front() else {
                 break;
             };
             self.open.insert(call.id.clone(), call.name.clone());
-            self.asked.insert(call.name.clone());
+            if self.tools.has(&call.name) {
+                self.asked.insert(call.name.clone());
+            }
             if let Some(sends) = self.leaves(&call, now) {
                 self.questions += 1;
                 together.judged.insert(self.questions, call.id.clone());
@@ -171,6 +184,15 @@ impl Beside {
             self.begins(together, now).await?;
         }
         Ok(())
+    }
+
+    /// Whether the next call may begin beside those that did. A download runs alone, as everything does
+    /// there that changes something.
+    fn may_begin_next(&self) -> bool {
+        let is_alone = |name: &str| name == DOWNLOAD && self.tools.has(name);
+        let is_held_up = self.open.values().any(|name| is_alone(name));
+        let next = self.held.front();
+        next.is_some_and(|next| !is_held_up && (self.open.is_empty() || !is_alone(&next.name)))
     }
 
     /// What a call is about to send to the web and somebody must judge first.
@@ -229,6 +251,20 @@ impl Beside {
     }
 
     async fn begin(&mut self, call: ToolCall, now: &Now<'_>) -> Result<(), NoTools> {
+        if call.name == DOWNLOAD && self.tools.has(DOWNLOAD) {
+            match self.barred(DOWNLOAD).await {
+                Some(Barred { text, reason }) => self.ends(call, &text, reason),
+                None => {
+                    let number = call.args.get("result").and_then(Value::as_u64);
+                    let given = Given {
+                        listed: number.and_then(|number| (now.numbered)(number)),
+                        is_unsure: self.is_unsure,
+                    };
+                    self.downloads.begin(call, given);
+                }
+            }
+            return Ok(());
+        }
         let ToolCall {
             id,
             call,
@@ -253,7 +289,7 @@ impl Beside {
         };
         let marks = now.marks.clone();
         self.tools
-            .start(call, &mut self.heard, marks, |_, _| barred)
+            .start(call, &mut self.heard.0, marks, |_, _| barred)
             .await
     }
 
@@ -286,6 +322,7 @@ impl Beside {
     /// Has a call stop, or never begin.
     pub async fn cancel(&mut self, question: &str, now: &Now<'_>) -> Result<(), NoTools> {
         self.tools.cancel(question);
+        self.downloads.cancel(question);
         let is_it = |call: &ToolCall| call.id == question;
         let mut left: Vec<_> = self.coming.extract_if(.., |call| is_it(call)).collect();
         if let Some(at) = self.held.iter().position(is_it) {
@@ -303,6 +340,24 @@ impl Beside {
         match at {
             Some(at) => self.may_begin(at, now).await,
             None => Ok(()),
+        }
+    }
+
+    /// Has whatever runs stop, and nothing begin any more.
+    pub fn stop(&self) {
+        self.tools.stop();
+        self.downloads.stop();
+    }
+
+    /// Takes a download that is over. The tools hear of it before any call that comes after it.
+    pub fn fetched(&mut self, done: Done) -> Ended {
+        if let Some((path, how)) = done.fetched {
+            self.tools.fetched(&path, how);
+        }
+        Ended {
+            question: done.question,
+            call: done.call,
+            result: done.result,
         }
     }
 

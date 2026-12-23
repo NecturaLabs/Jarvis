@@ -320,6 +320,7 @@
       "instruction": "Instructions were not changed. Keep this direction in this chat unless the user asks for a standing preference for future chats.",
       "exact": "Use the user's exact standing instruction; do not invent a note or removal.",
       "full": "Instructions are full. Saving this would remove another note.",
+      "unsure": "This action may already have run. Reconcile the workspace before continuing.",
       "cancelled": "Stopped before it began."
     },
     "one_folder": "Only {folder} was writable, as the user asked."

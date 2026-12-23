@@ -36,7 +36,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
 | `api/profile.rs` | An account's personality and voices, in its own `config.toml` |
 | `api/memories.rs` | An account's memories and instructions: listed, searched and forgotten |
-| `api/image.rs`, `pictures.rs` | A picture for a message: who may send one now, and what is kept of it |
+| `api/image.rs` | A picture for a message: who may send one now |
 | `api/diagnostics.rs`, `hardware.rs` | Which services work now, and what this PC is |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/known.rs` | JSON of which only known fields are read |
@@ -49,12 +49,10 @@ Holds Jarvis Web's address in front of the Python server
 | `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
 | `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
-| `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
-| `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
+| `api/gateway/calls.rs`, `messages.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
-| `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
 | `words.rs`, `query.rs` | Text and queries read exactly as Python does |
@@ -73,7 +71,11 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 
 | File | Holds |
 |---|---|
-| `host-rs/tools/src/lib.rs` | The private socket to Python and its messages |
+| `host-rs/tools/src/lib.rs` | The private socket to Python and its messages, and the calls under way by Python's number |
+| `host-rs/tools/src/ended.rs` | A call's one line in the log |
+| `toolbox/src/lib.rs` | `Toolbox`: begins calls, holds what outlives one, and waits for the end of everything when it is dropped |
+| `toolbox/src/answer.rs` | Which library does a call, and the answers of the smallest ones |
+| `toolbox/src/memory.rs` | Long-term memory as Python asks for it |
 | `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server, which may also be its clock and stand in for the programs it starts. Never installed. |
 | `tools-web/src/lib.rs` | `Web::call`, one tool call and its answer |
 | `tools-web/src/guard.rs` | Which addresses may be reached; which are public is in `cli-rs/outgoing` |
@@ -91,7 +93,7 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 | `tools-spotify/src/consent.rs` | The page at Spotify that asks the user, with `state` and PKCE, for every sign-in |
 | `tools-spotify/src/tokens.rs` | The saved login, made and renewed under the lock Python takes too |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
-| `host-rs/tools/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
+| `toolbox/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
@@ -165,6 +167,7 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 | `system/src/state.rs` | A private JSON file with a version, its lock, and what happens to one that cannot be used |
 | `system/src/alone.rs` | One change in a folder at a time, by a lock that the programs in Python take too |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
+| `system/src/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `system/src/workspace.rs` | Whether Jarvis's folder among the user's files is safe to write in |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
@@ -173,7 +176,8 @@ and ends nothing; Python sends no number that JSON does not have, nothing nested
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
 `desktop.json`, `processes.json`, `schedule.json`, `about.json` and `skills.json`. The `tools-` libraries and
-`system` know nothing of the socket, so the engine can use them.
+`system` know nothing of the socket. A Rust program that needs the calls in its own process uses a `Toolbox`; the
+documentation of `toolbox/src/lib.rs` says what it must do.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
@@ -324,6 +328,22 @@ answers.
 | `operations/src/groups.rs` | The groups that `use_tools` opens |
 | `operations/src/web.rs` | The same tools in the words of Jarvis Web, and as the engine of its chats takes them |
 | `operations/examples/told.rs`, `looked.rs` | Say what the library makes of a case, and compare what it finds on a PC, for a comparison with Python |
+
+## `model`, `records`, `pictures`: what every request needs
+
+Libraries for whoever runs a request with the engine: Jarvis Web, and Jarvis on this PC.
+
+| File | Holds |
+|---|---|
+| `model/src/server.rs`, `trust.rs` | The connection to the model server, and which certificate one on another machine may show |
+| `model/src/client.rs` | One question to it and its answer: what is sent, the pieces as they come, a second try, and why there is none |
+| `model/src/calls.rs` | The model calls of one request, one at a time, each in the model's turn |
+| `model/src/asks.rs`, `spent.rs` | The model as the filters ask it, and what a call costs |
+| `model/src/stand.rs` | A stand-in for the model server, for tests (`--features stand`) |
+| `records/src/transcript.rs`, `typed.rs` | What is kept of a request in its chat's transcript, without a password that was typed into a page |
+| `records/src/actions.rs` | How many actions ran in a while, in a file that all programs of a profile share |
+| `records/src/bytes.rs` | Digests, and names nobody can guess |
+| `pictures/src/lib.rs` | A picture someone sent: checked, shrunk and written anew |
 
 ## `engine`: `jarvis-engine`
 

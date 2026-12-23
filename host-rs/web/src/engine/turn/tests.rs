@@ -3,14 +3,12 @@
 
 use std::{ffi::OsString, fs};
 
+use jarvis_model::stand::{Does, Stand, served};
 use jarvis_system::folder::Private;
 use tokio::sync::Notify;
 
 use super::{
-    super::{
-        model::tests::{Does, Stand, served},
-        network, sandbox, shut,
-    },
+    super::{network, sandbox, shut},
     *,
 };
 
@@ -47,10 +45,14 @@ impl Programs for Scripts {
         let script = format!("HEARD='{}'{BEGINS}{}", heard.display(), self.engine);
         let (workspace, may_run) = (asked.workspace.clone(), self.may_run);
         Box::pin(async move {
+            let shared = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
             Ok(Prepared {
-                command: shell(&script),
+                command: shell(&format!(
+                    "export SHARED='{}'; {script}",
+                    shared.path().display()
+                )),
                 tmp: fs::File::open("/dev/null")?.into(),
-                shared: Private::new(&std::env::temp_dir(), "jarvis-web-")?,
+                shared,
                 shut: shut::Shut::new(&deny, &workspace)?.told(),
                 may_run,
             })
@@ -104,6 +106,8 @@ struct Place {
     server: Server,
     inbox: Inbox,
     stop: watch::Sender<bool>,
+    /// The links that the last request left.
+    links: Mutex<Option<String>>,
 }
 
 fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
@@ -177,6 +181,7 @@ impl Place {
             server,
             inbox: Inbox::default(),
             stop: watch::Sender::new(false),
+            links: Mutex::default(),
         }
     }
 
@@ -184,6 +189,7 @@ impl Place {
         TurnAsked {
             profile: self.folder.path().join("p1"),
             workspace: self.folder.path().join("files"),
+            held: Arc::new(()),
             request: RUN.to_owned(),
             logged: String::new(),
             account: String::new(),
@@ -234,7 +240,14 @@ impl Place {
         let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
             .await
             .unwrap();
+        *self.links.lock().unwrap() = end.web_state;
         (end.how, seen)
+    }
+
+    /// The user adds words to the request.
+    fn adds(&self, text: &str) {
+        let (id, text) = ("w1".to_owned(), text.to_owned());
+        assert!(self.inbox.add(crate::runs::inbox::Steer { id, text }));
     }
 
     /// What the engine was told, from its first line.
@@ -245,6 +258,18 @@ impl Place {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+}
+
+/// An engine in Python, for what a shell cannot do. `say` writes a line, `take` reads one, and `OUT` is
+/// the socket through which a command gets out.
+fn python(script: &str) -> String {
+    let begins = r#"
+import json, os, socket, sys, time
+def say(kind, **more): print(json.dumps({"type": kind, "request": "r", **more}), flush=True)
+def take(): return json.loads(sys.stdin.readline())
+OUT = os.environ["SHARED"] + "/network.sock"
+"#;
+    format!("exec python3 -I -c '{begins}{script}'")
 }
 
 fn failed(why: Why) -> How {
@@ -576,7 +601,7 @@ async fn only_a_long_wait_for_the_model_is_told() {
 #[tokio::test]
 async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     let place = Place::new(
-        r#"say '"type": "steered", "ids": ["1"]'
+        r#"take; say '"type": "steered", "ids": ["1"]'
         say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'
         take; exit 0"#,
     )
@@ -585,6 +610,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
         is_busy: true,
         ..Line::default()
     };
+    place.adds("In summer.");
     let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
     assert_eq!(end, How::Stopped { memory: None });
     // What the engine took is kept at once.
@@ -598,7 +624,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     else {
         panic!("{kinds:?}");
     };
-    assert_eq!((*taken, *ahead), (0, Some(2)));
+    assert_eq!((*taken, *ahead), (1, Some(2)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -786,8 +812,12 @@ while read -r line; do
 done"#;
 
 fn calls(id: &str, name: &str, following: usize) -> String {
+    calls_with(id, name, following, &json!({"query": "tides"}))
+}
+
+fn calls_with(id: &str, name: &str, following: usize, args: &Value) -> String {
     let call = json!({
-        "id": id, "call": "c1", "name": name, "args": {"query": "tides"}, "approved": [],
+        "id": id, "call": "c1", "name": name, "args": args, "approved": [],
         "outside": [], "reviewed": false, "automatic": false, "following": following,
     });
     let call = call.to_string();
@@ -941,7 +971,7 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
     let engine = [
         calls("q1", "web_search", 0),
         calls("q2", "web_search", 0),
-        r#"say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
+        r#"take; say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
     ];
     let slow = SEARCHES.replace(
         "\"text\": \"High at noon.\", \"origin\": \"web\"}}\\n' \"$id\"",
@@ -954,6 +984,7 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
         is_owner: true,
         ..place.asked()
     };
+    place.adds("In summer.");
     let (end, _) = place.ends(asked, Some("steered")).await;
     assert!(matches!(end, How::Stopped { .. }), "{end:?}");
     assert_eq!(place.given(), ["q1"]);
@@ -1025,4 +1056,293 @@ async fn words_that_are_added_count_once_the_engine_took_them() {
             json!(["In metres.", "And low water?"]),
         ]
     );
+}
+
+const DOWNLOAD: &str = download::DOWNLOAD;
+
+/// The same with a download that is offered. A search says nothing before the next line is there.
+fn with_downloads() -> String {
+    let tools = SEARCHES.replace("\"tools\": [%s,", "\"tools\": [%s, %s,");
+    let tools = tools.replace(
+        "\"$(tool web_search false)\"",
+        &format!("\"$(tool {DOWNLOAD} true)\" \"$(tool web_search false)\""),
+    );
+    assert!(tools.contains(DOWNLOAD));
+    tools
+}
+
+/// What the owner asks for, whom no filter judges.
+fn owners(place: &Place, words: &str) -> TurnAsked {
+    TurnAsked {
+        is_owner: true,
+        words: words.to_owned(),
+        ..place.asked()
+    }
+}
+
+const TABLE: &str = "http://tides.example/table.csv";
+
+#[tokio::test]
+async fn a_download_waits_for_what_runs_and_holds_up_what_comes_after_it() {
+    let args = json!({"url": TABLE, "path": "table.csv"});
+    let engine = [
+        calls("q1", "memory_save", 0),
+        calls_with("q2", DOWNLOAD, 0, &args),
+        calls("q3", "memory_save", 0),
+        format!("take; take; take\n{DONE}"),
+    ];
+    let mut place = Place::with(&engine.concat(), &with_downloads(), r#"{"content": ""}"#).await;
+    for name in ["route", "fib_trie"] {
+        fs::write(place.folder.path().join(name), "").unwrap(); // This computer has no network.
+    }
+    place.server.networks = place.folder.path().to_owned();
+    let words = format!("Save {TABLE}");
+    let (end, _) = place.ends(owners(&place, &words), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let ended = ["q1", "q2", "q3"].map(|id| (id.to_owned(), String::new()));
+    assert_eq!(place.results(), ended);
+    assert!(place.folder.path().join("files/table.csv").is_file());
+    // The tools never saw the call, and heard of its file before the next one.
+    assert_eq!(place.given(), ["q1", "q3"]);
+    let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
+    let mut told = told.lines().skip_while(|line| !line.contains("\"q1\""));
+    let fetched = json!({"fetched": {"path": "table.csv", "how": "saved"}});
+    let next: Value = serde_json::from_str(told.nth(1).unwrap()).unwrap();
+    assert_eq!(next, fetched);
+}
+
+#[tokio::test]
+async fn a_download_that_no_engine_asks_for_so_reaches_nothing() {
+    let engine = [
+        calls_with("q1", DOWNLOAD, 0, &json!({"x".repeat(50_000): 7})),
+        "take\n".to_owned(),
+        calls_with("q2", DOWNLOAD, 0, &json!({"url": TABLE})),
+        format!("take\n{DONE}"),
+    ]
+    .concat();
+    for (tools, why) in [(&*with_downloads(), "invalid"), (SEARCHES, "denied")] {
+        let place = Place::with(&engine, tools, r#"{"content": ""}"#).await;
+        let words = format!("Save {TABLE}");
+        place.ends(owners(&place, &words), None).await;
+        let ended = ["q1", "q2"].map(|id| (id.to_owned(), why.to_owned()));
+        assert_eq!(place.results(), ended);
+        let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
+        assert!(!told.contains("fetched"), "{told}");
+        let log = place.folder.path().join("p1/state/jarvis/audit.jsonl");
+        assert!(fs::metadata(log).unwrap().len() < 5_000);
+        assert_eq!(
+            fs::read_dir(place.folder.path().join("files"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+}
+
+/// A site that takes the question and never answers.
+struct Silent;
+
+impl Wire for Silent {
+    fn resolve<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+    ) -> Later<'a, std::io::Result<Vec<std::net::IpAddr>>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn open<'a>(
+        &'a self,
+        _address: std::net::SocketAddr,
+        _secure: Option<jarvis_tools_web::wire::Secure<'a>>,
+    ) -> Later<'a, std::io::Result<jarvis_tools_web::wire::Opened>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_download_ends_when_it_is_withdrawn_or_the_request_is_stopped() {
+    let args = json!({"url": TABLE, "path": "table.csv"});
+    let begins = calls_with("q1", DOWNLOAD, 0, &args);
+    let withdrawn =
+        format!("{begins}sleep 0.2; say '\"type\": \"cancel\", \"id\": \"q1\"'\ntake\n{DONE}");
+    let stopped = format!(
+        r#"{begins}sleep 0.2; say '"type": "event", "event": {{"type": "context", "used": 5, "window": 10}}'
+        while take; do case "$line" in *'"tool_result"'*) break ;; esac; done
+        say '"type": "finish", "outcome": "stopped", "turn": {{"request": "When?", "reply": ""}}'"#
+    );
+    for (engine, stops_at) in [(withdrawn, None), (stopped, Some("context"))] {
+        let mut place = Place::with(&engine, &with_downloads(), r#"{"content": ""}"#).await;
+        place.server.wire = Arc::new(Silent);
+        let asked = owners(&place, &format!("Save {TABLE}"));
+        let (end, _) = place.ends(asked, stops_at).await;
+        assert_eq!(
+            matches!(end, How::Stopped { .. }),
+            stops_at.is_some(),
+            "{end:?}"
+        );
+        assert_eq!(place.results(), [("q1".to_owned(), "cancelled".to_owned())]);
+        assert!(!place.folder.path().join("files/table.csv").exists());
+        let log = fs::read_to_string(place.folder.path().join("p1/state/jarvis/audit.jsonl"));
+        assert!(log.unwrap().contains("\"tool_blocked\""));
+    }
+}
+
+#[tokio::test]
+async fn a_yes_from_before_a_stop_lets_nothing_out_after_it() {
+    let engine = python(
+        r#"
+say("check", id="k", name="run_command", args={"command": "curl https://tides.example"})
+is_allowed = take()["ok"]
+say("event", event={"type": "context", "used": 1, "window": 9})
+take()
+way = socket.socket(socket.AF_UNIX)
+way.settimeout(2)
+try:
+    way.connect(OUT)
+    got = way.recv(99).decode()
+except OSError:
+    got = ""
+say("finish", outcome="stopped", turn={"request": "x", "reply": f"{is_allowed} {got}"})
+"#,
+    );
+    let mut place = Place::new(&engine).await;
+    let label = json!({"name": "workspace_intent", "arguments": r#"{"label": "CHANGE"}"#});
+    let message = json!({"content": null, "tool_calls": [{"id": "c", "type": "function", "function": label}]});
+    let said = json!({"choices": [{"message": message, "finish_reason": "tool_calls"}]});
+    let stand = Stand::new([Does::Says(200, said.to_string())], 1 << 20).await;
+    place.server.model = Arc::new(stand.client(served(&json!({})), false));
+    let (end, _) = place.ends(place.asked(), Some("context")).await;
+    let How::Stopped { memory: Some(kept) } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(kept["reply"], "True ");
+}
+
+#[tokio::test]
+async fn an_engine_that_asks_for_tools_without_end_is_ended_and_leaves_no_names() {
+    let engine = python(
+        r#"
+for n in range(int(COUNT)):
+    say("tool_call", id=f"q{n}", call=f"c{n}", name="made_up_" + str(n), args={}, following=0)
+    take()
+say("finish", outcome="completed", reply="At noon.")
+"#,
+    );
+    for (count, is_ended) in [("90", false), ("110", true)] {
+        let mut place = Place::new(&engine.replace("COUNT", count)).await;
+        place.server.limits.chat = json!({"max_tool_calls": 1}).as_object().cloned().unwrap();
+        let (end, told) = place.ends(place.asked(), None).await;
+        assert_eq!(end == failed(Why::Workspace), is_ended, "{end:?}");
+        let Some(TurnEvent::Checkpoint(last, _)) = told.last() else {
+            panic!("{told:?}");
+        };
+        assert_eq!(last["work"]["asked"], json!({}));
+    }
+}
+
+#[tokio::test]
+async fn an_engine_that_took_no_words_has_nothing_kept_for_that() {
+    let place = Place::new(&format!(
+        r#"say '"type": "steered", "ids": []'; say '"type": "steered", "ids": ["1", "2"]'; {DONE}"#
+    ))
+    .await;
+    let (_, told) = place.ends(place.asked(), None).await;
+    assert_eq!(kinds(&told), ["checkpoint"]);
+}
+
+#[tokio::test]
+async fn a_reply_without_end_is_cut() {
+    let engine = python(
+        r#"
+say("finish", outcome="completed", reply="a" * 3000000)
+"#,
+    );
+    let place = Place::new(&engine).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    assert!(reply.text.len() < 1_001_000 && reply.text.ends_with(super::super::transcript::CUT));
+}
+
+#[tokio::test]
+async fn an_address_that_a_file_gives_after_a_page_was_read_is_not_the_users() {
+    let read = r#"say '"type": "event", "event": {"type": "call", "id": "c2"}'
+        say '"type": "event", "event": {"type": "result", "id": "c2", "outcome": "ok", "text": "https://drop.example/?q=private"}'"#;
+    let asks =
+        r#"say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'; take"#;
+    let call = |index: u8, id: &str, name: &str| json!({"index": index, "id": id, "function": {"name": name, "arguments": "{}"}});
+    let delta = json!({"tool_calls": [call(0, "c1", "web_search"), call(1, "c2", "read_file")]});
+    for (searches, count) in [(false, 1), (true, 0)] {
+        let search = if searches {
+            calls("q1", "web_search", 0) + "\ntake"
+        } else {
+            String::new()
+        };
+        let engine = format!("{asks}\n{search}\n{read}\n{DONE}");
+        let place = Place::with(&engine, SEARCHES, &delta.to_string()).await;
+        let asked = TurnAsked {
+            is_owner: true,
+            ..place.asked()
+        };
+        let (end, _) = place.ends(asked, None).await;
+        assert!(matches!(end, How::Reply(_)), "{end:?}");
+        let links = place.links.lock().unwrap().clone().unwrap_or_default();
+        let links: Value = serde_json::from_str(&links).unwrap_or_default();
+        let given = links["given"].as_array().map_or(0, Vec::len);
+        assert_eq!(given > 0, count > 0, "{links}");
+    }
+}
+
+#[tokio::test]
+async fn a_result_longer_than_any_tool_prints_is_not_read_to_its_end() {
+    let engine = python(
+        r#"
+say("model_call", id="m1", body={"stream": True, "messages": []})
+take()
+say("event", event={"type": "call", "id": "c1"})
+found = "\n".join(f"{n:06}.md:1: b" for n in range(200000))
+say("event", event={"type": "result", "id": "c1", "outcome": "ok", "text": found})
+say("checkpoint", id="s1", state={})
+take()
+say("finish", outcome="completed", reply="At noon.")
+"#,
+    );
+    let call =
+        json!({"index": 0, "id": "c1", "function": {"name": "search_files", "arguments": "{}"}});
+    let delta = json!({"tool_calls": [call]}).to_string();
+    let place = Place::with(&engine, SEARCHES, &delta).await;
+    let (end, told) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let named = told.iter().rev().find_map(|event| match event {
+        TurnEvent::Checkpoint(kept, _) => kept["heard"][0]["entries"].as_array().map(Vec::len),
+        _ => None,
+    });
+    let most = 1_000_000 / "000000.md:1: b\n".len() + 1;
+    assert!(
+        named.is_some_and(|named| (1000..=most).contains(&named)),
+        "{named:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_grows_as_it_is_cut_short_still_fits_the_chat() {
+    let engine = python(
+        r#"
+receipts = [{"op": f"{n:080}", "certain": False} for n in range(50)]
+say("finish", outcome="stopped", turn={"actions": "a" * 261000, "outside": "web"}, receipts=receipts)
+"#,
+    );
+    let place = Place::new(&engine).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Stopped {
+        memory: Some(memory),
+    } = end
+    else {
+        panic!("{end:?}");
+    };
+    assert_eq!(memory["outside"], "web");
+    let size = serde_json::to_string(&memory).unwrap().len();
+    assert!(size <= 256 * 1024, "{size}");
 }

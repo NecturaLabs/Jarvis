@@ -2,9 +2,7 @@
 
 use std::{process::ExitCode, sync::Arc};
 
-use jarvis_system::scope::Systemd;
 use jarvis_tools::{PROTOCOL, Place, helped, serve};
-use jarvis_tools_spotify::world::Computer;
 use jarvis_tools_web::wire::{System, authorities};
 
 fn main() -> ExitCode {
@@ -16,14 +14,7 @@ fn main() -> ExitCode {
     if let Some(done) = jarvis_program::begin("jarvis-tools", version, PROTOCOL, sources) {
         return done;
     }
-    let place = Place {
-        networks: "/proc/net".into(),
-        world: Arc::new(Computer::default()),
-        runner: Arc::new(Systemd),
-        pc: Arc::new(jarvis_tools_processes::Computer),
-        program: "/proc/self/exe".into(),
-    };
-    let served = serve(place, |certificates| {
+    let served = serve(Place::here("/proc/self/exe", None), |certificates| {
         // The ones Python trusts.
         let roots = authorities(certificates).map_err(anyhow::Error::msg)?;
         Ok(Arc::new(System::new(roots)?))

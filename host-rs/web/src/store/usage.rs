@@ -3,6 +3,7 @@
 //! An account's five hours start at its first call. Its week resets at a fixed time set by its
 //! first use. The rules are those of `webchat/usage.py`.
 
+pub use jarvis_model::spent::Spent;
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,41 +68,6 @@ fn rolling((start, used): (Option<f64>, i64), length: f64, limit: Option<i64>, n
     match start.map(|start| start + length) {
         Some(resets) if now < resets => window(used, limit, Some(resets)),
         _ => window(0, limit, None),
-    }
-}
-
-/// The most tokens one call may report: more is a damaged count.
-const MOST_TOKENS: i64 = 10_000_000;
-
-/// What one call used, as the model server says it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Spent {
-    pub prompt: i64,
-    pub completion: i64,
-    pub cached: i64,
-}
-
-impl Spent {
-    /// Reads an OpenAI `usage` object. A count that cannot be is none.
-    pub fn read(usage: &Value) -> Self {
-        let count = |value: &Value| {
-            let count = value.as_i64();
-            count.filter(|count| (0..=MOST_TOKENS).contains(count))
-        };
-        let count = |value: &Value| count(value).unwrap_or_default();
-        let prompt = count(&usage["prompt_tokens"]);
-        Self {
-            prompt,
-            completion: count(&usage["completion_tokens"]),
-            cached: count(&usage["prompt_tokens_details"]["cached_tokens"]).min(prompt),
-        }
-    }
-
-    /// The tokens that count against a limit.
-    #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-    fn counted(&self, cached_weight: f64) -> i64 {
-        let fresh = (self.prompt - self.cached) as f64;
-        (fresh + self.cached as f64 * cached_weight + self.completion as f64).ceil() as i64
     }
 }
 

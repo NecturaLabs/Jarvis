@@ -108,6 +108,11 @@ impl Checks {
         }
     }
 
+    /// Lets no command out to the web any more, also none that had its yes.
+    pub fn shut(&self) {
+        self.decides.network.shut();
+    }
+
     /// Puts a question. The model may be asked for the answer, which `next` gives.
     pub fn begin(&mut self, question: String, name: String, args: Object) -> Result<(), Refused> {
         if self.asked.len() >= MOST || self.asked.values().any(|open| *open == question) {

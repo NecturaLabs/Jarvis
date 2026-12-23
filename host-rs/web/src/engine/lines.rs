@@ -12,6 +12,13 @@ use serde_json::{Map, Value};
 type Object = Map<String, Value>;
 
 const LONGEST_KEY: usize = 64;
+/// Bytes of the name of a tool, and of the model's own name of a call.
+const LONGEST_NAME: usize = 1024;
+/// Values in one line. Each takes much more memory than it has bytes there.
+const MOST_VALUES: usize = 1_000_000;
+/// Calls that a request which was cut short is kept to have left open, and letters of each one's name.
+const MOST_UNSURE: usize = 50;
+const LONGEST_UNSURE: usize = 80;
 /// The user's folder as the engine names it.
 const WORKSPACE: &str = "/workspace";
 /// How a call can have ended, in the chat's own words.
@@ -106,6 +113,21 @@ fn or_none<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
     Ok(Option::deserialize(from)?.unwrap_or_default())
 }
 
+/// How many values a line can hold at most: each comes after one of these signs, outside of a text.
+fn values(line: &[u8]) -> usize {
+    let (mut count, mut is_text, mut is_escaped) = (0, false, false);
+    for byte in line {
+        match byte {
+            _ if is_escaped => is_escaped = false,
+            b'\\' if is_text => is_escaped = true,
+            b'"' => is_text = !is_text,
+            b',' | b'[' | b'{' if !is_text => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
 /// Reads a line about `request`. None for one that asks nothing. Once the engine was told to stop,
 /// only its last words count.
 pub fn read(line: &[u8], request: &str, is_stopping: bool) -> Result<Option<Line>, NotTheEngine> {
@@ -114,6 +136,9 @@ pub fn read(line: &[u8], request: &str, is_stopping: bool) -> Result<Option<Line
         r#type: String,
         #[serde(default)]
         request: String,
+    }
+    if line.len() > MOST_VALUES && values(line) > MOST_VALUES {
+        return Err(NotTheEngine);
     }
     let head: Head = read_json(line).ok_or(NotTheEngine)?;
     if head.r#type == "hello" {
@@ -125,8 +150,10 @@ pub fn read(line: &[u8], request: &str, is_stopping: bool) -> Result<Option<Line
     let line: Line = read_json(line).ok_or(NotTheEngine)?;
     let is_key = |id: &str| (1..=LONGEST_KEY).contains(&id.chars().count());
     let is_good = match &line {
+        Line::ToolCall(ToolCall { id, call, name, .. }) => {
+            is_key(id) && [call, name].iter().all(|it| it.len() <= LONGEST_NAME)
+        }
         Line::ModelCall { id, .. }
-        | Line::ToolCall(ToolCall { id, .. })
         | Line::Check { id, .. }
         | Line::ReadResults { id }
         | Line::Approve { id, .. }
@@ -211,12 +238,14 @@ pub fn cut_short(mut turn: Object, receipts: &[Object], how: &str) -> Object {
     let before = done.clone();
     let unsure = receipts
         .iter()
-        .filter(|receipt| receipt.get("certain") == Some(&Value::Bool(false)));
+        .filter(|receipt| receipt.get("certain") == Some(&Value::Bool(false)))
+        .take(MOST_UNSURE);
     for receipt in unsure {
         let op = receipt
             .get("op")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let op: String = op.chars().take(LONGEST_UNSURE).collect();
         let one = format!("{op} (unconfirmed)");
         if !before.contains(&one) {
             if !done.is_empty() {
@@ -507,5 +536,48 @@ mod tests {
             assert_eq!(Value::Object(told), case["kept"], "{case}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_line_that_would_take_much_more_memory_than_it_has_bytes_is_no_engines() {
+        let line = |more: &str| {
+            let text = r#"{"type": "event", "request": "r", "event": {"all": [ALL]}}"#;
+            text.replace("ALL", more)
+        };
+        let many = "[],".repeat(MOST_VALUES / 2) + "[]";
+        assert_eq!(read(line(&many).as_bytes(), "r", false), Err(NotTheEngine));
+        let text = format!("\"{}\\\"\"", "[],{".repeat(MOST_VALUES));
+        assert!(
+            read(line(&text).as_bytes(), "r", false).is_ok(),
+            "a text is one value"
+        );
+    }
+
+    #[test]
+    fn no_engine_names_a_tool_at_length() {
+        for (size, is_one) in [(LONGEST_NAME, true), (LONGEST_NAME + 1, false)] {
+            for (call, name) in [(size, 1), (1, size)] {
+                let (call, name) = ("c".repeat(call), "n".repeat(name));
+                let line = serde_json::json!({"type": "tool_call", "request": "r", "id": "q", "call": call, "name": name, "args": {}, "following": 0});
+                assert_eq!(
+                    read(line.to_string().as_bytes(), "r", false).is_ok(),
+                    is_one
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_so_many_open_calls_are_kept_of_a_request_that_was_cut_short() {
+        let receipt = |n: usize| serde_json::json!({"certain": false, "op": format!("{n}{}", "x".repeat(999))});
+        let receipts: Vec<_> = (0..5000)
+            .filter_map(|n| receipt(n).as_object().cloned())
+            .collect();
+        let turn = cut_short(Object::new(), &receipts, "stopped");
+        assert!(
+            turn["actions"]
+                .as_str()
+                .is_some_and(|told| told.len() < 6000)
+        );
     }
 }

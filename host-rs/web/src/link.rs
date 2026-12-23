@@ -24,6 +24,7 @@ use std::{
 
 use anyhow::Context as _;
 use bytes::{Bytes, BytesMut};
+use jarvis_model::server;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -39,11 +40,7 @@ use tokio::{
 };
 
 use crate::{
-    api::{
-        Checked, Settled,
-        gateway::{model, research},
-        sites, spotify,
-    },
+    api::{Checked, Settled, gateway::research, sites, spotify},
     shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
@@ -124,7 +121,7 @@ pub struct Accounts {
     /// What the providers are told is asking.
     pub user_agent: String,
     /// The model server. Without it the Python server asks it.
-    pub model: Option<model::Told>,
+    pub model: Option<server::Told>,
     /// What the owner set for the look-ups of computers.
     pub research: research::Told,
     /// Without it nobody can link Spotify.

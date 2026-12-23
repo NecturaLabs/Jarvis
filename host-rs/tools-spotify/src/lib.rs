@@ -33,6 +33,7 @@ use jarvis_tools_web::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 
 use crate::{
     api::{Api, Blocked, is_true},
@@ -102,6 +103,7 @@ pub struct Spotify {
     client: Client,
     world: Arc<dyn World>,
     refreshing: Refreshing,
+    finished: OnceCell<()>,
 }
 
 /// A call this crate cannot answer: the caller asked for something it does not know.
@@ -126,6 +128,7 @@ impl Spotify {
             client: Client::new(wire, "/nonexistent"),
             world,
             refreshing: Refreshing::default(),
+            finished: OnceCell::new(),
         }
     }
 
@@ -135,9 +138,10 @@ impl Spotify {
     }
 
     /// Waits for refreshes under way, and lets none begin after that. A login whose new refresh token
-    /// is not saved is lost, so a program must not end before this does.
+    /// is not saved is lost, so a program must not end before this does. It may be asked for again.
     pub async fn finish(&self) {
-        std::mem::forget(self.refreshing.clone().write_owned().await);
+        let last = async || std::mem::forget(self.refreshing.clone().write_owned().await);
+        self.finished.get_or_init(last).await;
     }
 
     fn account(&self, session: &Session, login: &Login) -> Arc<Account> {

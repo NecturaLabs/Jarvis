@@ -18,25 +18,24 @@ use std::{
 use anyhow::{Context as _, bail, ensure};
 use jarvis_contracts::{LIMITS, TEXTS};
 use jarvis_secrets::{masked, masked_value, typed::TYPED};
+use jarvis_system::inside::Inside;
 use jarvis_tools_web::service::json as read_json;
 use jiff::Timestamp;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat};
 use ruzstd::decoding::StreamingDecoder;
 use serde_json::{Map, Value, json};
 
-use super::typed;
-use crate::store::{
-    chats::{COLD, TRANSCRIPT, TRANSCRIPTS, is_session},
-    hex,
-    inside::Inside,
-    random, sha256, token,
+use crate::{
+    COLD, TRANSCRIPT, TRANSCRIPTS,
+    bytes::{hex, random, sha256, token},
+    is_session, typed,
 };
 
 type Object = Map<String, Value>;
 
 /// Letters of one text. A longer one is cut and says so.
 const LONGEST: usize = 1_000_000;
-const CUT: &str = TEXTS.at("transcript").at("cut").words();
+pub const CUT: &str = TEXTS.at("transcript").at("cut").words();
 /// In place of a call's arguments that cannot be read: nobody can tell a password among them.
 const UNREAD: &str = TEXTS.at("transcript").at("unread").words();
 /// In place of what was heard in PC audio, which is a stranger's speech.
@@ -410,7 +409,14 @@ pub fn is_flat(value: &Value, depth: usize) -> bool {
     depth > 0 && inner.into_iter().all(|inner| is_flat(inner, depth - 1))
 }
 
-fn cut(text: &str) -> String {
+/// Shortens a text that is longer than one is kept, so that it is still seen to be cut.
+pub fn shorten(text: &mut String) {
+    if let Some((end, _)) = text.char_indices().nth(LONGEST + 1) {
+        text.truncate(end);
+    }
+}
+
+pub fn cut(text: &str) -> String {
     text.char_indices().nth(LONGEST).map_or_else(
         || text.to_owned(),
         |(end, _)| format!("{} {CUT}", &text[..end]),
@@ -438,7 +444,7 @@ fn uuid() -> anyhow::Result<String> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use std::{
         fs,
         os::unix::fs::{PermissionsExt as _, symlink},
@@ -453,8 +459,9 @@ pub mod tests {
     use serde::Deserialize;
 
     use super::*;
+    use crate::bytes::unhex;
 
-    const CASES: &str = include_str!("../../../../contracts/cases/web_engine.json");
+    const CASES: &str = include_str!("../../../contracts/cases/web_engine.json");
     const SESSION: &str = "20260102-030405-0a1b2c";
     /// A hundred lines with the word `herons`, compressed.
     const COLD_WORDS: &[u8] = b"\x28\xb5\x2f\xfd\x60\xbc\x01\x75\x00\x00\x38\x68\x65\x72\x6f\x6e\x73\x0a\x01\x00\xb2\x54\x15\x23";
@@ -486,13 +493,6 @@ pub mod tests {
         fn transcript(&self) -> anyhow::Result<Transcript> {
             Transcript::of(self.profile.path(), SESSION)
         }
-    }
-
-    pub fn unhex(hex: &str) -> anyhow::Result<Vec<u8>> {
-        let pairs = (0..hex.len()).step_by(2);
-        Ok(pairs
-            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16))
-            .collect::<Result<_, _>>()?)
     }
 
     fn write(to: &Transcript, how: &str, what: &Value) -> anyhow::Result<()> {
@@ -786,5 +786,15 @@ pub mod tests {
         });
         assert_eq!(lines.collect::<Result<Vec<_>, _>>()?.len(), 80);
         Ok(())
+    }
+
+    #[test]
+    fn a_text_that_is_far_too_long_is_shortened_and_still_seen_to_be_cut() {
+        let mut text = "é".repeat(LONGEST + 9);
+        shorten(&mut text);
+        assert_eq!(text.chars().count(), LONGEST + 1);
+        assert!(cut(&text).ends_with(CUT));
+        shorten(&mut text);
+        assert_eq!(text.chars().count(), LONGEST + 1);
     }
 }
