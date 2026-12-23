@@ -5080,7 +5080,7 @@ class _Jobs:
     asked: list[str] = field(default_factory=list[str])  # of the agent, by the last service
 
     def store(self) -> JobStore:
-        return JobStore(self.path, lambda: self.now)
+        return JobStore(self.path, lambda: self.now, lambda: self.now)  # nobody sets the clock
 
     def run(
         self,
