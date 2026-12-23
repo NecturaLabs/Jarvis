@@ -1030,6 +1030,7 @@ dependencies = [
  "jarvis-contracts",
  "jarvis-filter",
  "jarvis-local",
+ "jarvis-logs",
  "jarvis-memory",
  "jarvis-operations",
  "jarvis-program",
@@ -1179,6 +1180,22 @@ dependencies = [
 [[package]]
 name = "jarvis-log"
 version = "0.1.0"
+
+[[package]]
+name = "jarvis-logs"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-log",
+ "jarvis-program",
+ "jarvis-secrets",
+ "jarvis-settings",
+ "jarvis-system",
+ "jiff",
+ "rustix",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "jarvis-memory"

@@ -12,13 +12,13 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from jarvis.bounds import DEFAULT_LOG_RECORDS
+from jarvis.logfiles import DAY, FILES
 from jarvis.logline import below
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
     from pathlib import Path
 
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SPAN = re.compile(r"\s*(\d+)\s*([smhd])\s*", re.IGNORECASE)
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")
@@ -66,14 +66,14 @@ def _records(path: Path, begin: int = 0) -> Generator[tuple[dict[str, Any], int]
 def _files(root: Path, first_day: date | None) -> Generator[Path]:
     """Yield the files of the date folders from `first_day` on, oldest first."""
     try:
-        days = sorted(p for p in root.iterdir() if _DAY.fullmatch(p.name) and not p.is_symlink())
+        days = sorted(p for p in root.iterdir() if DAY.fullmatch(p.name) and not p.is_symlink())
     except OSError:
         return
     for folder in days:
         with contextlib.suppress(OSError, ValueError):
             if first_day is None or date.fromisoformat(folder.name) >= first_day:
                 yield from sorted(
-                    p for p in folder.iterdir() if p.suffix == ".jsonl" and p.is_file()
+                    p for p in folder.iterdir() if p.suffix == FILES["ending"] and p.is_file()
                 )
 
 
