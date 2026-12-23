@@ -482,14 +482,18 @@ fn prune_editor(dir: &Path, days: usize, keep: usize) -> Result<()> {
 }
 
 /// Delete old calls as any other chat opens: who tried the mode once may never start it again.
-/// The caller holds the session lock. A failure keeps no chat of the user's from opening, and what to
-/// tell the user of it comes back.
+/// The caller holds the session lock. A failure keeps no chat from opening, and what to tell the user
+/// of it comes back.
 fn expire_calls_beside(p: &Profile) -> Option<String> {
     let root = p.state.join("sessions").join(CALLERS);
-    if !root.is_dir() {
-        return None;
+    if root.is_dir() {
+        expire_calls_in(p, &root)
+    } else {
+        None
     }
-    let why = expire_calls(&root, p.number("privacy", "keep_days", 30)).err()?;
+}
+fn expire_calls_in(p: &Profile, root: &Path) -> Option<String> {
+    let why = expire_calls(root, p.number("privacy", "keep_days", 30)).err()?;
     Some(storage::redacted(&format!(
         "Old calls could not be deleted from {}. They hold what other people said. {why}",
         root.display()
@@ -629,8 +633,8 @@ impl Session {
         let root = sessions.join(CALLERS);
         let generation = generation(&root)?;
         let root = storage::canonical(&root)?;
-        expire_calls(&root, p.number("privacy", "keep_days", 30))?;
         let mut c = Self::new(&root, effort);
+        c.notice = expire_calls_in(p, &root);
         c.generation = Some(generation);
         c.conv.meta["owner"] = json!(account(p)?);
         c.conv.meta["project"] = json!(folder_id(&root)?);
