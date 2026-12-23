@@ -29,14 +29,16 @@ Values are compared in the plain form of `jarvis.grounding`: case, accents and p
 hide one. Never a list of phrasings: the query's content is checked, not how it was asked.
 """
 
+import bisect
 import hashlib
 import ipaddress
+import itertools
 import re
 import threading
 import unicodedata
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from jarvis import contract
 from jarvis.failures import MAX_AUDIT_TEXT
@@ -93,6 +95,14 @@ def _spans(spans: Iterable[str]) -> frozenset[str]:
 # What shows nothing though its category does not say so: a blank letter, a variation selector.
 _UNSEEN: Final = _spans(_RULES["unseen"])
 _LINES: Final = "\t\n\r"
+# Letters of other scripts, each with the Latin one it looks like.
+_ALIKE: Final = str.maketrans(*_RULES["look_alikes"])
+_LATIN = re.compile(r"[A-Za-z]")
+_RUN_OF_WORD = re.compile(r"\w+")
+# The full stop of Chinese and Japanese, which a browser takes for a dot.
+_FULL_STOP = re.compile(r"(?<=\w)\u3002(?=\w)")
+_HYPHEN: Final = "\u2010"  # also what NFKC makes of the one that keeps a line together
+_DASHES: Final = str.maketrans(dict.fromkeys("\u2012\u2013\u2014\u2212", "-"))
 
 
 def _shown(text: str) -> tuple[str, ...]:
@@ -116,7 +126,8 @@ def _shown(text: str) -> tuple[str, ...]:
             spaced.append(char)
         elif spaced[-1] != " ":
             spaced.append(" ")
-    return tuple(dict.fromkeys(("".join(dropped), "".join(spaced))))
+    ways = ("".join(way).replace(_HYPHEN, "-") for way in (dropped, spaced))
+    return tuple(dict.fromkeys(ways))
 
 
 def _forms(text: str) -> tuple[str, ...]:
@@ -132,6 +143,18 @@ def _forms(text: str) -> tuple[str, ...]:
                 found[form] = None
                 left.append(_decoded(form))
     return tuple(found)
+
+
+def _alike(text: str) -> str:
+    """Return `text` with the letters that look Latin as Latin ones, in each word that has any.
+
+    A word all of another script is one of that script.
+    """
+
+    def latin(word: re.Match[str]) -> str:
+        return word[0].translate(_ALIKE) if _LATIN.search(word[0]) else word[0]
+
+    return _FULL_STOP.sub(".", _RUN_OF_WORD.sub(latin, text))
 
 
 def _local_address(text: str) -> bool:
@@ -195,14 +218,18 @@ def _phone(text: str) -> bool:
 
     As a phone number is written: with a leading plus, a dash, dot or bracket, in one run, or in
     groups split by spaces that start with a trunk 0 ("020 7946 0958"). Numbers split by spaces
-    alone and not starting with 0 are years, sizes and counts ("2024 2025 2026").
+    alone and not starting with 0 are years, sizes and counts ("2024 2025 2026"). With the longer
+    dashes it has to start with a plus or a 0: ranges of years and prices are written with them.
     """
     for found in _DIGITS.findall(text):
         if len(re.sub(r"\D", "", found)) < _PHONE["least"]:
             continue
         if found.startswith(("+", "(", "0")) or any(c in found for c in ".-()") or " " not in found:
             return True
-    return False
+    dashed = text.translate(_DASHES)
+    return dashed != text and any(
+        found.lstrip("(").startswith(("+", "0")) for found in _DIGITS.findall(dashed)
+    )
 
 
 def _carries(query: str, value: str) -> bool:
@@ -252,20 +279,21 @@ def refusal(
     forms = _forms(query)
     if any(len(form) > MAX_SHOWN for form in forms):
         return _TOO_LONG
-    if any(looks_secret(form) or _holds_address(form) for form in forms):
+    alike = tuple(dict.fromkeys((*forms, *map(_alike, forms))))
+    if any(_holds_secret(form) for form in alike):
         return _KEY_LIKE
     if not outside:
         return ""
     mine, kept = [value for value in mine if value], list(kept)
-    checks: tuple[tuple[Callable[[str], object], str], ...] = (
-        (_EMAIL.search, _SAID["email"]),
+    checks: tuple[tuple[Callable[[str], object], tuple[str, ...], str], ...] = (
+        (_EMAIL.search, alike, _SAID["email"]),
         # Before phone numbers: an IP address's digits look like one.
-        (_local_address, _SAID["address"]),
-        (_phone, _SAID["phone"]),
-        (lambda form: any(_carries(form, v) for v in mine), _SAID["detail"]),
-        (lambda form: any(quotes(form, k, said) for k in kept), _SAID["quote"]),
+        (_local_address, alike, _SAID["address"]),
+        (_phone, forms, _SAID["phone"]),
+        (lambda form: any(_carries(form, v) for v in mine), alike, _SAID["detail"]),
+        (lambda form: any(quotes(form, k, said) for k in kept), alike, _SAID["quote"]),
     )
-    return next((why for found, why in checks if any(map(found, forms))), "")
+    return next((why for found, ways, why in checks if any(map(found, ways))), "")
 
 
 def search_refused(why: str) -> str:
@@ -339,6 +367,25 @@ _NUMBER = re.compile(r"[0-9]+")
 _CARD_GROUP = 4
 _CARD_BEGINS = re.compile(r"[3-6]|2(?:2[2-9]|[3-6]|7[01]|720)")
 _CARD_DIGITS = range(13, 20)
+_CARD_SHAPES: Final = [
+    [int(size) for size in shape.split()] for shape in contract.MEMORY["secret"]["card_groups"]
+]
+# A card's groups in a query, with a sign between two: "4111.1111.1111.1111". A comma is of a list.
+_SIGNED_RUN = re.compile(r"[0-9]+(?: ?(?:[^\w\s,;]|_){1,3} ?[0-9]+)*")
+# A known key's beginning, with the words behind it as in "sk-proj-", and an AWS key's.
+_KEY_BEGINS = re.compile(
+    r"(?:sk-|(?i:gh[pousr]_|github_pat_|xox[abprs]-))(?:[a-z]+[0-9]{0,2}[_-])*"
+)
+_KEY_ID = re.compile(r"AKIA([0-9A-Z]{16})")
+_PIECE = re.compile(r"[0-9A-Za-z_-]+")
+_PLAIN_WORD = re.compile(r"[A-Z]?[a-z]{3,}|[A-Z]{4,}")  # "learn" behind "sk-"
+_KEY_CODE = 20  # characters of a key's code that are looked at
+# ... and how often they change at least, as in `_TURN`: more behind "sk-", which names things too.
+_KEY_TURNS: Final = {"s": 5}
+_FEWEST_TURNS = 3
+_SLACK_DIGITS = 8  # how a Slack token goes on
+# The most characters of an address as written: each shown one may take twelve.
+_MOST_WRITTEN = 12 * MAX_SHOWN
 # The arguments of each tool that are an address or may hold one, for the audit log. A click's are
 # the page it is on and where its link goes.
 ADDRESS_ARGS: Final[dict[str, tuple[str, ...]]] = {
@@ -483,10 +530,20 @@ class _Carried:
     values: str
 
 
+_HEX: Final = frozenset(b"0123456789abcdefABCDEF")
+
+
 def _decoded(text: str) -> str:
-    while (plainer := unquote(text)) != text:
-        text = plainer
-    return text
+    """Return `text` with its percent codes undone until none is left, in one pass."""
+    if "%" not in text:
+        return text
+    out = bytearray()
+    for byte in text.encode(errors="surrogatepass"):
+        out.append(byte)
+        # What was undone may end another code.
+        while out[-3:-2] == b"%" and out[-2] in _HEX and out[-1] in _HEX:
+            out[-3:] = (int(out[-2:], 16),)
+    return out.decode(errors="replace")
 
 
 def _carried(address: str) -> list[_Carried]:
@@ -506,7 +563,9 @@ def _carried(address: str) -> list[_Carried]:
         for gap in (0, -1)
         for shown in [tuple(_decoded(_shown(_decoded(v))[gap]) for v in (address, *values))]
     }
-    return [_Carried(whole, "\n".join(parts)) for whole, *parts in forms]
+    ways = [(whole, "\n".join(parts)) for whole, *parts in forms]
+    ways += [(_alike(whole), _alike(values)) for whole, values in ways]
+    return list(itertools.starmap(_Carried, dict.fromkeys(ways)))
 
 
 def _code(text: str) -> bool:
@@ -524,10 +583,17 @@ def _code(text: str) -> bool:
     )
 
 
+def _plain_digits(text: str) -> str:
+    return "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text)
+
+
+def _is_card(number: str) -> bool:
+    return _CARD_BEGINS.match(number) is not None and luhn(number)
+
+
 def _card(text: str) -> bool:
     """Whether numbers that follow each other are a card's, one or several of them joined."""
-    text = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text)
-    for run in _CARD_RUN.findall(text):
+    for run in _CARD_RUN.findall(_plain_digits(text)):
         groups = _NUMBER.findall(run)
         for start in range(len(groups)):
             number = ""
@@ -535,12 +601,67 @@ def _card(text: str) -> bool:
                 number += group
                 if len(number) >= _CARD_DIGITS.stop:
                     break
-                if len(number) in _CARD_DIGITS and _CARD_BEGINS.match(number) and luhn(number):
+                if len(number) in _CARD_DIGITS and _is_card(number):
                     return True
                 first = len(groups[start])
                 if len(group) != first and min(len(group), first) < _CARD_GROUP:
                     break
     return False
+
+
+def _cut_card(text: str) -> bool:
+    """Whether a card's number is in a query, in groups as cards have them with a sign between two.
+
+    With commas or words there it passes: lists of model numbers look so, and one in ten of them
+    would be a card's.
+    """
+    for run in _SIGNED_RUN.findall(_plain_digits(text)):
+        groups = _NUMBER.findall(run)
+        for shape in _CARD_SHAPES:
+            for start in range(len(groups) - len(shape) + 1):
+                part = groups[start : start + len(shape)]
+                if [len(group) for group in part] == shape and _is_card("".join(part)):
+                    return True
+    return False
+
+
+def _cut_key(text: str) -> bool:
+    """Whether a key whose beginning is known is cut over several words of a query.
+
+    The words are joined. Only changes within one count, or between two of a single character: the
+    code of a key has many, and "sk-learn 1.8 py312" few. A code without such a beginning is not
+    told from part numbers.
+    """
+    pieces = _PIECE.findall(text)
+    joined = "".join(pieces)
+    starts = [0]
+    for piece in pieces:
+        starts.append(starts[-1] + len(piece))
+    singles = {at for at, piece in zip(starts, pieces, strict=False) if len(piece) == 1}
+    within = {at for at in starts if not (at in singles and at - 1 in singles)}
+    turns = {found.start() for found in _TURN.finditer(joined)} - within
+    for at, piece in zip(starts, pieces, strict=False):
+        if (key := _KEY_ID.match(joined, at)) and _NUMBER.search(key[1]):
+            return True
+        if (begins := _KEY_BEGINS.match(joined, at)) is None:
+            continue
+        code = joined[begins.end() : begins.end() + _KEY_CODE]
+        if len(code) < _KEY_CODE:
+            continue
+        following = bisect.bisect_right(starts, begins.end())
+        if _PLAIN_WORD.fullmatch(joined, begins.end(), starts[following]):
+            continue
+        changes = sum(begins.end() < turn < begins.end() + _KEY_CODE for turn in turns)
+        if changes >= _KEY_TURNS.get(piece[0], _FEWEST_TURNS):
+            return True
+        if piece[0] in "xX" and re.match(rf"[0-9]{{{_SLACK_DIGITS}}}", code):
+            return True
+    return False
+
+
+def _holds_secret(text: str) -> bool:
+    """Whether words hold a secret, also one cut over several of them or in an address there."""
+    return bool(looks_secret(text) or _holds_address(text) or _cut_key(text) or _cut_card(text))
 
 
 def _secret(carried: _Carried) -> bool:
@@ -563,7 +684,9 @@ def _long(carried: _Carried) -> bool:
 
 
 def _exposes(address: str) -> bool:
-    return any(_long(one) or _secret(one) for one in _carried(address))
+    return len(address) > _MOST_WRITTEN or any(
+        _long(one) or _secret(one) for one in _carried(address)
+    )
 
 
 def _holds_address(text: str) -> bool:
@@ -590,6 +713,8 @@ def address_refusal(address: str) -> str:
     """
     if on_this_pc(address):
         return ""
+    if len(address) > _MOST_WRITTEN:
+        return _TOO_LONG
     carried = _carried(address)
     if any(map(_long, carried)):
         return _TOO_LONG
@@ -670,4 +795,4 @@ def _hides(text: str, *, whole: bool) -> bool:
     """
     if whole:
         return _exposes(text)
-    return any(map(looks_secret, _forms(text))) or _holds_address(text)
+    return any(_holds_secret(way) for form in _forms(text) for way in {form, _alike(form)})

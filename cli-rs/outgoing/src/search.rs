@@ -18,6 +18,8 @@ use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCa
 use crate::{
     FACTS, SAID,
     address::{decoded, holds_address},
+    alike::with_alike,
+    cut,
     public::is_public,
     shown,
     text::{in_name, in_word, is_digit, is_space},
@@ -30,6 +32,8 @@ const LEAST_DIGITS: usize = PHONE.at("least").whole();
 const MOST_DIGITS: usize = PHONE.at("most").whole();
 /// The most a separator between two digits of a phone number takes.
 const BETWEEN_DIGITS: usize = 2;
+/// The dashes that are longer than a hyphen, and the minus.
+const DASHES: [char; 4] = ['\u{2012}', '\u{2013}', '\u{2014}', '\u{2212}'];
 /// The fewest characters of a detail that tells who the user is, and the words of a longer one.
 const DETAIL: usize = FACTS.at("detail").at("characters").whole();
 const DETAIL_WORDS: usize = FACTS.at("detail").at("words").whole();
@@ -82,22 +86,23 @@ pub fn why(query: &str, known: &Known<'_>) -> Option<&'static str> {
     if any(&is_long) {
         return Some(said("long"));
     }
-    if any(&|form| held(form).is_some() || holds_address(form)) {
+    let alike = with_alike(&forms);
+    if alike.iter().any(|form| holds_secret(form)) {
         return Some(said("secret"));
     }
     if !known.outside {
         return None;
     }
-    if any(&email) {
+    if alike.iter().any(|form| email(form)) {
         return Some(said("email"));
     }
-    if any(&local_address) {
+    if alike.iter().any(|form| local_address(form)) {
         return Some(said("address"));
     }
     if any(&phone) {
         return Some(said("phone"));
     }
-    let forms: Vec<_> = forms.iter().map(|form| plain(form)).collect();
+    let forms: Vec<_> = alike.iter().map(|form| plain(form)).collect();
     let any = |found: &dyn Fn(&str) -> bool| forms.iter().any(|form| found(form));
     if known
         .mine
@@ -109,6 +114,11 @@ pub fn why(query: &str, known: &Known<'_>) -> Option<&'static str> {
     let own = plain(known.said);
     let quoted = |kept: &String| any(&|form| quotes(form, kept, &own));
     known.kept.iter().any(quoted).then(|| said("quote"))
+}
+
+/// Whether words hold a secret, also one cut over several of them or in an address there.
+fn holds_secret(text: &str) -> bool {
+    held(text).is_some() || holds_address(text) || cut::key(text) || cut::card(text)
 }
 
 /// Each form of `shown`, and those behind its percent signs: a reader undoes them.
@@ -272,8 +282,26 @@ fn small(c: char) -> char {
 ///
 /// With a leading plus, a dash, dot or bracket, in one run, or in groups split by spaces that start
 /// with a trunk 0 ("020 7946 0958"). Numbers split by spaces alone that don't are years, sizes and
-/// counts ("2024 2025 2026").
+/// counts ("2024 2025 2026"). With the longer dashes it has to start with a plus or a 0: ranges of
+/// years and prices are written with them.
 fn phone(text: &str) -> bool {
+    let is_phone = |number: &[char]| {
+        number[0] == '0'
+            || number
+                .iter()
+                .any(|c| matches!(c, '+' | '.' | '-' | '(' | ')'))
+            || !number.contains(&' ')
+    };
+    let begins = |number: &[char]| {
+        let first = number.iter().find(|&&c| c != '(');
+        matches!(first, Some('+' | '0'))
+    };
+    has_number(text, is_phone)
+        || text.contains(DASHES) && has_number(&text.replace(DASHES, "-"), begins)
+}
+
+/// Whether one of the runs of digits that are as long as a phone number is one.
+fn has_number(text: &str, is_phone: impl Fn(&[char]) -> bool) -> bool {
     let text: Vec<char> = text.chars().collect();
     let mut start = 0;
     while start < text.len() {
@@ -282,13 +310,7 @@ fn phone(text: &str) -> bool {
             start += 1;
             continue;
         };
-        let number = &text[start..end];
-        if number[0] == '0'
-            || number
-                .iter()
-                .any(|c| matches!(c, '+' | '.' | '-' | '(' | ')'))
-            || !number.contains(&' ')
-        {
+        if is_phone(&text[start..end]) {
             return true;
         }
         start = end;

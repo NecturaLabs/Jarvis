@@ -165,6 +165,26 @@ fn a_query_too_long_to_be_checked_is_refused() {
     }
 }
 
+/// A percent code in a percent code, in both ways to go on for long, and what is only long as written.
+#[test]
+fn a_long_address_is_looked_at_in_a_moment() {
+    let key = ["A8f5F167f44F4964", "e6C998deE827110c3e57"].concat();
+    let started = Instant::now();
+    for nested in [
+        format!("%{}", "25".repeat(23_000)),
+        format!("%2{}%35", "%3".repeat(23_000)),
+    ] {
+        let address = format!("https://birds.example/?{nested}");
+        assert_eq!(refusal(&address, &Given::default()), None);
+        assert!(refusal(&format!("{address}67hp_{key}"), &Given::default()).is_some());
+    }
+    let long = format!("https://birds.example/?{}", "\u{fdfa}".repeat(200_000));
+    let told = refusal(&long, &Given::default()).unwrap();
+    assert!(told.contains(SAID.at("long").words()));
+    // Without optimizing, on a busy computer, it takes a tenth of that.
+    assert!(started.elapsed() < Duration::from_secs(8));
+}
+
 #[test]
 fn the_longest_query_is_checked_in_a_moment() {
     let most = WEB.at("outgoing").at("shown_characters").whole();

@@ -42,6 +42,7 @@
     "local_names": ["local", "lan", "internal", "home.arpa"],
     "detail": {"characters": 4, "words": 4},
     "quote_characters": 20,
+    "look_alikes": ["аеорсухіјѕһԁԛԝАВЕКМНОРСТУХІЈЅΑΒΕΖΗΙΚΜΝΟΡΤΥΧαορνιıɡ", "aeopcyxijshdqwABEKMHOPCTYXIJSABEZHIKMNOPTYXaopviig"],
     "long_code": 32,
     "mixed_code": 24,
     "parts": 9,

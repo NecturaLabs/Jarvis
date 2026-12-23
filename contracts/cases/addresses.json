@@ -185,5 +185,11 @@
   {"address": ["https://a.example/img/1920x1080x60.png"], "why": ""},
   {"address": ["https://a.example/n/3,000,000,000,000,000"], "why": ""},
   {"address": ["https://a.example/window?npw=3&view=pw"], "why": ""},
-  {"address": ["https://a.example/s03e07/s04e08/s05e09"], "why": ""}
+  {"address": ["https://a.example/s03e07/s04e08/s05e09"], "why": ""},
+  {"address": ["https://a.example/?p\u0430ssword=", "hunter-two"], "why": "secret"},
+  {"address": ["https://a.example/?q=sk-proj-", "A8f5\u0430167f44F4964e6"], "why": "secret"},
+  {"address": ["https://a.example/?%25252525252525252525252525252525252525252525252525252525252567hp_", "A8f5F167f44F4964e6"], "why": "secret"},
+  {"address": ["https://a.example/?q=%2%3%3%35%67hp_", "A8f5F167f44F4964e6"], "why": "secret"},
+  {"address": ["https://a.example/wiki/%C3%25A9t%C3%A9"], "why": ""},
+  {"address": ["https://a.example/wiki/\u0421\u043e\u0441\u043d\u0430_\u043e\u0431\u044b\u043a\u043d\u043e\u0432\u0435\u043d\u043d\u0430\u044f"], "why": ""}
 ]

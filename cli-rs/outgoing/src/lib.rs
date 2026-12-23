@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod address;
+mod alike;
+mod cut;
 mod given;
 pub mod public;
 mod search;
@@ -25,6 +27,9 @@ use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 const FACTS: Json = WEB.at("outgoing");
 const SAID: Json = FACTS.at("said");
+
+/// Also what NFKC makes of the one that keeps a line together.
+const HYPHEN: char = '\u{2010}';
 
 /// What shows nothing though its category does not say so: a blank letter, a variation selector.
 static UNSEEN: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| {
@@ -66,10 +71,14 @@ fn shown(text: &str) -> Vec<String> {
             ) {
                 continue;
             }
-            dropped.push(if blank && !is_line { ' ' } else { c });
+            dropped.push(match c {
+                HYPHEN => '-',
+                _ if blank && !is_line => ' ',
+                _ => c,
+            });
         }
         if !unseen && !blank {
-            spaced.push(c);
+            spaced.push(if c == HYPHEN { '-' } else { c });
         } else if !spaced.ends_with(' ') {
             spaced.push(' ');
         }

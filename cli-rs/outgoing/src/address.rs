@@ -6,7 +6,9 @@ use jarvis_secrets::masked;
 use regex::Regex;
 
 use crate::{
-    FACTS, Given, SAID, shown,
+    FACTS, Given, SAID,
+    alike::alike,
+    shown,
     text::{in_name, is_digit, is_space},
     url::split,
 };
@@ -19,6 +21,8 @@ const MIXED_CODE: usize = FACTS.at("mixed_code").whole();
 const PARTS: usize = FACTS.at("parts").whole();
 /// The characters of the longest address that is looked at, as `shown` has it.
 const SHOWN: usize = FACTS.at("shown_characters").whole();
+/// ... and of one as it is written: each shown one may take twelve.
+const WRITTEN: usize = 12 * SHOWN;
 /// A run of a key's length that changes at every fourth character or more between letters and
 /// digits, or from small letters to capitals: no words do.
 const DENSE: usize = 4;
@@ -61,8 +65,9 @@ pub fn refusal(address: &str, given: &Given) -> Option<String> {
     if ON_THIS_PC.is_match(&address) {
         return None;
     }
-    let carried = carried(&address);
-    let why = if carried.iter().any(|one| one.whole.chars().count() > SHOWN) {
+    let long = is_long(&address);
+    let carried = if long { vec![] } else { carried(&address) };
+    let why = if long || carried.iter().any(|one| one.whole.chars().count() > SHOWN) {
         const { SAID.at("long").words() }
     } else if carried.iter().any(is_secret) {
         const { SAID.at("secret").words() }
@@ -74,9 +79,16 @@ pub fn refusal(address: &str, given: &Given) -> Option<String> {
 
 /// Whether an address holds a secret, or is too long to be checked for one.
 fn exposes(address: &str) -> bool {
+    if is_long(address) {
+        return true;
+    }
     let address = address.replace(['\t', '\r', '\n'], "");
     let mut carried = carried(&address).into_iter();
     carried.any(|one| one.whole.chars().count() > SHOWN || is_secret(&one))
+}
+
+fn is_long(address: &str) -> bool {
+    address.chars().count() > WRITTEN
 }
 
 /// Whether an address in `text` holds a secret, also one cut over several of its parts.
@@ -231,40 +243,33 @@ fn carried(address: &str) -> Vec<Carried> {
             values: pieces.collect::<Vec<_>>().join("\n"),
         }
     };
-    let (dropped, spaced) = (form(false), form(true));
-    if dropped == spaced {
-        vec![dropped]
-    } else {
-        vec![dropped, spaced]
-    }
-}
-
-/// `text` with its percent-escapes undone until none is left.
-pub(crate) fn decoded(text: &str) -> String {
-    let mut text = text.to_owned();
-    loop {
-        let plainer = unquoted(&text);
-        if plainer == text {
-            return text;
+    let mut all: Vec<Carried> = vec![];
+    for one in [form(false), form(true)] {
+        let latin = Carried {
+            whole: alike(&one.whole),
+            values: alike(&one.values),
+        };
+        for way in [one, latin] {
+            if !all.contains(&way) {
+                all.push(way);
+            }
         }
-        text = plainer;
     }
+    all
 }
 
-fn unquoted(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'%'
-            && let (Some(high), Some(low)) = (hex(at + 1), hex(at + 2))
+/// `text` with its percent-escapes undone until none is left, in one pass.
+pub(crate) fn decoded(text: &str) -> String {
+    let mut out: Vec<u8> = Vec::with_capacity(text.len());
+    for byte in text.bytes() {
+        out.push(byte);
+        // What was undone may end another code.
+        while let [.., b'%', high, low] = out[..]
+            && let Some(high) = char::from(high).to_digit(16)
+            && let Some(low) = char::from(low).to_digit(16)
         {
+            out.truncate(out.len() - 3);
             out.push((high * 16 + low) as u8);
-            at += 3;
-        } else {
-            out.push(bytes[at]);
-            at += 1;
         }
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -329,7 +334,7 @@ fn is_change(before: u8, after: u8) -> bool {
         || before.is_ascii_digit() && after.is_ascii_alphabetic()
 }
 
-fn is_turn(before: u8, after: u8) -> bool {
+pub(crate) fn is_turn(before: u8, after: u8) -> bool {
     is_change(before, after) || before.is_ascii_lowercase() && after.is_ascii_uppercase()
 }
 
@@ -358,10 +363,7 @@ fn has_card(text: &str) -> bool {
                 if number.len() > *CARD_DIGITS.end() {
                     break;
                 }
-                if CARD_DIGITS.contains(&number.len())
-                    && CARD_BEGINS.is_match(&number)
-                    && is_checked(&number)
-                {
+                if CARD_DIGITS.contains(&number.len()) && is_card(&number) {
                     return true;
                 }
                 let first = run[start].len();
@@ -374,8 +376,13 @@ fn has_card(text: &str) -> bool {
     })
 }
 
+/// Whether `number`, of a card's length, begins and ends as one.
+pub(crate) fn is_card(number: &str) -> bool {
+    CARD_BEGINS.is_match(number) && is_checked(number)
+}
+
 /// `text` with the digits of every script as the plain ones.
-fn with_plain_digits(text: &str) -> String {
+pub(crate) fn with_plain_digits(text: &str) -> String {
     let plain = |c: char| {
         // Unicode has the ten of a script in a row, and no script ends within ten.
         let before = (0..u32::from(c)).rev().map(char::from_u32);

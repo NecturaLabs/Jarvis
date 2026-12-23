@@ -287,7 +287,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   are kept as they are.
 - Web searches and look-ups of places see through characters that never show: a card number, an e-mail address, a phone
   number or a private address with some of them in it is told like any other. So is one spelled with percent signs or
-  cut over the parts of an address, and a card number in any script or grouping.
+  cut over the parts of an address, and a card number in any script or grouping. In a search, so is a known kind of
+  key cut over several words, and one with letters of another script that look Latin.
 - The terminal client holds its searches and the places of the weather to the same rule before they leave your computer.
 - `pwd=`, `passwd=` and `pw=` name a password in logs and transcripts, as `password=` does. A folder behind them stays.
 - `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under

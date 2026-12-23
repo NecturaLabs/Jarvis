@@ -112,7 +112,15 @@ Characters that never show (control and format characters, blank letters, variat
 `contracts/web.json`) hide nothing. The text is checked twice: with them dropped, and with one space in the place of
 each run of them. Marks on a letter or a digit are dropped, and in the second form a tab, a line break or several blanks are one space.
 
-Percent signs are undone, however often, and an address in a query is looked at part by part, as below. A query or a place of
+Percent signs are undone, however often, and an address in a query is looked at part by part, as below. The words of a query
+are also joined: a key whose beginning is known (`sk-`, `ghp_`, `AKIA` and the like) is one when it is cut over several, and
+so is a card number with a sign between its groups, as in `4111.1111.1111.1111`. Letters of other scripts that look
+Latin (`look_alikes`) count as Latin in a word that has any, the ideographic full stop as a dot, and a long dash in a number
+that begins with a plus or a 0 as a hyphen.
+
+Three things pass, because ordinary searches look like them: a code without a known beginning in several short pieces (part
+numbers), four groups of a card number with commas or words between them (a list of models), and private details spelled out in
+words. A query or a place of
 more than 4,000 characters, counted as a reader sees it, is refused as too long to be checked.
 
 ## Amendment (2026-12-23): the addresses of pages
@@ -139,7 +147,8 @@ A site sees the address that is asked of it. An address is checked in `WebOps.ad
 - **A commit or a checksum is no secret:** a part of a path that is 40 or 64 hexadecimal digits and nothing else. The model
   builds such links from `git log`. In a query it stays one.
 - **A redirect is the site's own** and is followed without this check. Where it may lead is still checked (ADR 0007).
-- **An address of more than 4,000 characters**, counted as a reader sees it, is refused as too long to be checked.
+- **An address of more than 4,000 characters**, counted as a reader sees it, is refused as too long to be checked, and so is one
+  of more than 48,000 as written.
 - `media_download` and `workspace_download` take only addresses in the user's own words, or a search result's number.
 - Spotify's search and `reddit_read` are not checked. Each sends the model's words to one fixed service, and no page can choose
   where they go.
