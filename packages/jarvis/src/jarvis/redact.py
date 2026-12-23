@@ -15,7 +15,7 @@ import json
 import re
 import shlex
 import threading
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from jarvis import contract
 from jarvis.jsonutil import obj, objs
@@ -24,11 +24,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 MARK = "[redacted]"
-TYPED = "[typed words]"
 # What the model types into a page may be a password, and its call does not say so. Until the page
 # is asked (`BrowserOps.bind`, `typed`) nobody knows, so nothing that is kept or shown holds it.
-TYPING = {"browser_act": "text"}
-BOUND = "page"  # the argument that says the page was asked
+TYPING: Final[dict[str, str]] = contract.GATE["tools"]["typing"]
+TYPED: Final[str] = contract.GATE["tools"]["typed"]
+BOUND: Final[str] = contract.GATE["tools"]["asked"]  # the argument that says the page was asked
 
 _SECRETS = contract.MASKS["secrets"]
 

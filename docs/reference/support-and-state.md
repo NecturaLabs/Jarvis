@@ -322,7 +322,7 @@ its own action count, so the cap never lifts. `jarvisctl forget --everything` de
 
 The code AGENTS.md ("Boundaries") calls security-sensitive:
 
-- the policy engine: `policy.py`, `callgate.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
+- the policy engine: `policy.py`, `callgate.py`, `gatewire.py`, `besidegate.py`, `host-rs/gate/`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
   in `agent/`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
   `callgate.py`, `pc/serious.py` and each operation's `serious`;

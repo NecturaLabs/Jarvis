@@ -13,7 +13,8 @@ class ToolsConfig(BaseModel):
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
     windows and installed programs, `memory` long-term memory, `commands` shell commands,
-    `processes` running programs, and `artifacts` what Jarvis saves under `artifacts/`. Empty
+    `processes` running programs, and `artifacts` what Jarvis saves under `artifacts/`. With
+    `gate` on `compare` Python decides whether a call may run and the program is asked too. Empty
     `program`: the one built in the checkout's `host-rs/`.
     """
 
@@ -28,6 +29,7 @@ class ToolsConfig(BaseModel):
     commands: Literal["python", "rust"] = "python"
     processes: Literal["python", "rust"] = "python"
     artifacts: Literal["python", "rust"] = "python"
+    gate: Literal["python", "compare"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
@@ -43,4 +45,5 @@ class ToolsConfig(BaseModel):
             commands="python",
             processes="python",
             artifacts="python",
+            gate="python",
         )
