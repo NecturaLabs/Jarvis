@@ -312,6 +312,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
+  `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
+  keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
 - Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
   is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
   its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
@@ -382,7 +385,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   has a second name on disk (a hard link) is neither read nor changed.
 - `gate = "compare"` under `[tools]` asks a Rust version of the check that decides whether a tool call may run, beside
   Python's, and logs each call on which they differ, without a word of it. Python goes on deciding. It is off by default
-  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)).
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). With `gate = "rust"` that version decides by itself, by the
+  same rules: a call that it gives no answer about is refused, and Jarvis says that it could not decide.
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
@@ -1475,6 +1479,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl plugins review` shows a plugin repository that waits when none was downloaded before. It said that Git was
+  not installed.
+- Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl
+  plugins review` shows. A repository with file names that are no text, or with folders nested without end, no longer
+  ends an update of the others. `jarvisctl plugins install` puts back a marketplace that an update lost half-way.
+- `jarvisctl plugins review` shows each line end and invisible letter inside a line as `?`, and takes a change as whole
+  only when all of it was read. Plugins: Git gets no saved login and no settings of the user, also when the data folder
+  lies in a repository. A repository with more than 100,000 files and folders is refused before any is written. Git may
+  take 2 GB of memory, and it ends when Jarvis does.
 - Jarvis Web can show or look at a picture again that a search listed earlier in the chat. The next message had
   forgotten it.
 - T3 Code shows an announcement of more than 500 characters also when it is cut at a space. Jarvis had refused such a

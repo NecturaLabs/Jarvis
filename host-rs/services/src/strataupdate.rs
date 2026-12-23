@@ -194,20 +194,18 @@ impl<'a> Installed<'a> {
             .map(str::to_owned)
             .collect();
         let home = Path::new(&self.strata.home);
+        let within = match home.is_dir() {
+            true => home,
+            false => &self.place.folders.home,
+        };
         let call = Call {
-            args: &args,
-            within: if home.is_dir() {
-                home
-            } else {
-                &self.place.folders.home
-            },
-            most: Duration::from_secs(seconds),
             with: &[
                 ("STRATA_DATA_DIR", &self.strata.home),
                 ("XDG_DATA_HOME", &self.strata.components_parent),
                 ("PIPEWIRE_REMOTE", "/nonexistent"),
                 ("PULSE_SERVER", "unix:/nonexistent"),
             ],
+            ..Call::of(&args, within, Duration::from_secs(seconds))
         };
         self.ways.run(&call).map_err(NotUpdated::Failed)
     }

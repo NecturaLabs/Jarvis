@@ -15,6 +15,7 @@ mod logs;
 mod memory;
 mod overview;
 mod performance;
+mod plugins;
 mod private;
 mod profile;
 mod shown;

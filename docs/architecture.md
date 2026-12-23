@@ -35,7 +35,7 @@ Paths are relative to either Python package.
 - [`cli-rs/`](../cli-rs/README.md) is the Rust terminal client ([0065](adr/0065-native-client.md)). Its agent,
   [`engine/`](../cli-rs/engine/README.md), runs in [`process/`](../cli-rs/process/README.md) for
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
-- [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools` (0072).
+- [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools`, `toolbox/` (0072).
 - `client/`: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py`, `office.py`, `sought.py`, `rustdocuments.py`;
   `research.py`: gateway lookups.
@@ -87,7 +87,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 |---|---|---|
 | `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `digest.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
-| `callgate.py`, `gatewire.py`, `besidegate.py`, `failures.py` | What a call may do; in Rust, `host-rs/gate` | Ask, or run a refused call. |
+| `callgate.py`, `gatewire.py`, `besidegate.py`, `rustgate.py`, `failures.py` | Gate, or `host-rs/gate` | Ask; run a refused call. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument and call checks. | Accept an unknown argument or operation. |
 | `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
@@ -99,7 +99,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
 | `prompts/skills/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
 | `plugins.py` | Plugin marketplace skills as `plugin:skill` (ADR 0027). | Read a plugin's code, hooks or servers; start anything. |
-| `pluginsync.py`, `pluginchange.py` | Git for plugins and `jarvisctl plugins`: clone, hold, review, update. | Run downloaded code; fetch with no plugin enabled. |
+| `pluginsync.py`, `plugingit.py`, `pluginchange.py` | `services/src/plugins/` in Python, for `update`: hold, review. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py` | Operations and who has them; groups on request (ADR 0022). | Match phrases; run a tool. |
 | `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |

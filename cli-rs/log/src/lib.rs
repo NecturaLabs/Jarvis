@@ -11,16 +11,17 @@
 //!
 //! A line goes to the standard error, which Python reads, checks and writes to the log files. Python
 //! gives the program a pipe that never makes it wait: a line that does not fit is dropped, and the
-//! next one says how many were. A program that a person runs gives its lines a place of their own
-//! (`into`). The message and the names are constants of the code. What comes from outside can only be
-//! a number or a code, so nobody's words get in.
+//! next one says how many were. A Rust program that has Jarvis's tools in itself gives them another place
+//! (`write_to`). The message and the names are constants of the code. What comes from
+//! outside can only be a number or a code, so nobody's words get in.
 
 use std::{
+    cell::RefCell,
     fmt::{self, Display, Write as _},
     io::Write as _,
     process::ExitCode,
     sync::{
-        OnceLock,
+        Arc,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -31,17 +32,21 @@ const LINE_BYTES: usize = 4096;
 const LONGEST_CODE: usize = 96;
 const NOT_A_CODE: &str = "not-a-code";
 
+/// Takes a line, a JSON object without the end of the line. It must not wait for long.
+pub type Place = Arc<dyn Fn(&str) + Send + Sync>;
+
+thread_local! {
+    static PLACE: RefCell<Option<Place>> = const { RefCell::new(None) };
+}
+
+/// Gives the lines that this thread writes from now on to `place`, and none of them to the standard
+/// error. `None` is the standard error again.
+pub fn write_to(place: Option<Place>) {
+    PLACE.set(place);
+}
+
 static LEAST: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
-
-type Sink = Box<dyn Fn(&str) -> bool + Send + Sync>;
-static SINK: OnceLock<Sink> = OnceLock::new();
-
-/// Gives every line of this program to `sink` from now on, in place of the standard error, which may
-/// be a person's terminal. It returns whether it kept the line. A second one changes nothing.
-pub fn into(sink: impl Fn(&str) -> bool + Send + Sync + 'static) {
-    let _ = SINK.set(Box::new(sink));
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -257,10 +262,16 @@ impl Event {
         }
         self.line.push_str("}\n");
         let line = self.line.as_bytes();
-        let written = match SINK.get() {
-            Some(sink) => sink(&self.line),
-            None => line.len() <= LINE_BYTES && matches!(std::io::stderr().write(line), Ok(1..)),
-        };
+        // A copy, as whoever takes the line may write one too.
+        let place = PLACE.try_with(|place| place.borrow().clone());
+        let written = line.len() <= LINE_BYTES
+            && match place {
+                Ok(Some(place)) => {
+                    place(self.line.trim_end());
+                    true
+                }
+                _ => matches!(std::io::stderr().write(line), Ok(1..)),
+            };
         if !written {
             DROPPED.fetch_add(dropped + 1, Ordering::Relaxed);
         }

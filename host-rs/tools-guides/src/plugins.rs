@@ -41,11 +41,23 @@ struct AlwaysOn {
 #[derive(Serialize)]
 pub struct Loaded {
     #[serde(rename = "guides")]
-    pub listed: Vec<Guide>,
+    pub(crate) listed: Vec<Guide>,
     notes: Vec<String>,
     /// Each guide that is always on, with its text for the prompt.
     sections: Vec<(String, String)>,
     active: Vec<(&'static str, Vec<String>)>,
+}
+
+impl Loaded {
+    /// The names of the guides that are listed, each `plugin:guide`.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.listed.iter().map(|guide| &*guide.name)
+    }
+
+    /// Why any was left out.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
 }
 
 /// Reads the guides of every enabled plugin that was downloaded below `root`.

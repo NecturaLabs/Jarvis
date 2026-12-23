@@ -13,7 +13,13 @@ from jarvis import cliout, config, contract, paths, profiles
 from jarvis.longterm import cli as memory_cli
 from jarvis_host import pluginsync, update, voices
 from jarvis_host.cli.data import cmd_archive, cmd_forget
-from jarvis_host.cli.doctor import DoctorReport, cmd_doctor, doctor_report, launch_for_update
+from jarvis_host.cli.doctor import (
+    DoctorReport,
+    cmd_doctor,
+    doctor_report,
+    launch_for_plugins,
+    launch_for_update,
+)
 from jarvis_host.cli.frontends import cmd_acp, cmd_print
 from jarvis_host.cli.lifecycle import (
     cmd_logs,
@@ -63,7 +69,7 @@ log = logging.getLogger(__name__)
 
 def _update_plugins(cfg: config.Config, audit: AuditLog) -> None:
     """Bring the plugins up to date as part of `jarvisctl update --apply`."""
-    pluginsync.update_all(cfg, launch_for_update, audit)
+    pluginsync.update_all(cfg, launch_for_plugins, audit)
 
 
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
@@ -89,7 +95,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "unload": cmd_unload,
     "pc-audio": cmd_pc_audio,
     "tools": cmd_tools,
-    "plugins": lambda args: pluginsync.command(args, launch_for_update),
+    "plugins": lambda args: pluginsync.command(args, launch_for_plugins),
     "speed": cmd_speed,
     "voice": cmd_voice,
     "wake": cmd_wake,
@@ -194,7 +200,7 @@ def _agent_tools(args: argparse.Namespace) -> dict[str, object]:
 def _agent_plugins(args: argparse.Namespace) -> dict[str, object]:
     if args.action == "review":
         return {"reviews": args.plugin_reviews}
-    return {"marketplaces": pluginsync.inventory(config.load(), launch_for_update)}
+    return {"marketplaces": pluginsync.inventory(config.load(), launch_for_plugins)}
 
 
 def _agent_archive(args: argparse.Namespace) -> dict[str, object]:

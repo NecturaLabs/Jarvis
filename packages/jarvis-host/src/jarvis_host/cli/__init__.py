@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from jarvis_host.cli.doctor import FETCH_MODELS as FETCH_MODELS
     from jarvis_host.cli.doctor import doctor_report as doctor_report
     from jarvis_host.cli.doctor import finish_update as finish_update
+    from jarvis_host.cli.doctor import launch_for_plugins as launch_for_plugins
     from jarvis_host.cli.doctor import launch_for_update as launch_for_update
     from jarvis_host.cli.doctor import persona_notes as persona_notes
     from jarvis_host.cli.entry import COMMANDS as COMMANDS
@@ -50,6 +51,7 @@ else:
         "cmd_run": "jarvis_host.cli.run",
         "doctor_report": "jarvis_host.cli.doctor",
         "finish_update": "jarvis_host.cli.doctor",
+        "launch_for_plugins": "jarvis_host.cli.doctor",
         "launch_for_update": "jarvis_host.cli.doctor",
         "livekit_wake": "jarvis_host.cli.run",
         "persona_notes": "jarvis_host.cli.doctor",

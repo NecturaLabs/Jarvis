@@ -63,8 +63,8 @@ pub fn open_folder(at: impl AsFd, name: impl AsRef<OsStr>) -> Result<OwnedFd, Er
 }
 
 /// Opens a file to read, which must not be a link. It may be anything but a link still.
-pub fn open_file(at: impl AsFd, name: &str) -> Result<OwnedFd, Errno> {
-    openat(at, name, FILE, Mode::empty())
+pub fn open_file(at: impl AsFd, name: impl AsRef<OsStr>) -> Result<OwnedFd, Errno> {
+    openat(at, name.as_ref(), FILE, Mode::empty())
 }
 
 /// Opens the folder `root`. A link above it is followed, and it may be none itself.
