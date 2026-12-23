@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 STRATA_UNIT = "jarvis-strata.service"
 JARVIS_UNIT = "jarvis.service"
 SPEECH_UNIT = "jarvis-speech.service"  # with `audio.speech_process`
+UPDATE_TIMER, UPDATE_UNIT = "jarvis-update.timer", "jarvis-update.service"
+UPDATE_UV_ENV = "JARVIS_UPDATE_UV"
 WEBCHAT_UNIT = "jarvis-webchat.service"  # written by whoever serves the web chat, not by Jarvis
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -159,11 +161,6 @@ def _folders() -> list[str]:
         "XDG_STATE_HOME": paths.xdg_state_home(),
     }
     return [environment_line(name, str(value)) for name, value in values.items()]
-
-
-def xdg_environment() -> str:
-    """Return the lines that name the user's folders, for a unit written elsewhere."""
-    return "".join(f"{line}\n" for line in _folders())
 
 
 def _path(value: object, what: str) -> str:
@@ -952,6 +949,19 @@ def jarvis_unit(*, remote: bool = False, pinned: int = 0) -> str:
 def speech_unit() -> str:
     """Return the `jarvis-speech.service` unit text (the speech process)."""
     return _unit(SPEECH_UNIT, {"folders": _folders()}, jarvisctl=_jarvisctl())
+
+
+def update_units(checkout: Path, uv: str) -> dict[str, str]:
+    """Return the texts of the daily update's timer and of its job, by unit.
+
+    The job names the `uv` to use, for the `PATH` of a user unit may lack it.
+    """
+    program = exec_program(str(checkout / ".venv" / "bin" / "jarvisctl"))
+    values = {"jarvisctl": program, "uv": environment_line(UPDATE_UV_ENV, uv)}
+    return {
+        UPDATE_UNIT: _unit(UPDATE_UNIT, {"folders": _folders()}, **values),
+        UPDATE_TIMER: _unit(UPDATE_TIMER, {}),
+    }
 
 
 def write_speech_unit() -> Path:

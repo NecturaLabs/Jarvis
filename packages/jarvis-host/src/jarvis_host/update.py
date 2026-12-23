@@ -39,24 +39,14 @@ SYSTEMCTL_S: Final[int] = _OWN["systemctl_s"]
 HEALTH_S: Final[int] = _OWN["health_s"]
 # To download the Rust programs, and to build them if that fails.
 PROGRAMS_S: Final[int] = _OWN["programs_s"]
-TIMER = "jarvis-update.timer"
-JOB = "jarvis-update.service"
+TIMER = services.UPDATE_TIMER
+JOB = services.UPDATE_UNIT
 TIMER_ENV = "JARVIS_UPDATE_TIMER"
-UV_ENV = "JARVIS_UPDATE_UV"
+UV_ENV = services.UPDATE_UV_ENV
 BUSY = 75
 WAIT_S = 30
 HURRY_S = 40  # of the `HEALTH_S` that an older Jarvis gives this one
 
-_TIMER_TEXT = """\
-[Unit]
-Description=Check for and apply Jarvis updates daily
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=2h
-Persistent=true
-[Install]
-WantedBy=timers.target
-"""
 _WORKER: Final[str] = _OWN["updated"]
 
 
@@ -742,12 +732,10 @@ def _show_strata(cfg: config.Config) -> None:
     try:
         versions = strataupdate.check(cfg, _LAUNCH.get())
     except (strataupdate.StrataUpdateError, UpdateError) as exc:
-        print(f"jarvis: Strata update check failed ({exc})", file=sys.stderr)
+        print(f"jarvis: {_said('strata_not_checked', why=exc)}", file=sys.stderr)
         return
-    if versions.behind:
-        print(f"jarvis: Strata {versions.describe()} (jarvisctl update --apply installs it)")
-    else:
-        print(f"jarvis: Strata up to date ({versions.describe()})")
+    name = "strata_offered" if versions.behind else "strata_is_current"
+    print(f"jarvis: {_said(name, versions=versions.describe())}")
 
 
 def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
@@ -767,35 +755,43 @@ def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
     try:
         versions = strataupdate.check(cfg, launch)
         result = _install_strata(cfg, launch) if versions.behind else None
-        removed = strataupdate.remove_old(cfg, launch, result.unproven if result else frozenset())
-        if removed:
-            services.write_strata_profile(modes.effective(cfg, modes.current()))
     except BusyError:
         raise
     except NotRunningError as exc:
-        print(f"jarvis: Strata installed, but {exc}; the old versions stay", file=sys.stderr)
+        print(f"jarvis: {_said('strata_not_running', why=exc)}", file=sys.stderr)
         audit.record("strata-update", result="not running", error=str(exc)[:200])
         return
     except (_ServerOffError, strataupdate.NoRoomError) as exc:
         off = isinstance(exc, _ServerOffError)
-        print(
-            f"jarvis: Strata update waits {'' if off else 'for free memory. '}{exc}",
-            file=sys.stderr,
-        )
+        waits = _said("strata_waits_off" if off else "strata_waits", why=exc)
+        print(f"jarvis: {waits}", file=sys.stderr)
         result = "server off" if off else "waiting"
         audit.record("strata-update", result=result, error=str(exc)[:200])
         return
     except (strataupdate.StrataUpdateError, services.StrataSetupError, *_ERROR) as exc:
-        print(f"jarvis: Strata not updated ({exc})", file=sys.stderr)
+        print(f"jarvis: {_said('strata_not_updated', why=exc)}", file=sys.stderr)
         audit.record("strata-update", result="failed", error=str(exc)[:200])
         return
     if result is not None and result.changed:
-        print(f"jarvis: Strata updated ({versions.describe()})")
+        print(f"jarvis: {_said('strata_updated', versions=versions.describe())}")
         audit.record("strata-update", result="applied", versions=versions.describe())
     elif not quiet:
-        print(f"jarvis: Strata up to date ({versions.describe()})")
+        print(f"jarvis: {_said('strata_is_current', versions=versions.describe())}")
+    _remove_old_strata(cfg, audit, result.unproven if result else frozenset())
+
+
+def _remove_old_strata(cfg: config.Config, audit: AuditLog, new: frozenset[str]) -> None:
+    """Remove the versions nothing uses. `new` are those installed now that have not run yet."""
+    try:
+        removed = strataupdate.remove_old(cfg, _LAUNCH.get(), new)
+        if removed:
+            services.write_strata_profile(modes.effective(cfg, modes.current()))
+    except (strataupdate.StrataUpdateError, services.StrataSetupError, *_ERROR) as exc:
+        print(f"jarvis: {_said('strata_not_removed', why=exc)}", file=sys.stderr)
+        audit.record("strata-update", result="not removed", error=str(exc)[:200])
+        return
     if removed:
-        print(f"jarvis: removed old Strata versions: {', '.join(removed)}")
+        print(f"jarvis: {_said('strata_removed', names=', '.join(removed))}")
         audit.record("strata-update", result="removed", removed=removed)
 
 
@@ -827,7 +823,7 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
         voice = _unit_state(root, services.JARVIS_UNIT) == "active"
         strata = _unit_state(root, services.STRATA_UNIT) == "active"
         if not strata:
-            msg = "until the model server runs: its test loads the model"
+            msg = _said("strata_until_on")
             raise _ServerOffError(msg)
         strataupdate.require_room(cfg, "strata update")
         try:
@@ -841,7 +837,7 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
         finally:
             started = _start_again(root, strata=strata, voice=voice)
         if not started:
-            msg = "a service that ran before the update did not start again"
+            msg = _said("strata_no_start")
             raise NotRunningError(msg)
         _answers(checkout, strata=strata, voice=voice)
         return result
@@ -862,7 +858,7 @@ def _start_again(root: Path, *, strata: bool, voice: bool) -> bool:
         try:
             _systemctl(root, *start)
         except UpdateError as exc:
-            print(f"jarvis: {unit} did not start again ({exc})", file=sys.stderr)
+            print(f"jarvis: {_said('not_started_again', unit=unit, why=exc)}", file=sys.stderr)
             started = False
     return started
 
@@ -881,7 +877,7 @@ def _answers(checkout: Path, *, strata: bool, voice: bool) -> None:
     try:
         _worker(checkout, "ready", *names)
     except UpdateError as exc:
-        msg = "the model server or the voice service does not answer (jarvisctl doctor says why)"
+        msg = _said("strata_no_answer")
         raise NotRunningError(msg) from exc
 
 
@@ -890,20 +886,9 @@ def _timer(cfg: config.Config, *, on: bool) -> None:
     timer, job = directory / TIMER, directory / JOB
     if on:
         root = Checkout.installed(cfg.update.branch).root
-        exe = services.exec_program(str(root / ".venv" / "bin" / "jarvisctl"))
-        uv = services.environment_line(UV_ENV, _uv())
-        job_text = f"""\
-[Unit]
-Description=Update Jarvis when idle
-[Service]
-Type=oneshot
-Environment={TIMER_ENV}=1
-{services.xdg_environment()}{uv}
-ExecStart={exe} update --apply --quiet
-SuccessExitStatus={BUSY}
-"""
-        write_atomic(job, job_text)
-        write_atomic(timer, _TIMER_TEXT)
+        texts = services.update_units(root, _uv())
+        write_atomic(job, texts[JOB])
+        write_atomic(timer, texts[TIMER])
         _recorded(installed.record, units=(TIMER, JOB))
         _systemctl(root, "daemon-reload")
         _systemctl(root, "enable", "--now", TIMER)
@@ -927,7 +912,7 @@ def _recorded(change: Callable[..., None], *args: object, **kwargs: object) -> N
     try:
         change(*args, **kwargs)
     except OSError as exc:
-        print(f"jarvis: the install record could not be written: {exc}", file=sys.stderr)
+        print(f"jarvis: {services.said('record_not_updated', why=exc)}", file=sys.stderr)
 
 
 def command(args: Namespace, launch: Launch, before_apply: BeforeApply | None = None) -> int:
@@ -966,7 +951,7 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         _timer(cfg, on=args.auto == "on")
         audit.record("update", result=f"auto {args.auto}")
         if not args.quiet:
-            print(f"jarvis: automatic updates {args.auto}")
+            print(f"jarvis: {_said('auto_set', what=args.auto)}")
         return 0
     if os.environ.get(TIMER_ENV) == "1" and not cfg.update.auto:
         audit.record("update", result="auto disabled")
@@ -1027,17 +1012,16 @@ def _available(cfg: config.Config) -> str:
         known = _read_git(checkout.root, "rev-parse", "--verify", checkout.remote_ref)
         checkout.fast_forward(before, known)
     except _ERROR as exc:
-        return f"unknown ({exc})"
-    return "up to date as of the last fetch" if before == known else f"yes ({known[:12]})"
+        return _said("is_unknown", why=exc)
+    return _said("is_current") if before == known else _said("is_newer", commit=known[:12])
 
 
 def _last_result() -> str:
     row = last_event(paths.audit_file(), "update")
-    return (
-        f"{row.get('result', 'unknown')} ({row.get('ts', 'unknown time')})"
-        if row
-        else "none recorded"
-    )
+    if not row:
+        return _said("no_result")
+    at = row.get("ts", "unknown time")
+    return _said("last_result", result=row.get("result", "unknown"), at=at)
 
 
 def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
@@ -1052,15 +1036,11 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
         _LAUNCH.reset(token)
     state = "off"
     if cfg.update.auto:
-        state = (
-            "on"
-            if (services.unit_dir() / TIMER).is_file()
-            else "on (run jarvisctl update --auto on to install timer)"
-        )
+        state = "on" if (services.unit_dir() / TIMER).is_file() else _said("no_timer")
     return [
-        f"note update available: {available}",
-        f"note automatic updates: {state}",
-        f"note last update result: {_last_result()}",
+        _said("note_available", what=available),
+        _said("note_auto", what=state),
+        _said("note_last", what=_last_result()),
         *strata_notes(cfg, launch),
     ]
 
@@ -1070,4 +1050,4 @@ def strata_notes(cfg: config.Config, launch: Launch) -> list[str]:
     try:
         return strataupdate.doctor_notes(cfg, launch)
     except UpdateError as exc:  # the launcher stopped the check at its timeout
-        return [f"note Strata update check failed: {exc}"]
+        return [_said("strata_unread", why=exc)]

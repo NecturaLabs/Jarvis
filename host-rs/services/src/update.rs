@@ -8,10 +8,13 @@ use crate::{
     builds::Wanted,
     checkout::{Checkout, root, start_of},
     contract::of_updates,
-    files, mode,
+    files, mode, newer,
     place::Place,
     steps::{Steps, Trouble, failed, uv},
     strata::{Mode, Role, Strata},
+    strataupdate::Installed,
+    timer,
+    units::UPDATE_TIMER,
 };
 
 /// The exit code of an update that waits: another is made, or a request is answered.
@@ -21,6 +24,8 @@ pub const BUSY: i32 = 75;
 #[derive(Clone, Debug, Default)]
 pub struct Asked {
     pub apply: bool,
+    /// Turns the daily update on or off, and does nothing else.
+    pub auto: Option<bool>,
     /// Whether the timer asks, and not the user.
     pub by_timer: bool,
     /// The `uv` that the timer's job names. Its own `PATH` may lack it.
@@ -60,9 +65,21 @@ fn alone(place: &Place) -> Result<std::fs::File, Trouble> {
 fn command(steps: &mut Steps<'_>, asked: &Asked) -> Result<i32, Trouble> {
     let settings = steps.place.settings()?.values;
     let of_update = |name: &str| settings.get("update").and_then(|update| update.get(name));
+    if let Some(on) = asked.auto {
+        timer::set(steps, &settings, on)?;
+        let what = if on { "on" } else { "off" };
+        steps.note("update", &[("result", &format!("auto {what}"))]);
+        steps.say(&of_updates("auto_set", &[("what", what)]));
+        return Ok(0);
+    }
     if asked.by_timer && of_update("auto") != Some(&true.into()) {
         steps.note("update", &[("result", "auto disabled")]);
         return Ok(0);
+    }
+    match asked.apply {
+        true => newer::bring(steps, &settings)?,
+        false if !steps.quiet => newer::show(steps, &settings),
+        false => {}
     }
     let branch = of_update("branch").and_then(|branch| branch.as_str());
     let far = Strata::of(&settings, Mode::Normal).mode == Role::Remote;
@@ -177,4 +194,64 @@ fn programs(steps: &mut Steps<'_>, root: &Path) -> i32 {
             1
         }
     }
+}
+
+/// The newest event of a kind in the audit log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Last {
+    pub result: String,
+    pub at: String,
+}
+
+/// The lines of `jarvisctl doctor` about updates. Nothing is fetched for Jarvis: they go by the last
+/// time that was done. Strata is asked for its feed.
+///
+/// `jarvis` and `strata` are the last updates of each in the audit log.
+///
+/// # Errors
+///
+/// The settings cannot be read.
+pub fn notes(
+    steps: &mut Steps<'_>,
+    jarvis: Option<&Last>,
+    strata: Option<&Last>,
+) -> Result<Vec<String>, Trouble> {
+    let settings = steps.place.settings()?.values;
+    let of_update = |name: &str| settings.get("update").and_then(|update| update.get(name));
+    let branch = of_update("branch").and_then(|branch| branch.as_str());
+    let newer = match known(steps, branch.unwrap_or_default()) {
+        Ok(None) => of_updates("is_current", &[]),
+        Ok(Some(commit)) => of_updates("is_newer", &[("commit", start_of(&commit))]),
+        Err(why) => of_updates("is_unknown", &[("why", &why.to_string())]),
+    };
+    let timer = format!("{}/{UPDATE_TIMER}", steps.place.unit_folder());
+    let auto = match of_update("auto") == Some(&true.into()) {
+        false => "off".to_owned(),
+        true if Path::new(&timer).is_file() => "on".to_owned(),
+        true => of_updates("no_timer", &[]),
+    };
+    let last = match jarvis {
+        None => of_updates("no_result", &[]),
+        Some(Last { result, at }) => of_updates("last_result", &[("result", result), ("at", at)]),
+    };
+    let mut lines = vec![
+        of_updates("note_available", &[("what", &newer)]),
+        of_updates("note_auto", &[("what", &auto)]),
+        of_updates("note_last", &[("what", &last)]),
+    ];
+    let here = Strata::of(&settings, Mode::Normal);
+    let last = strata.map(|last| &*last.result).unwrap_or_default();
+    let here = Installed::here(&here, steps.place, &mut *steps.ways);
+    lines.extend(here.map(|mut here| here.note(last)));
+    Ok(lines)
+}
+
+/// The newest commit that Git has of the remote, or `None` when the checkout is there.
+fn known(steps: &mut Steps<'_>, branch: &str) -> Result<Option<String>, Trouble> {
+    let checkout = Checkout::installed(steps, branch)?;
+    let before = checkout.head(steps)?;
+    let reference = checkout.remote_ref();
+    let known = steps.read_git(&checkout.root, &["rev-parse", "--verify", &reference])?;
+    checkout.forward(steps, &before, &known)?;
+    Ok((before != known).then_some(known))
 }

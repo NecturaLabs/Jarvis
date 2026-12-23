@@ -43,6 +43,11 @@ pub const STRATA: &str = "jarvis-strata.service";
 pub const JARVIS: &str = "jarvis.service";
 /// With `audio.speech_process`.
 pub const SPEECH: &str = "jarvis-speech.service";
+/// They update Jarvis each day while nobody uses it.
+pub const UPDATE_TIMER: &str = "jarvis-update.timer";
+pub const UPDATE_JOB: &str = "jarvis-update.service";
+/// What tells the job's update where `uv` is.
+pub const UPDATE_UV: &str = "JARVIS_UPDATE_UV";
 /// Written by whoever serves the web chat, not here.
 pub const WEBCHAT: &str = "jarvis-webchat.service";
 
@@ -320,6 +325,20 @@ pub fn jarvis_unit(place: &Place, remote: bool, pinned: u64) -> Result<String, R
 pub fn speech_unit(place: &Place) -> Result<String, Refused> {
     let blocks = [("folders", folders(place)?)];
     Ok(unit(SPEECH, &blocks, &[("jarvisctl", &jarvisctl(place)?)]))
+}
+
+/// The texts of the daily update's job and of its timer. The job names the `uv` to use, for the
+/// `PATH` of a user unit may lack it.
+///
+/// # Errors
+///
+/// A path cannot stand in a unit.
+pub fn update_units(place: &Place, checkout: &str, uv: &str) -> Result<[String; 2], Refused> {
+    let program = exec_program(&format!("{checkout}/.venv/bin/jarvisctl"), "program")?;
+    let uv = environment_line(UPDATE_UV, uv)?;
+    let blocks = [("folders", folders(place)?)];
+    let job = unit(UPDATE_JOB, &blocks, &[("jarvisctl", &program), ("uv", &uv)]);
+    Ok([job, unit(UPDATE_TIMER, &[], &[])])
 }
 
 /// Writes units by name and returns their files. All texts are made before the first is written, so

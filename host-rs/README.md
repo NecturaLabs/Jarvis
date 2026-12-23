@@ -165,7 +165,7 @@ A library for `jarvisctl`, which does not use it yet: Python's `services.py` sti
 of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
 leave behind. Those in `builds.json` do so for the programs an update brings, those in `strata-updates.json` for
 Strata's updates, and those in `own-updates.json` for an update of Jarvis itself: Git runs for real there, on a made-up
-checkout. The words of all three are in `contracts/updates.json`.
+checkout. They also hold the daily timer, Strata's step of an update and the lines of `jarvisctl doctor` about updates. The words of all three are in `contracts/updates.json`.
 
 | File | Holds |
 |---|---|
@@ -189,6 +189,7 @@ checkout. The words of all three are in `contracts/updates.json`.
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
 | `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |
+| `services/src/newer.rs`, `timer.rs` | A newer Strata, installed only while its server runs, and the timer of the daily update |
 | `services/src/apply.rs` | One update while the services are down, and the way back. What was stopped stays so |
 | `services/src/steps.rs`, `ways.rs`, `runner.rs` | The steps of an update, one program each, and how a program is run and ended |
 | `services/src/signals.rs` | Which signals stay ignored, as after `nohup` |

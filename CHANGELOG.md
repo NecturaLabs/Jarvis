@@ -1309,6 +1309,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   linked folder. They took it for somebody else's.
 - `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
   written and meant another folder wherever Jarvis ran.
+- `jarvisctl update --apply` said that Strata was not updated when it was, and only its old versions could not be
+  removed. It now says both.
 - An update that is undone gives the model server's profile back with the rights it had, for you alone.
 - An update no longer loads the model when the model server was off. With the voice service on, `jarvisctl update
   --apply` started the model server too, and waited for it. Now what ran before runs after, and what was off stays off,

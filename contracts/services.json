@@ -117,6 +117,27 @@
       "",
       "[Install]",
       "WantedBy=jarvis.service jarvis-webchat.service"
+    ],
+    "jarvis-update.service": [
+      "[Unit]",
+      "Description=Update Jarvis when idle",
+      "[Service]",
+      "Type=oneshot",
+      "Environment=JARVIS_UPDATE_TIMER=1",
+      "{folders}",
+      "{uv}",
+      "ExecStart={jarvisctl} update --apply --quiet",
+      "SuccessExitStatus=75"
+    ],
+    "jarvis-update.timer": [
+      "[Unit]",
+      "Description=Check for and apply Jarvis updates daily",
+      "[Timer]",
+      "OnCalendar=daily",
+      "RandomizedDelaySec=2h",
+      "Persistent=true",
+      "[Install]",
+      "WantedBy=timers.target"
     ]
   },
   "memory_check": {

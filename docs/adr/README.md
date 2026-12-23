@@ -89,5 +89,6 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0079](0079-two-uses-the-web-is-refused-for.md) | Refuse the web for two uses, judged by the model before a request leaves the server | proposed |
 | [0080](0080-the-pc-tools-move-to-rust.md) | Use the PC from Rust, with the rules that guard it first | accepted |
 | [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |
+| [0082](0082-install-and-update-from-rust.md) | Install, update and remove Jarvis from Rust, and never start what was stopped | proposed |
 | [0078](0078-callers-talk-to-the-terminal-client.md) | Let the people in a call talk to Jarvis through a fixed mode of the terminal client (amends 0003, 0031, 0062) | accepted |
 | [0085](0085-artifacts-are-filled-templates.md) | Build every report and plan from our template, and make every other page a Site (amends 0061) | proposed |

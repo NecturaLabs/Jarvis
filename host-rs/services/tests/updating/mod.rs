@@ -15,7 +15,7 @@ use jarvis_services::{
     runner::Runner,
     steps::Steps,
     units::{JARVIS, STRATA},
-    update::{Asked, run},
+    update::{Asked, Last, notes, run},
 };
 use serde_json::{Map, Value, json};
 
@@ -82,6 +82,7 @@ pub fn lay_out(home: &str, case: &Value, runs: &Value) {
     script(home, "bin/systemctl", "systemctl.sh");
     script(home, "bin/uv", "updated.sh");
     script(home, "jarvis/.venv/bin/python", "updated.sh");
+    script(home, "strata-home/terminal/current/bin/strata", "strata.sh");
     symlink(git(), format!("{home}/bin/git")).unwrap();
     for (call, does) in case["at"].as_object().into_iter().flatten() {
         write(
@@ -143,6 +144,26 @@ fn head(home: &str) -> String {
     }
 }
 
+/// The newest event of this name in the audit log a case begins with.
+fn last(home: &str, event: &str) -> Option<Last> {
+    let log = fs::read_to_string(format!("{home}/state/jarvis-host/audit.jsonl")).ok()?;
+    let lines = log.lines().rev();
+    let mut lines = lines.map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let found = lines.find(|line| line["event"] == event)?;
+    Some(Last {
+        result: found["result"].as_str()?.to_owned(),
+        at: found["ts"].as_str()?.to_owned(),
+    })
+}
+
+/// The units that an uninstall removes, by the record of the install.
+fn record(home: &str) -> Value {
+    match fs::read_to_string(format!("{home}/state/jarvis-host/installed.json")) {
+        Ok(text) => serde_json::from_str::<Value>(&text).unwrap()["units"].clone(),
+        Err(_) => json!([]), // a case has a folder there
+    }
+}
+
 /// Makes the update of a case in its home.
 pub fn go(home: &str, case: &Value) -> Value {
     let mut place = laid_out::place(home, false, case);
@@ -166,15 +187,27 @@ pub fn go(home: &str, case: &Value) -> Value {
     };
     let by_timer = asked("timer");
     let what = Asked {
+        auto: [("on", true), ("off", false)]
+            .into_iter()
+            .find_map(|(word, on)| asked(word).then_some(on)),
         apply: asked("apply"),
         by_timer,
         uv: by_timer.then(|| format!("{home}/bin/uv")),
     };
     let held = held::by_others(home, case);
-    let code = run(&mut steps, &what);
+    let code = match asked("doctor") {
+        false => run(&mut steps, &what),
+        true => {
+            let last = |event| last(home, event);
+            let (jarvis, strata) = (last("update"), last("strata-update"));
+            let lines = notes(&mut steps, jarvis.as_ref(), strata.as_ref()).unwrap();
+            lines.iter().for_each(|line| steps.talk.line(line));
+            0
+        }
+    };
     drop(held);
     let calls = fs::read_to_string(format!("{home}/calls")).unwrap();
-    let answer = json!({
+    let mut answer = json!({
         "code": code,
         "out": said.out,
         "err": said.err,
@@ -184,5 +217,10 @@ pub fn go(home: &str, case: &Value) -> Value {
         "head": head(home),
         "marker": fs::read_to_string(format!("{home}/jarvis/marker")).unwrap(),
     });
+    if what.auto.is_some() {
+        let settings = fs::read_to_string(format!("{home}/config/jarvis-host/config.toml"));
+        answer["settings"] = settings.unwrap().into();
+        answer["record"] = record(home);
+    }
     serde_json::from_str(&answer.to_string().replace(home, "{home}")).unwrap()
 }
