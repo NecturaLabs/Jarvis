@@ -66,7 +66,7 @@ class Refusal:
 
     text: str
     reason: str
-    judged: bool = False  # by the model; else nobody could judge it
+    judged: str = ""  # the filter that refused it; else nobody could judge it
 
 
 UNCHECKED: Final = Refusal(TEXTS["unchecked"], "incomplete")
@@ -193,14 +193,15 @@ class Judge:
         """Return what holds after a second look at what the first refused."""
         if first is None or not first.judged:
             return first
-        second = self._judged([one], again=True)
+        second = self._judged([one], refused=first.judged)
         # Without a second verdict the first one holds.
         return second if second is None or second is STOPPED else first
 
-    def _judged(self, asked: Sequence[Leaving], *, again: bool = False) -> Refusal | None:
+    def _judged(self, asked: Sequence[Leaving], *, refused: str = "") -> Refusal | None:
+        """Ask the model once. `refused` is the filter the first look named, for the second."""
         off = list(self.off())
         requests = [{"about_to": one.about_to, "sends": one.sends} for one in asked]
-        beside = {"again": True} if again else {}
+        beside = {"again": refused} if refused else {}
         question = self._told(
             "filter_question", requests=requests, user=self.user(), off=off, **beside
         )
@@ -234,9 +235,10 @@ class Judge:
         verdict = self._told("filter_verdict", message=message, off=off)
         if verdict.get("allowed") is True:
             return None
-        says = verdict.get("says")
-        refused = verdict.get("allowed") is False and isinstance(says, str)
-        return Refusal(str(says), "blocked", judged=True) if refused else UNCHECKED
+        says, name = verdict.get("says"), verdict.get("filter")
+        if verdict.get("allowed") is False and isinstance(says, str) and isinstance(name, str):
+            return Refusal(says, "blocked", judged=name)
+        return UNCHECKED
 
     def _told(self, name: str, **args: object) -> dict[str, Any]:
         try:

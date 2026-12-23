@@ -83,7 +83,7 @@ def test_what_the_first_look_refuses_is_put_again(
             for call in program.told
             if call.get("name") == "filter_question"
         ]
-    assert again == [None, True][: len(verdicts)]
+    assert again == [None, "violence"][: len(verdicts)]
 
 
 def test_requests_refused_together_are_put_alone(

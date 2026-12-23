@@ -23,7 +23,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web and the terminal client refuse their users two uses of the web: sexual content involving minors, and planning
   violence or terrorism. The served model judges each search, address, download and site that a command contacts with
   the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
-  allowed, and so does what is unclear; what is refused is looked at a second time first. Your own requests are not judged. `jarvisctl webchat filter` lists both and
+  allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt people counts also when it is told without a violent word. Your own requests are not judged. `jarvisctl webchat filter` lists both and
   switches the one about violence off or on; the one about minors is always on.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.

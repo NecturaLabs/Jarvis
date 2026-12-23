@@ -27,6 +27,7 @@ FIELDS = {
     "says": str,
     "on_at_first": bool,
     "has_switch": bool,
+    "hurts_people": bool,
     "cases": dict,
 }
 CASE = {"language", "about_to", "sends", "user"}
