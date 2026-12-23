@@ -232,8 +232,3 @@ def view() -> tuple[str, ...]:
 def _view(changed: tuple[int, ...]) -> tuple[str, ...]:
     del changed
     return build(Path("/usr"), PACKAGE_RECORDS, (Path(sys.prefix),))
-
-
-def no_hardware() -> list[str]:
-    """Return bwrap options, after /proc is mounted, that make its hardware files unreadable."""
-    return [part for name in HOST_PROC for part in ("--ro-bind", "/dev/null", f"/proc/{name}")]

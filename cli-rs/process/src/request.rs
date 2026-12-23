@@ -8,13 +8,14 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Abilities, Conversation, Submission,
-    agent::{Asked, Ran, Runtime, Since, Unreadable, overheard, shorten},
+    agent::{Asked, Ran, Runtime, Since, Unreadable, heard_at, overheard, shorten},
     conversation::{Forgotten, chat_field},
     given::{Given, KEPT, OWN},
 };
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeSet,
+    ops::Range,
     path::Path,
     sync::{
         Arc,
@@ -138,7 +139,7 @@ fn prepare(
         // In a request of the user's, only their words name what it acts on.
         words.outside.append(&mut words.granted);
     }
-    let heard_parts = start.parts.iter().any(|part| part.origin == "pc_audio");
+    let heard_parts = std::mem::take(&mut words.heard);
     let private = |part: &Part| {
         matches!(
             part.origin.as_str(),
@@ -268,12 +269,21 @@ struct Words {
     outside: Vec<String>,
     /// What was heard in the computer's own sound and may name what the request acts on.
     granted: Vec<String>,
+    /// Where the input holds what was heard in that sound.
+    heard: Vec<Range<usize>>,
     /// What the other side adds in its own words.
     beside: String,
 }
 fn words(parts: &[Part]) -> Result<Words> {
-    let (mut input, mut typed, mut own) = (vec![], vec![], vec![]);
+    let (mut typed, mut own) = (vec![], vec![]);
     let mut words = Words::default();
+    let mut any = false;
+    let mut join = |input: &mut String, text: &str| {
+        if std::mem::replace(&mut any, true) {
+            input.push_str("\n\n");
+        }
+        input.push_str(text);
+    };
     for part in parts {
         let heard = part.origin == "pc_audio";
         ensure!(
@@ -281,7 +291,7 @@ fn words(parts: &[Part]) -> Result<Words> {
             "Only words heard in the computer's own sound have a note or a grant"
         );
         if part.origin == "user" {
-            input.push(part.text.clone());
+            join(&mut words.input, &part.text);
             typed.push(part.text.as_str());
             continue;
         }
@@ -297,20 +307,25 @@ fn words(parts: &[Part]) -> Result<Words> {
                     .all(|b| b.is_ascii_lowercase() || b == b'_'),
             "Invalid origin"
         );
-        input.push(if heard && !part.note.is_empty() {
+        let text = if heard && !part.note.is_empty() {
             overheard(&part.note, &part.text)
         } else {
             let text = part.text.replace('<', "&lt;").replace('>', "&gt;");
             format!("<data origin=\"{}\">{text}</data>", part.origin)
-        });
+        };
+        join(&mut words.input, &text);
+        if heard {
+            let from = words.input.len() - text.len();
+            let at = heard_at(&text);
+            words.heard.push(from + at.start..from + at.end);
+        }
         if part.granted {
             words.granted.push(part.text.clone());
         } else {
             words.outside.push(part.text.clone());
         }
     }
-    ensure!(!input.is_empty(), "The request has no words");
-    words.input = input.join("\n\n");
+    ensure!(any, "The request has no words");
     words.typed = typed.join("\n");
     words.beside = own.join("\n\n");
     Ok(words)

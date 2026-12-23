@@ -200,7 +200,7 @@ class OwnCalls:
     model: StrataModel = field(init=False)
 
     def __post_init__(self) -> None:
-        """Count what each answer took, as the worker does."""
+        """Count what each answer took, for the reply's own figures."""
         self.model = replace(self.calls.model, on_answer=self.spent.put)
 
     @contextlib.contextmanager

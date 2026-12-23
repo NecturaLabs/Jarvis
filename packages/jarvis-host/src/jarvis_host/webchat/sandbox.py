@@ -1,6 +1,5 @@
-"""Run one browser turn with only its profile and workspace mounted."""
+"""The sandbox of a web request's tools, and how the server reads what a sandbox writes."""
 
-import base64
 import json
 import logging
 import math
@@ -10,20 +9,15 @@ import select
 import shutil
 import subprocess
 import sys
-import threading
 import time
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 import jarvis
-from jarvis import config, contract, logfiles
-from jarvis.logline import event, ms_since
+from jarvis import config, contract
 from jarvis.model import ModelCancelledError, ModelError
-from jarvis_host.childlog import ChildLog
-from jarvis_host.hostprogram import log_level
-from jarvis_host.modes import MODES
 from jarvis_host.services import SPEECH_UNIT
 from jarvis_host.webchat.profilefiles import SHOWN, checked
 from jarvis_host.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
@@ -33,12 +27,9 @@ from jarvis_host.webchat.turn_memory import (
     clean_summary,
     clean_turn_memory,
     clean_work,
-    sent_memory,
 )
-from jarvis_host.webchat.turns import TurnRelay, Turns
 from jarvis_host.webchat.usage import Spent, clean_spent
 from jarvis_host.webchat.usrview import view
-from jarvis_host.webchat.videos import TurnVideos
 from jarvis_host.webchat.web_state import clean_web_state
 from jarvis_host.webchat.wire import (
     MAX_CHECKPOINT,
@@ -54,11 +45,10 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from jarvis.model import StrataModel
-    from jarvis.pictures import Picture
+    from jarvis_host.childlog import ChildLog
     from jarvis_host.webchat.steering import Steering
-    from jarvis_host.webchat.store import Message
-    from jarvis_host.webchat.videos import VideoHost
+    from jarvis_host.webchat.turns import TurnRelay
+    from jarvis_host.webchat.videos import TurnVideos, VideoHost
     from jarvis_host.webchat.web_state import WebTurn
     from jarvis_host.webchat.workspaces import Workspaces
 
@@ -66,18 +56,18 @@ log = logging.getLogger(__name__)
 
 MAX_EVENT = 131072
 MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
-MAX_LINE = max(MAX_IMAGE_EVENT, MAX_CHECKPOINT + 8192)  # the longest line a worker may write
+MAX_LINE = max(MAX_IMAGE_EVENT, MAX_CHECKPOINT + 8192)  # the longest line a sandbox may write
 MAX_TPS = 100_000
 # A long run's log is bounded by bytes, not by a count a run reaches: each kind of event has a
-# generous count that only a runaway worker passes, and all of them share one byte budget.
+# generous count that only a runaway program passes, and all of them share one byte budget.
 MAX_STEP_EVENTS = 1_000_000  # calls, their outcomes and results, and thoughts
 MAX_PROGRESS_EVENTS = 1_000_000  # ticks of the working line, apart from the steps
 MAX_STEP_BYTES = 48 * 1024 * 1024  # all the steps and ticks one request may send on
 CONTEXT_EVERY_S = 0.25  # a context estimate is sent on at most this often
 _STEP_KINDS = frozenset({"tool", "tool_done", "tool_detail", "thought", "progress", "status"})
 _COMPACTING = COMPACTING["memory_summarizing"]
-WORKER_MARGIN_S = 120.0  # starting and stopping the worker, beyond the budgets it runs under
-ALIVE_S = 60.0  # a worker that says nothing for this long (its heartbeat is every 10 s) is ended
+WORKER_MARGIN_S = 120.0  # starting and stopping a request, beyond the budgets it runs under
+ALIVE_S = 60.0  # a sandbox that says nothing for this long (its heartbeat is every 10 s) is ended
 LIMIT_KEYS = frozenset(
     {
         "max_seconds",
@@ -97,8 +87,7 @@ LIMIT_KEYS = frozenset(
     }
 )
 _RESPONSE_FORMATS = frozenset({"concise", "normal", "verbose"})
-WRITE_S = 10.0  # a line to the worker: one that does not read it for this long is ended
-WORKER = "web-worker"  # its name in the logs
+WRITE_S = 10.0  # a line to a sandbox: one that does not read it for this long is ended
 SOURCE = Path(__file__).resolve().parents[2]
 TOOL_PROGRAM = "/jarvis/bin/jarvis-tools"  # inside the sandbox of `toolhost`
 
@@ -142,9 +131,9 @@ def _budgets(section: BaseModel) -> dict[str, float | int | str | None]:
 class Limits:
     """The budgets a web request runs under: the server's `[chat]` and `[coding.chat]`.
 
-    The worker applies them over its own config (the profile's, which it can write), so the
-    server's settings hold, and the server's time limit for the worker follows the longest
-    budget the request may reach (`worker_s`).
+    The request's tools apply them over their own config (the profile's, which they can write), so
+    the server's settings hold, and the server's time limit for the request follows the longest
+    budget it may reach (`worker_s`).
     """
 
     chat: dict[str, float | int | str | None]
@@ -176,196 +165,20 @@ class Limits:
         )
 
     def request(self) -> dict[str, object]:
-        """Return what the worker is told (`worker.apply_limits` checks it again)."""
+        """Return what the tools are told (`webconfig.apply_limits` checks it again)."""
         return {"chat": self.chat, "coding": self.coding, "shell_s": self.shell_s}
 
 
 @dataclass(frozen=True, slots=True)
 class Sandbox:
-    """Mount a single profile's storage and launch the normal written agent."""
+    """What the server gives a request: the workspaces, its own settings and its limits."""
 
     workspaces: Workspaces
     spotify_client_id: str = ""
     search_url: str = ""
     agent_browser: Path | None = None
-    videos: VideoHost | None = None  # watches a video a worker asks for (`watch_video`)
+    videos: VideoHost | None = None  # watches a video a request asks for (`watch_video`)
     limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
-
-    def reply(  # ruff: ignore[too-many-parameters, complex-structure] - one profile turn and its callbacks
-        self,
-        profile: Path,
-        model: StrataModel,
-        history: list[Message],
-        words: str,
-        *,
-        cancelled: Callable[[], bool],
-        draft: Callable[[str], None],
-        session: str = "",
-        vision: bool = False,
-        pictures: Sequence[Picture] = (),
-        stats: dict[str, object] | None = None,
-        web_turn: WebTurn | None = None,
-        step: Callable[[dict[str, object]], None] | None = None,
-        effort: str = "",
-        steering: Steering | None = None,
-        steered: Callable[[int], None] | None = None,
-        mode: Callable[[str], None] | None = None,
-        turns: Turns | None = None,
-        model_wait: Callable[[int | None], None] | None = None,
-        context: Callable[[dict[str, int | bool]], None] | None = None,
-        compacted: Callable[[dict[str, int]], None] | None = None,
-        todos: Callable[[list[dict[str, str]]], None] | None = None,
-        checkpoint: Callable[[dict[str, object]], None] | None = None,
-        resume: dict[str, object] | None = None,
-        window: int | None = None,
-    ) -> str:
-        """Run the agent and relay its final reply after its last preview.
-
-        `pictures` were checked and re-encoded by the server; their bytes go to the agent with
-        the request, so no copy of them is written where the sandbox can reach before the
-        agent's transcript keeps one. `effort` is the thinking effort the request starts at
-        ("" for the config's). Words added to `steering` while it runs go to the worker as they
-        come. `steered` hears how many the agent has taken.
-        The worker asks `turns` for the model before each model call and gives it back after
-        (None: it has the model whenever it asks); `model_wait` hears when the request waits long
-        for one. `context`, `compacted`, `todos` and `checkpoint` hear what the worker reports of
-        the request as it runs. A `resume` snapshot is the work of a run a restart cut, which the
-        new worker goes on from. `window` is the context the model server serves (None: unknown),
-        which the worker plans the request's memory with.
-
-        Raises:
-            WorkspaceError: the workspace or worker pipes are unavailable.
-        """
-        workspace = self.workspaces.mount(profile.name)
-        prior = web_turn.prior_summary if web_turn is not None else None
-        folded = (
-            int(prior["folded"])
-            if isinstance(prior, dict) and type(prior.get("folded")) is int and prior["folded"] > 0
-            else 0
-        )
-        unfolded = history[folded * 2 :] if folded else history
-        bias = model.logit_bias if model.bias_of is None else model.bias_of()
-        request = json.dumps(
-            {
-                "model": model.config.model_dump(mode="json"),
-                "key": model.api_key,
-                "efforts": list(model.efforts.words),  # the served model's own, least first
-                **({"logit_bias": dict(bias)} if bias else {}),
-                "history": sent_memory(unfolded),  # with the newest kept turns (`turn_memory`)
-                **({"summary": prior} if prior is not None else {}),
-                "words": words,
-                "shell": True,
-                "sites": web_turn.sites if web_turn else [],
-                "spotify": self.spotify_client_id,
-                "search_url": self.search_url,
-                "web_state": web_turn.previous if web_turn is not None else "",
-                "web_owner": (owner := web_turn is not None and web_turn.web_owner),
-                "web": owner,  # nothing judges what this worker sends (ADR 0079)
-                "session": session,
-                "run_id": web_turn.run_id if web_turn else "",
-                "recovering": web_turn is not None and web_turn.recovering,
-                "vision": vision,
-                "effort": effort,
-                "videos": owner and self.videos is not None and self.videos.offered(),
-                "limits": self.limits.request(),
-                "log_level": log_level(),
-                **({"resume": resume} if resume is not None else {}),
-                **({"window": window} if window is not None else {}),
-                "pictures": [
-                    {
-                        "mime": pic.mime,
-                        "data": base64.b64encode(pic.data).decode("ascii"),
-                        "width": pic.width,
-                        "height": pic.height,
-                    }
-                    for pic in pictures
-                ],
-            }
-        ).encode()
-        began = time.perf_counter()
-        with (
-            ChildLog(WORKER, trusted=False, labels=logfiles.current()) as said,
-            subprocess.Popen(
-                worker_command(
-                    profile, workspace, agent_browser=find_agent_browser(self.agent_browser)
-                ),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=said.fileno(),
-            ) as process,
-        ):
-            said.started(process.pid)
-            if process.stdin is None or process.stdout is None:
-                raise WorkspaceError
-            stdin = process.stdin
-            writing = threading.Lock()  # steered words and a video's answer, never interleaved
-            os.set_blocking(stdin.fileno(), False)
-
-            def write(lines: bytes) -> None:
-                with writing, suppress(OSError, ValueError):  # the worker or its input has ended
-                    if not write_within(stdin.fileno(), lines, WRITE_S):
-                        process.kill()  # a worker that stops reading its input is ended
-
-            def feed() -> None:
-                if steering is None:
-                    return
-                if words := steering.pending():  # an ended worker's words were not taken
-                    write(b"".join(json.dumps({"steer": w}).encode() + b"\n" for w in words))
-
-            videos = (
-                TurnVideos(self.videos, workspace, write, cancelled)
-                if self.videos is not None
-                else None
-            )
-            relay = TurnRelay(turns, write, waiting=model_wait)
-
-            def tick() -> None:
-                feed()
-                relay.tick()
-
-            try:
-                # The request is one line; the input stays open for the words added while it runs.
-                write(request + b"\n")
-                return read_reply(
-                    process.stdout.fileno(),
-                    cancelled,
-                    WorkerEvents(
-                        draft,
-                        stats,
-                        web_turn,
-                        step=step,
-                        steering=steering,
-                        steered=steered,
-                        videos=videos,
-                        mode=mode,
-                        relay=relay,
-                        context=context,
-                        compacted=compacted,
-                        todos=todos,
-                        checkpoint=checkpoint,
-                    ),
-                    timeout=self.limits.worker_s(),
-                    feed=tick,
-                )
-            finally:
-                relay.close()  # a worker that ended holding the model's turn gives it back
-                if videos is not None:
-                    videos.end()
-                if process.poll() is None:  # ended first, so a write still waiting fails at once
-                    try:
-                        process.wait(timeout=0.2)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-                with writing, suppress(OSError):
-                    stdin.close()
-                event(
-                    log,
-                    "sandbox.ended",
-                    "The sandbox of a message ended",
-                    exit=process.returncode,
-                    duration_ms=ms_since(began),
-                )
 
 
 type Process = subprocess.Popen[bytes]
@@ -445,13 +258,12 @@ def worker_command(
     workspace: Path,
     *,
     agent_browser: Path | None = None,
-    module: str = "jarvis_host.webchat.worker",
     tool_program: Path | None = None,
 ) -> list[str]:
-    """Return the command that starts one turn's worker in its own scope and sandbox.
+    """Return the command that starts one request's `toolhost` in its own scope and sandbox.
 
-    `module` is the program: the worker, or `toolhost` beside the Rust engine. Only `toolhost` is
-    given the `tool_program`: beside it no command of the user runs.
+    `tool_program` is `jarvis-tools`, if it is to run some of them. No command of the user runs
+    here.
 
     Of the profile it sees the folders in `SHOWN`, each mounted by itself, so it cannot put a link
     in place of one for this server to follow.
@@ -460,7 +272,7 @@ def worker_command(
         WorkspaceError: the shared files lead to a folder that is not `contracts`, or a folder of
             the profile is a link.
     """
-    # The worker sees this whole folder. A link that leads elsewhere must not show it another one.
+    # The sandbox shows this whole folder. A link that leads elsewhere must not show it another one.
     if contract.FOLDER.name != "contracts":
         msg = f"{contract.FOLDER} is not the contracts folder"
         raise WorkspaceError(msg)
@@ -487,7 +299,7 @@ def worker_command(
         "-p",
         "MemorySwapMax=0",
         "-p",
-        # The worker, its look-ups, the headless browser (about 340 tasks loading a page) and the
+        # The tools, their look-ups, the headless browser (about 340 tasks loading a page) and the
         # browser's proxy, a thread for each connection. No CPU quota: the run uses the cores it
         # needs, as the voice service does.
         "TasksMax=1024",
@@ -583,12 +395,12 @@ def worker_command(
         "-P",  # never import code from the writable working directory
         "-s",
         "-m",
-        module,
+        "jarvis_host.webchat.toolhost",
     ]
 
 
 def clean_stats(raw: object) -> dict[str, object]:
-    """Keep only bounded numeric telemetry emitted by the sandboxed worker."""
+    """Keep only the bounded numbers a request tells of itself."""
     if not isinstance(raw, dict):
         return {}
     clean: dict[str, object] = {}
@@ -705,7 +517,6 @@ class WorkerEvents:
     steering: Steering | None = None
     steered: Callable[[int], None] | None = None
     videos: TurnVideos | None = None
-    mode: Callable[[str], None] | None = None  # hears the mode the chat moved to
     relay: TurnRelay | None = None  # answers the worker's turn lines
     context: Callable[[dict[str, int | bool]], None] | None = None
     compacted: Callable[[dict[str, int]], None] | None = None
@@ -728,7 +539,7 @@ class WorkerEvents:
         if not isinstance(event, dict):
             raise WorkspaceError
         # A long reply is carried on past the length cap: its draft and its end may be
-        # longer than any other event, up to the longest line a worker may write.
+        # longer than any other event, up to the longest line a sandbox may write.
         if len(line) > MAX_EVENT and not _long_event(event):
             raise WorkspaceError
         if "shown_image" in event:
@@ -748,10 +559,7 @@ class WorkerEvents:
         return None
 
     def _control(self, event: dict[str, object]) -> bool:
-        """Act on a steer count, video, mode, turn or report; say whether `event` was one."""
-        if "mode" in event:
-            self._mode(event["mode"])
-            return True
+        """Act on a steer count, video, turn or report; say whether `event` was one."""
         if "steered" in event:
             self._steered(event["steered"])
             return True
@@ -829,14 +637,6 @@ class WorkerEvents:
                 return
         self.context_sent = (reading, now)
         self.context(reading)
-
-    def _mode(self, mode: object) -> None:
-        """Keep a mode the worker reports, when it is one of Jarvis's, and pass it on."""
-        if mode not in MODES or self.web_turn is None or mode == self.web_turn.mode:
-            return
-        self.web_turn.mode = str(mode)
-        if self.mode is not None:
-            self.mode(str(mode))
 
     def _done(self, event: dict[str, object]) -> str:
         self.memory = clean_turn_memory(event.get("memory"))

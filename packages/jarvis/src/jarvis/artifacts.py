@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 
 ARTIFACTS_DIR = "artifacts"
 SAID: dict[str, str] = contract.TEXTS["artifact_tools"]  # to the model
-PAGE_REFUSED: str = contract.TEXTS["artifacts"]["page"]
 CATEGORIES: tuple[str, ...] = tuple(contract.CHOICES["artifact_category"])
 KINDS: tuple[str, ...] = tuple(contract.CHOICES["artifact_kind"])
 MADE: tuple[str, ...] = tuple(contract.CHOICES["artifact_made"])

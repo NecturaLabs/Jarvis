@@ -2,7 +2,7 @@
 
 The engine's file tools get the setting as it is and judge every path by it. What is there when a
 request begins is also masked in the sandbox, for the commands and for an engine that would not
-keep to the setting. The rules are those of `Boundary`, which the Python worker goes by.
+keep to the setting. The rules are those of `Boundary`, which the tools go by.
 """
 
 from __future__ import annotations

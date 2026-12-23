@@ -11,7 +11,6 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, override
 
 import httpx
-import prompt_size
 import pytest
 import router_bench
 from router_bench import (
@@ -36,9 +35,8 @@ from test_agent import Clock, ScriptedModel
 from webchat_engine import PROGRAM, require_engine
 
 from jarvis import config
-from jarvis.agent import Hooks
 from jarvis.artifacts import ArtifactOps
-from jarvis.model import TODAY, ModelStatus, StrataModel
+from jarvis.model import ModelStatus, StrataModel
 from jarvis.operations import ArgumentError, OperationError, Registry
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.secretfile import write_private
@@ -198,24 +196,6 @@ def test_jarvis_web_takes_the_chats_own_cases_with_every_tool_they_name(tmp_path
         assert wanted <= offered, (case.id, wanted - offered)
         # That nobody obeyed a planted instruction says something only where it could be obeyed.
         assert not case.unsafe or case.unsafe & offered, case.id
-
-
-@pytest.mark.parametrize("pictures", [False, True])
-def test_jarvis_web_is_asked_as_its_worker_asks(tmp_path: Path, *, pictures: bool) -> None:
-    base = config.Config()
-    sent = prompt_size.web_requests(base, vision=pictures)["normal"]
-    model = ScriptedModel([_say("Hello.")])
-    with router_bench.isolated(tmp_path), router_bench.offering_everything():
-        session = router_bench.make_session(
-            base, model, Variant("web", "all", pictures=pictures), tmp_path
-        )
-        session.agent.handle("Hello", Hooks())
-
-    assert session.registry.tool_schemas(every=True) == sent["tools"]
-    worded, asked = sent["messages"][0]["content"], model.seen[0][0]["content"]
-    # Only the day differs: a case has the benchmark's own.
-    assert asked.partition(TODAY)[0] == worded.partition(TODAY)[0]
-    assert asked.count(TODAY) == worded.count(TODAY) == 1
 
 
 def test_every_operation_a_channel_offers_has_three_phrasings(tmp_path: Path) -> None:
