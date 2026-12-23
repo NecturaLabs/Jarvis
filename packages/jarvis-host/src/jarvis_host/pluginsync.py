@@ -540,6 +540,8 @@ def _remote_head(git: Git, folder: Path, url: str) -> str:
     Raises:
         PluginError: the remote could not be asked or did not name a commit.
     """
+    if not folder.parent.is_dir():  # nothing of its kind was downloaded yet
+        _prepare(folder.parent)
     named = git.read(folder.parent, "ls-remote", "--", url, "HEAD").split()[:1]
     if not named or not pluginheads.is_commit(named[0]):
         raise PluginError(_SAID["no_head"])

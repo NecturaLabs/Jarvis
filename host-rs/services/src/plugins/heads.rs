@@ -4,7 +4,7 @@
 //! which its author sets. Python keeps the same file (`pluginheads.py`). One that cannot be read or
 //! is of another form counts as empty, which only begins the waiting again.
 
-use std::{collections::BTreeMap, io, path::Path};
+use std::{collections::BTreeMap, ffi::OsStr, io, os::unix::ffi::OsStrExt as _, path::Path};
 
 use jarvis_program::pyjson;
 use jarvis_settings::address::LONGEST;
@@ -41,6 +41,12 @@ struct Seen {
 /// A `null` is not what Jarvis writes for none.
 fn some<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<At>, D::Error> {
     At::deserialize(from).map(Some)
+}
+
+/// Whether a file with this name in the plugins' folder is a record that was not written to its end.
+pub fn is_half(name: &OsStr) -> bool {
+    let name = name.as_bytes();
+    name.starts_with(b"..seen.json.") && name.ends_with(b".tmp")
 }
 
 #[derive(Debug, Default)]
@@ -217,4 +223,45 @@ fn fits(address: &str) -> bool {
 fn newest<T>(all: &mut Vec<T>) {
     let more = all.len().saturating_sub(KNOWS.limits.heads);
     all.drain(..more);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMMIT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// A record of one repository.
+    fn record(seen: &str, more: &str) -> Option<Heads> {
+        Heads::of(&format!(
+            r#"{{"urls": {{"https://a.example/b": {{"seen": {seen}{more}}}}}}}"#
+        ))
+    }
+
+    #[test]
+    fn a_record_that_names_no_commits_is_none() {
+        let seen = format!(r#"[["{COMMIT}", 5.5]]"#);
+        let held = format!(r#", "accepted": ["{COMMIT}"], "held": ["{COMMIT}", 6]"#);
+        let heads = record(&seen, &held).unwrap();
+        assert_eq!(heads.first_seen("https://a.example/b", COMMIT), Some(5.5));
+        // What is taken for a commit is an argument of Git.
+        for wrong in [
+            "--upload-pack=x",
+            "HEAD",
+            "",
+            &COMMIT[1..],
+            &COMMIT.to_uppercase(),
+        ] {
+            let one = format!(r#"[["{wrong}", 5]]"#);
+            assert!(record(&one, r#", "accepted": []"#).is_none(), "{wrong}");
+            let accepted = format!(r#", "accepted": ["{wrong}"]"#);
+            assert!(record(&seen, &accepted).is_none(), "{wrong}");
+            let held = format!(r#", "accepted": [], "held": ["{wrong}", 5]"#);
+            assert!(record(&seen, &held).is_none(), "{wrong}");
+        }
+        for time in ["-1", "1e300", "true", "\"5\""] {
+            let one = format!(r#"[["{COMMIT}", {time}]]"#);
+            assert!(record(&one, r#", "accepted": []"#).is_none(), "{time}");
+        }
+    }
 }

@@ -1446,6 +1446,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl plugins review` shows a plugin repository that waits when none was downloaded before. It said that Git was
+  not installed.
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl
   plugins review` shows. A repository with file names that are no text, or with folders nested without end, no longer
   ends an update of the others. `jarvisctl plugins install` puts back a marketplace that an update lost half-way.

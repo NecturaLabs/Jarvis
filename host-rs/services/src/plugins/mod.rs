@@ -315,6 +315,11 @@ const NEW: &str = ".new-";
 
 /// Removes what programs left that ended before their work did, Python's `.….partial` too.
 fn sweep(root: &Path) {
+    let all = Some(root).filter(|root| is_folder(root)).map(fs::read_dir);
+    let halves = all.into_iter().flatten().flatten().flatten();
+    for half in halves.filter(|half| heads::is_half(&half.file_name())) {
+        let _ = fs::remove_file(half.path());
+    }
     for kind in kinds(root) {
         for left in fs::read_dir(&kind).into_iter().flatten().flatten() {
             let name = left.file_name();

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
@@ -763,6 +763,8 @@ class FakeGit:
         assert not show
         assert timeout > 0
         assert args[0] == "git"
+        if not cwd.is_dir():
+            raise FileNotFoundError(2, "No such file or directory", str(cwd))
         self.abort_when = abort_when
         self.calls.append((args, dict(env)))
         words = args[1 + len(pluginsync.SAFE) :]
@@ -848,7 +850,10 @@ class FakeGit:
                 shutil.rmtree(child)
             else:
                 child.unlink()
-        assert self.calls[-1][1]["GIT_ATTR_SOURCE"] == pluginsync._EMPTY_TREE[len(commit)]
+        assert (
+            self.calls[-1][1]["GIT_ATTR_SOURCE"]
+            == contract.PLUGINS["git"]["empty_tree"][str(len(commit))]
+        )
         write(cwd, self.snapshots[url, commit])
         write(cwd, {".git/commit": commit})
 
@@ -2159,6 +2164,7 @@ def test_a_commit_that_was_force_pushed_away_is_never_installed(
     dropped = audit_rows()[-2]
     assert (dropped["result"], dropped["after"]) == ("dropped", B)
     assert "pushed away" in str(dropped["error"])
+    assert [c for c, _ in pluginheads.load(data / "plugins").seen[URL]] == [C]  # tried once only
     waiting.days = 8 + WAIT
     assert (update(git, data, waiting).action, installed_commit(data)) == ("updated", C)
 
@@ -2775,6 +2781,23 @@ def test_the_review_shows_the_skill_text_of_a_source_that_is_not_downloaded_yet(
     assert (row["state"], row["installed"], row["waiting"]) == ("held", "", D)
     assert row["skill_files"] == ["skills/deep/SKILL.md"]
     assert "+Go deeper." in str(row["diff"])
+    assert not own_folder(data).exists()
+
+
+def test_the_first_source_ever_is_reviewed_before_anything_of_a_source_was_downloaded(
+    git: FakeGit, data: Path, clock: Clock
+) -> None:
+    """Regression: the review said that Git was not installed."""
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    git.publish(URL, repointed(), B)
+    run_sync(git, data, update=False, clock=clock)  # `far` is not enabled
+    cfg = Config(data_dir=data, plugins=settings(enabled=BOTH, cooldown_days=WAIT))
+
+    (row,) = pluginsync.review(
+        cfg, git, AuditLog(paths.audit_file()), only="far@market", clock=clock
+    )
+
+    assert (row["state"], row["installed"], row["waiting"]) == ("held", "", D)
     assert not own_folder(data).exists()
 
 
