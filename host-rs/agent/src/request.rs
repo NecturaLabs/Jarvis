@@ -101,7 +101,7 @@ impl Session<'_> {
             log::Event::new(
                 log::Level::Warning,
                 "agent.transcript.unwritten",
-                "The transcript could not be written",
+                "A line of the session was lost",
             )
             .error(format_args!(
                 "{:?}",
