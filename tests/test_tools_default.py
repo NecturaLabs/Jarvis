@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
-GROUPS: Final = (*("pc", "desktop", "memory", "commands", "processes"),)
+GROUPS: Final = (*("pc", "desktop", "commands", "processes"),)
 # What has no switch any more, and is the program's work in both.
 ALWAYS: Final = {
     *("calculate", "about_jarvis", "read_jarvis_file"),
@@ -40,6 +40,8 @@ ALWAYS: Final = {
         "schedule_cancel",
         "schedule_cancel_summary",
     ),
+    *("memory_save", "memory_search", "memory_forget", "memory_recall", "remember"),
+    *("set_persona", "set_owner_details", "search_transcripts"),
     *("list_guides", "guides_prompt", "read_skill", "os_skill"),
 }
 # Of each switched group: calls that change nothing outside the test's own home.

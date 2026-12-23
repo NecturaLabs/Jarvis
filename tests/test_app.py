@@ -9,6 +9,7 @@ from typing import Any, Literal, cast, override
 import httpx
 import pytest
 from guides_read import osskills
+from kept_tools import NotesStore, PersonaStore, kept_program
 from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
 
@@ -76,17 +77,17 @@ from jarvis_host.app import (
     voice_service_running,
     write_part_chars,
 )
-from jarvis_host.notes import NotesStore
 from jarvis_host.pc import soundcontrol
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
-from jarvis_host.persona import PersonaStore
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import VoiceControl
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
@@ -1308,6 +1309,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     assert channel_registry(config, [], limits, channel).get("remember") is not None
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
 def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     monkeypatch: pytest.MonkeyPatch, via: str
@@ -1329,6 +1331,7 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     assert f'<data origin="saved_memory">- [1] {time.strftime("%Y-%m-%d")}: {fact}</data>' in listed
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
 def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     monkeypatch: pytest.MonkeyPatch, via: str

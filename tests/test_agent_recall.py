@@ -5,23 +5,28 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from kept_tools import MemoryOps, MemoryStore, kept_program
 from scripted_model import Clock, ScriptedModel, call, say
 from test_agent import Counter
 
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.longterm.ops import RECALL_NOTE, MemoryOps, Recalled
-from jarvis.longterm.store import MemoryStore
+from jarvis.contract import MEMORY_TOOLS
 from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
 
+RECALL_NOTE = MEMORY_TOOLS["said"]["recalled"].format(person="owner")
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from jarvis.longterm.ops import Recalled
     from jarvis.operations import Operation
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 START = 1_800_000_000.0  # 2027-01-15 08:00 UTC
 DENTIST = "The owner's dentist is Dr. Okafor on Mill Lane."

@@ -32,7 +32,8 @@ if TYPE_CHECKING:
 
     from jarvis.config import ToolsConfig
     from jarvis.longterm.ops import Recalled
-    from jarvis.longterm.store import Memory, MemoryStore
+    from jarvis.longterm.store import Memory
+    from jarvis_host.memoryprogram import ProgramStore
 
 LOG = logging.getLogger(__name__)
 _LIMITS: Final[dict[str, int]] = contract.LIMITS["memory"]  # `host-rs/web` keeps to them too
@@ -49,8 +50,8 @@ def _state(root: Path) -> Path:
 
 def memory_store(
     root: Path, tools: ToolsConfig, *, language: Callable[[], str] = lambda: ""
-) -> MemoryStore:
-    """Return the store of the profile kept in `root`, as `[tools] memory` says."""
+) -> ProgramStore:
+    """Return the store of the profile kept in `root`."""
     return chosen_store(_state(root) / "memory.sqlite", tools, language=language)
 
 
@@ -88,7 +89,7 @@ def _instructions(notes: NotesStore | None, query: str) -> list[dict[str, object
 
 
 def listing(
-    store: MemoryStore, query: str = "", offset: int = 0, notes: NotesStore | None = None
+    store: ProgramStore, query: str = "", offset: int = 0, notes: NotesStore | None = None
 ) -> dict[str, object]:
     """Return one page of memories: the newest first, or the best matches of `query`.
 
@@ -139,7 +140,7 @@ def held_items(raw: object) -> list[Held]:
     return list(items.values())
 
 
-def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, object]:
+def forget(store: ProgramStore, root: Path, items: list[Held]) -> dict[str, object]:
     """Forget each memory still as it was listed; return which went and which were kept.
 
     The forgotten numbers go to the profile's audit log, never their words. For one that got

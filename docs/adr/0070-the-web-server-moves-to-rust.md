@@ -355,7 +355,7 @@ Diagnostics. The answers are the Python server's, and both servers use the same 
 
 - **Settings.** The page changes three settings in the `config.toml` of the account, with the reader and writer that
   `jarvisctl` uses (`host-rs/settings`). Comments and all other settings stay. Both servers save under the same lock.
-- **Memories** come from the store in `cli-rs/memory`, whatever `[tools] memory` says: that setting chooses who does it
+- **Memories** come from the store in `cli-rs/memory`, whatever `[tools] memory` said: that setting chose who does it
   for the model. An instruction or a memory goes only while it is as the page listed it. The audit log has the numbers.
 - **Folders.** A worker can write in an account's folder, so the program opens each step without following a link and works
   in the open folder.

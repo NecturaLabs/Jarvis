@@ -9,18 +9,20 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from kept_tools import MemoryOps, MemoryStore, kept_program
 from scripted_model import Clock, ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.longterm.ops import MemoryOps
-from jarvis.longterm.store import MemoryStore
 from jarvis.operations import Notice, Registry
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
+from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 START = 1_800_000_000.0  # 2027-01-15 08:00 UTC
 RED = "The owner's bike is red."
@@ -224,19 +226,21 @@ def test_searches_of_an_empty_store_with_other_words_read_it_once(
 ) -> None:
     queries = ["bike", "sister", "birthday", "flat", "work"]
     replies = [call("memory_search", {"query": q}, f"c{n}") for n, q in enumerate(queries)]
-    agent, model, audit, store = _built(tmp_path, [*replies, say("Nothing is kept.")])
-    reads: list[str] = []
-    count = store.count
+    agent, model, audit, _store = _built(tmp_path, [*replies, say("Nothing is kept.")])
+    told: list[bool] = []
+    ask = ToolProgram.call
 
-    def counting() -> int:
-        reads.append("count")
-        return count()
+    def asked(self: ToolProgram, name: str, args: dict[str, Any], **more: Any) -> object:  # ruff: ignore[any-type] - as `ToolProgram.call`
+        if name == "memory_search":
+            told.append(args["request"]["told_empty"])
+        return ask(self, name, args, **more)
 
-    monkeypatch.setattr(store, "count", counting)
+    monkeypatch.setattr(ToolProgram, "call", asked)
 
     agent.handle("what do you remember about me", Hooks())
 
-    assert reads == ["count"]  # the first search read the store; the other four did not
+    # The first search read the store; the program is told so for the others, and reads nothing.
+    assert told == [False, True, True, True, True]
     assert len(_calls(audit, "memory_search")) == len(queries)  # each was weighed and audited
     answers = [m["content"] for m in model.seen[-1] if m["role"] == "tool"]
     assert len(answers) == len(queries)

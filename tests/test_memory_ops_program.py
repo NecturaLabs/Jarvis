@@ -11,17 +11,17 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
-from jarvis import contract, paths
-from jarvis.longterm.ops import MemoryOps
+from jarvis import contract, logfiles, paths
 from jarvis.longterm.store import MemoryStore, StoreError
 from jarvis.operations import (
+    OperationError,
     OperationRefusedError,
     OperationStoppedError,
     request_scope,
 )
 from jarvis_host import rustmemory
-from jarvis_host.memoryprogram import ProgramStore, answer_by
-from jarvis_host.rustmemory import RustMemoryOps
+from jarvis_host.memoryprogram import RECALL_S, answer_by
+from jarvis_host.rustmemory import MemoryOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -85,9 +85,8 @@ class Stub:
         return self._answer
 
 
-def _ops(path: Path, program: object, *, web: bool = False, person: str = "") -> RustMemoryOps:
-    kept = cast("ToolProgram", program)
-    return RustMemoryOps(MemoryStore(path), kept, path, web=web, person=person)
+def _ops(path: Path, program: object, *, web: bool = False, person: str = "") -> MemoryOps:
+    return MemoryOps(cast("ToolProgram", program), path, web=web, person=person)
 
 
 def _run(ops: MemoryOps, name: str, args: dict[str, Any]) -> Result:
@@ -121,6 +120,64 @@ def test_a_change_that_got_no_answer_is_not_made_again(
     assert "may or may not have been kept" in corrected.text
     assert "may or may not be forgotten" in forgotten.text
     assert path.read_bytes() == before
+
+
+def test_nothing_is_done_when_the_program_does_not_take_a_call(path: Path) -> None:
+    ops = _ops(path, Stub(None))
+    before = path.read_bytes()
+
+    for name, args in (
+        ("memory_save", {"text": "The canoe is green."}),
+        ("memory_forget", {"id": 1}),
+        ("memory_search", {"query": "bike"}),
+    ):
+        with pytest.raises(OperationError, match="long-term memory could not be"):
+            _run(ops, name, args)
+
+    assert not ops.recall(ASKED).text  # a request goes on without its memories
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("kind", ["ours", "foreign"])
+def test_a_change_without_an_answer_leaves_no_copy_or_names_it(path: Path, kind: str) -> None:
+    """Words that may be gone from the file must not stay in the copy (ADR 0084)."""
+    copy = path.with_name("memory.sqlite.jarvis-before-first-change")
+    ops = _ops(path, Stub({}))
+    foreign = f"{copy.name} is not a copy that Jarvis made, so it was left alone and may still"
+    left = "" if kind == "ours" else f", and {foreign} hold this"
+    mark = contract.MEMORY["backup_mark"] if kind == "ours" else 0
+    corrects = {"text": "The bike of Ann is blue.", "replaces": 1}
+
+    for name, args, said, takes_away in (
+        ("memory_save", {"text": "Ann is seven."}, "it may or may not have been kept.", False),
+        ("memory_save", corrects, f"it may or may not have been kept{left}.", True),
+        ("memory_forget", {"id": 1}, f"memory [1] may or may not be forgotten{left}.", True),
+    ):
+        copy.write_bytes(path.read_bytes())
+        with contextlib.closing(sqlite3.connect(copy)) as db:
+            db.execute(f"PRAGMA application_id = {mark}")
+        assert said in _run(ops, name, args).text
+        assert copy.exists() == (kind == "foreign" or not takes_away)
+
+
+def test_a_recall_is_given_at_most_a_quarter_of_a_second_and_is_logged_under_its_request(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests: list[object] = []
+    program = Stub({})
+    call = program.call
+
+    def labelled(*args: Any, **more: Any) -> object:  # ruff: ignore[any-type] - as `Stub.call`
+        requests.append(logfiles.current().get("request"))
+        return call(*args, **more)
+
+    monkeypatch.setattr(program, "call", labelled)
+    with logfiles.request_labels(channel="chat", source="typed", request="0123456789abcdef"):
+        assert not _ops(path, program).recall(ASKED).text
+        assert not _ops(path, program).recall("  ").text
+
+    assert requests == ["0123456789abcdef"]
+    assert contract.MEMORY_TOOLS["recall_s"] == RECALL_S == LIMIT  # the program's own limit
 
 
 def test_only_a_recall_is_left_without_an_answer(path: Path) -> None:
@@ -173,21 +230,6 @@ def test_the_program_waits_for_a_busy_file_no_longer_than_the_request(
 # --- how long a request is held, and what is noted --------------------------------------------
 
 
-def test_a_recall_without_a_usable_program_is_given_up_in_the_same_time(path: Path) -> None:
-    """The program takes a while to say that it cannot be used, and then the file is busy."""
-    ops = _ops(path, Stub(None, takes=0.2))
-
-    with _busy(path):
-        start = time.monotonic()
-        assert not ops.recall(ASKED).text
-        held = time.monotonic() - start
-        time.sleep(0.02)
-    time.sleep(0.4)  # what goes on would be done by now
-
-    assert held < LIMIT + 0.18
-    assert not _recalled(path)
-
-
 def test_the_store_notes_no_use_and_waits_for_nobody_when_it_is_late(path: Path) -> None:
     kept = MemoryStore(path)
 
@@ -203,9 +245,8 @@ def test_the_store_notes_no_use_and_waits_for_nobody_when_it_is_late(path: Path)
 
 
 @real
-@pytest.mark.parametrize("tools", [True, False], ids=["tools", "store"])
 def test_a_recall_that_reached_the_program_late_notes_no_use_once_it_was_given_up(
-    path: Path, program: ToolProgram, monkeypatch: pytest.MonkeyPatch, *, tools: bool
+    path: Path, program: ToolProgram, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     call = cast("Callable[..., dict[str, Any] | None]", program.call)
 
@@ -214,7 +255,7 @@ def test_a_recall_that_reached_the_program_late_notes_no_use_once_it_was_given_u
         return call(*args, **more)
 
     monkeypatch.setattr(program, "call", late)
-    ops = _ops(path, program) if tools else MemoryOps(ProgramStore(path, program))
+    ops = _ops(path, program)
 
     with _busy(path):
         assert not ops.recall(ASKED).text
@@ -348,7 +389,6 @@ def test_the_day_beside_a_memory_is_the_users(
     relay = Relay(Nowhere(), folder)
     try:
         said = _run(_ops(path, relay.program), "memory_search", {}).text
-        assert said == _run(MemoryOps(MemoryStore(path)), "memory_search", {}).text
         assert time.strftime("%Y-%m-%d") in said
     finally:
         relay.close()
@@ -371,17 +411,9 @@ def test_a_copy_that_stays_is_named(
 ) -> None:
     """A file of the user's at its name is not Jarvis's to delete, and may hold the words."""
     copy = path.with_name(path.name + contract.MEMORY["backup"])
-    before = path.read_bytes()
-    answers: list[str] = []
-    makers: list[Callable[[], MemoryOps]] = [
-        lambda: MemoryOps(MemoryStore(path)),
-        lambda: _ops(path, program),
-    ]
-    for make in makers:
-        path.write_bytes(before)
-        copy.write_bytes(b"mine")
-        answers.append(_run(make(), name, args).text)
-        assert copy.read_bytes() == b"mine"
+    copy.write_bytes(b"mine")
 
-    assert answers[0] == answers[1]
-    assert copy.name in answers[1]
+    said = _run(_ops(path, program), name, args).text
+
+    assert copy.read_bytes() == b"mine"
+    assert f"{copy.name} is not a copy that Jarvis made" in said

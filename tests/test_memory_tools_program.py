@@ -1,24 +1,21 @@
 """The memory tools in Python and in the Rust program: one answer for every kind of request.
 
 Runs with the test build of the program: `JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/
-relayed`. The tools' own tests run with the program through `rust_memory_plugin`. See ADR 0084.
+relayed`. See ADR 0084.
 """
 
 import contextlib
-import itertools
-import shutil
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis import contract, paths
-from jarvis.config import ToolsConfig
-from jarvis.longterm.ops import EMPTY, MemoryOps
+from jarvis.longterm.ops import EMPTY
 from jarvis.longterm.store import MemoryStore
 from jarvis.operations import (
     OperationError,
@@ -29,7 +26,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis_host import memoryprogram, rustmemory
-from jarvis_host.rustmemory import RustMemoryOps, memory_ops
+from jarvis_host.rustmemory import MemoryOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -40,9 +37,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.skipif(not RELAYED, reason="needs the program's test build")
 
-FACTS = ("owner_asked", "foreign", "scheduled", "outside", "told_empty")
-OUTSIDE = "The bins of <b>Ann</b> are collected on Tuesdays."
-MINE = ("The bike of Ann is red.", "Ben is allergic to peanuts.", *(f"Box {n}." for n in range(9)))
+MINE = ("The bike of Ann is red.", "Ben is allergic to peanuts.")
+
 CALLS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("memory_save", {"text": "The canoe is green.", "topics": ["boats"]}),
     ("memory_save", {"text": "The bike of Ann is dark red."}),
@@ -68,25 +64,6 @@ def _program(tmp_path: Path) -> Iterator[ToolProgram]:
     relay = Relay(Nowhere(), tmp_path)
     yield relay.program
     relay.close()
-
-
-class Counted(RustMemoryOps):
-    """The program's operations, with how many calls it answered itself."""
-
-    answered = 0
-
-    @override
-    def _call(
-        self,
-        name: str,
-        args: dict[str, Any],
-        *,
-        stopped: Callable[[], bool] | None = None,
-        only_reads: bool = False,
-    ) -> dict[str, Any] | None:
-        said = super()._call(name, args, stopped=stopped, only_reads=only_reads)
-        self.answered += bool(said)
-        return said
 
 
 @dataclass
@@ -118,15 +95,6 @@ def _op(ops: MemoryOps, name: str) -> Operation:
     return next(op for op in ops.operations() if op.name == name)
 
 
-def _rows(path: Path) -> list[tuple[object, ...]]:
-    if not path.exists():
-        return []
-    with contextlib.closing(sqlite3.connect(path)) as db:
-        return db.execute(
-            "SELECT id, text, topics, same, outside, recalled, revision FROM memories ORDER BY id"
-        ).fetchall()
-
-
 def _said(ops: MemoryOps, name: str, args: dict[str, Any], facts: tuple[bool, ...]) -> object:
     """Return a call's answer or refusal, and what the request then knows."""
     known = _known(facts)
@@ -142,96 +110,9 @@ def _said(ops: MemoryOps, name: str, args: dict[str, Any], facts: tuple[bool, ..
     return said, known.told
 
 
-def _bases(folder: Path) -> list[Path]:
-    """Return the files a call may find: none, the user's own words, and outside ones among them."""
-    bases = [folder / name / "memory.sqlite" for name in ("none", "mine", "both")]
-    for base, facts in ((bases[1], MINE), (bases[2], (*MINE, OUTSIDE))):
-        store = MemoryStore(base, clock=lambda: 1_800_000_000.0)
-        for fact in facts:
-            store.save(fact, separate=True, outside=fact is OUTSIDE, topics=["words"])
-    return bases
-
-
-def _differ(
-    folder: Path, program: ToolProgram, mixes: list[tuple[bool, ...]], kind: type[Counted] = Counted
-) -> tuple[list[str], int, int]:
-    """Return where the two differ, how many calls were made and how many Rust answered."""
-    differ: list[str] = []
-    made = answered = 0
-    here, there = (folder / side / "memory.sqlite" for side in ("python", "rust"))
-    for base, web in itertools.product(_bases(folder), (False, True)):
-        person = "user" if web else ""
-        python = MemoryOps(MemoryStore(here), web=web, person=person)
-        rust = kind(MemoryStore(there), program, there, web=web, person=person)
-        before: object = None
-        for facts, (name, args) in itertools.product(mixes, CALLS):
-            if before != _rows(there) or not made:
-                for path in (here, there):
-                    shutil.rmtree(path.parent, ignore_errors=True)
-                    path.parent.mkdir(mode=0o700)
-                    if base.exists():
-                        shutil.copy2(base, path)
-                before = _rows(there)
-            made += 1
-            one, other = (_said(ops, name, dict(args), facts) for ops in (python, rust))
-            if one != other or _rows(here) != _rows(there):
-                differ.append(f"{base.parent.name} {web} {facts} {name} {args}: {one} | {other}")
-            before = before if _rows(here) == before == _rows(there) else None
-        for words, outside in itertools.product(
-            ("What colour is the bike of Ann?", "When are the bins of Ann collected?", "zebra"),
-            (False, True),
-        ):
-            made += 1
-            one, other = (ops.recall(words, include_outside=outside) for ops in (python, rust))
-            if one != other:
-                differ.append(f"{base.parent.name} {web} {words} {outside}: {one} | {other}")
-        answered += rust.answered
-    return differ, made, answered
-
-
-def test_both_answer_every_kind_of_request_alike(
-    tmp_path: Path, program: ToolProgram, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(rustmemory, "RECALL_S", 5.0)  # a busy computer is no difference
-    mixes = list(itertools.product((False, True), repeat=len(FACTS)))
-    differ, made, answered = _differ(tmp_path, program, mixes)
-    assert not differ, f"{len(differ)} of {made}: {differ[:3]}"
-    assert made == (len(mixes) * len(CALLS) + 6) * 3 * 2
-    # Rust answered each of them, a change in two steps, and Python did none of its work.
-    assert answered >= made
-
-
-@pytest.mark.parametrize("fact", FACTS)
-def test_one_wrong_fact_is_seen(
-    tmp_path: Path, program: ToolProgram, fact: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The comparison above notices each fact the program gets wrong."""
-    monkeypatch.setattr(rustmemory, "RECALL_S", 5.0)
-    said = {"foreign": "heard"}.get(fact, fact)
-
-    class Wrong(Counted):
-        @override
-        def _call(
-            self,
-            name: str,
-            args: dict[str, Any],
-            *,
-            stopped: Callable[[], bool] | None = None,
-            only_reads: bool = False,
-        ) -> dict[str, Any] | None:
-            if request := args.get("request"):
-                args = {**args, "request": {**request, said: not request[said]}}
-            return super()._call(name, args, stopped=stopped, only_reads=only_reads)
-
-    # The user's own request, and for what is heard one that is refused with that reason.
-    mixes: list[tuple[bool, ...]] = [(fact != "foreign", False, False, False, False)]
-    differ, _made, _answered = _differ(tmp_path, program, mixes, Wrong)
-    assert differ
-
-
-def _own(path: Path, program: ToolProgram, *, account: bool = False) -> RustMemoryOps:
+def _own(path: Path, program: ToolProgram, *, account: bool = False) -> MemoryOps:
     person = "user" if account else ""
-    return RustMemoryOps(MemoryStore(path), program, path, web=account, person=person)
+    return MemoryOps(program, path, web=account, person=person)
 
 
 def test_the_web_never_gets_the_owners_memories(
@@ -355,9 +236,3 @@ def test_a_change_whose_request_ended_is_not_made(tmp_path: Path, program: ToolP
     assert waited < memoryprogram.WITHIN_S
     time.sleep(0.3)
     assert store.count() == 1
-
-
-def test_the_setting_chooses_who_does_it(tmp_path: Path) -> None:
-    path = tmp_path / "memory.sqlite"
-    assert type(memory_ops(path, ToolsConfig(memory="python"))) is MemoryOps
-    assert type(memory_ops(path, ToolsConfig())) is RustMemoryOps

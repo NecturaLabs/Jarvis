@@ -10,27 +10,32 @@ transcript. Only the owner's own request may write or remove one: a request hear
 even under the owner's authority, or a scheduled one may not. With outside text in the request or
 the conversation it remembers, a call is serious (ADR 0033): it is refused for a request PC audio
 played over. Nothing asks first (ADR 0041).
+
+The Rust program `jarvis-tools` makes a change (ADR 0084). The prompt's list and the page that
+forgets notes read and write the same file under the same lock.
 """
 
-import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
 from jarvis.jsonutil import objs
+from jarvis.longterm.ops import uncertain
 from jarvis.operations import (
     Operation,
     OperationError,
-    OperationRefusedError,
     Result,
     current_request,
 )
 from jarvis.statefile import StateFile
-from jarvis.wording import owner_only
+from jarvis_host.rustmemory import ENDED, ask, program_of
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
+
+    from jarvis.config import ToolsConfig
+    from jarvis_host.toolprogram import ToolProgram
 
 NAME = "remember"
 FILE_VERSION = 1  # the notes file: {"version", "notes": [{"text", "at"}]}; none before it
@@ -39,8 +44,7 @@ _SAID: Final[dict[str, str]] = _FACTS["said"]
 MAX_NOTE: Final[int] = _FACTS["characters"]  # characters a note may take
 MAX_NOTES: Final[int] = _FACTS["kept"]  # notes kept; the oldest goes when a new one would pass it
 # How long a change waits for the other process (the voice, the chat) to finish.
-LOCK_WAIT_S: float = _FACTS["wait_s"]
-log = logging.getLogger(__name__)
+LOCK_WAIT_S: Final[float] = _FACTS["wait_s"]
 SERIOUS: Final[str] = contract.MEMORY_TOOLS["serious"]
 BOUND = "drops"  # the argument `prepare` adds: the text of each note the call takes away
 
@@ -56,10 +60,6 @@ def _serious(_args: dict[str, Any]) -> str:
     """Return why a change to the notes is serious: outside text could have written it."""
     request = current_request()
     return SERIOUS if request is None or request.outside else ""
-
-
-def _listed(notes: list[str]) -> str:
-    return "; ".join(f"{number}. {note}" for number, note in enumerate(notes, 1)) or _SAID["none"]
 
 
 def _drops(notes: list[str], note: str, remove: int) -> list[str]:
@@ -93,9 +93,12 @@ def notes_note(notes: list[str], heard: Sequence[bool] = (), *, person: str = "o
 class NotesStore:
     """The owner's notes, in a private file (`notes` reads them, `save` writes them)."""
 
-    def __init__(self, path: Path, *, person: str = "owner") -> None:
-        """Keep the notes in `path` (mode 0600)."""
+    def __init__(
+        self, path: Path, program: ToolProgram | None = None, *, person: str = "owner"
+    ) -> None:
+        """Keep the notes in `path` (mode 0600). `program` changes them for the tool."""
         super().__init__()
+        self._program = program
         self._path = path
         self._person = person
         self._file = StateFile(path, FILE_VERSION, "the saved notes")
@@ -137,46 +140,46 @@ class NotesStore:
         ]
         self._file.write({"notes": rows}, ensure_ascii=False)
 
-    def _run(self, args: dict[str, Any]) -> Result:
-        request = current_request()
-        if request is None or not request.owner_asked or request.scheduled:
-            raise OperationRefusedError(owner_only("change what you remember"))
-        return self._changed(args, heard=request.foreign)
+    def _ask(self, step: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        """Return what the program did, None when it had no call, empty when nobody knows."""
+        if self._program is None:
+            return None
+        return ask(
+            self._program,
+            NAME,
+            args,
+            self._path,
+            person=self._person,
+            stopped=ENDED["notes"],
+            fields=() if step == "prepare" else ("text", "ok"),
+            step=step,
+        )
 
-    def _changed(self, args: dict[str, Any], *, heard: bool) -> Result:
-        """Make a change that the user's own request asks for, and say what the notes are now.
+    def _run(self, args: dict[str, Any]) -> Result:
+        """Have the program make the change, which it does for the user's own request alone.
 
         Raises:
-            OperationError: the notes were busy or could not be saved.
+            OperationError: it did not take the call, so nothing was changed.
         """
-        note = one_line(str(args.get("note", "")))
-        remove = int(args.get("remove", 0))
-        if not note and not remove:
-            return Result(_SAID["nothing"], ok=False)
-        try:
-            with self._file.locked(LOCK_WAIT_S):  # the voice and the chat may change them at once
-                entries = self._read(self._file.begin())
-                drops = _drops([text for text, _ in entries], note, remove)
-                if args.get(BOUND, drops) != drops:
-                    return Result(_SAID["changed"], ok=False)
-                gone = self._change(entries, note, remove, heard=heard)
-        except OSError as exc:
-            raise OperationError(_SAID["not_saved"]) from exc
-        if isinstance(gone, Result):
-            return gone
-        done = [_SAID["removed"].format(note=gone)] if gone else []
-        done += [_SAID["kept"].format(note=note)] if note else []
-        # The numbers in the instructions are from before this call: give the ones that hold now.
-        return Result(_SAID["done"].format(done="; ".join(done), listed=_listed(self.notes())))
+        done = self._ask("run", args)
+        if done is None:
+            raise OperationError(_SAID["not_saved"])
+        if not done:
+            return uncertain("notes")
+        return Result(done["text"], ok=done["ok"])
 
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind a call to the notes it takes away, by their text.
 
         A number names whatever note holds it when the call runs, and the other front end may
         change the notes in between. Bound, the call refuses to run once other notes would go.
+
+        Raises:
+            OperationError: the program did not say.
         """
-        note = one_line(str(args.get("note", "")))
-        return {**args, BOUND: _drops(self.notes(), note, int(args.get("remove", 0)))}
+        if done := self._ask("prepare", args):
+            return done
+        raise OperationError(_SAID["not_saved"])
 
     def _summary(self, args: dict[str, Any]) -> str:
         """Word a change, naming each note it takes away."""
@@ -191,23 +194,6 @@ class NotesStore:
         if note:
             return f'remember "{note}"' + (f" in place of {gone}" if gone else "")
         return f"forget {gone}" if gone else f"forget note {remove or ''}"
-
-    def _change(self, entries: _Entries, note: str, remove: int, *, heard: bool) -> str | Result:
-        """Remove note `remove` and add `note`; return the removed one, or why nothing changed.
-
-        `heard` says a request heard in PC audio adds `note`; the other notes keep their mark.
-        """
-        notes, flags = [text for text, _ in entries], [heard for _, heard in entries]
-        if remove and not 1 <= remove <= len(notes):
-            return Result(_SAID["no_note" if notes else "no_notes"].format(number=remove), ok=False)
-        gone = notes.pop(remove - 1) if remove else ""
-        if remove:
-            flags.pop(remove - 1)
-        if note and note not in notes:  # a note kept already is not kept twice
-            notes.append(note)
-            flags.append(heard)
-        self.save(notes, flags)
-        return gone
 
     def forget_listed(self, listed: Sequence[tuple[int, str]]) -> tuple[list[int], list[int]]:
         """Forget each `(number, text)` note still as a page listed it.
@@ -242,3 +228,8 @@ class NotesStore:
             spoken_summary=self._summary,
             prepare=self._prepare,
         )
+
+
+def notes_store(tools: ToolsConfig, path: Path, *, person: str = "owner") -> NotesStore:
+    """Return the notes in `path`, with the program that changes them."""
+    return NotesStore(path, program_of(tools), person=person)

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from kept_tools import kept_program, search
 
 from jarvis import transcript
 from jarvis.config import Config
@@ -17,7 +18,6 @@ from jarvis.transcript import (
     Transcript,
     first_request,
     freeze_transcript,
-    search,
     session_of,
     sessions,
 )
@@ -34,6 +34,8 @@ from jarvis_host.webchat.speech import (
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 SESSION = "20261201-120000-abcdef"
 

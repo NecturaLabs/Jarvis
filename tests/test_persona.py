@@ -1,24 +1,21 @@
 """`set_persona`: the owner's passing style for Jarvis, kept privately until they reset it."""
 
-import errno
-import fcntl
 import json
 import operator
 import stat
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from kept_tools import PersonaStore, kept_program
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import contract, statefile
+from jarvis import contract
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import (
     ArgumentError,
-    OperationError,
     OperationRefusedError,
     Registry,
     Request,
@@ -30,9 +27,10 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.statefile import StateFile
 from jarvis.wording import HEARD, NEAR_PC_AUDIO, SCHEDULED, owner_only
-from jarvis_host import persona
-from jarvis_host.persona import MAX_STYLE, NAME, PersonaStore, style_note
+from jarvis_host.persona import MAX_STYLE, NAME, style_note
 from jarvis_host.personaprompt import voice_note
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 CASES = json.loads(Path("contracts/cases/persona.json").read_text(encoding="utf-8"))[NAME]
 
@@ -507,50 +505,9 @@ def test_a_voice_of_no_one_gender_gives_no_pronouns(gender: str) -> None:
     assert not voice_note(gender)
 
 
-@pytest.mark.parametrize("first", ["style", "language"])
-def test_two_changes_at_once_are_both_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
-) -> None:
-    # The voice changes the one while the chat changes the other.
-    path = tmp_path / "persona.json"
-    changes = {"style": {"style": "a pirate"}, "language": {"language": "fr"}}
-    second = threading.Thread(target=lambda: _change(path, changes.pop(next(iter(changes)))))
-    save = PersonaStore.save
-
-    def slowly(self: PersonaStore, style: str, language: str = "", *, heard: bool = False) -> None:
-        monkeypatch.setattr(PersonaStore, "save", save)
-        second.start()
-        second.join(0.2)  # it has read the file by now, or waits for this one
-        save(self, style, language, heard=heard)
-
-    monkeypatch.setattr(PersonaStore, "save", slowly)
-    _change(path, changes.pop(first))
-    second.join()
-
-    store = PersonaStore(path)
-    assert (store.style(), store.language()) == ("a pirate", "fr")
-
-
 def _change(path: Path, args: dict[str, str]) -> None:
     with request_scope(foreign=False, words="a pirate, in French"):
         assert PersonaStore(path).operation().run(args).ok
-
-
-def test_a_change_waits_for_another_program_and_gives_up_without_writing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / "persona.json"
-    store = PersonaStore(path)
-    store.save("Short and dry.")
-    monkeypatch.setattr(persona, "LOCK_WAIT_S", 0.05)
-    with path.with_name("persona.json.lock").open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        with (
-            request_scope(foreign=False),
-            pytest.raises(OperationError, match="could not be saved"),
-        ):
-            store.operation().run({"style": "a pirate"})
-    assert store.style() == "Short and dry."
 
 
 def test_the_note_is_of_one_reading_of_the_file(
@@ -603,25 +560,6 @@ def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
     assert (said, after) == (case["said"], case["after"])
     if after is not None:
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-
-def test_a_change_loses_nothing_when_a_reading_fails_for_a_moment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store = PersonaStore(tmp_path / "persona.json")
-    store.save("Short and dry.", "fr")
-    read, errors = statefile.read_private, iter([OSError(errno.EMFILE, "too many")])
-
-    def fails(path: Path) -> str | None:
-        for error in errors:
-            raise error
-        return read(path)
-
-    monkeypatch.setattr(statefile, "read_private", fails)
-    with request_scope(foreign=False):
-        assert store.operation().run({"style": "a pirate"}).ok
-
-    assert (store.style(), store.language()) == ("a pirate", "fr")
 
 
 def test_half_a_character_is_kept_as_one_that_every_language_reads(tmp_path: Path) -> None:

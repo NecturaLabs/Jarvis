@@ -76,7 +76,7 @@ from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
-from jarvis.transcript import Transcript, TranscriptSearch
+from jarvis.transcript import Transcript
 from jarvis_host import app, enginelink, osskills, services, toolprogram
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
@@ -84,6 +84,7 @@ from jarvis_host.pc.rustprocesses import process_ops
 from jarvis_host.pc.rustwatch import screen_watch
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.windows import WindowOps
+from jarvis_host.rustsessions import SessionSearch
 from jarvis_host.schedule import SESSION, ScheduleOps
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
@@ -1419,7 +1420,7 @@ EARLIER = (
 )
 
 
-def earlier_sessions(folder: Path) -> TranscriptSearch:
+def earlier_sessions(folder: Path) -> SessionSearch:
     """Write the invented earlier sessions into `folder` (once) and return their search."""
     for session, words, pasted in EARLIER:
         if (folder / f"{session}.jsonl").exists():
@@ -1429,7 +1430,8 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
         how = {"pasted": len(pasted)}
         kept.user(session, words or pasted, origin="owner_speech", words=words, how=how)
         kept.reply(session, "Done.", seconds=1.0)
-    return TranscriptSearch(folder)
+    program = toolprogram.shared(toolprogram.chosen(config.ToolsConfig()))
+    return SessionSearch(folder, program=program, whose="owner")
 
 
 @dataclass(slots=True)
@@ -1561,7 +1563,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
         clock=clock,
         names=(cfg.persona.name,),
         limits=limits,
-        earlier=TranscriptSearch(root / "transcripts").index,
+        earlier=earlier_sessions(root / "transcripts").index,
         today=lambda: BENCH_DAY,
     )
     if variant.engine is not None:

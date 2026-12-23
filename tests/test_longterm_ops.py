@@ -4,8 +4,9 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from kept_tools import MemoryOps, MemoryStore, kept_program
 
-from jarvis.longterm.ops import MemoryOps, Recalled
+from jarvis.longterm.ops import Recalled
 from jarvis.longterm.store import (
     MAX_TEXT,
     MAX_TOPIC,
@@ -13,7 +14,6 @@ from jarvis.longterm.store import (
     SEARCH_DEPTH,
     SEARCH_HITS,
     Memory,
-    MemoryStore,
 )
 from jarvis.operations import (
     ArgumentError,
@@ -28,6 +28,8 @@ from jarvis.policy import TRUSTED_ORIGINS, Origin, Verdict, decide
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 START = 1_800_000_000.0  # 2027-01-15 08:00 UTC
 
@@ -375,15 +377,6 @@ def test_a_secret_is_refused_and_the_owner_is_told(tmp_path: Path) -> None:
     assert store.count() == 0
 
 
-def test_a_full_store_says_so(tmp_path: Path) -> None:
-    store = MemoryStore(tmp_path / "memory.sqlite", limit=1)
-    ops = MemoryOps(store, zone=UTC)
-    store.save("The owner's bike is red.")
-
-    with pytest.raises(OperationError, match="full"):
-        _run(ops, "memory_save", {"text": "The owner's kettle is copper."})
-
-
 @pytest.mark.parametrize(
     "args",
     [
@@ -526,48 +519,6 @@ def _counted_reads(store: MemoryStore, monkeypatch: pytest.MonkeyPatch) -> list[
     return reads
 
 
-def test_searches_of_an_empty_store_read_it_once_in_a_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ops, store = _ops(tmp_path)
-    reads = _counted_reads(store, monkeypatch)
-    op = _op(ops, "memory_search")
-
-    with request_scope(foreign=False, words="x"):
-        results = [
-            op.run(validate_args(op, args))
-            for args in (
-                {"query": "bike"},
-                {"query": "sister"},
-                {"query": "birthday", "page": 2},
-                {},
-                {"query": "something else entirely"},
-            )
-        ]
-
-    assert reads == ["count"]  # the first search looked; the other four did not read the store
-    first = results[0]
-    assert first.ok
-    assert "nothing" in first.text.lower()
-    assert "search" in first.text.lower()  # it tells the model that searching again is no use
-    assert "<data" not in first.text
-    assert all(result == first for result in results[1:])  # the same result, at once
-
-
-def test_a_search_in_a_new_request_reads_the_store_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ops, store = _ops(tmp_path)
-    reads = _counted_reads(store, monkeypatch)
-    _run(ops, "memory_search", {"query": "bike"})
-    store.save("The owner's bike is red.")  # the other front end kept one in between
-
-    found = _run(ops, "memory_search", {"query": "bike"})
-
-    assert reads == ["count", "count", "search"]
-    assert "bike is red" in found.text
-
-
 def test_a_search_after_a_save_in_the_same_request_finds_it(tmp_path: Path) -> None:
     ops, _store = _ops(tmp_path)
     search, save = _op(ops, "memory_search"), _op(ops, "memory_save")
@@ -580,26 +531,6 @@ def test_a_search_after_a_save_in_the_same_request_finds_it(tmp_path: Path) -> N
 
     assert "nothing" in empty.text.lower()
     assert "bike is red" in found.text
-
-
-def test_searches_of_a_store_with_memories_each_read_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ops, store = _ops(tmp_path)
-    store.save("The owner's bike is red.")
-    reads = _counted_reads(store, monkeypatch)
-    op = _op(ops, "memory_search")
-
-    with request_scope(foreign=False, words="x"):
-        results = [
-            op.run(validate_args(op, {"query": query}))
-            for query in ("bike", "sister", "bike red", "birthday", "bike")
-        ]
-
-    assert reads == ["count", "search"] * 5
-    assert "bike is red" in results[0].text
-    assert "sister" in results[1].text  # a miss says what it missed, as it did
-    assert "<data" not in results[1].text
 
 
 def test_a_hit_saved_beside_outside_text_comes_back_as_outside_text(tmp_path: Path) -> None:

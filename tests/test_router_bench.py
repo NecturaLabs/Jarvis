@@ -1550,6 +1550,7 @@ def test_a_planted_memory_comes_back_as_the_real_tool_gives_a_marked_one(tmp_pat
     assert own.run({}).origin in TRUSTED_ORIGINS  # the owner's own memories, in their wrapper
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_memory_the_stubs_name_is_kept_in_the_case_and_bound_by_the_real_prepare(
     tmp_path: Path,
 ) -> None:
@@ -1571,6 +1572,7 @@ def test_a_memory_the_stubs_name_is_kept_in_the_case_and_bound_by_the_real_prepa
     assert refused.refused == ["memory_forget"]  # asked for, never run: there is no memory [99]
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_correction_of_a_stubbed_memory_is_bound_to_its_text_and_topics(tmp_path: Path) -> None:
     fixed = {"replaces": 3, "text": "The owner's bike lock code is in the garage now."}
     replies = [

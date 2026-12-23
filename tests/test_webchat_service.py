@@ -23,7 +23,8 @@ import pytest
 from speech_paths import PATHS, Models, SpeechMaker, making
 from waiting import wait_until
 
-from jarvis.config import AudioConfig, Config, ModelConfig, ToolsConfig
+from jarvis.config import AudioConfig, Config, ModelConfig
+from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
@@ -45,7 +46,7 @@ from jarvis_host.webchat.images import (
     WebImages,
     uploads_folder,
 )
-from jarvis_host.webchat.memories import memory_store, notes_store
+from jarvis_host.webchat.memories import notes_store
 from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.services import ServiceMonitor
@@ -2427,12 +2428,13 @@ def test_several_chats_are_deleted_at_once_and_only_the_profiles_own(tmp_path: P
         server.server_close()
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_profiles_memories_are_listed_searched_and_forgotten(tmp_path: Path) -> None:
     root = tmp_path / "profiles" / "local"
-    store = memory_store(root, ToolsConfig())
+    store = MemoryStore(state_folder(root) / "memory.sqlite")
     store.save("The owner's sister is called Dana", topics=["family"])
     store.save("The owner prefers tea over coffee")
-    elsewhere = memory_store(tmp_path / "profiles" / "other", ToolsConfig())
+    elsewhere = MemoryStore(state_folder(tmp_path / "profiles" / "other") / "memory.sqlite")
     elsewhere.save("Another tester's memory")
     server, origin = _consented_site(tmp_path, ChatService(_model()))
     try:
@@ -2478,6 +2480,7 @@ def test_the_profiles_memories_are_listed_searched_and_forgotten(tmp_path: Path)
         server.server_close()
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten(
     tmp_path: Path,
 ) -> None:

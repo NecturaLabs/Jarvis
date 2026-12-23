@@ -7,7 +7,7 @@
     "chat": ["resume", "verbosity", "toolbar", "project_line", "time_format", "while_working", "reply_text", "ask_timeout_s", "history_size", "archive_keep"],
     "acp": ["push_to_t3", "t3_command", "t3_provider"],
     "audio": ["pc_audio_cooldown_s", "speech_process"],
-    "tools": ["calculate", "documents", "about", "guides", "artifacts", "schedule"],
+    "tools": ["calculate", "documents", "about", "guides", "artifacts", "schedule", "memory"],
     "webchat": ["engine", "engine_accounts"]
   },
   "replaced_by_run_config": ["model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"],
@@ -395,7 +395,6 @@
       "media": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side downloads and watches videos."},
       "pc": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side lists, reads, searches and writes your files."},
       "desktop": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side does windows, screenshots, opening programs and pages, volume, media players and power."},
-      "memory": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side keeps your memories, notes, details and how Jarvis talks, and searches earlier sessions."},
       "commands": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs shell commands."},
       "processes": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side lists the running programs and stops one, reads how the PC is doing and looks at what is watched."},
       "gate": {"type": "choice", "of": ["python", "compare", "rust"], "default": "rust", "about": "What decides whether a tool call may run. With `compare` Python does and Rust is asked too."},

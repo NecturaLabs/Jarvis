@@ -231,7 +231,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/pace.rs` | How a long answer of `-p` goes on, in lines on a terminal |
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
 | `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
-| `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |
+| `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`; a change once begun is never left to Python |
 | `ctl/src/doctor/mod.rs` | `doctor`: every part on a thread of its own with a limit, and the order they are told in. It answers also when it was built from other sources, if Python cannot |
 | `ctl/src/doctor/sound.rs`, `models.rs`, `server.rs`, `programs.rs`, `around.rs` | The checks and notes, with their words from `contracts/doctor.json` |
 | `ctl/src/doctor/digests.rs` | The digests of the model files, kept in `model-digests.json`: a file is read whole again when its size, inode or times changed |
@@ -434,13 +434,13 @@ uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
 uv run pytest tests/test_rustfiles_program.py
 uv run pytest -p rust_commands_plugin tests/test_pc_shell.py
 uv run pytest -p rust_coding_plugin tests/test_pc_coding_shell.py
-uv run pytest -p rust_memory_plugin tests/test_longterm_ops.py
+uv run pytest tests/test_longterm_ops.py
 uv run pytest tests/test_memory_program.py tests/test_memory_tools_program.py
-uv run pytest -p rust_notes_plugin tests/test_notes.py
+uv run pytest tests/test_notes.py
 uv run pytest tests/test_notes_program.py
-uv run pytest -p rust_sessions_plugin tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
+uv run pytest tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
 uv run pytest tests/test_session_search_program.py
-uv run pytest -p rust_persona_plugin tests/test_persona.py tests/test_owner.py
+uv run pytest tests/test_persona.py tests/test_owner.py
 uv run pytest tests/test_persona_program.py
 uv run pytest tests/test_rustcalc.py tests/test_rustdocuments.py tests/test_client_office.py tests/test_client_pdf.py \
   tests/test_document_cases.py

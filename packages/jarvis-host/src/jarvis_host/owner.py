@@ -2,10 +2,10 @@
 
 The details are the `[owner]` section of the owner's own config file, which lives in their config
 folder and never in the repository: the shipped defaults are empty. The owner sets them there, or
-says them in any words and Jarvis saves them with `set_owner_details`, through `config.save`, which
-changes only that section and keeps the rest of the file, comments included. The details that are
-set are read into every request's instructions, by voice and in the chat, so they hold across
-conversations and restarts.
+says them in any words and Jarvis saves them with `set_owner_details`. The Rust program
+`jarvis-tools` makes the change (ADR 0084): it changes only that section and keeps the rest of the
+file, comments included. The details that are set are read into every request's instructions, by
+voice and in the chat, so they hold across conversations and restarts.
 
 Only the owner's own request may change them: a request heard in PC audio, even under the owner's
 authority, or a scheduled one may not. With outside text in the request or the conversation it
@@ -16,21 +16,22 @@ played over. Nothing asks first (ADR 0041).
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
-from pydantic import ValidationError
-
 from jarvis import config, contract, paths
 from jarvis.config import MAX_ABOUT, MAX_BIRTHDAY, MAX_OWNER_NAME, MAX_PRONOUNS, OwnerConfig
+from jarvis.longterm.ops import uncertain
 from jarvis.operations import (
     Operation,
     OperationError,
-    OperationRefusedError,
     Result,
     current_request,
 )
-from jarvis.wording import owner_only
+from jarvis_host.rustmemory import ENDED, ask, program_of
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from jarvis.config import ToolsConfig
+    from jarvis_host.toolprogram import ToolProgram
 
 NAME = "set_owner_details"
 FIELDS = {
@@ -73,10 +74,19 @@ class OwnerDetails:
     """The owner's details in the config file (`details` reads them, `operation` changes them)."""
 
     def __init__(
-        self, path: Path | None = None, *, person: str = "owner", web: bool = False
+        self,
+        path: Path | None = None,
+        *,
+        program: ToolProgram | None = None,
+        person: str = "owner",
+        web: bool = False,
     ) -> None:
-        """Read and write the `[owner]` section of the config file at `path` (the owner's)."""
+        """Read the `[owner]` section of the config file at `path` (the owner's).
+
+        `program` changes it for the tool.
+        """
         super().__init__()
+        self._program = program
         self._path = path or paths.config_file()
         self._person = person
         self._web = web
@@ -109,39 +119,27 @@ class OwnerDetails:
         return owner_note(self.details(), person=self._person)
 
     def _run(self, args: dict[str, Any]) -> Result:
-        request = current_request()
-        if request is None or not request.owner_asked or request.scheduled:
-            raise OperationRefusedError(owner_only(f"change the {self._person}'s details"))
-        return self._change(args)
-
-    def _change(self, args: dict[str, Any]) -> Result:
-        """Make a change that the user's own request asks for, and say what it saved.
+        """Have the program make the change, which it does for the user's own request alone.
 
         Raises:
-            OperationError: the file cannot be used, was busy or could not be saved.
+            OperationError: it did not take the call, so nothing was changed.
         """
-        given = {field: str(args[field]) for field in FIELDS if field in args}
-        if not given:
-            return Result(_SAID["nothing"], ok=False)
+        whose = "user" if self._web else self._person
         try:
-            base = config.load(self._path)
-            owner = OwnerConfig.model_validate({**base.owner.model_dump(), **given})
-        except (config.ConfigError, OSError, UnicodeDecodeError) as exc:
-            raise OperationError(_SAID["not_valid_web" if self._web else "not_valid"]) from exc
-        except ValidationError:
-            return Result(_SAID["not_one_line"], ok=False)
-        try:
-            config.save(base.model_copy(update={"owner": owner}), self._path, base=base)
-        # A `LookupError` is the TOML library's, for keys written as `owner.name = …`.
-        except (OSError, TimeoutError, config.ConfigError, LookupError) as exc:
-            raise OperationError(_SAID["not_saved"].format(person=self._person)) from exc
-        self._seen = None  # read the saved file at the next request
-        now = {field: getattr(owner, field) for field in given}
-        done = "; ".join(
-            _SAID["set" if value else "cleared"].format(field=field, value=value)
-            for field, value in now.items()
-        )
-        return Result(_SAID["done"].format(person=self._person, done=done))
+            done = (
+                None
+                if self._program is None
+                else ask(
+                    self._program, NAME, args, self._path, person=whose, stopped=ENDED["details"]
+                )
+            )
+        finally:
+            self._seen = None  # read the file at the next request, whatever became of this
+        if done is None:
+            raise OperationError(_SAID["not_saved"].format(person=self._person))
+        if not done:
+            return uncertain("details", person=self._person)
+        return Result(done["text"], ok=done["ok"])
 
     def operation(self) -> Operation:
         """Return `set_owner_details`."""
@@ -154,3 +152,8 @@ class OwnerDetails:
             serious=_serious,
             spoken_summary=_summary,
         )
+
+
+def owner_details(tools: ToolsConfig, *, person: str = "owner", web: bool = False) -> OwnerDetails:
+    """Return the details in the user's settings file, with the program that changes them."""
+    return OwnerDetails(program=program_of(tools), person=person, web=web)

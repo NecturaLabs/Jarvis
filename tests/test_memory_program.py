@@ -1,8 +1,8 @@
-"""The Rust program on long-term memory beside Python: one file for both, and what a crash leaves.
+"""The Rust program on long-term memory: what `jarvisctl memory` in Python finds in its file, and
+what a crash leaves.
 
 Runs with the test build of the program: `JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/
-relayed`. `contracts/cases/memory.json` holds the two to the same answers; here they share a file.
-See ADR 0084.
+relayed`. See ADR 0084.
 """
 
 import contextlib
@@ -11,14 +11,15 @@ import os
 import signal
 import sqlite3
 import threading
+import time
 from typing import TYPE_CHECKING
 
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis import logfiles, logread
-from jarvis.longterm.store import ChangedError, MemoryStore, SecretError, StoreError, UnknownError
-from jarvis_host.memoryprogram import ProgramStore
+from jarvis.longterm.store import Memory, MemoryStore, SecretError, StoreError, UnknownError
+from jarvis_host.memoryprogram import ProgramStore, answer_by
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -56,43 +57,32 @@ def _program(tmp_path: Path, logs: Path) -> Iterator[ToolProgram]:
     relay.close()
 
 
+class Store(ProgramStore):
+    """The page's store, with the calls that other programs make."""
+
+    def save(self, text: str) -> None:
+        """Keep a fact."""
+        rest = dict.fromkeys(("topics", "replaces", "revision", "stamp"))
+        self._ask("save", changes=True, text=text, separate=True, outside=False, **rest)
+
+    def clear(self) -> int:
+        """Forget all of them."""
+        return self._ask("clear", changes=True).count
+
+    def recall(self, words: str) -> list[Memory]:
+        """Return what bears on `words`."""
+        until = answer_by(time.monotonic() + 5)
+        return self._ask("recall", words=words, outside=True, until=until).found()
+
+
 def _path(tmp_path: Path) -> Path:
     return tmp_path / "state" / "memory.sqlite"
-
-
-def test_both_keep_and_find_the_same_in_one_file(tmp_path: Path, program: ToolProgram) -> None:
-    here, there = MemoryStore(_path(tmp_path)), ProgramStore(_path(tmp_path), program)
-    for number, fact in enumerate(FACTS):
-        store = (here, there)[number % 2]
-        assert store.save(fact, topics=("home",)).status == "saved"
-    assert program.pid
-    assert there.count() == here.count() == len(FACTS)
-    assert there.newest() == here.newest()
-    for words in ("bikes", "the café", "home", "", "peanut"):
-        assert there.search(words) == here.search(words)
-    asked = "What colour is the red bike of Ann?"
-    assert [memory.text for memory in there.recall(asked)] == [FACTS[0]]
-    assert there.recall(asked) == here.recall(asked)
-
-    first = here.get(1)
-    assert first is not None
-    assert first == there.get(1)
-    corrected = there.save("The bike of Ann is blue.", replaces=1, stamp=first.stamp).memory
-    assert corrected == here.get(1)
-    for store in (here, there):
-        with pytest.raises(ChangedError):
-            store.forget(1, stamp=first.stamp)
-        with pytest.raises(LookupError):
-            store.forget(99)
-    assert corrected is not None
-    assert there.forget(1, stamp=corrected.stamp) == corrected
-    assert here.get(1) is None
 
 
 def test_a_file_from_before_is_copied_until_something_is_forgotten(
     tmp_path: Path, program: ToolProgram
 ) -> None:
-    here, there = MemoryStore(_path(tmp_path)), ProgramStore(_path(tmp_path), program)
+    here, there = MemoryStore(_path(tmp_path)), Store(_path(tmp_path), program)
     here.save(FACTS[0])
     copy = _path(tmp_path).with_name("memory.sqlite.jarvis-before-first-change")
     there.save(FACTS[1])
@@ -107,7 +97,7 @@ def test_the_folder_may_be_reached_by_a_link(tmp_path: Path, program: ToolProgra
     (tmp_path / "drive").mkdir()
     (tmp_path / "state").symlink_to(tmp_path / "drive")
     path = _path(tmp_path).parent / "jarvis" / "memory.sqlite"
-    here, there = MemoryStore(path), ProgramStore(path, program)
+    here, there = MemoryStore(path), Store(path, program)
     here.save(FACTS[0])
     there.save(FACTS[1])
     assert there.newest() == here.newest()
@@ -122,7 +112,7 @@ def test_the_folder_may_be_reached_by_a_link(tmp_path: Path, program: ToolProgra
 def test_a_change_that_a_crash_cut_off_is_not_made_again(
     tmp_path: Path, program: ToolProgram
 ) -> None:
-    here, there = MemoryStore(_path(tmp_path)), ProgramStore(_path(tmp_path), program)
+    here, there = MemoryStore(_path(tmp_path)), Store(_path(tmp_path), program)
     here.save(FACTS[0])
     assert there.count() == 1
     failed: list[Exception] = []
@@ -149,7 +139,7 @@ def test_a_change_that_a_crash_cut_off_is_not_made_again(
 def test_no_log_line_or_error_holds_a_word_of_a_memory(
     tmp_path: Path, program: ToolProgram, logs: Path
 ) -> None:
-    there = ProgramStore(_path(tmp_path), program)
+    there = Store(_path(tmp_path), program)
     there.save(FACTS[0])
     there.recall("What colour is the red bike of Ann?")
     said = []

@@ -216,6 +216,7 @@ def test_another_program_waits_for_the_same_chats(place: Place) -> None:
 # --- memories and instructions --------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("part", [*STATE, "state/jarvis/memory.sqlite"])
 def test_memories_behind_a_link_are_not_listed_found_or_forgotten(place: Place, part: str) -> None:
     listed = memories.list_reply(place.theirs, "", ToolsConfig()).data["memories"]
@@ -241,6 +242,7 @@ def test_instructions_behind_a_link_are_not_listed_or_forgotten(place: Place, pa
     place.untouched()
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_what_was_forgotten_is_not_noted_through_a_link(place: Place) -> None:
     place.link("state/jarvis/audit.jsonl", "web-preferences.json")
     listed = memories.list_reply(place.mine, "", ToolsConfig()).data["memories"]
@@ -511,6 +513,7 @@ def test_how_the_page_looks_is_not_read_or_saved_through_a_link(place: Place) ->
 # --- a normal profile, and what its sandbox may write ---------------------------------------
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_profile_without_links_works_as_before(
     place: Place, stub_program: Callable[..., Path]
 ) -> None:
@@ -535,6 +538,7 @@ def test_a_profile_without_links_works_as_before(
     assert not (state_folder(root) / "checks" / f"{SESSION}.json").exists()
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_profile_that_is_new_gets_its_folders(tmp_path: Path) -> None:
     root = tmp_path / "profiles" / "new"
     assert Chats(root / "chat.sqlite3").recent() == []

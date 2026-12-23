@@ -1,7 +1,7 @@
 """What is said of a change whose answer from `jarvis-tools` has a form this version does not know.
 
 A front end that runs for days can meet a program that was built after it. The change may be made
-then, so it is never said to have failed and never made a second time. What only reads, Python does.
+then, so it is never said to have failed and never made a second time. What only reads fails.
 """
 
 from operator import itemgetter
@@ -18,14 +18,15 @@ from jarvis.jsonutil import answered
 from jarvis.longterm.store import UnknownError
 from jarvis.operations import OperationError, Result, UncertainOutcomeError, request_scope
 from jarvis_host.memoryprogram import ProgramStore
+from jarvis_host.notes import NotesStore
+from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.rustfiles import RustFiles
 from jarvis_host.pc.rustprocesses import RustProcesses
+from jarvis_host.persona import PersonaStore
 from jarvis_host.rustartifacts import ArtifactOps
-from jarvis_host.rustmemory import RustMemoryOps
-from jarvis_host.rustnotes import RustNotesStore
-from jarvis_host.rustpersona import RustOwnerDetails, RustPersonaStore
-from jarvis_host.rustsessions import RustTranscriptSearch
+from jarvis_host.rustmemory import MemoryOps
+from jarvis_host.rustsessions import SessionSearch
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
@@ -43,6 +44,7 @@ ODD: list[dict[str, Any]] = [
 ]
 FORMS = pytest.mark.parametrize("odd", ODD, ids=str)
 # Once the program gave no answer it can read to one of these, nobody asks for it again.
+KEPT = {"memory_save", "remember"}
 STEPS = {"bind_file", "check_process", "artifact_made", "artifact_changed"}
 
 
@@ -57,7 +59,9 @@ class _Odd(ToolProgram):
     @override
     def call(self, name: str, args: dict[str, Any], **_given: Any) -> dict[str, Any] | None:
         if name in STEPS or args.get("step") == "prepare":
-            return {"done": {}} if name == "artifact_made" else None  # no page to build
+            # No page to build, and nothing that the change takes away.
+            told = name == "artifact_made" or name in KEPT
+            return {"done": {"bound": True} if name in KEPT else {}} if told else None
         self.changes.append(name)
         return self._answer
 
@@ -68,9 +72,8 @@ def _files(root: Path, program: ToolProgram) -> RustFiles:
     return RustFiles(boundary, program, max_chars=4000, part_chars=1000)
 
 
-def _memory(root: Path, program: ToolProgram) -> RustMemoryOps:
-    file = root / "memory.sqlite"
-    return RustMemoryOps(ProgramStore(file, program), program, file)
+def _memory(root: Path, program: ToolProgram) -> MemoryOps:
+    return MemoryOps(program, root / "memory.sqlite")
 
 
 def _artifacts(root: Path, program: ToolProgram) -> ArtifactOps:
@@ -110,9 +113,9 @@ def test_a_change_with_such_an_answer_is_uncertain_and_made_once(
         *_files(tmp_path, program).operations(),
         *_memory(tmp_path, program).operations(),
         *_artifacts(tmp_path, program).operations(),
-        RustNotesStore(tmp_path / "notes.json", program).operation(),
-        RustPersonaStore(tmp_path / "persona.json", program).operation(),
-        RustOwnerDetails(program, tmp_path / "config.toml").operation(),
+        NotesStore(tmp_path / "notes.json", program).operation(),
+        PersonaStore(tmp_path / "persona.json", program).operation(),
+        OwnerDetails(tmp_path / "config.toml", program=program).operation(),
     ]
 
     said = _said(operations, name, args)
@@ -150,19 +153,20 @@ def test_a_stop_with_such_an_answer_is_uncertain_and_made_once(
 
 
 @FORMS
-def test_python_reads_when_such_an_answer_only_read(tmp_path: Path, odd: dict[str, Any]) -> None:
+def test_a_read_with_such_an_answer_fails_or_is_done_in_python(
+    tmp_path: Path, odd: dict[str, Any]
+) -> None:
     program = _Odd(odd)
     (tmp_path / "a.md").write_text("mine\n", encoding="utf-8")
     files, artifacts = _files(tmp_path, program), _artifacts(tmp_path, program)
-    sessions = RustTranscriptSearch(
-        paths.state_dir() / "transcripts", program=program, whose="owner"
-    )
+    sessions = SessionSearch(paths.state_dir() / "transcripts", program=program, whose="owner")
 
     assert "mine" in files.read_file({"path": "~/a.md"}).text
     with pytest.raises(OperationError, match="could not be opened"):
         artifacts.listed({})
     found = _said([sessions.operation(room=4000)], "search_transcripts", {"query": "boats"})
-    assert found.ok, found.text
+    assert not found.ok
+    assert "could not be read" in found.text
 
 
 @pytest.mark.parametrize("odd", [{"odd": 1}, {"memory": "text"}, {"status": "saved"}], ids=str)
@@ -173,8 +177,6 @@ def test_the_memories_page_does_not_know_of_a_change_with_such_an_answer(
 
     with pytest.raises(UnknownError):
         store.forget(1)
-    with pytest.raises(UnknownError):
-        store.save("The bike is red.")
 
 
 def test_an_answer_that_says_what_was_done_is_taken_and_a_refusal_raised() -> None:

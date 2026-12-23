@@ -4,12 +4,14 @@ from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from kept_tools import TranscriptSearch, kept_program
 from session_search_cases import CASES, answer, folders, put
-
-from jarvis.transcript import TranscriptSearch
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 
 @pytest.mark.parametrize("case", CASES["asked"], ids=itemgetter("about"))

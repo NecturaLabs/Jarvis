@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from kept_tools import NotesStore, TranscriptSearch, kept_program
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import paths, profiles
@@ -24,18 +25,18 @@ from jarvis.secretfile import ensure_api_key
 from jarvis.transcript import (
     SUFFIX,
     Transcript,
-    TranscriptSearch,
     forget_all,
     index_note,
-    session_exchanges,
 )
 from jarvis_host import privacy
 from jarvis_host.app import build, strata_key_file
-from jarvis_host.notes import NotesStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
+
+__all__ = ["kept_program"]  # it works beside every test here
+pytestmark = pytest.mark.usefixtures("host_namespace")  # as `jarvisctl` and the program have it
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
@@ -140,6 +141,7 @@ def test_the_sandbox_reads_nothing_of_lives_memory_notes_or_transcripts(
         assert live_only not in seen
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_in_live_the_same_request_does_find_lives_memory_notes_and_sessions() -> None:
     """The control for the test above: it fails to find them in the sandbox for the right reason."""
     MemoryStore(paths.memory_file()).save("The owner's cat is called Tabitha.")
@@ -159,6 +161,7 @@ def test_in_live_the_same_request_does_find_lives_memory_notes_and_sessions() ->
         assert live_only in seen
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_sandbox_search_finds_the_sandboxs_own_sessions_and_marks_nothing_of_live(
     sandbox: None,
 ) -> None:
@@ -221,6 +224,7 @@ def test_a_session_in_live_is_written_only_to_lives_transcripts() -> None:
 # --- 3. reading past sessions: live reads both, each marked -----------------------------------
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_live_search_finds_both_environments_and_marks_where_each_came_from() -> None:
     _seed_both()
 
@@ -232,6 +236,7 @@ def test_live_search_finds_both_environments_and_marks_where_each_came_from() ->
     assert '<data origin="transcript">' in text
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_live_search_marks_its_own_hits_live_when_both_environments_answer() -> None:
     _keep(paths.live_state_dir() / "transcripts", LIVE_SESSION, "a pizza, live's own")
     _keep(paths.sandbox_state_dir() / "transcripts", BOX_SESSION, "a pizza, said in the sandbox")
@@ -255,6 +260,7 @@ def test_live_index_lists_both_environments_marked() -> None:
     assert '<data origin="transcript">' in prompt
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_live_reads_a_sandbox_session_by_its_tag_and_says_it_is_the_sandboxs() -> None:
     _seed_both()
 
@@ -265,6 +271,7 @@ def test_live_reads_a_sandbox_session_by_its_tag_and_says_it_is_the_sandboxs() -
     assert "Session [bbbbbb] (sandbox)" in text
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_live_reads_its_own_session_by_tag_unmarked_by_the_sandbox() -> None:
     _seed_both()
 
@@ -275,6 +282,7 @@ def test_live_reads_its_own_session_by_tag_unmarked_by_the_sandbox() -> None:
     assert "(sandbox)" not in text
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_sandbox_cannot_read_a_live_session_by_its_tag(sandbox: None) -> None:
     del sandbox
     paths.select_profile(paths.LIVE)
@@ -305,6 +313,7 @@ def test_only_the_owners_own_request_reads_sandbox_sessions_from_live(
     assert "wants a pizza" not in json.dumps(model.seen, ensure_ascii=False)
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_sandbox_session_in_live_is_outside_text_that_cannot_steer_a_tool() -> None:
     """Origin.TRANSCRIPT is private and outside text at once: the same as live's own sessions."""
     _seed_both()
@@ -334,7 +343,6 @@ def test_the_search_helpers_take_the_other_environments_folders_as_labelled_extr
     assert "charlie" not in plain
     assert "charlie" in both
     assert "(sandbox)" in both
-    assert session_exchanges(own, "bbbbbb") is None
 
 
 # --- forgetting and the days kept -------------------------------------------------------------

@@ -1,4 +1,4 @@
-//! What Jarvis keeps for the user (`jarvis_host/rustmemory.py`, `rustnotes.py`, `rustpersona.py`,
+//! What Jarvis keeps for the user (`jarvis_host/rustmemory.py`, `notes.py`, `persona.py`, `owner.py`,
 //! `rustsessions.py`): long-term memory, notes, how it talks, the user's details, and what was said
 //! in earlier sessions. And `forget_conversation` of `jarvis_host/app.py`.
 //!

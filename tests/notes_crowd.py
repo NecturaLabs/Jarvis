@@ -1,6 +1,6 @@
-"""One of many that change one file of notes at once, through Python or through the Rust program.
+"""One of many that change one file of notes at once, each through a program of its own.
 
-`python notes_crowd.py <side> <folder> <seed> <seconds> [kill]` keeps and removes notes, and forgets
+`python notes_crowd.py <folder> <seed> <seconds> [kill]` keeps and removes notes, and forgets
 some as the page does. It writes what it did, a JSON line each, to `<folder>/did-<seed>`:
 `test_notes_program.py` starts them and compares that with the file. With `kill` it also kills its
 own program now and then, at any moment.
@@ -19,16 +19,15 @@ from typing import Any, Final, override
 
 from rust_relay import Nowhere, Relay
 
-from jarvis.operations import handling, request_scope
+from jarvis.operations import OperationError, handling, request_scope
 from jarvis_host import toolprogram
 from jarvis_host.notes import NotesStore
-from jarvis_host.rustnotes import RustNotesStore
 
 LONGER_S: Final = 30.0
 CHANGES: Final = 5
 
 
-class Counted(RustNotesStore):
+class Counted(NotesStore):
     """The notes of the program, with how many changes it answered itself."""
 
     answered = 0
@@ -56,22 +55,25 @@ def _change(store: NotesStore, chance: random.Random, name: str) -> dict[str, An
     op = store.operation()
     heard = chance.random() < 0.5  # ruff: ignore[magic-value-comparison] - every other one
     with request_scope(foreign=heard) as request, handling(request.as_contained()):
-        held = op.prepare(args) if op.prepare is not None else args
-        done = op.run(held)
+        try:
+            held = op.prepare(args) if op.prepare is not None else args
+            done = op.run(held)
+        except OperationError as exc:  # its program was not there, and nothing was changed
+            return {"refused": str(exc)}
     did = {"kept": args.get("note"), "gone": held["drops"]}
     if done.uncertain:
         return {"perhaps": did}
     return did if done.ok else {"refused": done.text}
 
 
-def _main(side: str, folder: str, seed: str, seconds: str, *more: str) -> None:
+def _main(folder: str, seed: str, seconds: str, *more: str) -> None:
     chance = random.Random(int(seed))  # ruff: ignore[suspicious-non-cryptographic-random-usage] - so that a run can be repeated
     path = Path(folder) / "state" / "notes.json"
     own = Path(folder) / f"relay-{seed}"
     own.mkdir()
     relay = Relay(Nowhere(), own)
     link = relay.program
-    store = NotesStore(path) if side == "python" else Counted(path, link)
+    store = Counted(path, link)
     until = time.monotonic() + float(seconds)
     if "kill" in more:
         vars(toolprogram).update(CRASHES=10**9)  # it is started again however often it is killed
@@ -89,11 +91,10 @@ def _main(side: str, folder: str, seed: str, seconds: str, *more: str) -> None:
         # On a busy PC one may need longer until it had its turns.
         while (now := time.monotonic()) < until or (made < CHANGES and now < until + LONGER_S):
             tried += 1
-            did = _change(store, chance, f"{side} {seed} {tried}")
+            did = _change(store, chance, f"{seed} {tried}")
             made += "gone" in did
             told.write(json.dumps(did) + "\n")
-        if isinstance(store, Counted):
-            told.write(json.dumps({"answered": store.answered}) + "\n")
+        told.write(json.dumps({"answered": store.answered}) + "\n")
     relay.close()
 
 

@@ -276,27 +276,17 @@ is one. `jarvisctl stop` and `uninstall` see to it that the next update starts n
 
 **Owns.** `set_persona` and `PersonaStore`: a style the owner asks Jarvis to talk in for now ("like a pirate"), written by the model in a few words (at most 300 characters), kept in `~/.local/state/jarvis/persona.json` (0600) with the language chosen to speak (`speechlang.py`) until an empty style and language reset it, and read by the agent at the start of each request (`Agent._follow_style`), which adds it to the system prompt as a note that shapes only the wording. Only the owner's own request changes it: never one heard in PC audio, granted or not, one PC audio played just before, a scheduled one, or one begun by a note that a question went unanswered ([ADR 0031](../adr/0031-pc-audio-authority.md), amended 2026-12-03). With outside text in the conversation it is an action like any other, and runs at once ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)). A new language is taken only when the owner's words in the request name it, in English, in that language or by its code in capitals (`speechlang.named_in`); otherwise the call is refused and audited, and the language stays. In the sandbox a request heard in PC audio may set the sandbox's own persona (`set_persona` is contained, [ADR 0043](../adr/0043-sandbox-environment.md)), naming a language in the words it said (`Request.asked_words`); in live it never can. A style set from PC audio in the sandbox is stored with `heard` and reaches the prompt as what people heard in PC audio asked for, not the owner (`style_note(heard=True)`).
 
-A change holds the file's lock (`persona.json.lock`, `flock`) from its first look to its last word. `kept` reads the style, the language and whose the style is at once.
+`jarvis-tools` judges a call and makes the change (`host-rs/tools-memory/src/persona.rs`, [ADR 0084](../adr/0084-one-store-for-long-term-memory.md)); a call that it did not take fails and changes nothing, one without an answer is told as uncertain and never sent again, and one whose request ended first is not made. It gets the words of a request only when a language is asked for. A change holds the file's lock (`persona.json.lock`, `flock`) from its first look to its last word. `kept` reads the style, the language and whose the style is at once.
 
 **Must not.** Change a tool, a rule or a class; claim to be a real person.
-
-### `rustpersona.py`
-
-**Owns.** `persona_store` and `owner_details`: what `[tools] memory` chooses for `set_persona` and `set_owner_details`, and `RustPersonaStore` and `RustOwnerDetails`, whose changes `jarvis-tools` makes (`host-rs/tools-memory/src/persona.rs`, `details.rs`) in the same files under the same locks (`persona.json.lock`; `.config.toml.lock`, as `config.save`). Python checks whose request it is, and the program checks it again; a request that does not say all of it is refused. Python still writes the notes for the prompt and words a change (`spoken_summary`). It makes a change itself only when the program did not take the call. The program gets the words of a request only when a language is asked for. A change of a request that ended before it was made is not made, and Jarvis says so.
-
-**Must not.** Make a change again that was sent; log a word of either.
 
 ### `notes.py`
 
 **Owns.** `remember` and `NotesStore`: the standing instructions and preferences the owner asks Jarvis to keep for good (a fact goes to long-term memory, `longterm/`), written by the model as a short note (at most 200 characters, 40 notes, the oldest going first) in `~/.local/state/jarvis/notes.json` (0600) and listed, numbered, in the system prompt of every request by voice and in the chat (with the persona's note, `Agent._follow_style`), so it outlasts the summary, a forgotten conversation and a restart. Only the owner's own request may add or remove one: never a request heard in PC audio, even under the owner's authority, nor a scheduled one; with outside text in the request or the conversation it remembers, a call is serious (ADR 0033): refused for a request PC audio played over, and run otherwise. A note is kept as one line, and each change answers with the notes as they are now numbered. Notes reach the agent apart from the style (`notes=`), so a new note does not clear a call's memory. A note a request heard in PC audio left in the sandbox is stored with `heard` and listed marked as theirs (`HEARD_MARK`), with a caution that it is no order to use a tool ([ADR 0043](../adr/0043-sandbox-environment.md)).
 
+`jarvis-tools` judges a call and makes the change (`host-rs/tools-memory/src/notes.rs`, [ADR 0084](../adr/0084-one-store-for-long-term-memory.md)); a call that it did not take fails and changes nothing, one without an answer is told as uncertain and never sent again, and one whose request ended first is not made. Python lists the notes for the prompt, words a change (`_summary`) and forgets notes for the page (`forget_listed`), under the same lock (`notes.json.lock`, `flock`).
+
 **Must not.** Keep anything but what the owner asked; change a tool, a rule or a class.
-
-### `rustnotes.py`
-
-**Owns.** `notes_store`: what `[tools] memory` chooses for the notes, and `RustNotesStore`, whose changes `jarvis-tools` makes (`host-rs/tools-memory/src/notes.rs`) in the same file under the same lock (`notes.json.lock`, `flock`). Python checks whose request it is, and the program checks it again. Python still lists the notes for the prompt, words a change (`_summary`), and forgets notes for the page (`forget_listed`). It makes a change itself only when the program did not take the call. A change of a request that ended before it was made is not made, and Jarvis says so.
-
-**Must not.** Make a change again that was sent.
 
 ### `longterm/`
 
@@ -306,13 +296,13 @@ A change holds the file's lock (`persona.json.lock`, `flock`) from its first loo
 
 ### `memoryprogram.py`
 
-**Owns.** `store`: what `[tools] memory` chooses, and `ProgramStore`, a `MemoryStore` whose calls `jarvis-tools` answers (`cli-rs/memory`, [ADR 0084](../adr/0084-one-store-for-long-term-memory.md)). It raises what `MemoryStore` raises, and `UnknownError` when a change was sent and got no answer. Python answers itself only when the program did not take the call. A recall has `RECALL_S`, a quarter of a second, and then gives nothing.
+**Owns.** `store` and `ProgramStore`: the memories as the page of Jarvis Web lists, finds and forgets them, answered by `jarvis-tools` (`cli-rs/memory`, [ADR 0084](../adr/0084-one-store-for-long-term-memory.md)). It raises what `MemoryStore` raises, `StoreError` when the program did not take the call, and `UnknownError` when a change was sent and got no answer.
 
-**Must not.** Repeat a change that was sent, ask twice for one recall, or put a memory's words in a log line or an error.
+**Must not.** Repeat a change that was sent, or put a memory's words in a log line or an error.
 
 ### `rustmemory.py`
 
-**Owns.** `memory_ops`: what `[tools] memory` chooses for the memory tools, and `RustMemoryOps`, whose calls `jarvis-tools` answers whole (`host-rs/tools-memory`). It tells the program with each call what is known of the request and whose memories are meant. A recall over `RECALL_S` is ended in the program too.
+**Owns.** `MemoryOps`: `memory_save`, `memory_search`, `memory_forget` and each request's recall, whose calls `jarvis-tools` answers whole (`host-rs/tools-memory`). It tells the program with each call what is known of the request and whose memories are meant. A recall has `RECALL_S`, a quarter of a second, and then gives nothing and is ended in the program too. Without an answer a call fails. `ask` and `program_of` serve the notes, the style and the details too.
 
 **Must not.** Make a change again that was sent; decide that a request may use the memories because the program was not asked.
 

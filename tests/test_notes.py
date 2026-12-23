@@ -2,12 +2,9 @@
 
 import contextlib
 import errno
-import fcntl
 import hashlib
-import itertools
 import json
 import operator
-import os
 import re
 import stat
 import threading
@@ -16,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from kept_tools import NotesStore, kept_program
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import statefile
@@ -34,7 +32,9 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.statefile import StateFile
-from jarvis_host.notes import MAX_NOTE, MAX_NOTES, SERIOUS, NotesStore, notes_note
+from jarvis_host.notes import MAX_NOTE, MAX_NOTES, SERIOUS, notes_note
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 CASES = json.loads(Path("contracts/cases/notes.json").read_text(encoding="utf-8"))
 
@@ -290,23 +290,6 @@ def test_a_new_note_does_not_make_a_call_forget_what_it_heard(tmp_path: Path) ->
     assert "Hi there." in str(model.seen[-1])  # the call still remembers its first turn
 
 
-def test_a_change_waits_for_the_other_process_and_gives_up_without_writing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Review: the voice and the chat read, changed and wrote the file with no lock.
-    monkeypatch.setattr("jarvis_host.notes.LOCK_WAIT_S", 0.05)
-    store = NotesStore(tmp_path / "notes.json")
-    fd = os.open(tmp_path / "notes.json.lock", os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        with pytest.raises(OperationError, match="could not be saved"):
-            _run(store, {"note": "The owner's name is Sam."})
-    finally:
-        os.close(fd)
-    assert store.notes() == []
-    assert _run(store, {"note": "The owner's name is Sam."}).ok
-
-
 @pytest.mark.parametrize("changed", [True, False])
 def test_changed_notes_are_read_ahead_of_the_next_request_and_unchanged_ones_are_not(
     tmp_path: Path, changed: bool
@@ -413,30 +396,6 @@ def test_only_a_change_sets_a_damaged_file_aside(tmp_path: Path) -> None:
     with request_scope(foreign=False):
         assert op.run(held).ok
     assert [p.read_text() for p in tmp_path.glob("notes.json.bad-*")] == ["{cut short"]
-
-
-@pytest.mark.parametrize("args", [{"note": "Never sing."}, {"remove": 1}])
-@pytest.mark.parametrize("which", [1, 2])
-def test_a_change_loses_no_note_when_a_reading_fails_for_a_moment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: dict[str, object], which: int
-) -> None:
-    store = NotesStore(tmp_path / "notes.json")
-    store.save(["One.", "Two."])
-    op = store.operation()
-    assert op.prepare is not None
-    held = op.prepare(args)
-    read, turns = statefile.read_private, itertools.count(1)
-
-    def fails(path: Path) -> str | None:
-        if next(turns) == which:
-            raise OSError(errno.EMFILE, "too many")
-        return read(path)
-
-    monkeypatch.setattr(statefile, "read_private", fails)
-    with request_scope(foreign=False):
-        assert op.run(held).ok
-
-    assert store.notes() == (["Two."] if "remove" in args else ["One.", "Two.", "Never sing."])
 
 
 def test_forgetting_listed_notes_goes_by_a_reading_that_worked(

@@ -53,6 +53,9 @@
 /packages/jarvis-host/src/jarvis_host/toolswitch.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/app.py                 @Nectura
 /packages/jarvis-host/src/jarvis_host/agentmodes.py          @Nectura
+/packages/jarvis-host/src/jarvis_host/notes.py               @Nectura
+/packages/jarvis-host/src/jarvis_host/owner.py               @Nectura
+/packages/jarvis-host/src/jarvis_host/persona.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/personaprompt.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/cli/                   @Nectura
 /packages/jarvis-host/scripts/                               @Nectura
@@ -102,8 +105,6 @@
 /packages/jarvis-host/src/jarvis_host/rustgate.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/memoryprogram.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/rustmemory.py          @Nectura
-/packages/jarvis-host/src/jarvis_host/rustnotes.py           @Nectura
-/packages/jarvis-host/src/jarvis_host/rustpersona.py         @Nectura
 /packages/jarvis-host/src/jarvis_host/rustsessions.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/rustguides.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/rustswitching.py       @Nectura

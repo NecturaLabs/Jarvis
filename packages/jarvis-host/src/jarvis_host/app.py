@@ -43,7 +43,7 @@ from jarvis.ratelimit import ActionRate
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.toolgroups import USE_TOOLS
-from jarvis.transcript import Index, Transcript, TranscriptSearch
+from jarvis.transcript import Index, Transcript
 from jarvis_host import (
     besidegate,
     enginechoice,
@@ -59,6 +59,8 @@ from jarvis_host import modes as mode_state
 from jarvis_host.about import about_ops
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import rustmedia
+from jarvis_host.notes import notes_store
+from jarvis_host.owner import owner_details
 from jarvis_host.pc import hearing
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
@@ -85,6 +87,7 @@ from jarvis_host.pc.workspace import (
     workspace_path,
     workspace_problem,
 )
+from jarvis_host.persona import persona_store
 from jarvis_host.personaprompt import (
     ABILITIES,
     HEARD_ALOUD,
@@ -106,8 +109,6 @@ from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.rustcalc import calculator
 from jarvis_host.rustguides import Prompt, guides_for
 from jarvis_host.rustmemory import memory_ops
-from jarvis_host.rustnotes import notes_store
-from jarvis_host.rustpersona import owner_details, persona_store
 from jarvis_host.rustsessions import transcript_search
 from jarvis_host.rustswitching import switcher_for
 from jarvis_host.schedule import schedule_ops
@@ -125,7 +126,6 @@ if TYPE_CHECKING:
 
     from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
     from jarvis.config_tools import ToolsConfig
-    from jarvis.longterm.ops import MemoryOps
     from jarvis.model import ModelStatus
     from jarvis.operations import Decides
     from jarvis_host.notes import NotesStore
@@ -133,6 +133,8 @@ if TYPE_CHECKING:
     from jarvis_host.pc.watch import ScreenWatch
     from jarvis_host.persona import PersonaStore
     from jarvis_host.recording import OutputRecorder
+    from jarvis_host.rustmemory import MemoryOps
+    from jarvis_host.rustsessions import SessionSearch
     from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.voices import VoiceControl
 
@@ -758,7 +760,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     forgetter: Forgetter | None = None,
-    transcripts: TranscriptSearch | None = None,
+    transcripts: SessionSearch | None = None,
     persona: PersonaStore | None = None,
     notes: NotesStore | None = None,
     memory: MemoryOps | None = None,
@@ -1090,7 +1092,7 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     forgetter: Forgetter | None = None,
-    transcripts: TranscriptSearch | None = None,
+    transcripts: SessionSearch | None = None,
     persona: PersonaStore | None = None,
     notes: NotesStore | None = None,
     memory: MemoryOps | None = None,

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from kept_tools import OwnerDetails, kept_program
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import config, contract
@@ -30,7 +31,9 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.wording import owner_only
-from jarvis_host.owner import NAME, OwnerDetails, owner_note
+from jarvis_host.owner import NAME, owner_note
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 CASES = json.loads(Path("contracts/cases/persona.json").read_text(encoding="utf-8"))[NAME]
 
@@ -265,18 +268,6 @@ def test_a_config_file_that_is_no_text_saves_nothing_and_ends_no_request(
     with pytest.raises(OperationError, match="jarvisctl doctor"):
         _run(owner, {"name": "Sam"})
     assert unusable is None or path.read_bytes() == unusable
-
-
-def test_a_change_that_the_settings_cannot_take_says_so_and_saves_nothing(tmp_path: Path) -> None:
-    """The TOML library cannot take a key out beside one that is written `owner.<field> = ...`."""
-    path = tmp_path / "config.toml"
-    path.write_text('owner.name = "Sam"\nowner.about = "Works nights."\n', encoding="utf-8")
-    before = path.read_bytes()
-
-    with pytest.raises(OperationError, match="could not be saved"):
-        _run(OwnerDetails(path), {"name": "", "about": ""})
-
-    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("person", ["owner", "user"])

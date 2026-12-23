@@ -1,31 +1,27 @@
-"""`search_transcripts` in Python and in the Rust program: one answer for every kind of request.
+"""`search_transcripts` through the Rust program: whose sessions it reads, and when it gives none.
 
 Runs with the test build of the program: `JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/
-relayed`. The tool's own tests run with the program through `rust_sessions_plugin`. See ADR 0084.
+relayed`. See ADR 0084.
 """
 
-import copy
-import itertools
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 from session_search_cases import folders, put
 
 from jarvis import contract, logfiles, logread, paths
-from jarvis.config import ToolsConfig
-from jarvis.operations import OperationError, OperationRefusedError, handling, request_scope
-from jarvis.transcript import TranscriptSearch
+from jarvis.operations import OperationError, OperationRefusedError, handling
 from jarvis_host import rustsessions
-from jarvis_host.rustsessions import RustTranscriptSearch, transcript_search
-from jarvis_host.toolprogram import ToolProgram
+from jarvis_host.rustsessions import SessionSearch
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
     from jarvis_host.rustsessions import Whose
+    from jarvis_host.toolprogram import ToolProgram
 
 needs_program = pytest.mark.skipif(not RELAYED, reason="needs the program's test build")
 FACTS = ("owner_asked", "heard", "scheduled")
@@ -60,7 +56,7 @@ def _program(tmp_path: Path, logs: Path) -> Iterator[ToolProgram]:
     relay.close()
 
 
-class Counted(RustTranscriptSearch):
+class Counted(SessionSearch):
     """The program's search, with how many calls it answered itself."""
 
     answered = 0
@@ -85,7 +81,7 @@ class Known:
         return False
 
 
-def _said(finder: TranscriptSearch, args: dict[str, Any], facts: tuple[bool, ...]) -> object:
+def _said(finder: SessionSearch, args: dict[str, Any], facts: tuple[bool, ...]) -> object:
     with handling(Known(facts)):  # ty: ignore[invalid-argument-type] - all that a search asks of it
         try:
             return finder.operation().run(dict(args))
@@ -93,71 +89,31 @@ def _said(finder: TranscriptSearch, args: dict[str, Any], facts: tuple[bool, ...
             return type(exc), str(exc)
 
 
-def _finder[F: RustTranscriptSearch](kind: type[F], program: ToolProgram, whose: Whose) -> F:
+def _finder[F: SessionSearch](kind: type[F], program: ToolProgram, whose: Whose) -> F:
     (label, folder), *others = folders(paths.xdg_state_home(), whose)
     return kind(folder, label, others, program=program, whose=whose)
 
 
-def _differ(
-    program: ToolProgram,
-    mixes: list[tuple[bool, ...]],
-    kind: type[Counted] = Counted,
-) -> tuple[list[str], int, int]:
-    """Return where the two differ, how many calls were made and how many Rust answered."""
-    differ: list[str] = []
-    made = answered = 0
-    for whose, current in itertools.product(("owner", "sandbox"), ("", IN_PROGRESS)):
-        (label, folder), *others = folders(paths.xdg_state_home(), whose)
-        python, rust = TranscriptSearch(folder, label, others), _finder(kind, program, whose)
-        for finder in (python, rust):
-            finder.attach(lambda current=current: current)
-        for facts, args in itertools.product(mixes, CALLS):
-            made += 1
-            one, other = (_said(finder, args, facts) for finder in (python, rust))
-            if one != other:
-                differ.append(f"{whose} {current} {facts} {args}: {one} | {other}")
-        answered += rust.answered
-    return differ, made, answered
+class _Silent:
+    """In the program's place: it does not take a call, gives no answer, or hangs."""
+
+    def __init__(self, answer: dict[str, Any] | TimeoutError | None) -> None:
+        self._answer = answer
+
+    def call(self, *_args: object, **_more: object) -> dict[str, Any] | None:
+        if isinstance(self._answer, TimeoutError):
+            raise self._answer
+        return self._answer
 
 
-@needs_program
-def test_both_answer_every_kind_of_request_alike(program: ToolProgram) -> None:
+@pytest.mark.parametrize("answer", [None, {}, {"done": {}}, TimeoutError()], ids=str)
+def test_a_search_without_an_answer_says_that_the_sessions_could_not_be_read(
+    answer: dict[str, Any] | TimeoutError | None,
+) -> None:
     put(paths.xdg_state_home(), "usual")
-    mixes = list(itertools.product((False, True), repeat=len(FACTS)))
-    differ, made, answered = _differ(program, mixes)
-    assert not differ, f"{len(differ)} of {made}: {differ[:3]}"
-    assert made == answered == len(mixes) * len(CALLS) * 4
-
-
-@needs_program
-@pytest.mark.parametrize("wrong", [*FACTS, "current", "whose"])
-def test_one_wrong_fact_is_seen(program: ToolProgram, wrong: str) -> None:
-    """The comparison above notices each fact the program gets wrong."""
-
-    class Wrong(Counted):
-        @override
-        def _call(self, args: dict[str, Any], room: int) -> dict[str, Any] | None:
-            call = program.call
-
-            def lie(name: str, asked: dict[str, Any], **how: Any) -> dict[str, Any] | None:  # ruff: ignore[any-type] - whatever `ToolProgram.call` takes
-                asked = copy.deepcopy(asked)
-                if wrong in FACTS:
-                    asked["request"][wrong] = not asked["request"][wrong]
-                elif wrong == "current":
-                    asked["current"] = "none"
-                else:
-                    asked["whose"] = {"owner": "sandbox", "sandbox": "owner"}[asked["whose"]]
-                return call(name, asked, **how)
-
-            with pytest.MonkeyPatch.context() as patch:
-                patch.setattr(program, "call", lie)
-                return super()._call(args, room)
-
-    put(paths.xdg_state_home(), "usual")
-    # The user's own request, and for what is heard one that is refused with that reason.
-    differ, _made, answered = _differ(program, [(wrong != "heard", False, False)], Wrong)
-    assert differ
-    assert answered
+    finder = _finder(SessionSearch, cast("ToolProgram", _Silent(answer)), "owner")
+    said = _said(finder, {"query": "heron"}, (True, False, False))
+    assert said == (OperationError, contract.SESSION_SEARCH["said"]["unread"])
 
 
 @needs_program
@@ -188,42 +144,5 @@ def test_no_log_line_holds_a_word_of_it(program: ToolProgram, logs: Path) -> Non
         assert not [line for line in map(str, lines) if word in line.casefold()]
 
 
-def test_without_the_program_python_searches(tmp_path: Path) -> None:
-    put(paths.xdg_state_home(), "usual")
-    finder = _finder(Counted, ToolProgram(tmp_path / "none"), "owner")
-    with request_scope(foreign=False):
-        assert "storks" in finder.operation().run({"query": "storks"}).text
-    assert _said(finder, {"query": "storks"}, (False, True, False)) == (
-        OperationRefusedError,
-        contract.SESSION_SEARCH["refused"]["search_heard"],
-    )
-    assert not finder.answered
-
-
-def test_a_program_that_hangs_leaves_the_search_to_python(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def hangs(*_args: object, **_how: object) -> None:
-        raise TimeoutError
-
-    put(paths.xdg_state_home(), "usual")
-    program = ToolProgram(tmp_path / "none")
-    monkeypatch.setattr(program, "call", hangs)
-    with request_scope(foreign=False):
-        said = _finder(Counted, program, "owner").operation().run({"query": "storks"})
-    assert "storks" in said.text
-
-
 def test_the_program_gives_a_search_up_before_it_is_taken_to_hang() -> None:
     assert contract.SESSION_SEARCH["limits"]["seconds"] < rustsessions.WITHIN_S
-
-
-def test_the_setting_chooses_who_searches() -> None:
-    paths.select_app(paths.HOST_APP)
-    assert type(transcript_search(ToolsConfig(memory="python"))) is TranscriptSearch
-    tools = ToolsConfig()
-    chosen = [transcript_search(tools), transcript_search(tools, web=True)]
-    paths.select_profile(paths.SANDBOX)
-    chosen.append(transcript_search(tools))
-    whose = [one.whose for one in chosen if isinstance(one, RustTranscriptSearch)]
-    assert whose == ["owner", "account", "sandbox"]

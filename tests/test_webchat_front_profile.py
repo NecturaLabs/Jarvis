@@ -27,8 +27,7 @@ from waiting import wait_until
 
 from jarvis import contract, logfiles
 from jarvis.config import AudioConfig, BlueTtsConfig, Config
-from jarvis.config_tools import ToolsConfig
-from jarvis.longterm.store import MAX_ITEMS
+from jarvis.longterm.store import MAX_ITEMS, MemoryStore
 from jarvis.voiceconfig import BlueTtsVoiceConfig, PocketTtsConfig, PocketTtsVoiceConfig
 from jarvis_host.webchat import maintenance, memories, profile
 from jarvis_host.webchat.images import (
@@ -37,6 +36,7 @@ from jarvis_host.webchat.images import (
     UPLOADS_PER_WINDOW,
     uploads_folder,
 )
+from jarvis_host.webchat.runs import state_folder
 from jarvis_host.webchat.speech import Speech
 from jarvis_host.webchat.terms import TERMS_VERSION
 
@@ -66,7 +66,7 @@ def root_of(side: Side, who: str = "tester") -> Path:
 def seed(side: Side, count: int = 0) -> None:
     """Give two accounts what they remember. The ids and times are the same on both sides."""
     for who, facts in (("tester", FACTS), ("owner", ("The owner's own",))):
-        store = memories.memory_store(root_of(side, who), ToolsConfig())
+        store = MemoryStore(state_folder(root_of(side, who)) / "memory.sqlite")
         for fact in facts:
             store.save(fact, topics=["family"])
         for number in range(count):
@@ -538,7 +538,8 @@ def test_both_languages_forget_at_the_same_moment_and_lose_nothing(sides: Pair) 
     """Python saves notes and memories while the program forgets others."""
     rust = sides[1]
     root = root_of(rust)
-    notes, store = memories.notes_store(root), memories.memory_store(root, ToolsConfig())
+    notes = memories.notes_store(root)
+    store = MemoryStore(state_folder(root) / "memory.sqlite")
     for number in range(12):
         store.save(f"{number * 7919:x} old")
     old = cast("list[dict[str, object]]", said(rust, get("/api/memories", "tester"))["memories"])

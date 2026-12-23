@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from kept_tools import NotesStore, PersonaStore, kept_program
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock, Counter
 
@@ -35,11 +36,11 @@ from jarvis_host.app import (
     no_action_operation,
     strata_key_file,
 )
-from jarvis_host.notes import NotesStore
-from jarvis_host.persona import PersonaStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 # The operations the issue lists as contained, written out here and not read from the code.
 CONTAINED = frozenset(
@@ -392,6 +393,7 @@ def test_in_live_pc_audio_cannot_set_a_style_or_a_language_named_in_its_words(
     assert _outcomes(audit) == ["tool_failed" if granted else "tool_denied"]
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
 def test_in_the_sandbox_pc_audio_saves_memory_notes_and_a_persona_into_the_sandboxs_own_files(
     sandbox: None, monkeypatch: pytest.MonkeyPatch, via: str

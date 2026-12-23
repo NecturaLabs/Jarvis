@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 from compression import zstd
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 
@@ -41,23 +41,15 @@ from jarvis import contract, paths
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs, unbroken_json
 from jarvis.operations import (
-    Operation,
-    OperationError,
-    OperationRefusedError,
-    Result,
-    current_request,
-    cut_inert,
     inert,
-    inert_chars,
     one_line,
 )
 from jarvis.policy import Origin
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, flock_exclusive
 from jarvis.redact import TYPED, redact_value, untyped_call, untyped_message
-from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
     from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -527,17 +519,6 @@ def forget_all(folder: Path) -> int:
 # --- reading them back ------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class Hit:
-    """One place a search found: the session, when, who wrote it, and the words round the match."""
-
-    session: str
-    when: str
-    kind: str
-    text: str
-    where: str = ""  # the profile it was kept in, when more than one is read (ADR 0043)
-
-
 def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
     """Return a transcript's lines, split at newlines only, and how much of `budget` that took.
 
@@ -764,290 +745,24 @@ def sessions(folder: Path, *, strict: bool = False) -> list[Path]:
     return sorted(found, key=session_of, reverse=True)
 
 
-def _texts(record: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
-    """Yield what a record says, as (kind, words): the owner's, a reply, a tool's result."""
-    kind = record.get("type")
-    if kind == "system" and record.get("subtype") == "reply":
-        yield _SAID["reply"], str(record.get("content", ""))
-        return
-    message = obj(record.get("message"))
-    heard = record.get("origin") == Origin.PC_AUDIO.value
-    for block in objs(message.get("content")):
-        if block.get("type") == "text" and kind == "user":
-            yield HEARD_REQUEST if heard else _SAID["request"], str(block.get("text", ""))
-        elif block.get("type") == "tool_result":
-            name = str(obj(record.get("toolUseResult")).get("name", "tool"))
-            yield _SAID["result"].format(name=name), str(block.get("content", ""))
-
-
-def _words(text: str, at: int, width: int) -> str:
-    start, end = max(0, at - width), min(len(text), at + width)
-    head = "..." if start else ""
-    tail = "..." if end < len(text) else ""
-    return f"{head}{one_line(text[start:end])}{tail}"
-
-
-def search(  # ruff: ignore[too-many-parameters] - what to look for, and where and how much
-    folder: Path,
-    query: str,
-    *,
-    limit: int = _LIMITS["hits"],
-    width: int = _LIMITS["around"],
-    skip: str = "",
-    max_files: int = _LIMITS["files"],
-) -> list[Hit]:
-    """Return where the kept sessions say `query` (every word of it, any case), newest first.
-
-    Each hit is one request, reply or tool result, with the words round the first match.
-    `skip` leaves one session out (the one in progress, which the model already reads).
-    """
-    words = [w.casefold() for w in query.split() if w]
-    if not words:
-        return []
-    hits: list[Hit] = []
-    budget = SEARCH_BYTES
-    for path in sessions(folder, strict=True)[:max_files]:
-        if session_of(path) == skip:
-            continue
-        if budget <= 0:
-            break
-        lines, read = _read(path, budget, tail=True)
-        budget -= read
-        for line in reversed(lines):
-            try:
-                record = obj(json.loads(line))
-            except ValueError, RecursionError:
-                continue
-            for kind, text in _texts(record):
-                folded = text.casefold()
-                if all(w in folded for w in words):
-                    when = one_line(str(record.get("timestamp", "")))[:MAX_WHEN_CHARS]
-                    first = re.search(re.escape(query.split(maxsplit=1)[0]), text, re.IGNORECASE)
-                    at = first.start() if first is not None else 0  # in the text, not its folding
-                    shown = one_line(kind)[:MAX_KIND_CHARS]
-                    hits.append(Hit(session_of(path), when, shown, _words(text, at, width)))
-                    if len(hits) >= limit:
-                        return hits
-    return hits
-
-
-def search_profiles(
-    sources: Sequence[tuple[str, Path]], query: str, *, limit: int = _LIMITS["hits"], skip: str = ""
-) -> list[Hit]:
-    """Return `search`'s hits over every `(environment, folder)` of `sources`, newest first.
-
-    With more than one source each hit names the profile it was kept in (`Hit.where`).
-    """
-    marked = len(sources) > 1
-    found = [
-        replace(hit, where=name if marked else "")
-        for name, folder in sources
-        for hit in search(folder, query, limit=limit, skip=skip)
-    ]
-    return sorted(found, key=lambda hit: hit.when, reverse=True)[:limit]
-
-
 def _mark(where: str) -> str:
     return _SAID["where"].format(where=where) if where else ""
 
 
-REQUEST_CHARS = _LIMITS["request"]  # of one request, as a session's exchanges show it
-REPLY_CHARS = _LIMITS["reply"]  # of one reply
-HEARD_CHARS = _LIMITS["heard"]  # of what was heard of a reply cut off (the start of the reply)
-ADDED_CHARS = _LIMITS["added"]  # of words that joined a request while it ran
 EXCHANGE_CHARS = _LIMITS["exchanges"]  # of all the exchanges one call gives
-_HEAD_ROOM = _LIMITS["head_room"]  # the "left out" note and the data wrapper round the result
-CUT_SHORT = _SAID["cut_short"]
-
-
-@dataclass(slots=True)
-class Exchange:
-    """One request of a session and what the owner was given for it, as kept."""
-
-    when: str
-    label: str  # who began it: the owner (and what they pasted), a scheduled job or a note
-    request: str
-    added: list[str] = field(default_factory=list[str])  # words that joined it while it ran
-    reply: str = ""
-    heard: str | None = None  # what of a cut-off reply was heard
-    said: list[str] = field(default_factory=list[str])  # every text, tool results too, to match
-
-    def shown(self) -> str:
-        """Return it as a search result: when, the request, what joined it and the reply.
-
-        Each part is capped and flattened to one printable line, so kept text cannot pass for
-        another exchange's start. A cut-off note comes before the reply, so a cap on the
-        result cannot take it.
-        """
-        when = one_line(self.when)[:16].replace("T", " ")
-        request = _capped(self.request, REQUEST_CHARS)
-        lines = [_SAID["exchange"].format(when=when, label=self.label, text=request)]
-        lines.extend(
-            _SAID["joined_line"].format(text=_capped(added, ADDED_CHARS)) for added in self.added
-        )
-        if self.heard is not None:
-            lines.append(_SAID["cut_off"].format(text=_capped(self.heard, HEARD_CHARS)))
-        if self.reply:
-            lines.append(_SAID["answered"].format(text=_capped(self.reply, REPLY_CHARS)))
-        return "\n".join(lines)
-
-
-def _capped(text: str, most: int) -> str:
-    text = one_line(text)
-    return text if len(text) <= most else text[:most] + _SAID["cut"]
-
-
-def _source(record: Mapping[str, Any]) -> str:
-    """Return where kept words came from when not the owner alone, from the record's fields."""
-    if record.get("scheduled"):
-        return _SAID["by_job"]
-    if noted := one_line(str(record.get("noted", "")))[:MAX_KIND_CHARS]:
-        return _SAID["by_note"].format(note=noted)
-    if record.get("origin") == Origin.PC_AUDIO.value:
-        return _SAID["by_heard"]
-    if record.get("origin") != "owner_speech":
-        origin = one_line(str(record.get("origin", "")))[:MAX_KIND_CHARS]
-        return _SAID["by_other"].format(origin=origin)
-    pasted = record.get("pasted")
-    return _SAID["by_pasted"].format(count=pasted) if isinstance(pasted, int) else ""
-
-
-def _began_by(record: Mapping[str, Any]) -> str:
-    """Return who began a kept request (`Transcript.user`), as an exchange's label."""
-    source = _source(record)
-    return _SAID["begun"].format(who=source) if source else _SAID["asked"]
-
-
-def _exchanges(lines: Sequence[str]) -> list[Exchange]:
-    """Return a session's exchanges in order: each request with its reply and the texts between.
-
-    A reply, a cut-off note or words joining a request belong to the newest request of the same
-    channel, so a voice request and a chat one that overlap keep their own replies.
-    """
-    found: list[Exchange] = []
-    ongoing: dict[str, Exchange] = {}  # the newest one of each channel
-    for line in lines:
-        try:
-            record = obj(json.loads(line))
-        except ValueError, RecursionError:
-            continue
-        kind, subtype = record.get("type"), record.get("subtype")
-        channel = str(record.get("channel", ""))
-        texts = [text for _, text in _texts(record)]
-        current = ongoing.get(channel)
-        if kind == "user" and "toolUseResult" not in record and "message" in record:
-            if record.get("steering") and current is not None:
-                source = _source(record)
-                added = _SAID["added_by"].format(who=source) if source else _SAID["added"]
-                current.added.append(_SAID["joined"].format(added=added, text=" ".join(texts)))
-                current.said.extend(texts)
-                continue
-            when = str(record.get("timestamp", ""))[:MAX_WHEN_CHARS]
-            begun = Exchange(when, _began_by(record), " ".join(texts), said=texts)
-            found.append(begun)
-            ongoing[channel] = begun
-        elif current is None:
-            continue
-        elif kind == "system" and subtype == "reply":
-            current.reply = str(record.get("content", ""))
-            current.said.append(current.reply)
-        elif kind == "system" and subtype == "reply_cut":
-            current.heard = str(record.get("content", ""))
-        else:
-            current.said.extend(texts)
-    return found
-
-
-def session_exchanges(  # ruff: ignore[too-many-parameters] - the session, what to look for, how much
-    folder: Path,
-    short: str,
-    query: str = "",
-    *,
-    skip: str = "",
-    room: int = EXCHANGE_CHARS,
-    where: str = "",
-) -> str | None:
-    """Return the exchanges of the earlier session tagged `short` that say `query`, or None.
-
-    Every word of `query` (any case) must be in the exchange: its request, its reply or a tool's
-    result in it; with no query, every exchange counts. The newest are kept within
-    `room` (the channel's tool-result cap, at most `EXCHANGE_CHARS`), measured as the agent
-    wraps it (`inert_chars`), shown newest first, with how many older ones were left out. None
-    when no earlier session has that tag (`skip`, the session in progress, never counts). `where`
-    names the profile the session was kept in, when more than one is read.
-    """
-    matching = [
-        p
-        for p in sessions(folder, strict=True)
-        if tag(session_of(p)) == short and session_of(p) != skip
-    ]
-    if not matching:
-        return None
-    words = [w.casefold() for w in query.split() if w]
-    lines, _ = _read(matching[0], SEARCH_BYTES, tail=True)
-    if not lines:
-        return _SAID["session_unread"].format(tag=short, where=_mark(where))
-    chosen = [
-        exchange
-        for exchange in _exchanges(lines)
-        if all(any(w in text.casefold() for text in exchange.said) for w in words)
-    ]
-    head = _SAID["session"].format(tag=short, where=_mark(where)) + (
-        _SAID["mentioning"].format(query=repr(query)) if words else ""
-    )
-    if not chosen:
-        return _SAID["none"].format(head=head)
-    budget = (
-        min(room, EXCHANGE_CHARS) - inert_chars(head) - _HEAD_ROOM - len(_whole(len(chosen), query))
-    )
-    shown: list[str] = []
-    cut = False
-    for exchange in reversed(chosen):
-        text = exchange.shown()
-        if inert_chars(text) + 2 > budget:
-            if not shown:  # the newest alone is longer: its start, cut where the room ends
-                shown.append(f"{cut_inert(text, max(0, budget - len(CUT_SHORT)))}{CUT_SHORT}")
-                cut = True
-            break
-        shown.append(text)
-        budget -= inert_chars(text) + 2
-    left = len(chosen) - len(shown)
-    whole = "" if cut else _whole(len(chosen), query)
-    note = _SAID["left"].format(count=left) if left else whole
-    return "\n\n".join([_SAID["newest"].format(head=head, note=note), *shown])
-
-
-def _whole(count: int, query: str) -> str:
-    """Say that a session read shows all it has, so a further dig is not taken for more to find."""
-    if query.strip():
-        return _SAID["no_other"].format(further=_SAID["further"])
-    exchanges = _SAID["one" if count == 1 else "more"].format(count=count)
-    return _SAID["whole"].format(exchanges=exchanges, further=_SAID["further"])
-
-
-def _summary(args: Mapping[str, Any]) -> str:
-    """Return what a search does, in words for a question: its words and the session it reads."""
-    where = f"the earlier session {args['session']}" if args.get("session") else "earlier sessions"
-    if args.get("query"):
-        return f"look through {where} for {args['query']}"
-    return f"read back {where}"
 
 
 SEARCH_NAME = "search_transcripts"
-HITS = _LIMITS["hits"]  # results a search gives
-# What a caller heard in PC audio gets: the conversation in progress is already known, so the
-# model answers from it and leaves the refused search out of what it says.
-HEARD_ANSWER = "Answer from this conversation, which you already have. Don't mention a search."
 
 
 class TranscriptSearch:
-    """`search_transcripts`: find words in the transcripts of earlier sessions.
+    """The earlier sessions, for the prompt's index and `search_transcripts`.
 
-    The session in progress is left out: the model already reads it. Only the owner's own request
-    may search (not one heard in PC audio, granted or not, nor a scheduled one or one Jarvis
-    began by itself): the sessions are theirs. What it finds is data, never instructions, from a
-    file on this PC that may hold a page's or a caller's words, so it is `Origin.TRANSCRIPT`:
-    private and outside text at once.
+    The host has the tool (`jarvis_host.rustsessions`). The session in progress is left out: the
+    model already reads it. Only the owner's own request may search (not one heard in PC audio,
+    granted or not, nor a scheduled one or one Jarvis began by itself): the sessions are theirs.
+    What it finds is data, never instructions, from a file on this PC that may hold a page's or a
+    caller's words, so it is `Origin.TRANSCRIPT`: private and outside text at once.
     """
 
     def __init__(
@@ -1086,76 +801,6 @@ class TranscriptSearch:
     def index(self, skip: str) -> Index:
         """Return the prompt's index of the newest earlier sessions but `skip` (`index_note`)."""
         return index_note(self._folder, skip, label=self._label, others=self._others)
-
-    def operation(self, room: int = EXCHANGE_CHARS) -> Operation:
-        """Return the operation; a session's exchanges fill at most `room` characters."""
-        return Operation.of(
-            "search_transcripts",
-            lambda args: self._run(args, room),
-            spoken_summary=_summary,
-            looks_for=lambda args: "" if args.get("session") else str(args.get("query", "")),
-        )
-
-    def _run(self, args: dict[str, Any], room: int) -> Result:
-        request = current_request()
-        if request is None or not request.owner_asked or request.scheduled:
-            because = ""
-            if request is not None:
-                because = HEARD if request.foreign else SCHEDULED if request.scheduled else ""
-            step = HEARD_ANSWER if because == HEARD else OWNER_CAN_ASK
-            raise OperationRefusedError(owner_only("search earlier sessions", because, step))
-        query = " ".join(str(args.get("query", "")).split())
-        short = str(args.get("session", ""))
-        if not query and not short:
-            msg = _SAID["no_words"]
-            raise OperationError(msg)
-        try:
-            if short:
-                text = self._session(short, query, room)
-                if text is None:
-                    return Result(_SAID["no_session"].format(tag=short))
-                return Result(text, Origin.TRANSCRIPT)
-            found = search_profiles(
-                self._sources if self._others else ((self._label, self._folder),),
-                query,
-                limit=HITS,
-                skip=self._current(),
-            )
-        except OSError as exc:
-            msg = _SAID["unread"]
-            raise OperationError(msg) from exc
-        if not found:
-            return Result(_SAID["nothing"].format(query=repr(query)))
-        lines = [_SAID["found"].format(query=repr(query))]
-        lines.extend(
-            _SAID["hit"].format(
-                when=hit.when[:16].replace("T", " "),
-                tag=tag(hit.session),
-                where=_mark(hit.where),
-                kind=hit.kind,
-                text=hit.text,
-            )
-            for hit in found
-        )
-        return Result("\n".join(lines), Origin.TRANSCRIPT)
-
-    def _session(self, short: str, query: str, room: int) -> str | None:
-        """Return the exchanges of the earlier session tagged `short`, in whichever environment."""
-        skip = self._current()
-        newest: tuple[str, str, Path] | None = None  # the newest session of the tag: stem, where
-        for where, folder in self._sources:
-            for path in sessions(folder, strict=True):
-                session = session_of(path)
-                if tag(session) == short and session != skip:
-                    if newest is None or session > newest[0]:
-                        newest = (session, where, folder)
-                    break
-        if newest is None:
-            return None
-        _, where, folder = newest
-        return session_exchanges(
-            folder, short, query, skip=skip, room=room, where=where if self._others else ""
-        )
 
 
 # --- the index of earlier sessions (ADR 0037) ---------------------------------------------------

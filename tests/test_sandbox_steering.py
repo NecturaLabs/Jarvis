@@ -11,6 +11,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from kept_tools import NotesStore, PersonaStore, kept_program
 from schedule_jobs import JobStore, schedule_program
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock
@@ -32,14 +33,12 @@ from jarvis.secretfile import ensure_api_key
 from jarvis.transcript import Transcript
 from jarvis_host import profileops
 from jarvis_host.app import build, no_action_operation, strata_key_file
-from jarvis_host.notes import NotesStore
-from jarvis_host.persona import PersonaStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-__all__ = ["schedule_program"]  # it works beside every test here
+__all__ = ["kept_program", "schedule_program"]  # it works beside every test here
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
@@ -81,6 +80,7 @@ def _agent(
 # --- blocking 2: provenance is kept ------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_memory_saved_from_pc_audio_in_the_sandbox_is_kept_as_outside_text(
     sandbox: None,
 ) -> None:
@@ -96,6 +96,7 @@ def test_a_memory_saved_from_pc_audio_in_the_sandbox_is_kept_as_outside_text(
     assert kept[0].outside is True
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_memory_saved_by_the_owners_own_request_is_not_outside_text(sandbox: None) -> None:
     del sandbox
     jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
@@ -318,6 +319,7 @@ def test_after_reading_a_sandbox_session_a_reminder_is_not_cancelled() -> None:
     assert len(JobStore(paths.schedule_file()).jobs()) == 1
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_without_reading_a_session_the_owner_forgets_a_memory_as_before() -> None:
     _live_with_injected_sandbox_session()
     ensure_api_key(strata_key_file())

@@ -1,23 +1,22 @@
-"""`search_transcripts` through the Rust program `jarvis-tools`, when `[tools] memory` says so.
+"""`search_transcripts` through the Rust program `jarvis-tools`.
 
 The program does a call whole: it judges the request, finds the folders, reads them and words the
 answer (ADR 0084). A call names no folder, only whose sessions are meant. Python keeps what the
-operation is (its schema, its spoken form), the index of the prompt, and all of it for when there is
-no program: a search changes nothing, so it can be made again here.
+operation is (its schema, its spoken form) and the index of the prompt.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Final, Literal, override
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from jarvis import contract, paths
-from jarvis.operations import Result, current_request
+from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.policy import Origin
-from jarvis.transcript import SEARCH_NAME, TranscriptSearch
-from jarvis_host.rustmemory import asker, done_with
+from jarvis.transcript import EXCHANGE_CHARS, SEARCH_NAME, TranscriptSearch
+from jarvis_host.rustmemory import asker, done_with, program_of
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from jarvis.config import ToolsConfig
@@ -30,8 +29,8 @@ NO_SESSION: Final = "none"  # said for a conversation that has no session yet
 type Whose = Literal["owner", "sandbox", "account"]
 
 
-class RustTranscriptSearch(TranscriptSearch):
-    """The search of earlier sessions, done by the program and by Python without it."""
+class SessionSearch(TranscriptSearch):
+    """The search of earlier sessions, done by the program."""
 
     def __init__(
         self,
@@ -42,7 +41,7 @@ class RustTranscriptSearch(TranscriptSearch):
         program: ToolProgram,
         whose: Whose,
     ) -> None:
-        """Use `program` for `whose` sessions; Python reads the folders, as `TranscriptSearch`."""
+        """Use `program` for `whose` sessions; the prompt's index is of the folders."""
         super().__init__(folder, label, others)
         self._program = program
         self.whose: Whose = whose
@@ -68,26 +67,37 @@ class RustTranscriptSearch(TranscriptSearch):
         except TimeoutError:
             return None
 
-    @override
+    def operation(self, room: int = EXCHANGE_CHARS) -> Operation:
+        """Return the operation; a session's exchanges fill at most `room` characters."""
+        return Operation.of(
+            "search_transcripts",
+            lambda args: self._run(args, room),
+            spoken_summary=_summary,
+            looks_for=lambda args: "" if args.get("session") else str(args.get("query", "")),
+        )
+
     def _run(self, args: dict[str, Any], room: int) -> Result:
         said = self._call(args, room) or {}
         done = done_with(said, contract.SESSION_SEARCH["said"]["ended"], ("text", "outside"))
         if not done:
-            return super()._run(args, room)
+            raise OperationError(contract.SESSION_SEARCH["said"]["unread"])
         return Result(done["text"], Origin.TRANSCRIPT if done["outside"] else Origin.TOOL_STATUS)
 
 
-def transcript_search(tools: ToolsConfig, *, web: bool = False) -> TranscriptSearch:
-    """Return the search for the profile in use as `[tools] memory` says; `web` is an account's."""
-    if tools.memory != "rust":
-        return TranscriptSearch.here()
-    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+def _summary(args: Mapping[str, Any]) -> str:
+    """Return what a search does, in words for a question: its words and the session it reads."""
+    where = f"the earlier session {args['session']}" if args.get("session") else "earlier sessions"
+    if args.get("query"):
+        return f"look through {where} for {args['query']}"
+    return f"read back {where}"
 
+
+def transcript_search(tools: ToolsConfig, *, web: bool = False) -> SessionSearch:
+    """Return the search for the profile in use; `web` is an account's."""
     (label, folder), *others = paths.transcript_folders()
     whose: Whose = "owner"
     if web:
         whose = "account"
     elif paths.profile() == paths.SANDBOX:
         whose = "sandbox"
-    program = toolprogram.shared(toolprogram.chosen(tools))
-    return RustTranscriptSearch(folder, label, others, program=program, whose=whose)
+    return SessionSearch(folder, label, others, program=program_of(tools), whose=whose)

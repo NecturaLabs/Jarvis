@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from kept_tools import TranscriptSearch, kept_program, search
 
-from jarvis import transcript
+from jarvis import contract, transcript
 from jarvis.operations import (
     OperationError,
     OperationRefusedError,
@@ -28,13 +29,14 @@ from jarvis.transcript import (
     MAX_BLOCK_CHARS,
     SESSION_ID,
     Transcript,
-    TranscriptSearch,
     index_note,
     new_session_id,
-    search,
     sessions,
 )
 
+__all__ = ["kept_program"]  # it works beside every test here
+
+LIMITS = contract.SESSION_SEARCH["limits"]
 NOW = datetime(2026, 12, 1, 14, 6, 23, 650000, tzinfo=UTC)
 SESSION = "20261201-140446-b4766b"
 
@@ -189,10 +191,9 @@ def test_search_finds_requests_replies_and_results_newest_first(tmp_path: Path) 
 
     hits = search(tmp_path, "CITRIC acid")
 
-    assert [(h.session, h.kind) for h in hits] == [(newer, "web_read result"), (older, "reply")]
+    assert [(h.tag, h.kind) for h in hits] == [("bbbbbb", "web_read result"), ("aaaaaa", "reply")]
     assert hits[1].text == "Use citric acid every month."
-    assert search(tmp_path, "citric", skip=newer)[0].session == older
-    assert search(tmp_path, "   ") == []
+    assert search(tmp_path, "citric", skip=newer)[0].tag == "aaaaaa"
     assert [p.stem for p in sessions(tmp_path)] == [newer, older]
 
 
@@ -360,21 +361,21 @@ def test_search_and_the_index_read_no_linked_session_file(tmp_path: Path) -> Non
 
 
 def test_search_reads_within_its_byte_budget_and_caps_what_it_prints(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     kept = _transcript(tmp_path)
     kept.tool_result("20261130-090000-aaaaaa", "c1", "x" * 500, "kettle", ok=True, origin="web")
-    kept.tool_result(SESSION, "c1", "web_read", "filler " * 400, ok=True, origin="web")
-    monkeypatch.setattr(transcript, "SEARCH_BYTES", 1000)
+    newest = tmp_path / f"{SESSION}.jsonl"
+    newest.write_bytes(b" " * LIMITS["bytes"])
 
     assert search(tmp_path, "kettle") == []  # the older file is past the budget
-    monkeypatch.undo()
+    newest.unlink()
     (hit,) = search(tmp_path, "kettle")
-    assert len(hit.kind) <= transcript.MAX_KIND_CHARS
+    assert len(hit.kind) <= LIMITS["kind"]
 
 
 def test_a_compressed_transcript_without_a_text_takes_its_size_from_what_is_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     _transcript(tmp_path).reply(EARLIER, "kettle", seconds=1)
     blocks = bytes.fromhex("28b52ffd0038") + b"\0\0\0" * 200 + b"\1\0\0"  # empty ones
@@ -382,7 +383,8 @@ def test_a_compressed_transcript_without_a_text_takes_its_size_from_what_is_read
     assert zstd.decompress(blocks) == b""
     assert len(search(tmp_path, "kettle")) == 1
 
-    monkeypatch.setattr(transcript, "SEARCH_BYTES", len(blocks))
+    blocks = blocks[:6] + b"\0" * LIMITS["bytes"]
+    (tmp_path / f"{SESSION}.jsonl.zst").write_bytes(blocks)
 
     assert search(tmp_path, "kettle") == []
 
@@ -392,9 +394,8 @@ def test_lines_of_a_channel_without_a_request_take_no_longer_than_others(tmp_pat
     (tmp_path / f"{SESSION}.jsonl").write_text("".join(line * 30_000 for line in lines))
     began = time.process_time()
 
-    said = transcript.session_exchanges(tmp_path, SESSION[-6:])
+    said = _search(tmp_path, {"session": SESSION[-6:]}, current="")
 
-    assert said is not None
     assert "older exchanges left out" in said
     assert time.process_time() - began < 10  # as the square of the lines it is more
 
@@ -712,11 +713,10 @@ def test_a_search_marks_words_heard_in_pc_audio_as_heard_there(tmp_path: Path) -
     kept.reply("20261201-090000-bbbbbb", "I can't open doors.", seconds=1.0)
     kept.user("20261202-090000-cccccc", "did the courier come", origin="owner_speech", words="x")
 
-    found = transcript.search(tmp_path, "courier")
-    exchanges = transcript.session_exchanges(tmp_path, "bbbbbb", "")
+    found = search(tmp_path, "courier")
+    exchanges = _search(tmp_path, {"session": "bbbbbb"})
 
-    kinds = {hit.session[-6:]: hit.kind for hit in found}
+    kinds = {hit.tag: hit.kind for hit in found}
     assert kinds["bbbbbb"] == "request heard in PC audio, not the owner"
     assert kinds["cccccc"] == "request"
-    assert exchanges is not None
     assert "Begun by someone heard in PC audio, not the owner:" in exchanges

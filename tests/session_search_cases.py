@@ -13,7 +13,7 @@ from jarvis.policy import Origin
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from jarvis.transcript import TranscriptSearch
+    from jarvis_host.rustsessions import SessionSearch as TranscriptSearch
 
 CASES: Final[dict[str, Any]] = json.loads(
     (contract.FOLDER / "cases" / "session_search.json").read_text(encoding="utf-8")
