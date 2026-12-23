@@ -46,6 +46,8 @@ OWN_NUMBERS = {
     "packages/jarvis/src/jarvis/agent/constants.py:MEMORY_IDLE_S": "how long a chat is remembered",
     "audio/speaker.py:SPEECH_BOOST_DB": "decibels",
     "audio/warm.py:_CACHE_SAMPLES": "samples kept against clicks between two sounds",
+    "cli/speech.py:LISTEN_WAIT_S": "the wait for speech to start",
+    "control.py:MAX_CONNECTIONS": "of the voice service, not of the web server",
     "control.py:STATUS_ALIVE_S": "a status stream's sign of life, not the wake socket's",
     "azure_wake_helper.py:RATE": "runs in Azure's own Python, without this package",
     "besidegate.py:WAITING": "calls that wait to be compared",

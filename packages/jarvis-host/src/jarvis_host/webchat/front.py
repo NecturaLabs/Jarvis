@@ -87,7 +87,8 @@ PROTOCOL: Final[int] = contract.doctor()["programs"][NAME]
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
 LARGEST_QUESTION: Final = 64 * 1024
-BACKLOG: Final = 128  # connections that may wait while the program is started again
+# Connections that may wait while the program is started again.
+BACKLOG: Final[int] = contract.LIMITS["web_server"]["waiting"]
 CRASHES: int = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
 CRASH_WINDOW_S = 60.0
 HEAD_S = 10.0  # as `Server` gives a connection it accepted

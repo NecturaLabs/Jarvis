@@ -38,5 +38,48 @@
       ["account", "download_start", "REAL"],
       ["account", "download_used", "INTEGER NOT NULL DEFAULT 0"]
     ]
+  },
+  "consent": {
+    "tables": [
+      "CREATE TABLE IF NOT EXISTS consent (profile TEXT NOT NULL, version TEXT NOT NULL, accepted INTEGER NOT NULL, PRIMARY KEY (profile, version))"
+    ],
+    "columns": []
+  },
+  "devices": {
+    "tables": [
+      "CREATE TABLE IF NOT EXISTS pending (code TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE, name TEXT NOT NULL, system TEXT NOT NULL, version TEXT NOT NULL, expires INTEGER NOT NULL, interval INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', profile TEXT NOT NULL DEFAULT '')",
+      "CREATE TABLE IF NOT EXISTS computer (id TEXT PRIMARY KEY, profile TEXT NOT NULL, name TEXT NOT NULL, system TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL, refresh TEXT NOT NULL UNIQUE, previous TEXT NOT NULL DEFAULT '', refresh_expires INTEGER NOT NULL)",
+      "CREATE INDEX IF NOT EXISTS computer_profile ON computer(profile)",
+      "CREATE INDEX IF NOT EXISTS computer_previous ON computer(previous)",
+      "CREATE TABLE IF NOT EXISTS access (token TEXT PRIMARY KEY, computer TEXT NOT NULL REFERENCES computer(id) ON DELETE CASCADE, expires INTEGER NOT NULL)",
+      "CREATE INDEX IF NOT EXISTS access_computer ON access(computer)",
+      "CREATE TABLE IF NOT EXISTS miss (session TEXT NOT NULL, at INTEGER NOT NULL)",
+      "CREATE INDEX IF NOT EXISTS miss_session ON miss(session)"
+    ],
+    "columns": []
+  },
+  "artifacts": {
+    "tables": [
+      "CREATE TABLE IF NOT EXISTS artifact_share (id TEXT PRIMARY KEY, profile TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT 'private', created_at REAL NOT NULL, updated_at REAL NOT NULL, UNIQUE(profile, path))",
+      "CREATE TABLE IF NOT EXISTS artifact_content (artifact_id TEXT PRIMARY KEY REFERENCES artifact_share(id) ON DELETE CASCADE, digest TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS artifact_whitelist (artifact_id TEXT NOT NULL REFERENCES artifact_share(id) ON DELETE CASCADE, provider TEXT NOT NULL, target TEXT NOT NULL, added_at REAL NOT NULL, PRIMARY KEY (artifact_id, provider, target))",
+      "CREATE TABLE IF NOT EXISTS viewer_session (token_hash TEXT PRIMARY KEY, provider TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', discord_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', expires INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS built_since (at REAL NOT NULL)"
+    ],
+    "columns": []
+  },
+  "sites": {
+    "tables": [
+      "CREATE TABLE IF NOT EXISTS site_turn(profile TEXT NOT NULL, run TEXT NOT NULL, started REAL NOT NULL, snapshot TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(profile,run))",
+      "CREATE TABLE IF NOT EXISTS head (site_id TEXT PRIMARY KEY REFERENCES site(site_id) ON DELETE CASCADE, version INTEGER NOT NULL, previous INTEGER NOT NULL, revision INTEGER NOT NULL, updated REAL NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS asset (site_id TEXT REFERENCES site(site_id) ON DELETE CASCADE, version INTEGER NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(site_id, version, path))",
+      "CREATE TABLE IF NOT EXISTS site (site_id TEXT PRIMARY KEY, profile TEXT NOT NULL, rel TEXT NOT NULL, title TEXT NOT NULL, visibility TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL DEFAULT 0, UNIQUE(profile, rel))",
+      "CREATE INDEX IF NOT EXISTS site_owner ON site(profile)",
+      "CREATE TABLE IF NOT EXISTS site_view (site_id TEXT NOT NULL REFERENCES site(site_id) ON DELETE CASCADE, day INTEGER NOT NULL, views INTEGER NOT NULL)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS site_view_day ON site_view(site_id, day)"
+    ],
+    "columns": [
+      ["site", "expires", "REAL NOT NULL DEFAULT 0"]
+    ]
   }
 }

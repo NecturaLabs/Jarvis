@@ -40,6 +40,18 @@ def accounts() -> dict[str, Any]:
 
 
 @functools.cache
+def page() -> dict[str, Any]:
+    """What Jarvis Web's page is made of and may do, the same in Python and in Rust."""
+    return _read("page")
+
+
+@functools.cache
+def sign_in() -> dict[str, Any]:
+    """Who people sign in with at Jarvis Web, the same in Python and in Rust."""
+    return _read("sign_in")
+
+
+@functools.cache
 def kept() -> dict[str, Any]:
     """What the host keeps in its state folder, and what of it `jarvisctl forget` deletes."""
     return _read("kept")

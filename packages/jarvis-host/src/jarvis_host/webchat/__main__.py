@@ -45,8 +45,10 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 _SAID: dict[str, str] = contract.jarvisctl()["webchat"]
 MAX_PORT = 65535
-MAX_SLOTS = 8
-MAX_COMMAND_S = 3600  # the longest one command may be allowed to run (the worker checks it too)
+_LIMITS: dict[str, int] = contract.LIMITS["web_server"]
+MAX_SLOTS = _LIMITS["slots"]
+# The longest one command may be allowed to run (the worker checks it too).
+MAX_COMMAND_S = _LIMITS["command_s"]
 type Listener = Server | TlsHttp3Server | front.FrontServer
 
 DRAIN_S = 20.0  # how long a restart waits for running requests to be set aside

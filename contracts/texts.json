@@ -466,5 +466,8 @@
     "state": "chats, history and sign-in",
     "config": "settings",
     "cache": "the voice detection model"
+  },
+  "persona": {
+    "web": "Jarvis helps you research, write, code and build sites in your workspace. It explains decisions in plain language, checks its work and says what it could not verify."
   }
 }

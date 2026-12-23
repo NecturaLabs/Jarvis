@@ -9,6 +9,8 @@ lines (`jarvis_host.webchat.chat`).
 import re
 from typing import TYPE_CHECKING
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -19,10 +21,7 @@ _OWNER_PHRASE = re.compile(r"\b([Tt])he(\s+)owner\b")
 _DEFAULT_DESKTOP_PERSONALITY = (
     "an AI assistant who runs this computer for the owner and helps with whatever they need"
 )
-WEB_PERSONALITY = (
-    "Jarvis helps you research, write, code and build sites in your workspace. "
-    "It explains decisions in plain language, checks its work and says what it could not verify."
-)
+WEB_PERSONALITY: str = contract.TEXTS["persona"]["web"]
 _DEFAULT_LOYALTY_TRAIT = "loyal to the owner's interests and boundaries"
 
 

@@ -1,0 +1,28 @@
+{
+  "user_agent": "python-httpx/0.29.0",
+  "discord": {
+    "called": "Discord",
+    "section": "",
+    "client_id": "discord_id",
+    "authorization_url": "https://discord.com/oauth2/authorize",
+    "exchange_url": "https://discord.com/api/v10/oauth2/token",
+    "user_url": "https://discord.com/api/v10/users/@me",
+    "callback": "/auth/callback",
+    "cookie": "jarvis-discord",
+    "scope": "identify email",
+    "pictures": "https://cdn.discordapp.com"
+  },
+  "google": {
+    "called": "Google",
+    "section": "web",
+    "client_id": "google_client",
+    "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth",
+    "exchange_url": "https://oauth2.googleapis.com/token",
+    "user_url": "",
+    "callback": "/auth/google/callback",
+    "cookie": "jarvis-google",
+    "scope": "openid email profile",
+    "pictures": "https://lh3.googleusercontent.com",
+    "issuers": ["https://accounts.google.com", "accounts.google.com"]
+  }
+}
