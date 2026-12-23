@@ -19,6 +19,8 @@ GPU job runs at a time. Run the shortest measurement that answers the question, 
 | Did a branch or a fix move tool choice? | `tools/bench_compare.py` over two router runs | seconds |
 
 Every tool needs a server that is already running with its model loaded. None starts, loads or stops one.
+`router_bench.py` also needs the built Rust engine and `bwrap` for its Jarvis Web cases (`--channel web`, and any run
+that names no channel); the `eval-gate` skill has the command.
 
 ## Keep it short
 
