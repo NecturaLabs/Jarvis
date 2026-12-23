@@ -5,17 +5,20 @@ of a request has to be the same: what the model is asked, to the byte, what the 
 transcript, the audit log, the files, and what the chat keeps.
 """
 
+import contextlib
 import io
 import itertools
 import json
 import os
 import re
+import signal
 import socket
 import sys
 import threading
 import time
 from dataclasses import dataclass, field, fields, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
@@ -41,12 +44,11 @@ from jarvis_host.webchat.sandbox import Limits
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
-from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
+from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
     from jarvis_host.webchat.videos import VideoHost
 
@@ -56,6 +58,7 @@ LABELS = {"channel": "web", "source": "typed", "request": "ab12cd34", "account":
 CHAT = "20261222-101500-aaaaaa"
 SUMMARY = {"summary": "They met at the harbour.", "folded": 1}
 STOPPED = {"request": "And the pier?", "reply": "At the", "unfinished": "stopped"}
+ENGINE = "jarvis-engine"  # as the system names its process
 BIAS = {"1234": -4.0, "99": 2.5}
 USAGE = {
     "prompt_tokens": 900,
@@ -212,6 +215,8 @@ class Told:
     site_change: object = None
     # The words that were added and never taken.
     left: tuple[str, ...] = ()
+    # Where a lost server left its folders.
+    root: Path = field(default=Path(), compare=False)
 
     @property
     def first(self) -> dict[str, Any]:
@@ -331,6 +336,139 @@ def _checks(folder: Path, *, is_whole: bool) -> dict[str, object]:
     return {name: [{**row, "intent": {}} for row in rows] for name, rows in checks.items()}
 
 
+def _descendants(of: int) -> list[int]:
+    """The processes that this one started, and theirs."""
+    found: list[int] = []
+    with contextlib.suppress(OSError):  # it may end meanwhile
+        for thread in Path(f"/proc/{of}/task").iterdir():
+            for child in (thread / "children").read_text(encoding="utf-8").split():
+                found += [int(child), *_descendants(int(child))]
+    return found
+
+
+def _kill_engine() -> None:
+    """End the engine that works for this test, and nothing else."""
+    for process in _descendants(os.getpid()):
+        with contextlib.suppress(OSError):
+            if Path(f"/proc/{process}/comm").read_text(encoding="utf-8").strip() == ENGINE:
+                os.kill(process, signal.SIGKILL)
+                return
+    pytest.fail("no engine works")
+
+
+def _wait_for_the_end_of(workers: list[int]) -> None:
+    """Hold that nothing works on for a server that is gone."""
+    until = time.monotonic() + 5
+    while there := [one for one in workers if Path(f"/proc/{one}").exists()]:
+        if time.monotonic() > until:
+            pytest.fail(f"{len(there)} processes work on without their server")
+        time.sleep(0.02)
+
+
+@dataclass
+class _Ends:
+    """Ends a request at a moment: by a stop, or because its engine or its server is lost."""
+
+    at: int | Callable[[Path], bool] | None
+    by: str
+    is_rust: bool
+    workspace: Path
+    strata: _Strata
+    told: Told
+    is_lost: threading.Event = field(default_factory=threading.Event)
+    # What worked for the server that was lost, and what was there before it.
+    others: list[int] = field(default_factory=lambda: _descendants(os.getpid()))
+    workers: list[int] = field(default_factory=list)
+    # What Python's server left when it was lost.
+    kept: tuple[Told, dict[Path, bytes]] | None = None
+    says: tuple[Callable[[Path], bool], str] | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def is_stopped(self) -> bool:
+        """Whether the request is stopped, as both sides ask while it runs."""
+        with self._lock:
+            if self.says is not None and self.says[0](self.workspace):
+                self.strata.steering.add(self.says[1])
+                self.says = None
+            if self.is_lost.is_set():
+                return self.by != "engine"
+            at = self.at
+            if not (self.strata.stopped.is_set() or (callable(at) and bool(at(self.workspace)))):
+                return False
+            if self.by != "stop":
+                time.sleep(0.3)  # Whatever is under way there comes to rest.
+            self.is_lost.set()
+            if self.by == "engine":
+                _kill_engine()
+                return False
+            if self.by == "server" and self.is_rust:
+                there = _descendants(os.getpid())
+                self.workers = [one for one in there if one not in self.others]
+            elif self.by == "server":
+                # Python answers in this process, so what there is now is noted.
+                self.kept = self._leaves(), _bytes(self.workspace.parents[1])
+            return True
+
+    def left(self) -> Told:
+        """What the lost server left. Whatever worked for it has to be gone."""
+        _wait_for_the_end_of(self.workers)
+        if self.kept is None:
+            return self._leaves()
+        left, files = self.kept
+        _put_back(files, left.root)
+        return left
+
+    def _leaves(self) -> Told:
+        told, workspace = self.told, self.workspace
+        left = Told(events=[*told.events], saved=[*told.saved], whole=[*told.whole])
+        left.root = workspace.parents[1]
+        _seen(left, self.strata)
+        _kept(left, workspace, is_whole=False)
+        return left
+
+
+def _seen(told: Told, strata: _Strata) -> None:
+    told.asked = [_plain(body.decode()) for body in strata.asked]
+    # How far an answer is depends on the moment it is looked at.
+    told.events = [event for event in told.events if not _is_tick(event[1])]
+
+
+def _kept(told: Told, workspace: Path, *, is_whole: bool) -> None:
+    """Note what stands in the files of a side."""
+    state = workspace.parents[1] / "profiles" / "p1" / "state" / "jarvis"
+    told.audit = _rows(state / "audit.jsonl")
+    for name, file in _files(state / "transcripts"):
+        told.transcript[name] = _rows(file) if file.suffix == ".jsonl" else file.read_bytes()
+    told.checks = _checks(state / "checks", is_whole=is_whole)
+    if (counted := state / "actions.json").exists():
+        told.actions = len(json.loads(counted.read_bytes())["taken"])
+    told.files = {name: file.read_bytes() for name, file in _files(workspace)}
+    told.tools = _rows(workspace.parents[1] / "tools.jsonl")
+    for call in (one["call"] for one in told.tools if "call" in one):
+        call["read"] = len(call.get("read", ""))
+
+
+def _is_damaged(given: dict[str, Any]) -> bool:
+    """Whether nobody can go on from the checkpoint. Python looks where it reads the run's file."""
+    if (kept := given.get("resume")) is None:
+        return False
+    given["resume"] = clean = clean_checkpoint(json.loads(json.dumps(kept)))
+    return clean is None or clean.get("run", RUN) != RUN
+
+
+def _bytes(root: Path) -> dict[Path, bytes]:
+    return {file: file.read_bytes() for _, file in _files(root)}
+
+
+def _put_back(files: dict[Path, bytes], root: Path) -> None:
+    """Undo what was written since, and leave what is the same as it stands."""
+    for file, was in _bytes(root).items():
+        if (then := files.get(file)) is None:
+            file.unlink()
+        elif then != was:
+            file.write_bytes(then)
+
+
 def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one side needs
     sandbox: EngineSandbox,
     reply: Callable[..., str],
@@ -355,23 +493,28 @@ def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one si
         return lambda value: told.events.append((kind, _plain(value)))
 
     kinds = ("step", "context", "compacted", "todos", "steered", "model_wait")
-    given = {"session": CHAT, "history": [], **{kind: hears(kind) for kind in kinds}, **more}
-    given_words, loose = str(more["words"]), given.pop("loose", False)
-    judges = cast("Callable[[str], dict[str, Any]] | None", given.pop("judges", None))
+    given: dict[str, Any] = {
+        "session": CHAT,
+        "history": [],
+        **{kind: hears(kind) for kind in kinds},
+        **more,
+    }
+    loose, is_rust = given.pop("loose", False), reply is turn_program.reply
     with _Strata() as strata, logfiles.request_labels(**LABELS):
-        strata.answers, strata.judges = list(answers), judges
-        strata.adds = cast("dict[int, str]", given.pop("adds", {}))
-        stops = given.pop("stops", None)
+        strata.answers, strata.judges = list(answers), given.pop("judges", None)
+        strata.adds, stops = given.pop("adds", {}), given.pop("stops", None)
         strata.stops_at = stops if isinstance(stops, int) else None
-
-        def is_stopped() -> bool:
-            return strata.stopped.is_set() or (callable(stops) and bool(stops(workspace)))
-
+        by, says = given.pop("by", "stop"), given.pop("says", None)
+        ends = _Ends(stops, by, is_rust, workspace, strata, told, says=says)
+        if is_rust and by == "server":
+            given["lost"] = True
         threading.Thread(target=strata.serve_forever, daemon=True).start()
+        history, words = given.pop("history"), given.pop("words")
+        is_damaged = not is_rust and _is_damaged(given)
         try:
-            told.ended = reply(
-                sandbox, profile, strata.model, given.pop("history"), given.pop("words"),
-                cancelled=is_stopped, draft=lambda _text: None, web_turn=turn, stats=stats,
+            told.ended = INTERRUPTED if is_damaged else reply(
+                sandbox, profile, strata.model, history, words,
+                cancelled=ends.is_stopped, draft=lambda _text: None, web_turn=turn, stats=stats,
                 checkpoint=saves, steering=strata.steering, **given,
             )  # fmt: skip
         except (ModelError, ModelCancelledError, WorkspaceError) as error:
@@ -379,24 +522,14 @@ def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one si
         finally:
             strata.shutdown()
     assert loose or stops is not None or not strata.missing
+    if by == "server":
+        return ends.left()
     told.left = strata.steering.left()
-    told.asked = [_plain(body.decode()) for body in strata.asked]
-    # How far an answer is depends on the moment it is looked at.
-    told.events = [event for event in told.events if not _is_tick(event[1])]
+    _seen(told, strata)
     told.spent = cast("Spent | None", stats.pop("spent", None))
     told.stats, told.memory, told.summary = _plain(stats), _plain(turn.memory), turn.summary
-    state = profile / "state" / "jarvis"
-    told.audit = _rows(state / "audit.jsonl")
-    for name, file in _files(state / "transcripts"):
-        told.transcript[name] = _rows(file) if file.suffix == ".jsonl" else file.read_bytes()
-    told.checks = _checks(state / "checks", is_whole=stops is None)
-    if (counted := state / "actions.json").exists():
-        told.actions = len(json.loads(counted.read_bytes())["taken"])
-    told.files = {name: file.read_bytes() for name, file in _files(workspace)}
-    told.tools = _rows(workspace.parents[1] / "tools.jsonl")
-    for call in (one["call"] for one in told.tools if "call" in one):
-        call["read"] = len(call.get("read", ""))
-    told.web_state, told.site_change = turn.state(given_words), turn.site_change
+    _kept(told, workspace, is_whole=stops is None)
+    told.web_state, told.site_change = turn.state(words), turn.site_change
     told.pictures = [(one.name, one.mime, one.data) for one in turn.images]
     return told
 
@@ -418,6 +551,8 @@ class Both:
     tools: str = TOOLS
     videos: VideoHost | None = None
     count: int = 0
+    # What each side came to at last. `ask` holds that they are the same.
+    last: list[Told] = field(default_factory=list)
 
     def ask(
         self,
@@ -425,14 +560,27 @@ class Both:
         words: str = "When is high water?",
         place: Callable[[Path, Path], None] | None = None,
         turn: Callable[[], WebTurn] = lambda: WebTurn(run_id=RUN),
+        goes_on: tuple[Told, Told] | None = None,
         **more: Any,  # ruff: ignore[any-type] - whatever `reply` takes
     ) -> Told:
-        """Have both sides answer the same, and return what came of it."""
+        """Have both sides answer the same, and return what came of it.
+
+        With `goes_on` each goes on with what a lost server left, Python with the first.
+        """
         self.count += 1
-        python, rust = (
-            _answered(self._sandbox(side), reply, answers, {**more, "words": words}, place, turn())
-            for side, reply in (("python", EngineSandbox.reply), ("rust", turn_program.reply))
-        )
+        lost = goes_on or (None, None)
+        sides = (("python", EngineSandbox.reply), ("rust", turn_program.reply))
+        python, rust = self.last = [
+            _answered(
+                self._sandbox(left.root if left else self.root / side / str(self.count)),
+                reply,
+                answers,
+                {**more, "words": words, **({"resume": left.whole[-1]} if left else {})},
+                place,
+                turn(),
+            )
+            for (side, reply), left in zip(sides, lost, strict=True)
+        ]
         for part in (part for part in fields(Told) if part.compare):
             one, other = getattr(rust, part.name), getattr(python, part.name)
             differences = _differences(one, other, part.name)
@@ -440,14 +588,15 @@ class Both:
             assert one == other
         return python
 
-    def _sandbox(self, side: str) -> EngineSandbox:
-        """What answers the requests of a side, in a place of its own."""
-        root = self.root / side / str(self.count)
+    def _sandbox(self, root: Path) -> EngineSandbox:
+        """What answers the requests of a side, in this place."""
         sandbox = engine_sandbox(root, self.monkeypatch)
         if not self.has_own_tools:
-            root.mkdir(parents=True)
+            root.mkdir(parents=True, exist_ok=True)
             (root / "tools.py").write_text(self.tools, encoding="utf-8")
-            beside = [sys.executable, str(root / "tools.py")]
+            # They end with their server, as the real ones do in their sandbox.
+            ends = ["/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]
+            beside = [*ends, sys.executable, str(root / "tools.py")]
             self.monkeypatch.setattr(engine, "worker_command", lambda *_a, **_k: beside)
         if self.has_filters:
             require_tools()
@@ -514,7 +663,8 @@ def test_the_effort_of_a_request_is_the_users(both: Both, effort: str) -> None:
     assert told.first["reasoning_effort"]
 
 
-def _picture() -> Picture:
+def picture() -> Picture:
+    """A small picture of the user's."""
     file = io.BytesIO()
     Image.new("RGB", (8, 8), "teal").save(file, "PNG")
     return Picture("image", "image/png", file.getvalue(), 8, 8)
@@ -523,20 +673,18 @@ def _picture() -> Picture:
 @pytest.mark.parametrize("effort", ["", "low"])
 def test_a_picture_is_shown_and_kept_in_the_workspace(both: Both, effort: str) -> None:
     both.has_own_tools = not effort
-    told = both.ask(
-        said("Teal."), words="Which?", vision=True, pictures=[_picture()], effort=effort
-    )
+    told = both.ask(said("Teal."), words="Which?", vision=True, pictures=[picture()], effort=effort)
     assert "data:image/png;base64," in told.asked[0]
     assert list(told.files) == ["attachments/png"]
 
 
 def test_a_model_that_sees_nothing_is_shown_no_picture(both: Both) -> None:
-    told = both.ask(pictures=[_picture()])
+    told = both.ask(pictures=[picture()])
     assert told.ended == UNREAD_PICTURES
     assert not told.asked
 
 
-def _settle(profile: Path, _workspace: Path) -> None:
+def settle(profile: Path, _workspace: Path) -> None:
     """A profile that has been used: settings, memories, instructions and an earlier session."""
     settings = '[files]\ndeny = ["*.key"]\n[privacy]\naudit_text = "digest"\n'
     (profile / "config" / "jarvis" / "config.toml").write_text(settings)
@@ -557,7 +705,7 @@ def _settle(profile: Path, _workspace: Path) -> None:
 
 def test_what_a_profile_holds_is_told_as_before(both: Both) -> None:
     both.has_own_tools = True
-    told = both.ask(said("At noon."), place=_settle)
+    told = both.ask(said("At noon."), place=settle)
     system, *_, last = told.first["messages"]
     assert "Answer in one line." in system["content"]
     assert "Which rope do I need?" in system["content"]

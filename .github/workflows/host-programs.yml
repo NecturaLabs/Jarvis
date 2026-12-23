@@ -573,7 +573,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
-            tests/test_webchat_turn_program.py \
+            tests/test_webchat_turn_program.py tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
           wait "$coding" || { cat coding.txt; exit 1; }
