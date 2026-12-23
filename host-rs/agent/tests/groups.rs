@@ -4,6 +4,8 @@ mod home;
 
 use std::{
     fs, io,
+    os::unix::process::CommandExt as _,
+    process::{Child, Command},
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -12,7 +14,7 @@ use home::{Home, Nowhere};
 use jarvis_agent::{
     groups,
     setup::Setup,
-    tool::{Asked, Desk, Done, Failed, Given, How, Moment, Once, reported},
+    tool::{Asked, Desk, Done, Failed, Given, Group, How, Moment, Once, reported},
 };
 use jarvis_gate::{Args, Request};
 use jarvis_operations::{Front, Operation};
@@ -423,4 +425,205 @@ fn a_request_heard_in_the_sandbox_counts_as_the_users_there_alone() {
         [heard.asking_words(), there.asking_words()],
         ["", "Speak French."]
     );
+}
+
+/// The calls of one request, each of which may be of a message of its own.
+struct Turn<'a> {
+    home: &'a Tools,
+    groups: Vec<Box<dyn Group>>,
+    moment: Moment,
+}
+
+impl<'a> Turn<'a> {
+    fn new(home: &'a Tools, request: Request) -> Self {
+        Self {
+            home,
+            groups: groups::all(&home.desk.values, &home.desk.place, "a"),
+            moment: moment(request),
+        }
+    }
+
+    fn with<T>(
+        &self,
+        tool: &str,
+        args: &Args,
+        then: impl FnOnce(&dyn Group, &Asked<'_>) -> T,
+    ) -> T {
+        let group = self.groups.iter().find(|group| group.has(tool)).unwrap();
+        let tool = self.home.tools.iter().find(|one| one.name == tool);
+        let (tool, moment, desk) = (tool.unwrap(), &self.moment, &self.home.desk);
+        then(
+            &**group,
+            &Asked {
+                tool,
+                args,
+                moment,
+                desk,
+            },
+        )
+    }
+
+    /// What the call acts on, in a message after `self.moment`'s.
+    fn binds(&mut self, tool: &str, args: &Value) -> Result<Args, Failed> {
+        self.moment.message += 1;
+        let args = args.as_object().unwrap();
+        self.with(tool, args, |group, asked| group.prepare(asked))
+    }
+
+    /// Lists what has the name. The model reads what `reads` leaves of it.
+    fn finds(&mut self, name: &str, reads: fn(&str) -> &str) {
+        self.moment.message += 1;
+        let args = json!({"name": name});
+        self.with(
+            "find_processes",
+            args.as_object().unwrap(),
+            |group, asked| {
+                let done = group.run(asked).unwrap();
+                assert!(done.is_ok && done.origin == "process", "{done:?}");
+                group.delivered(asked, reads(&done.text));
+            },
+        );
+    }
+}
+
+/// A program of this test alone, by a name that no other has.
+struct Program(Child, String);
+
+impl Program {
+    fn new(name: &str) -> Self {
+        let name = format!("{name}{}", std::process::id());
+        let mut sleep = Command::new("/usr/bin/sleep");
+        Self(sleep.arg0(&name).arg("60").spawn().unwrap(), name)
+    }
+
+    fn call(&self) -> Value {
+        json!({"pid": self.0.id(), "force": false})
+    }
+
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_program_is_stopped_only_by_a_number_that_the_model_has_read() {
+    let (home, mut pot) = (Tools::new(""), Program::new("teapot"));
+    let mut turn = Turn::new(&home, Request::default());
+    let why = |bound: Result<Args, Failed>| {
+        let failed = bound.unwrap_err();
+        assert_eq!(failed.how, How::Failed, "{}", failed.why);
+        failed.why
+    };
+    let call = pot.call();
+    assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    turn.finds(&pot.1, |text| text);
+    // Beside the list, in one message, the number is a guess.
+    turn.moment.message -= 1;
+    assert!(why(turn.binds("stop_process", &call)).contains("was not read yet"));
+    // A line that was cut from the list was never read.
+    turn.finds(&pot.1, |text| &text[..text.len() - 1]);
+    assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    // Another request was shown nothing.
+    turn.finds(&pot.1, |text| text);
+    let once = std::mem::take(&mut turn.moment.once);
+    assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    turn.moment.once = once;
+    turn.finds(&pot.1, |text| text);
+
+    let bound = turn.binds("stop_process", &call).unwrap();
+    assert!(pot.runs());
+    let done = turn.with("stop_process", &bound, |group, asked| {
+        assert_eq!(group.summary(asked), "stop sleep");
+        group.run(asked)
+    });
+    let done = done.unwrap();
+    assert_eq!(done.text, "sleep has ended.");
+    // What was found by a title is told by it, as all the windows of the program close.
+    let forced = json!({"program": "pot", "window": "Tea", "force": true});
+    turn.with(
+        "stop_process",
+        forced.as_object().unwrap(),
+        |group, asked| {
+            let told = "force stop pot, with all its windows, including the one called Tea";
+            assert_eq!(group.summary(asked), told);
+        },
+    );
+    assert_eq!(done.origin, "process");
+    assert!(!pot.runs());
+}
+
+#[test]
+fn a_program_of_the_user_is_not_stopped_for_others_or_for_what_was_read() {
+    let (home, mut pot) = (Tools::new(""), Program::new("kettle"));
+    let heard = |delegated| Request {
+        foreign: true,
+        delegated,
+        ..Request::default()
+    };
+    let read = |origin: &str| Request {
+        outside: [origin.to_owned()].into_iter().collect(),
+        ..Request::default()
+    };
+    for (request, may) in [
+        (heard(false), false),
+        (heard(true), false), // it did not open it
+        (read("web"), false),
+        (read("file"), false),
+        (read("process"), true),
+        (read("memory"), true),
+    ] {
+        let mut turn = Turn::new(&home, request);
+        turn.finds(&pot.1, |text| text);
+        match turn.binds("stop_process", &pot.call()) {
+            Ok(_) => assert!(may),
+            Err(failed) => assert!(!may && failed.how == How::Refused, "{}", failed.why),
+        }
+    }
+    assert!(pot.runs());
+}
+
+#[test]
+fn steam_is_not_opened_for_a_game_unless_it_is_asked_for_again() {
+    let home = Tools::new(
+        "[apps]\ninstalled = true\n[apps.programs]\nsteam = { command = [\"steam\"], window = \"steam\" }\n",
+    );
+    let games = home.home.folder.path().join("data/Steam/steamapps");
+    fs::create_dir_all(&games).unwrap();
+    let game =
+        "\"AppState\"\n{\n\"appid\" \"7\"\n\"name\" \"Teapot Racer\"\n\"StateFlags\" \"4\"\n}\n";
+    fs::write(games.join("appmanifest_7.acf"), game).unwrap();
+    let says = |words: &str| Request {
+        words: vec![words.into()],
+        ..Request::default()
+    };
+    let call = json!({"app": "steam", "where": "background"});
+    let mut turn = Turn::new(&home, says("play tea pot racer"));
+    for _ in 0..2 {
+        let nudged = turn.binds("open_app", &call).unwrap_err();
+        assert_eq!(nudged.how, How::Nudged);
+        assert!(nudged.why.contains("teapot racer"), "{}", nudged.why);
+        assert!(!nudged.note.is_empty());
+        turn.moment.message -= 1; // both calls are of one message
+    }
+    turn.moment.message += 1;
+    let bound = turn.binds("open_app", &call).unwrap();
+    turn.with("open_app", &bound, |group, asked| {
+        assert_eq!(group.summary(asked), "open steam in the background");
+    });
+    // Nobody named a game, and nobody but the user may have it opened.
+    let mut turn = Turn::new(&home, says("start steam"));
+    turn.binds("open_app", &call).unwrap();
+    let heard = Request {
+        foreign: true,
+        ..says("start steam")
+    };
+    let refused = Turn::new(&home, heard).binds("open_app", &call);
+    assert_eq!(refused.unwrap_err().how, How::Refused);
 }

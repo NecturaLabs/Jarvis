@@ -23,6 +23,11 @@ pub fn say(part: &str, what: &str, with: &[(&str, &str)]) -> String {
     fill(FACTS["said"][part][what].as_str().unwrap_or_default(), with)
 }
 
+/// Where a program opens when the user named no place.
+pub fn default_workspace() -> &'static str {
+    FACTS["default_workspace"].as_str().unwrap_or_default()
+}
+
 /// Whose request it is. The toolbox refuses by itself what is not the user's.
 pub fn caller(asked: &Asked<'_>) -> Value {
     let (request, moment) = (&asked.moment.request, asked.moment);
