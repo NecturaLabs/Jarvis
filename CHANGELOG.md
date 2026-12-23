@@ -308,6 +308,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
+  is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
+  its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
+  of a second longer. It needs `bwrap` (the `bubblewrap` package)
+  ([ADR 0087](docs/adr/0087-a-small-process-reads-pages.md)).
 - What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
   secret in quotes is left out to its last word, and so is all under a heading such as `[credentials]`, a value on the
   line after its key, and what is called `pass`, `cookie` or `password2`. A folder in the place of such a file is said

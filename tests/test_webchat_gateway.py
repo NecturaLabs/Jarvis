@@ -19,7 +19,7 @@ import httpx
 import pytest
 from gateway_client import CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
 from waiting import wait_until
-from webchat_engine import FilterProgram
+from webchat_engine import FilterProgram, require_sandbox
 from wsproto import WSConnection
 from wsproto.connection import ConnectionType
 from wsproto.events import CloseConnection, Request, TextMessage
@@ -34,14 +34,16 @@ from jarvis.model import StrataModel
 from jarvis.operations import Result
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
-from jarvis.web.page import Page, PageReader
+from jarvis.web import page as webpage
+from jarvis.web.page import Body, Page, PageReader
+from jarvis_host.reader import lookups
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
-from jarvis_host.webchat import gateway_research, gateway_socket, listen
+from jarvis_host.webchat import gateway_socket, listen
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
@@ -214,7 +216,7 @@ def test_testers_research_goes_the_way_the_owners_settings_say(
         asked.append(config.tools)
         raise _AskedError
 
-    monkeypatch.setattr(gateway_research, "web_ops", web_ops)
+    monkeypatch.setattr(lookups, "web_ops", web_ops)
     tools = ToolsConfig(web=web, program=str(tmp_path / "jarvis-tools"))
     exchange = SimpleNamespace(path=next(iter(ROUTES)))
 
@@ -1670,6 +1672,25 @@ def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
         assert reply["reason"] == "challenge"
         assert "Private details" not in str(reply)
         assert "ad blockers" not in str(reply)
+
+
+def test_no_page_is_read_in_the_server_itself(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    require_sandbox(engine=False)
+    data = b"<html><body><article><p>High water is at noon today.</p></article></body></html>"
+    monkeypatch.setattr(
+        PageReader, "fetch", lambda _self, url, **_: Body(url, data, "text/html", "utf-8")
+    )
+
+    def here(*_: object) -> None:
+        pytest.fail("a page was read in the server")
+
+    monkeypatch.setattr(webpage, "_extract", here)
+    with served.cli() as client:
+        reply = client.post("/gateway/v1/web/read", json={"url": "https://example.org/"}).json()
+    assert reply["ok"], reply
+    assert "High water" in reply["text"]
 
 
 def test_a_signed_link_the_client_names_is_read(
