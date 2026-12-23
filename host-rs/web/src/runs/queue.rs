@@ -101,7 +101,7 @@ impl Queued {
         shown
     }
 
-    fn read(raw: &Value) -> Option<Self> {
+    pub fn read(raw: &Value) -> Option<Self> {
         let words = |name| raw.get(name)?.as_str();
         let flag = |name| raw.get(name)?.as_bool();
         let images = match raw.get("images") {
@@ -181,9 +181,17 @@ struct Chat {
 }
 
 #[derive(Default)]
+struct Account {
+    chats: Vec<Chat>,
+    /// What a request took and no other file has yet, by its chat. The file has it first in that chat,
+    /// so that a crash loses none of it. No page sees it as waiting.
+    taken: Vec<(String, Queued)>,
+}
+
+#[derive(Default)]
 struct State {
     /// What was read of each account, once it was needed.
-    accounts: HashMap<String, Vec<Chat>>,
+    accounts: HashMap<String, Account>,
     /// The chats of each account whose next message was taken out and does not run yet.
     starting: HashMap<String, Vec<String>>,
     /// What each running request took out, by account and request.
@@ -214,8 +222,15 @@ impl Queues {
     }
 
     fn look<T>(&self, profile: &str, look: impl FnOnce(&mut Vec<Chat>) -> T) -> T {
+        self.look_at_all(profile, |account| look(&mut account.chats))
+    }
+
+    fn look_at_all<T>(&self, profile: &str, look: impl FnOnce(&mut Account) -> T) -> T {
         let mut state = self.lock();
-        let read = || read(&self.file(profile));
+        let read = || Account {
+            chats: read(&self.file(profile)),
+            taken: Vec::new(),
+        };
         look(
             state
                 .accounts
@@ -230,9 +245,17 @@ impl Queues {
         profile: &str,
         change: impl FnOnce(&mut Vec<Chat>) -> Option<T>,
     ) -> Option<T> {
-        self.look(profile, |chats| {
-            let done = change(chats)?;
-            if save(&self.file(profile), chats).is_err() {
+        self.change_all(profile, |account| change(&mut account.chats))
+    }
+
+    fn change_all<T>(
+        &self,
+        profile: &str,
+        change: impl FnOnce(&mut Account) -> Option<T>,
+    ) -> Option<T> {
+        self.look_at_all(profile, |account| {
+            let done = change(account)?;
+            if save(&self.file(profile), account).is_err() {
                 let what = "Could not save a queue of messages";
                 Event::new(Level::Error, "web.queue.unsaved", what).write();
             }
@@ -273,13 +296,44 @@ impl Queues {
         added.ok_or(Full)
     }
 
+    /// Keeps an entry for the request that takes it, until another file has it (`let_go`).
+    pub fn lend(&self, profile: &str, chat: &str, item: Queued) {
+        self.change_all(profile, |account| {
+            account.taken.push((chat.to_owned(), item));
+            Some(())
+        });
+    }
+
+    /// Forgets entries that were taken: another file has them, or nobody wants them any more.
+    pub fn let_go(&self, profile: &str, ids: &[String]) {
+        self.change_all(profile, |account| account.lets_go(ids).then_some(()));
+    }
+
+    /// Changes the words of an entry that was taken.
+    pub fn reword(&self, profile: &str, id: &str, words: &str) {
+        self.change_all(profile, |account| {
+            let (_, item) = account.taken.iter_mut().find(|(_, item)| item.id == id)?;
+            words.clone_into(&mut item.text);
+            Some(())
+        });
+    }
+
     /// Puts what a request did not get done first in its chat, one after the other, and holds the
-    /// queue in the same step when the request failed. Returns how many there was no room for.
-    pub fn give_back(&self, profile: &str, chat: &str, items: Vec<Queued>, holds: bool) -> usize {
-        if items.is_empty() && !holds {
-            return 0;
-        }
-        let lost = self.change(profile, |chats| {
+    /// queue in the same step when the request failed. It lets go of all it `took`. Returns how many
+    /// there was no room for.
+    pub fn give_back(
+        &self,
+        profile: &str,
+        chat: &str,
+        items: Vec<Queued>,
+        took: &[String],
+        holds: bool,
+    ) -> usize {
+        let lost = self.change_all(profile, |account| {
+            if !account.lets_go(took) && items.is_empty() && !holds {
+                return None;
+            }
+            let chats = &mut account.chats;
             let put = |item| put(chats, chat, item, Place::First);
             let lost = items.into_iter().map(put).filter(Option::is_none).count();
             if let Some(found) = named(chats, chat).filter(|_| holds) {
@@ -339,16 +393,7 @@ impl Queues {
     }
 
     pub fn remove(&self, profile: &str, chat: &str, id: &str) -> Option<Queued> {
-        self.change(profile, |chats| {
-            let found = named(chats, chat)?;
-            let at = found.items.iter().position(|item| item.id == id)?;
-            let item = found.items.remove(at);
-            let is_done = found.items.is_empty() && !found.is_held; // a held one waits for what comes back
-            if is_done {
-                chats.retain(|found| found.id != chat);
-            }
-            Some(item)
-        })
+        self.change(profile, |chats| remove(chats, chat, id))
     }
 
     /// Takes the chat's first message to start it. Until `started`, the chat still `expects` it.
@@ -360,7 +405,8 @@ impl Queues {
             let starting = state.starting.entry(profile.to_owned()).or_default();
             starting.push(chat.to_owned());
         }
-        let item = self.change(profile, |chats| {
+        let item = self.change_all(profile, |account| {
+            let chats = &mut account.chats;
             let found = named(chats, chat).filter(|found| found.sends())?;
             if needs_session && found.items[0].session.is_empty() {
                 found.is_held = true;
@@ -370,6 +416,7 @@ impl Queues {
             if found.items.is_empty() {
                 chats.retain(|found| found.id != chat);
             }
+            account.taken.push((chat.to_owned(), item.clone()));
             Some(Some(item))
         });
         let item = item.flatten();
@@ -377,6 +424,15 @@ impl Queues {
             self.started(profile, chat);
         }
         item
+    }
+
+    /// Takes a message to start it by hand. A held queue stays held.
+    pub fn take(&self, profile: &str, chat: &str, id: &str) -> Option<Queued> {
+        self.change_all(profile, |account| {
+            let item = remove(&mut account.chats, chat, id)?;
+            account.taken.push((chat.to_owned(), item.clone()));
+            Some(item)
+        })
     }
 
     /// The chat whose first message waits longest, of those that send.
@@ -402,8 +458,12 @@ impl Queues {
         }
     }
 
-    /// Remembers what a request took out, so that a failed one can give it back.
-    pub fn began(&self, profile: &str, request: &str, item: Queued) {
+    /// Remembers what a request took out, so that a failed one can give it back. One that `is_saved`
+    /// has it in its own file by now.
+    pub fn began(&self, profile: &str, request: &str, item: Queued, is_saved: bool) {
+        if is_saved {
+            self.let_go(profile, std::slice::from_ref(&item.id));
+        }
         let key = (profile.to_owned(), request.to_owned());
         self.lock().sent.insert(key, item);
     }
@@ -427,7 +487,8 @@ impl Queues {
 
     /// Forgets the queue of a chat that was deleted. Says whether there was one.
     pub fn drop_chat(&self, profile: &str, chat: &str) -> bool {
-        let dropped = self.change(profile, |chats| {
+        let dropped = self.change_all(profile, |Account { chats, taken }| {
+            taken.retain(|(of, _)| of != chat);
             let at = chats.iter().position(|found| found.id == chat)?;
             chats.remove(at);
             Some(())
@@ -440,11 +501,12 @@ impl Queues {
         if session.is_empty() {
             return;
         }
-        self.change(profile, |chats| {
+        self.change_all(profile, |Account { chats, taken }| {
+            let stays = |item: &Queued| !item.session.is_empty() && item.session != session;
             for found in chats.iter_mut() {
-                let stays = |item: &Queued| !item.session.is_empty() && item.session != session;
                 found.items.retain(stays);
             }
+            taken.retain(|(_, item)| stays(item));
             chats.retain(|found| !found.items.is_empty());
             Some(())
         });
@@ -452,10 +514,18 @@ impl Queues {
 
     /// Forgets all of an account that was revoked.
     pub fn clear(&self, profile: &str) {
-        self.change(profile, |chats| {
-            chats.clear();
+        self.change_all(profile, |account| {
+            *account = Account::default();
             Some(())
         });
+    }
+}
+
+impl Account {
+    fn lets_go(&mut self, ids: &[String]) -> bool {
+        let before = self.taken.len();
+        self.taken.retain(|(_, item)| !ids.contains(&item.id));
+        self.taken.len() < before
     }
 }
 
@@ -510,17 +580,42 @@ fn named<'a>(chats: &'a mut [Chat], chat: &str) -> Option<&'a mut Chat> {
     chats.iter_mut().find(|found| found.id == chat)
 }
 
-fn save(file: &Path, chats: &[Chat]) -> std::io::Result<()> {
-    if chats.is_empty() {
+fn remove(chats: &mut Vec<Chat>, chat: &str, id: &str) -> Option<Queued> {
+    let found = named(chats, chat)?;
+    let at = found.items.iter().position(|item| item.id == id)?;
+    let item = found.items.remove(at);
+    let is_done = found.items.is_empty() && !found.is_held; // a held one waits for what comes back
+    if is_done {
+        chats.retain(|found| found.id != chat);
+    }
+    Some(item)
+}
+
+fn save(file: &Path, Account { chats, taken }: &Account) -> std::io::Result<()> {
+    if chats.is_empty() && taken.is_empty() {
         return files::remove(file);
     }
-    let kept: serde_json::Map<_, _> = chats
+    let of = |id: &str, waiting: &[Queued]| -> Vec<Value> {
+        let is_there = |item: &Queued| waiting.iter().any(|other| other.id == item.id);
+        let taken = taken
+            .iter()
+            .filter(|(chat, item)| chat == id && !is_there(item));
+        let taken = taken.map(|(_, item)| item);
+        taken.chain(waiting).map(|item| json!(item)).collect()
+    };
+    let mut kept: serde_json::Map<_, _> = chats
         .iter()
         .map(|chat| {
-            let kept = json!({"held": chat.is_held, "items": chat.items});
+            let kept = json!({"held": chat.is_held, "items": of(&chat.id, &chat.items)});
             (chat.id.clone(), kept)
         })
         .collect();
+    for (chat, _) in taken {
+        if !kept.contains_key(chat) {
+            let items = json!({"held": false, "items": of(chat, &[])});
+            kept.insert(chat.clone(), items);
+        }
+    }
     let kept = json!({"version": VERSION, "chats": kept});
     files::write(file, pyjson::dumps(&kept).as_bytes())
 }
@@ -750,7 +845,9 @@ mod tests {
         assert_eq!(queues.remove("me", CHAT, &format!("{:032x}", 1)), None);
         // What is kept is the same for the next start, but for who queued it.
         let again = folder.queues();
-        assert_eq!(words(&again, CHAT), words(&queues, CHAT));
+        let mut kept = vec!["two".to_owned()]; // it was taken, and nothing else has it yet
+        kept.extend(words(&queues, CHAT));
+        assert_eq!(words(&again, CHAT), kept);
         assert_eq!(again.pop("me", CHAT, true), None);
         assert_eq!(again.view("me", CHAT)["held"], true);
         assert!(!again.has("me", CHAT) && !again.expects("me", CHAT));
@@ -778,8 +875,10 @@ mod tests {
             .unwrap();
         let taken = queues.pop("me", CHAT, false).unwrap();
         assert!(!queues.has("me", CHAT) && queues.expects("me", CHAT));
+        let kept = |queues: &Queues| words(queues, CHAT).len();
+        assert_eq!(kept(&folder.queues()), 1); // for a crash before the request has a file
+        queues.began("me", "run", taken.clone(), true);
         assert!(!queues.file("me").exists());
-        queues.began("me", "run", taken.clone());
         queues.started("me", CHAT);
         assert!(!queues.expects("me", CHAT));
         assert_eq!(queues.finished("another", "run"), None);
@@ -833,16 +932,16 @@ mod tests {
             .add("me", CHAT, item("later", 9, "s"), Place::Last)
             .unwrap();
         let back = || vec![item("added", 2, "s"), item("sent", 1, "s")];
-        assert_eq!(queues.give_back("me", CHAT, back(), true), 0);
+        assert_eq!(queues.give_back("me", CHAT, back(), &[], true), 0);
         assert_eq!(words(&queues, CHAT), ["sent", "added", "later"]);
         assert_eq!(queues.view("me", CHAT)["held"], true);
         assert_eq!(queues.oldest("me"), None);
-        assert_eq!(queues.give_back("me", OTHER, back(), false), 0);
+        assert_eq!(queues.give_back("me", OTHER, back(), &[], false), 0);
         assert_eq!(queues.oldest("me").as_deref(), Some(OTHER));
-        queues.give_back("me", OTHER, Vec::new(), true);
+        queues.give_back("me", OTHER, Vec::new(), &[], true);
         assert_eq!(queues.view("me", OTHER)["held"], true);
         let many = (0..MOST).map(|at| item("x", 9, &at.to_string())).collect();
-        assert_eq!(queues.give_back("me", CHAT, many, true), 3);
+        assert_eq!(queues.give_back("me", CHAT, many, &[], true), 3);
     }
 
     #[test]

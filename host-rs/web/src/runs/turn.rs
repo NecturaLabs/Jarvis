@@ -160,6 +160,8 @@ pub trait Hears {
     /// Returns once it is on disk, or cannot be: the worker waits for that.
     fn checkpoint(&mut self, state: Box<RawValue>) -> impl Future<Output = ()> + Send;
     fn title(&mut self, title: Title);
+    /// A restart cuts the request: its pages hear nothing more of it, and the next start goes on.
+    fn cut(&mut self);
 }
 
 /// One piece of work under way. When this is dropped the worker stops, and saves nothing.
@@ -188,7 +190,11 @@ impl Work {
     async fn write(&mut self, said: &impl Serialize) -> io::Result<()> {
         let mut line = serde_json::to_vec(said)?;
         line.push(b'\n');
-        timeout(SILENT, self.out.write_all(&line)).await?
+        match timeout(SILENT, self.out.write_all(&line)).await? {
+            // It ended. What it said before that is still to be read, and tells how.
+            Err(error) if is_gone(&error) => Ok(()),
+            written => written,
+        }
     }
 
     /// The next line that says more than that the worker is there. Whoever stops waiting for it loses
@@ -230,7 +236,11 @@ impl Work {
                 _ = pings.tick() => self.write(&Tells::Here).await?,
                 () = ticket.stop.wait(), if !is_stopped => {
                     is_stopped = true;
-                    self.write(&Tells::Stop(ticket.told())).await?;
+                    let told = ticket.told();
+                    if told.cut {
+                        hears.cut(); // before the worker can say that it stopped
+                    }
+                    self.write(&Tells::Stop(told)).await?;
                 }
                 () = ticket.turn(), if wants => {
                     (wants, ahead) = (false, None);
@@ -320,6 +330,12 @@ impl Work {
     }
 }
 
+/// Whether a socket's other end was closed.
+fn is_gone(error: &io::Error) -> bool {
+    use io::ErrorKind::{BrokenPipe, ConnectionReset};
+    matches!(error.kind(), BrokenPipe | ConnectionReset)
+}
+
 /// Reads a line. An error has only its kind: the line may hold someone's words.
 fn read(line: &[u8]) -> io::Result<Said> {
     parsed(line).map_err(|_| io::ErrorKind::InvalidData.into())
@@ -401,6 +417,8 @@ mod tests {
         fn title(&mut self, title: Title) {
             self.titles.push(title);
         }
+
+        fn cut(&mut self) {}
     }
 
     /// The Python server's end.
@@ -620,6 +638,28 @@ mod tests {
             gone.kind(),
             io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
         ));
+    }
+
+    #[tokio::test]
+    async fn an_end_counts_that_the_worker_told_before_it_took_all() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        let line = Line::new(1);
+        let own = ticket(&line, "own").await;
+        let (inbox, mut heard) = (Inbox::default(), Heard::default());
+        let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+        worker
+            .say(&json!({"say": "event", "kind": "done", "values": {}}))
+            .await;
+        worker
+            .say(&json!({"say": "over", "timings": null, "failed": ""}))
+            .await;
+        worker.say(&json!({"say": "end"})).await;
+        drop(worker);
+        assert!(line.stop("own", "own", "", Manner::default()));
+        let over = work.run(&own, &inbox, &mut heard).await;
+        assert_eq!(over.unwrap().failed, "");
+        assert_eq!(heard.events[0].0, "done");
+        work.rest(&own.stop, &mut heard).await.unwrap();
     }
 
     #[tokio::test]
