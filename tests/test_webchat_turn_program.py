@@ -486,7 +486,7 @@ def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one si
         place(profile, workspace)
 
     def saves(state: dict[str, object]) -> None:
-        told.whole.append(state)
+        told.whole.append(json.loads(json.dumps(state)))  # as it is written
         told.saved.append(_checkpoint(state))
 
     def hears(kind: str) -> Callable[[object], None]:
