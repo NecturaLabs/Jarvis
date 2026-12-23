@@ -3,7 +3,8 @@
 //! It starts with the first question, as a child of this program, with one end of an unnamed pair of
 //! sockets. Each question goes to it with a socket of its own, on which both then talk (`link::Talk`).
 //! It ends when its end of the pair closes: after a minute that nobody used it, or with this program.
-//! One that ends by itself is started anew with the next question, unless that came too often.
+//! One that ends by itself is started anew with the next question, unless that came too often, and one
+//! that says nothing any more is left to end.
 
 use std::{
     collections::HashMap,
@@ -100,6 +101,11 @@ impl Lease {
         lock(&running.used).by += 1;
         Self(Arc::clone(running))
     }
+
+    #[cfg(test)]
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl Drop for Lease {
@@ -131,6 +137,16 @@ impl Reader {
             send(&lease.0.socket, &words, Some(&theirs)).await?;
         }
         Ok((Talk::new(ours)?, lease))
+    }
+
+    /// Has the next question start another one: this one says nothing any more. Whoever still waits
+    /// for it may go on, and it ends once nobody does.
+    pub fn leave(&self, used: &Lease) {
+        lock(&self.state).forget(&used.0);
+        let words = "The reader of pages says nothing any more. The next look-up starts another";
+        Event::new(Level::Error, "program.refused", words)
+            .code("program", "jarvis-reader")
+            .write();
     }
 
     fn running(&self) -> anyhow::Result<Lease> {
@@ -233,10 +249,10 @@ fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn reader(script: &str) -> Reader {
+    pub fn reader(script: &str) -> Reader {
         Reader::new(Told {
             command: ["/bin/sh", "-c", script].map(str::to_owned).to_vec(),
             environment: HashMap::new(),
@@ -244,7 +260,7 @@ mod tests {
         })
     }
 
-    fn question(args: &Map<String, Value>) -> Question<'_> {
+    pub fn question(args: &Map<String, Value>) -> Question<'_> {
         Question::LookUp {
             request: "1",
             profile: "2",

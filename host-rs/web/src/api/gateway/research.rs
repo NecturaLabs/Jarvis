@@ -21,7 +21,11 @@ use jarvis_tools_web::wire::Later;
 use regex_lite::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::{sync::Semaphore, task::spawn_blocking, time::timeout};
+use tokio::{
+    sync::Semaphore,
+    task::spawn_blocking,
+    time::{error::Elapsed, timeout},
+};
 
 use super::{model::Trouble, recent::Recent};
 use crate::{
@@ -386,12 +390,9 @@ impl Api {
             judged: judge.is_some(),
         };
         let judge = judge.as_ref().map(|(judge, _)| judge);
-        let asked = async {
-            let (talk, _used) = timeout(ANSWER, set.reader.ask(&question)).await??;
-            found(talk, judge).await
-        };
         // It may have asked somebody, so nobody else may take it up.
-        let (mut said, text) = asked.await.unwrap_or_default();
+        let asked = asked_of(&set.reader, &question, judge).await;
+        let (mut said, text) = asked.unwrap_or_default();
         if let Some(status) = said["status"].as_u64() {
             let status = u16::try_from(status).ok();
             let status = status.and_then(|status| StatusCode::from_u16(status).ok());
@@ -438,6 +439,22 @@ impl Api {
         let judge = Judge::new(Arc::new(line), Arc::new(heard));
         Ok(Some((judge, listed)))
     }
+}
+
+/// Has the reader look something up. One that says nothing any more gets no further question.
+async fn asked_of(
+    reader: &Reader,
+    question: &reader::Question<'_>,
+    judge: Option<&Judge>,
+) -> anyhow::Result<(Value, String)> {
+    let (talk, used) = timeout(ANSWER, reader.ask(question)).await??;
+    let found = found(talk, judge).await;
+    if let Err(why) = &found
+        && why.is::<Elapsed>()
+    {
+        reader.leave(&used);
+    }
+    found
 }
 
 /// What the reader found, with its text. It hears where a page may lead it.
@@ -623,6 +640,28 @@ mod tests {
             said.unwrap(),
             (json!({"ok": true, "bytes": 5}), "Tides".into())
         );
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_hangs_is_replaced_and_one_that_only_fails_is_not() {
+        // The one hears its first packet and says nothing. The other hangs up on each question.
+        let drops = "exec python3 -Ic 'import socket\nlink = socket.socket(fileno=0)\n\
+                     while link.recv(65536): pass'";
+        for (script, is_replaced) in [("exec sleep 600", true), (drops, false)] {
+            let reader = reader::tests::reader(script);
+            let args = Map::new();
+            let question = reader::tests::question(&args);
+            let (_talk, first) = reader.ask(&question).await.unwrap();
+            if is_replaced {
+                tokio::time::pause(); // and goes on by itself while everybody waits
+            }
+            assert!(asked_of(&reader, &question, None).await.is_err());
+            if is_replaced {
+                tokio::time::resume();
+            }
+            let (_talk, next) = reader.ask(&question).await.unwrap();
+            assert_eq!(!first.is_same(&next), is_replaced);
+        }
     }
 
     #[tokio::test(start_paused = true)]
