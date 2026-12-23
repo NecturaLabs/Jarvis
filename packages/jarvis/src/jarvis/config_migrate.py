@@ -130,7 +130,8 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "ask_timeout_s",
         "history_size",
     ),
-    "audio": ("pc_audio_cooldown_s",),  # requests queue instead
+    # Requests queue instead of the one; the speech process is always used.
+    "audio": ("pc_audio_cooldown_s", "speech_process"),
     "webchat": ("engine", "engine_accounts"),  # the Rust engine answers everyone
 }
 

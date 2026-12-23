@@ -73,6 +73,7 @@ from jarvis_host.cli import units as cli_units
 from jarvis_host.logview import LogView, format_entry
 from jarvis_host.pc.hearing import Listening, PcAudioAuthority, saved_authority
 from jarvis_host.services import strata_profile_file
+from jarvis_host.speechproc import remote
 from jarvis_host.spotify.auth import SCOPES
 from jarvis_host.voice import PcListener
 from jarvis_host.wakeclips import WakeClips
@@ -768,10 +769,11 @@ def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_wher
 
     (Path.home() / ".t3").mkdir()
 
-    def which(name: str) -> str:
+    def which(name: str, **_how: object) -> str:
         return f"/opt/bin/{name}"
 
     monkeypatch.setattr(cli_doctor.shutil, "which", which)
+    monkeypatch.setattr(cli_doctor, "unit_state", lambda _unit: "inactive")
     cli.main(["doctor"])
 
     said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
@@ -1821,7 +1823,10 @@ def test_setup_writes_the_config_profile_and_units_under_the_home(
     assert (home / "config" / "systemd" / "user" / "jarvis.service").is_file()
     assert (home / "config" / "jarvis-host" / "strata-profile.json").is_file()
     assert (home / "state" / "jarvis-host" / "strata.env").is_file()
-    assert calls == [["systemctl", "--user", "daemon-reload"]]
+    assert calls == [
+        ["systemctl", "--user", "enable", "jarvis-speech.service"],
+        ["systemctl", "--user", "daemon-reload"],
+    ]
     assert "next: jarvisctl spotify-login" in capsys.readouterr().out
 
 
@@ -1954,8 +1959,9 @@ def test_setup_with_enable_clears_a_failed_state_before_starting_the_units(
 
     assert main(["setup", "--run-config", str(run), "--enable"]) == 0
 
-    units = ["jarvis-strata.service", "jarvis.service"]
+    units = ["jarvis-strata.service", "jarvis.service", "jarvis-speech.service"]
     assert calls == [
+        ["systemctl", "--user", "enable", "jarvis-speech.service"],
         ["systemctl", "--user", "daemon-reload"],
         ["systemctl", "--user", "reset-failed", *units],
         ["systemctl", "--user", "enable", "--now", *units],
@@ -1969,12 +1975,7 @@ def test_setup_fails_when_only_the_speech_unit_is_not_taken(
     monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 1)
     run = engine_run_config(home)
     install_engine(home / "data")
-    config.save(
-        config.Config(
-            strata=config.StrataConfig(vram_reserve_mib=12000),
-            audio=config.AudioConfig(speech_process=True),
-        )
-    )
+    config.save(config.Config(strata=config.StrataConfig(vram_reserve_mib=12000)))
 
     assert main(["setup", "--run-config", str(run)]) == 1
 
@@ -2904,12 +2905,12 @@ def test_a_failure_before_the_loop_runs_leaves_no_status_reader_behind(
 def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
     monkeypatch: pytest.MonkeyPatch, *, phoneme_map: bool
 ) -> None:
-    made: list[tuple[object, ...]] = []
+    made: list[tuple[config.Config, bool]] = []
 
-    def synthesizer(*args: object, **kwargs: object) -> None:
-        made.append((*args, kwargs))
+    def synthesizer(cfg: config.Config, _language: object, *, load: bool) -> None:
+        made.append((cfg, load))
 
-    monkeypatch.setattr(audio_module, "make_synthesizer", synthesizer)
+    monkeypatch.setattr(remote, "synthesizer", synthesizer)
 
     def speaker(*_args: object, **_kwargs: object) -> None:
         return None
@@ -2919,22 +2920,7 @@ def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
 
     cli_run._speaker(cfg)  # the helper that builds the speaker from config
 
-    ((_data, voice, speed, options),) = made
-    assert isinstance(options, dict)
-    kwargs = cast("dict[str, object]", options)
-    language = kwargs.pop("language")
-    assert (voice, speed, kwargs) == (
-        "kokoro:af_heart",
-        1.0,
-        {
-            "phoneme_map": phoneme_map,
-            "fallback_voice": "",
-            "bluetts": cfg.audio.bluetts,
-            "pockettts": cfg.audio.pockettts,
-        },
-    )
-    assert callable(language)
-    assert not language()  # English until set_persona chooses another language
+    assert made == [(cfg, False)]  # the speech process is told all of `[audio]`
 
 
 def test_the_lock_screen_is_not_asked_about_while_listening_there_is_on(
@@ -3790,8 +3776,9 @@ def _fake_jarvis(monkeypatch: pytest.MonkeyPatch, heard: str) -> list[config.Con
         return heard
 
     def transcribers(
-        cfg: config.Config, _hint: Callable[[], str], _settings_file: str = ""
+        cfg: config.Config, _hint: Callable[[], str], _settings_file: str = "", *, removal: object
     ) -> tuple[object, object]:
+        assert removal is cli_run.own_noise_removal  # it is scored with nothing else running
         given.append(cfg)
         return transcribe, transcribe
 
@@ -4034,7 +4021,7 @@ def _doctor_with_tools(
 ) -> list[str]:
     real = shutil.which
 
-    def which(name: str) -> str | None:
+    def which(name: str, **_how: object) -> str | None:
         return None if name in missing else real(name)
 
     monkeypatch.setattr(cli_doctor.shutil, "which", which)
@@ -4102,7 +4089,7 @@ def _doctor_with_agent_browser(
     """Run doctor with agent-browser on PATH and no system Chrome, Chromium or Brave."""
     real = shutil.which
 
-    def which(name: str) -> str | None:
+    def which(name: str, **_how: object) -> str | None:
         if name == "agent-browser":
             return "/usr/bin/agent-browser"
         if "chrom" in name or "brave" in name:

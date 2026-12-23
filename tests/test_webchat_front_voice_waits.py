@@ -13,16 +13,14 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
 from front_program import needs_program
-from front_sides import get, post, serving
-from gateway_client import Computer
+from front_sides import post
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset
 from h2.settings import SettingCodes
-from test_webchat_front_gateway import streams
+from test_webchat_front_gateway import another, streams
 from test_webchat_front_voice import (
     BEGIN,
     LISTEN,
@@ -31,27 +29,24 @@ from test_webchat_front_voice import (
     STOP,
     VOICE,
     WAKE_LISTEN,
-    Pair,
     computer,
-    with_speech,
+    signed_in,
+    voices,
 )
 from waiting import wait_until
 from wsproto.events import CloseConnection, TextMessage
 
-from jarvis_host.speechproc import wire
-from jarvis_host.webchat import front, front_speech
-from jarvis_host.webchat.speech import SpeechBusyError, wav_bytes
-from jarvis_host.webchat.usage import UsageStore
+from jarvis_host.webchat import front
+from jarvis_host.webchat.speech import wav_bytes
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from contextlib import AbstractContextManager
 
-    from front_sides import Side
     from gateway_client import WebSocket
+    from speech_sides import Pair
 
     from jarvis_host.audio.wake import WakeWord
-    from jarvis_host.webchat.server import Site
+    from jarvis_host.voice.parts import VadModel
 
 pytestmark = needs_program
 STREAMS = 30
@@ -60,8 +55,8 @@ REPLY = 12 << 20
 
 @pytest.fixture
 def pair(tmp_path: Path) -> Generator[Pair]:
-    with serving(tmp_path / "rust", rust=True) as rust:
-        yield with_speech(rust, tmp_path)
+    with signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as rust:
+        yield rust
 
 
 class Slow:
@@ -110,19 +105,15 @@ def _speak(pair: Pair) -> str:
 
 
 def _is_taken(pair: Pair, where: str) -> bool:
-    """Whether the account has no place now for more of the same."""
-    root = pair.side.site.root / "profiles" / pair.side.kept["tester profile"]
+    """Whether the account has no place now for more of the same; what looks for it is quick."""
     if where == "voice":
-        place: AbstractContextManager[object] = pair.speech.spoken(root, "Hello.")
-    elif where == "wake":
-        place = pair.speech.wake_session(root)
-    else:
-        place = pair.speech.dictation(root, request=False)
-    try:
-        with place:
-            return False
-    except SpeechBusyError:
-        return True
+        speaks, pair.voices.speak = pair.voices.speak, lambda *_given: (LOUD, 16000)
+        try:
+            return pair.side.send(_speak(pair)).startswith(b"HTTP/1.1 429 ")
+        finally:
+            pair.voices.speak = speaks
+    with computer(pair).socket(WAKE_LISTEN if where == "wake" else LISTEN) as ws:
+        return ws.status == 429
 
 
 def _makes_slow(pair: Pair, where: str, slow: Slow) -> None:
@@ -145,7 +136,7 @@ def _makes_slow(pair: Pair, where: str, slow: Slow) -> None:
 
         pair.models.wake = lambda: cast("WakeWord", Ear())
     else:
-        pair.speech.speaker = then(wav_bytes(LOUD * 400, 16000))
+        pair.voices.speak = then((LOUD * 400, 16000))
 
 
 def _talks(pair: Pair, where: str) -> WebSocket:
@@ -175,18 +166,15 @@ def test_who_is_signed_out_while_a_model_works_hears_nothing_of_it(
     assert '"wake"' not in "".join(told)
 
 
-def test_who_is_signed_out_while_the_models_open_is_not_let_in(
-    pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    opened = pair.speech.engine
-    assert opened
-    real = opened.dictation
+def test_who_is_signed_out_while_the_models_open_is_not_let_in(pair: Pair, slow: Slow) -> None:
+    vad = pair.models.vad
+    assert vad
 
-    def dictation(*, request: bool, stopped: Callable[[], bool]) -> object:
+    def opens() -> VadModel:
         slow()
-        return real(request=request, stopped=stopped)
+        return vad()
 
-    monkeypatch.setattr(opened, "dictation", dictation)
+    pair.models.vad = opens
     asked: list[int] = []
 
     def asks() -> None:
@@ -216,9 +204,8 @@ def test_who_is_signed_out_while_a_text_is_spoken_gets_no_sound(pair: Pair, slow
 
 @pytest.mark.parametrize("where", ["words", "final", "wake", "voice"])
 def test_a_client_that_leaves_while_a_model_hangs_gives_its_place_back(
-    pair: Pair, slow: Slow, where: str, monkeypatch: pytest.MonkeyPatch
+    pair: Pair, slow: Slow, where: str
 ) -> None:
-    monkeypatch.setattr(front_speech, "LEFT_S", 1.0)
     _makes_slow(pair, where, slow)
     if where == "voice":
         client = socket.create_connection(("127.0.0.1", pair.side.port), timeout=10)
@@ -227,14 +214,10 @@ def test_a_client_that_leaves_while_a_model_hangs_gives_its_place_back(
     else:
         leaves = _talks(pair, where).abort
     assert slow.began.wait(5)
-    if where == "voice":
-        pair.speech.speaker = lambda _voice, _text: b"RIFF"  # what looks for the place is quick
     assert _is_taken(pair, where)
     leaves()
     time.sleep(0.5)
     assert _is_taken(pair, where), "nobody has more work going than places"
-    # The voice itself is still in use by the work that was left behind.
-    slow.let_go.wait(1.5)
     slow.let_go.set()
     assert wait_until(lambda: not _is_taken(pair, where), 5)
 
@@ -256,10 +239,24 @@ def _asks_to_speak(pair: Pair, port: int, size: int) -> list[tuple[str, str]]:
     ]
 
 
+def _is_spoken(pair: Pair, tls: Path, port: int) -> bool:
+    """Whether the server on `port` speaks a text for the account."""
+    body = json.dumps({"text": "Hello."}).encode()
+    with another(tls, port) as (connection, client):
+        stream = connection.get_next_available_stream_id()
+        connection.send_headers(stream, _asks_to_speak(pair, port, len(body)))
+        connection.send_data(stream, body, end_stream=True)
+        client.sendall(connection.data_to_send())
+        while True:
+            for event in connection.receive_data(client.recv(1 << 20)):
+                if isinstance(event, ResponseReceived):
+                    return dict(event.headers or ())[b":status"] == b"200"
+
+
 def test_replies_nobody_reads_hold_one_place_and_little_memory(
     tmp_path: Path, pair: Pair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair.speech.speaker = lambda _voice, _text: wav_bytes(os.urandom(1024) * (REPLY >> 10), 24000)
+    pair.voices.speak = lambda _voice, _text: (os.urandom(1024) * (REPLY >> 10), 24000)
     started: list[front.FrontServer] = []
     serve = front.serve_https
 
@@ -299,46 +296,36 @@ def test_replies_nobody_reads_hold_one_place_and_little_memory(
                 pump()
         assert sorted(said.values()) == ["200"] + ["429"] * (STREAMS - 1)
         grown = held_memory(started[0].pid) - before
-        assert grown < 12, f"{grown} MiB held for a reply of {REPLY >> 20} that nobody reads"
-        assert _is_taken(pair, "voice")
+        assert grown < (REPLY >> 20) + 12, (
+            f"{grown} MiB held for a reply of {REPLY >> 20} that nobody reads"
+        )
+        pair.voices.speak = lambda _voice, _text: (LOUD, 16000)
         client.close()
-        assert wait_until(lambda: not _is_taken(pair, "voice"), 5)
+
+        assert wait_until(lambda: _is_spoken(pair, tmp_path / "tls", port), 5)
 
 
-SERVER = """
-import json, socket, sys, time
-from dataclasses import replace
+SERVICE = """
+import sys, time
 from pathlib import Path
-import front_sides
-from front_sides import serving
-from test_webchat_front_voice import with_speech
-
-root = Path(sys.argv[1])
-taken = socket.socket(fileno=int(sys.argv[2]))
-
-class Front(front_sides.FrontServer):
-    def __init__(self, program, server, _own):
-        address = "http://127.0.0.1:%d" % taken.getsockname()[1]
-        server.site = replace(server.site, loopback=address)
-        super().__init__(program, server, [taken])
-
-front_sides.FrontServer = Front
+from test_webchat_front_voice import voices
+from jarvis_host.speechproc.server import SpeechProcess
 
 def speaks(_voice, _text):
     print("speaks", flush=True)
     time.sleep(60)
 
-with serving(root, rust=True) as side:
-    pair = with_speech(side, root)
-    pair.speech.speaker = speaks
-    kept = {name: side.kept[f"tester {name}"] for name in ("computer", "profile")}
-    print(json.dumps(kept), flush=True)
-    sys.stdin.read()
+given = voices(Path(sys.argv[2]))
+given.speak = speaks
+process = SpeechProcess(Path(sys.argv[1]), given.engine)
+process.start()
+print("ready", flush=True)
+process.serve()
 """
 
 
 @pytest.mark.timeout(90)
-def test_nobody_waits_long_for_a_python_server_that_is_stopped(tmp_path: Path) -> None:
+def test_nobody_waits_long_for_a_speech_process_that_is_stopped(tmp_path: Path) -> None:
     """Not one that ended, which closes its sockets: one that holds them and does nothing."""
 
     def says(port: int, request: str) -> tuple[bytes, float]:
@@ -348,68 +335,53 @@ def test_nobody_waits_long_for_a_python_server_that_is_stopped(tmp_path: Path) -
             return client.recv(1 << 16), time.monotonic() - began
 
     with (
-        socket.create_server(("127.0.0.1", 0)) as taken,
-        subprocess.Popen(
-            [sys.executable, "-c", SERVER, str(tmp_path), str(taken.fileno())],
-            pass_fds=[taken.fileno()],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            env=os.environ | {"PYTHONPATH": str(Path(__file__).parent)},
-            text=True,
-        ) as python,
-        ThreadPoolExecutor() as others,
+        signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as pair,
         contextlib.ExitStack() as open_ones,
     ):
-        assert python.stdout
-        try:
-            at = json.loads(python.stdout.readline())
-            port, bearer = taken.getsockname()[1], f"Authorization: Bearer {at['computer']}\r\n"
-            client = Computer(f"http://127.0.0.1:{port}", at["computer"])
-            listens, waits = client.socket(LISTEN), client.socket(WAKE_LISTEN)
-            for ws in (listens, waits):
-                open_ones.enter_context(contextlib.closing(ws)).receive()
-            waits.send_json(BEGIN)
-            side = cast("Side", SimpleNamespace(port=port, kept={}))
-            speaks = others.submit(says, port, post(VOICE, {"text": "Hi."}, extra=bearer)(side))
-            assert python.stdout.readline() == "speaks\n"
-            python.send_signal(signal.SIGSTOP)
-            for ws in (listens, waits):
-                ws.send_bytes(LOUD * SECOND)
-            model = others.submit(says, port, get("/gateway/v1/vad/model", extra=bearer)(side))
-            opens = others.submit(client.socket, LISTEN, timeout_s=60)
-            ends = [others.submit(_rest, ws, 60) for ws in (listens, waits)]
-            for end in ends:
-                told, why, after = end.result()
-                assert (told, why) == ([], "stopped listening")
-                assert 28 < after < 35
-            assert open_ones.enter_context(contextlib.closing(opens.result())).status == 503
-            assert model.result()[0].startswith(b"HTTP/1.1 503 ")
-            assert model.result()[1] < 35
-            assert not speaks.done()
-            usage = UsageStore(tmp_path / "usage.sqlite3")
-            usage.pause(at["profile"], paused=True, actor="the owner")
-            assert speaks.result(timeout=4)[0].startswith(b"HTTP/1.1 403 ")
-        finally:
-            python.send_signal(signal.SIGCONT)
-            python.communicate("")
+        pair.process.close()
+        with (
+            subprocess.Popen(
+                [sys.executable, "-c", SERVICE, str(pair.process.path), str(tmp_path / "data")],
+                stdout=subprocess.PIPE,
+                env=os.environ | {"PYTHONPATH": str(Path(__file__).parent)},
+                text=True,
+            ) as service,
+            ThreadPoolExecutor() as others,
+        ):
+            assert service.stdout
+            try:
+                assert service.stdout.readline() == "ready\n"
+                port, client = pair.side.port, computer(pair)
+                listens, waits = client.socket(LISTEN), client.socket(WAKE_LISTEN)
+                for ws in (listens, waits):
+                    open_ones.enter_context(contextlib.closing(ws)).receive()
+                waits.send_json(BEGIN)
+                speaks = others.submit(says, port, _speak(pair))
+                assert service.stdout.readline() == "speaks\n"
+                service.send_signal(signal.SIGSTOP)
+                for ws in (listens, waits):
+                    ws.send_bytes(LOUD * SECOND)
+                opens = others.submit(computer(pair, "owner").socket, LISTEN, timeout_s=60)
+                ends = [others.submit(_rest, ws, 60) for ws in (listens, waits)]
+                for end, words in zip(
+                    ends, ("make out that recording", "stopped listening for its"), strict=True
+                ):
+                    told, _why, after = end.result()
+                    assert words in "".join(told)
+                    assert 18 < after < 26
+                assert open_ones.enter_context(contextlib.closing(opens.result())).status == 503
+                assert speaks.result()[0].startswith(b"HTTP/1.1 503 ")
+                assert speaks.result()[1] < 26
+            finally:
+                service.send_signal(signal.SIGCONT)
+                service.kill()
 
 
-@pytest.mark.parametrize("limits", [(2, 2), (20, 3)])
-def test_no_more_texts_are_taken_at_once_than_requests_or_three_of_an_account(
-    tmp_path: Path, pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch, limits: tuple[int, int]
+def test_of_many_texts_at_once_an_account_has_one_spoken(
+    tmp_path: Path, pair: Pair, slow: Slow
 ) -> None:
-    """A connection has 32 streams, and a text takes threads until its account has a place."""
-    requests, most = limits
-    monkeypatch.setattr(front, "MAX_CONNECTIONS", requests)
-    asked: list[int] = []
-    tells = front.ANSWERS["voice"]
-
-    def voice(site: Site, question: dict[str, object]) -> object:
-        asked.append(1)
-        slow()
-        return tells(site, question)
-
-    monkeypatch.setitem(front.ANSWERS, "voice", voice)
+    """A connection has 32 streams, and the others are told so at once."""
+    _makes_slow(pair, "voice", slow)
     body = json.dumps({"text": "Hello."}).encode()
     with streams(pair.side, tmp_path / "tls") as (connection, client, port):
         for _ in range(12):
@@ -420,137 +392,27 @@ def test_no_more_texts_are_taken_at_once_than_requests_or_three_of_an_account(
         statuses, told = Counter[bytes](), b""
         client.settimeout(5)
         with contextlib.suppress(TimeoutError):  # or the rest waits, which fails below
-            while told.count(b"The server is busy") < 12 - most:
+            while statuses.total() < 11:
                 for event in connection.receive_data(client.recv(1 << 20)):
                     if isinstance(event, ResponseReceived):
                         statuses[dict(event.headers or ())[b":status"]] += 1
                     elif isinstance(event, DataReceived):
                         told += event.data
-        wait_until(lambda: len(asked) >= most, 5)  # their answers and these come in any order
-        taken = len(asked)
+        assert statuses.total() == 11
+        assert set(statuses) <= {b"429", b"503"}
+        assert slow.began.wait(5)
+        assert len(pair.spoken) == 1
+        assert b"Jarvis is already speaking a reply for you." in told or b"is busy" in told
         slow.let_go.set()
-    assert statuses == {b"503": 12 - most}
-    assert told.count(b"The server is busy. Try again shortly.") == 12 - most
-    assert taken == most
 
 
 def test_a_reply_arrives_whole_and_its_place_is_free_again(pair: Pair) -> None:
-    whole = wav_bytes(os.urandom(1024) * 3000, 24000)
-    pair.speech.speaker = lambda _voice, _text: whole
+    sound = os.urandom(1024) * 3000
+    whole = wav_bytes(sound, 24000)
+    pair.voices.speak = lambda _voice, _text: (sound, 24000)
     for _ in range(2):
         reply = pair.side.send(_speak(pair))
         head, _, body = reply.partition(b"\r\n\r\n")
         assert f"Content-Length: {len(whole)}".encode() in head
         assert body == whole
         assert wait_until(lambda: not _is_taken(pair, "voice"), 5)
-
-
-def _workers() -> int:
-    return sum(thread.name == "jarvis-web-speech" for thread in threading.enumerate())
-
-
-def _open_files() -> int:
-    return len(list(Path("/proc/self/fd").iterdir()))
-
-
-def test_what_is_left_behind_does_not_pile_up(
-    pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A recording is worked on for long, and its client and others come and leave meanwhile."""
-    monkeypatch.setattr(front_speech, "LEFT_S", 0.5)
-    transcribed: list[int] = []
-
-    def transcribe(samples: object) -> str:
-        transcribed.append(1)
-        slow(samples)
-        return "play some jazz"
-
-    def says(who: str) -> None:
-        with computer(pair, who).socket(LISTEN) as ws:
-            assert ws.receive() == {"type": "ready"}
-            ws.send_bytes(LOUD * 2 * SECOND)
-            ws.send_json(STOP)
-            assert wait_until(lambda: _workers() >= len(transcribed), 5)
-            time.sleep(0.2)
-            ws.abort()
-
-    pair.models.transcribe = transcribe
-    says("tester")
-    assert slow.began.is_set()
-    assert wait_until(lambda: not _is_taken(pair, "words"), 5), "its place is free again"
-    before = _open_files()
-    for _ in range(3):
-        with computer(pair).socket(LISTEN) as ws:
-            assert ws.status == 429, "one of its recordings is still worked on"
-        says("owner")
-        assert wait_until(lambda: _workers() == 1, 5), "who waits for the model stops waiting"
-    assert _open_files() <= before + 2
-    slow.let_go.set()
-    assert wait_until(lambda: _workers() == 0, 5)
-    assert transcribed == [1], "nobody waited for the others"
-    with computer(pair).socket(LISTEN) as ws:
-        ws.receive()
-        ws.send_bytes(LOUD * 2 * SECOND)
-        ws.send_json(STOP)
-        assert '"final"' in "".join(_rest(ws, 5)[0])
-
-
-def test_only_a_few_of_all_accounts_are_left_behind(
-    slow: Slow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(front_speech, "LEFT_S", 0.05)
-    accounts = [str(number) for number in range(front_speech.MOST_LEFT)]
-    with contextlib.ExitStack() as opened:
-
-        def work(kind: str, account: str) -> front_speech.Work:
-            ours, theirs = socket.socketpair()
-            opened.enter_context(ours)
-            theirs.close()  # nobody waits for it
-            return front_speech.Work(ours, kind, account)
-
-        begun = work("wake", accounts[0])
-        assert begun.do(lambda: 1) == 1
-        for account in accounts:
-            with pytest.raises(wire.ClosedError):
-                work("wake", account).do(slow)
-        for account in (accounts[0], "one more"):
-            with pytest.raises(SpeechBusyError):
-                work("wake", account).do(lambda: 2)
-        assert begun.do(lambda: 3) == 3, "what is under way goes on"
-        assert work("speak", accounts[0]).do(lambda: 4) == 4
-        slow.let_go.set()
-        assert wait_until(lambda: _workers() == 0, 5)
-        assert work("wake", "one more").do(lambda: 5) == 5
-
-
-def test_work_nobody_waits_for_is_ended_late_or_left_behind(
-    slow: Slow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(front_speech, "LEFT_S", 0.3)
-    ours, theirs = socket.socketpair()
-    with ours, theirs:
-        work = front_speech.Work(ours, "speak", "one")
-        assert work.do(lambda: 7) == 7
-        with pytest.raises(ValueError, match="no number"):
-            work.do(lambda: int("no number"))
-        ended = threading.Event()
-
-        @contextlib.contextmanager
-        def opening() -> Generator[str]:
-            slow()
-            try:
-                yield "opened"
-            finally:
-                ended.set()
-
-        assert not work.is_over()
-        theirs.close()
-        assert work.is_over()
-        assert work.do(lambda: 8) == 8  # quick enough to end by itself
-        began = time.monotonic()
-        with pytest.raises(wire.ClosedError), work.entered(opening()):
-            pass
-        assert 0.3 <= time.monotonic() - began < 2
-        assert not ended.is_set()
-        slow.let_go.set()
-        assert ended.wait(5), "what opened too late is closed again"

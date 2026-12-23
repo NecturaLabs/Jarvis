@@ -1,6 +1,6 @@
-"""What the page's own voice addresses answer, for this server and for the Rust program.
+"""What the page's own voice addresses answer, for this server; `jarvis-web` says the same.
 
-`server.py` answers with these itself, and `front_speech.py` gives them to `jarvis-web`.
+They go with this server: the Rust program has its own (`host-rs/web/src/speech`).
 """
 
 from __future__ import annotations
@@ -11,23 +11,23 @@ from typing import TYPE_CHECKING, Final
 
 from jarvis import contract
 from jarvis_host.webchat import runs
-from jarvis_host.webchat.speech import HERE, WAV, SpeechBusyError, SpeechError, reason
+from jarvis_host.webchat.speech import WAV, SpeechBusyError, SpeechError, reason
 from jarvis_host.webchat.workspace_api import Answer
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.speech import Speech, Worker
+    from jarvis_host.webchat.speech import Speech
 
 LOG = logging.getLogger(__name__)
 SAID: Final = contract.TEXTS["voice"]
 
 
-def transcribed(speech: Speech, root: Path, data: bytes, worker: Worker = HERE) -> Answer:
+def transcribed(speech: Speech, root: Path, data: bytes) -> Answer:
     """Turn a recording into words and keep it until its request is sent."""
     try:
-        words, clip = speech.hear(root, data, worker)
+        words, clip = speech.hear(root, data)
     except ValueError:
         return Answer.error(HTTPStatus.BAD_REQUEST, SAID["length"])
     except SpeechBusyError:
@@ -43,36 +43,34 @@ def not_kept(why: OSError) -> Answer:
     return Answer.error(HTTPStatus.INTERNAL_SERVER_ERROR, SAID["not_kept"])
 
 
-def sample(speech: Speech | None, voice: str, worker: Worker = HERE) -> Answer:
+def sample(speech: Speech | None, voice: str) -> Answer:
     """Speak a few words in one of the owner's own voices."""
     if speech is None:
         return Answer.error(HTTPStatus.NOT_FOUND, SAID["no_samples"])
     try:
-        return Answer(HTTPStatus.OK, data=speech.preview_voice(voice, worker), mime=WAV)
+        return Answer(HTTPStatus.OK, data=speech.preview_voice(voice), mime=WAV)
     except SpeechBusyError:
         return Answer.error(HTTPStatus.TOO_MANY_REQUESTS, SAID["speaking"])
     except SpeechError:
         return Answer.error(HTTPStatus.NOT_FOUND, SAID["no_sample"])
 
 
-def whole_reply(
-    speech: Speech, root: Path, session: str, text: str, worker: Worker = HERE
-) -> Answer:
+def whole_reply(speech: Speech, root: Path, session: str, text: str) -> Answer:
     """Speak a saved reply as one recording."""
     try:
-        return Answer(HTTPStatus.OK, data=speech.say(root, session, text, worker), mime=WAV)
+        return Answer(HTTPStatus.OK, data=speech.say(root, session, text), mime=WAV)
     except SpeechBusyError:
         return Answer.error(HTTPStatus.TOO_MANY_REQUESTS, SAID["speaking"])
     except SpeechError:
         return Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, SAID["unspoken"])
 
 
-def read_aloud(  # ruff: ignore[too-many-parameters] - who reads what, and how
-    speech: Speech, root: Path, session: str, text: str, *, opus: bool, worker: Worker = HERE
+def read_aloud(
+    speech: Speech, root: Path, session: str, text: str, *, opus: bool
 ) -> Generator[bytes]:
     """Give a saved reply's speech as the page's events, each as soon as it is there."""
     try:
-        for piece in speech.reply_audio(root, session, text, opus=opus, worker=worker):
+        for piece in speech.reply_audio(root, session, text, opus=opus):
             yield runs.event_line({"type": "audio", **piece})
     except SpeechBusyError:
         yield runs.event_line({"type": "error", "error": SAID["speaking"]})

@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 STRATA_UNIT = "jarvis-strata.service"
 JARVIS_UNIT = "jarvis.service"
-SPEECH_UNIT = "jarvis-speech.service"  # with `audio.speech_process`
+SPEECH_UNIT = "jarvis-speech.service"  # wherever Jarvis listens or serves its web chat
 UPDATE_TIMER, UPDATE_UNIT = "jarvis-update.timer", "jarvis-update.service"
 UPDATE_UV_ENV = "JARVIS_UPDATE_UV"
 WEBCHAT_UNIT = "jarvis-webchat.service"  # written by whoever serves the web chat, not by Jarvis

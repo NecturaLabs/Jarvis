@@ -7,6 +7,7 @@
 use std::{
     io::{self, Read as _, Write as _},
     os::fd::OwnedFd,
+    path::Path,
 };
 
 use http::StatusCode;
@@ -159,6 +160,20 @@ fn shown(voice: &Voice) -> Value {
     })
 }
 
+/// The settings of the account whose folder is `profile`, if they can be read.
+pub fn settings_in(profile: &Path) -> Option<Map<String, Value>> {
+    settings_file(profile, &Folders::of_user()?).ok()
+}
+
+fn settings_file(profile: &Path, folders: &Folders) -> Result<Map<String, Value>, Wrong> {
+    let folder = Inside::open(profile, "config/jarvis");
+    let text = match folder {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        folder => File { folder: folder? }.text()?,
+    };
+    Ok(parse(&text, folders)?.values)
+}
+
 impl Api {
     /// Every voice there is to choose from.
     fn voices(&self) -> impl Iterator<Item = Voice> {
@@ -173,23 +188,10 @@ impl Api {
         }
     }
 
-    fn settings_file(
-        &self,
-        user: &Identity,
-        folders: &Folders,
-    ) -> Result<Map<String, Value>, Wrong> {
-        let folder = Inside::open(&self.folder_of(user), "config/jarvis");
-        let text = match folder {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            folder => File { folder: folder? }.text()?,
-        };
-        Ok(parse(&text, folders)?.values)
-    }
-
     pub(super) fn profile(&self, _: &Asked<'_>, user: &Identity) -> Answer {
         let folders = Folders::of_user().ok_or(super::Halt::HandOn)?;
         let usual = parse("", &folders).map_err(|_| super::Halt::HandOn)?.values;
-        let Ok(settings) = self.settings_file(user, &folders) else {
+        let Ok(settings) = settings_file(&self.folder_of(user), &folders) else {
             let words = SAID.at("unread").words();
             return Ok(Said::error(StatusCode::CONFLICT, words));
         };

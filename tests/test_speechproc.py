@@ -27,12 +27,13 @@ from jarvis_host.speechproc import wire
 from jarvis_host.speechproc.bank import MAX_VOICES, VoiceBank
 from jarvis_host.speechproc.base import NothingSpokenError
 from jarvis_host.speechproc.client import (
+    LostError,
     RemoteEngine,
     SpeechClient,
     SpeechFailedError,
     SpeechProcessError,
 )
-from jarvis_host.speechproc.engine import SpeechEngine
+from jarvis_host.speechproc.engine import MOST_READ, SpeechEngine
 from jarvis_host.speechproc.remote import RemoteKokoro, cleaner
 from jarvis_host.speechproc.server import (
     LANES,
@@ -241,6 +242,78 @@ def test_what_is_no_request_ends_its_connection_alone(path: Path, said: bytes) -
         assert other.ask("status")["done"] is True
 
 
+def test_names_come_back_as_they_sound(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("jarvis_host.espeak.sounds", lambda name: name.lower() * 600)
+    names = ["Neil", "Kneel \0 \u05d0"]
+    with serving(path), _client(path) as client:
+        assert client.ask("sounds", {"names": names})["sounds"] == [
+            ("neil" * 600)[: wire.SOUND_CHARS],
+            ("kneel \0 \u05d0" * 600)[: wire.SOUND_CHARS],
+        ]
+        assert client.ask("sounds", {"names": []})["sounds"] == []
+
+
+def test_as_many_names_as_may_be_asked_fit_into_one_answer(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis_host.espeak.sounds", lambda _name: "\u02d0" * 9999)
+    names = ["\U0001d49e" * wire.NAME_CHARS] * wire.MAX_NAMES
+    with serving(path), _client(path) as client:
+        said = client.ask("sounds", {"names": names})["sounds"]
+        assert said == ["\u02d0" * wire.SOUND_CHARS] * wire.MAX_NAMES
+
+
+@pytest.mark.parametrize(
+    "names",
+    [["a"] * (wire.MAX_NAMES + 1), ["a" * (wire.NAME_CHARS + 1)], "Neil", ["Neil", 7], None],
+)
+def test_names_that_are_too_many_too_long_or_none_are_refused(
+    path: Path, monkeypatch: pytest.MonkeyPatch, names: object
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr("jarvis_host.espeak.sounds", asked.append)
+    with serving(path), _client(path) as client:
+        with pytest.raises(OSError):  # ruff: ignore[pytest-raises-too-broad] - which kind depends on what is wrong
+            client.ask("sounds", {"names": names})
+        assert not asked
+        assert client.ask("status")["done"] is True
+
+
+def test_names_nobody_waits_for_are_not_worked_out(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked, began, goes_on = list[str](), threading.Event(), threading.Event()
+
+    def sounds(name: str) -> str:
+        asked.append(name)
+        began.set()
+        assert goes_on.wait(10)
+        return name
+
+    monkeypatch.setattr("jarvis_host.espeak.sounds", sounds)
+    with serving(path), _raw(path) as sock:
+        sock.sendall(_hello() + b'{"id":1,"do":"sounds","names":["a","b","c"]}\n')
+        assert _said(sock)["hello"] == wire.NAME
+        assert began.wait(5)
+        sock.sendall(b'{"id":1,"cancel":true}\n')
+        goes_on.set()
+        assert _said(sock) == {"id": 1, "error": "stopped", "message": ""}
+    assert asked == ["a"]
+
+
+def test_names_that_cannot_be_worked_out_are_an_error_and_not_the_end(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def breaks(_name: str) -> str:
+        raise ImportError
+
+    monkeypatch.setattr("jarvis_host.espeak.sounds", breaks)
+    with serving(path), _client(path) as client:
+        with pytest.raises(SpeechFailedError):
+            client.ask("sounds", {"names": ["Neil"]})
+        assert client.ask("status")["done"] is True
+
+
 @pytest.mark.parametrize(
     "hello",
     [{"as": "root"}, {"data_dir": "relative"}, {"audio": {"vad_threshold": 9}}, {"audio": 5}],
@@ -249,6 +322,13 @@ def test_settings_that_are_none_are_refused(path: Path, hello: dict[str, object]
     with serving(path), _raw(path) as sock:
         sock.sendall(_hello(**hello))
         assert _said(sock).get("error") == "refused"
+
+
+def test_a_web_server_from_before_an_update_is_still_answered(path: Path) -> None:
+    """An update restarts this process and not the web server, whose settings may have gone."""
+    with serving(path), _raw(path) as sock:
+        sock.sendall(_hello(audio={"speech_process": True, "speech_speed": 1.5}))
+        assert _said(sock) == {"hello": wire.NAME, "version": wire.VERSION}
 
 
 def test_a_request_over_a_limit_is_refused(
@@ -430,6 +510,72 @@ def test_what_cannot_be_spoken_says_why(path: Path, voice: _Voice) -> None:
         assert engine.speak("hello", "a voice") == (b"hello".ljust(64), RATE)
 
 
+def _read(client: SpeechClient, text: str, **values: object) -> list[object]:
+    """Return what is said of `text`: each word as it comes, and each sentence's length."""
+    told: list[object] = []
+    with client.request("read", {"voice": "a voice", **values}) as asked:
+        if text:
+            asked.send({}, text.encode())
+        asked.send({"end": True})
+        while True:
+            message, pcm = asked.answer()
+            if asked.over:
+                return told
+            told.append(pcm.decode().strip() if pcm else message["said"])
+
+
+@pytest.mark.usefixtures("voice")
+def test_a_text_is_read_aloud_sentence_by_sentence(path: Path) -> None:
+    text = "**One** thing.\n```\nlet x = 1;\n```\n# Another\n"
+    with serving(path), _client(path) as client:
+        read = _read(client, text)
+        assert read == ["One", "thing.", 10, "let", "x", "=", "1;", 10, "Another", 7]
+        assert _read(client, "  \n```\n") == _read(client, "") == []
+        assert _read(client, text.partition("\n")[0] + " *Two.*", whole=True) == [
+            *("One", "thing.", "Two."),
+            15,
+        ]
+        for nothing in ({"whole": True}, {"whole": False}):
+            with pytest.raises(NothingSpokenError):
+                _read(client, "silence", **nothing)
+        with pytest.raises(NothingSpokenError):
+            _read(client, "", whole=True)
+
+
+def test_a_text_is_read_aloud_as_far_as_its_limit(
+    path: Path, voice: _Voice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with serving(path), _client(path) as client:
+        read = _read(client, "word " * 300 + ". " + "again and again. " * 900)
+        lengths = [part for part in read if isinstance(part, int)]
+        assert sum(lengths) == MOST_READ
+        assert len(voice.made) < 900
+        monkeypatch.setattr(wire, "MAX_WRITTEN", 100)
+        with pytest.raises(SpeechFailedError, match="too long"):
+            _read(client, "a" * 101)
+        with client.request("read", {"voice": "a voice"}) as asked:
+            asked.send({}, b"\xff")
+            with contextlib.suppress(LostError):  # it may be told, and gone, by then
+                asked.send({"end": True})
+            with pytest.raises(SpeechProcessError):
+                asked.answer()
+        assert _read(client, "Still here.") == ["Still", "here.", 11]
+
+
+def test_a_text_nobody_listens_to_any_more_is_not_read_on(path: Path, voice: _Voice) -> None:
+    voice.free = False
+    with serving(path), _client(path) as client:
+        with client.request("read", {"voice": "a voice"}) as asked:
+            asked.send({}, b"One. Two. Three. Four.")
+            asked.send({"end": True})
+            voice.gate.release()
+            assert asked.answer()[1].strip() == b"One."
+        voice.free = True
+        voice.gate.release(3)
+        assert _words(client.spoken("again", "a voice")) == ["again"]
+    assert len(voice.made) <= 3, voice.made
+
+
 @pytest.mark.parametrize("lane", ["voice", "web"])
 def test_stopped_speech_stops_within_one_piece(path: Path, voice: _Voice, lane: Lane) -> None:
     voice.free = False
@@ -491,6 +637,28 @@ def test_two_people_take_turns_and_the_voice_goes_first(path: Path, voice: _Voic
             thread.join(5)
             assert not thread.is_alive()
     assert voice.made[2:] == ["j1", "j2", "a2", "b2", "a3"]
+
+
+def test_who_leaves_speech_unread_keeps_nobody_else_waiting(
+    path: Path, voice: _Voice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    more_than_a_socket_holds = b"x" * 4 * wire.MAX_BYTES
+    pieces = voice.pieces
+
+    def long_pieces(text: str, between: Callable[[], None]) -> Iterator[np.ndarray]:
+        for piece in pieces(text, between):
+            long = np.frombuffer(more_than_a_socket_holds, dtype=np.int16)
+            yield long if text.startswith("long") else piece
+
+    monkeypatch.setattr(voice, "pieces", long_pieces)
+    with serving(path), _client(path) as slow, _client(path) as other:
+        unread = slow.spoken("long speech", "a voice")
+        next(unread)  # and no more of it
+        assert wait_until(lambda: voice.made == ["long"])
+        began = time.monotonic()
+        assert _words(other.spoken("hello", "a voice")) == ["hello"]
+        assert time.monotonic() - began < wire.WRITE_S / 2
+        cast("Generator[object]", unread).close()
 
 
 def test_a_long_request_says_that_it_is_worked_on(
@@ -784,7 +952,7 @@ def test_the_noise_removal_is_loaded_only_when_it_is_wanted(
     monkeypatch.setattr("jarvis_host.speechproc.engine.for_hearing", asked.append)
     monkeypatch.setattr("jarvis_host.speechproc.remote.shared", lambda *_: pytest.fail("itself"))
     monkeypatch.setattr("jarvis_host.audio.transcribe", lambda *_args, **_more: "some words")
-    audio = AudioConfig(speech_process=True, clean_speech=wanted)
+    audio = AudioConfig(clean_speech=wanted)
     client = SpeechClient(Config(audio=audio, data_dir=tmp_path), "web", path)
     with serving(path), contextlib.closing(client):
         assert RemoteEngine(client).hear(SOUND) == "some words"
@@ -993,9 +1161,9 @@ def test_the_voice_services_voice_stays_loaded_however_many_the_web_asks_for(
 def test_the_web_server_loads_no_speech_stack() -> None:
     code = (
         "import sys, jarvis_host.webchat.__main__\n"
-        "from jarvis.config import AudioConfig, Config\n"
+        "from jarvis.config import Config\n"
         "from jarvis_host.webchat.speech import Speech\n"
-        "speech = Speech(Config(audio=AudioConfig(speech_process=True)))\n"
+        "speech = Speech(Config())\n"
         "speech.warm(), speech.can_speak(), speech.hearing(), speech.wake_available()\n"
         "found = {m.split('.')[0] for m in sys.modules} & {'numpy', 'onnxruntime', 'piper_tts'}\n"
         "stack = ('audio.', 'voice.', 'kokoro', 'bluetts', 'pockettts', 'rvc')\n"

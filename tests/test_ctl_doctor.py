@@ -496,7 +496,7 @@ def test_it_says_when_the_speech_process_does_not_answer(
     state: Path, environment: Path, units: Units, answers: bool
 ) -> None:
     units("active", "inactive")
-    keep_file(paths.config_file(), f'data_dir = "{state}"\n[audio]\nspeech_process = true\n')
+    keep_file(paths.config_file(), f'data_dir = "{state}"\n')
     speech = contract.doctor()["speech"]
     asked: list[bytes] = []
     paths.runtime_dir().mkdir(parents=True, exist_ok=True)

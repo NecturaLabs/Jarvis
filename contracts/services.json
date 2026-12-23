@@ -301,7 +301,7 @@
     "setup_other_mode": "{mode} mode's expert profile was not started: {why}",
     "setup_unit": "could not {what} {unit}; run setup again",
     "setup_units": "systemd could not {what} user units; check jarvisctl logs",
-    "speech_gone": "the speech process is gone; `jarvisctl restart` has Jarvis load the voices itself",
+    "speech_gone": "the speech process is gone: this computer only serves the model",
     "spotify_next": "next: jarvisctl spotify-login",
     "workspace_unusable": "files.workspace {folder} {why}; fix that or point it elsewhere",
     "record_unread": "cannot read the install record: {why}",

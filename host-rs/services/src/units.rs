@@ -41,7 +41,7 @@ use crate::{
 
 pub const STRATA: &str = "jarvis-strata.service";
 pub const JARVIS: &str = "jarvis.service";
-/// With `audio.speech_process`.
+/// Wherever Jarvis listens or serves its web chat.
 pub const SPEECH: &str = "jarvis-speech.service";
 /// They update Jarvis each day while nobody uses it.
 pub const UPDATE_TIMER: &str = "jarvis-update.timer";

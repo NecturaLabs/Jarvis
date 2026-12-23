@@ -390,12 +390,10 @@ def cmd_logs(args: argparse.Namespace) -> int:
         return _read_log_files(args)
     cfg = load_config()
     units = {
-        "local": ["-u", JARVIS_UNIT, "-u", STRATA_UNIT],
-        "remote": ["-u", JARVIS_UNIT],
+        "local": ["-u", JARVIS_UNIT, "-u", STRATA_UNIT, "-u", SPEECH_UNIT],
+        "remote": ["-u", JARVIS_UNIT, "-u", SPEECH_UNIT],
         "backend": ["-u", STRATA_UNIT],
     }[cfg.strata.mode]
-    if cfg.audio.speech_process:
-        units += ["-u", SPEECH_UNIT]
     cmd = [
         "journalctl",
         "--user",

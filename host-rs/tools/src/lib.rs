@@ -60,8 +60,9 @@ pub const PROTOCOL: u32 = 6;
 const LONGEST_LINE: u64 = 16 * 1024 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
-const LONGEST_NAME: usize = 200;
-const NAMES_AT_ONCE: usize = 50;
+const LONGEST_NAME: usize = NAMES.at("characters").whole();
+const NAMES_AT_ONCE: usize = NAMES.at("names").whole();
+const NAMES: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("names_heard");
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

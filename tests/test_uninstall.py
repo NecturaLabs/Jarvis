@@ -721,7 +721,7 @@ def test_setup_records_its_units_and_the_installers_files_and_makes_the_model_fo
 
     record = installed.read()
     assert record is not None
-    assert record.units == (STRATA, VOICE)
+    assert record.units == (STRATA, VOICE, services.SPEECH_UNIT)
     assert models.is_dir()
     assert str(models) not in installed.record_file().read_text(encoding="utf-8")
     assert record.venv == Path(sys.prefix)

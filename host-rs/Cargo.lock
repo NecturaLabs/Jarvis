@@ -1425,6 +1425,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-speech"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "jarvis-contracts",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "jarvis-system"
 version = "0.1.0"
 dependencies = [
@@ -1480,6 +1493,7 @@ name = "jarvis-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jarvis-contracts",
  "jarvis-program",
  "jarvis-system",
  "jarvis-toolbox",
@@ -1717,6 +1731,7 @@ dependencies = [
  "jarvis-reports",
  "jarvis-secrets",
  "jarvis-settings",
+ "jarvis-speech",
  "jarvis-system",
  "jarvis-tools-memory",
  "jarvis-tools-pc",
@@ -1734,6 +1749,7 @@ dependencies = [
  "ruzstd",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "unicode-normalization",

@@ -1,0 +1,23 @@
+[package]
+name = "jarvis-speech"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Asks the process that holds Jarvis's speech models, over its private socket"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "=1.0.105"
+bytes = "=1.12.2"
+jarvis-contracts = { path = "../../cli-rs/contracts" }
+rustix = { version = "=1.1.6", features = ["net", "process"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "=1.54.2", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+tokio = { version = "=1.54.2", features = ["test-util"] }

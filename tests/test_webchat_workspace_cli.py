@@ -334,10 +334,15 @@ def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
     renamed = "renamed.txt"
     worker_profiles: list[str] = []
 
-    def reply(sandbox: EngineSandbox, profile: Path, *_args: object, **_kwargs: object) -> str:
-        # Stand in for the isolated worker at its boundary, without a model or FUSE.
+    def reply(
+        answers: EngineSandbox | FrontTurn, profile: Path, *_args: object, **_kwargs: object
+    ) -> str:
+        # Stand in for the isolated worker at its boundary, without a model or FUSE. With the Rust
+        # program in front, that one runs the worker.
         worker_profiles.append(profile.name)
-        folder = sandbox.workspaces.mount(profile.name)
+        folder = (answers.sandbox if isinstance(answers, FrontTurn) else answers).workspaces.mount(
+            profile.name
+        )
         if (folder / path).exists():
             assert (folder / path).read_text() == "from Files"
             (folder / path).write_text("from worker")
@@ -346,10 +351,7 @@ def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
         return "Workspace checked."
 
     monkeypatch.setattr(EngineSandbox, "reply", reply)
-    # With the program in front it is the one that asks for a request.
-    monkeypatch.setattr(
-        FrontTurn, "reply", lambda turn, *args, **how: reply(turn.sandbox, *args, **how)
-    )
+    monkeypatch.setattr(FrontTurn, "reply", reply)
     monkeypatch.setattr(
         StrataModel, "probe", lambda _model: ModelStatus(reachable=True, latency_ms=0)
     )
@@ -730,7 +732,7 @@ def test_gateway_voice_uses_the_signed_in_profile(
 
         @staticmethod
         @contextmanager
-        def spoken(root: Path, text: str, _worker: object) -> Generator[bytes]:
+        def spoken(root: Path, text: str) -> Generator[bytes]:
             assert root == ws_server.site.root / "profiles" / ws_server.tester_a_profile
             assert text == "hello"
             yield b"wave"
