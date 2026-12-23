@@ -81,6 +81,18 @@ pub fn coding(values: &Map<String, Value>) -> Map<String, Value> {
     all
 }
 
+/// Whether coding mode serves another model than the usual one.
+pub fn has_own_model(values: &Map<String, Value>) -> bool {
+    let strata = &values["strata"];
+    let real = |name: &str| {
+        let path = std::path::Path::new(strata[name].as_str().unwrap_or_default());
+        path.canonicalize().unwrap_or_else(|_| path.to_owned())
+    };
+    strata["mode"] == "local"
+        && !is_no_path(&strata["coding_run_config"])
+        && real("coding_run_config") != real("run_config")
+}
+
 /// Whether a setting names no path, which Python says as `.`.
 pub fn is_no_path(path: &Value) -> bool {
     path.as_str().is_none_or(|path| matches!(path, "" | "."))

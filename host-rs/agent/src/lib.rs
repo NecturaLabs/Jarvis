@@ -5,5 +5,7 @@ pub mod limits;
 pub mod mode;
 pub mod notes;
 pub mod prompt;
+pub mod room;
 mod said;
 pub mod setup;
+pub mod start;

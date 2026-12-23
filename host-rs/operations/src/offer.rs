@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    contract::{DEFINED, Defined, INDEX, elsewhere},
+    contract::{DEFINED, Defined, INDEX, elsewhere, may_be_named},
     given::{given, of_spotify},
     groups::groups,
     operation::Operation,
@@ -248,6 +248,32 @@ impl Limits {
             browses: of("browser") == true,
         }
     }
+}
+
+/// Each way a channel's tools are offered: the voice, the chat, and the chat in coding mode.
+pub const VIEWS: [(Channel, bool); 3] = [
+    (Channel::Voice, false),
+    (Channel::Chat, false),
+    (Channel::Chat, true),
+];
+
+/// The names in `[boundaries.classes]` that are no tool's, sorted. An error is that of `offered`.
+pub fn unknown_classes(
+    settings: &Map<String, Value>,
+    there: &There,
+) -> Result<Vec<String>, String> {
+    let classes = settings["boundaries"]["classes"].as_object();
+    let named = classes.into_iter().flat_map(Map::keys);
+    let mut named: BTreeSet<_> = named.filter(|name| !may_be_named(name)).cloned().collect();
+    for (channel, coding) in VIEWS {
+        if named.is_empty() {
+            break;
+        }
+        for tool in offered(&Ask::of_channel(channel, coding, settings, there))? {
+            named.remove(&tool.name);
+        }
+    }
+    Ok(named.into_iter().collect())
 }
 
 /// One tool of Spotify under `setting` (`[spotify]`), for whoever offers nothing else, or nothing when

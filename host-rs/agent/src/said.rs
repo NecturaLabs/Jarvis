@@ -36,6 +36,10 @@ pub struct Said {
     pub persona: Persona,
     pub voice: Voice,
     pub notes: Words,
+    /// Of calls that were cut or may not stand beside others.
+    pub calls: Words,
+    /// What a reply in another language says of an action that did not go through.
+    pub status: HashMap<String, Words>,
 }
 
 #[derive(Deserialize)]

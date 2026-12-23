@@ -937,21 +937,8 @@ def switches_itself(config: Config, channel: Channel) -> bool:
 
 # Operations that `boundaries.classes` may name also while they are not offered: what they need is
 # not installed here, a setting turns them off, or only the voice service or coding mode has them.
-SOMETIMES = offers.needing(
-    {
-        "authority",
-        "browser",
-        "coding_shell",
-        "listen_to_pc",
-        "os_guides",
-        "recording",
-        "routed",
-        "skills",
-        "switches",
-        "voice_control",
-        "watching",
-    }
-)
+# With them come those that only Jarvis Web has, and one that an old config may still switch off.
+SOMETIMES = offers.CLASSES
 # Each way a channel's tools are offered: the voice, the chat, and the chat in coding mode.
 CHANNEL_VIEWS: tuple[tuple[Channel, bool], ...] = (
     ("voice", False),
@@ -1015,12 +1002,7 @@ def _spotify_ops(config: Config) -> SpotifyOps:
 
 def unknown_overrides(config: Config, spotify: list[Operation]) -> list[str]:
     """Return the names in `boundaries.classes` that no operation of either channel has."""
-    known = {
-        "site_manage",
-        "workspace_download",
-        "ask_owner",  # legacy: a config that switched the old chat window's picker off still loads
-        *SOMETIMES,
-    }
+    known = set(SOMETIMES)
     for channel, coding in CHANNEL_VIEWS:
         registry = channel_registry(
             config, spotify, channel_limits(config, channel), channel, coding=coding
@@ -1182,14 +1164,12 @@ def _agent_model(config: Config) -> tuple[Config, str, StrataModel]:
     try:
         key = services.read_key(config)
     except OSError, ValueError:
-        msg = f"cannot read the Strata API key at {key_file}; check the private key file"
-        raise SetupError(msg) from None
+        raise SetupError(services.said("key_unread", path=key_file)) from None
     if not key:
         setup_command = "jarvisctl setup"
         if config.strata.mode == "remote":
             setup_command += " --remote <url>"
-        msg = f"no Strata API key at {key_file}; run `{setup_command}`"
-        raise SetupError(msg)
+        raise SetupError(services.said("no_api_key", path=key_file, command=setup_command))
     model = mode_model(config, key)
     if model.remote:
         config = with_remote_metadata(config, model.probe())
@@ -1199,17 +1179,9 @@ def _agent_model(config: Config) -> tuple[Config, str, StrataModel]:
 
 def _check_overrides(config: Config, operations: list[Operation]) -> None:
     if unknown := unknown_overrides(config, operations):
-        msg = (
-            f"boundaries.classes names no operation: {', '.join(unknown)}; "
-            "fix the name or remove it"
-        )
-        raise SetupError(msg)
+        raise SetupError(services.said("classes_unknown", names=", ".join(unknown)))
     if core := sorted(switched_off(config) & offers.ALWAYS):
-        msg = (
-            f"boundaries.classes switches off {', '.join(core)}, which is how Jarvis answers, "
-            "not a tool; remove it"
-        )
-        raise SetupError(msg)
+        raise SetupError(services.said("classes_needed", names=", ".join(core)))
 
 
 def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> AuditLog:
@@ -1279,8 +1251,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             leave it at its default class) or sets one below its lowest class.
     """
     if config.strata.mode == "backend":
-        msg = "backend mode only serves the model. Run this command on the Jarvis client."
-        raise SetupError(msg)
+        raise SetupError(services.said("serves_only"))
     own_mode = conversation_mode is not None and mode is None
     units = None if mode is not None or own_mode or paths.profile() == paths.SANDBOX else units
     if model_client is None:

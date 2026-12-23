@@ -997,6 +997,7 @@ name = "jarvis-agent"
 version = "0.1.0"
 dependencies = [
  "jarvis-contracts",
+ "jarvis-engine",
  "jarvis-operations",
  "jarvis-program",
  "jarvis-services",
@@ -1008,6 +1009,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
