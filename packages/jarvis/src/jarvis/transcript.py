@@ -93,9 +93,6 @@ _EXTENSIONS = {
 }
 
 
-TAG = "^[0-9a-f]{6}$"  # a session's last six hex digits, as the index and hits name it
-
-
 def tag(session: str) -> str:
     """Return the short tag the index and search name `session` by: its six random hex digits."""
     return session[-6:]
@@ -1036,7 +1033,6 @@ def _summary(args: Mapping[str, Any]) -> str:
 
 
 SEARCH_NAME = "search_transcripts"
-MAX_QUERY = 200
 HITS = _LIMITS["hits"]  # results a search gives
 # What a caller heard in PC audio gets: the conversation in progress is already known, so the
 # model answers from it and leaves the refused search out of what it says.
@@ -1092,23 +1088,9 @@ class TranscriptSearch:
 
     def operation(self, room: int = EXCHANGE_CHARS) -> Operation:
         """Return the operation; a session's exchanges fill at most `room` characters."""
-        return Operation(
-            "search_transcripts",  # SEARCH_NAME, written out for the product-rule scan
-            "Search earlier sessions (voice and chat) only when the user explicitly refers to a "
-            "past conversation or asks what was discussed earlier (this conversation you already "
-            "know). Never call this or mention earlier sessions unprompted. "
-            "`session`: a [tag] from the index or a hit, to read that session's exchanges.",
-            {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
-                    "session": {"type": "string", "pattern": TAG},
-                },
-                "required": [],
-                "additionalProperties": False,
-            },
+        return Operation.of(
+            "search_transcripts",
             lambda args: self._run(args, room),
-            side_effect=False,
             spoken_summary=_summary,
             looks_for=lambda args: "" if args.get("session") else str(args.get("query", "")),
         )

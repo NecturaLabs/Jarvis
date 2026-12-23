@@ -630,18 +630,10 @@ class AboutOps:
         The file argument is one of those names: a file that is not set up or that the `[files]`
         boundary refuses is not offered, so the model cannot ask for it. Neither changes anything.
         """
-        about_desc = (
-            "Your name, version and context window, as Diagnostics gives them."
-            if self._web
-            else "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
-            "Paths and settings come last, to give only if the owner asks."
-        )
-        about = Operation(
+        about = Operation.of(
             "about_jarvis",
-            about_desc,
-            {"type": "object", "properties": {}, "additionalProperties": False},
             self.about,
-            side_effect=False,
+            {"web": self._web},
         )
         if self._web:
             return [about]
@@ -650,19 +642,9 @@ class AboutOps:
             return [about]
         return [
             about,
-            Operation(
+            Operation.of(
                 "read_jarvis_file",
-                "Read one of your own config files, or one [section] of it.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "file": {"type": "string", "enum": readable},
-                        "section": {"type": "string", "maxLength": 60},
-                    },
-                    "required": ["file"],
-                    "additionalProperties": False,
-                },
                 self.read,
-                side_effect=False,
+                {"files": readable},
             ),
         ]
