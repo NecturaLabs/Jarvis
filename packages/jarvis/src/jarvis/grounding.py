@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 MIN_VALUE = 4
 RUN_WORDS = 4  # a value of this many words or more is also looked for in runs of this many
 MAX_KEPT = 200_000  # characters of outside text a request keeps to compare with, the newest
+MAX_HEARD = 1_000_000  # the same on the user's own PC: about 50 full reads, 140 ms a comparison
 # Letters a word may run on past what it shares with another and still be that word ("shut" and
 # "shuts", "delete" and "deleting"); "down" and "download" are two words.
 ENDING = 3
@@ -109,7 +110,7 @@ def named(value: str, owner: str) -> bool:
     if len(plain(value).split()) >= RUN_WORDS and owned(value, owner):
         return True
     said = plain(owner)
-    last = plain([p for p in _SEPARATORS.split(value) if p.strip()][-1]) if value.strip() else ""
+    last = next((plain(p) for p in reversed(_SEPARATORS.split(value)) if p.strip()), "")
     parts = [part for part in (plain(value), last) if len(part.strip()) >= MIN_VALUE]
     return not parts or any(part in said for part in parts)
 

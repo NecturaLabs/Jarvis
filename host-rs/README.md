@@ -115,6 +115,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/background.rs` | Commands that go on in the background, and how each ends |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
+| `schedule/src/times.rs`, `job.rs`, `words.rs` | When a reminder or scheduled request is due, whether it came too late, and how that is said. Nothing asks it yet. Before a second program may hold jobs: it must follow the rules of ADR 0011's amendment of 2026-12-23 (a job is known by all of its fields, and what cannot be told is not run); only the first look of the voice service, not of a program that is started again beside it, may take a started job for one that was left; and the caller must set `foreign` and `outside`, which the crate leaves empty. |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |

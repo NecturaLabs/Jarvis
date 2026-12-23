@@ -327,8 +327,9 @@ class AgentCalls(AgentGate):
         those a search shows, are for anyone to write (ADR 0042).
         """
         if (path := self._file_read(name, call)) is not None:
-            prose = result.prose if result.entries else body
-            return (FileReference(path, "", READ_FILE, "", path),), prose
+            if not result.entries:
+                return (FileReference(path, "", READ_FILE, "", path),), body
+            return tuple(ref._replace(spelling=path) for ref in result.entries), result.prose
         if result.entries:
             return result.entries, result.prose
         return (), unprinted(name, body) if name in PRINTS_PATHS else ""

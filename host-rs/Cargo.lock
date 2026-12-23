@@ -916,6 +916,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-schedule"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "jarvis-tools-web",
+ "jiff",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-secrets"
 version = "0.1.0"
 dependencies = [

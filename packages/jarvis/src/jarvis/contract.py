@@ -87,6 +87,8 @@ MEDIA: Final[dict[str, Any]] = _read("media")
 DESKTOP: Final[dict[str, Any]] = _read("desktop")
 # What the process tools know and say, the same in Python and in Rust.
 PROCESSES: Final[dict[str, Any]] = _read("processes")
+# What reminders and scheduled requests know and say, the same in Python and in Rust.
+SCHEDULE: Final[dict[str, Any]] = _read("schedule")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
 # What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
