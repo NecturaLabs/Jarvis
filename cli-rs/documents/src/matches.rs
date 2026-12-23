@@ -299,6 +299,7 @@ impl Sought {
 
     /// Where the fields go on from one line to the next, beside the `have` of each: ranges of
     /// `first` and of `second`. An address or number may have been broken at a mark in it.
+    #[cfg(target_os = "linux")] // pages are only drawn there
     pub(crate) fn across(
         &mut self,
         [first, second]: [&str; 2],

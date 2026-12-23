@@ -138,7 +138,7 @@ fn reads(name: &str, from: Option<&str>) -> bool {
         None => {
             matches!(
                 name,
-                "read_file" | "list_files" | "search_files" | "run_command"
+                "read_file" | "list_files" | "search_files" | "run_command" | "disk_health"
             ) || tools::document(name)
                 || name.starts_with("workspace_")
                 || name.starts_with("artifact_")

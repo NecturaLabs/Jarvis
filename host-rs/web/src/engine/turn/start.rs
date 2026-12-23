@@ -222,8 +222,9 @@ impl Start<'_> {
     pub fn line(self, budgets: &Budgets, said: &Object, earlier: &str) -> Value {
         let part = |text: &str, origin: &str| json!({"text": text, "origin": origin});
         let words = self.words.iter().map(|text| part(text, "user"));
-        let beside = self.beside.iter().filter(|text| !text.is_empty());
-        let parts: Vec<_> = words.chain(beside.map(|text| part(text, "own"))).collect();
+        let parts: Vec<_> = words
+            .chain(self.beside.iter().map(|text| part(text, "own")))
+            .collect();
         let pictures: Vec<_> = self.pictures.iter().map(data_url).collect();
         let prompt = said.get("prompt").and_then(Value::as_str).unwrap_or("");
         let mut line = json!({

@@ -537,7 +537,8 @@ impl Dir {
 
 /// Lock a file, or say `WouldBlock` when someone else holds it. A command being started shares
 /// every open file until it runs, so a lock just released can look held for an instant.
-pub(crate) fn claim(file: &File) -> io::Result<()> {
+#[cfg(unix)]
+fn claim(file: &File) -> io::Result<()> {
     claim_until(file, Instant::now() + Duration::from_millis(500))
 }
 

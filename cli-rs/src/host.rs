@@ -94,6 +94,15 @@ pub fn abilities(channel: &str) -> Abilities {
     }
 }
 
+/// What this computer's drives say of themselves. Only this client reads it: the engine that Jarvis Web
+/// starts has no such tool, since it would tell of the server's.
+fn disk_health() -> Value {
+    const LONGEST: Duration = Duration::from_secs(5);
+    let drives = jarvis_disks::read(LONGEST);
+    let home = std::env::home_dir();
+    json!({"ok":true,"started":true,"text":jarvis_disks::report(&drives, home.as_deref())})
+}
+
 /// Start the agent on a chat. Outside an editor the folder must be trusted, unless the mode is
 /// `yolo` or `yolofr`.
 pub fn open(
@@ -358,6 +367,9 @@ impl Tools for Client {
         }
         if tools::document(call.name) {
             return self.document(&call, cancel, approve);
+        }
+        if call.name == "disk_health" {
+            return Ok(disk_health());
         }
         let Call {
             name,

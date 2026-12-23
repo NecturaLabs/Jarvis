@@ -28,7 +28,8 @@ if TYPE_CHECKING:
 __all__ = ["both_sides"]
 
 SCRIPT = """
-import json, sys, time
+import json, os, sys, time
+HUNG = sys.argv[0] + ".hung"  # Only one call hangs, and once.
 FINISHES = HOW_IT_FINISHES
 FOUND = ["web_search", "tide_table", "web_read"]
 CHANGES = ["tide_save", "artifact_update", "browser_act", "site_manage", "show_image"]
@@ -62,6 +63,7 @@ while True:
     elif "finish" in asked:
         for question in FINISHES.pop("asks", []):
             ask(question)
+        time.sleep(FINISHES.pop("waits", 0))
         say({"finished": {"reply": asked["finish"], **FINISHES}})
     elif "call" in asked:
         call = asked["call"]
@@ -72,8 +74,9 @@ while True:
             ask(question)
         if args.get("ends"):
             sys.exit()
-        if args.get("hangs"):
-            time.sleep(60)
+        if args.get("hangs") and not os.path.exists(HUNG):
+            open(HUNG, "w").close()
+            time.sleep(args["hangs"])
         say({"result": {"id": call["id"], **args.get("gives", {})}})
 """
 PAGE = "https://tides.example/today"
@@ -342,7 +345,7 @@ def test_two_videos_at_once_end_the_request(beside: Both) -> None:
 
     beside.videos = Slow(classes=dict)
     both = [{"watch": {"id": n}} for n in (1, 2)]
-    told = beside.ask(uses("watch_video", says=both, hangs=True), turn=owner())
+    told = beside.ask(uses("watch_video", says=both, hangs=60), turn=owner())
     assert told.ended == "WorkspaceError"
 
 
@@ -488,34 +491,41 @@ def test_what_is_added_changes_what_may_be_done(beside: Both) -> None:
     assert "two" not in told.files
 
 
-def _was_called(workspace: Path) -> bool:
+def was_called(workspace: Path) -> bool:
+    """Whether a tool was given a call."""
     notes = workspace.parents[1] / "tools.jsonl"
     return notes.exists() and '"call"' in notes.read_text(encoding="utf-8")
 
 
-def _is_asked(workspace: Path) -> bool:
+def is_asked(workspace: Path) -> bool:
+    """Whether the tools were asked how their work went."""
     notes = workspace.parents[1] / "tools.jsonl"
     return notes.exists() and '"finish"' in notes.read_text(encoding="utf-8")
+
+
+def has_begun(workspace: Path) -> bool:
+    """Whether a command runs that says so in a file."""
+    return (workspace / "began").exists()
 
 
 STOPS: dict[str, tuple[list[Any], dict[str, Any]]] = {
     "the first answer": ([], {"stops": 1}),
     "a later answer": ([uses("web_search", query="tides", gives=gives())], {"stops": 2}),
-    "a tool": ([uses("web_search", query="tides", hangs=True)], {"stops": _was_called}),
-    "a tool that changes something": ([uses("tide_save", hangs=True)], {"stops": _was_called}),
+    "a tool": ([uses("web_search", query="tides", hangs=60)], {"stops": was_called}),
+    "a tool that changes something": ([uses("tide_save", hangs=60)], {"stops": was_called}),
     "two tools": (
-        [uses("web_search", uses("web_search", key="b", query="b", hangs=True), hangs=True)],
-        {"stops": _was_called},
+        [uses("web_search", uses("web_search", key="b", query="b", hangs=60), hangs=60)],
+        {"stops": was_called},
     ),
     "a verdict": ([uses("web_search", query="tides", gives=gives())], {"stops": 2}),
     "what the words allow": ([called("run_command", command="ls")], {"stops": 2}),
     "a command": (
         [called("run_command", command="touch began; sleep 60"), allows("CHANGE")],
-        {"stops": lambda workspace: (workspace / "began").exists()},
+        {"stops": has_begun},
     ),
     "the end of a site": (
         [uses("site_manage", gives=gives("Ready.", origin="own")), said("It is there.")],
-        {"stops": _is_asked},
+        {"stops": is_asked},
     ),
     "words that were added": ([said("At noon.")], {"stops": 2, "adds": {1: "And low water?"}}),
 }

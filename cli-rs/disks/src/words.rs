@@ -5,15 +5,17 @@ use std::{
     time::Duration,
 };
 
-use crate::{Critical, Drive, Flaws, Health, Silent, Unknown, Warning};
+use crate::{Critical, Drive, Flaws, Health, Missing, Silent, Unknown, Warning};
 
 pub const NO_DRIVES: &str = "no drive was found that could tell of its health";
 const WELL: &str = "reports no problem";
 /// Who is asked.
-const SOURCE: &str = if cfg!(target_os = "linux") {
-    "UDisks, which watches them,"
+const SOURCE: &str = if cfg!(windows) {
+    "Windows"
+} else if cfg!(target_os = "macos") {
+    "macOS"
 } else {
-    "what watches them"
+    "UDisks, which watches them,"
 };
 
 /// A part of a sentence, as all here.
@@ -22,6 +24,9 @@ impl Display for Unknown {
         to.write_str("the health of the drives is not known: ")?;
         let why = match self {
             Self::NoSource => return to.write_str("Jarvis cannot read it on this system"),
+            Self::NoAnswer if cfg!(any(windows, target_os = "macos")) => {
+                " says nothing of any drive"
+            }
             Self::NoAnswer => " is missing or not running",
             Self::Late => " did not answer in time",
         };
@@ -34,6 +39,18 @@ impl Display for Silent {
         to.write_str(match self {
             Self::Always => "tells nothing about its health",
             Self::SoFar => "has not told anything about its health yet",
+            Self::Rights => "tells its health only to an administrator",
+            Self::Late => "did not answer when it was asked",
+        })
+    }
+}
+
+impl Display for Missing {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str(match self {
+            Self::Late => "not all of its figures came",
+            Self::Rights => "Windows does not tell the rest without administrator rights",
+            Self::Untold => "macOS does not tell the rest",
         })
     }
 }
@@ -100,6 +117,10 @@ pub fn line(drive: &Drive, label: &str, degrees: impl Fn(f64) -> String) -> Stri
 }
 
 fn told(health: &Health, degrees: impl Fn(f64) -> String) -> Vec<String> {
+    // What is said of the whole is not said of each figure again.
+    let bare = matches!(health.missing, Some(Missing::Rights | Missing::Untold))
+        && health.life_used.is_none()
+        && health.flaws.is_none();
     let warnings = health.warnings();
     let mut said: Vec<String> = warnings.iter().map(ToString::to_string).collect();
     if said.is_empty() {
@@ -111,6 +132,7 @@ fn told(health: &Health, degrees: impl Fn(f64) -> String) -> Vec<String> {
             said.push(format!("{used}% of its life used"));
         }
         Some(_) => {}
+        None if bare => {}
         None => said.push("how much of its life is used is not known".to_owned()),
     }
     if let Some(spare) = health.spare
@@ -121,7 +143,7 @@ fn told(health: &Health, degrees: impl Fn(f64) -> String) -> Vec<String> {
     match health.flaws {
         Some(Flaws::BadSectors(0)) => said.push("no bad sectors".to_owned()),
         Some(Flaws::MediaErrors(0)) => said.push("no media errors".to_owned()),
-        None if !health.lacks_figures => {
+        None if !bare && health.missing != Some(Missing::Late) => {
             said.push("whether it has bad sectors is not known".to_owned());
         }
         _ => {}
@@ -136,9 +158,7 @@ fn told(health: &Health, degrees: impl Fn(f64) -> String) -> Vec<String> {
             .written
             .map(|bytes| format!("{} written", size(bytes))),
     );
-    if health.lacks_figures {
-        said.push("not all of its figures came".to_owned());
-    }
+    said.extend(health.missing.map(|missing| missing.to_string()));
     said
 }
 
@@ -148,13 +168,12 @@ pub fn summary(drives: &[Drive], name: impl Fn(&Drive) -> String) -> Vec<String>
     if all == 0 {
         return vec![NO_DRIVES.to_owned()];
     }
-    let (mut well, mut ill, mut partly, mut later, mut silent) = (0, 0, 0, 0, 0);
+    let (mut well, mut ill, mut partly) = (0, 0, 0);
     for drive in drives {
         match &drive.health {
-            Err(Silent::Always) => silent += 1,
-            Err(Silent::SoFar) => later += 1,
+            Err(_) => {}
             Ok(health) if !health.warnings().is_empty() => ill += 1,
-            Ok(health) if health.lacks_figures => partly += 1,
+            Ok(health) if health.missing.is_some() => partly += 1,
             Ok(_) => well += 1,
         }
     }
@@ -165,6 +184,10 @@ pub fn summary(drives: &[Drive], name: impl Fn(&Drive) -> String) -> Vec<String>
         _ if count == all => Some(format!("all {all} drives {many}")),
         _ => Some(format!("{count} of {all} drives {many}")),
     };
+    let silent = |why: Silent, many: &str| {
+        let count = drives.iter().filter(|drive| drive.health == Err(why));
+        part(count.count(), &why.to_string(), many)
+    };
     let mut said: Vec<String> = [
         part(ill, "needs a look", "need a look"),
         part(well, WELL, "report no problem"),
@@ -173,16 +196,13 @@ pub fn summary(drives: &[Drive], name: impl Fn(&Drive) -> String) -> Vec<String>
             "did not give all of its figures",
             "did not give all of their figures",
         ),
-        part(
-            later,
-            &Silent::SoFar.to_string(),
+        silent(Silent::Late, "did not answer when they were asked"),
+        silent(
+            Silent::SoFar,
             "have not told anything about their health yet",
         ),
-        part(
-            silent,
-            &Silent::Always.to_string(),
-            "tell nothing about their health",
-        ),
+        silent(Silent::Rights, "tell their health only to an administrator"),
+        silent(Silent::Always, "tell nothing about their health"),
     ]
     .into_iter()
     .flatten()
@@ -292,7 +312,7 @@ mod tests {
         health.spare = Some(Spare { left: 9, least: 10 });
         health.flaws = Some(Flaws::MediaErrors(1));
         health.critical = vec![Critical::Unreliable];
-        health.lacks_figures = true;
+        health.missing = Some(Missing::Late);
         health.at_limit = 1;
         health.age = Duration::from_hours(49);
         assert_eq!(
@@ -322,6 +342,29 @@ mod tests {
             line(&silent, "Drive", degrees),
             "Drive: has not told anything about its health yet."
         );
+        for (why, said) in [
+            (Silent::Rights, "tells its health only to an administrator"),
+            (Silent::Late, "did not answer when it was asked"),
+        ] {
+            silent.health = Err(why);
+            assert_eq!(line(&silent, "Drive", degrees), format!("Drive: {said}."));
+            let two = summary(&[silent.clone(), worn(1)], |_| "x".into());
+            assert_eq!(two[0], "1 of 2 drives reports no problem");
+            assert_eq!(two[1], format!("1 of 2 drives {said}"));
+        }
+        let bare = drive(Ok(Health {
+            missing: Some(Missing::Rights),
+            ..Health::default()
+        }));
+        assert_eq!(
+            line(&bare, "Drive", degrees),
+            "Drive (Orbit SSD, 1.0 TB): reports no problem, Windows does not tell the rest without administrator \
+             rights."
+        );
+        assert_eq!(
+            summary(&[bare], |_| "x".into()),
+            ["the drive did not give all of its figures"]
+        );
         let unknown = line(&drive(Ok(Health::default())), "Drive", degrees);
         for what in ["how much of its life is used", "whether it has bad sectors"] {
             assert!(
@@ -334,7 +377,7 @@ mod tests {
     #[test]
     fn a_drive_that_told_only_a_part_or_told_it_long_ago_is_not_simply_well() {
         let mut partly = worn(1);
-        partly.health.as_mut().unwrap().lacks_figures = true;
+        partly.health.as_mut().unwrap().missing = Some(Missing::Late);
         let aged = |hours| {
             let mut drive = worn(2);
             drive.health.as_mut().unwrap().age = Duration::from_hours(hours);
