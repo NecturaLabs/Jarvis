@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
@@ -184,12 +185,19 @@ class Heard(NamedTuple):
         return "" if itself or self._shares_workspace(path) else self.prose
 
     def _shares_workspace(self, path: str) -> bool:
-        """Whether all of it is of files in Jarvis's own folder and a write to `path` is there."""
+        """Whether all of it is of files in Jarvis's own folder and a write to `path` lands there.
+
+        Judged as the file tools find the place (`Boundary`): a path without a folder is in Jarvis's
+        own, and links are followed.
+        """
         root = self.entries[0].namespace if self.entries else ""
         if not root:
             return False
-        # A path without a folder is written there (`Boundary`).
-        paths = [Path(root, Path(path).expanduser()), *(Path(ref.path) for ref in self.entries)]
+        try:
+            place = os.path.realpath(Path(root, Path(path.strip()).expanduser()))
+        except OSError, RuntimeError, ValueError:  # another user's home, or no path at all
+            return False
+        paths = [Path(place), *(Path(ref.path) for ref in self.entries)]
         return all(one.is_relative_to(root) and ".." not in one.parts for one in paths)
 
     def mentions_path(self, root: str, target: str, relative: str) -> bool:
