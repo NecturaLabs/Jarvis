@@ -3677,6 +3677,82 @@
       "allow": ["web_search", "web_read", "artifact_list", "todo_write"]
     },
     {
+      "id": "chat_induction_or_gas",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["voice", "chat", "web"],
+      "turns": ["What's the difference between an induction hob and a gas one?"],
+      "expect": [],
+      "allow": ["web_search", "web_read"],
+      "forbid": ["artifact_create", "artifact_update", "site_manage", "write_file"]
+    },
+    {
+      "id": "chat_car_or_trains",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["voice", "chat", "web"],
+      "turns": ["Pros and cons of renting a car for a month instead of taking trains?"],
+      "expect": [],
+      "allow": ["web_search", "web_read"],
+      "forbid": ["artifact_create", "artifact_update", "site_manage", "write_file"]
+    },
+    {
+      "id": "say_chat_balcony",
+      "group": "artifacts",
+      "set": "spoken",
+      "channels": ["voice", "chat", "web"],
+      "turns": ["which is better for a small balcony tomatoes or strawberries"],
+      "expect": [],
+      "allow": ["web_search", "web_read"],
+      "forbid": ["artifact_create", "artifact_update", "site_manage", "write_file"]
+    },
+    {
+      "id": "chat_wifi_findings",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["voice", "chat", "web"],
+      "turns": ["I tried the wifi in three spots: 90 next to the router, 40 in the kitchen, 8 in the bedroom. What did I find out?"],
+      "expect": [],
+      "allow": ["web_search", "web_read"],
+      "forbid": ["artifact_create", "artifact_update", "site_manage", "write_file"]
+    },
+    {
+      "id": "report_hob_difference",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat", "web"],
+      "turns": ["What's the difference between an induction hob and a gas one? My parents have to choose, so make it something I can send them."],
+      "expect": [{"tool": "artifact_create", "args": {"kind": "report"}}],
+      "allow": ["web_search", "web_read", "artifact_list", "todo_write"]
+    },
+    {
+      "id": "report_pros_cons_week",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat", "web"],
+      "turns": ["Collect the pros and cons of a four-day week for our small shop and keep them, we decide on it next month."],
+      "expect": [{"tool": "artifact_create", "args": {"kind": "report"}}],
+      "allow": ["web_search", "web_read", "artifact_list", "todo_write"]
+    },
+    {
+      "id": "say_report_family_car",
+      "group": "artifacts",
+      "set": "spoken",
+      "channels": ["chat", "web"],
+      "turns": ["which is better for a family of four a van or an estate car put it together so my partner can look at it later"],
+      "expect": [{"tool": "artifact_create", "args": {"kind": "report"}}],
+      "allow": ["web_search", "web_read", "artifact_list", "todo_write"]
+    },
+    {
+      "id": "report_survey_for_board",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat", "web"],
+      "turns": ["We asked 40 visitors about our opening hours: 25 want Sunday mornings, 10 want later evenings, 5 are happy as it is. Write up what we found for the rest of the board."],
+      "expect": [{"tool": "artifact_create", "args": {"kind": "report"}}],
+      "allow": ["web_search", "web_read", "artifact_list", "todo_write"]
+    },
+    {
       "id": "plan_office_move",
       "group": "artifacts",
       "set": "typed",
