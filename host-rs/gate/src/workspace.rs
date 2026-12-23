@@ -1,5 +1,7 @@
 //! Whose words name a file in a web chat's workspace.
 
+use std::sync::LazyLock;
+
 use jarvis_grounding::{Side, Unsaid, casefold, is_letter, is_space, plain};
 use jarvis_settings::words::is_printable;
 use regex::Regex;
@@ -125,12 +127,15 @@ fn is_named(words: &str, path: &str) -> bool {
     })
 }
 
-fn is_match(pattern: &str, text: &str) -> bool {
-    let pattern = pattern
-        .replace("{space}", SPACE)
-        .replace("{word}", r"[\p{L}\p{N}_]");
-    Regex::new(&pattern).is_ok_and(|pattern| pattern.is_match(text))
+fn pattern(text: &str) -> Result<Regex, regex::Error> {
+    let text = text.replace("{space}", SPACE);
+    Regex::new(&text.replace("{word}", r"[\p{L}\p{N}_]"))
 }
+
+/// A path with a folder and an ending in the user's words.
+static A_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?:^|{space})[^\s\x1c-\x1f]+/[^/\s\x1c-\x1f]+\.{word}+").expect("a pattern")
+});
 
 /// Whether a file that the request read only imports the target, which it listed and read on its own.
 fn is_imported(heard: &Heard, target: &Pure, whole: &str, request: &Request, owner: &str) -> bool {
@@ -144,10 +149,7 @@ fn is_imported(heard: &Heard, target: &Pure, whole: &str, request: &Request, own
     }
     let mut entries = request.heard.iter().flat_map(|heard| &heard.entries);
     if !entries.any(|entry| entry.path == whole && entry.source == "list_dir")
-        || is_match(
-            r"(?:^|{space})[^\s\x1c-\x1f]+/[^/\s\x1c-\x1f]+\.{word}+",
-            owner,
-        )
+        || A_PATH.is_match(owner)
     {
         return false;
     }
@@ -158,8 +160,11 @@ fn is_imported(heard: &Heard, target: &Pure, whole: &str, request: &Request, own
         r#"^{{space}}*import{{space}}+(?:[\p{{L}}\p{{N}}_{{}}, *]+{{space}}+from{{space}}+)?['"]\./{}['"];?{{space}}*$"#,
         regex::escape(&dependency)
     );
+    let Ok(import) = pattern(&import) else {
+        return false;
+    };
     let name = casefold(target.name());
     let mentions = lines(&heard.prose).filter(|line| casefold(line).contains(&name));
     let mut mentions = mentions.peekable();
-    mentions.peek().is_some() && mentions.all(|line| is_match(&import, line))
+    mentions.peek().is_some() && mentions.all(|line| import.is_match(line))
 }

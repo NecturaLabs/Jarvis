@@ -148,7 +148,7 @@ class Maker:
         return {
             "file": spelled,
             "at": f"{folder}/{name}",
-            "space": self.space if inside else "",
+            "space": self.space if inside and self.often(0.85) else "",
             "heading": f"File {name}:",
             "text": self.few(8),
         }

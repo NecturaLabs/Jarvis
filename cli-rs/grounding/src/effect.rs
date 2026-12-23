@@ -1,5 +1,7 @@
 //! Calls that name no target: power, a volume.
 
+#[cfg(feature = "host")]
+use serde_json::Number;
 use serde_json::{Map, Value};
 
 use crate::{Side, amounts, owned};
@@ -18,13 +20,28 @@ fn others(args: &Args) -> impl Iterator<Item = (&String, &Value)> + Clone {
     args.iter().filter(|(_, value)| !value.is_i64())
 }
 
+/// Whether two numbers are equal, neither of them rounded.
+#[cfg(feature = "host")]
+fn equal(one: &Number, other: &Number) -> bool {
+    let whole = |number: f64| {
+        let fits = number.fract() == 0.0 && number.abs() < 2_f64.powi(63);
+        fits.then_some(number as i64)
+    };
+    match (one.as_i64(), other.as_i64()) {
+        (Some(one), Some(other)) => one == other,
+        (Some(one), None) => other.is_f64() && other.as_f64().and_then(whole) == Some(one),
+        (None, Some(_)) => equal(other, one),
+        (None, None) => one == other,
+    }
+}
+
 /// Whether two arguments are the same. In Python 1.0, 1 and true are.
 fn same(side: Side, one: &Value, other: &Value) -> bool {
     #[cfg(feature = "host")]
     if side == Side::Host {
         let number = |value: &Value| match value {
-            Value::Bool(yes) => Some(f64::from(u8::from(*yes))),
-            _ => value.as_f64(),
+            Value::Bool(yes) => Some(u8::from(*yes).into()),
+            _ => value.as_number().cloned(),
         };
         return match (one, other) {
             (Value::Array(one), Value::Array(other)) => {
@@ -37,9 +54,8 @@ fn same(side: Side, one: &Value, other: &Value) -> bool {
                 };
                 one.len() == other.len() && one.iter().all(find)
             }
-            _ if one.is_i64() && other.is_i64() => one == other,
             _ => match (number(one), number(other)) {
-                (Some(one), Some(other)) => one == other,
+                (Some(one), Some(other)) => equal(&one, &other),
                 _ => one == other,
             },
         };
@@ -89,6 +105,25 @@ pub fn repeats(side: Side, args: &Args, before: &[Args], owner: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn numbers_are_the_same_only_when_they_are_equal() {
+        for (one, other, is) in [
+            ("1", "1.0", true),
+            ("true", "1.0", true),
+            ("-0.0", "0", true),
+            ("9007199254740993", "9007199254740992.0", false),
+            ("9007199254740992", "9007199254740992.0", true),
+            ("9223372036854775807", "9223372036854775808.0", false),
+            ("18446744073709551615", "18446744073709551614", false),
+            ("0.5", "0", false),
+        ] {
+            let read = |text: &str| serde_json::from_str::<Value>(&format!("[{text}]")).unwrap();
+            assert_eq!(same(Side::Host, &read(one), &read(other)), is, "{one}");
+            assert_eq!(same(Side::Host, &read(other), &read(one)), is, "{one}");
+        }
+    }
 
     #[test]
     fn every_shared_effect_is_whose_it_is() {

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use jarvis_grounding::{Side, is_space};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
@@ -83,6 +84,10 @@ pub struct Reference {
     pub namespace: String,
     /// The path as it was printed, or as the file was asked for.
     pub spelling: String,
+}
+
+fn strip(path: &str) -> &str {
+    path.trim_matches(|c| is_space(Side::Host, c))
 }
 
 /// The first characters of a text.
@@ -197,10 +202,18 @@ impl Heard {
         if !self.listing {
             return &self.text;
         }
+        let place = place.filter(|place| self.knows(path, place));
         if self.is_of(path, place) || self.shares_project(place) {
             return "";
         }
         &self.prose
+    }
+
+    /// Whether a place is where this text would have the path lead. A path without a folder is in the one
+    /// that the text's own files are of, which may be none.
+    fn knows(&self, path: &str, place: &Place) -> bool {
+        let own = self.entries.first().map(|entry| &entry.namespace);
+        own == Some(&place.root) || strip(path).starts_with(['/', '~'])
     }
 
     /// Whether all of it is of the file at this path.
