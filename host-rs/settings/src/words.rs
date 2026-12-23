@@ -22,6 +22,23 @@ pub fn collapsed(words: &str) -> String {
     parts.join(" ")
 }
 
+/// A sentence with each value in the place of its `{name}`, or of `{name:<8}` with spaces after it
+/// up to that many characters. What a value holds is not looked at again.
+pub fn filled(sentence: &str, about: &[(&str, &str)]) -> String {
+    let mut parts = sentence.split('{');
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (name, after) = part.split_once('}').unwrap_or_default();
+        let (name, width) = name.split_once(":<").unwrap_or((name, "0"));
+        let value = about.iter().find(|(known, _)| *known == name);
+        let value = value.map_or("", |(_, value)| value);
+        let width = width.parse().unwrap_or(0);
+        whole += &format!("{value:<width$}");
+        whole += after;
+    }
+    whole
+}
+
 pub fn has_control(words: &str) -> bool {
     words
         .chars()

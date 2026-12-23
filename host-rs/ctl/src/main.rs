@@ -3,6 +3,7 @@
 
 mod agent;
 mod archive;
+mod change;
 mod control;
 mod door;
 mod forget;

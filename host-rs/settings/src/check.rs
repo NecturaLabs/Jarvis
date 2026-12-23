@@ -584,6 +584,6 @@ fn whole_in(text: &str) -> Option<i64> {
     Some(format!("{sign}{digits}").parse().unwrap_or(furthest))
 }
 
-fn number_in(text: &str) -> Option<f64> {
+pub(crate) fn number_in(text: &str) -> Option<f64> {
     joined(text.trim())?.parse().ok()
 }
