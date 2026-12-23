@@ -19,6 +19,7 @@ from front_sides import SITE, TESTER, Side, both, get, post, serving
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
 
+from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.site_build import MAX_ASSETS, collect, fingerprint
 from jarvis_host.webchat.site_store import MAX_STORAGE, SAID, SiteConflictError
 
@@ -548,14 +549,19 @@ def _workspaces(side: Side) -> Workspaces:
 
 
 @contextmanager
-def _held(side: Side) -> Generator[None]:
-    """Keep the sites from being changed: a request gets no further than its last question."""
+def _held(side: Side, change: str = "") -> Generator[None]:
+    """Keep the sites from being changed: a request gets no further than its last question.
+
+    At the end `change` has happened to them.
+    """
     with closing(sqlite3.connect(side.site.site_store().db_path, isolation_level=None)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
         db.execute("BEGIN IMMEDIATE")
         try:
             yield
+            db.execute(change)
         finally:
-            db.execute("ROLLBACK")
+            db.execute("COMMIT" if change else "ROLLBACK")
 
 
 def _pause(side: Side) -> None:
@@ -564,6 +570,10 @@ def _pause(side: Side) -> None:
 
 def _sign_out(side: Side) -> None:
     side.store.close(side.kept["tester"])
+
+
+def _close(side: Side) -> None:
+    maintenance.switch(side.site.root, closed=True)
 
 
 LEAVING: dict[str, tuple[str, int, Callable[[Side], object]]] = {
@@ -575,6 +585,8 @@ LEAVING: dict[str, tuple[str, int, Callable[[Side], object]]] = {
         lambda side: side.store.revoke_entry("google", TESTER),
     ),
     "paused": ("computer", 403, _pause),
+    "maintenance": ("page", 503, _close),
+    "maintenance, from a computer": ("computer", 503, _close),
 }
 
 
@@ -603,6 +615,36 @@ def test_who_may_no_longer_gets_no_release(rust: Side, why: str, what: str) -> N
     thread.join(10)
     assert f" {status} ".encode() in replies[0]
     assert [rows(rust, sql) for sql in STORED.values()] == before
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "shown"),
+    [
+        ("DELETE FROM site", 400, 404),
+        ("UPDATE head SET revision = revision + 1", 409, 200),
+    ],
+    ids=["stopped", "changed"],
+)
+def test_what_its_owner_does_meanwhile_stays(
+    rust: Side, change: str, status: int, shown: int
+) -> None:
+    """A release that was being built brings no site back, and nothing over a later change."""
+    write(rust, "web", {"index.html": "second"})
+    page = get(f"/sites/{site_of(rust, 'web')}/", "tester")(rust)
+    step = update("web", {"action": "release"})(rust)
+    asked, replies = _workspaces(rust).asked, list[bytes]()
+    with _held(rust, change):
+        count = len(asked)
+        thread = threading.Thread(target=lambda: replies.append(rust.send(step)))
+        thread.start()
+        assert wait_until(lambda: len(asked) > count, 5)
+        time.sleep(0.1)  # it is built, and waits for the store
+    thread.join(10)
+    assert f" {status} ".encode() in replies[0][:15]
+    seen = rust.send(page)
+    assert f" {shown} ".encode() in seen[:15]
+    assert seen.endswith(b"first") is (shown == 200)
+    assert len(rows(rust, STORED["asset"])) == (shown == 200)
 
 
 def test_a_kill_leaves_the_release_before_or_the_next(rust: Side) -> None:
