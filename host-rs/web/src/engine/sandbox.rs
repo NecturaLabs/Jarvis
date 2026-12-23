@@ -35,7 +35,7 @@ use super::{
 };
 use crate::store::inside::Inside;
 
-const BWRAP: &str = "/usr/bin/bwrap";
+pub const BWRAP: &str = "/usr/bin/bwrap";
 /// What this server puts there for one request.
 const SHARED: &str = "/run/jarvis";
 const STATE: &str = "/state";
@@ -57,7 +57,7 @@ const GITCONFIG: &str = include_str!("../../../../contracts/sandbox/gitconfig");
 const HOSTS: &str = include_str!("../../../../contracts/sandbox/hosts");
 
 /// The engine with its commands, all together.
-const SCOPE: [&str; 13] = [
+pub const SCOPE: [&str; 13] = [
     "/usr/bin/systemd-run",
     "--user",
     "--scope",
@@ -73,7 +73,7 @@ const SCOPE: [&str; 13] = [
     "--",
 ];
 /// The network too: the way out of a command leads through this server.
-const ISOLATED: [&str; 6] = [
+pub const ISOLATED: [&str; 6] = [
     "--unshare-all",
     "--die-with-parent",
     "--new-session",
@@ -81,12 +81,12 @@ const ISOLATED: [&str; 6] = [
     "--cap-drop",
     "ALL",
 ];
-const LINKS: [(&str, &str); 3] = [
+pub const LINKS: [(&str, &str); 3] = [
     ("/bin", "usr/bin"),
     ("/lib", "usr/lib"),
     ("/lib64", "usr/lib"),
 ];
-const TRUST: [&str; 2] = ["/etc/ssl", "/etc/ca-certificates"];
+pub const TRUST: [&str; 2] = ["/etc/ssl", "/etc/ca-certificates"];
 
 /// How long the engine may take to read a line, and to end once its input did.
 const READ: Duration = Duration::from_secs(10);
@@ -193,16 +193,17 @@ struct Folders<'a> {
     shared: &'a Path,
 }
 
+/// The words of a command.
 #[derive(Default)]
-struct Line(Vec<OsString>);
+pub struct Line(pub Vec<OsString>);
 
 impl Line {
-    fn add(&mut self, words: impl IntoIterator<Item = impl Into<OsString>>) -> &mut Self {
+    pub fn add(&mut self, words: impl IntoIterator<Item = impl Into<OsString>>) -> &mut Self {
         self.0.extend(words.into_iter().map(Into::into));
         self
     }
 
-    fn mount(&mut self, how: &str, from: &Path, to: &str) {
+    pub fn mount(&mut self, how: &str, from: &Path, to: &str) {
         self.add([how.as_ref(), from.as_os_str(), to.as_ref()]);
     }
 }
@@ -270,11 +271,16 @@ fn commands_file(is_there: impl Fn(&str) -> bool) -> Value {
     })
 }
 
-/// A running engine. Dropped, it is killed, and by its sandbox every command it started.
+/// A running engine, or its tools. Dropped, it is killed, and by its sandbox all that it started.
 pub struct Engine {
-    input: pipe::Sender,
+    pub input: pipe::Sender,
     pub output: pipe::Receiver,
-    keeper: mpsc::Sender<Duration>,
+    pub keeper: Keeper,
+}
+
+/// Has a program run on. Dropped, it kills it.
+pub struct Keeper {
+    orders: mpsc::Sender<Duration>,
     ended: oneshot::Receiver<()>,
 }
 
@@ -295,7 +301,7 @@ impl Prepared {
     }
 }
 
-async fn start(mut command: Command, said: OwnedFd) -> io::Result<Engine> {
+pub async fn start(mut command: Command, said: OwnedFd) -> io::Result<Engine> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -328,8 +334,10 @@ async fn start(mut command: Command, said: OwnedFd) -> io::Result<Engine> {
     Ok(Engine {
         input: pipe::Sender::from_owned_fd(input.into())?,
         output: pipe::Receiver::from_owned_fd(output.into())?,
-        keeper,
-        ended,
+        keeper: Keeper {
+            orders: keeper,
+            ended,
+        },
     })
 }
 
@@ -355,7 +363,14 @@ impl Engine {
 
     async fn end_within(self, patience: Duration) {
         drop((self.input, self.output));
-        let _ = self.keeper.send(patience);
+        self.keeper.end(patience).await;
+    }
+}
+
+impl Keeper {
+    /// Returns once the program has ended: by force when that takes longer than `patience`.
+    pub async fn end(self, patience: Duration) {
+        let _ = self.orders.send(patience);
         let _ = self.ended.await;
     }
 }
@@ -538,10 +553,9 @@ mod tests {
         let Engine {
             mut output,
             input,
-            keeper,
-            ended,
+            keeper: Keeper { orders, ended },
         } = shell("exec sleep 60").await?;
-        drop(keeper);
+        drop(orders);
         assert!(ended.await.is_ok());
         assert_eq!(output.read(&mut [0]).await?, 0);
         drop(input);

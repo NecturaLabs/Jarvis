@@ -15,7 +15,7 @@
 //! outside can only be a number or a code, so nobody's words get in.
 
 use std::{
-    fmt::{Display, Write as _},
+    fmt::{self, Display, Write as _},
     io::Write as _,
     process::ExitCode,
     sync::atomic::{AtomicU8, AtomicU64, Ordering},
@@ -243,6 +243,13 @@ impl Event {
             }
         }
         self.line.push('"');
+    }
+}
+
+/// The line so far, for a test of what it says.
+impl Display for Event {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str(&self.line)
     }
 }
 

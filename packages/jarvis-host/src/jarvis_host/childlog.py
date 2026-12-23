@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+SAID: Final = contract.TEXTS["child_log"]
 PIPE_BYTES = 256 * 1024  # what a program may be ahead of this process
 MOST_LINES = 5000  # that one sandboxed program may say
 MOST_BYTES = 4 * 1024 * 1024  # in all of them: about a hundredth of what the logs may take
@@ -173,7 +174,7 @@ class ChildLog:
             event(
                 log,
                 "logs.dropped",
-                "Lines of a program were left out of the logs",
+                SAID["left_out"],
                 level=logging.WARNING,
                 program=self._process,
                 lines=self._left_out,
@@ -321,7 +322,7 @@ def _of_the_sandbox(name: object) -> dict[str, object]:
     """Return the event `name` with the contract's words for it, or that something was logged."""
     if isinstance(name, str) and name in _SANDBOXED:
         return {"event": name, "msg": EVENTS[name].partition(":")[0]}
-    return {"msg": "A sandboxed program logged what `logger` has at `at_line`"}
+    return {"msg": SAID["logged"]}
 
 
 def _labels(said: dict[str, Any]) -> dict[str, str]:

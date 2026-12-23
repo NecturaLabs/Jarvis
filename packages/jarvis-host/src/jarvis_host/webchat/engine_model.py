@@ -22,7 +22,7 @@ from jarvis.model import (
     ModelCancelledError,
     ModelError,
 )
-from jarvis_host.enginelink import ask_model, completion, failure
+from jarvis_host.enginelink import TEXTS, ask_model, completion, failure
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -157,7 +157,7 @@ class ModelCalls:
             reply = {"type": "model_error", **failure(exc)}
         except Exception:
             log.exception("A model call for the web chat failed.")
-            reply = {"type": "model_error", "text": "The model did not answer.", "code": "model"}
+            reply = {"type": "model_error", "text": TEXTS["no_answer"], "code": "model"}
         call.took = self.clock() - call.began
         self.done.put(call)  # known here before the engine acts on it
         self.wake()

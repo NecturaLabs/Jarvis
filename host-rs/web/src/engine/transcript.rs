@@ -40,7 +40,7 @@ const MOST_RESTORED: u64 = 256 * 1024 * 1024;
 const PART: u64 = 64 * 1024;
 /// How long another writer may hold the file.
 const PATIENCE: Duration = Duration::from_secs(2);
-const PICTURES: &str = "pictures";
+pub const PICTURES: &str = "pictures";
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 /// Whose words a request is: in this chat always the user's own.
 pub const OWN: &str = "owner_speech";

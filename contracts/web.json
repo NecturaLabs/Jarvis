@@ -270,5 +270,37 @@
     "step": {
       "no_retry": "Don't try it again in this request."
     }
+  },
+  "public_code": [
+    "api.nuget.org", "cdn.jsdelivr.net", "codeload.github.com", "crates.io",
+    "files.pythonhosted.org", "github.com", "index.crates.io", "objects.githubusercontent.com",
+    "proxy.golang.org", "pypi.org", "raw.githubusercontent.com", "registry.npmjs.org",
+    "registry.yarnpkg.com", "static.crates.io", "sum.golang.org", "unpkg.com"
+  ],
+  "leaves": {
+    "roads": {
+      "web_search": {"about_to": "search the web", "stays": ["count", "read", "depth"]},
+      "image_search": {"about_to": "search the web for pictures", "stays": ["count"]},
+      "reddit_search": {"about_to": "search Reddit", "stays": ["count", "depth"]},
+      "web_read": {"about_to": "open a web page", "stays": ["result", "find"]},
+      "reddit_read": {"about_to": "read a Reddit post", "stays": ["result"]},
+      "see_pictures": {"about_to": "look at a picture on the web", "stays": ["image_ids", "result"]},
+      "show_image": {"about_to": "show a picture from the web", "stays": ["image_id"]},
+      "browser_open": {"about_to": "open a web page", "stays": ["part", "link"]},
+      "workspace_download": {"about_to": "download a file", "stays": ["result", "path"]},
+      "watch_video": {"about_to": "watch a video", "stays": ["start", "end", "frames"]}
+    },
+    "listed": ["post_id", "url"],
+    "stay": [
+      "about_jarvis", "artifact_create", "artifact_delete", "artifact_list", "artifact_update",
+      "browser_act", "browser_preview", "browser_screenshot", "create_document",
+      "edit_document", "keep_instruction", "memory_forget", "memory_save", "memory_search",
+      "read_skill", "redact_docx", "redact_pdf", "redact_xlsx", "remember",
+      "search_transcripts", "set_owner_details", "set_persona", "site_manage",
+      "spotify_change_volume", "spotify_library", "spotify_like", "spotify_next",
+      "spotify_now_playing", "spotify_pause", "spotify_play", "spotify_playlists",
+      "spotify_previous", "spotify_queue", "spotify_repeat", "spotify_resume", "spotify_seek",
+      "spotify_set_volume", "spotify_shuffle", "think_harder", "time_now", "weather"
+    ]
   }
 }

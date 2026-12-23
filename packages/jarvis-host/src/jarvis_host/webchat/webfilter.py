@@ -85,37 +85,17 @@ class Road:
     stays: frozenset[str] = frozenset()
 
 
-def _road(about_to: str, *stays: str) -> Road:
-    return Road(about_to, frozenset(stays))
-
-
 # `result` names what an allowed search listed. The tools ask themselves where a `link` goes, a
 # redirect leads and a picture lies that only a page listed, once they know it (`Found.leaves`).
+_LEAVES: Final = contract.WEB["leaves"]
 ROADS: Final[Mapping[str, Road]] = {
-    "web_search": _road("search the web", "count", "read", "depth"),
-    "image_search": _road("search the web for pictures", "count"),
-    "reddit_search": _road("search Reddit", "count", "depth"),
-    "web_read": _road("open a web page", "result", "find"),
-    "reddit_read": _road("read a Reddit post", "result"),
-    "see_pictures": _road("look at a picture on the web", "image_ids", "result"),
-    "show_image": _road("show a picture from the web", "image_id"),
-    "browser_open": _road("open a web page", "part", "link"),
-    "workspace_download": _road("download a file", "result", "path"),
-    "watch_video": _road("watch a video", "start", "end", "frames"),
+    name: Road(road["about_to"], frozenset(road["stays"]))
+    for name, road in _LEAVES["roads"].items()
 }
-LISTED: Final = frozenset({"url", "post_id"})  # the arguments that may name what was listed
+LISTED: Final = frozenset(_LEAVES["listed"])  # the arguments that may name what was listed
 # Tools that reach no site somebody could name: they work in the profile, or ask a fixed service
 # for the time, the weather or music. A preview reaches only the site it shows.
-STAY: Final = frozenset({
-    "about_jarvis", "artifact_create", "artifact_delete", "artifact_list", "artifact_update",
-    "browser_act", "browser_preview", "browser_screenshot", "create_document", "edit_document",
-    "keep_instruction", "memory_forget", "memory_save", "memory_search", "read_skill",
-    "redact_docx", "redact_pdf", "redact_xlsx", "remember", "search_transcripts",
-    "set_owner_details", "set_persona", "site_manage", "spotify_change_volume", "spotify_library",
-    "spotify_like", "spotify_next", "spotify_now_playing", "spotify_pause", "spotify_play",
-    "spotify_playlists", "spotify_previous", "spotify_queue", "spotify_repeat", "spotify_resume",
-    "spotify_seek", "spotify_set_volume", "spotify_shuffle", "think_harder", "time_now", "weather",
-})  # fmt: skip
+STAY: Final = frozenset(_LEAVES["stay"])
 
 
 def without_web(registry: Registry) -> Registry:
