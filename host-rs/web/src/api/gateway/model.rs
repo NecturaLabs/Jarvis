@@ -1,7 +1,9 @@
-//! The model server on this PC, as a computer's calls reach it: with the owner's key, and without
+//! The model server, on this PC or another machine of the owner's, as a computer's calls reach it: with the owner's key, and without
 //! a word of which model answers.
 
 use std::{
+    net::SocketAddr,
+    path::PathBuf,
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -11,15 +13,23 @@ use std::{
 
 use anyhow::Context as _;
 use bytes::Bytes;
-use http::{Method, Request, header};
+use http::{Method, Request, Uri, header};
 use http_body_util::{BodyExt as _, Full};
 use hyper::{
     body::Incoming,
     client::conn::http1::{self, SendRequest},
 };
 use hyper_util::rt::TokioIo;
+use jarvis_program::address::is_private;
+use rustls::pki_types::ServerName;
 use serde::Deserialize;
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::{TcpStream, lookup_host},
+    time::timeout,
+};
+
+use super::trust::Trust;
 
 /// A connection that nothing used for longer is not used again.
 const IDLE: Duration = Duration::from_secs(5);
@@ -28,11 +38,17 @@ const MOST_IDLE: usize = 4;
 /// Where it is, from the Python server. It has no `Debug`, which would show the key.
 #[derive(Deserialize)]
 pub struct Told {
-    /// `http://127.0.0.1:8080/v1`, always on this PC.
+    /// As `http://127.0.0.1:8080/v1`.
     pub address: String,
     pub key: String,
-    /// The longest wait for a connection or for the next piece of an answer.
+    /// The longest wait for the next piece of an answer.
     pub patience_s: f64,
+    /// The longest wait for a connection.
+    pub connect_s: f64,
+    /// It is on another machine, which must be on a private network.
+    pub is_remote: bool,
+    /// Whom to believe who it is, over HTTPS.
+    pub certificates: PathBuf,
 }
 
 /// Why there is no answer.
@@ -40,16 +56,23 @@ pub struct Told {
 pub enum Trouble {
     /// Nothing was sent: there was no connection.
     Unreached,
+    /// There is no answer, or the server is not one to ask.
     Lost,
 }
 
 pub struct Model {
-    /// Host and port.
+    host: String,
+    port: u16,
+    /// Both, as a request names them.
     at: String,
     /// What each path begins with.
     base: String,
     key: String,
     patience: Duration,
+    connect: Duration,
+    is_remote: bool,
+    /// Without it nothing is encrypted.
+    trust: Option<Trust>,
     idle: Mutex<Vec<(Instant, SendRequest<Full<Bytes>>)>>,
 }
 
@@ -67,22 +90,25 @@ impl TryFrom<Told> for Model {
     type Error = anyhow::Error;
 
     fn try_from(told: Told) -> anyhow::Result<Self> {
-        let rest = told.address.strip_prefix("http://").context("not http")?;
-        let (at, base) = rest.split_once('/').unwrap_or((rest, ""));
-        let base = base.trim_end_matches('/');
+        let address: Uri = told.address.parse()?;
+        let authority = address.authority().context("no host")?;
+        let is_secret = match address.scheme_str() {
+            Some("https") => true,
+            Some("http") => false,
+            _ => anyhow::bail!("neither http nor https"),
+        };
+        let host = authority.host().trim_matches(['[', ']']);
+        let usual = if is_secret { 443 } else { 80 };
         Ok(Self {
-            at: if at.contains(':') {
-                at.to_owned()
-            } else {
-                format!("{at}:80")
-            },
-            base: if base.is_empty() {
-                String::new()
-            } else {
-                format!("/{base}")
-            },
+            host: host.to_owned(),
+            port: authority.port_u16().unwrap_or(usual),
+            at: authority.to_string(),
+            base: address.path().trim_end_matches('/').to_owned(),
             key: format!("Bearer {}", told.key),
             patience: Duration::try_from_secs_f64(told.patience_s)?,
+            connect: Duration::try_from_secs_f64(told.connect_s)?,
+            is_remote: told.is_remote,
+            trust: is_secret.then(|| Trust::new(told.certificates)),
             idle: Mutex::default(),
         })
     }
@@ -155,16 +181,49 @@ impl Model {
     }
 
     async fn connect(&self) -> Result<SendRequest<Full<Bytes>>, Trouble> {
-        let stream = timeout(self.patience, TcpStream::connect(&self.at)).await;
-        let stream = stream.ok().and_then(Result::ok).ok_or(Trouble::Unreached)?;
+        let found = timeout(self.connect, lookup_host((self.host.as_str(), self.port))).await;
+        let found: Vec<_> = match found {
+            Ok(Ok(found)) => found.collect(),
+            _ => Vec::new(),
+        };
+        if self.is_remote && !are_private(&found) {
+            return Err(Trouble::Lost);
+        }
+        // These and no others: a name may lead elsewhere a moment later.
+        let mut reached = None;
+        for address in found {
+            if let Ok(Ok(stream)) = timeout(self.connect, TcpStream::connect(address)).await {
+                reached = Some(stream);
+                break;
+            }
+        }
+        let stream = reached.ok_or(Trouble::Unreached)?;
         let _ = stream.set_nodelay(true);
-        let made = http1::handshake(TokioIo::new(stream)).await;
-        let (sender, connection) = made.map_err(|_| Trouble::Unreached)?;
-        tokio::spawn(async move {
-            let _ = connection.await; // whoever reads the answer hears of an error
-        });
-        Ok(sender)
+        let Some(trust) = &self.trust else {
+            return begin(stream).await;
+        };
+        let connector = trust.connector().map_err(|_| Trouble::Lost)?;
+        let name = ServerName::try_from(self.host.clone()).map_err(|_| Trouble::Lost)?;
+        let stream = timeout(self.connect, connector.connect(name, stream)).await;
+        begin(stream.ok().and_then(Result::ok).ok_or(Trouble::Unreached)?).await
     }
+}
+
+/// Whether each address a host has is on this PC or a private network. One without any has none.
+fn are_private(found: &[SocketAddr]) -> bool {
+    !found.is_empty() && found.iter().all(|address| is_private(address.ip()))
+}
+
+async fn begin<S>(stream: S) -> Result<SendRequest<Full<Bytes>>, Trouble>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    let made = http1::handshake(TokioIo::new(stream)).await;
+    let (sender, connection) = made.map_err(|_| Trouble::Unreached)?;
+    tokio::spawn(async move {
+        let _ = connection.await; // whoever reads the answer hears of an error
+    });
+    Ok(sender)
 }
 
 impl Reply {
@@ -195,5 +254,86 @@ impl Reply {
             whole.extend_from_slice(&piece);
         }
         Ok(whole)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(address: &str) -> anyhow::Result<Model> {
+        Model::try_from(Told {
+            address: address.to_owned(),
+            key: "k".to_owned(),
+            patience_s: 5.0,
+            connect_s: 2.0,
+            is_remote: true,
+            certificates: PathBuf::new(),
+        })
+    }
+
+    #[test]
+    fn an_address_is_read_as_the_settings_may_write_it() {
+        for (address, host, port, at, base, is_secret) in [
+            (
+                "http://127.0.0.1:8080/v1",
+                "127.0.0.1",
+                8080,
+                "127.0.0.1:8080",
+                "/v1",
+                false,
+            ),
+            ("http://localhost", "localhost", 80, "localhost", "", false),
+            (
+                "https://model.home.test/v1/",
+                "model.home.test",
+                443,
+                "model.home.test",
+                "/v1",
+                true,
+            ),
+            (
+                "https://[::1]:8443/a/b",
+                "::1",
+                8443,
+                "[::1]:8443",
+                "/a/b",
+                true,
+            ),
+        ] {
+            let model = model(address).unwrap();
+            let read = (
+                model.host.as_str(),
+                model.port,
+                model.at.as_str(),
+                model.base.as_str(),
+            );
+            assert_eq!(read, (host, port, at, base));
+            assert_eq!(model.trust.is_some(), is_secret);
+        }
+        assert!(model("ftp://127.0.0.1/").is_err());
+        assert!(model("/v1").is_err());
+    }
+
+    #[test]
+    fn a_name_counts_as_private_only_when_every_address_of_it_is() {
+        let found = |all: &[&str]| -> Vec<SocketAddr> {
+            let all = all.iter().map(|address| address.parse().unwrap());
+            all.map(|address| SocketAddr::new(address, 443)).collect()
+        };
+        assert!(are_private(&found(&[
+            "10.0.0.1",
+            "::1",
+            "127.0.0.1",
+            "100.64.0.1"
+        ])));
+        for all in [
+            &["10.0.0.1", "192.0.2.1"][..],
+            &["::ffff:192.0.2.1"],
+            &["169.254.1.1"],
+            &[],
+        ] {
+            assert!(!are_private(&found(all)), "{all:?}");
+        }
     }
 }

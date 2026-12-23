@@ -42,6 +42,10 @@ class EngineLostError(Exception):
     """There is no engine to answer: it did not start, or it ended during the request."""
 
 
+class NoEngineError(EngineLostError):
+    """The engine did not start, so a request it was to answer did nothing."""
+
+
 @dataclass(eq=False, slots=True)
 class Line:
     """A running engine. `said` holds what it says, and None once it has ended.
@@ -87,6 +91,7 @@ class EngineProgram:
         self._lock = threading.Lock()
         self._line: Line | None = None
         self._crashes: list[float] = []
+        self._file: tuple[int, ...] = ()  # the one it tried last: another starts afresh
 
     @property
     def pid(self) -> int:
@@ -97,7 +102,7 @@ class EngineProgram:
     def line(self) -> Line:
         """Return the running engine, started if need be.
 
-        One that cannot be started, or crashed too often just now, is an `EngineLostError`.
+        One that cannot be started, or crashed too often just now, is a `NoEngineError`.
         """
         with self._lock:
             if self._line is None or self._line.ended or self._line.cut_off:
@@ -114,14 +119,16 @@ class EngineProgram:
             end(line.process, LAST_S)
 
     def _start(self) -> Line:
-        now = time.monotonic()
-        self._crashes = [at for at in self._crashes if now - at < CRASH_WINDOW_S]
+        now, file = time.monotonic(), hostprogram.as_it_is(self._path)
+        same = file == self._file
+        self._crashes = [at for at in self._crashes if same and now - at < CRASH_WINDOW_S]
+        self._file = file
         if len(self._crashes) >= CRASHES:
             LOG.error("The engine is left alone for a while: it crashed too often.")
-            raise EngineLostError("it crashed too often")
+            raise NoEngineError("it crashed too often")
         if why := problem(self._path):
             LOG.error("The engine cannot be used: %s.", hostprogram.nameless(why, self._path))
-            raise EngineLostError(why)
+            raise NoEngineError(why)
         link, theirs = socket.socketpair()
         with theirs:
             try:
@@ -130,7 +137,7 @@ class EngineProgram:
                 link.close()
                 self._crashes.append(now)
                 LOG.error("The engine does not start: %s.", exc.strerror)  # ruff: ignore[logging-error-instead-of-exception] - the error names the path
-                raise EngineLostError from exc
+                raise NoEngineError from exc
         link.settimeout(START_S)
         reader = link.makefile("rb")
         line = Line(process, link)
@@ -146,7 +153,7 @@ class EngineProgram:
             end(process)
             self._crashes.append(now)
             LOG.error("The engine did not get ready.")
-            raise EngineLostError
+            raise NoEngineError
         # The reader waits for as long as it takes, and only what is sent has a limit.
         link.settimeout(None)
         whole, part = divmod(SEND_S, 1)

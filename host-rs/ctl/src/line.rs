@@ -1,6 +1,6 @@
 //! What `jarvisctl` takes on its command line, from the file Python builds its parser from.
 
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -13,9 +13,59 @@ pub struct Line {
     pub arguments: Vec<Argument>,
     /// The option every command has, for an answer in JSON.
     pub agent: Argument,
+    /// How `status` says why there is no state of the model.
+    pub no_model: HashMap<String, String>,
+    pub overview: Overview,
+    pub shown: Shown,
+    /// What `pause`, `resume` and `hush` say.
+    pub control: HashMap<String, String>,
+    pub archive: Archive,
+    pub unload: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
+}
+
+/// What it says without a command.
+#[derive(Deserialize)]
+pub struct Overview {
+    /// How the states of a systemd unit are named.
+    pub units: HashMap<String, String>,
+    /// So many days before the login at Spotify ends, it is to be renewed.
+    pub renew_days: i64,
+    pub said: HashMap<String, String>,
+}
+
+/// What the settings commands say when they change nothing.
+#[derive(Deserialize)]
+pub struct Shown {
+    /// Where the models of the wake words lie in the data folder, and how their files end.
+    pub wake_folder: String,
+    pub wake_suffix: String,
+    pub said: HashMap<String, String>,
+}
+
+/// What `archive` writes and says.
+#[derive(Deserialize)]
+pub struct Archive {
+    /// The events of the voice service that end a spoken conversation.
+    pub voice_ends: Vec<String>,
+    pub readme: Vec<String>,
+    pub said: HashMap<String, String>,
+}
+
+/// A sentence with each value in the place of its `{name}`. What a value holds is not looked at
+/// again.
+pub fn filled(sentence: &str, about: &[(&str, &str)]) -> String {
+    let mut parts = sentence.split('{');
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (name, after) = part.split_once('}').unwrap_or_default();
+        let value = about.iter().find(|(known, _)| *known == name);
+        whole += value.map_or("", |(_, value)| value);
+        whole += after;
+    }
+    whole
 }
 
 #[derive(Deserialize)]
@@ -123,8 +173,8 @@ pub struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    /// `None` for a line that needs more than this: short or wrong options, words without one,
-    /// values that look like options. Python reads those, and says what is wrong.
+    /// `None` for a line that needs more than this: short or wrong options, more words than it
+    /// takes, values that look like options. Python reads those, and says what is wrong.
     pub fn read(words: &[&'a str]) -> Option<Self> {
         let is_agent = |word: &str| LINE.agent.options.iter().any(|option| option == word);
         let mut words = words.iter().copied().peekable();
@@ -138,6 +188,15 @@ impl<'a> Asked<'a> {
         while let Some(word) = words.next() {
             if is_agent(word) {
                 agent = true;
+                continue;
+            }
+            if !word.starts_with('-') {
+                let mut placed = command.arguments.iter();
+                let next = placed.find(|one| {
+                    let is_free = !given.iter().any(|(name, _)| *name == one.name);
+                    one.options.is_empty() && one.takes == Some(Takes::One) && is_free
+                })?;
+                given.push((&*next.name, Some(word)));
                 continue;
             }
             let (option, value) = match word.split_once('=') {

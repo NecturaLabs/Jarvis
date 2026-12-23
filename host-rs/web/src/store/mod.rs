@@ -4,6 +4,7 @@
 //! first (`Db::change`), here as there, so neither changes a file behind the other's back.
 
 pub mod access;
+pub mod artifacts;
 pub mod chats;
 pub mod consent;
 pub mod devices;

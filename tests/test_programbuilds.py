@@ -1,5 +1,6 @@
 """Which build of the Rust programs an update takes and refuses, and the way back (ADR 0077)."""
 
+import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,7 +12,6 @@ from jarvis_host import hostprogram, programbuilds
 from jarvis_host.programbuilds import BuildError, Ways
 
 if TYPE_CHECKING:
-    import os
     from collections.abc import Callable
 
 
@@ -363,6 +363,38 @@ def test_the_programs_are_all_switched_by_one_rename(
     monkeypatch.setattr(Path, "replace", replace)
     programbuilds.use(computer.root, computer.new, computer.old)
     assert seen == [{computer.old}, {computer.new}]
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_build_is_on_the_drive_before_it_has_its_name(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, *, compiled: bool
+) -> None:
+    """A power cut then leaves the build before, and no empty programs."""
+    done: list[str] = []
+    rename = Path.rename
+
+    def renamed(path: Path, to: Path) -> Path:
+        done.append(f"rename to {to.name}")
+        return rename(path, to)
+
+    def written(opened: int) -> None:
+        done.append(Path(f"/proc/self/fd/{opened}").readlink().name)
+
+    monkeypatch.setattr(Path, "rename", renamed)
+    monkeypatch.setattr(os, "fsync", written)
+    if compiled:  # by Cargo in the checkout, and kept for the way back
+        for name in NAMES:
+            (computer.target / "release" / name).unlink()
+        programbuilds.shutil.rmtree(computer.target / "programs")
+        write_programs(computer.target / "release", computer.old)
+        digest = programbuilds.save(computer.root)
+    else:
+        digest = computer.obtain(computer.second)
+
+    named = done.index(f"rename to {digest}")
+    assert set(NAMES) < set(done[:named])
+    assert done[named - 1] not in NAMES  # the folder that holds them
+    assert done[named + 1] == "programs"
 
 
 def test_an_archive_cannot_put_a_link_in_the_place_of_a_program(tmp_path: Path) -> None:

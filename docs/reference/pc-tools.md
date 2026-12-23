@@ -111,11 +111,27 @@ program may not make it (`until`).
 
 **Must not.** Run a command the owner did not say, anything with raised rights, with Jarvis's environment, from PC audio (granted or not), from a scheduled job, after outside text, or for a microphone request PC audio played over.
 
+### `pc/rustshell.py`
+
+**Owns.** `RustShell`: `pc_shell` with `jarvis-tools` running the command, when `[tools] commands` is `rust`
+([ADR 0080](../adr/0080-the-pc-tools-move-to-rust.md)). `shell_ops` chooses. The owner's request, the bound folder and the
+scope's name stay with `ShellOps`, which also runs the command when there is no program.
+
+**Must not.** Run a command again that the program had when it ended or hung, leave its scope alive, or send one without
+the time by which it must have started (`until`).
+
 ### `pc/serious.py`
 
 **Owns.** `serious_command`: why a shell command is serious, read from its words as bash reads them (quotes, escapes, backslash-newline, `#` only at a word's start, keywords only where a command starts) ([ADR 0033](../adr/0033-serious-actions-and-coding-commands.md)): raised rights, power changes, disks, ending programs or sessions, Omarchy's system and package commands, deleting folders or every name in one, recursive permission changes, `git push`, git commands that throw away work, git's own files and configuration writes, `gh`, publishing, a download piped into a shell, a shell or interpreter reading code from input or handed it as text, Jarvis's own command unless it only reports (`jarvisctl` alone, `--version`, `--help`, `status`, `doctor`, `help`; so `jarvisctl memory`, `jarvisctl forget`, `jarvisctl -p` and the settings are serious, by its name wherever its file is, also after a wrapper, `uv run` or `python`, where a path counts in a `bin` folder or when one of Jarvis's commands follows it (`env tools/jarvis forget`, not `ruff check src/jarvis tests`); a folder of that name given to another command, as in `ls src/jarvis`, is no run: they would act as the owner with no request behind them); each part of a pipeline or list, through wrappers (their command strings read again; the package runners are ones: `uv run`, `uvx`, `uv tool run`, `pipx run`, `poetry run`, `pdm run`, `hatch run`, `conda run`, `npx`, `pnpm exec`, `npm exec`, `yarn dlx`, `bunx` and `python -m uv run`; the command they start is judged, `npm test` and `poetry run pytest` are not serious), `sh -c`, `eval` and every `find -exec`. It fails closed: a command it cannot read for certain (an open quote, a here-document, a process substitution, an expanded or globbed command word, an expanded argument of a program whose arguments decide) is serious; a word the shell would expand by braces (`su{do,}`, `{1..3}`; not `{}`, `{a}` or quoted braces) counts as expanded. So is a command nested too deep or with too many wrappers to read. The names and limits are in `contracts/serious.json`, which the Rust copy (`host-rs/tools-pc/src/serious.rs`) reads too.
 
 **Must not.** Be the boundary: it is a safety net.
+
+### `pc/rustcoding.py`
+
+**Owns.** `RustCodingShell`: `run_command` with `jarvis-tools` judging the folder, building the sandbox and running the
+command, when `[tools] commands` is `rust` ([ADR 0080](../adr/0080-the-pc-tools-move-to-rust.md)). `coding_shell` chooses.
+A command in the background is the program's too and ends with it; Python remembers its scope, so that `stop_command`
+can say so. The owner's request, the serious check and all of it without a program stay in `coding_shell.py`. The sandbox and its words are in `contracts/coding.json`.
 
 ### `pc/coding_shell.py`
 

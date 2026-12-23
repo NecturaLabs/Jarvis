@@ -1,12 +1,21 @@
 //! The program behind `jarvisctl`. It answers what it can and leaves the rest to Python (`door`).
 //! For Python it also reads the settings (`jarvis_host/settingscheck.py`).
 
+mod agent;
+mod archive;
+mod control;
 mod door;
+mod forget;
 mod help;
 mod journal;
 mod line;
 mod logs;
+mod overview;
+mod performance;
+mod private;
+mod shown;
 mod status;
+mod strata;
 mod wrap;
 
 use std::{

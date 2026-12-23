@@ -152,6 +152,52 @@ fn editor_stdio_replays_only_the_checked_reply() {
     assert_eq!(server.join().unwrap().len(), 1);
 }
 
+/// What people said in old calls does not stay without a word. The editor knows a session only once it was
+/// told of it.
+#[cfg(unix)]
+#[test]
+fn an_editor_is_told_that_old_calls_could_not_be_deleted() {
+    let (tmp, mut command, _socket) = fixture();
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let sessions = tmp.path().join("state/jarvis/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    std::os::unix::fs::symlink(tmp.path(), sessions.join("callers")).unwrap();
+    let mut proc = command.args(["acp", "--coding"]).spawn().unwrap();
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = BufReader::new(proc.stdout.take().unwrap());
+    // Gives the answer, after what else was told until then.
+    let mut ask = |method: &str, params: Value| {
+        let asked = json!({"jsonrpc":"2.0","id":method,"method":method,"params":params});
+        writeln!(stdin, "{asked}").unwrap();
+        let mut told = vec![];
+        loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0);
+            let said: Value = serde_json::from_str(&line).unwrap();
+            if said["id"] == method {
+                return (said["result"].clone(), told);
+            }
+            told.push(said);
+        }
+    };
+    ask("initialize", json!({"protocolVersion":1}));
+    let (opened, early) = ask("session/new", json!({"cwd":cwd,"mcpServers":[]}));
+    let sid = &opened["sessionId"];
+    assert_eq!(early, [] as [Value; 0]);
+    // It is closed only after all was told that belongs to its opening.
+    let (_, told) = ask("session/close", json!({"sessionId":sid}));
+    drop(stdin);
+    assert!(proc.wait().unwrap().success());
+    let [told] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(told["params"]["sessionId"], *sid);
+    let update = &told["params"]["update"];
+    assert_eq!(update["sessionUpdate"], "agent_message_chunk");
+    let text = update["content"]["text"].as_str().unwrap();
+    assert!(text.starts_with("Old calls could not be deleted"), "{text}");
+}
+
 #[test]
 fn disabled_voice_precedes_even_an_explicit_listen() {
     let (_tmp, mut command, _socket) = fixture();
@@ -805,41 +851,56 @@ fn public_receipts_separate_tool_status_from_audit_details() {
 }
 
 #[test]
-fn native_purge_reports_only_removed_directories_and_keeps_shared_state() {
+fn uninstall_deletes_nothing_and_says_where_everything_is() {
     let (tmp, client, _socket) = fixture();
-    let state = tmp.path().join("state").join("jarvis");
-    let sessions = state.join("sessions");
-    let vad = tmp.path().join("cache").join("jarvis").join("vad");
-    let auth = state.join("tester-auth.json");
+    let own = |kind: &str| tmp.path().join(kind).join("jarvis");
+    let files = [
+        own("state").join("sessions/chat.json"),
+        own("state").join("tui-history"),
+        own("cache").join("vad/model.onnx"),
+        own("cache").join("vad/of-mine.gguf"),
+    ];
+    for file in &files {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"the user's").unwrap();
+    }
+    let auth = own("state").join("tester-auth.json");
     let before = fs::read(&auth).unwrap();
-    for folder in [&sessions, &vad] {
-        fs::create_dir_all(folder).unwrap();
-        fs::write(folder.join("fixture"), b"data").unwrap();
-    }
-    let history = state.join("tui-history");
-    fs::write(&history, b"keep").unwrap();
-    let mut client = client;
-    let output = client
-        .args(["uninstall", "--yes", "--purge-state"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let report = String::from_utf8(output.stdout).unwrap();
-    for folder in [&sessions, &vad] {
-        assert!(!folder.exists());
+    let ask = |args: &[&str]| {
+        Command::new(client.get_program())
+            .envs(client.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env_remove("JARVIS_AGENT_FORMAT")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["uninstall", "--yes", "--purge-state"][..],
+        &["uninstall", "--purge-state"],
+        &["--agent", "uninstall", "--purge-state", "--yes"],
+    ] {
+        let output = ask(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8(said).unwrap();
         assert!(
-            report.contains(&folder.display().to_string()),
-            "missing removal"
+            said.contains("There is no --purge-state any more"),
+            "{said}"
         );
-        fs::write(folder, b"unrelated").unwrap();
     }
-    let again = client.output().unwrap();
-    assert!(again.status.success());
-    for file in [&sessions, &vad] {
-        assert_eq!(fs::read(file).unwrap(), b"unrelated");
+    for args in [&["uninstall"][..], &["uninstall", "--yes"]] {
+        let output = ask(args);
+        assert!(output.status.success());
+        let said = String::from_utf8(output.stdout).unwrap();
+        for kind in ["state", "config", "cache"] {
+            assert!(said.contains(&own(kind).display().to_string()), "{said}");
+        }
+        assert!(said.contains("forget --everything first"), "{said}");
+    }
+    for file in &files {
+        assert_eq!(fs::read(file).unwrap(), b"the user's");
     }
     assert_eq!(fs::read(auth).unwrap(), before);
-    assert_eq!(fs::read(history).unwrap(), b"keep");
 }
 
 #[test]

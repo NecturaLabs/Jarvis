@@ -13,7 +13,9 @@ usage error). Every commit is published, so the check refuses:
   - an e-mail address outside the example domains and the project's own addresses;
   - a path inside a real home folder (`/home/<name>`, `/Users/<name>`) other than a placeholder;
   - this machine's host name, the running user's home folder, and the name and e-mail of the
-    global git identity, all read when the check runs, so none of them is written down here;
+    global git identity, all read when the check runs, so none of them is written down here. An
+    identity with a public address (GitHub's noreply) is public; a real name then belongs in the
+    private list;
   - any term in the maintainer's private list: one term per line (`#` starts a comment), matched
     without regard to case as a whole word, or a regular expression after `re:`. The list lives in
     `$JARVIS_PRIVATE_TERMS`, else in `info/private-terms` in the repository's git folder, shared by
@@ -133,7 +135,9 @@ def _machine_rules() -> list[Rule]:
             value = _git("config", "--global", "--get", key).strip()
         except subprocess.CalledProcessError:
             continue
-        if len(value) >= SHORTEST_TERM and not ALLOWED_EMAIL.fullmatch(value):
+        if key == "user.email" and ALLOWED_EMAIL.fullmatch(value):
+            break  # a public address: the name with it is the one commits show, too
+        if len(value) >= SHORTEST_TERM:
             rules.append(Rule(_word(value), f"the {what} of your global git identity"))
     return rules
 

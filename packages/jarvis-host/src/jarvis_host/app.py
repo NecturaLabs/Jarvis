@@ -66,10 +66,10 @@ from jarvis_host.media import download, rustmedia
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
-from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.processes import ProcessOps
+from jarvis_host.pc.rustcoding import coding_shell
 from jarvis_host.pc.rustdesktop import (
     app_ops,
     installed_programs,
@@ -81,8 +81,8 @@ from jarvis_host.pc.rustdesktop import (
     window_ops,
 )
 from jarvis_host.pc.rustfiles import file_ops
+from jarvis_host.pc.rustshell import shell_ops
 from jarvis_host.pc.screenshot import save_folder
-from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.stats import StatsOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.workspace import (
@@ -379,10 +379,12 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     via: str | None = None,
     reported_model: str | None = None,
     web_owner: bool = False,
+    elsewhere: Collection[str] = (),
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
     Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
+    `elsewhere` names tools the model has that another program runs: a guide may need them too.
     """
     web = via == WEB_VIA
     user_audience = web
@@ -420,7 +422,9 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         skill
         for skill in skills.usable(
             skills.guides(extra.skills, web=web),
-            None if registry is None else lambda tool: registry.get(tool) is not None,
+            None
+            if registry is None
+            else lambda tool: tool in elsewhere or registry.get(tool) is not None,
         )
         if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
@@ -627,6 +631,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         else None,
         act_preview_only=web_turn,
         check_page=online.check_page if web_turn else None,
+        why_not=online.why_not,
     )
 
 
@@ -721,7 +726,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *([] if address is None else page_ops(config.tools, address).operations()),
         *power_ops(config.tools).operations(),
-        *ShellOps(
+        *shell_ops(
+            config.tools,
             config.shell,
             home or Path.home(),
             max_chars=limits.tool_text_chars,
@@ -908,7 +914,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     )
     speech_voice = None if channel != "voice" or voice_control is None else voice_control.setting
     shell = (
-        CodingShell(
+        coding_shell(
+            config.tools,
             config.coding.shell,
             files_boundary(config),
             max_chars=limits.tool_text_chars,
@@ -1374,6 +1381,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     web_checks: Callable[[], str] = str,
     web_owner: bool = False,
     web_workspace_shell: bool = False,
+    web_elsewhere: Collection[str] = (),
     coding_only: Sequence[Operation] = (),
     conversation_mode: mode_state.Mode | None = None,
     mode_changed: Callable[[str], None] = lambda _mode: None,
@@ -1383,6 +1391,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
+    `web_elsewhere` are tools the program that asks the model has by itself.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1492,6 +1501,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             via=via,
             reported_model=reported_model,
             web_owner=web_owner,
+            elsewhere=web_elsewhere,
         )
         client = (
             model.with_mode_settings(cfg.model)

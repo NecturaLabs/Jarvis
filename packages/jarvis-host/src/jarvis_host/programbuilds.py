@@ -136,7 +136,7 @@ def obtain(root: Path, revision: str, ways: Ways) -> str | None:
             if kept.exists():  # a part of one, or one that no longer runs
                 shutil.rmtree(kept)
             kept.parent.mkdir(exist_ok=True)
-            ready.rename(kept)
+            _put(ready, kept)
     return build.digest
 
 
@@ -473,7 +473,27 @@ def _keep(folder: Path, kept: Path, names: tuple[str, ...]) -> None:
     part.mkdir(parents=True)
     for name in names:
         shutil.copy(folder / name, part / name)
-    part.rename(kept)
+    _put(part, kept)
+
+
+def _put(ready: Path, kept: Path) -> None:
+    """Rename a whole build to `kept`, with every byte of it on the drive first.
+
+    Without that, a power cut soon after an update can leave programs that are empty.
+    """
+    for path in (*ready.iterdir(), ready):
+        _written(path)
+    ready.rename(kept)
+    _written(kept.parent)
+
+
+def _written(path: Path) -> None:
+    """Wait until a file, or the names in a folder, are on the drive."""
+    opened = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        os.fsync(opened)
+    finally:
+        os.close(opened)
 
 
 def _link(path: Path, to: Path) -> None:

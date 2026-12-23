@@ -24,6 +24,10 @@ secrets are masked. These details are gone when the terminal closes.
 Large pastes stay out of the input history file. Submitted text can still appear in the
 saved conversation.
 
+Before a look-up leaves, the served model judges it with your own words from that request, unless the server is yours
+([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)). The server keeps those words in memory for five minutes
+and writes neither them nor the result to a log. Look-ups in Jarvis Web are judged in the same way.
+
 In the CLI, dragging across text copies it to the system clipboard. Clicking a web
 link opens the destination in your browser. Ctrl+V reads the clipboard. Pasting
 a single local image or video path loads that file into the draft. On Linux and
@@ -57,6 +61,7 @@ writes to disk, what leaves the PC and how to remove it.
 | Host editor sessions | `~/.local/state/jarvis-host/acp-sessions/` | [Host ACP configuration](configuration.md#acp-jarvis-in-t3-code) | Up to 200 recent sessions, subject to `privacy.keep_days`. |
 | CLI notes | `memory/` in the client state folder, files 0600 in a 0700 folder | What you told the CLI to remember: `everywhere.md` for every folder and one file per project, named by a digest of its path. Each line is a note of up to 300 characters. The notes go to the model with every CLI request except from editors ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)). | Until you ask Jarvis to forget a note or delete the file. |
 | CLI editor sessions | `sessions/editor/` in the client state folder | See [CLI recovery](#cli-recovery). | Up to 200 recent sessions, subject to `privacy.keep_days`. |
+| CLI calls | `sessions/callers/` in the client state folder | What the people in a call asked with `jarvis --pc-audio`, and the answers ([ADR 0078](adr/0078-callers-talk-to-the-terminal-client.md)). No other chat reads them. | `privacy.keep_days` after the last request, when the next chat opens in the terminal or an editor. A call that still runs stays, and the chat says when one could not be deleted. |
 | Service log | The systemd journal (`jarvisctl logs`) and `~/.local/state/jarvis/strata.log`, mode 0600 (`jarvisctl setup` and the voice service narrow one an older version made 0644) | What Jarvis did, how long it took and how it went wrong, not what you said, wrote or got back ([ADR 0074](adr/0074-one-log-format-for-every-program.md)). At `JARVIS_LOG_LEVEL=DEBUG`, each request's sound levels as numbers (`levels:`), never the sound. `strata.log` is the model server's own. | The journal's own limits. Once `strata.log` passes 20 MB its newest 20 MB move to the diagnostic log files. `jarvisctl forget --everything` empties it. |
 | Diagnostic log files | `~/.local/state/jarvis/logs/<local date>/<time>-<command>.jsonl`, and `<time>-strata.log` for the model server's, folders 0700, files 0600 | The same records as the service log, one JSON line each, also those of Jarvis Web and the programs Jarvis starts, with their time, level and program, and inside a request its ID, session, channel, source and, in Jarvis Web, the account's opaque ID ([configuration](configuration.md#logging-the-log-files)). They hold event names, numbers, durations and the kind of an error with its place in the code. They leave out the words of requests, replies, pages and files, addresses with their query, e-mail and network addresses, and an error's own message, which may repeat any of these. Token-shaped secrets are masked as in the audit log. Nothing is sent anywhere. | `logging.keep_days` (7) date folders: today's and those before it. The older ones are deleted when a command starts logging and at each rollover, and the oldest sooner when all of them pass `logging.max_total_mb` (500 MB). `privacy.keep_days` does not apply. `/forget all` and `jarvisctl forget --everything` delete them. |
 | RVC speech conversion | `$XDG_RUNTIME_DIR/jarvis/rvc-*/`, private temporary folder | The local worker reads one synthesized WAV at a time and returns converted PCM over a pipe. It removes each input WAV after conversion. Jarvis removes the worker folder when it stops the worker. | Seconds: deleted after each conversion. |
@@ -211,8 +216,7 @@ It may keep its own history.
 Opening a session prunes old editor conversations. `privacy.keep_days = 0`
 disables age expiry. `chat.archive_keep = 0` disables saving editor conversations
 and removes closed ones when a session opens. The client’s `jarvis archive` omits
-the editor folder. `jarvis forget --everything` and `jarvis uninstall --yes --purge-state`
-remove it. Closing a thread alone leaves its saved history in place.
+the editor folder. `jarvis forget --everything` removes it. Closing a thread alone leaves its saved history in place.
 
 The client keeps private records in `sessions/recovery/` under its state folder.
 They can contain request text, progress, check results, paths of changed files and
@@ -222,8 +226,8 @@ per file. It keeps unresolved actions in full. Once the smaller record is saved,
 Jarvis removes superseded copies that no remaining undo or action uses.
 The per-session budget is 16 MiB.
 The client removes files older than 24 hours when it next opens a runtime.
-`jarvis archive` omits this folder. `jarvis forget --everything` and
-`jarvis uninstall --yes --purge-state` remove it with the sessions.
+`jarvis archive` omits this folder. `jarvis forget --everything` removes it
+with the sessions. `jarvis uninstall` deletes none of this and says where it is.
 
 Preview measurements, page text, control names, browser errors and console messages can enter
 the conversation and reach the model gateway. In interactive CLI chat, opening
@@ -296,7 +300,9 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
 
 - **Weather and the time abroad**: `api.open-meteo.com` gets your home's coordinates (`[weather]`) or the
   place you name; `geocoding-api.open-meteo.com` gets a place name to look up (your home's name once per
-  run when no coordinates are set). The time here is read from this PC's clock and sends nothing.
+  run when no coordinates are set). A place that holds a password or a key is never sent, and after Jarvis read text
+  from outside none with an e-mail address, a phone number or a private address. The time here is read from this PC's
+  clock and sends nothing.
 - **Web search**: your search goes to the SearXNG container on this PC, which passes it on, with no cookies
   or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: DuckDuckGo,
   Yahoo, Yandex and SearXNG's other defaults, Google's programmable search among them). They see the search
@@ -368,7 +374,8 @@ from ever running.
   conversations and the chat archive, T3 Code's sessions, the session transcripts, the typed history and shown pictures, the output
   recordings, the wake clips, the voice library, the diagnostic log files, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login
   (run `jarvisctl spotify-login` again) and what is in the model server's log, with every set-aside copy
-  (`<file>.bad-<time>`) of these. It lists them, asks you to type
+  (`<file>.bad-<time>`) of these. A link among them is removed, and what it leads to stays; nothing is deleted
+  behind a folder that is a link, which it says. It lists them, asks you to type
   `forget everything`, and is refused while the voice service or a `jarvisctl run`, a chat window, a request
   being answered (a `jarvisctl -p`, a `jarvisctl acp` request) or the model server runs: stop them first with
   `jarvisctl stop`. A `jarvisctl acp` that is open but idle holds nothing Jarvis can see, so close it in T3 Code

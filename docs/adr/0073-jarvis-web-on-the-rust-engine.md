@@ -59,6 +59,9 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 - **Good:** the key and the network are out of the sandbox, and going back is one setting.
 - **Bad:** while both exist, a change to how requests run has to be made twice or wait for the switch.
 - **Bad:** a request that uses a tool the engine cannot run still starts Python, once.
+- **Bad:** the engine changes a file that only a page or another file named. The worker's file tool refuses that for the
+  rest of a request, but its commands never did: the workspace is the limit
+  ([ADR 0067](0067-the-workspace-is-the-limit.md)). What the user rules out holds for both.
 - The engine's file tools have other names and texts than the Python worker's. On 13 tasks with the served model
   (2026-12-22) that did no harm: all were solved, in 167 seconds against 234 with the worker and 203 in the terminal
   client. In one of four runs of one task the reply was wrong about a file that had never been there.

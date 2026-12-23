@@ -28,20 +28,31 @@ on Linux with PipeWire.
 
 **What is heard.** Only the playing streams of the named apps, each recorded by a recorder tied to it. A recorder's
 sound counts only after PipeWire shows that nothing else feeds it. The microphone is never used, and what Jarvis
-itself plays is left out. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
-wake word is dropped there. The client says so before the first start, and that the people in the call should know.
+itself plays is left out. In a private PipeWire 1.6.12 on 2026-12-22, a recorder tied this way ignored an order to move to
+another stream, and one without the tie moved. A recorder also ends when Jarvis is killed, through
+`setpriv` of util-linux. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
+wake word is dropped there. The client says so at each start, and that the people in the call should know.
 
 **Fixed at the start.** No other mode, resumed chat, one-shot request or command leads in or out. The chat is saved as its own
 kind: a normal chat never lists, resumes or reads it, and it never reads another. The keyboard scrolls, stops an
 answer and quits.
 
 **Who speaks.** Everyone in the call is one caller, never the owner. A request starts with the wake word, or follows within
-10 seconds of an answer. Requests run one after another, within the account's limits.
+10 seconds of an answer. Only speech that begins in that time counts, one answer allows one such request, and words that
+repeat the answer are dropped, since a caller's microphone can send Jarvis's voice back. The model may also stay silent when the
+words were not meant for it. Requests run one after another, at most three wait, and the account's limits hold.
 
 **What a caller can do** is a list of tool names in `contracts/`: answer, calculate, time, weather, web search and
-reading, and on Spotify playback, the queue, what plays now and the names of the playlists. Every other tool is missing from what the
-model sees **and** refused when a call names it, in the client and again in the server's Spotify route.
-A test takes the whole catalog and fails when a new tool is on neither side.
+reading, and on Spotify playback, the queue, what plays now, and the names and sizes of the playlists. Three of them do
+less than for the user: nobody can play the liked songs, move the music to another device, or learn the devices, the
+queue or the volume. Every other tool is missing from what the model sees **and** refused when a call names it, in the
+client and again in the server's Spotify route. Each argument of their tools is listed too, and one that is not is
+refused. A test takes the whole catalog and fails when a new tool or argument is on neither side.
+
+Callers may learn the time of the PC, which tells its time zone, and how many songs a playlist holds. They do not learn how
+the user's account stands: a limit and when it ends, a pause, a missing sign-in and Spotify's own errors all read "That
+did not work right now". Nor do they learn whether a song was in the queue before. The rules for every request hold for
+theirs, such as the one against doing the same twice.
 
 **What the model knows.** Its own guide and nothing of the owner: no notes, memories, `AGENTS.md`, folder or account names. The
 guide asks it to think about what an action does to the owner and to refuse harm. It is the second line. The list holds
@@ -56,13 +67,19 @@ Discord says that on Wayland its users "have to choose between sharing audio for
 all" ([Discord, 2026-11-12](https://discord.com/blog/discord-linux-a-year-of-upgrades)). So a shared screen with sound
 carries Jarvis's voice, together with everything else that plays.
 
-Its Linux build 1.0.176 records each playing stream by itself, and only its own process is left out. Those calls were
-repeated against the client's player in a private PipeWire 1.6.12 on 2026-12-22. The first 30 ms of
+Its Linux build 1.0.176 records each playing stream by itself, and only its own process is left out. This was read out of
+the public program, without running it. A small program of our own then made the same calls against the client's player in a private PipeWire 1.6.12 on 2026-12-22. The first 30 ms of
 an answer were missing, and sometimes the last 30 ms. With 200 ms of silence before and after it, nothing was. The mode adds
 that silence.
 
 The same code can also record one process alone, and that would leave Jarvis out. So the documentation asks the user to share the screen, not a window.
 Discord is working on sound per app, which may change all of this.
+
+**The voice service on the same PC** must not take a caller's voice from the speakers for the user at the microphone. So the
+client holds a file in the runtime folder locked (`running` in `contracts/callers.json`) while the mode runs. The kernel
+lets go of the lock when the client ends, even when it is killed. Only one client can hold it, since two would answer
+every caller twice. Where the file cannot be locked within a second, or the folder is missing, the mode says why and does not start.
+The voice service asks for it once PC audio has left it.
 
 ## Consequences
 
@@ -70,6 +87,7 @@ Discord is working on sound per app, which may change all of this.
 - **Good:** testers get the mode too, and each account's callers reach that account alone.
 - **Bad:** the released client now contains the capture of an app's sound, which ADR 0062 kept on the host.
 - **Bad:** callers hear everything the PC plays while its sound is shared.
+- **Bad:** the server knows that callers ask only because the client says so. A changed client is simply its user.
 - **Bad:** a real call has not been tested, nor how the model handles callers who press it.
 
 PC audio leaves the voice service in a later change. Until then ADR 0003 and 0031 hold for it.

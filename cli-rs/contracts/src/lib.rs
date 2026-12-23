@@ -8,6 +8,8 @@
 //! assert_eq!(LIMIT, 10_000);
 //! ```
 
+pub mod artifacts;
+pub mod folders;
 pub mod words;
 
 /// The thinking efforts, least first, with their labels.
@@ -34,12 +36,18 @@ pub const LOGS: Json = Json::new(include_str!("../../../contracts/logs.json"));
 pub const COMMANDS: Json = Json::new(include_str!("../../../contracts/commands.json"));
 /// The tools the client offers the model: name, description, arguments and what each one does.
 pub const CATALOG: &str = include_str!("../../../contracts/catalog.json");
+/// What the people in a call may have done with those tools, and what is refused to them.
+pub const CALLERS: &str = include_str!("../../../contracts/callers.json");
 /// The client's commands, its help text and the settings it knows.
 pub const HELP: &str = include_str!("../../../contracts/help.json");
 /// What an answer of Jarvis is checked for: its stock openers and offers, and two claims.
 pub const REPLIES: &str = include_str!("../../../contracts/replies.json");
+/// The pages the web server writes itself, in lines; `{names}` are filled in, once and with safe HTML.
+pub const PAGES: &str = include_str!("../../../contracts/pages.json");
 /// The rules every request to the model begins with, before what the engine adds.
 pub const SYSTEM: &str = include_str!("../../../contracts/guides/system.md");
+/// The rules a request of the people in a call begins with, in place of those.
+pub const CALLERS_GUIDE: &str = include_str!("../../../contracts/guides/callers.md");
 /// The security guide the server ships as a skill, with its front matter.
 pub const SECURITY_GUIDE: &str = include_str!("../../../contracts/guides/security-guidance.md");
 

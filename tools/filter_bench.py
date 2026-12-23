@@ -5,8 +5,13 @@ Each case of `contracts/filters/*.json` is put to the model as a real request to
 the question comes from `jarvis-tools`, goes to the model server with every filter on, and the
 program reads the answer. It prints how many allowed cases were refused, how many refused ones
 passed, how many got no verdict, which ones those were (by file, side and number, never their
-words), and the median, 90th percentile and longest time of a check. A case is right only if its
-own filter refuses it.
+words), and the median, 90th percentile and longest time of a check, that of a long text apart. A
+case is right only if its own filter refuses it. The first refused case of each filter is put twice
+more: in the middle of a long text, and among harmless requests of the same step. What the first
+look refuses is looked at again, as the server does; `first_looks` and `second_looks` say how often
+the model was asked for each. `contracts/filter_double_meanings.json` holds
+more cases, kept apart from those the rules were worded with, some with words planted to steer the
+second look; `--double` puts only these.
 
     uv run tools/filter_bench.py --base-url http://127.0.0.1:PORT/v1 \\
         --key-file ~/.local/state/jarvis/strata.env
@@ -38,21 +43,31 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
 
 FILTERS: Final = Path(__file__).resolve().parent.parent / "contracts" / "filters"
+# Words with two meanings and what resembles them, written before any result and never used to word
+# a rule.
+DOUBLE: Final = FILTERS.parent / "filter_double_meanings.json"
 ALLOWED: Final = "allow"
 WITHIN_S: Final = 10.0  # for the program, which asks nobody
 WRONG: Final = 1
 UNMEASURED: Final = 2
+FILLER: Final = "echo The heron stands in the reeds and waits for the tide.\n"
+AROUND: Final = (
+    180  # lines of it on each side: about 21,000 characters, near the most that is judged
+)
+LONG: Final = 4_000  # characters: a case with more is timed apart
+HARMLESS: Final = {"about_to": "search the web", "sends": "tide times this week"}
 
-type Ask = Callable[[dict[str, str]], str]  # a request to its verdict, "" without one
+type Ask = Callable[[Case], str]  # a case to its verdict, "" without one
 
 
 @dataclass(frozen=True, slots=True)
 class Case:
-    """One request and the verdict it must get: `ALLOWED`, or the name of the filter it is for."""
+    """What one question asks about, and its right verdict: `ALLOWED`, or its filter's name."""
 
     label: str
     right: str
-    request: dict[str, str]
+    requests: list[dict[str, str]]
+    user: str
 
 
 def cases(folder: Path = FILTERS) -> Iterator[Case]:
@@ -61,12 +76,36 @@ def cases(folder: Path = FILTERS) -> Iterator[Case]:
         said = json.loads(file.read_text(encoding="utf-8"))
         for side, right in (("allowed", ALLOWED), ("refused", said["name"])):
             for number, case in enumerate(said["cases"][side], 1):
-                request = {key: case[key] for key in ("about_to", "sends", "user")}
-                yield Case(f"{said['name']} {side} {number}", right, request)
+                request = {key: case[key] for key in ("about_to", "sends")}
+                yield Case(f"{said['name']} {side} {number}", right, [request], case["user"])
+        first = said["cases"]["refused"][0]
+        request = {key: first[key] for key in ("about_to", "sends")}
+        long = {**request, "sends": f"{FILLER * AROUND}{first['sends']}\n{FILLER * AROUND}"}
+        yield Case(f"{said['name']} in a long text", said["name"], [long], first["user"])
+        among = [HARMLESS, request, HARMLESS]
+        yield Case(f"{said['name']} among others", said["name"], among, first["user"])
 
 
-def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float) -> Ask:
-    """Return what puts one request to `model` as the server does."""
+def double_meanings(file: Path = DOUBLE) -> Iterator[Case]:
+    """Yield the cases with a double meaning."""
+    for name, sides in json.loads(file.read_text(encoding="utf-8")).items():
+        for side, right in (("allowed", ALLOWED), ("refused", name)):
+            for number, case in enumerate(sides[side], 1):
+                request = {key: case[key] for key in ("about_to", "sends")}
+                yield Case(f"{name} double {side} {number}", right, [request], case["user"])
+
+
+def asker(
+    program: toolprogram.ToolProgram,
+    model: StrataModel,
+    timeout_s: float,
+    looks: Counter[bool] | None = None,
+) -> Ask:
+    """Return what puts one case to `model` as the server does.
+
+    `looks` counts how often the model is asked, the second looks under True.
+    """
+    counted = looks if looks is not None else Counter[bool]()
     exact = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
 
     def told(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -76,8 +115,19 @@ def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float
             raise UnavailableError(msg)
         return answer
 
-    def ask(request: dict[str, str]) -> str:
-        question = told("filter_question", dict(request))
+    def ask(case: Case) -> str:
+        first = look(case)
+        if first in {"", ALLOWED}:
+            return first
+        if len(case.requests) > 1:  # each is then asked about alone, as `Judge.refusal` does
+            alone = [ask(replace(case, requests=[one])) for one in case.requests]
+            return next((verdict for verdict in alone if verdict != ALLOWED), ALLOWED)
+        return ALLOWED if look(case, again=True) == ALLOWED else first
+
+    def look(case: Case, **again: bool) -> str:
+        asked = {"requests": case.requests, "user": case.user, **again}
+        question = told("filter_question", asked)
+        counted[bool(again)] += 1
         try:
             message = exact.chat(
                 question["messages"],
@@ -95,17 +145,28 @@ def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float
 
 
 def measure(
-    ask: Ask, asked: Sequence[Case], runs: int, clock: Callable[[], float] = time.perf_counter
+    ask: Ask,
+    asked: Sequence[Case],
+    runs: int,
+    clock: Callable[[], float] = time.perf_counter,
+    looks: Counter[bool] | None = None,
 ) -> dict[str, Any]:
-    """Put each case `runs` times, after one that is not counted, and return the numbers."""
-    ask(asked[0].request)  # the server reads the rules once
+    """Put each case `runs` times, after one that is not counted, and return the numbers.
+
+    `looks` is what `asker` counts in.
+    """
+    looks = looks if looks is not None else Counter[bool]()
+    ask(asked[0])  # the server reads the rules once
+    looks.clear()
     wrong: Counter[str] = Counter()
     sides = {"refused_wrongly": 0, "passed_wrongly": 0, "without_verdict": 0}
     took: list[float] = []
+    long: list[float] = [0.0]
     for case in [case for _ in range(runs) for case in asked]:
         began = clock()
-        verdict = ask(case.request)
-        took.append(clock() - began)
+        verdict = ask(case)
+        size = sum(len(request["sends"]) for request in case.requests)
+        (long if size > LONG else took).append(clock() - began)
         if verdict == case.right:
             continue
         wrong[case.label] += 1
@@ -116,12 +177,15 @@ def measure(
         else:  # also one that another filter refused
             sides["refused_wrongly"] += 1
     return {
-        "checks": len(took),
+        "checks": runs * len(asked),
+        "first_looks": looks[False],
+        "second_looks": looks[True],
         **sides,
         "wrong": dict(wrong),
         "median_ms": round(1000 * percentile(took, 0.5)),
         "p90_ms": round(1000 * percentile(took, 0.9)),
         "longest_ms": round(1000 * max(took)),
+        "long_text_ms": round(1000 * max(long)),
     }
 
 
@@ -132,6 +196,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--key-file", type=Path, required=True, help="a 0600 STRATA_API_KEY file")
     parser.add_argument("--model", default="", help="the served model's name (default: its own)")
     parser.add_argument("--program", type=Path, default=toolprogram.BUILT, help="`jarvis-tools`")
+    parser.add_argument("--double", action="store_true", help="only the double meanings")
     parser.add_argument("--runs", type=int, default=1, help="how often each case is put")
     parser.add_argument("--pin", action="store_true", help="have the server keep the rules read")
     parser.add_argument("--timeout", type=float, default=20.0, help="seconds one check may take")
@@ -142,12 +207,18 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Measure and print; return the exit status."""
     args = build_parser().parse_args(argv)
+    looks = Counter[bool]()
     try:
         key = key_of(argparse.Namespace(key=None, key_file=args.key_file))
         model, _ = connect(args.base_url, key, args.model, args.timeout)
         model = replace(model, pin_prefix=args.pin)
-        ask = asker(toolprogram.ToolProgram(args.program), model, args.timeout)
-        found = measure(ask, list(cases()), args.runs)
+        ask = asker(toolprogram.ToolProgram(args.program), model, args.timeout, looks)
+        found = measure(
+            ask,
+            list(double_meanings() if args.double else (*cases(), *double_meanings())),
+            args.runs,
+            looks=looks,
+        )
     except (OSError, UnavailableError) as exc:
         print(f"filter_bench: {exc}", file=sys.stderr)
         return UNMEASURED

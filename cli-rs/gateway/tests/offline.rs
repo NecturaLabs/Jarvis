@@ -1296,6 +1296,19 @@ fn complete_decoded_preview_can_have_a_different_on_disk_size() {
 
 #[cfg(feature = "voice")]
 #[test]
+fn a_server_that_never_answers_holds_up_a_follow_up_only_briefly() {
+    // It takes the connection and says nothing. The caller's sound waits, and has room for 8.2 s.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", silent.local_addr().unwrap());
+    let (_state, gateway) = fixture(&server, FRESH);
+    let began = Instant::now();
+    let opened = gateway.voice_socket("/gateway/v1/listen?request=1", &RUN);
+    assert!(opened.is_err());
+    assert!(began.elapsed() < Duration::from_secs(4));
+}
+
+#[cfg(feature = "voice")]
+#[test]
 fn wake_connection_recovers_after_rejection_and_interrupted_burst() {
     use tokio_tungstenite::tungstenite::{Message, accept};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

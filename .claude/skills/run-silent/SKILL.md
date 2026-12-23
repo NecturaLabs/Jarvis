@@ -26,8 +26,8 @@ maintainer's PC").
   - `run`, `-p` and `speech-test` run requests or record the microphone; `spotify-login` opens a browser.
   - `forget --everything` deletes the owner's logs, conversations, notes and Spotify login.
   - `uninstall` stops and disables the units and removes them, the installed environment and the `jarvisctl`
-    link, with `--remove-*` the config, the state or the models; `uninstall --agent` without `--yes` only
-    reads what would go.
+    link, never the config, the state or the models; `uninstall --agent` without `--yes` only reads what
+    would go.
 
   Keep agent runs away from the owner's live setup. To try one, point `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_DATA_HOME` at a temporary folder and cut the audio; `setup`, `wake`, `pc-audio`,

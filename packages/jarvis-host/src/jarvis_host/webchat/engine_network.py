@@ -21,6 +21,7 @@ from jarvis.logfiles import carrying
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat.outside_host import named_outside, read_outside
 from jarvis_host.webchat.shell import MAX_EGRESS_BYTES, MAX_EGRESS_CONNECTIONS, shut_note
+from jarvis_host.webchat.webfilter import UNCHECKED
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from jarvis.operations import Request
+    from jarvis_host.webchat.webfilter import Judge, Refusal
 
 log = logging.getLogger(__name__)
 
@@ -37,11 +39,22 @@ SEND_S: Final = 10.0
 
 
 @dataclass(slots=True)
+class _Judged:
+    """What the judge said of one command and host, once `done`."""
+
+    done: threading.Event = field(default_factory=threading.Event)
+    refused: Refusal | None = None
+
+
+@dataclass(slots=True)
 class CommandNetwork:
     """Listens in `folder`, which only the engine's sandbox sees, for the time of one request."""
 
     folder: Path
     request: Request
+    judge: Judge | None = None  # asked before a command reaches a host; none for the owner
+    command: str = ""  # the one the server allowed last: they run one after another
+    _judged: dict[tuple[str, str], _Judged] = field(default_factory=dict[tuple[str, str], _Judged])
     _numbers: Iterator[int] = field(default_factory=lambda: count(1))
     _slots: threading.Semaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(OPEN_AT_ONCE)
@@ -51,6 +64,15 @@ class CommandNetwork:
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _ended: bool = False
     _threads: list[threading.Thread] = field(default_factory=list[threading.Thread])
+
+    def runs(self, command: str) -> None:
+        """Hear which command may run now."""
+        self.command = command
+
+    def reworded(self) -> None:
+        """Forget what was judged: the user said more, and a yes was for the words before."""
+        with self._lock:
+            self._judged.clear()
 
     def __enter__(self) -> Self:
         """Start to listen.
@@ -121,13 +143,47 @@ class CommandNetwork:
                 self._open.discard(line)
             self._slots.release()
 
+    def _refused(self, host: str, command: str) -> str:
+        """Return why the filters shut `host` for `command`, asked once for both.
+
+        The question holds up nobody but who contacts that host for that command.
+        """
+        if self.judge is None:
+            return ""
+        with self._lock:
+            about = (host.removeprefix("www."), command)
+            known = self._judged.get(about)
+            asked = known or self._judged.setdefault(about, _Judged(refused=UNCHECKED))
+        if known is None:
+            try:
+                asked.refused = self.judge.contact(host, command)
+            finally:
+                asked.done.set()
+        asked.done.wait()
+        return asked.refused.text if asked.refused is not None else ""
+
+    def _ask_again(self, command: str) -> None:
+        """Forget what could not be judged, so the same command can be tried again."""
+        with self._lock:
+            for key, asked in list(self._judged.items()):
+                failed = asked.done.is_set() and asked.refused is not None
+                if key[1] == command and failed and asked.refused.reason != "blocked":
+                    del self._judged[key]
+
     def _one_command(self, line: socket.socket) -> None:
+        outside = read_outside(self.request)
         asked: dict[str, str] = {}  # each host contacted, with how outside text named it
+        command, why = self.command, dict[str, None]()  # what the judge said, once each
+        self._ask_again(command)
 
         def refuse(host: str) -> str:
             if host not in asked:
-                asked[host] = named_outside(host, self.request)
-            return "Only outside text named this host, not the user." if asked[host] else ""
+                asked[host] = named_outside(host, self.request) if outside else ""
+            if asked[host]:
+                return "Only outside text named this host, not the user."
+            if said := self._refused(host, command):
+                why[said] = None
+            return said
 
         number = next(self._numbers)
         door, key = self.folder / f"{number}.sock", self.folder / f"{number}.key"
@@ -135,7 +191,7 @@ class CommandNetwork:
             unix_socket=door,
             max_bytes=MAX_EGRESS_BYTES,
             max_connections=MAX_EGRESS_CONNECTIONS,
-            refuse=refuse if read_outside(self.request) else None,
+            refuse=refuse if outside or self.judge is not None else None,
         )
         try:
             proxy.start()
@@ -146,7 +202,7 @@ class CommandNetwork:
             while line.recv(1024):  # nothing is said until the command is over
                 pass
             shut = sorted(set(asked.values()) - {""})
-            note = shut_note(shut) if shut else ""
+            note = "\n".join([*([shut_note(shut)] if shut else []), *why])
             for path in (door, key):  # nobody can come in any more
                 path.unlink(missing_ok=True)
             line.settimeout(SEND_S)  # before the proxy ends, which takes it up to 0.1 s

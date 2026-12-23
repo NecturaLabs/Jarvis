@@ -39,7 +39,7 @@ class RustFiles(FileOps):
         """Use `program`; the rest is as for `FileOps`."""
         super().__init__(boundary, max_chars=max_chars, part_chars=part_chars)
         self._program = program
-        self._setting = {"boundary": _given(boundary), "room": max_chars - HEADROOM}
+        self._setting = {"boundary": boundary_setting(boundary), "room": max_chars - HEADROOM}
 
     @override
     def list_dir(self, args: dict[str, Any]) -> Result:
@@ -97,7 +97,7 @@ class RustFiles(FileOps):
         return said["done"]
 
 
-def _given(boundary: Boundary) -> dict[str, Any]:
+def boundary_setting(boundary: Boundary) -> dict[str, Any]:
     """Return a boundary as the program reads it."""
     home, workspace, given = boundary.home, boundary.workspace, boundary.workspace_given
     return {

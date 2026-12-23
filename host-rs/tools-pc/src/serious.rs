@@ -9,7 +9,7 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -34,11 +34,39 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
 struct Tables {
     limits: Limits,
     names: Names,
-    /// Interpreters, with the options that hand them code as text.
-    code_flags: HashMap<String, Set>,
+    options: HashMap<String, Options>,
     /// Package runners, with the subcommands that any command follows.
     run_verbs: HashMap<String, Set>,
     why: Reasons,
+}
+
+/// An interpreter's options, as its own help lists them.
+#[derive(Deserialize)]
+struct Options {
+    /// They hand it code as text.
+    code: Set,
+    /// With a value: the rest of the word, or the next word.
+    valued: Set,
+    /// With a value that is only ever the rest of the word.
+    #[serde(default)]
+    joined: Set,
+    /// With a value that is the next letter of the word.
+    #[serde(default)]
+    letter: Set,
+    /// They say what runs in place of a script.
+    #[serde(default)]
+    runs: Set,
+}
+
+/// What an interpreter's option does.
+#[derive(PartialEq)]
+enum Does<'a> {
+    Nothing,
+    HandsCode,
+    /// With the value attached to it.
+    Runs(&'a str),
+    /// Its value is the next word.
+    TakesNext,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +83,8 @@ struct Names {
     wrappers: Set,
     shells: Set,
     interpreters: Set,
+    /// What they run may be an address, and a `data:` one is the code itself.
+    runs_addresses: Set,
     asks_about: Set,
     awks: Set,
     keywords: Vec<String>,
@@ -73,6 +103,8 @@ struct Names {
     git_config_reads: Set,
     git_by_arguments: Set,
     jarvis: Set,
+    jarvis_door: Set,
+    jarvis_files: Vec<String>,
     jarvis_reports: Set,
     jarvis_commands: Set,
     jarvis_client_commands: Set,
@@ -81,7 +113,10 @@ struct Names {
     python_runners: Set,
     starts_commands: Set,
     runner_flags: Set,
-    valued_options: Set,
+    sources: Set,
+    /// Beside `-c`; `-C` is fish's.
+    shell_code: Set,
+    shell_valued: Set,
     find_runs: Set,
     find_writes: Set,
     by_arguments: Set,
@@ -138,13 +173,10 @@ static INTO_RUNNER: LazyLock<Regex> = LazyLock::new(|| {
         runners.join("|")
     ))
 });
+/// A word of its own, or the value of an option. Blanks before it and the case do not matter.
+static CODE_ADDRESS: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^(?:--?[^=]*=|-[A-Za-z])?[\x00-\x20]*[Dd][Aa][Tt][Aa]:"));
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z_][A-Za-z0-9_]*\+?="));
-static SHELL_C: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-Za-z]*c[A-Za-z]*\n?$"));
-static SHELL_STDIN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-Za-z]*s[A-Za-z]*\n?$"));
-/// `-m module`, `-Im module` or `-mmodule`.
-static PYTHON_M: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-VYZa-z]*?m([^\n]*)\n?$"));
-/// `-W` and `-X`, whose value is the next word.
-static PYTHON_VALUE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-VYZa-z]*[WX]\n?$"));
 static VERSION: LazyLock<Regex> = LazyLock::new(|| pattern(r"[0-9.]+[td]*(\n?)$"));
 static POWERS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
@@ -265,6 +297,9 @@ impl Judge {
             if self.tables.names.shells.contains(name) {
                 return self.shell(&texts);
             }
+            if self.tables.names.sources.contains(&head.text) {
+                return self.script(&texts);
+            }
             if name == "eval" {
                 return self.line(&texts.join(" "));
             }
@@ -356,15 +391,23 @@ impl Judge {
 
     /// `python -m uv run …`, or another runner. None when it is no such thing.
     fn python_module(&self, rest: &[Word]) -> Option<Option<Why>> {
+        let options = self.tables.options.get("python")?;
+        let mut ended = false;
         let mut words = rest.iter().enumerate();
         while let Some((at, word)) = words.next() {
-            let Some(found) = PYTHON_M.captures(&word.text).filter(|_| !word.expanded) else {
-                if !word.expanded && PYTHON_VALUE.is_match(&word.text) {
+            let does = if word.expanded {
+                Does::Nothing
+            } else {
+                option(&word.text, options)
+            };
+            let Does::Runs(attached) = does else {
+                if does == Does::TakesNext {
                     words.next();
                 }
+                ended |= !word.text.starts_with('-') || word.text == "-" || does == Does::HandsCode;
                 continue;
             };
-            let (attached, args) = (&found[1], &rest[at + 1..]);
+            let args = &rest[at + 1..];
             let (module, args) = if !attached.is_empty() {
                 (attached, args)
             } else if let Some((module, args)) = args.split_first() {
@@ -372,8 +415,15 @@ impl Judge {
             } else {
                 ("", args)
             };
-            if self.tables.names.python_runners.contains(module) {
-                return self.launched(module, args);
+            let why = if self.tables.names.jarvis.contains(module) {
+                Some(self.own(&texts(args)))
+            } else if self.tables.names.python_runners.contains(module) {
+                self.launched(module, args)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                return (why.is_some() || !ended).then_some(why);
             }
             if attached.is_empty() {
                 return None; // what follows is the module's own
@@ -508,26 +558,84 @@ impl Judge {
         (None, rest.len())
     }
 
-    /// A shell: its `-c` text, or commands it reads from input.
+    /// A shell: a command it is handed, its script, or commands it reads from input.
     fn shell(&self, texts: &[&str]) -> Option<Why> {
         let why = &self.tables.why;
-        if let Some(flag) = texts.iter().position(|word| SHELL_C.is_match(word)) {
-            return match texts.get(flag + 1) {
-                Some(command) => self.line(command),
-                None => Some(&why.unreadable),
-            };
+        let (letters, start) = self.shell_options(texts);
+        let mut lines = self.shell_lines(texts); // by where they stand, so none is judged twice
+        let handed = letters.contains('c');
+        if handed {
+            lines.insert(start, texts.get(start).copied());
         }
-        let mut words = texts.iter();
-        while let Some(word) = words.next() {
-            if matches!(*word, "-o" | "+o" | "-O" | "+O") {
-                words.next();
-            } else if *word == "-" || SHELL_STDIN.is_match(word) {
-                break;
-            } else if !word.starts_with(['-', '+']) {
-                return None; // a script, and its own arguments
+        let line = lines
+            .into_values()
+            .find_map(|line| line.map_or(Some(&*why.unreadable), |line| self.line(line)));
+        // After zsh's `-opipefail` the next word is the script after all.
+        let found = line.or_else(|| (0..start).find_map(|at| self.script(&texts[at..])));
+        if found.is_some() || handed {
+            return found;
+        }
+        if letters.contains('s') || start >= texts.len() {
+            return Some(&why.shell_input);
+        }
+        self.script(&texts[start..])
+    }
+
+    /// The letters of a shell's own options, and where the first word after them stands: the
+    /// command after a `-c` (`-ceuo pipefail '…'`), else the script. Each `o` or `O` among joined
+    /// letters takes a word of its own (`-euo pipefail`); a lone `-` reads input. A value that looks
+    /// like options is read as both, for zsh takes one attached (`-opipefail -s`).
+    fn shell_options(&self, texts: &[&str]) -> (String, usize) {
+        let mut letters = String::new();
+        let mut values = 0;
+        let mut named = false;
+        for (at, word) in texts.iter().enumerate() {
+            if std::mem::take(&mut named) {
+                continue; // the file of `--rcfile`, whatever its name looks like
+            }
+            let own = shell_letters(word);
+            if values > 0 {
+                values -= 1;
+            } else if matches!(*word, "-" | "--") {
+                if *word == "-" {
+                    letters.push('s');
+                }
+                return (letters, at + 1);
+            } else if word.starts_with(['-', '+']) {
+                values = own.matches(['o', 'O']).count();
+                named = self.tables.names.shell_valued.contains(*word);
+            } else {
+                return (letters, at);
+            }
+            letters.push_str(own); // after a `+` as well: bash runs the command of `+c` too
+        }
+        (letters, texts.len())
+    }
+
+    /// The command after each `-c`, wherever it stands: fish runs every one it is given.
+    fn shell_lines<'a>(&self, texts: &[&'a str]) -> BTreeMap<usize, Option<&'a str>> {
+        let mut lines = BTreeMap::new();
+        for (at, word) in texts.iter().enumerate() {
+            let (flag, value) = word.split_once('=').unwrap_or((word, ""));
+            let after = texts.get(at + 1).copied();
+            if shell_letters(word).contains('c') {
+                lines.insert(at + 1, after);
+            } else if self.tables.names.shell_code.contains(flag) {
+                if !value.is_empty() {
+                    lines.insert(at, Some(value));
+                } else if after.is_some_and(|after| !after.is_empty()) {
+                    lines.insert(at + 1, after);
+                }
             }
         }
-        Some(&why.shell_input)
+        lines
+    }
+
+    /// A script file and its own arguments: Jarvis's command may be one.
+    fn script(&self, texts: &[&str]) -> Option<Why> {
+        let (file, args) = texts.split_first()?;
+        let own = self.tables.names.jarvis.contains(last(file));
+        own.then(|| self.own(args)).flatten()
     }
 
     /// An interpreter that is handed code, as text or from input.
@@ -538,24 +646,30 @@ impl Judge {
             let runs = program.is_some_and(|text| text.contains("system") || text.contains('|'));
             return (runs && !texts.contains(&"-f")).then_some(&*why.awk);
         }
-        let flags = self.tables.code_flags.get(&interpreter(name))?;
-        if any(&names.asks_about, texts) {
-            return None;
-        }
-        if any(flags, texts) {
+        let name = interpreter(name);
+        let options = self.tables.options.get(&name)?;
+        // An address is read without its line breaks and tabs.
+        let is_code = |word: &&str| CODE_ADDRESS.is_match(&word.replace(['\t', '\r', '\n'], ""));
+        let handed = names.runs_addresses.contains(&name) && texts.iter().any(is_code);
+        if handed || any(&options.code, texts) {
             return Some(&why.code);
         }
         let mut words = texts.iter();
         while let Some(word) = words.next() {
-            if names.valued_options.contains(*word) {
-                words.next();
-            } else if *word == "-" {
+            if *word == "-" {
                 break;
-            } else if !word.starts_with('-') || *word == "-m" {
-                return None; // a script, a module or a subcommand
+            }
+            if !word.starts_with('-') {
+                return None; // a script or a subcommand
+            }
+            match option(word, options) {
+                Does::HandsCode => return Some(&why.code),
+                Does::Runs("") => return None,
+                Does::TakesNext => _ = words.next(),
+                Does::Runs(_) | Does::Nothing => {}
             }
         }
-        Some(&why.code_input)
+        (!any(&names.asks_about, texts)).then_some(&*why.code_input)
     }
 
     /// Every command that `find` runs on what it finds.
@@ -710,16 +824,28 @@ impl Judge {
     /// Jarvis's own command for more than a report: it would act as the user, with no request behind
     /// it.
     fn jarvis(&self, head: &str, rest: &[&str], guessed: bool) -> Option<Why> {
-        let (names, why) = (&self.tables.names, &self.tables.why);
+        let names = &self.tables.names;
         let name = last(head);
+        if names.jarvis_door.contains(name) {
+            return match rest {
+                ["command", _, rest @ ..] => self.own(rest),
+                _ => None,
+            };
+        }
         let rest = if names.jarvis_starters.contains(&interpreter(name)) {
             let at = (0..rest.len()).find(|at| self.is_jarvis(rest[*at], &rest[at + 1..]))?;
             &rest[at + 1..]
-        } else if names.jarvis.contains(name) && (!guessed || self.is_jarvis(head, rest)) {
+        } else if self.names_jarvis(head) && (!guessed || self.is_jarvis(head, rest)) {
             rest
         } else {
             return None;
         };
+        self.own(rest)
+    }
+
+    /// The same with the words after it.
+    fn own(&self, rest: &[&str]) -> Option<Why> {
+        let (names, why) = (&self.tables.names, &self.tables.why);
         if rest.iter().any(|word| is_request(word)) {
             return Some(&why.request);
         }
@@ -728,15 +854,24 @@ impl Judge {
         (!reports).then_some(&*why.jarvis)
     }
 
+    /// Whether a word names Jarvis's command, or a file that Python can run in its place.
+    fn names_jarvis(&self, word: &str) -> bool {
+        let (names, parts) = (&self.tables.names, parts(word));
+        let ends = |file: &String| parts.ends_with(&file.split('/').collect::<Vec<_>>());
+        names.jarvis.contains(last(word)) || names.jarvis_files.iter().any(ends)
+    }
+
     /// Whether a word that may be an argument is Jarvis's command, given the words after it. A file
     /// of that name outside a `bin` folder is one only when a command of Jarvis's follows.
     fn is_jarvis(&self, word: &str, after: &[&str]) -> bool {
         let names = &self.tables.names;
-        if !names.jarvis.contains(last(word)) {
+        if !self.names_jarvis(word) {
             return false;
         }
-        let folder = parts(word).iter().rev().nth(1).copied().unwrap_or("/");
-        if folder == "bin" || folder.starts_with('/') {
+        let named = names.jarvis.contains(last(word));
+        let parts = parts(word);
+        let folder = parts.iter().rev().nth(1).copied().unwrap_or("/");
+        if named && (folder == "bin" || folder.starts_with('/')) {
             return true;
         }
         let verb = after.iter().find(|word| **word != "--" && !is_agent(word));
@@ -746,6 +881,53 @@ impl Judge {
                 || is_request(verb)
         })
     }
+}
+
+/// What an interpreter's option does. Letters may be joined (`-Pc`, `-we`, `-0777ne`), up to the
+/// first with a value.
+fn option<'a>(word: &'a str, options: &Options) -> Does<'a> {
+    let does = |flag: &str, value: Option<&'a str>| {
+        if options.code.contains(flag) {
+            Some(Does::HandsCode)
+        } else if options.runs.contains(flag) {
+            Some(Does::Runs(value.unwrap_or_default()))
+        } else if options.valued.contains(flag) {
+            Some(value.map_or(Does::TakesNext, |_| Does::Nothing))
+        } else {
+            None
+        }
+    };
+    if word.starts_with("--") {
+        let (flag, value) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (word, None),
+        };
+        return does(flag, value).unwrap_or(Does::Nothing);
+    }
+    let letters = word.strip_prefix('-').unwrap_or_default();
+    let mut all = letters.char_indices();
+    while let Some((at, letter)) = all.next() {
+        let flag = format!("-{letter}");
+        let value = &letters[at + letter.len_utf8()..];
+        if let Some(does) = does(&flag, (!value.is_empty()).then_some(value)) {
+            return does;
+        }
+        if options.letter.contains(&flag) {
+            all.next();
+            continue;
+        }
+        if options.joined.contains(&flag) || !letter.is_ascii_alphanumeric() {
+            break;
+        }
+    }
+    Does::Nothing
+}
+
+/// The letters of a shell's joined options (`-c`, `-lc`, `-euo`, `+x`).
+fn shell_letters(word: &str) -> &str {
+    word.strip_prefix(['-', '+'])
+        .filter(|letters| letters.chars().all(|letter| letter.is_ascii_alphabetic()))
+        .unwrap_or_default()
 }
 
 /// Takes off what `hatch run` has before its command: `+py=3.14` and `test:`.

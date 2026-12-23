@@ -14,7 +14,7 @@
 use std::{
     collections::HashMap,
     io,
-    os::fd::AsFd as _,
+    os::fd::{AsFd as _, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -27,7 +27,7 @@ use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
-use jarvis_tools_pc::apart;
+use jarvis_tools_pc::{apart, commands::Commands};
 use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
@@ -72,6 +72,9 @@ enum Said {
         session: String,
         #[serde(default)]
         setting: Value,
+        /// Its request had ended before the call was made.
+        #[serde(default)]
+        stopped: bool,
     },
     /// Python's answer to a `redirect`.
     Redirect {
@@ -197,6 +200,7 @@ async fn run(
     connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
 ) -> anyhow::Result<()> {
     let _taken = stay()?;
+    let python = Arc::new(OwnedFd::from(socket.try_clone()?));
     let (read, mut write) = UnixStream::from_std(socket)?.into_split();
     let mut read = BufReader::new(read);
     let Some(Said::Hello {
@@ -235,8 +239,10 @@ async fn run(
     let program = Arc::new(Program {
         web: Web::new(wire.clone(), &place.networks),
         spotify: Spotify::new(wire.clone(), place.world),
+        commands: Commands::new(place.runner.clone()),
         media: Media::new(wire, place.networks, place.runner, &place.program),
         itself: place.program,
+        python,
         say,
         turns: Semaphore::new(AT_ONCE),
         sessions: Mutex::default(),
@@ -250,10 +256,15 @@ async fn run(
             Err(error) => break Err(error),
         }
     };
-    for (_, (work, _)) in lock(&program.running).drain() {
+    for (_, (work, stop)) in lock(&program.running).drain() {
+        stop.set();
         work.abort();
     }
-    tokio::join!(program.spotify.finish(), program.media.finish());
+    tokio::join!(
+        program.spotify.finish(),
+        program.media.finish(),
+        program.commands.finish(),
+    );
     ended
 }
 
@@ -290,8 +301,11 @@ struct Program {
     web: Web,
     spotify: Spotify,
     media: Media,
+    commands: Commands,
     /// Its own file.
     itself: PathBuf,
+    /// The socket, by which a call sees that Python has hung up.
+    python: Arc<OwnedFd>,
     say: mpsc::UnboundedSender<Line>,
     turns: Semaphore,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -325,8 +339,13 @@ impl Program {
                 args,
                 session,
                 setting,
+                stopped,
             } => {
                 let session = lock(&self.sessions).entry(session).or_default().clone();
+                let stop = Stop::asked_by(self.python.clone());
+                if stopped {
+                    stop.set();
+                }
                 self.start(Call {
                     request,
                     id,
@@ -334,7 +353,7 @@ impl Program {
                     args,
                     setting,
                     session,
-                    stop: Stop::default(),
+                    stop,
                 });
             }
             Said::Redirect { id, go } => self.back(id, Back::Go(go)),
@@ -441,16 +460,32 @@ impl Program {
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
+        if Commands::knows(&call.name) {
+            let done = self
+                .commands
+                .call(&call.name, call.args, call.setting, call.stop);
+            return done.await.unwrap_or(Value::Null);
+        }
+        if jarvis_reports::knows(&call.name) {
+            let work = move || jarvis_reports::call(&call.name, call.args);
+            // An empty one: it failed inside. No file was written.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
         match &*call.name {
             "filter_question" => {
                 let Ok(asked) = Judged::deserialize(call.args) else {
                     return Value::Null;
                 };
-                return Filters::without(&asked.off).question(jarvis_filter::Request {
-                    about_to: &asked.about_to,
-                    sends: &asked.sends,
-                    user: &asked.user,
-                });
+                let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
+                let filters = Filters::without(&asked.off);
+                let question = if asked.again {
+                    filters.second(&requests, &asked.user)
+                } else {
+                    filters.question(&requests, &asked.user)
+                };
+                // More than can be judged at once: nothing may leave, and the caller says so.
+                return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
             }
             "filter_verdict" => {
                 let Ok(said) = Answered::deserialize(call.args) else {
@@ -500,13 +535,30 @@ fn media_answer(answer: Result<Value, Failed>) -> Value {
     })
 }
 
-/// Something about to leave for the web, and the filters that are switched off.
+/// What is about to leave for the web, the user's newest words, and the filters that are off.
 #[derive(Deserialize)]
 struct Judged {
-    about_to: String,
-    sends: String,
+    requests: Vec<Leaving>,
     user: String,
     off: Vec<String>,
+    /// The first look refused them.
+    #[serde(default)]
+    again: bool,
+}
+
+#[derive(Deserialize)]
+struct Leaving {
+    about_to: String,
+    sends: String,
+}
+
+impl Leaving {
+    fn told(&self) -> jarvis_filter::Request<'_> {
+        jarvis_filter::Request {
+            about_to: &self.about_to,
+            sends: &self.sends,
+        }
+    }
 }
 
 /// What the model answered to a `filter_question`, asked with the same filters off.
@@ -602,8 +654,8 @@ impl End {
 }
 
 /// The kind of failure an answer tells of, "" when it names none, or `None` when it tells of none.
-/// The web's answers and Spotify's `answer` have `ok`; what Spotify and videos could not do is under
-/// `failed`.
+/// The web's answers, Spotify's `answer` and what a command has `done` have `ok`; what was not done is
+/// under `failed`. A command that was stopped with its request is only `stopped`.
 fn failure(result: &Value) -> Option<&str> {
     if result.as_object().is_some_and(serde_json::Map::is_empty) {
         return Some("inside"); // something on this computer, which Python words
@@ -611,10 +663,14 @@ fn failure(result: &Value) -> Option<&str> {
     if let Some(failed) = result.get("failed") {
         return Some(failed["kind"].as_str().unwrap_or_default());
     }
+    if result["stopped"] == true {
+        return Some("stopped");
+    }
     if result.get("artists").is_some_and(Value::is_null) {
         return Some("no-library"); // no part of it came
     }
-    if result["ok"] == false || result["answer"]["ok"] == false {
+    let answers = [result, &result["answer"], &result["done"]];
+    if answers.iter().any(|answer| answer["ok"] == false) {
         return Some(if result["busy"].is_number() {
             "busy"
         } else {
@@ -717,9 +773,12 @@ impl jarvis_tools_spotify::Caller for Asks<'_> {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::net::{IpAddr, SocketAddr};
+    use std::{
+        net::{IpAddr, SocketAddr},
+        time::Duration,
+    };
 
-    use jarvis_system::scope::Systemd;
+    use jarvis_system::scope::{Job, Ran, Systemd, Trouble};
     use jarvis_tools_spotify::world::Computer;
     use jarvis_tools_web::wire::{Opened, Secure};
 
@@ -741,13 +800,112 @@ mod tests {
         }
     }
 
+    /// A command that goes on until the test lets it go.
+    #[derive(Default)]
+    struct Goes {
+        held: Mutex<Vec<Box<dyn std::any::Any + Send>>>,
+        stops: Mutex<Vec<Stop>>,
+    }
+
+    impl Runner for Goes {
+        fn run(
+            &self,
+            job: Job,
+            stop: Stop,
+        ) -> jarvis_system::scope::Later<'_, Result<Ran, Trouble>> {
+            lock(&self.held).push(job.holds);
+            lock(&self.stops).push(stop);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn shell_call() -> Value {
+        let args = json!({"command": "ls", "unit": "jarvis-shell-test", "until": 1e12});
+        let setting = json!({
+            "home": "/home/me", "workspace": null, "timeout_s": 20.0, "memory_max_mib": 64,
+            "cpu_percent": 100, "tasks_max": 8, "room": 1000,
+        });
+        json!({
+            "type": "tool_call", "request": "0f3c5a7e", "id": "1", "name": "pc_shell", "args": args,
+            "session": "s", "setting": setting,
+        })
+    }
+
+    /// Python has then said that the command may have run, and ended its scope.
+    #[tokio::test]
+    async fn a_call_is_stopped_once_python_has_hung_up_though_nobody_has_read_so() {
+        let goes = Arc::new(Goes::default());
+        let (say, _lines) = mpsc::unbounded_channel();
+        let (python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, goes.clone());
+        program.take(serde_json::from_value(shell_call()).unwrap());
+        while lock(&goes.stops).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!lock(&goes.stops)[0].is_set());
+        drop(python);
+        assert!(lock(&goes.stops)[0].is_set());
+    }
+
+    /// A `stop` that follows its call can come too late.
+    #[tokio::test]
+    async fn a_call_for_a_request_that_has_ended_is_stopped_from_the_start() {
+        let goes = Arc::new(Goes::default());
+        let (say, _lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, goes.clone());
+        let mut call = shell_call();
+        call["stopped"] = json!(true);
+        program.take(serde_json::from_value(call).unwrap());
+        while lock(&goes.stops).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(lock(&goes.stops)[0].is_set());
+    }
+
+    /// Else a command of the user's could go on after the program that ends it.
+    #[tokio::test]
+    async fn the_program_ends_once_no_command_is_left() {
+        let goes = Arc::new(Goes::default());
+        let place = Place {
+            networks: "/nonexistent".into(),
+            world: Arc::new(Computer::default()),
+            runner: goes.clone(),
+            program: "/nonexistent".into(),
+        };
+        let (mut python, theirs) = StdUnixStream::pair().unwrap();
+        theirs.set_nonblocking(true).unwrap();
+        let hello = json!({
+            "type": "hello", "versions": [PROTOCOL], "certificates": "/nonexistent", "log_level": "ERROR",
+        });
+        let call = shell_call();
+        std::io::Write::write_all(&mut python, format!("{hello}\n{call}\n").as_bytes()).unwrap();
+
+        let mut serving = tokio::spawn(run(theirs, place, |_| Ok(Arc::new(Fails))));
+        while lock(&goes.held).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!lock(&goes.stops)[0].is_set());
+        python.shutdown(std::net::Shutdown::Both).unwrap(); // as Python hangs up
+
+        let short = Duration::from_millis(100);
+        assert!(tokio::time::timeout(short, &mut serving).await.is_err());
+        assert!(lock(&goes.stops)[0].is_set());
+        lock(&goes.held).clear();
+        let ended = tokio::time::timeout(Duration::from_secs(5), serving).await;
+        ended.unwrap().unwrap().unwrap();
+    }
+
     async fn result_of(name: &str, args: Value) -> Value {
         answer_of(name, args, Value::Null).await
     }
 
-    async fn answer_of(name: &str, args: Value, setting: Value) -> Value {
-        let (say, mut lines) = mpsc::unbounded_channel();
-        let program = Arc::new(Program {
+    fn program(
+        say: mpsc::UnboundedSender<Line>,
+        python: StdUnixStream,
+        runner: Arc<dyn Runner>,
+    ) -> Arc<Program> {
+        Arc::new(Program {
             web: Web::new(Arc::new(Fails), "/nonexistent"),
             spotify: Spotify::new(Arc::new(Fails), Arc::new(Computer::default())),
             media: Media::new(
@@ -756,13 +914,21 @@ mod tests {
                 Arc::new(Systemd),
                 "/nonexistent",
             ),
+            commands: Commands::new(runner),
             itself: "/nonexistent".into(),
+            python: Arc::new(python.into()),
             say,
             turns: Semaphore::new(AT_ONCE),
             sessions: Mutex::default(),
             running: Mutex::default(),
             asked: Mutex::default(),
-        });
+        })
+    }
+
+    async fn answer_of(name: &str, args: Value, setting: Value) -> Value {
+        let (say, mut lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, Arc::new(Systemd));
         program.take(Said::ToolCall {
             request: "0f3c5a7e".into(),
             id: "1".into(),
@@ -770,6 +936,7 @@ mod tests {
             args,
             session: "s".into(),
             setting,
+            stopped: false,
         });
         lines.recv().await.unwrap().said["result"].take()
     }
@@ -785,10 +952,18 @@ mod tests {
     /// Whoever asks sends nothing without `"allowed": true`.
     #[tokio::test]
     async fn a_request_to_the_web_is_judged_in_two_calls() {
-        let asked = json!({"about_to": "search the web", "sends": "herons", "user": "", "off": []});
-        let question = result_of("filter_question", asked).await;
+        let asked = |sends: &str| json!({"requests": [{"about_to": "search the web", "sends": sends}], "user": "", "off": []});
+        let long = result_of("filter_question", asked(&"ä".repeat(30_000))).await;
+        assert_eq!(long, json!({"too_long": true}));
+        let asked = asked("herons");
+        let question = result_of("filter_question", asked.clone()).await;
         let name = &question["tool"]["function"]["name"];
         assert_eq!(question["messages"][1]["role"], "user");
+        let mut again = asked.clone();
+        again["again"] = json!(true);
+        let again = result_of("filter_question", again).await;
+        assert!(again["max_tokens"].as_u64() > question["max_tokens"].as_u64());
+        assert_eq!(again["messages"][1], question["messages"][1]);
         let verdict = async |arguments: &str| {
             let call = json!({"function": {"name": name, "arguments": arguments}});
             let args = json!({"message": {"tool_calls": [call]}, "off": []});
@@ -869,6 +1044,22 @@ mod tests {
                 "",
             ),
             (failed("stopped"), Outcome::Stopped, ""),
+            // A command's.
+            (
+                json!({"done": {"text": "Exit status 0.", "ok": true}}),
+                Outcome::Ok,
+                "",
+            ),
+            (
+                json!({"done": {"text": "Stopped: A name", "ok": false}}),
+                Outcome::Failed,
+                "",
+            ),
+            (
+                json!({"stopped": true, "ended": true}),
+                Outcome::Stopped,
+                "",
+            ),
             (json!({}), Outcome::Failed, "inside"),
             (failed("operation"), Outcome::Failed, "operation"),
             (failed("no_device"), Outcome::Failed, "no_device"),

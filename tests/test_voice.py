@@ -3094,7 +3094,8 @@ def test_a_request_is_served_before_the_song_that_waited_behind_it() -> None:
         songs.put(SONG)  # the chat hands one over while the request is being served
         return "Paused."
 
-    _run(_loop(Agent(reply), Mic(*REQUEST, *[SILENCE] * 3), speaker, songs=songs))
+    mic = Mic(*REQUEST, until(lambda: "Paused." in speaker.queued_in_order), *[SILENCE] * 3)
+    _run(_loop(Agent(reply), mic, speaker, songs=songs))
 
     assert speaker.queued_in_order == ["Paused.", "sound: la la"]
 
@@ -4368,12 +4369,14 @@ class Screens:
     asked: int = 0
     stops: list[object] = field(default_factory=list[object])
     written_lines: list[str] = field(default_factory=list[str])
+    meanwhile: Callable[[], object] = lambda: None  # what happens while a check runs
 
     def ready(self) -> bool:
         self.asked += 1
         return self.due
 
     def check_due(self, stop: Callable[[], bool]) -> list[str]:
+        self.meanwhile()
         self.checks += 1
         self.due = False
         self.stops.append(stop)
@@ -4494,13 +4497,12 @@ def test_a_check_that_fails_is_logged_and_the_loop_goes_on(
 
 
 def test_lines_made_while_the_owner_dictates_wait_until_it_is_over() -> None:
-    screens = Screens(["Heads up: x."])
-    speaker = Speaker()
     dictating = threading.Event()
+    screens = Screens(["Heads up: x."], meanwhile=dictating.set)  # before its line is there
+    speaker = Speaker()
     mic = Mic(
         SILENCE,
         Idle(lambda: screens.checks == 1),
-        dictating.set,
         *[SILENCE] * 5,
         lambda: _no_word_yet(speaker),
         dictating.clear,

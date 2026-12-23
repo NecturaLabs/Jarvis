@@ -5,7 +5,7 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis import config, paths, profiles
+from jarvis import config, contract, paths, profiles
 from jarvis.audit import AuditLog
 from jarvis_host import control, modes, ramguard, services
 from jarvis_host.app import voice_busy, with_remote_metadata
@@ -136,10 +136,7 @@ def cmd_model(args: argparse.Namespace) -> int:
 
 
 # How a model server that cannot be reached is named to the owner.
-_MODEL_SHOWN = {
-    "unreachable": "server unreachable",
-    "missing": "file missing (is its drive mounted?)",
-}
+_MODEL_SHOWN: dict[str, str] = contract.jarvisctl()["no_model"]
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -216,45 +213,48 @@ def _split_status(cfg: config.Config, *, as_json: bool) -> int:
 
 
 def _control(command: str, done: Callable[[dict[str, object]], str]) -> int:
-    reply = control.send(command)
+    reply, line = control.send(command), control.SAID["line"]
     if reply is None:
-        print("jarvis: not running (start it with `jarvisctl start`)")
+        print(line.format(said=control.SAID["not_running"]))
         return 1
     if not reply.get("ok"):
-        print(f"jarvis: {reply.get('error', 'the command failed')}")
+        print(line.format(said=reply.get("error", control.SAID["failed"])))
         return 1
-    print(f"jarvis: {done(reply)}")
+    print(line.format(said=control.SAID[done(reply)]))
     return 0
 
 
 def cmd_pause(_args: argparse.Namespace) -> int:
     """Let go of the microphone and free the model until `resume`."""
-    return _control("pause", lambda r: "paused" if r.get("changed") else "already paused")
+    return _control("pause", lambda r: "pause" if r.get("changed") else "pause_same")
 
 
 def cmd_resume(_args: argparse.Namespace) -> int:
     """Listen again after `pause`."""
-    return _control("resume", lambda r: "listening again" if r.get("changed") else "was not paused")
+    return _control("resume", lambda r: "resume" if r.get("changed") else "resume_same")
 
 
 def cmd_hush(_args: argparse.Namespace) -> int:
     """Stop Jarvis speaking now."""
-    return _control("hush", lambda _r: "hushed")
+    return _control("hush", lambda _r: "hush")
+
+
+_UNLOAD: dict[str, str] = contract.jarvisctl()["unload"]
 
 
 def cmd_unload(_args: argparse.Namespace) -> int:
     """Free the model now."""
     cfg = load_config()
     if cfg.strata.mode == "remote":
-        print("The remote model is managed on the backend. Run jarvisctl unload there.")
+        print(_UNLOAD["remote"])
         return 1
     ok = strata_client(cfg).unload()
-    print("model unloaded" if ok else "could not unload (busy or unreachable)")
+    print(_UNLOAD["done" if ok else "failed"])
     return 0 if ok else 1
 
 
-# How a systemd unit's state is named to the owner.
-_UNIT_SHOWN = {"active": "running", "inactive": "stopped", "activating": "starting"}
+# How a systemd unit's state is named to the owner, and the lines of the overview.
+_OVERVIEW: dict[str, dict[str, str]] = contract.jarvisctl()["overview"]
 
 
 def cmd_overview(args: argparse.Namespace) -> int:
@@ -264,17 +264,18 @@ def cmd_overview(args: argparse.Namespace) -> int:
         return _split_status(cfg, as_json=False)
     voice, server = unit_state(JARVIS_UNIT), unit_state(STRATA_UNIT)
     state = strata_client(cfg).status() if server == "active" else None
-    shown = (_UNIT_SHOWN.get(unit, unit) for unit in (voice, server))
-    print("jarvis: {}   model server: {}".format(*shown), end="")
-    print(f"   model: {state}" if state else "")
-    print(f"pc audio: {pc_audio_summary(cfg.audio)}")
+    units, said = _OVERVIEW["units"], _OVERVIEW["said"]
+    shown = {"jarvis": units.get(voice, voice), "server": units.get(server, server)}
+    model = said["model"].format(state=state) if state else ""
+    print(said["services"].format(**shown) + model)
+    print(said["pc_audio"].format(summary=pc_audio_summary(cfg.audio)))
     ok, login, fix = spotify_login(cfg)
-    print(login if ok else f"{login}: run {fix}")
-    print("All commands: jarvisctl help")
+    print(login if ok else said["to_mend"].format(login=login, fix=fix))
+    print(said["help"])
     if voice != "active":
-        print("Jarvis is not running; start it with: jarvisctl start")
+        print(said["not_running"])
         return 0
     if not sys.stdout.isatty():
         return 0
-    print("live log (Ctrl+C to leave; Jarvis keeps running):")
+    print(said["log"])
     return cmd_logs(args)

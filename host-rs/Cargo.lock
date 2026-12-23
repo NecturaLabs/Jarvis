@@ -208,6 +208,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "command-fds"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f7cac61f94c3dde1a995a8819fa609572d309118648f02d166c21ed1bdfd977"
+dependencies = [
+ "nix",
+ "thiserror",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -773,9 +783,15 @@ name = "jarvis-ctl"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jarvis-contracts",
  "jarvis-program",
+ "jarvis-services",
  "jarvis-settings",
+ "jarvis-system",
  "jiff",
  "regex",
  "rustix",
@@ -783,6 +799,8 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tempfile",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -868,10 +886,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-reports"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "jarvis-secrets"
 version = "0.1.0"
 dependencies = [
+ "jarvis-contracts",
  "regex",
+ "serde_json",
 ]
 
 [[package]]
@@ -895,6 +926,7 @@ name = "jarvis-settings"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "jarvis-program",
  "regex",
  "serde",
  "serde_json",
@@ -908,10 +940,13 @@ dependencies = [
 name = "jarvis-system"
 version = "0.1.0"
 dependencies = [
+ "caseless",
+ "command-fds",
  "getrandom 0.4.4",
  "rustix",
  "serde",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -921,6 +956,7 @@ dependencies = [
  "anyhow",
  "jarvis-filter",
  "jarvis-program",
+ "jarvis-reports",
  "jarvis-system",
  "jarvis-tools-desktop",
  "jarvis-tools-media",
@@ -967,7 +1003,6 @@ dependencies = [
 name = "jarvis-tools-pc"
 version = "0.1.0"
 dependencies = [
- "caseless",
  "fancy-regex",
  "getrandom 0.4.4",
  "jarvis-program",
@@ -978,6 +1013,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "tokio",
  "unicode-properties",
 ]
 
@@ -990,6 +1026,7 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "jarvis-program",
+ "jarvis-system",
  "jarvis-tools-web",
  "jiff",
  "regex",
@@ -1016,6 +1053,7 @@ dependencies = [
  "hyper-util",
  "idna",
  "jarvis-contracts",
+ "jarvis-system",
  "jiff",
  "rcgen",
  "rustls",
@@ -1037,7 +1075,9 @@ dependencies = [
  "aws-lc-rs",
  "base64",
  "bytes",
+ "command-fds",
  "fancy-regex",
+ "flate2",
  "form_urlencoded",
  "h2",
  "h3",
@@ -1049,16 +1089,21 @@ dependencies = [
  "jarvis-contracts",
  "jarvis-program",
  "jarvis-secrets",
+ "jarvis-system",
+ "jiff",
  "quinn",
  "regex-lite",
  "rusqlite",
  "rustix",
  "rustls",
+ "rustls-webpki",
+ "ruzstd",
  "serde",
  "serde_json",
  "tokio",
  "tokio-rustls",
  "unicode-normalization",
+ "unicode-properties",
  "zip",
 ]
 
@@ -1385,6 +1430,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1636,6 +1692,15 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
 
 [[package]]
 name = "serde"
@@ -2003,6 +2068,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+
+[[package]]
 name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2013,6 +2084,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-ident"
