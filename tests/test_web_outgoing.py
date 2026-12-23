@@ -1,8 +1,12 @@
 """What a search query may carry off this PC (`jarvis_host.web.outgoing`, #162)."""
 
+import time
+
 import pytest
 
-from jarvis_host.web.outgoing import refusal
+from jarvis import contract
+from jarvis.operations import OperationRefusedError, request_scope
+from jarvis_host.web.outgoing import check_place, refusal
 
 # Shaped like an API key but invented; built in two parts so secret scanners don't take it for one.
 FAKE_KEY = "sk-" + "proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
@@ -109,3 +113,33 @@ def test_a_quote_the_owner_said_in_the_request_passes() -> None:
 
     assert not refusal(query, mine=(), outside=True, kept=KEPT, said=said)
     assert refusal(query, mine=(), outside=True, kept=KEPT, said="search that")
+
+
+LONGEST = contract.WEB["outgoing"]["shown_characters"]
+TOO_LONG = "too long to be checked"
+
+
+def test_a_query_too_long_to_be_checked_is_refused() -> None:
+    longest = ("heron " * LONGEST)[:LONGEST]
+    assert not refusal(longest, mine=(), outside=True)
+    for query in (
+        longest + "s",
+        "\ufdfa" * (LONGEST // 10),  # a reader sees many letters in each
+        "\u200b" * (LONGEST + 1),  # and nothing in these
+    ):
+        assert TOO_LONG in refusal(query, mine=(), outside=False)
+        with request_scope(foreign=False), pytest.raises(OperationRefusedError, match=TOO_LONG):
+            check_place(query)
+
+
+@pytest.mark.parametrize(
+    "part",
+    ["1 ", "1\u200b", "4111 1111 1111 1112 ", "%25", "a:", "+1-", "((", "4;", "a=4&", "\u0661"],
+)
+def test_the_longest_query_is_checked_in_a_moment(part: str) -> None:
+    query = (part * LONGEST)[:LONGEST]
+    started = time.process_time()  # the time of this process alone, however busy the PC is
+
+    refusal(query, mine=OWNER, outside=True, kept=KEPT)
+
+    assert time.process_time() - started < 2

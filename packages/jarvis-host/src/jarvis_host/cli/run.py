@@ -39,7 +39,7 @@ from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.persona import PersonaStore
 from jarvis_host.recording import OutputRecorder
-from jarvis_host.schedule import JobStore
+from jarvis_host.rustschedule import job_store
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.sing.handover import SongQueue, sweep
@@ -871,7 +871,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         handler.prewarm()  # made below, as above
 
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
-    jobs = JobStore(paths.schedule_file())
+    jobs = job_store(cfg.tools, paths.schedule_file())
     notices = _Notices()
     # A download's end is said like the service's notices.
     rustmedia.downloads(cfg.tools).speak_with(notices.put)

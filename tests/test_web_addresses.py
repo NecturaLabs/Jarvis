@@ -686,12 +686,29 @@ def test_a_made_up_name_of_a_tool_or_argument_is_in_no_line(
     assert kept in _audited(log)
 
 
+# A percent code in a percent code, in both ways to go on for long.
+NESTED = ("%" + "25" * 900, "%2" + "%3" * 900 + "%35")
+
+
+@pytest.mark.parametrize("nested", ["%" + "25" * 23_000, "%2" + "%3" * 23_000 + "%35"])
+def test_codes_in_codes_are_undone_in_one_pass(nested: str) -> None:
+    began = time.process_time()
+    assert not outgoing.address_refusal(f"https://birds.example/?{nested}")
+    assert time.process_time() - began < 2
+    assert outgoing.address_refusal(f"https://birds.example/?{nested}67hp_{KEY[4:]}")
+
+
+def test_an_address_is_too_long_as_it_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(outgoing, "_shown", lambda _text: pytest.fail("it was looked at"))
+    assert "too long" in outgoing.address_refusal("https://birds.example/?" + "\ufdfa" * 48_000)
+
+
 def test_an_address_that_takes_long_to_look_at_is_refused_at_once(tmp_path: Path) -> None:
     web = Net().ops()
     agent, _ = _agent(tmp_path, web, [_say("Done.")])
     assert agent
     op = next(web.addresses.withheld(op) for op in web.operations() if op.name == "web_read")
-    for carried in ("\ufdfa" * 1900, ":" * 1900, "A1:" * 1250, "%25" * 600):
+    for carried in ("\ufdfa" * 1900, ":" * 1900, "A1:" * 1250, "%25" * 600, *NESTED):
         url = f"https://birds.example/?{carried}"
         began = time.process_time()
         with request_scope(foreign=False) as request:

@@ -4,7 +4,8 @@
 //! [`guard`] checks each connection. What a conversation remembers, such as the numbers of its
 //! results and the sites that refused, belongs to the caller: every answer holds what it needs for
 //! that (the address after redirects, the site's status, the refusal), and a [`page::Gate`] is asked
-//! before a redirect is followed.
+//! before a redirect is followed. What a search or a place may carry off this PC is decided in
+//! `jarvis-outgoing`, before the network is asked.
 
 pub mod address;
 pub mod alike;
@@ -27,6 +28,7 @@ pub mod wire;
 use std::{path::PathBuf, sync::Arc};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
+use jarvis_outgoing::{Known, place_refusal, search_refusal};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -112,6 +114,14 @@ impl Web {
         let client = &self.client.keeping(&session.kept);
         match name {
             "time_now" | "weather" => {
+                // A caller that does not say it counts as after text from outside.
+                let outside = setting["outside"] != false;
+                let place = args["place"].as_str().unwrap_or_default();
+                if let Some(why) = place_refusal(place, outside) {
+                    return Ok(
+                        json!({"ok": false, "refused": true, "text": why, "origin": "tool"}),
+                    );
+                }
                 let setting: Setting = read(setting.clone())?;
                 if name == "time_now" && !places::known() {
                     return Err(Unknown);
@@ -139,6 +149,18 @@ impl Web {
                     site,
                     limit,
                 } = read(args)?;
+                // The caller knows the user's details and what was read, and checked by them. A
+                // secret does not leave whatever it knows.
+                let asked = format!("{query} {site}");
+                if let Some(why) = search_refusal(&asked, &Known::default()) {
+                    return Ok(json!({
+                        "ok": false,
+                        "refused": true,
+                        "text": why,
+                        "origin": "tool",
+                        "engines": null,
+                    }));
+                }
                 let found = if name == "find_pages" {
                     search::pages(client, &service, &query, &site, limit).await
                 } else {

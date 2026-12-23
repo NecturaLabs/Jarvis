@@ -5,10 +5,12 @@ import json
 import time
 from dataclasses import asdict, replace
 from datetime import datetime
+from operator import itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from schedule_story import tell
 
 from jarvis import contract
 from jarvis.operations import ArgumentError
@@ -22,6 +24,7 @@ from jarvis_host.schedule import (
     reminder_words,
     scheduled_request,
     spoken_when,
+    unsure_words,
 )
 
 if TYPE_CHECKING:
@@ -108,4 +111,20 @@ def test_the_words_around_a_request() -> None:
     words = CASES["words"]
     job = replace(TEA, action="do", text=words["text"])
     assert missed_words(job) == words["missed"]
+    assert unsure_words(job) == words["unsure"]
+    assert unsure_words(replace(job, action="remind")) == words["unsure_reminder"]
     assert scheduled_request(job) == words["request"]
+
+
+@pytest.mark.usefixtures("zone")
+@pytest.mark.parametrize(
+    "case",
+    [{"zone": "Europe/London", **story} for story in CASES["stories"]],
+    ids=itemgetter("about"),
+)
+def test_a_story_goes_as_told(tmp_path: Path, case: dict[str, Any]) -> None:
+    told = tell(case["steps"], tmp_path / "state" / "schedule.json")
+
+    for step, came in zip(case["steps"], told, strict=True):
+        assert came == {name: value for name, value in step.items() if name in came}, step["at"]
+        assert ("failed" in came) == ("failed" in step)

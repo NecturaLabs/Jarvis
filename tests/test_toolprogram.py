@@ -16,7 +16,7 @@ import pytest
 from scripted_program import VERSION, scripts
 
 from jarvis import logfiles, logline
-from jarvis.config import Config, ToolsConfig, WeatherConfig
+from jarvis.config import Config, OwnerConfig, ToolsConfig, WeatherConfig
 from jarvis.operations import (
     OperationError,
     OperationRefusedError,
@@ -59,6 +59,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from scripted_program import Make, Scripted
+
+    from jarvis.operations import Result
 
 U = "http://public.example/"
 
@@ -822,6 +824,69 @@ def test_the_program_is_not_told_a_place_that_may_not_leave(program: Make, name:
         assert run({"place": "Little Harrow"}).text == "Sunny."
 
 
+def _look_ups(
+    script: Scripted, web: _Web, config: Config | None = None, kept: str = ""
+) -> dict[str, Callable[[dict[str, Any]], Result]]:
+    """Return the tools that send the model's words, asking `script` first and then `web`."""
+    http, tools = web.client(), RustTools(script.link)
+    search = RustSearch("http://127.0.0.1:9", tools)
+    clients = Clients(search, OpenMeteo(http), ArcticShift(http), PageReader(http), tools)
+    ops = WebOps(config or Config(), clients, memories=lambda _query: [kept])
+    return {
+        "web_search": ops.web_search,
+        "image_search": ops.image_search,
+        "reddit_search": ops.reddit_search,
+        "time_now": ops.time,
+        "weather": ops.weather,
+    }
+
+
+def test_what_the_program_would_not_send_is_not_sent_from_here(program: Make) -> None:
+    script = program(
+        "while True:\n"
+        "    answer(hear(), ok=False, refused=True, text='not sent', origin='tool', engines=None)\n"
+    )
+    web = _Web()
+
+    with request_scope(foreign=False):
+        for run in _look_ups(script, web).values():
+            with pytest.raises(OperationRefusedError, match="not sent"):
+                run({"query": "news", "place": "Little Harrow"})
+    assert web.asked == []
+
+
+# Answers of a program that is older, broken or wrong about what it was asked.
+_NONSENSE = (
+    {"ok": True, "text": 0},
+    {"ok": True, "text": []},
+    {"ok": False, "text": ""},
+    {"ok": True, "text": "", "spoken": None, "note": None, "refused": False},
+    {},
+)
+
+
+@pytest.mark.parametrize("said", _NONSENSE)
+def test_python_checks_a_look_up_first_whatever_the_program_says(
+    program: Make, said: dict[str, Any]
+) -> None:
+    script = program(f"while True:\n    answer(hear(), **{said})\n")
+    web = _Web()
+    config = Config(owner=OwnerConfig(name="Avery Quinlan", birthday="12 March"))
+    runs = _look_ups(script, web, config, "The bike lock code is kept in the hallway drawer.")
+    card = "4111 1111 " + "1111 1111"
+
+    with request_scope(foreign=True):
+        for query in (card, "avery quinlan", "bike lock code is kept"):
+            for name in ("web_search", "image_search", "reddit_search"):
+                with pytest.raises(OperationRefusedError, match="the search was not sent"):
+                    runs[name]({"query": query})
+        for name in ("time_now", "weather"):
+            with pytest.raises(OperationRefusedError, match="not looked up"):
+                runs[name]({"place": card})
+    assert web.asked == []
+    assert script.told == []
+
+
 def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:
     script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
     config = Config(weather=WeatherConfig(place="Berlin"))
@@ -838,7 +903,21 @@ def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Mak
         "home": {"place": "Berlin", "point": None},
         "temperature_unit": config.weather.temperature_unit,
         "wind_unit": config.weather.wind_unit,
+        "outside": True,  # outside any request it counts as read
     }
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_the_program_is_told_whether_text_from_outside_was_read(
+    program: Make, *, foreign: bool
+) -> None:
+    script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
+    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+
+    with request_scope(foreign=foreign):
+        RustTools(script.link).answer("weather", {"when": "now"}, Config(), now)
+
+    assert script.told[1]["setting"]["outside"] is foreign
 
 
 # --- the setting ----------------------------------------------------------------------------------

@@ -36,6 +36,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- `jarvis-tools` can also keep your reminders and scheduled requests, in the same file as before. It is off until
+  `schedule = "rust"` under `[tools]`; without the program Python does it.
 - An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
@@ -51,6 +53,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
+- `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
+  `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
@@ -271,6 +275,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
+  `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
+  numbers, and a sum that cannot be worked out says why in the same words.
+- Sums are read in more of the ways people and programs write them: `202 - 1e-05`, `10 !`, `1_000%`. One with a comma
+  for its thousands, as in `1,234 * 2`, says so and is written again.
+- When another program holds the saved reminders for more than five seconds, Jarvis says so and changes nothing. What
+  is due meanwhile is said or done once they are free.
 - Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
   others they keep the length.
 - What looks like a token is left out of the log lines of a sandboxed program, whichever field it is in. A session
@@ -290,7 +301,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `[password]` or `[typed words]` in its place. Your own message, Jarvis's reply and what goes into an ordinary text field
   are kept as they are.
 - Web searches and look-ups of places see through characters that never show: a card number, an e-mail address, a phone
-  number or a private address with some of them in it is told like any other.
+  number or a private address with some of them in it is told like any other. So is one spelled with percent signs or
+  cut over the parts of an address, and a card number in any script or grouping. In a search, so is a known kind of
+  key cut over several words, and one with letters of another script that look Latin.
+- The terminal client holds its searches and the places of the weather to the same rule before they leave your computer.
+- `pwd=`, `passwd=` and `pw=` name a password in logs and transcripts, as `password=` does. A folder behind them stays.
 - `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under
   `artifacts/`. Python does it by default. On either side, a file there that is changed keeps its rights, and one that
   has a second name on disk (a hard link) is neither read nor changed.
@@ -1383,6 +1398,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
+- A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
+  an answer is rounded once, and `965.% - 3` takes the percentage. Long sums of large fractions take a moment.
 - Changes to one file come one after the other, whether a tool, the terminal client or the web page makes them: the
   second looks again and says that the file changed. When a folder stays in use, Jarvis Web says to wait for the other
   change. A folder that is deleted whole takes nothing with it that was moved out of it meanwhile, and is deleted to

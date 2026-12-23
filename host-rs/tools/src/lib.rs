@@ -29,6 +29,7 @@ mod memory;
 use anyhow::Context as _;
 use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
+use jarvis_schedule::tools;
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
 use jarvis_tools_pc::{apart, commands::Commands};
@@ -38,6 +39,7 @@ use jarvis_tools_web::{
     page::Gate,
     wire::{Later, Wire},
 };
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
@@ -549,6 +551,15 @@ impl Program {
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
+        if tools::knows(&call.name) {
+            let work = move || {
+                let zone = TimeZone::system();
+                tools::call(&call.name, call.args, call.setting, &zone)
+            };
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
         if call.name == "gate" {
             // Asked beside Python's gate, which decides and writes the audit log (ADR 0086).
             let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::beside(call.args));
@@ -602,6 +613,13 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         match &*call.name {
+            "calculate" => {
+                let Ok(asked) = Calculated::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let done = tokio::task::spawn_blocking(move || asked.answer()).await;
+                return done.unwrap_or_else(|_| json!({}));
+            }
             memory::NAME => {
                 let Ok(asked) = memory::Asked::deserialize(call.args) else {
                     return Value::Null;
@@ -670,6 +688,21 @@ fn media_answer(answer: Result<Value, Failed>) -> Value {
         Failed::Stopped(text) => json!({"failed": {"kind": "stopped", "text": text}}),
         Failed::Inside(_) => json!({}),
     })
+}
+
+/// A sum, which the calculator of the terminal client works out.
+#[derive(Deserialize)]
+struct Calculated {
+    expression: String,
+}
+
+impl Calculated {
+    fn answer(&self) -> Value {
+        match jarvis_local::work_out(&self.expression) {
+            Ok(answer) => json!({"answer": answer}),
+            Err(no) => json!({"why": no.why, "unreadable": no.unreadable}),
+        }
+    }
 }
 
 /// What is about to leave for the web, the user's newest words, and the filters that are off.

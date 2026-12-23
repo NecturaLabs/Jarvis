@@ -374,10 +374,11 @@ read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
 
 # Which side runs the web tools, the Spotify operations, videos (`media`), your files (`pc`), the lists of
-# windows and programs (`desktop`), long-term memory, shell commands (`commands`), running programs (`processes`) and
-# what Jarvis saves as `artifacts`: "rust" for the program built in host-rs/, with Python where there is none, or
-# "python" alone (docs/configuration.md). `gate` decides whether a tool call may run: "python", or "compare" to ask Rust
-# as well and log where it would decide otherwise. `program` names another build of it.
+# windows and programs (`desktop`), long-term memory, shell commands (`commands`), running programs (`processes`),
+# reminders (`schedule`), sums (`calculate`) and what Jarvis saves as `artifacts`: "rust" for the program built in
+# host-rs/, with Python where there is none, or "python" alone (docs/configuration.md). `gate` decides whether a tool
+# call may run: "python", or "compare" to ask Rust as well and log where it would decide otherwise. `program` names
+# another build.
 [tools]
 web = "rust"
 spotify = "rust"
@@ -388,6 +389,8 @@ memory = "python"
 commands = "python"
 processes = "python"
 artifacts = "python"
+calculate = "python"
+schedule = "python"
 gate = "python"
 program = ""
 
