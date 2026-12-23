@@ -4,14 +4,18 @@
 //! A group turns a call into one or more calls of the toolbox and back. It says what the toolbox must
 //! know (its `setting`), answers what is asked back meanwhile, and words the end. It decides nothing:
 //! `jarvis-gate` did before, by what [`Group::facts`] says of the call.
+//!
+//! A group knows its request by [`Asked`] alone. Where the calls are done is the [`Desk`]'s: another
+//! toolbox, place and settings make the same group one of another place.
 
 use std::{
+    collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, LazyLock},
-    time::Duration,
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
-use jarvis_gate::{Args, Request};
+use jarvis_gate::{Args, OwnerOnly, Request};
 use jarvis_operations::Operation;
 use jarvis_program::words::line;
 use jarvis_services::Place;
@@ -73,6 +77,8 @@ pub struct Done {
     /// The paths that Jarvis itself printed, and the text of others beside them.
     pub entries: Vec<Reference>,
     pub prose: String,
+    /// How long it waited for the user. The request gets that time back.
+    pub waited: Duration,
 }
 
 impl Default for Done {
@@ -95,6 +101,7 @@ impl Default for Done {
             category: String::new(),
             entries: Vec::new(),
             prose: String::new(),
+            waited: Duration::ZERO,
         }
     }
 }
@@ -190,8 +197,8 @@ pub fn prefix(at: usize) -> &'static str {
     REPLIES["failed_call"][at].as_str().unwrap_or_default()
 }
 
-/// What is said of a failure of `tool` (`failure` in `jarvis/failures.py`).
-pub fn reported(failed: &Failed, tool: &Operation, args: &Args) -> Reported {
+/// What is said of a failure (`failure` in `jarvis/failures.py`) of a call that was to do `what`.
+pub fn reported(failed: &Failed, what: &str) -> Reported {
     let own = is_trusted(&failed.origin);
     let (event, field) = match failed.how {
         How::Uncertain => ("tool_uncertain", ("error", failed.why.clone())),
@@ -199,7 +206,7 @@ pub fn reported(failed: &Failed, tool: &Operation, args: &Args) -> Reported {
         _ => ("tool_failed", ("error", audited(&failed.why).to_owned())),
     };
     let done = match failed.how {
-        How::Uncertain => uncertain(tool, args, &failed.origin),
+        How::Uncertain => uncertain(what, &failed.origin),
         How::Stopped => Done::not(line(prefix(4), &failed.why, ""), "cancelled"),
         How::Broken => {
             let said = &REPLIES["defect"];
@@ -226,11 +233,10 @@ pub fn reported(failed: &Failed, tool: &Operation, args: &Args) -> Reported {
 
 /// What a call may have done is told with what it was. What others wrote in that stays apart from
 /// Jarvis's own words.
-fn uncertain(tool: &Operation, args: &Args, origin: &str) -> Done {
+fn uncertain(what: &str, origin: &str) -> Done {
     let said = &REPLIES["uncertain_call"];
     let word = |name: &str| said[name].as_str().unwrap_or_default();
-    let what = tool.summary(args).unwrap_or_else(|| word("what").into());
-    let what = what.trim().trim_end_matches('.').to_owned();
+    let what = what.trim().trim_end_matches('.');
     let is_own = is_trusted(origin);
     let mut reason = word("reason").to_owned();
     if is_own && !what.is_empty() {
@@ -272,7 +278,8 @@ pub trait Answers: Send + Sync {
         Box::pin(async { false })
     }
 
-    /// How names sound, to compare them with what was heard.
+    /// How names sound, to compare them with what was heard. None: only their spelling tells. Nothing
+    /// in Rust knows it yet; it will be asked of the speech service.
     fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
         Box::pin(async move { vec![None; names.len()] })
     }
@@ -407,7 +414,7 @@ impl Desk {
             args,
             setting,
         };
-        let until = std::time::Instant::now() + within;
+        let until = Instant::now() + within;
         let mut running = self
             .toolbox
             .begin(call, &self.stop, Arc::new(Back(answers)));
@@ -417,20 +424,120 @@ impl Desk {
                 Ok(Ok(Value::Object(said))) if said.is_empty() => return Answer::Unknown,
                 Ok(Ok(said)) => return Answer::Said(said),
                 Ok(Err(_)) => return Answer::Unknown,
-                Err(_) if std::time::Instant::now() > until => return Answer::Unknown,
+                Err(_) if Instant::now() > until => return Answer::Unknown,
                 Err(goes_on) => running = goes_on,
             }
         }
     }
 }
 
+/// The texts whose numbers somebody gave the model, for a tool that takes none it made up.
+#[derive(Clone, Debug, Default)]
+pub struct Given {
+    /// The user's own words, with what they pasted.
+    pub words: Vec<Arc<str>>,
+    /// The conversation before, the newest first.
+    pub remembered: Vec<Arc<str>>,
+    /// What calls brought that the model has read.
+    pub results: Vec<Arc<str>>,
+}
+
+/// What the calls of a request remember of each other.
+#[derive(Debug, Default)]
+pub struct Once(Mutex<Said>);
+
+#[derive(Debug, Default)]
+struct Said {
+    refused: HashMap<String, u64>,
+    told: HashSet<String>,
+}
+
+/// How many refusals a request keeps (`MAX_ONCE`). It forgets none, so that a retry always runs.
+const MOST_REFUSED: usize = 64;
+
+impl Once {
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the model was told of `what` in this request. From now on it was.
+    pub fn was_told(&self, what: &str) -> bool {
+        !self.said().told.insert(what.into())
+    }
+
+    /// The same, without telling it.
+    pub fn knows(&self, what: &str) -> bool {
+        self.said().told.contains(what)
+    }
+}
+
+/// A request as one of its calls finds it.
+#[derive(Clone, Debug)]
+pub struct Moment {
+    /// Whose it is, and what came into it until the call began.
+    pub request: Arc<Request>,
+    /// It was heard in PC audio, and the call changes nothing outside the sandbox: it counts as the
+    /// user's own.
+    pub is_contained: bool,
+    /// What was said in PC audio when it began so.
+    pub heard: Arc<str>,
+    /// How many messages of the model had calls, with the one of this call.
+    pub message: u64,
+    /// How many calls that message has.
+    pub beside: usize,
+    /// Whether a call that changes something was tried before.
+    pub has_acted: bool,
+    /// When the time of the request is over.
+    pub until: Instant,
+    pub given: Arc<Given>,
+    pub once: Arc<Once>,
+}
+
+impl Moment {
+    /// Whether the user asked for it just now.
+    pub fn is_the_users(&self) -> bool {
+        let goes_on = matches!(&*self.request.noted, "timed_out" | "closed");
+        (!self.request.foreign || self.is_contained) && !goes_on
+    }
+
+    /// The words that ask for a change of the sandbox: the user's, or there what PC audio said.
+    pub fn asking_words(&self) -> String {
+        if self.is_contained && !self.heard.is_empty() {
+            let heard = std::iter::once(&*self.heard);
+            let added = self.request.words.iter().skip(1).map(String::as_str);
+            let said: Vec<_> = heard.chain(added).filter(|it| !it.is_empty()).collect();
+            return said.join("\n");
+        }
+        self.request.owner()
+    }
+
+    /// Refuses what is only for the user's own request.
+    pub fn allows(&self, rule: &OwnerOnly) -> Result<(), Failed> {
+        let refused = rule.refuses(&self.request, self.is_contained);
+        refused.map_or(Ok(()), |why| Err(Failed::new(How::Refused, why)))
+    }
+
+    /// Whether to refuse `what` now: once in a request, until the model has read that it was. Asked
+    /// again in a later message it runs.
+    pub fn refuses_once(&self, what: &str) -> bool {
+        let mut said = self.once.said();
+        if let Some(message) = said.refused.get(what) {
+            return *message == self.message;
+        }
+        if said.refused.len() >= MOST_REFUSED {
+            return false;
+        }
+        said.refused.insert(what.into(), self.message);
+        true
+    }
+}
+
 /// A call as its group gets it.
 pub struct Asked<'a> {
     pub tool: &'a Operation,
-    /// Checked, without the agent's own.
+    /// Checked, without the agent's own. Those of [`Group::run`] are the ones that `prepare` gave.
     pub args: &'a Args,
-    /// Whose request it is, and what came into it until the call began.
-    pub request: &'a Request,
+    pub moment: &'a Moment,
     pub desk: &'a Desk,
 }
 
@@ -445,10 +552,18 @@ pub struct Facts {
     pub withheld: Vec<String>,
 }
 
-/// Tools that are done in one way.
+/// Tools that are done in one way, for one conversation. What they remember goes with it.
+///
+/// A call goes through `facts`, the gate, `prepare`, the audit log, `run`, and what the model reads of
+/// it is told to `delivered`. Only `run` is on a thread of its own, several at once.
 pub trait Group: Send + Sync {
     /// Whether the tool of this name is one of these.
     fn has(&self, tool: &str) -> bool;
+
+    /// Whether it can be used now. One that cannot is never run.
+    fn is_offered(&self, _tool: &str) -> bool {
+        true
+    }
 
     /// What the gate must know of a call. An error counts as serious.
     fn facts(&self, _asked: &Asked<'_>) -> Result<Facts, Failed> {
@@ -461,11 +576,43 @@ pub trait Group: Send + Sync {
         Ok(asked.args.clone())
     }
 
-    /// Does the call, on a thread of its own.
+    /// Does the call.
     fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed>;
+
+    /// What a call does in a few words, for one of which nobody knows whether it did.
+    fn summary(&self, asked: &Asked<'_>) -> String {
+        asked.tool.summary(asked.args).unwrap_or_else(|| {
+            let usual = REPLIES["uncertain_call"]["what"].as_str();
+            usual.unwrap_or_default().into()
+        })
+    }
+
+    /// Tells what of a result the model reads.
+    fn delivered(&self, _asked: &Asked<'_>, _read: &str) {}
 
     /// A result's text as the audit log may hold it.
     fn kept(&self, text: &str) -> String {
         text.into()
     }
+
+    /// The part of a result whose numbers somebody gave, where the rest repeats the call.
+    fn answer_in<'a>(&self, text: &'a str) -> &'a str {
+        text
+    }
+
+    /// Whether what a call brought stays true, so that a later request need not make it again.
+    fn stays(&self, _tool: &str, _args: &Args) -> bool {
+        false
+    }
+
+    /// The words that a call looks for in other conversations.
+    fn looks_for(&self, _tool: &str, _args: &Args) -> Option<String> {
+        None
+    }
+
+    /// Hears the user's own words of each request, with those they add.
+    fn heard(&self, _words: &str) {}
+
+    /// Hears what files and commands gave the model: an address in it was not made up.
+    fn gave(&self, _text: &str) {}
 }

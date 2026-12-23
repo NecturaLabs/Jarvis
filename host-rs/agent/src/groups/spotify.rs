@@ -106,10 +106,10 @@ impl Music {
             allow_overlap: false,
             allowed_outside: None,
         };
-        let refused = rule
-            .refuses(asked.request, false)
-            .filter(|_| !self.may_others_change);
-        refused.map_or(Ok(()), |why| Err(Failed::new(How::Refused, why)))
+        if self.may_others_change {
+            return Ok(());
+        }
+        asked.moment.allows(&rule)
     }
 
     /// Has one step done, and takes what it says of later requests.
