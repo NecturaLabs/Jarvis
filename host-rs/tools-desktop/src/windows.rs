@@ -48,6 +48,20 @@ pub struct Window {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Identity(String, String, String, pub i64);
 
+impl Identity {
+    /// Of a window as Hyprland lists it.
+    pub fn of(client: &Object) -> Self {
+        let text = |key: &str| client.get(key).and_then(Value::as_str).unwrap_or_default();
+        let pid = client.get("pid").and_then(Value::as_i64);
+        Self(
+            text("address").to_owned(),
+            stable(client),
+            text("class").to_owned(),
+            pid.unwrap_or_default(),
+        )
+    }
+}
+
 impl Window {
     pub fn identity(&self) -> Identity {
         let text = [&self.address, &self.stable, &self.class].map(Clone::clone);

@@ -11,16 +11,24 @@ the tool that ran and the file or page it read.
 """
 
 import contextlib
+import json
 import re
 import shlex
-from typing import TYPE_CHECKING, cast
+import threading
+from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import contract
+from jarvis.jsonutil import obj, objs
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 MARK = "[redacted]"
+TYPED = "[typed words]"
+# What the model types into a page may be a password, and its call does not say so. Until the page
+# is asked (`BrowserOps.bind`, `typed`) nobody knows, so nothing that is kept or shown holds it.
+TYPING = {"browser_act": "text"}
+BOUND = "page"  # the argument that says the page was asked
 
 _SECRETS = contract.MASKS["secrets"]
 
@@ -241,3 +249,87 @@ def redact_value(value: object, mask: Callable[[str], str] = redact) -> object:
         items = cast("list[object] | tuple[object, ...]", value)
         return [redact_value(item, mask) for item in items]
     return value
+
+
+# A name of a tool or an argument: words, with one short number at most.
+_NAME = re.compile(r"[A-Za-z_-]+(?:[0-9]{1,3}[A-Za-z_-]*)?")
+_LONGEST_NAME = 60
+
+
+# How words were typed: whether as a password. The words are not kept, only their `hash`, which
+# differs in each process.
+_MOST_TYPED = 500
+_typed: dict[int, bool] = {}
+_typing = threading.Lock()
+
+
+def typed(words: object, *, password: bool) -> None:
+    """Note what words for a page are, once the page was asked. A password stays one."""
+    known = _known(words)
+    with _typing:
+        _typed[known] = _typed.pop(known, False) or password
+        while len(_typed) > _MOST_TYPED:
+            del _typed[next(iter(_typed))]
+
+
+def typed_how(tool: str, args: Mapping[str, Any]) -> dict[str, object]:
+    """Return, for another process, whether a call typed a password; empty when nobody knows."""
+    password = _typed.get(_known(args.get(TYPING[tool]))) if tool in TYPING else None
+    return {} if password is None else {"typed": "password" if password else "words"}
+
+
+def typed_there(tool: str, args: Mapping[str, Any], how: object) -> None:
+    """Note what `typed_how` returned in the process where the call ran."""
+    if tool in TYPING and how in {"password", "words"}:
+        typed(args.get(TYPING[tool]), password=how == "password")
+
+
+def _known(words: object) -> int:
+    return hash(str(words).strip())
+
+
+def untyped(tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a call's arguments as the model gave them, without a password it types into a page.
+
+    Words that no page was asked about yet are left out too: they may be one.
+    """
+    key = TYPING.get(tool)
+    if key is None or key not in args or _typed.get(_known(args[key])) is False:
+        return dict(args)
+    return {**args, key: TYPED}
+
+
+def untyped_call(function: Mapping[str, Any]) -> object:
+    """Return the arguments of a call in a model's message, without a password (`untyped`)."""
+    raw = function.get("arguments")
+    if (tool := str(function.get("name", ""))) not in TYPING:
+        return raw
+    if isinstance(raw, dict):
+        return untyped(tool, cast("dict[str, Any]", raw))
+    try:
+        args = json.loads(str(raw))
+    except ValueError, RecursionError:
+        return TYPED
+    if not isinstance(args, dict):
+        return TYPED
+    return json.dumps(untyped(tool, cast("dict[str, Any]", args)))
+
+
+def untyped_message(message: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a model's message as it is kept: its calls without a password (`untyped`)."""
+    calls = objs(message.get("tool_calls"))
+    if not any(str(obj(call.get("function")).get("name", "")) in TYPING for call in calls):
+        return dict(message)
+    return {
+        **message,
+        "tool_calls": [
+            {**call, "function": {**function, "arguments": untyped_call(function)}}
+            for call in calls
+            for function in (obj(call.get("function")),)
+        ],
+    }
+
+
+def named_plainly(name: str) -> bool:
+    """Whether a tool's or argument's name is one, and nothing the model hid in its place."""
+    return len(name) <= _LONGEST_NAME and _NAME.fullmatch(name) is not None

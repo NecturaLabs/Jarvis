@@ -397,6 +397,7 @@
       "desktop": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side does windows, screenshots, opening programs and pages, volume, media players and power."},
       "memory": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side keeps and finds long-term memories."},
       "commands": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side runs shell commands."},
+      "processes": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the running programs and stops one."},
       "artifacts": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side makes, changes and shows what Jarvis saves as artifacts."},
       "program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-tools`; empty: the checkout's."}
     }},

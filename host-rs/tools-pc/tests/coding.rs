@@ -211,7 +211,13 @@ async fn a_sandbox_that_could_not_be_set_up_did_nothing() {
 #[derive(Default)]
 struct Servers {
     listen: BTreeSet<SocketAddr>,
+    /// They are never seen to be gone.
+    stay: bool,
+    /// They end by themselves after a moment.
+    end: bool,
     running: Arc<AtomicUsize>,
+    /// The scopes that were started: a server listens in its own.
+    units: Mutex<BTreeSet<String>>,
     asked: Mutex<Vec<Vec<OsString>>>,
 }
 
@@ -220,19 +226,33 @@ impl Runner for Servers {
         self.asked.lock().unwrap().push(job.command.clone());
         assert!(job.until.is_some_and(|until| until.left() > FAR));
         let running = self.running.clone();
+        let ended = !self.stay;
         running.fetch_add(1, Ordering::SeqCst);
+        self.units.lock().unwrap().insert(job.unit.clone());
+        if self.end {
+            let output = String::new();
+            let status = Some(3);
+            return Box::pin(async move {
+                Ok(Ran {
+                    status,
+                    output,
+                    ended,
+                })
+            });
+        }
         Box::pin(async move {
             while !stop.is_set() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             running.fetch_sub(1, Ordering::SeqCst);
             drop(job); // with what it holds until nothing is left
-            Err(Trouble::Stopped { ended: true })
+            Err(Trouble::Stopped { ended })
         })
     }
 
-    fn listeners(&self, _: &str) -> BTreeSet<SocketAddr> {
-        if self.running.load(Ordering::SeqCst) == 0 {
+    fn listeners(&self, unit: &str) -> BTreeSet<SocketAddr> {
+        let is_started = self.units.lock().unwrap().contains(unit);
+        if !is_started || self.running.load(Ordering::SeqCst) == 0 {
             return BTreeSet::new();
         }
         self.listen.clone()
@@ -248,6 +268,16 @@ fn servers(listen: &[&str]) -> (Arc<Servers>, Commands) {
 }
 
 async fn start(commands: &Commands, home: &Home, id: &str, whose: &str) -> Value {
+    let said = start_until(commands, home, (id, whose), Stop::default()).await;
+    said["done"].clone()
+}
+
+async fn start_until(
+    commands: &Commands,
+    home: &Home,
+    (id, whose): (&str, &str),
+    stop: Stop,
+) -> Value {
     let args = json!({
         "command": "serve it",
         "folder": home.project(),
@@ -256,8 +286,8 @@ async fn start(commands: &Commands, home: &Home, id: &str, whose: &str) -> Value
         "id": id,
         "whose": whose,
     });
-    let said = commands.call("start_command", args, home.setting(), Stop::default());
-    said.await.unwrap()["done"].clone()
+    let said = commands.call("start_command", args, home.setting(), stop);
+    said.await.unwrap()
 }
 
 async fn stop(commands: &Commands, id: &str, whose: &str) -> Value {
@@ -321,6 +351,58 @@ async fn a_server_that_listens_for_more_than_this_pc_is_ended() {
     assert!(text.contains("beyond this PC (0.0.0.0, ::), so"), "{text}");
     assert_eq!(done["ok"], false);
     assert_eq!(servers.running.load(Ordering::SeqCst), 0);
+}
+
+/// It was said to run, seconds after the user had stopped it.
+#[tokio::test]
+async fn a_server_that_is_stopped_while_it_starts_ends_and_is_not_said_to_run() {
+    let home = Home::new();
+    let (silent, commands) = servers(&[]);
+    let stop = Stop::default();
+    let later = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(silent.running.load(Ordering::SeqCst), 1);
+        stop.set();
+    };
+    let started = start_until(&commands, &home, ("a", "me"), stop.clone());
+    let both = async { tokio::join!(started, later).0 };
+
+    let said = tokio::time::timeout(Duration::from_secs(4), both).await;
+
+    assert_eq!(said.unwrap(), json!({"stopped": true, "ended": true}));
+    assert_eq!(silent.running.load(Ordering::SeqCst), 0);
+}
+
+/// What was not seen to end is not said to have ended, however it came to that.
+#[tokio::test]
+async fn a_server_that_was_not_seen_to_end_is_said_so() {
+    const LEFT: &str = "Uncertain: the command ran, but something it started may still be running.";
+    let home = Home::new();
+    for (listen, end) in [(vec!["0.0.0.0:80"], false), (vec![], true)] {
+        let listen = listen.iter().map(|at| at.parse().unwrap()).collect();
+        let commands = Commands::new(Arc::new(Servers {
+            listen,
+            end,
+            stay: true,
+            ..Servers::default()
+        }));
+        let done = start(&commands, &home, "a", "me").await;
+        assert_eq!(done["text"], LEFT);
+        assert_eq!((&done["ok"], &done["acted"]), (&json!(false), &json!(true)));
+    }
+
+    let commands = Commands::new(Arc::new(Servers {
+        stay: true,
+        ..Servers::default()
+    }));
+    let stop = Stop::default();
+    let later = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        stop.set();
+    };
+    let started = start_until(&commands, &home, ("a", "me"), stop.clone());
+    let said = async { tokio::join!(started, later).0 }.await;
+    assert_eq!(said, json!({"stopped": true, "ended": false}));
 }
 
 /// Nobody was told of the one, and the other would outlive the program.
