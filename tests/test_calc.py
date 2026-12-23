@@ -1,9 +1,11 @@
 """The calculator: exact arithmetic on an expression the model writes, and nothing else."""
 
+import json
 import math
 import subprocess
 import sys
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
@@ -326,6 +328,19 @@ def test_a_logarithm_to_a_base_too_close_to_one_says_so() -> None:
 def test_a_logarithm_beside_a_float_keeps_a_fraction_exact(expression: str, value: str) -> None:
     # Regression: as a float the fraction was 0 or 1, which divided by zero or was no logarithm.
     assert evaluate(expression) == value
+
+
+def test_every_shared_sum_has_its_answer() -> None:
+    # The Rust calculator is held to the same file (`cli-rs/local/src/calc.rs`).
+    def answer(expression: str) -> str | None:
+        try:
+            return evaluate(expression.strip())
+        except CalcError:
+            return None
+
+    shared = json.loads(Path("contracts/cases/sums.json").read_text(encoding="utf-8"))
+
+    assert [case for case in shared if answer(case["expression"]) != case["answer"]] == []
 
 
 def test_an_answer_is_rounded_once() -> None:
