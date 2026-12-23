@@ -4,6 +4,7 @@ pub mod address;
 pub mod build;
 pub mod pyjson;
 pub mod request;
+pub mod words;
 
 use std::process::ExitCode;
 

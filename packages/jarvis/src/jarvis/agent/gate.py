@@ -61,7 +61,9 @@ class AgentGate(AgentWords):
     @property
     def _checks(self) -> CallGate:
         """What may run at all, by the owner's settings and by who asked."""
-        return CallGate(self._audit, self._overrides, self._actions, self._registry.web_root)
+        registry = self._registry
+        settings = (self._overrides, self._actions, registry.web_root, registry.beside)
+        return CallGate(self._audit, *settings)
 
     def outside_refused(
         self, op: Operation, args: dict[str, Any], request: Request | None

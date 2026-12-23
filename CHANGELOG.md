@@ -36,6 +36,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- `jarvis-tools` can also keep your reminders and scheduled requests, in the same file as before. It is off until
+  `schedule = "rust"` under `[tools]`; without the program Python does it.
 - An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
@@ -274,6 +276,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   numbers, and a sum that cannot be worked out says why in the same words.
 - Sums are read in more of the ways people and programs write them: `202 - 1e-05`, `10 !`, `1_000%`. One with a comma
   for its thousands, as in `1,234 * 2`, says so and is written again.
+- When another program holds the saved reminders for more than five seconds, Jarvis says so and changes nothing. What
+  is due meanwhile is said or done once they are free.
 - Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
   others they keep the length.
 - What looks like a token is left out of the log lines of a sandboxed program, whichever field it is in. A session
@@ -297,6 +301,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under
   `artifacts/`. Python does it by default. On either side, a file there that is changed keeps its rights, and one that
   has a second name on disk (a hard link) is neither read nor changed.
+- `gate = "compare"` under `[tools]` asks a Rust version of the check that decides whether a tool call may run, beside
+  Python's, and logs each call on which they differ, without a word of it. Python goes on deciding. It is off by default
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)).
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
