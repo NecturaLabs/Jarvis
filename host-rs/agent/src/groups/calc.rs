@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     calls::said,
+    groups::links::of_a_place,
     tool::{Asked, Desk, Done, Failed, Group, How, Moment, Nobody, prefix},
 };
 
@@ -26,11 +27,6 @@ const EQUALS: &str = " = ";
 static SAID: LazyLock<Value> = LazyLock::new(|| {
     let words = include_str!("../../../../contracts/calculator.json");
     let words: Value = serde_json::from_str(words).expect("the words of the calculator are JSON");
-    words["said"].clone()
-});
-static WEB: LazyLock<Value> = LazyLock::new(|| {
-    let words = include_str!("../../../../contracts/web.json");
-    let words: Value = serde_json::from_str(words).expect("the words of the web are JSON");
     words["said"].clone()
 });
 
@@ -103,22 +99,7 @@ fn sum(asked: &Asked<'_>) -> Result<Done, Failed> {
 }
 
 fn time(asked: &Asked<'_>) -> Result<Done, Failed> {
-    let (values, request) = (&asked.desk.values, &asked.moment.request);
-    let (now, home) = (jiff::ZonedDateTime::now(), &values["weather"]);
-    let point = &home["coordinates"];
-    let is_set = point.as_array().is_some_and(|point| !point.is_empty());
-    let setting = json!({
-        "now": now.timestamp().as_microsecond(),
-        "ahead": now.offset().seconds(),
-        "twelve_hour": values["clock"]["twelve_hour"],
-        "home": {"place": home["place"], "point": if is_set { point } else { &Value::Null }},
-        "temperature_unit": home["temperature_unit"],
-        "wind_unit": home["wind_unit"],
-        // The name of a place may leave this PC.
-        "outside": request.foreign || !request.outside.is_empty(),
-    });
-    let (down, no_retry) = (&WEB["weather"]["down"], &WEB["step"]["no_retry"]);
-    let missing = format!("{}. {}", word(down), word(no_retry));
+    let (setting, missing) = of_a_place(asked);
     let args = json!(asked.args);
     let answer = asked
         .desk
