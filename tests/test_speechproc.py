@@ -32,7 +32,7 @@ from jarvis_host.speechproc.client import (
     SpeechFailedError,
     SpeechProcessError,
 )
-from jarvis_host.speechproc.engine import SpeechEngine
+from jarvis_host.speechproc.engine import MOST_READ, SpeechEngine
 from jarvis_host.speechproc.remote import RemoteKokoro, cleaner
 from jarvis_host.speechproc.server import (
     LANES,
@@ -500,6 +500,71 @@ def test_what_cannot_be_spoken_says_why(path: Path, voice: _Voice) -> None:
         with pytest.raises(NothingSpokenError):
             engine.speak("silence", "a voice")
         assert engine.speak("hello", "a voice") == (b"hello".ljust(64), RATE)
+
+
+def _read(client: SpeechClient, text: str, **values: object) -> list[object]:
+    """Return what is said of `text`: each word as it comes, and each sentence's length."""
+    told: list[object] = []
+    with client.request("read", {"voice": "a voice", **values}) as asked:
+        if text:
+            asked.send({}, text.encode())
+        asked.send({"end": True})
+        while True:
+            message, pcm = asked.answer()
+            if asked.over:
+                return told
+            told.append(pcm.decode().strip() if pcm else message["said"])
+
+
+@pytest.mark.usefixtures("voice")
+def test_a_text_is_read_aloud_sentence_by_sentence(path: Path) -> None:
+    text = "**One** thing.\n```\nlet x = 1;\n```\n# Another\n"
+    with serving(path), _client(path) as client:
+        read = _read(client, text)
+        assert read == ["One", "thing.", 10, "let", "x", "=", "1;", 10, "Another", 7]
+        assert _read(client, "  \n```\n") == _read(client, "") == []
+        assert _read(client, text.partition("\n")[0] + " *Two.*", whole=True) == [
+            *("One", "thing.", "Two."),
+            15,
+        ]
+        for nothing in ({"whole": True}, {"whole": False}):
+            with pytest.raises(NothingSpokenError):
+                _read(client, "silence", **nothing)
+        with pytest.raises(NothingSpokenError):
+            _read(client, "", whole=True)
+
+
+def test_a_text_is_read_aloud_as_far_as_its_limit(
+    path: Path, voice: _Voice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with serving(path), _client(path) as client:
+        read = _read(client, "word " * 300 + ". " + "again and again. " * 900)
+        lengths = [part for part in read if isinstance(part, int)]
+        assert sum(lengths) == MOST_READ
+        assert len(voice.made) < 900
+        monkeypatch.setattr(wire, "MAX_WRITTEN", 100)
+        with pytest.raises(SpeechFailedError, match="too long"):
+            _read(client, "a" * 101)
+        with client.request("read", {"voice": "a voice"}) as asked:
+            asked.send({}, b"\xff")
+            asked.send({"end": True})
+            with pytest.raises(SpeechProcessError):
+                asked.answer()
+        assert _read(client, "Still here.") == ["Still", "here.", 11]
+
+
+def test_a_text_nobody_listens_to_any_more_is_not_read_on(path: Path, voice: _Voice) -> None:
+    voice.free = False
+    with serving(path), _client(path) as client:
+        with client.request("read", {"voice": "a voice"}) as asked:
+            asked.send({}, b"One. Two. Three. Four.")
+            asked.send({"end": True})
+            voice.gate.release()
+            assert asked.answer()[1].strip() == b"One."
+        voice.free = True
+        voice.gate.release(3)
+        assert _words(client.spoken("again", "a voice")) == ["again"]
+    assert len(voice.made) <= 3, voice.made
 
 
 @pytest.mark.parametrize("lane", ["voice", "web"])

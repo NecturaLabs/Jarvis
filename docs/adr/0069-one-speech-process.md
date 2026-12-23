@@ -52,6 +52,10 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
   `symbols`, `frames` and `lead`, for each chunk; `symbols` (`voice`, `text`) the phonemes alone, in its last answer.
 - `sounds` (`names`) answers with how each name sounds, as phonemes, so that a name heard wrongly is found by ear. It
   takes 50 names of 200 characters (`names_heard` in `contracts/limits.json`). Added 2026-12-23.
+- `read` (`voice`, `fallback`, `whole`) speaks a text that was written to be read. The text comes as raw bytes in UTF-8,
+  at most 1 MiB, and then `{"id", "end": true}`. The process makes it sayable and speaks each sentence for itself, at most
+  4,000 characters in all; after the sound of each comes `{"id", "said": n}`, how many characters it had. A `whole` text is
+  one such sentence. Added 2026-12-23.
 - `hear` and `clean` take sound in pieces and then `{"id", "end": true}`. They answer with `words`, or with the sound
   cleaned. `video_s` in a `hear` is the time limit for a video's sound.
 - `listen` and `wake` answer `"ready": true`, then each piece of sound with `"heard": true`: with `words` and `ended`, or
