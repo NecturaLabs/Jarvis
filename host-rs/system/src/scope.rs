@@ -540,7 +540,8 @@ mod tests {
         whole.set();
         assert!(other.is_set());
         assert!(!apart.is_set()); // it has only the asker in common
-        drop(asker);
+        // Closed for every copy: a child that another test starts holds one until it is its own program.
+        asker.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(apart.is_set());
     }
 
