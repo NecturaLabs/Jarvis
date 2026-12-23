@@ -16,9 +16,11 @@ import logging
 import operator
 import os
 import re
+import stat
 import time
 from typing import TYPE_CHECKING
 
+from jarvis import contract
 from jarvis.files import write_atomic
 
 if TYPE_CHECKING:
@@ -27,12 +29,18 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_KEPT = 200  # sessions kept on disk for `session/load`, the newest
+MAX_KEPT: int = contract.ACP["limits"][
+    "kept_sessions"
+]  # sessions kept on disk for `session/load`, the newest
 SESSION_ID = re.compile(r"jarvis-[0-9a-f]{12}")  # what `session/new` makes, and nothing else
 FORGOTTEN = "forgotten"  # the file that holds when the kept sessions were last forgotten
-STALE_TEMP_S = 3600.0  # a temp file this old is no writer's: `write_atomic` renames within moments
-# What `write_atomic` leaves when a crash stops it: ".<file>.<8 random characters>.tmp".
-_TEMP = re.compile(rf"\.(?:jarvis-[0-9a-f]{{12}}\..+|{FORGOTTEN})\.[a-z0-9_]{{8}}\.tmp")
+# A temp file this old is no writer's: `write_atomic` renames within moments.
+STALE_TEMP_S: float = contract.ACP["waits"]["stale_file_s"]
+# What a writer leaves when a crash stops it: ".<file>.<random characters>.tmp", 8 of them from
+# `write_atomic` and 16 from the program in Rust.
+_TEMP = re.compile(
+    rf"\.(?:jarvis-[0-9a-f]{{12}}\..+|{FORGOTTEN})\.(?:[a-z0-9_]{{8}}|[0-9a-f]{{16}})\.tmp"
+)
 
 
 class ForgetError(OSError):
@@ -187,14 +195,18 @@ def _expired(store: Path, session: str) -> bool:
 def _remove_temps(store: Path, older_than_s: float | None) -> None:
     """Delete the temp files `write_atomic` left in `store`, all or those older than `older_than_s`.
 
-    A writer renames its temp file within moments, so the age keeps a live one safe.
+    A writer renames its temp file within moments, so the age keeps a live one safe. No writer makes
+    a link or a folder: those are left, and no link is followed.
     """
     now = time.time()
     for path in store.glob(".*.tmp"):
         if not _TEMP.fullmatch(path.name):
             continue
         try:
-            if older_than_s is None or now - path.stat().st_mtime >= older_than_s:
+            found = path.lstat()
+            if not stat.S_ISREG(found.st_mode):
+                continue
+            if older_than_s is None or now - found.st_mtime >= older_than_s:
                 path.unlink(missing_ok=True)
         except FileNotFoundError:  # its writer finished meanwhile
             continue
