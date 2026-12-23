@@ -30,14 +30,15 @@ class State:
     has_switch: bool
 
 
-def _file() -> Path:  # the same however the server was started
+def file() -> Path:
+    """Return where the choice is kept, the same however the server was started."""
     return host_state_dir() / FILE
 
 
 def _chosen() -> dict[str, Any]:
     """Return what the owner chose. A file that cannot be read chose nothing."""
     try:
-        return obj(json.loads(read_text(_file(), links=False)))
+        return obj(json.loads(read_text(file(), links=False)))
     except OSError, ValueError, RecursionError:
         return {}
 
@@ -74,4 +75,4 @@ def switch(name: str, *, on: bool) -> None:
     if not state.has_switch:
         msg = f"the filter {name!r} is always on"
         raise ValueError(msg)
-    write_atomic(_file(), json.dumps({**_chosen(), name: on}) + "\n", 0o600)
+    write_atomic(file(), json.dumps({**_chosen(), name: on}) + "\n", 0o600)

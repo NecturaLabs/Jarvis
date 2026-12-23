@@ -117,10 +117,14 @@ stands when no second look is left.
 
 **The owner is asked for again** when a run goes on after a restart: an account that is no longer the owner's is judged from there on.
 
-The gateway judges what a signed-in computer looks up (`webchat/gateway_filter.py`). The client sends only the search or
-the address, so the words come from that computer's last model call: what the user said since the last finished answer. `jarvis-web`
-sends them with its question for a turn of the model, and `contracts/cases/request_words.json` holds both languages to one result. The server
+The gateway judges what a signed-in computer looks up: `jarvis-web` in `api/gateway/research.rs`, and
+`webchat/gateway_filter.py` for a request that the program hands on. The client sends only the search or
+the address, so the words come from that computer's last model call: what the user said since the last finished answer. `contracts/cases/request_words.json` holds both languages to one result, and `jarvis-web` also
+sends them with its question for a turn of the model. Each server
 keeps them for five minutes, in memory only and in no log, with the addresses that its allowed searches listed.
+A search that nobody judged, because it was the owner's own, adds none. The rules of the filters stay in the model server's cache
+(`strata_prefix`), so that a look-up is judged without reading them anew. While the model server is off, `jarvis-web` answers at once
+that the look-up could not be checked, and nothing leaves.
 A client that is changed can send other words, or none. That is accepted, because the look-up itself is judged as it is. A look-up that says it is for people in
 a call (`"callers": true`, [ADR 0078](0078-callers-talk-to-the-terminal-client.md)) is judged on the owner's account, too.
 

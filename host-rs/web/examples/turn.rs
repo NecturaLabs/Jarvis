@@ -382,7 +382,7 @@ fn server(has: Has) -> anyhow::Result<Server> {
             engine,
             tools: parts(has.tools),
         }),
-        model: Arc::new(Client::new(Arc::new(model), served, Box::new(|| false))),
+        model: Arc::new(Client::new(Arc::new(model), served, Box::new(|_| false))),
         described: Default::default(),
         limits: Limits {
             chat: has.chat,

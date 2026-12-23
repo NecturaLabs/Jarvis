@@ -317,6 +317,40 @@
     "proxy.golang.org", "pypi.org", "raw.githubusercontent.com", "registry.npmjs.org",
     "registry.yarnpkg.com", "static.crates.io", "sum.golang.org", "unpkg.com"
   ],
+  "lookups": {
+    "web_search": {
+      "path": "/gateway/v1/web/search",
+      "properties": {
+        "query": {"type": "string", "minLength": 1, "maxLength": 200},
+        "count": {"type": "integer", "minimum": 1, "maximum": 8}
+      },
+      "required": ["query"]
+    },
+    "web_read": {
+      "path": "/gateway/v1/web/read",
+      "properties": {
+        "url": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "find": {"type": "string", "minLength": 1, "maxLength": 200}
+      },
+      "required": ["url"]
+    },
+    "reddit_search": {
+      "path": "/gateway/v1/reddit/search",
+      "properties": {
+        "query": {"type": "string", "minLength": 1, "maxLength": 200},
+        "subreddit": {"type": "string", "pattern": "(?:r/)?[a-zA-Z0-9_]{2,21}", "maxLength": 23},
+        "count": {"type": "integer", "minimum": 1, "maximum": 8}
+      },
+      "required": ["query"]
+    },
+    "reddit_read": {
+      "path": "/gateway/v1/reddit/read",
+      "properties": {
+        "post_id": {"type": "string", "pattern": "[a-zA-Z0-9]{1,12}", "maxLength": 12}
+      },
+      "required": ["post_id"]
+    }
+  },
   "leaves": {
     "roads": {
       "web_search": {"about_to": "search the web", "stays": ["count", "read", "depth"]},

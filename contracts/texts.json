@@ -212,6 +212,12 @@
     "busy": "Wait for the current reply to finish before compacting.",
     "restarting": "Jarvis is restarting. Try compacting again in a moment."
   },
+  "look_up": {
+    "invalid": "Invalid web request.",
+    "busy": "Web tools busy.",
+    "disabled": "Web tool disabled by host.",
+    "reddit_disabled": "Reddit read disabled by host."
+  },
   "web_failure": {
     "lookup": "Could not complete the web lookup. Check the query or public URL.",
     "refused": "The site refused this page (HTTP 403). Use another source.",
