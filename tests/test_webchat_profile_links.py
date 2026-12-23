@@ -39,7 +39,7 @@ from jarvis.transcript import COLD_SUFFIX, PICTURES, SUFFIX, Transcript
 from jarvis_host.notes import NotesStore
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.webchat import __main__ as entry
-from jarvis_host.webchat import engine, engine_tools, memories, sandbox
+from jarvis_host.webchat import memories, sandbox
 from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import COLD_AFTER_S, freeze_quiet_sessions
@@ -399,13 +399,6 @@ def test_transcripts_of_no_chat_are_not_looked_for_behind_a_link(place: Place, p
     place.untouched()
 
 
-@pytest.mark.parametrize("part", [*STATE, TRANSCRIPTS])
-def test_earlier_sessions_behind_a_link_are_not_told(place: Place, part: str) -> None:
-    place.link(part)
-    assert "theirs" not in str(_refused(lambda: engine.earlier(place.mine, "")))
-    place.untouched()
-
-
 # --- recordings -----------------------------------------------------------------------------
 
 
@@ -496,8 +489,6 @@ def test_settings_behind_a_link_are_neither_shown_nor_changed(place: Place, part
         preferences(place.mine)
     with pytest.raises(OSError, match="link"):
         change(place.mine, {"personality": "Short."})
-    with pytest.raises(WorkspaceError):
-        engine.settings_of(place.mine)
     assert "theirs" not in persona_prompt(place.mine)
     place.untouched()
 
@@ -517,15 +508,6 @@ def test_how_the_page_looks_is_not_read_or_saved_through_a_link(place: Place) ->
     place.untouched()
 
 
-@pytest.mark.parametrize("part", ["config", "state", "state/jarvis"])
-def test_a_linked_folder_marks_no_other_accounts_files(place: Place, part: str) -> None:
-    place.link(part)
-    marked = _refused(lambda: engine_tools.fingerprint(place.mine, {}))
-    (place.theirs / "config/jarvis/config.toml").write_text("schema_version = 1\n")
-    (place.theirs / "state/jarvis/notes.json").write_text("{}")
-    assert _refused(lambda: engine_tools.fingerprint(place.mine, {})) == marked
-
-
 # --- a normal profile, and what its sandbox may write ---------------------------------------
 
 
@@ -539,11 +521,9 @@ def test_a_profile_without_links_works_as_before(
     assert preferences(root)["name"] == "Mine"
     change(root, {"personality": "Short."})
     assert preferences(root)["personality"] == "Short."
-    assert engine.settings_of(root).persona.personality == "Short."
     listed = memories.list_reply(root, "", ToolsConfig()).data
     assert "The boat of mine is green" in str(listed)
     assert "Call me mine" in str(listed)
-    assert "mine" in engine.earlier(root, "")
     assert freeze_quiet_sessions(place.profiles) == 2
     assert _clip(root).name == f"{stem}.24000.opus"
     assert _clip(root).stat().st_mode & 0o777 == 0o600

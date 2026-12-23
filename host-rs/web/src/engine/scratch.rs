@@ -1,5 +1,5 @@
 //! The workspace's folder for what a command needs only for a while: made when it is missing, and
-//! swept now and then. `open_tmp` and `sweep_tmp` of `webchat/workspaces.py` in Rust.
+//! swept now and then.
 
 use std::{
     collections::HashMap,

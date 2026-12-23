@@ -9,7 +9,12 @@ use std::{
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
 use super::*;
-use crate::{door::Call, link::Hello};
+use crate::{
+    door::Call,
+    link::Hello,
+    runs::engine::{Proposal, Receipt, Sites as _},
+    store::sites::tests::TURNS,
+};
 
 /// An `Api` whose accounts all have the workspace `folder`, and no database.
 async fn serving(folder: &std::path::Path) -> Arc<Api> {
@@ -141,4 +146,75 @@ async fn an_accounts_page_and_computers_walk_one_folder_at_a_time() {
     );
     assert_eq!(both, (None, None));
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Nothing here reaches the site: there is not even a table of sites.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_changes_a_site_only_as_it_saw_it_and_once_its_work_is_done() {
+    let folder = jarvis_system::folder::Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
+    let sites = rusqlite::Connection::open(folder.path().join("h")).unwrap();
+    sites.execute_batch(TURNS).unwrap();
+    let api = serving(folder.path()).await;
+    let id = "a".repeat(32);
+    let seen = json!([{"id": id, "revision": 2, "path": "tides"}]);
+    let proposal = |request: &str, change: Value| {
+        api.hosting.sites.keep("me", request, &seen).unwrap();
+        Proposal {
+            profile: "me".to_owned(),
+            request: request.to_owned(),
+            sites: seen.clone(),
+            change: change.as_object().cloned().unwrap(),
+            has_words_left: false,
+            has_tasks_left: false,
+            is_stopped: Box::new(|| false),
+        }
+    };
+    let says = |name: &str| Receipt {
+        text: jarvis_contracts::TEXTS
+            .at("site_receipt")
+            .at(name)
+            .words()
+            .to_owned(),
+        ..Receipt::default()
+    };
+    let stops = json!({"action": "stop", "id": id, "revision": 2});
+
+    let mut asked = proposal("a", stops.clone());
+    asked.has_tasks_left = true;
+    assert_eq!(api.end(&asked).unwrap(), says("tasks"));
+    asked.has_words_left = true;
+    assert_eq!(api.end(&asked).unwrap(), says("waiting"));
+    // Neither of them took the one change that a request has.
+    (asked.has_words_left, asked.has_tasks_left) = (false, false);
+    asked.is_stopped = Box::new(|| true);
+    assert_eq!(api.end(&asked).unwrap(), Receipt::default());
+    assert_eq!(api.end(&asked).unwrap(), says("unconfirmed"));
+    asked = proposal("b", stops);
+    asked.profile = "another".to_owned();
+    assert_eq!(api.end(&asked).unwrap(), says("unconfirmed"));
+
+    for (number, change) in [
+        json!({}),
+        json!({"action": "stop"}),
+        json!({"action": "stop", "id": "b".repeat(32), "revision": 2}),
+        json!({"action": "stop", "id": id}),
+        json!({"action": "private", "id": id, "revision": 1}),
+        json!({"action": "private", "id": id, "revision": true}),
+        json!({"action": "build", "id": id, "revision": 2, "path": "other", "build": "x"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let asked = proposal(&format!("c{number}"), change);
+        assert_eq!(api.end(&asked).unwrap(), says("conflict"), "{number}");
+    }
+    for change in [
+        json!({"action": "publish", "id": id, "revision": 2}),
+        json!({"action": "build", "id": id, "revision": 2, "path": "tides"}),
+    ] {
+        let asked = proposal(&change.to_string(), change);
+        let said = api.end(&asked).unwrap();
+        assert!(said.text.contains("Invalid Sites action."), "{said:?}");
+        assert!(said.site.is_none() && !said.may_be_made);
+    }
 }

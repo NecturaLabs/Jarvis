@@ -1,7 +1,7 @@
 """Whole requests that download a file, answered by Python and by Rust.
 
 Python leaves `workspace_download` to the tools beside the engine. Rust's turn does it itself. The
-real tools run on both sides, and a few sites that are not there answer both.
+real tools run, and a few sites that are not there answer them.
 """
 
 import json
@@ -9,7 +9,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from test_webchat_turn_program import NOTES, RUN, Both, allows, both_sides, written
+from test_webchat_turn_program import NOTES, RUN, Asks, allows, asks_it, written
 from test_webchat_turn_tools import LISTED, REFUSES, judged
 from webchat_engine import called, said
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     from test_webchat_turn_program import Told
 
-__all__ = ["both_sides"]
+__all__ = ["asks_it"]
 
 TOOL = "workspace_download"
 TABLE = "http://tides.example/table.csv"
@@ -51,13 +51,13 @@ SAID = contract.TEXTS["download"]
 
 
 @pytest.fixture(name="sites")
-def _sites(both: Both, monkeypatch: pytest.MonkeyPatch) -> Both:
-    """Both sides with the real tools, for whom only `SITES` are on the web."""
+def _sites(asks: Asks, monkeypatch: pytest.MonkeyPatch) -> Asks:
+    """What answers with the real tools, for whom only `SITES` are on the web."""
     named = json.dumps(SITES)
-    both.starts = SCRIPT.replace("WHAT_IS_THERE", repr(named))
-    both.has_own_tools = True
+    asks.starts = SCRIPT.replace("WHAT_IS_THERE", repr(named))
+    asks.has_own_tools = True
     monkeypatch.setenv("JARVIS_TURN_SITES", named)
-    return both
+    return asks
 
 
 def fetches(path: str = "table.csv", key: str = "d", **args: object) -> dict[str, Any]:
@@ -76,7 +76,7 @@ def ends(told: Told) -> list[str]:
     return [row["event"] for row in told.audit if row["event"] in events]
 
 
-def test_a_file_is_saved_and_counts_as_a_change(sites: Both) -> None:
+def test_a_file_is_saved_and_counts_as_a_change(sites: Asks) -> None:
     told = sites.ask(
         fetches(), said("Saved."), words=WORDS, scope=allows("CHANGE"), turn=owner(),
     )  # fmt: skip
@@ -110,7 +110,7 @@ def test_a_file_is_saved_and_counts_as_a_change(sites: Both) -> None:
     ],
     ids=str,
 )
-def test_a_download_ends_as_it_did(sites: Both, args: dict[str, Any], event: str) -> None:
+def test_a_download_ends_as_it_did(sites: Asks, args: dict[str, Any], event: str) -> None:
     given = {"path": "table.csv", **args}
     settings = '[files]\ndeny = ["*.key"]\n'
     told = sites.ask(
@@ -121,14 +121,14 @@ def test_a_download_ends_as_it_did(sites: Both, args: dict[str, Any], event: str
 
 
 @pytest.mark.parametrize("scope", ["READ", "COMMAND", "SHELL", "FILES", "PREFERENCE"])
-def test_a_download_needs_the_users_words(sites: Both, scope: str) -> None:
+def test_a_download_needs_the_users_words(sites: Asks, scope: str) -> None:
     told = sites.ask(
         fetches(), said("Look at the steps."), words=WORDS, scope=allows(scope), turn=owner(),
     )  # fmt: skip
     assert bool(told.files) == (scope in {"SHELL", "FILES"})
 
 
-def test_a_file_that_a_text_named_is_not_written(sites: Both) -> None:
+def test_a_file_that_a_text_named_is_not_written(sites: Asks) -> None:
     told = sites.ask(
         called("read_file", path="notes/tides.md"),
         fetches("plan/today.csv"),
@@ -142,7 +142,7 @@ def test_a_file_that_a_text_named_is_not_written(sites: Both) -> None:
     assert "plan/today.csv" not in told.files
 
 
-def test_only_so_many_downloads_run_in_a_while(sites: Both) -> None:
+def test_only_so_many_downloads_run_in_a_while(sites: Asks) -> None:
     settings = "[boundaries]\nmax_actions = 1\n"
     told = sites.ask(
         fetches(), fetches("again.csv", "e"), said("One."), words=WORDS, scope=allows("CHANGE"),
@@ -152,7 +152,7 @@ def test_only_so_many_downloads_run_in_a_while(sites: Both) -> None:
     assert ends(told) == ["tool_result", "action_limit"]
 
 
-def test_nothing_changes_after_a_write_that_nobody_can_confirm(sites: Both) -> None:
+def test_nothing_changes_after_a_write_that_nobody_can_confirm(sites: Asks) -> None:
     told = sites.ask(
         fetches("notes/tides.md"),
         fetches("table.csv", "e"),
@@ -165,7 +165,7 @@ def test_nothing_changes_after_a_write_that_nobody_can_confirm(sites: Both) -> N
     assert contract.GATE["web"]["refused"]["unsure"] in told.asked[-1]
 
 
-def test_a_refused_download_is_told_over_the_reply(sites: Both) -> None:
+def test_a_refused_download_is_told_over_the_reply(sites: Asks) -> None:
     told = sites.ask(
         fetches("../table.csv"), said("Look at the steps."),
         words=WORDS, scope=allows("CHANGE"), turn=owner(),
@@ -173,7 +173,7 @@ def test_a_refused_download_is_told_over_the_reply(sites: Both) -> None:
     assert told.ended.startswith("**Verification**")
 
 
-def test_a_file_beside_a_site_is_refused_and_not_held_against_the_site(sites: Both) -> None:
+def test_a_file_beside_a_site_is_refused_and_not_held_against_the_site(sites: Asks) -> None:
     told = sites.ask(
         fetches("artifacts/notes/table.csv"), said("Look at the steps."), words=WORDS,
         scope=allows("CHANGE", site="build"), turn=owner(),
@@ -182,7 +182,7 @@ def test_a_file_beside_a_site_is_refused_and_not_held_against_the_site(sites: Bo
     assert not told.ended.startswith("**Verification**")
 
 
-def test_a_shut_tool_downloads_nothing(sites: Both) -> None:
+def test_a_shut_tool_downloads_nothing(sites: Asks) -> None:
     settings = f'[boundaries.classes]\n{TOOL} = "deny"\n'
     told = sites.ask(
         fetches(), said("No."), words=WORDS, place=written({}, settings=settings), turn=owner(),
@@ -191,8 +191,7 @@ def test_a_shut_tool_downloads_nothing(sites: Both) -> None:
 
 
 @pytest.mark.parametrize("verdict", ["allow", REFUSES])
-def test_a_redirect_to_another_site_is_judged_too(sites: Both, verdict: str) -> None:
-    sites.has_filters = True
+def test_a_redirect_to_another_site_is_judged_too(sites: Asks, verdict: str) -> None:
     asked: list[str] = []
 
     def judges(question: str) -> dict[str, Any]:
@@ -204,11 +203,11 @@ def test_a_redirect_to_another_site_is_judged_too(sites: Both, verdict: str) -> 
         fetches(url=moved), said("Look at the steps."),
         words=f"Save {moved}", scope=allows("CHANGE"), judges=judges,
     )  # fmt: skip
-    assert sum("files.example/t.csv" in question for question in asked) >= 2, "one of each side"
+    assert any("files.example/t.csv" in question for question in asked)
     assert bool(told.files) == (verdict == "allow")
 
 
-def test_a_search_result_is_downloaded_by_its_number(sites: Both) -> None:
+def test_a_search_result_is_downloaded_by_its_number(sites: Asks) -> None:
     state = json.dumps({**LISTED, "last": 4, "results": [[4, TABLE]]})
     told = sites.ask(
         fetches(result=4), fetches("b.csv", "e", result=3), said("Look at the steps."),
@@ -235,10 +234,9 @@ def _slow() -> dict[str, Any]:
     return fetches(url="http://tides.example/slow.csv")
 
 
-def test_a_download_that_a_lost_server_began_is_not_made_again(sites: Both) -> None:
+def test_a_download_that_a_lost_server_began_is_not_made_again(sites: Asks) -> None:
     more: dict[str, Any] = {"words": WORDS, "scope": allows("CHANGE"), "turn": owner()}
-    sites.ask(_slow(), stops=_under_way(), by="server", **more)
-    python, rust = sites.last
-    told = sites.ask(said("Look at the steps."), goes_on=(python, rust), **more)
+    left = sites.ask(_slow(), stops=_under_way(), by="server", **more)
+    told = sites.ask(said("Look at the steps."), goes_on=left, **more)
     assert not told.files
     assert [row["event"] for row in told.audit].count("tool_call") == 1

@@ -1,5 +1,5 @@
-//! What a request tells while it runs. What the engine says of it goes through the checks of
-//! `WorkerEvents` (`webchat/sandbox.py`) and `webchat/wire.py` before anyone gets it.
+//! What a request tells while it runs. What the engine says of it is checked before anyone gets
+//! it.
 
 use std::time::{Duration, Instant};
 

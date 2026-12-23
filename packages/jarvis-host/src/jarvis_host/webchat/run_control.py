@@ -467,9 +467,10 @@ def _tell(service: ChatService, chats: Chats, chat: str) -> QueueView:
 def _stop(service: ChatService, chats: Chats, body: dict[str, object], _sender: Sender) -> Answer:
     if (named := _named(body)) is None:
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
-    stopped = service.stop(chats.file.parent.name, *named)
+    folder = runs_folder(chats.file.parent)
+    stopped = service.stop(chats.file.parent.name, *named) or run_meta.stop_cut(folder, *named)
     if not stopped and named[0]:  # it may come yet, even after a restart
-        run_meta.keep_stop(runs_folder(chats.file.parent), named[0])
+        run_meta.keep_stop(folder, named[0])
     return {"stopped": stopped}, HTTPStatus.OK
 
 

@@ -29,7 +29,6 @@ from jarvis.policy import Origin
 from jarvis.transcript import Transcript, assistant_content
 from jarvis_host.app import browser_ops, no_action_operation
 from jarvis_host.web.browserops import BrowserOps, act_summary
-from jarvis_host.webchat.engine_chat import kept_turn
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -456,12 +455,11 @@ def _png() -> bytes:
 
 
 def test_words_typed_into_a_page_are_not_kept_from_the_models_own_call() -> None:
-    turn = {"request": "Sign in.", "reply": "Done.", "work": [SIGN_IN]}
     broken = _call("browser_act", {})
     broken["tool_calls"][0]["function"]["arguments"] = f'{{"text": "{PASSWORD}"'
     answer = {"role": "tool", "tool_call_id": "c1", "content": "Done."}
     work = kept_work([SIGN_IN, answer])
-    for kept in (kept_turn(turn), work, assistant_content(SIGN_IN), assistant_content(broken)):
+    for kept in (work, assistant_content(SIGN_IN), assistant_content(broken)):
         assert "browser_act" in repr(kept)
         assert not _held(repr(kept))
     assert _held(repr(assistant_content(_call("web_search", {"query": PASSWORD}))))

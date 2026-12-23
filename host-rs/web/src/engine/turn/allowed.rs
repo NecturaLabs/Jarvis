@@ -1,4 +1,4 @@
-//! What the user's words let a request change: `RequestLimits` of `webchat/engine_scope.py` in Rust.
+//! What the user's words let a request change.
 //!
 //! The gate decides (`jarvis_gate::web`). This asks the model for it, about the user's own words and
 //! nothing else, and keeps for the next request of the chat what this one leaves to do.

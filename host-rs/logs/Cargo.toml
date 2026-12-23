@@ -18,7 +18,7 @@ jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-rustix = { version = "=1.1.6", features = ["fs"] }
+rustix = { version = "=1.1.7", features = ["fs"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
 
 [dev-dependencies]

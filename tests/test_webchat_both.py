@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
+from web_turn import AskedTurn
 from webchat_engine import REFUSED, ListModel, Videos, called, engine_sandbox, judged, said
 
 from jarvis.config import ModelConfig
@@ -27,7 +28,6 @@ from jarvis.pictures import Picture
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
-from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import clean_checkpoint
 
 if TYPE_CHECKING:
@@ -104,7 +104,7 @@ def _served(model: ListModel) -> Generator[str]:
 class Told:
     """What one request showed its user and left behind."""
 
-    turn: WebTurn
+    turn: AskedTurn
     reply: str = ""
     steps: list[dict[str, Any]] = field(default_factory=list)
     drafts: list[str] = field(default_factory=list)
@@ -138,7 +138,7 @@ class Program:
 
     def ask(self, model: ListModel, words: str, **more: Any) -> Told:  # ruff: ignore[any-type] - whatever `reply` takes
         """Send one request and return what came of it. `told` is filled also when it fails."""
-        turn = WebTurn(run_id="ab" * 16, web_owner=more.pop("owner", False))
+        turn = AskedTurn(run_id="ab" * 16, web_owner=more.pop("owner", False))
         told: Told = more.pop("told", None) or Told(turn)
         with _served(model) as url:
             told.reply = self.sandbox.reply(
@@ -162,8 +162,8 @@ class Program:
 
 
 @pytest.fixture(name="web")
-def _web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Program:
-    return Program(engine_sandbox(tmp_path, monkeypatch), tmp_path)
+def _web(tmp_path: Path) -> Program:
+    return Program(engine_sandbox(tmp_path), tmp_path)
 
 
 def _results(model: ListModel) -> list[str]:
@@ -850,7 +850,7 @@ def test_an_artifact_read_before_a_restart_is_deleted_as_it_was_read(
     if changed:
         file.write_text("The user's own.\n")
     model = ListModel([delete, *(again if changed else []), said("Deleted.")])
-    web.ask(model, words, resume=kept, told=Told(WebTurn(run_id="ab" * 16, recovering=True)))
+    web.ask(model, words, resume=kept, told=Told(AskedTurn(run_id="ab" * 16, recovering=True)))
     results = _results(model)[1:]
     assert ("the file changed" in results[0]) is changed
     assert not changed or "The user's own." in results[1]
@@ -1000,7 +1000,7 @@ def test_added_words_are_told_once_in_the_next_request(web: Program) -> None:
 def test_a_stop_ends_the_command_and_keeps_what_was_done(web: Program) -> None:
     files = web.files()
     model = ListModel([called("run_command", command="touch began; sleep 60; touch ended")])
-    told = Told(WebTurn(run_id="ab" * 16))
+    told = Told(AskedTurn(run_id="ab" * 16))
     words = "Run the long command."
     with pytest.raises(ModelCancelledError):
         web.ask(model, words, cancelled=(files / "began").exists, told=told)
@@ -1039,7 +1039,7 @@ def test_a_restart_goes_on_without_doing_anything_twice(web: Program) -> None:
     kept = clean_checkpoint(saved[-1])
     assert kept is not None
     model = ListModel([said("It is added.")])
-    turn = WebTurn(run_id="ab" * 16, recovering=True)
+    turn = AskedTurn(run_id="ab" * 16, recovering=True)
     told = web.ask(model, words, resume=kept, told=Told(turn))
     assert told.reply == "It is added."
     assert (files / "log").read_text() == "once\n"
@@ -1075,7 +1075,7 @@ def test_a_task_list_left_open_is_named_as_an_earlier_requests(web: Program, sta
     row = {"content": "Paint the shed", "status": status}
     summary = {"summary": "They plan the garden.", "folded": 1, "todos": [row]}
     model = ListModel([said("Hello.")])
-    web.ask(model, "Hi.", told=Told(WebTurn(run_id="ab" * 16, prior_summary=summary)))
+    web.ask(model, "Hi.", told=Told(AskedTurn(run_id="ab" * 16, prior_summary=summary)))
     told = json.dumps(model.asked[0])
     assert "They plan the garden." in told
     assert ("Task list an earlier request left open" in told) is (status == "pending")

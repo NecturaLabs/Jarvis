@@ -17,13 +17,10 @@ import json
 import logging
 import queue
 import re
-import threading
-import time
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from jarvis import logfiles
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -39,7 +36,6 @@ from jarvis.policy import Origin
 from jarvis.web.page import is_one_word
 from jarvis_host.media import rustmedia, watch
 from jarvis_host.speechproc import client
-from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,8 +45,6 @@ log = logging.getLogger(__name__)
 WORKSPACE = PurePosixPath("/workspace")  # the profile's workspace, as its worker sees it
 CHECK_S = 0.5  # how often the worker looks whether its request was stopped while it waits
 MAX_ANSWER_TEXT = 200_000
-MAX_TURN_VIDEOS = 3  # videos one web chat reply watches
-MAX_TURN_WATCH_S = 2 * 3600.0  # the most watching adds to a reply's time
 GONE = "the chat's server did not answer, so the video was not watched."
 _FRAME_NAME = re.compile(r"frame at [0-9hms]{2,12}\Z")
 
@@ -197,98 +191,6 @@ class VideoHost:
         except Exception:
             log.exception("a video could not be watched for the web chat")
             return {"error": watch.say("watch", "ended")}
-
-
-class TurnVideos:
-    """One worker turn's video calls on the server: one at a time, each on a thread of its own.
-
-    `write` sends a line to the worker; `cancelled` says the turn was stopped. The time a call
-    takes is the turn's waiting (`spent`), not its own time, up to `MAX_TURN_WATCH_S` in all; a
-    turn watches at most `MAX_TURN_VIDEOS`. The worker's `VideoRelay` waits for each answer, so a
-    second call while one runs is no worker of Jarvis's: it ends the turn (`WorkspaceError`).
-    """
-
-    def __init__(
-        self,
-        host: VideoHost,
-        workspace: Path,
-        write: Callable[[bytes], None],
-        cancelled: Callable[[], bool],
-    ) -> None:
-        """Watch for the profile whose workspace is `workspace`."""
-        super().__init__()
-        self._host, self._workspace, self._write = host, workspace, write
-        self._cancelled = cancelled
-        self._ended = threading.Event()
-        self._lock = threading.Lock()
-        self._thread: threading.Thread | None = None
-        # A call is running until its answer is sent: the worker may ask again as soon as it
-        # reads it, before the thread that sent it has ended.
-        self._watching = False
-        self._began: float | None = None
-        self._spent = 0.0
-        self._calls = 0
-
-    def asked(self, call: object) -> None:
-        """Start watching the worker's `call` on a thread of its own.
-
-        Raises:
-            WorkspaceError: a call is already running: the worker broke the protocol.
-        """
-        with self._lock:
-            if self._watching:
-                raise WorkspaceError
-            self._calls += 1
-            if self._calls > MAX_TURN_VIDEOS:
-                number = call.get("id") if isinstance(call, dict) else None
-                msg = watch.say("watch", "many", most=MAX_TURN_VIDEOS)
-                self._send({"id": number, "error": msg})
-                return
-            self._began = time.monotonic()
-            self._watching = True
-            self._thread = threading.Thread(
-                target=logfiles.carrying(self._run),
-                args=(call,),
-                name="jarvis-web-video",
-                daemon=True,
-            )
-            self._thread.start()
-
-    def _run(self, call: object) -> None:
-        began = time.monotonic()
-        answer: dict[str, Any] = {"error": watch.say("watch", "ended")}
-        try:
-            answer = self._host.answer(
-                call, self._workspace, lambda: self._cancelled() or self._ended.is_set()
-            )
-        finally:
-            with self._lock:  # the watch is done: sending the answer is not the watch's time
-                self._spent += time.monotonic() - began
-                self._began = None
-                self._watching = False
-            log.info(
-                "a web chat profile's video watch %s in %.0f s (workspace %s)",
-                "failed" if "error" in answer else "ended",
-                time.monotonic() - began,
-                self._workspace.name,
-            )
-        self._send(answer)
-
-    def _send(self, answer: dict[str, Any]) -> None:
-        self._write(json.dumps({"watched": answer}).encode() + b"\n")
-
-    def spent(self) -> float:
-        """Return the seconds this turn's calls have taken, a running one's included, capped."""
-        with self._lock:
-            running = 0.0 if self._began is None else time.monotonic() - self._began
-            return min(MAX_TURN_WATCH_S, self._spent + running)
-
-    def end(self) -> None:
-        """Stop a call still running: the turn is over."""
-        self._ended.set()
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout=0.5)  # its runs see the stop within a second and end alone
 
 
 def _source(source: str, workspace: Path) -> tuple[str, Path | None]:

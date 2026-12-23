@@ -4,12 +4,9 @@ import json
 
 import pytest
 
-from jarvis_host.webchat.sandbox import clean_stats
 from jarvis_host.webchat.wire import (
     MAX_TODOS,
     clean_checkpoint,
-    clean_compacted,
-    clean_context,
     clean_todos,
     read_todos,
 )
@@ -27,39 +24,6 @@ def _checkpoint(**changes: object) -> dict[str, object]:
         "elapsed_s": 3600,
     }
     return base | changes
-
-
-def test_a_context_reading_keeps_only_whole_counts_and_a_flag() -> None:
-    assert clean_context({"used": 10, "window": 100, "estimated": True}) == {
-        "used": 10,
-        "window": 100,
-        "estimated": True,
-    }
-    assert clean_context({"used": 10, "window": 100, "extra": "x"}) == {
-        "used": 10,
-        "window": 100,
-        "estimated": False,
-    }
-    for bad in (
-        None,
-        [],
-        {"used": -1, "window": 100},
-        {"used": 1.5, "window": 100},
-        {"used": True, "window": 100},
-        {"used": 1, "window": 0},
-        {"used": 1, "window": 100, "estimated": "yes"},
-        {"used": 10**12, "window": 100},
-    ):
-        assert clean_context(bad) is None
-
-
-def test_a_compaction_keeps_before_and_after() -> None:
-    assert clean_compacted({"before": 9000, "after": 2000, "x": 1}) == {
-        "before": 9000,
-        "after": 2000,
-    }
-    assert clean_compacted({"before": 9000}) is None
-    assert clean_compacted({"before": "9", "after": 1}) is None
 
 
 def test_a_todo_list_keeps_known_keys_and_trims_the_words() -> None:
@@ -176,21 +140,3 @@ def test_receipt_checkpoint_requires_a_complete_binding() -> None:
         {"page": "localhost"},
     ):
         assert clean_checkpoint({**snapshot, "proof": {**proof, **bad}}) is None
-
-
-def test_intent_and_terminal_stats_only_carry_bounded_labels_and_counts() -> None:
-    intent = {
-        "status": "cutoff",
-        "finish": "length",
-        "calls": 1,
-        "elapsed_ms": 20,
-        "completion_tokens": 12,
-    }
-    stats = clean_stats(
-        {"intent": {**intent, "words": "private"}, "outcomes": {"stale": 1, "ok": True, "raw": 7}}
-    )
-    assert stats == {"intent": intent, "outcomes": {"stale": 1}}
-    assert (
-        clean_stats({"intent": {"status": "private", "calls": -1}, "outcomes": {"ok": 10**40}})
-        == {}
-    )

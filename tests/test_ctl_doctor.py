@@ -113,15 +113,18 @@ def test_both_say_when_nothing_failed(
     del host_namespace
     stub_program("systemctl", script="echo infinity")
     run = engine_run_config(Path.home())
-    engine = keep_file(Path.home() / "jarvis-engine", b"")
-    protocol = contract.doctor()["programs"][engine.name]
-    engine.write_text(f"#!/bin/sh\necho {engine.name} 1.0 protocol {protocol}\n", encoding="utf-8")
-    engine.chmod(0o700)
+    engine, web = (keep_file(Path.home() / name, b"") for name in ("jarvis-engine", "jarvis-web"))
+    for program in (engine, web):
+        protocol = contract.doctor()["programs"][program.name]
+        says = f"#!/bin/sh\necho {program.name} 1.0 protocol {protocol}\n"
+        program.write_text(says, encoding="utf-8")
+        program.chmod(0o700)
     keep_file(
         paths.config_file(),
         f'[strata]\nmode = "backend"\nrun_config = "{run}"\nlearn_experts = false\n'
         f"min_free_ram_mib = 0\nallow_low_ram = true\n"
-        f'[agent]\nengine = "python"\n[webchat]\nserver = "python"\nengine_program = "{engine}"\n',
+        f'[agent]\nengine = "python"\n[webchat]\nprogram = "{web}"\nengine_program = "{engine}"\n'
+        '[tools]\ngate = "python"\n',
     )
     keep_file(paths.state_dir() / "strata-backend.env", "STRATA_API_KEY=a-key\n")
     keep_file(services.unit_dir() / services.STRATA_UNIT, b"")

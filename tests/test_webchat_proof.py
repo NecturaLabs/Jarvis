@@ -26,7 +26,7 @@ from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
 from jarvis_host.pc.files import FileOps
 from jarvis_host.web.inspection import Observation, commands, compare
-from jarvis_host.webchat import edits, proof, verification
+from jarvis_host.webchat import edits, proof
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.site_tools import INCOMPLETE, SiteTools
 from jarvis_host.webchat.turn_memory import latest_site
@@ -37,19 +37,15 @@ if TYPE_CHECKING:
 
 
 def _turn(root: Path, run: str = "a") -> Proof:
-    """Begin the record of a request in one chat, whose records lie beside the workspace."""
-    records = root.with_name(f"{root.name}-records")
-    records.mkdir(exist_ok=True)
+    """Begin the record of a request."""
     settings = config.FilesConfig(
         workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
     )
     return Proof(
         files_boundary(config.Config(files=settings)),
         root=root,
-        session="20260101-000000-abcdef",
         run=run * 32,
         words="Check this page.",
-        records=records,
     )
 
 
@@ -124,23 +120,6 @@ def test_a_missing_or_cut_result_never_certifies_a_check(tmp_path: Path) -> None
     _invoke(turn, _result("browser_screenshot", Result("image", Origin.WEB)))
     assert turn.record.checks[-1].state == "unverified"
     assert "capture only" in _said(turn)
-
-
-def test_a_record_that_cannot_be_kept_is_an_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    turn = _turn(tmp_path)
-    with monkeypatch.context() as bound:
-        bound.setattr(proof, "MAX_RECORD", 1)
-        with pytest.raises(OperationRefusedError, match="limit"):
-            turn.keep_goal(complete=False)
-
-    def no_room(*_args: object) -> None:
-        raise OSError
-
-    monkeypatch.setattr(proof, "write_atomic", no_room)
-    with pytest.raises(OperationRefusedError, match="could not be saved"):
-        turn.keep_goal(complete=False)
 
 
 def test_a_partial_scan_of_the_workspace_proves_nothing(
@@ -452,31 +431,6 @@ def test_a_limit_added_while_it_works_applies_to_what_follows(tmp_path: Path) ->
         assert turn.allow("run_command", build) == {**build, "read_only": True}
         with pytest.raises(OperationRefusedError):
             turn.allow("write_file", {"path": "notes"})
-
-
-def test_reply_uses_only_current_server_verification() -> None:
-    stale = "**Verification** A command did not start. See Steps for the reason."
-    reply = verification.with_notes(
-        f"{stale}\n\nThe check ran and failed.\n\n{stale}",
-        verification.command_notes([("failed", "Exit status 1.")]),
-    )
-    assert reply.count("**Verification**") == 1
-    assert reply.startswith("**Verification** A command failed or stopped.")
-    assert reply.endswith("The check ran and failed.")
-
-
-def test_reply_does_not_echo_verification_on_unrelated_followup() -> None:
-    stale = "**Verification** A command failed or stopped. See Steps for details."
-    reply = f"Example:\n\n````md\n```\n{stale}\n````\n\n{stale}\n\n{stale}"
-    assert verification.with_notes(reply, []) == f"Example:\n\n````md\n```\n{stale}\n````"
-    normal = "**Verification** results for your payment are attached."
-    assert verification.with_notes(normal, []) == normal
-
-
-def test_verification_echo_on_same_line_does_not_remove_the_actual_answer() -> None:
-    echoed = "**Verification** The command exited successfully. Other behavior remains unverified."
-    tail = "Your output is at build/report.json."
-    assert verification.with_notes(f"{echoed} {tail}", []) == tail
 
 
 @pytest.mark.parametrize("verdict", ["READ", "PREFERENCE", "COMMAND", "FILES", proof.UNFINISHED])
@@ -984,36 +938,6 @@ def test_retested_control_on_repaired_output_keeps_history_but_unblocks_delivery
     assert turn.record.checks[-1].previous_failure
 
 
-def test_only_an_unfinished_matching_task_can_supply_context(tmp_path: Path) -> None:
-    first = _turn(tmp_path)
-    first.task.update(scope="FILES", words="Check this page.", project="demo", site="none")
-    first.keep_goal(complete=False)
-    assert first.file
-    assert first.file.stat().st_mode & 0o777 == 0o600
-    assert b"Check this page" not in first.file.read_bytes()
-    second = _turn(tmp_path, "b")
-    assert second.unfinished("Check this page.")
-    assert not second.unfinished("Unrelated")
-    second.keep_goal(complete=True)
-    assert not _turn(tmp_path, "c").unfinished("Check this page.")
-
-
-def test_the_goal_in_a_record_of_an_earlier_version_is_taken_up(tmp_path: Path) -> None:
-    first = _turn(tmp_path)
-    first.task.update(scope="FILES", words="Check this page.", project="demo")
-    first.keep_goal(complete=False)
-    assert first.file
-    old = json.loads(first.file.read_text())
-    check = {"attempt": 1, "run": "a" * 32, "expected": "command", "actual": "Exit status 1."}
-    old |= {"checks": [{**check, "kind": "command", "state": "failed"}], "inspected_file": True}
-    old |= {"counters": {"ok": 2}, "search_failures": {"web_search": 1}, "step": 3}
-    first.file.write_text(json.dumps({**old, "checkpoint": "b" * 64}))
-    assert _turn(tmp_path, "b").unfinished("Check this page.")
-    for unusable in (json.dumps({**old, "pending": "c" * 64}), "{"):
-        first.file.write_text(unusable)
-        assert not _turn(tmp_path, "b").unfinished("Check this page.")
-
-
 def test_steer_discards_incomplete_artifact_and_keeps_replacement_separate(tmp_path: Path) -> None:
     turn = _turn(tmp_path)
     op = turn.registry(Registry(artifact_ops(tmp_path))).get("artifact_create")
@@ -1050,18 +974,6 @@ def test_a_named_project_never_shuts_out_what_else_the_user_named(
     assert not turn.in_project("sharedness/ui.js")
 
 
-@pytest.mark.parametrize("project", ["shop", "shop/main.py"])
-def test_a_file_named_to_keep_it_out_stays_shut(tmp_path: Path, project: str) -> None:
-    turn = _turn(tmp_path)
-    (tmp_path / "shop").mkdir()
-    (tmp_path / "shop/main.py").write_text("x")
-    words = f"Change only {project}, nothing in shared/config.json."
-    turn.task.update(words=words, project=project, only_project="yes")
-    turn.bind_target()
-    assert turn.in_project("shop/main.py")
-    assert not turn.in_project("shared/config.json")
-
-
 @pytest.mark.parametrize("confined", ["no", "yes"])
 def test_a_command_is_confined_to_a_project_only_when_the_user_says_so(
     tmp_path: Path, confined: str
@@ -1072,21 +984,6 @@ def test_a_command_is_confined_to_a_project_only_when_the_user_says_so(
     with request_scope(foreign=False, words="Install shop."):
         allowed = turn.allow("run_command", {"command": "npm ci"})
     assert allowed == {"command": "npm ci", **({"project": "shop"} if confined == "yes" else {})}
-
-
-def test_a_command_only_reads_when_the_user_limits_changes_to_one_file_at_the_root(
-    tmp_path: Path,
-) -> None:
-    """The shell can open a folder for writing, not one file, so config.json stays as it is."""
-    turn = _turn(tmp_path)
-    turn.change_check = lambda _: "CHANGE"
-    (tmp_path / "main.py").write_text("x")
-    words = "Change only main.py, not config.json."
-    turn.task.update(words=words, project="main.py", only_project="yes")
-    turn.bind_target()
-    run = {"command": "python main.py"}
-    with request_scope(foreign=False, words=words):
-        assert turn.allow("run_command", run) == {**run, "read_only": True}
 
 
 def test_corrected_write_retires_the_failure_for_that_path(tmp_path: Path) -> None:
@@ -1182,27 +1079,6 @@ def test_a_new_site_is_built_with_the_visibility_that_was_asked_for(
                 there.run(build)
         else:
             assert there.run(build).ok
-
-
-def test_continuation_keeps_a_project_resolved_from_an_earlier_turn(tmp_path: Path) -> None:
-    first = _turn(tmp_path)
-    first.task.update(
-        scope="CHANGE",
-        words="Fix it now.",
-        project="demo",
-        referenced_project="demo",
-    )
-    first.keep_goal(complete=False)
-    second = _turn(tmp_path, "b")
-    assert second.unfinished("Fix it now.")
-    second.task.update(scope="CHANGE", words="Continue.", constraints="Fix it now.")
-    assert second.project() == "demo"
-    assert second.in_project("demo/inside.py")
-    assert not second.in_project("outside.py")
-    (tmp_path / "demo").write_text("changed", encoding="utf-8")
-    assert not second.in_project("other.py")
-    second.task.update(words="Continue with outside.py.")
-    assert second.in_project("outside.py")
 
 
 def test_added_words_end_what_was_granted_and_not_what_was_ruled_out(tmp_path: Path) -> None:

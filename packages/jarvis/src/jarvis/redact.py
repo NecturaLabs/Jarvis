@@ -278,12 +278,6 @@ def typed_how(tool: str, args: Mapping[str, Any]) -> dict[str, object]:
     return {} if password is None else {"typed": "password" if password else "words"}
 
 
-def typed_there(tool: str, args: Mapping[str, Any], how: object) -> None:
-    """Note what `typed_how` returned in the process where the call ran."""
-    if tool in TYPING and how in {"password", "words"}:
-        typed(args.get(TYPING[tool]), password=how == "password")
-
-
 def _known(words: object) -> int:
     return hash(str(words).strip())
 

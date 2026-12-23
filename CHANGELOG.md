@@ -11,6 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. `start = "python"` under `[webchat]` goes back.
+- When Python starts first and has no usable `jarvis-web`, Jarvis Web says that it is under maintenance. A request that was
+  cut goes on once the program runs again, unless it is stopped before that. `jarvisctl doctor` then fails and names the
+  cause and the repair, also for `server = "python"` under `[webchat]`.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -324,6 +327,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- SearXNG runs the image of 23 December 2026 (2026.12.23-83df62b08).
 - `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
   an account is missing or from an earlier version. A request that is not written as the standards have it is
   refused, and the head of one has to come within 30 seconds. `--local` no longer takes `--page`.

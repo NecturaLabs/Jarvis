@@ -11,7 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
-fancy-regex = "=0.21.0"
+fancy-regex = "=0.22.0"
 jarvis-program = { path = "../program" }
 regex = "=1.13.2"
 serde = { version = "=1.0.230", features = ["derive"] }

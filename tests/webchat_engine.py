@@ -13,14 +13,14 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
+from turn_program import RustEngine, require_turn
 
 from jarvis import contract
 from jarvis.config import ModelConfig, ToolsConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis_host import toolprogram
 from jarvis_host.enginelink import BUILT, problem
-from jarvis_host.webchat.engine import EngineSandbox
-from jarvis_host.webchat.sandbox import Sandbox, worker_command
+from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.shell import BWRAP
 from jarvis_host.webchat.videos import VideoHost
 
@@ -233,30 +233,22 @@ class Folders:
 
 def engine_sandbox(
     root: Path,
-    monkeypatch: pytest.MonkeyPatch,
     *,
     search_url: str = "",
     tools: ToolsConfig | None = None,
-) -> EngineSandbox:
-    """An `EngineSandbox` whose every request the engine answers.
+) -> RustEngine:
+    """What answers every request with the turn in Rust and the real engine.
 
     `search_url` and `tools` are the server's own settings. A small script stands for the browser
     of its tools. Its sandbox is the real one, without the systemd scope around it that only limits
     memory.
     """
     require_sandbox()
-    monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
-
-    def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
-        command = cast("Callable[..., list[str]]", worker_command)(profile, workspace, **more)
-        return command[command.index("--") + 1 :]
-
-    monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", without_scope)
+    require_turn()
     folders = cast("Workspaces", Folders(root / "workspaces"))
     browser = Path(__file__).with_name("webchat_browser.py")
-    python = Sandbox(folders, agent_browser=browser, search_url=search_url)
-    tools = tools or ToolsConfig.without_program()
-    return EngineSandbox(python, PROGRAM, tools=tools, filters=FilterProgram())
+    setup = Sandbox(folders, agent_browser=browser, search_url=search_url)
+    return RustEngine(setup, PROGRAM, tools=tools or ToolsConfig.without_program())
 
 
 def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:

@@ -30,10 +30,10 @@ rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_r
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
-tokio = { version = "=1.54.2", features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { version = "=1.55.0", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]
 jarvis-settings = { path = "../settings" }
 tempfile = "=3.27.0"
-tokio = { version = "=1.54.2", features = ["io-util"] }
+tokio = { version = "=1.55.0", features = ["io-util"] }

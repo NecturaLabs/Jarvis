@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from jarvis.pictures import Picture
 from jarvis_host.web.ops import REMEMBERED, Found
-from jarvis_host.web.outgoing import Given
 from jarvis_host.web.searxng import MAX_TITLE as MAX_IMAGE_TITLE
 from jarvis_host.web.searxng import ImageHit
 from jarvis_host.webchat.steps import StepTrace
@@ -157,36 +156,24 @@ class WebTurn:
     memory: dict[str, Any] | None = None  # the turn the worker kept (`turn_memory`)
     prior_summary: dict[str, Any] | None = None  # persisted cross-turn summary loaded before turn
     summary: dict[str, Any] | None = None  # updated cross-turn summary from the worker
-    sites: list[dict[str, object]] = field(default_factory=list)
     chat_site: str = ""  # the address of the site that the chat's latest replies delivered
     chat_went_on: bool = False  # it changed something after that
     site: dict[str, object] = field(default_factory=dict)
-    site_change: dict[str, object] = field(default_factory=dict)
-    site_begun: bool = False  # it had begun to change a site when a restart cut it
     changed: str = ""  # the whole reply that says of a site that it was changed: a stop keeps it
     partial: str = ""  # the reply as far as it was written: kept when the request is stopped
     # The run's last checkpoint, and the last step it covers: what a stopped request had read.
     checkpoint: dict[str, object] | None = None
     covered: int = 0
-    work: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # what it had read
-    given: Given = field(default_factory=Given)  # by what it read beside the tools
     remembers: bool = False  # the chat before the request, or its pictures, held outside text
 
-    def gave(self, text: str) -> None:
-        """Remember the addresses in what a file or a command of the turn gave."""
-        found = restore_web_state(self.current if self.current is not None else self.previous)
-        self.given.web = found.given.web
-        self.given.from_work(text)
-
     def state(self, words: str) -> str | None:
-        """Return the link state to keep with the chat, with the addresses the turn was given.
+        """Return the link state to keep with the chat, with the addresses in the user's words.
 
-        They stand in the user's words, or in what its files and commands gave (`given`), also
-        where the turn called no tool that opens one, or was stopped. None changes nothing.
+        That is also so where the turn called no tool that opens one, or was stopped. None changes
+        nothing.
         """
         found = restore_web_state(self.current if self.current is not None else self.previous)
         given = found.given.newest(MAX_GIVEN)
-        found.given.restore(self.given.newest(MAX_GIVEN))
         found.given.read(words)
         return self.current if found.given.newest(MAX_GIVEN) == given else snapshot_web_state(found)
 
@@ -205,12 +192,6 @@ def _parse(raw: object) -> _Snapshot | None:
         return _Snapshot.model_validate_json(raw)
     except ValidationError, UnicodeEncodeError:
         return None
-
-
-def clean_web_state(raw: object) -> str | None:
-    """Keep only a bounded, valid worker snapshot; never infer links from reply text."""
-    state = _parse(raw)
-    return state.model_dump_json() if state is not None else None
 
 
 def restore_web_state(raw: str) -> Found:

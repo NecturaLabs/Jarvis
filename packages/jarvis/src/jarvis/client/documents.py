@@ -120,6 +120,10 @@ def _validate_format(ext: str) -> None:
         raise ValueError("Unsupported format.")
 
 
+# The tool that removes values from a document of each format.
+REDACTS = {"docx": "redact_docx", "xlsx": "redact_xlsx", "pdf": "redact_pdf"}
+
+
 def local_tool(
     root: Path,
     access: Workspace,
@@ -141,7 +145,7 @@ def local_tool(
         if (
             (root / dest).exists()
             or (source and source.suffix.lower() != dest.suffix.lower())
-            or (name.startswith("redact_") and name != "redact_" + ext)
+            or (name in REDACTS.values() and name != REDACTS.get(ext))
         ):
             return Result("Choose a new output with the same supported extension.", ok=False)
         report = access.program(name, args, source, dest) if access.program else None
@@ -185,6 +189,6 @@ def operation(
     return local_tool(
         root,
         access,
-        "redact_" + kind,
+        REDACTS[kind],
         convert=redact,
     )

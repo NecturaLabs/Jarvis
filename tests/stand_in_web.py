@@ -98,6 +98,8 @@ def _fetched(
             said = _html("Empty", "")
         case "fails":
             raise RuntimeError
+        case _:
+            pass  # any other page is a good one
     return Body(url, said, "text/html", "utf-8")
 
 

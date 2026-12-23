@@ -7,14 +7,12 @@ import pytest
 
 from jarvis import config
 from jarvis.config_testers import TierLimits
-from jarvis_host.webchat.sandbox import WorkerEvents
 from jarvis_host.webchat.usage import (
     FIVE_HOURS,
     HOUR,
     WEEK,
     Spent,
     UsageStore,
-    clean_spent,
     in_words,
 )
 
@@ -162,18 +160,6 @@ def test_a_wait_is_said_in_days_hours_and_minutes() -> None:
     assert in_words(30) == "1 min"
     assert in_words(72 * 60) == "1 h 12 min"
     assert in_words(3 * 86400 + 4 * 3600) == "3 d 4 h"
-
-
-def test_the_workers_token_report_is_checked_and_added_up() -> None:
-    assert clean_spent({"prompt": 10, "completion": 2, "cached": 50}) == Spent(10, 2, 10)
-    assert clean_spent({"prompt": True, "completion": 2, "cached": 0}) is None
-    assert clean_spent({"prompt": 10**12, "completion": 2, "cached": 0}) is None
-    assert clean_spent("lots") is None
-    stats: dict[str, object] = {}
-    events = WorkerEvents(lambda _text: None, stats, None)
-    for _call in range(2):
-        assert events.accept(b'{"spent": {"prompt": 10, "completion": 2, "cached": 4}}') is None
-    assert stats["spent"] == Spent(20, 4, 8)
 
 
 def test_hourly_transfer_limits_window_reset_and_t0_unlimited(tmp_path: Path, clock: Clock) -> None:

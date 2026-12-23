@@ -65,7 +65,6 @@ def _turn(root: Path) -> Proof:
     turn = Proof(
         files_boundary(config.Config(files=files)),
         root=root,
-        session="20260101-000000-abcdef",
         run="a" * 32,
         words="Write a report.",
     )

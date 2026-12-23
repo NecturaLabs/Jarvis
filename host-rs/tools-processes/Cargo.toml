@@ -16,7 +16,7 @@ jarvis-disks = { path = "../../cli-rs/disks" }
 jarvis-system = { path = "../system" }
 jarvis-tools-desktop = { path = "../tools-desktop" }
 jarvis-tools-web = { path = "../tools-web" }
-rustix = { version = "=1.1.6", features = ["event", "fs", "process"] }
+rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = { version = "=0.11.3", default-features = false }

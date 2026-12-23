@@ -1,5 +1,5 @@
 //! The engine's lines (`contracts/engine.json`), read as the words of a sandbox: data, of which a
-//! line that is not the engine's ends the request. The reading half of `webchat/engine_turn.py`.
+//! line that is not the engine's ends the request.
 
 use std::{collections::HashSet, sync::LazyLock};
 
@@ -500,7 +500,6 @@ mod tests {
         assert_eq!(counts("shutdown", json!({})), Err(NotTheEngine));
     }
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same, here and below.
     #[test]
     fn a_listings_names_are_kept_apart_as_in_python() -> anyhow::Result<()> {
         for case in cases("listings")? {

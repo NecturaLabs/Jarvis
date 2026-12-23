@@ -1,5 +1,4 @@
-//! What the user is told of a request's tools, above its reply. `webchat/engine_receipts.py` and the
-//! notes of `webchat/verification.py` in Rust.
+//! What the user is told of a request's tools, above its reply.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -266,7 +265,6 @@ mod tests {
         ))?)?)
     }
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same.
     #[test]
     fn a_reply_says_what_its_tools_came_to_as_python_says_it() -> anyhow::Result<()> {
         let shown = Shown::new(serde_json::from_value(cases("shown.json")?["told"].take())?)?;

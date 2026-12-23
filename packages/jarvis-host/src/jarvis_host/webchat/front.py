@@ -56,6 +56,7 @@ from jarvis_host.webchat.auth import (
     DiscordAuth,
     GoogleAuth,
 )
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
@@ -285,7 +286,12 @@ def _model(model: StrataModel) -> dict[str, object] | None:
 
 
 def resume(site: Site) -> None:
-    """Take up the requests that the last stop set aside, each in its own profile."""
+    """Take up the requests that the last stop set aside, each in its own profile.
+
+    Those of the engine wait until the program runs, which alone can answer them.
+    """
+    if isinstance(site.chat.sandbox, EngineSandbox):
+        return
     store = site.auth_store
     resumed = site.chat.resume_runs(
         site.root,
@@ -617,7 +623,7 @@ class FrontServer(Relay):
         with self._lock:
             if self._stopping:
                 return
-            LOG.error("The Python server now holds Jarvis Web's address by itself.")
+            LOG.error("The Python server now holds Jarvis Web's address, and answers no message.")
             self.site.chat.keeper = None
             if self._tls:
                 for listener in self._listeners:

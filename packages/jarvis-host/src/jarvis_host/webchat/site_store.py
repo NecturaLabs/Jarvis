@@ -9,7 +9,6 @@ view.
 from __future__ import annotations
 
 import datetime as dt
-import json
 import secrets
 import sqlite3
 from contextlib import contextmanager, suppress
@@ -98,39 +97,6 @@ class SiteStore:
         """Make the tables, for a program that never makes them itself."""
         with self._open():
             pass
-
-    def start(
-        self, profile: str, run: str, rows: list[dict[str, object]], *, recovering: bool
-    ) -> list[dict[str, object]]:
-        """Pin the starting inventory outside the worker. Missing recovery state cannot publish."""
-        with self._open() as db:
-            db.execute("DELETE FROM site_turn WHERE started < ?", (time() - 7 * 86400,))
-            if not recovering:
-                db.execute(
-                    "INSERT OR IGNORE INTO site_turn VALUES (?,?,?,?,0)",
-                    (profile, run, time(), json.dumps(rows)),
-                )
-            row = db.execute(
-                "SELECT snapshot FROM site_turn WHERE profile=? AND run=?", (profile, run)
-            ).fetchone()
-            return json.loads(row[0]) if row else []
-
-    def claimed(self, profile: str, run: str) -> bool:
-        """Whether a run has begun to change a site."""
-        asked = "SELECT 1 FROM site_turn WHERE profile=? AND run=? AND claimed=1"
-        with self._open() as db:
-            return db.execute(asked, (profile, run)).fetchone() is not None
-
-    def claim(self, profile: str, run: str) -> bool:
-        """Reserve one attempt before applying it. Recovery cannot repeat an uncertain effect."""
-        with self._open() as db:
-            return (
-                db.execute(
-                    "UPDATE site_turn SET claimed=1 WHERE profile=? AND run=? AND claimed=0",
-                    (profile, run),
-                ).rowcount
-                == 1
-            )
 
     @contextmanager
     def _open(self) -> Generator[sqlite3.Connection]:

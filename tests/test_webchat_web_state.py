@@ -17,7 +17,6 @@ from jarvis_host.web.searxng import ImageHit, Searxng
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.web_state import (
     MAX_STATE,
-    clean_web_state,
     restore_web_state,
     snapshot_web_state,
 )
@@ -29,6 +28,10 @@ LISTED = "https://docs.example.test/listed?id=1"
 UNLISTED = "https://docs.example.test/not-listed"
 CHANGED = "https://docs.example.test/listed?id=2"
 OWNER_URL = "https://docs.example.test/pasted?ref=owner-only-test"
+LEGACY = (
+    '{"last":1,"results":[[1,"https://docs.example.test/a"]],"owner_hashes":[],"blocked":[],'
+    '"unreadable":[]}'
+)
 
 
 def _ops(found: Found) -> WebOps:
@@ -109,9 +112,10 @@ def test_oversized_snapshot_keeps_newest_links_and_the_original_last_number() ->
     assert 1 not in restored.listed.items
 
 
-@pytest.mark.parametrize("raw", [None, 7, "not JSON", " " * 1_000_000 + "{}"])
-def test_invalid_or_oversized_web_state_is_ignored(raw: object) -> None:
-    assert clean_web_state(raw) is None
+@pytest.mark.parametrize("raw", ["not JSON", " " * 1_000_000 + LEGACY])
+def test_invalid_or_oversized_web_state_is_ignored(raw: str) -> None:
+    assert restore_web_state(LEGACY).listed.items
+    assert not restore_web_state(raw).listed.items
 
 
 def test_web_state_belongs_to_one_chat_and_profile_and_is_deleted_with_it(tmp_path: Path) -> None:
@@ -151,7 +155,6 @@ def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
     shown = [found.remember_image(diagram, searched=True) for _ in range(2)]
 
     saved = snapshot_web_state(found)
-    assert clean_web_state(saved) == saved
     restored = restore_web_state(saved)
 
     assert restored.listed_posts.last == 2
@@ -164,8 +167,7 @@ def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
 
 
 def test_web_state_accepts_legacy_json_and_rejects_malformed_reddit_or_image_entries() -> None:
-    legacy = '{"last":1,"results":[[1,"https://docs.example.test/a"]],"owner_hashes":[],"blocked":[],"unreadable":[]}'
-    restored = restore_web_state(legacy)
+    restored = restore_web_state(LEGACY)
     assert restored.listed.items == {1: "https://docs.example.test/a"}
     assert not restored.posts
     assert not restored.images
@@ -184,4 +186,7 @@ def test_web_state_accepts_legacy_json_and_rejects_malformed_reddit_or_image_ent
         '"images":[{"id":"i1","title":"x","image_url":"file:///etc/passwd"}]}'
     )
     for invalid in (bad_post, bad_head, bad_img):
-        assert clean_web_state(invalid) is None
+        restored = restore_web_state(invalid)
+        assert not (restored.listed_posts.items)
+        assert not (restored.post_heads)
+        assert not (restored.images)

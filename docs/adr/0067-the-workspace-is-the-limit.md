@@ -30,7 +30,7 @@ around most of them. A setting would leave the default as it was. Permission mod
 
 - **Commands keep the network.** Files and command output in the workspace never cut it. After a web page,
   an earlier transcript or Spotify text, one kind of connection is refused: one to a host that this text
-  named and the user did not (`webchat/outside_host.py`). The command's own proxy (ADR 0048) decides, however
+  named and the user did not (`host-rs/web/src/engine/outside.rs`). The command's own proxy (ADR 0048) decides, however
   the command was written. It checks the host it is asked to connect to and sends that name as `Host` in a
   plain request. Once such text was read, a tunnel carries only TLS, whose greeting must not name a refused
   site, since a shared server goes by that name. Everything else the command connects to works. Public code hosts that builds
@@ -122,8 +122,8 @@ about no site, the answer has 39 tokens (median), as before this change.
 - [ADR 0042](0042-outside-text-steers-no-side-effect.md): its refusal of a Web command after outside text
   becomes a refused connection, and only to a host that text named
 - [ADR 0066](0066-web-workspace.md): local rebuilds no longer lose the network after outside reading
-- `packages/jarvis-host/src/jarvis_host/webchat/outside_host.py`,
+- `host-rs/web/src/engine/outside.rs`,
   `packages/jarvis-host/src/jarvis_host/webchat/proof.py`,
-  `packages/jarvis-host/src/jarvis_host/webchat/taskcheck.py` (`_change_check`),
+  `host-rs/gate/src/web/check.rs`,
   `packages/jarvis-host/src/jarvis_host/webchat/shell.py`,
   `packages/jarvis-host/src/jarvis_host/pc/boundary.py`, `docs/web-chat.md`

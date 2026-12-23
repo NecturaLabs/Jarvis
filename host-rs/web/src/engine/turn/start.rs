@@ -1,5 +1,4 @@
-//! What a request may use, and the line it starts with: `budgets` and `_start` of `webchat/engine.py`,
-//! with what they need of `webchat/webconfig.py`.
+//! What a request may use, and the line it starts with.
 
 use std::{fs, sync::LazyLock};
 

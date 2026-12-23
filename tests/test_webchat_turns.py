@@ -1,8 +1,6 @@
 """A run holds the model one call at a time, so other profiles are answered between its calls."""
 
-import dataclasses
 import json
-import os
 import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
@@ -10,15 +8,11 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 
-from jarvis.agent import Hooks
-from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
-from jarvis.model import ModelCancelledError, ModelError, StrataModel
+from jarvis.config import ChatConfig, CodingChatConfig, ModelConfig
+from jarvis.model import StrataModel
 from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import ChatBusyError, ChatService, ChatStoppedError
-from jarvis_host.webchat.sandbox import WORKER_MARGIN_S, Limits, WorkerEvents, read_reply
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.turns import GO, HOLD_MAX_S, TurnHeldTooLongError, TurnRelay
-from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,112 +32,6 @@ def _model() -> StrataModel:
         "fixture",
         transport=httpx.MockTransport(respond),
     )
-
-
-class _Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-class _FakeTurns:
-    """A service's side of one request's turns, granted when the test says so."""
-
-    def __init__(self, ahead: int = 0) -> None:
-        self.calls: list[str] = []
-        self.granted = False
-        self.queue_ahead = ahead
-
-    def want(self) -> None:
-        self.calls.append("want")
-
-    def poll(self) -> bool:
-        if self.granted:
-            self.granted = False
-            return True
-        return False
-
-    def ahead(self) -> int:
-        return self.queue_ahead
-
-    def done(self) -> None:
-        self.calls.append("done")
-
-    def close(self) -> None:
-        self.calls.append("close")
-
-
-def test_a_relay_grants_the_turn_when_the_service_does_and_not_before() -> None:
-    written: list[bytes] = []
-    turns = _FakeTurns()
-    relay = TurnRelay(turns, written.append, clock=_Clock())
-    relay.want()
-    relay.tick()
-    assert written == []
-    assert relay.asking
-    turns.granted = True
-    relay.tick()
-    assert written == [GO]
-    assert not relay.asking
-    relay.want()  # a worker that asks again while it holds the turn is not given a second
-    assert turns.calls == ["want"]
-    relay.done()
-    assert turns.calls == ["want", "done"]
-
-
-def test_a_relay_tells_the_page_only_when_the_wait_is_long_and_when_it_ends() -> None:
-    clock = _Clock()
-    heard: list[int | None] = []
-    turns = _FakeTurns(ahead=2)
-    relay = TurnRelay(turns, lambda _line: None, waiting=heard.append, clock=clock)
-    relay.want()
-    clock.now += 1.5
-    relay.tick()
-    assert heard == []  # a short wait is not shown
-    clock.now += 1.0
-    relay.tick()
-    relay.tick()
-    assert heard == [2]
-    turns.queue_ahead = 1
-    relay.tick()
-    assert heard == [2, 1]
-    turns.granted = True
-    clock.now += 1.0
-    relay.tick()
-    assert heard[-1] is None
-    assert relay.waited_s == pytest.approx(3.5)  # the request's clock does not count the wait
-
-
-def test_a_relay_without_a_service_grants_at_once() -> None:
-    written: list[bytes] = []
-    relay = TurnRelay(None, written.append, clock=_Clock())
-    relay.want()
-    assert written == [GO]
-    relay.done()
-    relay.close()
-
-
-def test_a_worker_that_holds_a_turn_too_long_is_ended() -> None:
-    clock = _Clock()
-    turns = _FakeTurns()
-    relay = TurnRelay(turns, lambda _line: None, clock=clock)
-    turns.granted = True
-    relay.want()
-    clock.now += HOLD_MAX_S + 1
-    with pytest.raises(TurnHeldTooLongError):
-        relay.tick()
-    assert issubclass(TurnHeldTooLongError, ModelError)
-
-
-def test_closing_a_relay_gives_the_turn_back() -> None:
-    turns = _FakeTurns()
-    relay = TurnRelay(turns, lambda _line: None, clock=_Clock())
-    relay.want()
-    relay.close()
-    assert turns.calls == ["want", "close"]
-    assert not relay.asking
 
 
 # --- the service's line --------------------------------------------------------------------
@@ -259,177 +147,13 @@ def test_a_running_request_waiting_between_calls_does_not_use_up_the_bounded_lin
 # --- the worker's lines --------------------------------------------------------------------
 
 
-def _events(**callbacks: object) -> WorkerEvents:
-    return WorkerEvents(lambda _d: None, None, None, **cast("dict[str, Any]", callbacks))
-
-
-def test_the_servers_reading_of_a_worker_line_accepts_turns_and_reports() -> None:
-    written: list[bytes] = []
-    turns = _FakeTurns()
-    relay = TurnRelay(turns, written.append, clock=_Clock())
-    meter: list[dict[str, Any]] = []
-    compacted: list[dict[str, int]] = []
-    todos: list[list[dict[str, str]]] = []
-    checkpoints: list[dict[str, object]] = []
-    events = _events(
-        relay=relay,
-        context=meter.append,
-        compacted=compacted.append,
-        todos=todos.append,
-        checkpoint=checkpoints.append,
-    )
-    turns.granted = True
-    assert events.accept(b'{"turn": "want"}') is None
-    assert written == [GO]
-    assert events.accept(b'{"turn": "done"}') is None
-    assert turns.calls == ["want", "done"]
-    events.accept(b'{"context": {"used": 5, "window": 100, "estimated": false}}')
-    events.accept(b'{"compacted": {"before": 90, "after": 20}}')
-    events.accept(b'{"todos": [{"content": "Plan", "status": "pending"}]}')
-    events.accept(json.dumps({"checkpoint": _snapshot()}).encode())
-    events.accept(b'{"alive": 1}')
-    assert meter == [{"used": 5, "window": 100, "estimated": False}]
-    assert compacted == [{"before": 90, "after": 20}]
-    assert todos == [[{"content": "Plan", "status": "pending"}]]
-    assert checkpoints
-    assert checkpoints[0]["words"] == "Build it."
-
-
-def _snapshot() -> dict[str, object]:
-    return {
-        "version": 1,
-        "words": "Build it.",
-        "steers": [],
-        "summary": "",
-        "todos": [],
-        "mode": "normal",
-        "provenance": {},
-        "elapsed_s": 5,
-    }
-
-
-def test_a_report_that_is_not_well_formed_is_dropped_and_a_bad_turn_line_ends_the_worker() -> None:
-    meter: list[dict[str, Any]] = []
-    todos: list[object] = []
-    checkpoints: list[object] = []
-    events = _events(context=meter.append, todos=todos.append, checkpoint=checkpoints.append)
-    events.accept(b'{"context": {"used": "lots", "window": 100}}')
-    events.accept(b'{"context": 7}')
-    events.accept(b'{"todos": "not a list"}')
-    events.accept(b'{"checkpoint": {"version": 9}}')
-    assert (meter, todos, checkpoints) == ([], [], [])
-    with pytest.raises(WorkspaceError):
-        events.accept(b'{"turn": "keep"}')
-
-
-def test_an_oversized_line_is_refused_unless_it_is_a_checkpoint_or_a_shown_image() -> None:
-    events = _events(checkpoint=lambda _s: None)
-    big = "x" * 140_000
-    with pytest.raises(WorkspaceError):
-        events.accept(json.dumps({"context": {"used": 1, "window": 2}, "pad": big}).encode())
-    snapshot = _snapshot() | {"summary": "y" * 140_000}
-    events.accept(json.dumps({"checkpoint": snapshot}).encode())  # allowed, and bounded in wire
-
-
-def test_a_meter_estimate_is_sent_no_faster_than_a_few_times_a_second_and_never_twice() -> None:
-    meter: list[dict[str, Any]] = []
-    events = _events(context=meter.append)
-    for used in range(50):
-        events.accept(
-            json.dumps({"context": {"used": used, "window": 100, "estimated": True}}).encode()
-        )
-    assert len(meter) == 1  # estimates in a burst
-    exact = {"context": {"used": 60, "window": 100, "estimated": False}}
-    events.accept(json.dumps(exact).encode())
-    events.accept(json.dumps(exact).encode())  # a repeat is not sent again
-    assert len(meter) == 2
-    assert meter[-1]["estimated"] is False
-
-
-def test_a_runs_log_is_bounded_by_bytes_not_by_a_step_count() -> None:
-    steps: list[dict[str, object]] = []
-    events = _events(step=steps.append)
-    for n in range(1, 2001):  # far more than the old 400-step cap
-        tool = {"kind": "tool", "op": "read_file", "step_id": n, "action": "read", "label": "x"}
-        events.accept(json.dumps({"step": tool}).encode())
-    assert len(steps) == 2000
-
-
 # --- the process's side --------------------------------------------------------------------
-
-
-def _pipe() -> tuple[int, int]:
-    return os.pipe()
-
-
-def test_a_worker_that_goes_silent_is_ended_but_a_heartbeat_keeps_it_alive() -> None:
-    read_fd, write_fd = _pipe()
-    try:
-        with pytest.raises(ModelError):
-            read_reply(read_fd, lambda: False, _events(), timeout=30, silent_s=0.3)
-
-        def beat() -> None:
-            for _ in range(8):
-                os.write(write_fd, b'{"alive": 1}\n')
-                time.sleep(0.1)
-            os.write(write_fd, b'{"done": "Finished."}\n')
-
-        threading.Thread(target=beat, daemon=True).start()
-        reply = read_reply(read_fd, lambda: False, _events(), timeout=30, silent_s=0.3)
-        assert reply == "Finished."
-    finally:
-        os.close(read_fd)
-        os.close(write_fd)
-
-
-def test_stopping_while_a_request_waits_for_a_turn_ends_at_once() -> None:
-    read_fd, write_fd = _pipe()
-    stop = threading.Event()
-    relay = TurnRelay(_FakeTurns(), lambda _line: None)
-    events = _events(relay=relay)
-    try:
-        os.write(write_fd, b'{"turn": "want"}\n')
-        threading.Timer(0.2, stop.set).start()
-        began = time.monotonic()
-        with pytest.raises(ModelCancelledError):
-            read_reply(read_fd, stop.is_set, events, timeout=60, feed=relay.tick)
-        assert time.monotonic() - began < 3
-    finally:
-        os.close(read_fd)
-        os.close(write_fd)
-
-
-def test_the_time_a_request_waits_for_a_turn_does_not_count_against_its_limit() -> None:
-    read_fd, write_fd = _pipe()
-    clock = _Clock()
-    turns = _FakeTurns()
-    relay = TurnRelay(turns, lambda _line: None, clock=clock)
-    relay.asked_at = clock.now - 100.0
-    turns.granted = True
-    relay.tick()  # 100 s waiting, then granted
-    events = _events(relay=relay)
-    try:
-        os.write(write_fd, b'{"done": "Late."}\n')
-        # a limit of 0.01 s would end it, but the waiting time adds to it
-        assert read_reply(read_fd, lambda: False, events, timeout=0.01) == "Late."
-    finally:
-        os.close(read_fd)
-        os.close(write_fd)
 
 
 # --- the worker process --------------------------------------------------------------------
 
 
 _NEW_HOOKS = ("model_turn", "context", "compacted", "checkpoint")
-
-
-def _hooks_class(*, with_new: bool) -> type:
-    """The agent's `Hooks` as it is with or without the long-run hooks."""
-    names = [f.name for f in dataclasses.fields(Hooks) if f.name not in _NEW_HOOKS]
-    names += list(_NEW_HOOKS) if with_new else []
-    return dataclasses.make_dataclass(
-        "Hooks", [(name, Any, dataclasses.field(default=None)) for name in names]
-    )
 
 
 @pytest.mark.parametrize("budget", [{"max_seconds": 5.0}, {"max_seconds": None}])
@@ -449,22 +173,6 @@ def test_a_budget_that_is_not_a_number_or_not_in_this_version_is_left_out() -> N
     assert webconfig.apply_limits(section, "not a dict") is section
     coding = webconfig.apply_limits(CodingChatConfig(), {"max_seconds": 7200})
     assert coding.max_seconds == 7200
-
-
-def test_the_worker_time_follows_the_longest_budget_a_request_may_reach() -> None:
-    config = Config()
-    limits = Limits.from_config(config, 180)
-    longest = max(
-        getattr(config.chat, "max_seconds", 0) or 0,
-        getattr(config.chat, "thorough_seconds", 0) or 0,
-        config.coding.chat.max_seconds or 0,
-    )
-    assert limits.worker_s() == pytest.approx(longest + WORKER_MARGIN_S)
-    assert limits.request()["shell_s"] == 180
-    bigger = Limits({"max_seconds": 100.0}, {"max_seconds": 40000.0}, 60)
-    assert bigger.worker_s() == pytest.approx(40000 + WORKER_MARGIN_S)
-    unbounded = Limits({"max_seconds": None}, {"max_seconds": 10.0})
-    assert unbounded.worker_s() >= 86_400  # no ceiling set: a day, not forever
 
 
 def test_the_preview_gives_the_model_back_after_its_one_call(tmp_path: Path) -> None:

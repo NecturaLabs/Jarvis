@@ -40,7 +40,7 @@ process that reads hostile text the key and the network. Option 3 gives it the s
   calls and starts nothing the request was not offered. The engine never sees the profile. Neighbouring look-ups run
   side by side, at most four, as in the Python worker.
 - What the user rules out in a request ("only answer", "run no commands", "only this folder") is asked of the model once,
-  by the server (`engine_scope.py`), with the worker's own question. The engine asks the server before each edit and
+  by the server (`turn/allowed.rs`), with the worker's own question. The engine asks the server before each edit and
   command, and the tools' sandbox gets the same answer.
 - A finished site is compared and handed over as before (`SiteTools.deliver`), and only if the engine saw nothing
   fail or stay open.
@@ -49,7 +49,7 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 - The server caches the profile's instructions and tools until the date, a setting or a profile file changes,
   so most requests start without Python.
 - The line above a reply that says what was saved, failed or not checked is written by the server, in the worker's own sentences
-  (`engine_receipts.py`). It counts the engine's files and commands, and the tools' sandbox adds its own.
+  (`told.rs`). It counts the engine's files and commands, and the tools' sandbox adds its own.
 - Everything the page and the chat receive from a request passes the same checks as a worker's lines
   (`WorkerEvents`). The arguments of a call,
   the thinking and the token counts come from the model's answers, which pass through the server.
@@ -76,6 +76,5 @@ undoes only its own edits, and tells the model so. `Proof` stays for what the us
 ## Related
 
 - [ADR 0071](0071-the-engine-is-a-process.md): the protocol and what the other side must check
-- `webchat/engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`,
-  `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `toolhost.py`
+- `host-rs/web/src/engine/`, where the files named above are, and `webchat/engine.py`, `turn_front.py`, `toolhost.py`
 - [Web chat](../web-chat.md) and the [configuration](../configuration.md#webchat-the-programs-behind-jarvis-web)
