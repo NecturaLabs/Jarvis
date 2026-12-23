@@ -15,7 +15,7 @@
 //! outside can only be a number or a code, so nobody's words get in.
 
 use std::{
-    fmt::{Display, Write as _},
+    fmt::{self, Display, Write as _},
     io::Write as _,
     process::ExitCode,
     sync::atomic::{AtomicU8, AtomicU64, Ordering},
@@ -207,6 +207,23 @@ impl Event {
         self
     }
 
+    /// A whole number that can be below zero.
+    pub fn whole(mut self, name: &'static str, value: i64) -> Self {
+        if !self.line.is_empty() {
+            let _ = write!(self.line, ",\"{name}\":{value}");
+        }
+        self
+    }
+
+    /// A finite number to the thousandth.
+    pub fn part(mut self, name: &'static str, value: f64) -> Self {
+        if !self.line.is_empty() {
+            let rounded: f64 = format!("{value:.3}").parse().unwrap_or(value);
+            let _ = write!(self.line, ",\"{name}\":{rounded:?}");
+        }
+        self
+    }
+
     /// A short name without spaces, such as a route or a tool. Anything else is left out.
     pub fn code(mut self, name: &'static str, value: impl Display) -> Self {
         if !self.line.is_empty() {
@@ -243,6 +260,13 @@ impl Event {
             }
         }
         self.line.push('"');
+    }
+}
+
+/// The line so far, for a test of what it says.
+impl Display for Event {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str(&self.line)
     }
 }
 

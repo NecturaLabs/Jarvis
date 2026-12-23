@@ -22,7 +22,10 @@ use rustix::{
     io::Errno,
 };
 
-use crate::until::Until;
+use crate::{
+    alone::{Alone, WAIT, alone},
+    until::Until,
+};
 
 const FOLDER: Mode = Mode::from_raw_mode(0o755);
 /// What a file that replaces another keeps of its rights: never one to run it.
@@ -113,7 +116,10 @@ pub fn enter(folder: impl AsFd, name: &OsStr, make: Option<Until>) -> Result<Own
             if until.is_over() {
                 return Err(No::Late);
             }
-            mkdirat(&folder, name, FOLDER)?;
+            match mkdirat(&folder, name, FOLDER) {
+                Err(error) if error != Errno::EXIST => return Err(error.into()),
+                _ => {} // it is there now, whoever made it
+            }
             Ok(openat(&folder, name, flags, Mode::empty())?)
         }
         (opened, _) => Ok(opened?),
@@ -134,6 +140,11 @@ pub struct Target<'a> {
 }
 
 impl Target<'_> {
+    /// Keeps others out of the folder, from the last look at the file until it is changed.
+    pub fn alone(&self) -> Result<Alone, No> {
+        alone(&self.folder, self.until.left().min(WAIT)).ok_or(No::Late)
+    }
+
     /// Puts a new file in place of the one that was looked at. `written` comes just before that, once
     /// the new one is on the disk.
     pub fn replace(
@@ -150,6 +161,7 @@ impl Target<'_> {
             }
             file.write_all(content)?;
             file.sync_all()?;
+            let _alone = self.alone()?;
             written()?;
             self.old_rights()?;
             self.in_time()?;
@@ -200,6 +212,7 @@ impl Target<'_> {
 
     /// Deletes the file that was looked at.
     pub fn delete(&self) -> Result<(), No> {
+        let _alone = self.alone()?;
         if self.old_rights()?.is_none() {
             return Err(No::Changed);
         }

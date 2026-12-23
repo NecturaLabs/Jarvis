@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use jarvis_system::alone::WAIT;
 use rustix::fs::FileType;
 
 use super::shut::TMP;
@@ -124,7 +125,7 @@ fn remove(folder: &Inside, name: &[u8]) -> bool {
         .info(name)
         .is_ok_and(|about| FileType::from_raw_mode(about.st_mode) == FileType::Directory);
     if is_folder {
-        remove_all(folder, name, DEEPEST).is_ok()
+        remove_all(folder, name, DEEPEST, WAIT, |_, wait| Ok(wait)).is_ok()
     } else {
         folder.remove(name).is_ok()
     }
@@ -237,6 +238,20 @@ mod tests {
         fs::create_dir_all(place.path().join("deep/").join("d/".repeat(DEEPEST)))?;
         let folder = Inside::root(place.path())?;
         assert_eq!(sweep(&folder, SystemTime::now(), 0)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_workspace_is_swept_when_its_folder_is_opened() -> io::Result<()> {
+        let place = place()?;
+        let old = place.path().join(TMP).join("old");
+        let scratch = Scratch::default();
+        for is_swept in [true, false] {
+            fs::create_dir_all(&old)?;
+            aged(&old, IDLE + Duration::from_secs(60))?;
+            scratch.open(place.path())?;
+            assert_ne!(old.exists(), is_swept);
+        }
         Ok(())
     }
 

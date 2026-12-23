@@ -20,7 +20,7 @@ use std::{
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use jarvis_tools_web::{
     facts::FACTS,
-    proxy::Proxy,
+    proxy::{Proxy, Refuses, Rules},
     wire::{Later, Opened, Secure, Wire},
 };
 use serde_json::Value;
@@ -139,8 +139,24 @@ fn net(site: Site) -> Net {
     }
 }
 
+/// Shuts one site, and keeps what it was asked.
+#[derive(Default)]
+struct Shut(Mutex<Vec<String>>);
+
+impl Refuses for Shut {
+    fn why<'a>(&'a self, host: &'a str) -> Later<'a, Option<String>> {
+        self.0.lock().unwrap().push(host.to_owned());
+        let is_shut = host.eq_ignore_ascii_case("shut.example");
+        Box::pin(async move { is_shut.then(|| "Nobody asked for it.".to_owned()) })
+    }
+}
+
 impl Way {
     fn new(net: Net, bytes: i64) -> Self {
+        Self::with(net, bytes, FACTS.proxy.connections, None)
+    }
+
+    fn with(net: Net, bytes: i64, connections: usize, refuses: Option<Arc<dyn Refuses>>) -> Self {
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let number = MADE.fetch_add(1, Ordering::Relaxed);
         let folder =
@@ -150,7 +166,12 @@ impl Way {
             std::fs::write(folder.join(name), "").unwrap();
         }
         let net = Arc::new(net);
-        let proxy = Proxy::start(&folder.join("s"), net.clone(), folder.clone(), bytes).unwrap();
+        let rules = Rules {
+            bytes,
+            connections,
+            refuses,
+        };
+        let proxy = Proxy::with(&folder.join("s"), net.clone(), folder.clone(), rules).unwrap();
         Self {
             proxy: Some(proxy),
             net,
@@ -398,4 +419,110 @@ async fn the_end_of_a_proxy_ends_what_it_carries() {
 
     assert!(is_over(&mut open).await);
     assert!(UnixStream::connect(way.folder.join("s")).await.is_err());
+}
+
+/// What a real TLS client sends first to a site.
+fn greeting(site: &str) -> Vec<u8> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+    let name = site.to_owned().try_into().unwrap();
+    let mut client = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+    let mut said = Vec::new();
+    client.write_tls(&mut said).unwrap();
+    said
+}
+
+/// A greeting of TLS 1.1, which some servers still answer.
+fn old_greeting(site: &str) -> Vec<u8> {
+    let sized = |bytes: &[u8]| {
+        let mut all = u16::try_from(bytes.len()).unwrap().to_be_bytes().to_vec();
+        all.extend_from_slice(bytes);
+        all
+    };
+    let entry = [&[0][..], &sized(site.as_bytes())].concat();
+    let extension = [&[0, 0][..], &sized(&sized(&entry))].concat();
+    let start = [&[3, 2][..], &[0; 32], &[0, 0, 2, 0xc0, 0x13, 1, 0]].concat();
+    let body = [start, sized(&extension)].concat();
+    let hello = [&[1, 0][..], &sized(&body)].concat();
+    [&[0x16, 3, 1][..], &sized(&hello)].concat()
+}
+
+#[tokio::test]
+async fn a_refused_host_is_never_looked_up() {
+    let shut: Arc<Shut> = Arc::default();
+    let way = Way::with(net(Site::Answers), PLENTY, 4, Some(shut.clone()));
+    let (_client, said) = way.ask("GET http://SHUT.example/ HTTP/1.1\r\n\r\n").await;
+    assert!(said.starts_with("HTTP/1.1 403 "), "{said}");
+    assert!(said.ends_with("Nobody asked for it."), "{said}");
+    assert_eq!(way.net.lookups.load(Ordering::Relaxed), 0);
+    let (_client, said) = way.ask("GET http://site.example/ HTTP/1.1\r\n\r\n").await;
+    assert!(said.starts_with("HTTP/1.1 204 "), "{said}");
+    assert_eq!(*shut.0.lock().unwrap(), ["shut.example", "site.example"]);
+    let long = format!("CONNECT {}example:443 HTTP/1.1\r\n\r\n", "a.".repeat(130));
+    let (_client, said) = way.ask(&long).await;
+    assert!(said.starts_with("HTTP/1.1 403 "), "{said}");
+    assert_eq!(shut.0.lock().unwrap().len(), 2); // nobody was asked about that one
+}
+
+#[tokio::test]
+async fn a_tunnel_to_an_open_host_does_not_reach_a_shut_site() {
+    let plain = |site: &str| format!("GET /in HTTP/1.1\r\nHost: {site}\r\n\r\n").into_bytes();
+    for (said, opens) in [
+        (greeting("site.example"), true),
+        (greeting("shut.example"), false),
+        (greeting("SHUT.example"), false),
+        (old_greeting("shut.example"), false),
+        (b"\x16\x03\x01\0\x05hello".to_vec(), false),
+        (plain("site.example"), false),
+        ([b"\r\n".to_vec(), plain("shut.example")].concat(), false),
+        (
+            [vec![0x80, 0x2e, 1, 3, 3], plain("shut.example")].concat(),
+            false,
+        ),
+        (
+            [vec![0x16; 20_000], greeting("site.example")].concat(),
+            false,
+        ),
+    ] {
+        for cuts in [&[][..], &[1], &[3, 40]] {
+            let shut: Arc<Shut> = Arc::default();
+            let way = Way::with(net(Site::Echoes), PLENTY, 4, Some(shut));
+            let mut client = way.tunnel().await;
+            let mut from = 0;
+            let cuts = cuts.iter().copied().filter(|at| *at < said.len());
+            for to in cuts.clone().chain([said.len()]) {
+                // A tunnel that is refused ends before all was sent.
+                let _ = client.write_all(&said[from..to]).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                from = to;
+            }
+            if opens {
+                let mut back = vec![0; said.len()];
+                let read = timeout(SOON, client.read_exact(&mut back)).await;
+                read.expect("an echo in time").unwrap();
+                assert_eq!(back, said);
+                // From here it is carried unread.
+                client.write_all(b"more").await.unwrap();
+                assert_eq!(first(&mut client).await, "more");
+            } else {
+                let _ = client.shutdown().await;
+                let mut back = Vec::new();
+                let _ = timeout(SOON, client.read_to_end(&mut back)).await;
+                assert!(back.is_empty());
+                assert!(way.net.sent.lock().unwrap().is_empty(), "{said:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_proxy_carries_as_many_at_once_as_it_was_told() {
+    let way = Way::with(net(Site::Echoes), PLENTY, 1, None);
+    let _one = way.tunnel().await;
+    let (_client, said) = way.ask("CONNECT site.example:443 HTTP/1.1\r\n\r\n").await;
+    assert!(said.starts_with("HTTP/1.1 503 "), "{said}");
 }

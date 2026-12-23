@@ -9,8 +9,13 @@
 //! and goes on with `Connection: close`, one request for each connection. Every request needs the
 //! credential of its own proxy, and all of them share one count of bytes. The reason in a refusal
 //! says nothing of the address.
+//!
+//! A proxy may be given someone to ask about each host first. A shared server picks its site by the
+//! name inside a tunnel and not by the address the tunnel was opened to, so that name is asked
+//! about too, and nothing but TLS goes through a tunnel then.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io,
     net::SocketAddr,
@@ -22,6 +27,7 @@ use std::{
 };
 
 use base64::{Engine as _, prelude::BASE64_STANDARD, prelude::BASE64_URL_SAFE_NO_PAD};
+use rustls::server::Acceptor;
 use subtle::ConstantTimeEq as _;
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, copy, sink, split},
@@ -34,7 +40,7 @@ use tokio::{
 use crate::{
     facts::{FACTS, ProxyLimits, plain, seconds},
     guard,
-    wire::{Stream, Wire},
+    wire::{Later, Stream, Wire},
 };
 
 const USER: &str = "jarvis";
@@ -52,6 +58,21 @@ const HOP_HEADERS: [&str; 7] = [
 ];
 const CHALLENGE: &str = "Proxy-Authenticate: Basic realm=\"jarvis\"\r\n";
 
+/// Asked about each host before it is looked up, and about the site a tunnel asks for inside.
+pub trait Refuses: Send + Sync {
+    /// Why nothing may reach the host.
+    fn why<'a>(&'a self, host: &'a str) -> Later<'a, Option<String>>;
+}
+
+/// What a proxy lets through.
+pub struct Rules {
+    /// In all, counted both ways.
+    pub bytes: i64,
+    /// At once.
+    pub connections: usize,
+    pub refuses: Option<Arc<dyn Refuses>>,
+}
+
 /// A proxy that listens until it is dropped, which ends every connection it carries.
 pub struct Proxy {
     password: String,
@@ -67,6 +88,21 @@ impl Proxy {
         networks: impl Into<PathBuf>,
         bytes: i64,
     ) -> io::Result<Self> {
+        let rules = Rules {
+            bytes,
+            connections: FACTS.proxy.connections,
+            refuses: None,
+        };
+        Self::with(at, wire, networks, rules)
+    }
+
+    /// The same with rules of its own.
+    pub fn with(
+        at: &Path,
+        wire: Arc<dyn Wire>,
+        networks: impl Into<PathBuf>,
+        rules: Rules,
+    ) -> io::Result<Self> {
         let mut secret = [0; 24];
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         let password = BASE64_URL_SAFE_NO_PAD.encode(secret);
@@ -79,7 +115,9 @@ impl Proxy {
                 "Basic {}",
                 BASE64_STANDARD.encode(format!("{USER}:{password}"))
             ),
-            left: AtomicI64::new(bytes),
+            left: AtomicI64::new(rules.bytes),
+            connections: rules.connections,
+            refuses: rules.refuses,
             lookups: Arc::new(Semaphore::new(limits.lookups)),
             turned_away: Semaphore::new(limits.lingering),
             slots: Mutex::default(),
@@ -91,10 +129,15 @@ impl Proxy {
         })
     }
 
+    /// What a program shows as its user name and password, `name:password`.
+    pub fn credential(&self) -> String {
+        format!("{USER}:{}", self.password)
+    }
+
     /// Its address with the credential, where a program that finds it on `port` of its own
     /// loopback asks. Never on a command line, which others can read.
     pub fn url(&self, port: u16) -> String {
-        format!("http://{USER}:{}@127.0.0.1:{port}", self.password)
+        format!("http://{}@127.0.0.1:{port}", self.credential())
     }
 }
 
@@ -109,6 +152,8 @@ struct Door {
     networks: PathBuf,
     signed: String,
     left: AtomicI64,
+    connections: usize,
+    refuses: Option<Arc<dyn Refuses>>,
     /// Name lookups under way, those that outlive their request included.
     lookups: Arc<Semaphore>,
     /// Connections that stay open for a moment after they found no place.
@@ -205,7 +250,7 @@ struct Wanted {
     head: Option<Vec<u8>>,
 }
 
-type Refused = &'static str;
+type Refused = Cow<'static, str>;
 
 impl Door {
     fn slots(&self) -> MutexGuard<'_, Slots> {
@@ -247,7 +292,7 @@ impl Door {
         if slots.pending >= self.limits.pending {
             return None;
         }
-        if slots.pending + slots.signed.len() >= self.limits.connections {
+        if slots.pending + slots.signed.len() >= self.connections {
             let quiet = |carried: &Carried| Some(carried.moving.as_ref()?.0.quiet());
             let (number, longest) = slots
                 .signed
@@ -269,9 +314,9 @@ impl Door {
 
     async fn answer(&self, mut client: UnixStream, mut slot: Slot<'_>) {
         let read = timeout(seconds(self.limits.head_s), self.head(&mut client)).await;
-        let (head, rest) = match read.unwrap_or(Err(plain("proxy", "slow"))) {
+        let (head, rest) = match read.unwrap_or(Err(plain("proxy", "slow").into())) {
             Ok(read) => read,
-            Err(why) => return refuse(&mut client, "403 Forbidden", "", why).await,
+            Err(why) => return refuse(&mut client, "403 Forbidden", "", &why).await,
         };
         if !self.is_signed(&head) {
             let status = "407 Proxy Authentication Required";
@@ -280,11 +325,11 @@ impl Door {
         slot.sign();
         let opened = async {
             let wanted = wanted(&head)?;
-            Ok((self.reach(&wanted).await?, wanted.head))
+            Ok::<_, Refused>((self.reach(&wanted).await?, wanted.head))
         };
         let (mut upstream, first) = match opened.await {
             Ok(opened) => opened,
-            Err(why) => return refuse(&mut client, "403 Forbidden", "", why).await,
+            Err(why) => return refuse(&mut client, "403 Forbidden", "", &why).await,
         };
         let first = match first {
             Some(mut head) => {
@@ -296,7 +341,17 @@ impl Door {
                 if client.write_all(said).await.is_err() {
                     return;
                 }
-                rest
+                match &self.refuses {
+                    None => rest,
+                    Some(refuses) => {
+                        let idle = seconds(self.limits.idle_s);
+                        let greeted = self.greeting(&mut client, rest, refuses.as_ref());
+                        match timeout(idle, greeted).await {
+                            Ok(Some(greeting)) => greeting,
+                            Ok(None) | Err(_) => return,
+                        }
+                    }
+                }
             }
         };
         let moved = Arc::new(Moved::new());
@@ -317,6 +372,40 @@ impl Door {
         }
     }
 
+    /// Holds a tunnel's first bytes back until its TLS greeting shows which site it asks for. None
+    /// when that one stays shut, or this is no greeting. A name that is itself encrypted is not
+    /// seen here.
+    async fn greeting(
+        &self,
+        client: &mut UnixStream,
+        mut held: Vec<u8>,
+        refuses: &dyn Refuses,
+    ) -> Option<Vec<u8>> {
+        let mut acceptor = Acceptor::default();
+        let mut read = 0;
+        loop {
+            while read < held.len() {
+                read += acceptor.read_tls(&mut &held[read..]).ok()?;
+                let Some(greeted) = acceptor.accept().ok()? else {
+                    continue;
+                };
+                let site = greeted.client_hello().server_name().map(str::to_owned);
+                let why = match &site {
+                    Some(site) => refuses.why(site).await,
+                    None => None,
+                };
+                return why.is_none().then_some(held);
+            }
+            if held.len() > self.limits.head_bytes {
+                return None;
+            }
+            let mut chunk = (&mut *client).take(CHUNK as u64);
+            if chunk.read_buf(&mut held).await.ok()? == 0 {
+                return None;
+            }
+        }
+    }
+
     /// Reads a request up to its empty line, and what came after it.
     async fn head(&self, client: &mut UnixStream) -> Result<(Vec<u8>, Vec<u8>), Refused> {
         const END: &[u8] = b"\r\n\r\n";
@@ -326,7 +415,7 @@ impl Door {
             let mut chunk = client.take(CHUNK as u64);
             match chunk.read_buf(&mut read).await {
                 Ok(1..) => {}
-                Ok(0) | Err(_) => return Err(plain("proxy", "closed")),
+                Ok(0) | Err(_) => return Err(plain("proxy", "closed").into()),
             }
             let from = before.saturating_sub(END.len() - 1);
             let Some(at) = read[from..].windows(END.len()).position(|some| some == END) else {
@@ -340,7 +429,7 @@ impl Door {
             read.truncate(from + at);
             return Ok((read, rest));
         }
-        Err("the request head is too long")
+        Err("the request head is too long".into())
     }
 
     fn is_signed(&self, head: &[u8]) -> bool {
@@ -359,6 +448,11 @@ impl Door {
 
     /// Connects to the first address of the host that answers, all of them checked before.
     async fn reach(&self, to: &Wanted) -> Result<Box<dyn Stream>, Refused> {
+        if let Some(refuses) = &self.refuses
+            && let Some(why) = refuses.why(&to.host).await
+        {
+            return Err(why.into());
+        }
         guard::check_port(to.port).map_err(|_| "not a public web address")?;
         let turn = self.lookups.clone().try_acquire_owned();
         let turn = turn.map_err(|_| "too many names are being looked up")?;
@@ -371,7 +465,7 @@ impl Door {
         });
         let found = timeout(seconds(FACTS.limits.name_s), lookup).await;
         let Ok(Ok(Ok(addresses))) = found else {
-            return Err("the name leads nowhere");
+            return Err("the name leads nowhere".into());
         };
         guard::check(to.port, &addresses, &self.networks)
             .map_err(|_| "not a public web address")?;
@@ -381,7 +475,7 @@ impl Door {
                 return Ok(opened.stream);
             }
         }
-        Err("the site did not answer")
+        Err("the site did not answer".into())
     }
 
     /// Takes `count` from the bytes all connections may still move.
@@ -461,7 +555,7 @@ fn wanted(head: &[u8]) -> Result<Wanted, Refused> {
             || line.contains(&b'\n')
     };
     if lines(head).any(odd) {
-        return Err(plain("proxy", "folded"));
+        return Err(plain("proxy", "folded").into());
     }
     let mut rest = lines(head);
     let words: Vec<&[u8]> = rest
@@ -470,13 +564,13 @@ fn wanted(head: &[u8]) -> Result<Wanted, Refused> {
         .split(|byte| *byte == b' ')
         .collect();
     let [method, target, version] = words[..] else {
-        return Err("not an HTTP/1 request");
+        return Err("not an HTTP/1 request".into());
     };
     if !version.starts_with(b"HTTP/1.") {
-        return Err("not an HTTP/1 request");
+        return Err("not an HTTP/1 request".into());
     }
     if !target.iter().all(u8::is_ascii_graphic) {
-        return Err("the address is not ASCII");
+        return Err("the address is not ASCII".into());
     }
     let target = str::from_utf8(target).map_err(|_| "the address is not ASCII")?;
     if method == b"CONNECT" {
@@ -489,7 +583,7 @@ fn wanted(head: &[u8]) -> Result<Wanted, Refused> {
     }
     let after = match target.split_at_checked(7) {
         Some((scheme, after)) if scheme.eq_ignore_ascii_case("http://") => after,
-        _ => return Err(plain("proxy", "scheme")),
+        _ => return Err(plain("proxy", "scheme").into()),
     };
     let after = after.split_once('#').map_or(after, |(asked, _)| asked);
     let (site, path) = after.split_at(after.find(['/', '?']).unwrap_or(after.len()));
@@ -524,7 +618,7 @@ fn wanted(head: &[u8]) -> Result<Wanted, Refused> {
 
 /// Reads `host:port` or `[address]:port`, and nothing else.
 fn place(text: &str, usual: Option<u16>) -> Result<(String, u16), Refused> {
-    const NOT: Refused = "not a host and port";
+    const NOT: &str = "not a host and port";
     let (host, port) = if let Some(inside) = text.strip_prefix('[') {
         let (host, after) = inside.split_once(']').ok_or(NOT)?;
         host.parse::<std::net::Ipv6Addr>().map_err(|_| NOT)?;
@@ -540,13 +634,13 @@ fn place(text: &str, usual: Option<u16>) -> Result<(String, u16), Refused> {
         {
             digits.parse().map_err(|_| NOT)?
         }
-        _ => return Err(NOT),
+        _ => return Err(NOT.into()),
     };
     if host.is_empty() || port == 0 || host.contains(['/', '?', '#', '@', '[', ']']) {
-        return Err(NOT);
+        return Err(NOT.into());
     }
     if host.len() > LONGEST_HOST {
-        return Err("not a host name");
+        return Err("not a host name".into());
     }
     Ok((host.to_ascii_lowercase(), port))
 }

@@ -442,7 +442,7 @@ class EngineRequest:
             kind, said = "model_error", {**enginelink.failure(exc), "passing": False}
         except Exception:
             log.exception("the model could not be asked")
-            kind, said = "model_error", {"text": "The model did not answer.", "code": "model"}
+            kind, said = "model_error", {"text": enginelink.TEXTS["no_answer"], "code": "model"}
         else:
             kind, said = "model_result", {"response": enginelink.completion(answer)}
         self._later(lambda: self._send(kind, id=call.id, **said))

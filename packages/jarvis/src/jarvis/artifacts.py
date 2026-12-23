@@ -13,13 +13,14 @@ import hashlib
 import itertools
 import json
 import re
+import stat
 import unicodedata
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import contract
-from jarvis.files import write_atomic_bytes
+from jarvis.files import FolderBusyError, alone_in, write_atomic_bytes
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -32,6 +33,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 ARTIFACTS_DIR = "artifacts"
@@ -165,8 +167,8 @@ class ArtifactBackend(Protocol):
         """Create a new artifact at `rel`."""
         ...
 
-    def update(self, rel: str, data: bytes) -> ArtifactEntry:
-        """Replace an existing artifact at `rel`."""
+    def update(self, rel: str, data: bytes, *, built: str = "") -> ArtifactEntry:
+        """Replace an existing artifact at `rel`, only the version `built` when it is given."""
         ...
 
     def read(self, rel: str) -> str:
@@ -197,6 +199,23 @@ def _rights(target: Path, rel: str) -> int:
     return found.st_mode & 0o666
 
 
+def _version(target: Path) -> tuple[int, ...]:
+    """Return what tells a file from another and from itself written again, nothing when none is."""
+    try:
+        found = target.lstat()
+    except FileNotFoundError, NotADirectoryError:
+        return ()
+    return (found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+
+
+def _is_folder(path: Path) -> bool:
+    """Return whether a folder is there, and no link to one; other errors are raised."""
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except FileNotFoundError, NotADirectoryError:
+        return False
+
+
 class LocalArtifactBackend:
     """Store artifacts sorted under `<workspace>/artifacts/<category>/`, refusing symlinks."""
 
@@ -219,6 +238,26 @@ class LocalArtifactBackend:
                 current.mkdir(exist_ok=True)
         return current
 
+    @contextmanager
+    def _alone_with(self, rel: str, found: tuple[int, ...]) -> Generator[None]:
+        """Keep others out of the folder of the file whose version was `found`, or of none.
+
+        Raises:
+            OperationError: others held the folder, or put something else or a link there.
+        """
+        category, name = validate_artifact_path(rel)
+        folder = self._workspace / ARTIFACTS_DIR / category
+        try:
+            with alone_in(folder):
+                self._safe_dir(ARTIFACTS_DIR, category, create=False)
+                if _version(folder / name) != found:
+                    raise OperationError(CHANGED)
+                yield
+        except FolderBusyError as exc:
+            raise OperationError(SAID["late"].format(path=rel)) from exc
+        except FileNotFoundError as exc:
+            raise OperationError(CHANGED) from exc
+
     def create(self, rel: str, data: bytes, *, overwrite: bool) -> ArtifactEntry:
         """Create an artifact under `artifacts/<category>/<name>`, refusing symlinks.
 
@@ -228,27 +267,34 @@ class LocalArtifactBackend:
         category, name = validate_artifact_path(rel)
         folder = self._safe_dir(ARTIFACTS_DIR, category, create=True)
         target = folder / name
+        found = _version(target)
         if target.is_symlink():
             raise OperationError(SAID["link"])
         if target.exists() and not overwrite:
             raise OperationError(SAID["exists"].format(path=rel))
         if target.is_dir():
             raise OperationError(SAID["folder"].format(path=rel))
-        write_atomic_bytes(target, data, _rights(target, rel))
+        with self._alone_with(rel, found):
+            write_atomic_bytes(target, data, _rights(target, rel))
         return ArtifactEntry(rel, category, name, artifact_kind(rel), len(data))
 
-    def update(self, rel: str, data: bytes) -> ArtifactEntry:
+    def update(self, rel: str, data: bytes, *, built: str = "") -> ArtifactEntry:
         """Replace an existing artifact file under `artifacts/`.
 
         Raises:
-            OperationError: the artifact does not exist or is a symbolic link.
+            OperationError: the artifact does not exist, is a symbolic link, or is no longer the
+                version `built` that the new one was made from.
         """
         category, name = validate_artifact_path(rel)
         folder = self._safe_dir(ARTIFACTS_DIR, category, create=False)
         target = folder / name
+        found = _version(target)
         if target.is_symlink() or not target.is_file():
             raise OperationError(SAID["missing"].format(path=rel))
-        write_atomic_bytes(target, data, _rights(target, rel))
+        if built and stamp(self.read(rel)) != built:
+            raise OperationError(CHANGED)
+        with self._alone_with(rel, found):
+            write_atomic_bytes(target, data, _rights(target, rel))
         return ArtifactEntry(rel, category, name, artifact_kind(rel), len(data))
 
     def read(self, rel: str) -> str:
@@ -259,7 +305,7 @@ class LocalArtifactBackend:
         """
         category, name = validate_artifact_path(rel)
         target = self._safe_dir(ARTIFACTS_DIR, category, create=False) / name
-        if target.is_symlink() or not target.is_file():
+        if not _version(target) or target.is_symlink() or not target.is_file():
             raise OperationError(SAID["missing"].format(path=rel))
         _rights(target, rel)
         with target.open("rb") as file:
@@ -274,23 +320,25 @@ class LocalArtifactBackend:
     def list_all(self, category: str | None = None) -> list[ArtifactEntry]:
         """List saved artifacts sorted by category and filename, skipping symlinks."""
         base = self._workspace / ARTIFACTS_DIR
-        if base.is_symlink() or not base.is_dir():
+        if not _is_folder(base):
             return []
         wanted = (category,) if category in CATEGORIES else CATEGORIES
         found: list[ArtifactEntry] = []
         for cat in wanted:
             folder = base / cat
-            if folder.is_symlink() or not folder.is_dir():
+            if not _is_folder(folder):
                 continue
             for item in sorted(folder.iterdir(), key=lambda p: (p.name.lower(), p.name)):
                 rel = f"{ARTIFACTS_DIR}/{cat}/{item.name}"
-                if not _is_path(rel) or item.is_symlink() or not item.is_file():
+                if not _is_path(rel):
                     continue
                 try:
-                    size = item.stat().st_size
-                except OSError:
+                    there = item.lstat()
+                except FileNotFoundError:
                     continue
-                found.append(ArtifactEntry(rel, cat, item.name, artifact_kind(rel), size))
+                if not stat.S_ISREG(there.st_mode):
+                    continue
+                found.append(ArtifactEntry(rel, cat, item.name, artifact_kind(rel), there.st_size))
                 if len(found) >= MAX_LIST:
                     return found
         return found
@@ -304,9 +352,11 @@ class LocalArtifactBackend:
         category, name = validate_artifact_path(rel)
         folder = self._safe_dir(ARTIFACTS_DIR, category, create=False)
         target = folder / name
+        found = _version(target)
         if target.is_symlink() or not target.is_file():
             raise OperationError(SAID["gone"].format(path=rel))
-        target.unlink()
+        with self._alone_with(rel, found):
+            target.unlink()
         return rel
 
 
@@ -700,9 +750,7 @@ class ArtifactOps:
         rel = str(args["path"])
         data = self._encode(str(args["content"]))
         try:
-            if "built" in args and stamp(self._backend.read(rel)) != args["built"]:
-                raise OperationError(CHANGED)
-            entry = self._backend.update(rel, data)
+            entry = self._backend.update(rel, data, built=str(args.get("built", "")))
         except (ValueError, OSError) as exc:
             raise OperationError(_why(exc)) from exc
         return Result(SAID["updated"].format(path=entry.path, size=f"{entry.size:,}"))
