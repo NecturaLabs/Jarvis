@@ -273,6 +273,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl doctor` looks at every part at the same time, and reads a model file whole only when it is new or changed
+  since the last look; before, it read all of them each time. A service, a program or a drive that hangs costs a
+  limited time, and is named. The doctor also works when the Python part of Jarvis does not run, which it then says.
+- `jarvisctl doctor` says when `jarvisctl` never starts its Rust program, why, and how to mend it: when a group may write
+  to the program, for example, or when `host-rs/target` is a link out of the checkout.
+- When the speech process does not answer, `jarvisctl doctor` gives the command that restarts it.
 - `jarvisctl speed`, `voice`, `language`, `tools NAME on|off`, `pc-audio` and `wake` answer in about 10 ms where they took
   about half a second. They leave the rest of your settings file as you wrote it, and languages added by
   two commands at the same moment both stay.

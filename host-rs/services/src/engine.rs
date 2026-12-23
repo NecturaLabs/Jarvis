@@ -21,7 +21,7 @@ pub(crate) fn components(strata: &Strata) -> String {
 }
 
 /// A version, or the folder of one such as `0.1.69-linux-x86_64-hip`, in the order of its numbers.
-pub(crate) fn version_key(name: &str) -> Vec<i64> {
+pub fn version_key(name: &str) -> Vec<i64> {
     let version = name.split('-').next().unwrap_or_default();
     let number = |part: &str| match part.bytes().all(|byte| byte.is_ascii_digit()) {
         true => part.parse().unwrap_or(-1),
@@ -37,7 +37,7 @@ pub(crate) fn names(folder: &str) -> impl Iterator<Item = String> {
 }
 
 /// The folder of the Control in use, if it can be told.
-pub(crate) fn control_in_use(strata: &Strata) -> Option<String> {
+pub fn control_in_use(strata: &Strata) -> Option<String> {
     let path = format!("{}/control/active.json", components(strata));
     let read: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
     let folder = read.get("folder")?.as_str()?;

@@ -56,6 +56,12 @@ impl RunConfig {
         set(&model).map(str::to_owned)
     }
 
+    /// The folder of the model's tokenizer.
+    pub fn tokenizer(&self) -> Option<&str> {
+        let folder = self.data.get("tokenizer")?.as_str()?;
+        (!folder.is_empty()).then_some(folder)
+    }
+
     /// What the engine starts from when it learns which experts are used most.
     pub fn expert_profile(&self) -> Option<String> {
         self.value_of("--expert-profile").map(pure)

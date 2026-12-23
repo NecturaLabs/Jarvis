@@ -185,3 +185,40 @@ def test_a_link_hides_no_checkout_on_either_side(checkout: Path, tmp_path: Path)
     assert not hostprogram.problem(path, NAME, 1)
     beside = checkout / ".." / "elsewhere" / "release" / NAME
     assert not hostprogram.checkouts_of(beside)
+
+
+def test_it_says_why_the_script_never_starts_its_program(tmp_path: Path) -> None:
+    """`is_own` in `scripts/jarvisctl` refuses these; `tests/test_jarvisctl_script.py` tries it."""
+    checkout = tmp_path / "check out"
+    program = _program(checkout / "host-rs" / "target" / "release" / "jarvis-ctl", "")
+    places = [program, *program.parents][:5]
+    for place in places:
+        place.chmod(0o755)
+    environment = checkout / ".venv"
+
+    assert hostprogram.never_started(environment) == ("", "")
+
+    for place in places:
+        place.chmod(0o775)
+        why, fix = hostprogram.never_started(environment)
+        assert str(place) in why
+        assert f"chmod go-w '{place}'" in fix
+        place.chmod(0o755)
+    why, _ = hostprogram.never_started(checkout / "venv")
+    assert str(checkout / "venv") in why
+
+    target = checkout / "host-rs" / "target"
+    target.rename(tmp_path / "elsewhere")
+    target.symlink_to(tmp_path / "elsewhere")
+    why, fix = hostprogram.never_started(environment)
+    assert str(tmp_path / "elsewhere") in why
+    assert str(target) in fix
+
+
+def test_a_program_of_somebody_else_is_never_started(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = _program(checkout / "host-rs" / "target" / "release" / "jarvis-ctl", "")
+    monkeypatch.setattr(hostprogram.os, "getuid", lambda: 12345)
+
+    assert str(program) in hostprogram.never_started(checkout / ".venv")[0]

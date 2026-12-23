@@ -1,0 +1,111 @@
+//! Runs a program for what it says, within a limit.
+
+use std::{
+    io::{self, Read},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// How long the output of a program that ended is waited for. One it left running may hold it open.
+const TO_READ: Duration = Duration::from_secs(1);
+
+pub struct Ran {
+    /// `None` when a signal ended it.
+    pub code: Option<i32>,
+    pub out: Vec<u8>,
+    pub err: Vec<u8>,
+}
+
+impl Ran {
+    /// Runs `command` to its end, without input. One that takes longer than `most` is stopped, which
+    /// is an error of the kind `TimedOut`.
+    pub fn of(command: &mut Command, most: Duration) -> io::Result<Self> {
+        command.stdin(Stdio::null());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        let out = child.stdout.take().map(read);
+        let err = child.stderr.take().map(read);
+        let ended = ended(&mut child, most)?;
+        let whole = |from: Option<mpsc::Receiver<Vec<u8>>>| {
+            let read = from.and_then(|from| from.recv_timeout(TO_READ).ok());
+            read.unwrap_or_default()
+        };
+        Ok(Self {
+            code: ended,
+            out: whole(out),
+            err: whole(err),
+        })
+    }
+
+    pub fn succeeded(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    /// What it printed, without the space around it.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.out).trim().to_owned()
+    }
+}
+
+fn read(mut from: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (done, whole) = mpsc::channel();
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = from.read_to_end(&mut all);
+        let _ = done.send(all);
+    });
+    whole
+}
+
+fn ended(child: &mut Child, most: Duration) -> io::Result<Option<i32>> {
+    let until = Instant::now() + most;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.code());
+        }
+        if Instant::now() >= until {
+            child.kill()?;
+            // Not waited for without a limit: a driver that hangs may hold it.
+            thread::sleep(Duration::from_millis(50));
+            let _ = child.try_wait();
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell(does: &str, most: u64) -> io::Result<Ran> {
+        Ran::of(
+            Command::new("/bin/sh").args(["-c", does]),
+            Duration::from_millis(most),
+        )
+    }
+
+    #[test]
+    fn all_a_program_prints_is_read_and_one_that_hangs_is_stopped() {
+        // More than a pipe holds.
+        let ran = shell("seq 50000; echo wrong >&2; exit 3", 20_000).unwrap();
+        assert_eq!((ran.code, &*ran.err), (Some(3), &b"wrong\n"[..]));
+        assert!(ran.text().ends_with("\n50000"));
+
+        let began = Instant::now();
+        let slow = shell("exec sleep 30", 100).err().map(|why| why.kind());
+        assert_eq!(slow, Some(io::ErrorKind::TimedOut));
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn what_it_leaves_running_is_not_waited_for() {
+        let began = Instant::now();
+        assert!(shell("sleep 30 & exit 0", 20_000).unwrap().succeeded());
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+}

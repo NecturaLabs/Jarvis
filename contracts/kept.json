@@ -56,6 +56,7 @@
     "installed.json": "what Jarvis installed at your request",
     "profile": "which profile is in use",
     "sandbox": "the other profile, which forgets on its own; only its transcripts go",
+    "model-digests.json": "the digests of the model files it checked whole",
     "strata.env": "the key of the model server",
     "strata-backend.env": "its key as a backend",
     "strata-remote.json": "the key of a model server on another computer",

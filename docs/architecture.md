@@ -63,7 +63,7 @@ See [Voice and audio](reference/voice-and-audio.md).
 | `levels.py` | One capture's sound levels, logged before transcribing. | Keep or log the sound. |
 | `sentences.py` | Where a reply's sentences and first clause end, so speech starts early. | Decide what may be spoken. |
 | `replyguard.py` | `trimmed`: drops stock openers and closing offers from a reply. | Decide what a request means; change a reply's middle. |
-| `models.py` | The pinned sha256 of each model file, for `jarvisctl doctor`. | Download, or fail a request over a digest. |
+| `models.py`, `doctorfacts.py` | Model digests; what only Python tells `doctor`. | Download, or fail a request over a digest. |
 
 ### Singing
 

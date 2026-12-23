@@ -1,0 +1,309 @@
+"""`jarvisctl doctor` in Rust: it says of any setup what Python says of it, line by line.
+
+Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from difflib import unified_diff
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import doctor_setups
+import pytest
+from ctl_cases import (
+    NAMED,
+    ROOT,
+    ask_program,
+    environment,
+    keep_file,
+    pytestmark,
+    state,
+    units,
+)
+
+from jarvis import contract, paths
+from jarvis_host import hostprogram
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ctl_cases import Units
+
+__all__ = ["environment", "pytestmark", "state", "units"]
+
+HERE = Path(sys.prefix).resolve()
+# More of them, or others: `JARVIS_DOCTOR_SETUPS=40-400`.
+FIRST, _, LAST = os.environ.get("JARVIS_DOCTOR_SETUPS", "0-40").partition("-")
+# The memory that is free changes from one look to the next.
+FREE = re.compile(r"\d+(\.\d+)? GiB (is )?available")
+# Python's log repeats on the error stream what a check of its own says as well.
+LOGGED = re.compile(
+    r"could not (ask Voxtype for its models|(ask|read) whether the screen is locked): "
+)
+# What a parser calls a fault in a file is its own.
+FAULT = re.compile(r"(cannot read the Strata run config \S+: )[^\"]*")
+
+
+def ask_python(*words: str) -> subprocess.CompletedProcess[str]:
+    """Ask Python as `scripts/jarvisctl` does: a process, for the tests start no `systemctl`."""
+    return subprocess.run(
+        [sys.executable, "-P", "-m", "jarvis_host.cli", *words],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize("seed", range(int(FIRST), int(LAST)))
+def test_it_says_of_any_setup_what_python_says(
+    seed: int, host_namespace: None, stub_program: Callable[..., Path]
+) -> None:
+    del host_namespace
+    words = ["doctor", *doctor_setups.make(random.Random(seed), stub_program)]  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same setups each time
+    if seed % 3 == 0:
+        words.append("--agent")
+
+    with ThreadPoolExecutor() as both:
+        python = both.submit(ask_python, *words)
+        got = ask_program(HERE, *words)
+        wanted = python.result()
+
+    def lines(done: subprocess.CompletedProcess[str]) -> list[str]:
+        text = done.stdout
+        errors = [line for line in done.stderr.splitlines() if not LOGGED.match(line)]
+        if words[-1] == "--agent":
+            told = json.loads(text)
+            errors += [line for line in told.pop("errors", []) if not LOGGED.match(line)]
+            text = json.dumps(told, indent=1, ensure_ascii=False)
+        text = FAULT.sub(r"\1", FREE.sub("GiB available", text))
+        return [*text.splitlines(), *errors, str(done.returncode)]
+
+    # A setup that both refuse as a whole says nothing of the checks: only those that mean to be.
+    assert got.returncode != 2 or "mistyped" in paths.config_file().read_text(encoding="utf-8")
+    told, wants = lines(got), lines(wanted)
+    assert told == wants, "\n".join(unified_diff(wants, told, "Python", "Rust", n=0, lineterm=""))
+
+
+@pytest.fixture
+def checkout(environment: Path) -> Path:
+    """The checkout of `environment`, with a folder of its own for what is built there."""
+    folder = environment.parent
+    host = folder / "host-rs"
+    host.unlink()
+    host.mkdir(mode=0o755)
+    for one in (ROOT / "host-rs").iterdir():
+        if one.name != "target":
+            (host / one.name).symlink_to(one)
+    return folder
+
+
+def built_in(target: Path) -> Path:
+    """Put the tested program where a build would."""
+    release = target / "release"
+    release.mkdir(parents=True)
+    for folder in (target, release):
+        folder.chmod(0o755)
+    program = release / "jarvis-ctl"
+    program.write_bytes(Path(NAMED).read_bytes())
+    program.chmod(0o755)
+    return program
+
+
+def said_of(done: subprocess.CompletedProcess[str], what: str) -> list[str]:
+    """Return the lines about something, without the last one, which repeats what failed."""
+    return [line for line in done.stdout.splitlines()[:-1] if what in line]
+
+
+@pytest.mark.parametrize("wrong", ["", "open", "outside", "folder"])
+def test_it_says_when_the_script_never_starts_the_program_and_why(
+    state: Path, checkout: Path, tmp_path: Path, wrong: str
+) -> None:
+    """Such a program changes nothing: Python does all the work, and nobody hears of it."""
+    del state
+    environment = checkout / ".venv"
+    if wrong == "outside":
+        built_in(tmp_path / "elsewhere")
+        (checkout / "host-rs" / "target").symlink_to(tmp_path / "elsewhere")
+    else:
+        built_in(checkout / "host-rs" / "target")
+    if wrong == "open":  # as a build leaves it with `umask 002`
+        (checkout / "host-rs" / "target" / "release").chmod(0o775)
+    if wrong == "folder":
+        environment = environment.rename(checkout / "venv")
+
+    done = ask_program(environment, "doctor", "--quick", "--no-service")
+
+    [line] = said_of(done, "the Rust program for jarvisctl")
+    why, fix = hostprogram.never_started(environment)
+    assert bool(why) is bool(wrong)
+    if wrong:
+        assert (done.returncode, line[:4]) == (1, "FAIL")
+        assert line.endswith(f": {why}, so Python does this  -> {fix}")
+    else:
+        assert line == "ok   the Rust program for jarvisctl"
+
+
+def test_it_says_all_the_rest_when_python_does_not_run(state: Path, environment: Path) -> None:
+    """The stand-in for Python ends with 7 and answers nothing."""
+    keep_file(state / "wake" / "hey_jarvis.onnx", b"model")
+    keep_file(paths.config_file(), f'data_dir = "{state}"\n')
+
+    done = ask_program(environment, "doctor", "--no-service")
+
+    [line] = said_of(done, "the Python part of Jarvis did not answer")
+    assert line.startswith("FAIL")
+    assert "whether the wake word models load" in line
+    assert f"uv sync --locked in {environment.parent}" in line
+    assert len(done.stdout.splitlines()) > 20
+    assert done.returncode == 1
+
+
+@pytest.mark.parametrize("runs", [True, False])
+def test_a_program_of_other_sources_answers_only_when_python_cannot(
+    state: Path, environment: Path, runs: bool
+) -> None:
+    del state
+    (environment.parent / "contracts").unlink()  # so nobody can say that the program is of them
+    python = environment / "bin" / "python"
+    python.write_text(f"#!/bin/sh\necho python\nexit {0 if runs else 1}\n", encoding="utf-8")
+
+    done = ask_program(environment, "doctor", "--quick", "--no-service")
+
+    assert (done.stdout == "python\n") is runs
+    assert bool(said_of(done, "the Python part of Jarvis did not answer")) is not runs
+
+
+def test_a_model_file_is_read_whole_only_when_it_changed(state: Path, environment: Path) -> None:
+    """The record is given another digest here, which is told for as long as it is gone by."""
+    file = keep_file(state / "vad" / "silero_vad.onnx", b"a model")
+    keep_file(paths.config_file(), f'data_dir = "{state}"\n')
+    record = state / "model-digests.json"
+    real = hashlib.sha256(b"a model").hexdigest()
+
+    def told() -> str:
+        done = ask_program(environment, "doctor", "--no-service")
+        [line] = said_of(done, "silero_vad.onnx: ")
+        found = re.search(r"[0-9a-f]{64}", line)
+        return found[0] if found else line
+
+    assert told() == real
+    assert record.stat().st_mode & 0o777 == 0o600
+    kept = record.read_text(encoding="utf-8")
+    assert real in kept
+    record.write_text(kept.replace(real, "5" * 64), encoding="utf-8")
+    assert told() == "5" * 64
+    # The digest of a known release, which nothing can tell from having read it.
+    known = contract.LIMITS["speech_detector"]["sha256"]
+    record.write_text(kept.replace(real, known), encoding="utf-8")
+    assert "sha256 verified" in told()
+
+    was = file.stat()
+    file.write_bytes(b"A model")  # of the same size, and its time put back
+    os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert told() == hashlib.sha256(b"A model").hexdigest()
+    file.write_bytes(b"a model")
+    for damaged in ("", "{", "[]", '{"version": 2}', '{"version": 1, "files": 5}'):
+        record.write_text(damaged, encoding="utf-8")
+        assert told() == real
+    record.unlink()
+    assert told() == real
+    record.unlink()
+    ask_program(environment, "doctor", "--no-service", "--quick")
+    assert not record.exists()
+
+
+def test_a_program_that_hangs_costs_its_limit_and_no_more(
+    state: Path, environment: Path, stub_program: Callable[..., Path]
+) -> None:
+    keep_file(
+        paths.config_file(),
+        f'data_dir = "{state}"\n[audio]\nlisten_when_locked = false\nsource = "mic"\n',
+    )
+    hangs = 'trap "" TERM\nwhile :; do read -r -t 1 _ < /dev/zero; done'
+    for program in ("omarchy-shell", "pw-dump", "systemctl", "voxtype"):
+        stub_program(program, script=hangs.replace("read -r -t 1 _ < /dev/zero", "/bin/sleep 1"))
+    began = time.monotonic()
+
+    done = ask_program(environment, "doctor", "--quick")
+
+    assert time.monotonic() - began < 14  # the longest limit is Voxtype's 10 s
+    assert said_of(done, "lock screen")[0].startswith("FAIL")
+    assert said_of(done, "microphone mic")[0].startswith("FAIL")
+
+
+@pytest.mark.parametrize("asks", [True, False])
+def test_a_model_server_left_running_beside_a_remote_one_is_told_when_services_are_asked(
+    state: Path, environment: Path, units: Units, asks: bool
+) -> None:
+    del state
+    units("inactive", "active")
+    keep_file(
+        paths.config_file(),
+        '[strata]\nmode = "remote"\nurl = "http://127.0.0.1:9009"\nallow_plain_http = true\n',
+    )
+
+    done = ask_program(environment, "doctor", "--quick", *([] if asks else ["--no-service"]))
+
+    assert bool(said_of(done, "jarvis-strata.service still runs")) is asks
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_it_says_when_the_speech_process_does_not_answer(
+    state: Path, environment: Path, units: Units, answers: bool
+) -> None:
+    units("active", "inactive")
+    keep_file(paths.config_file(), f'data_dir = "{state}"\n[audio]\nspeech_process = true\n')
+    speech = contract.doctor()["speech"]
+    asked: list[bytes] = []
+    paths.runtime_dir().mkdir(parents=True, exist_ok=True)
+    with socket.socket(socket.AF_UNIX) as door:
+        door.bind(str(paths.runtime_dir() / "speech.sock"))
+        door.listen()
+        door.settimeout(15)
+
+        def serve() -> None:
+            line, _ = door.accept()
+            with line:
+                asked.append(line.recv(100_000))
+                hello = {"hello": speech["name"], "version": speech["version"]}
+                line.sendall(json.dumps(hello).encode() + b"\n" if answers else b"")
+
+        served = threading.Thread(target=serve)
+        served.start()
+        done = ask_program(environment, "doctor", "--quick")
+        served.join()
+
+    [line] = [line for line in said_of(done, "speech process") if "unit" not in line]
+    assert line[:4] == ("ok  " if answers else "FAIL")
+    if not answers:
+        assert line.endswith(
+            "-> systemctl --user restart jarvis-speech.service, then jarvisctl logs"
+        )
+    [hello] = asked  # nothing but the hello: no voice and no model is loaded
+    assert hello.count(b"\n") == 1
+    assert json.loads(hello)["as"] == "tool"
+
+
+def test_the_versions_it_asks_for_are_the_ones_the_programs_have() -> None:
+    sources = {
+        "jarvis-ctl": "host-rs/ctl/src/main.rs",
+        "jarvis-web": "host-rs/web/src/link.rs",
+        "jarvis-engine": "cli-rs/process/src/messages.rs",
+        "jarvis-tools": "host-rs/tools/src/lib.rs",
+    }
+    for name, protocol in contract.doctor()["programs"].items():
+        source = (ROOT / sources[name]).read_text(encoding="utf-8")
+        assert re.search(rf"const (PROTOCOL|VERSION): u\d+ = {protocol};", source), name

@@ -6,6 +6,7 @@ use std::{
     io::{self, ErrorKind, Read as _, Write as _},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -134,6 +135,18 @@ fn ask() -> Option<Option<Map<String, Value>>> {
     serde_json::from_slice(&line).ok().map(Some)
 }
 
+/// What `asked` gives, asked again until it gives something or `most` is over.
+pub fn waited<T>(most: Duration, pause: Duration, asked: impl Fn() -> Option<T>) -> Option<T> {
+    let until = Instant::now() + most;
+    loop {
+        let found = asked();
+        if found.is_some() || Instant::now() >= until {
+            return found;
+        }
+        thread::sleep(pause);
+    }
+}
+
 /// The line the service answers. However slowly its parts come, the last one comes before `end`.
 pub fn first_line(service: &mut UnixStream, end: Instant) -> io::Result<Vec<u8>> {
     let mut read = Vec::new();
@@ -155,13 +168,18 @@ pub fn first_line(service: &mut UnixStream, end: Instant) -> io::Result<Vec<u8>>
 
 /// The running voice service, at its socket. `None` when none runs.
 pub fn service() -> Option<UnixStream> {
+    runtime_socket("control.sock")
+}
+
+/// The socket called `name` of a part of Jarvis that runs. `None` when nobody is there.
+pub fn runtime_socket(name: &str) -> Option<UnixStream> {
     let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let runtime = runtime
         .filter(|folder| folder.is_absolute())
         .unwrap_or_else(|| {
             PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
         });
-    connect(&runtime.join("jarvis-host/control.sock"))
+    connect(&runtime.join("jarvis-host").join(name))
 }
 
 /// Opens the service's socket without a wait, which has no end when too many wait there already.

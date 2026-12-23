@@ -19,7 +19,7 @@ mod read;
 mod shipped;
 mod text;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -94,6 +94,12 @@ fn list(places: &Places) -> Value {
         "plugins": plugins,
         "omarchy": omarchy::installed(&places.omarchy),
     })
+}
+
+/// How many guides of their own the user has in `folder`, and why any file was left out.
+pub fn own_guides(folder: &Path) -> (usize, Vec<String>) {
+    let (guides, left_out) = own::read(folder);
+    (guides.len(), left_out)
 }
 
 /// What was read, or why not in words for the model.

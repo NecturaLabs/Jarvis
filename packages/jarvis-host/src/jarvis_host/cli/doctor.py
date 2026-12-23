@@ -539,7 +539,11 @@ def strata_status(cfg: config.Config) -> str | None:
     if cfg.strata.mode != "local":
         probe = probe_strata(cfg)
         return (probe.state or "unknown") if probe.reachable else None
-    return strata_client(cfg).status() if read_api_key(strata_key_file()) else None
+    try:
+        key = read_api_key(strata_key_file())
+    except OSError, ValueError:  # one that others can read is refused: the key's own check tells
+        return None
+    return strata_client(cfg).status() if key else None
 
 
 def _split_model_check(cfg: config.Config) -> tuple[bool, str, str]:

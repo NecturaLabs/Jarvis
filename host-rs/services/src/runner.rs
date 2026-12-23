@@ -62,6 +62,15 @@ impl<'a> Runner<'a> {
         })
     }
 
+    /// One that takes no signals: Ctrl+C ends this program too, as it does without an update.
+    pub fn of_a_look(place: &'a Place) -> Self {
+        Self {
+            place,
+            stopped: Arc::default(),
+            undisturbed: false,
+        }
+    }
+
     /// No program begins once the user has stopped the update.
     fn go_on(&self) -> Result<(), String> {
         match self.stopped() {

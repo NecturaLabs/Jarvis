@@ -302,6 +302,7 @@ those of the conversations.
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
+| `model-digests.json` (the SHA-256 of each model file `jarvisctl doctor` read whole, with its size, times and inode) | `host-rs/ctl/src/doctor/digests.rs` | 1 | not used; the files are read again and it is written anew |
 | `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |
 | `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
