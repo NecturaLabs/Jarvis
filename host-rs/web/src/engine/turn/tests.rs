@@ -541,8 +541,16 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     };
     let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
     assert_eq!(end, How::Stopped { memory: None });
-    let [_, TurnEvent::Steered(taken), TurnEvent::ModelWait(ahead)] = &told[..] else {
-        panic!("{told:?}");
+    // What the engine took is kept at once.
+    let kinds = kinds(&told);
+    let told = &told[1..];
+    let [
+        TurnEvent::Steered(taken),
+        TurnEvent::Checkpoint(..),
+        TurnEvent::ModelWait(ahead),
+    ] = told
+    else {
+        panic!("{kinds:?}");
     };
     assert_eq!((*taken, *ahead), (0, Some(2)));
 }
@@ -903,6 +911,35 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
     let (end, _) = place.ends(asked, Some("steered")).await;
     assert!(matches!(end, How::Stopped { .. }), "{end:?}");
     assert_eq!(place.given(), ["q1"]);
+    assert_eq!(place.results(), [("q1".to_owned(), String::new())]);
+}
+
+#[tokio::test]
+async fn work_that_runs_hears_of_a_stop_while_the_engine_can_still_keep_it() {
+    // The work ends once it is told to, and the engine waits for what became of it.
+    let engine = [
+        calls("q1", "web_search", 0),
+        r#"say '"type": "event", "event": {"type": "context", "used": 5, "window": 10}'
+        while take; do
+            case "$line" in *'"tool_result"'*) break ;; esac
+        done
+        say '"type": "finish", "outcome": "stopped", "turn": {"request": "When?", "reply": ""}'"#
+            .to_owned(),
+    ];
+    let waits = SEARCHES.replace(
+        "\"text\": \"High at noon.\", \"origin\": \"web\"}}\\n' \"$id\"",
+        "\"text\": \"\", \"origin\": \"own\"}}\\n' \"$(read -r line; echo \"$id\")\"",
+    );
+    assert_ne!(waits, SEARCHES);
+    let place = Place::with(&engine.concat(), &waits, r#"{"content": ""}"#).await;
+    let asked = TurnAsked {
+        is_owner: true,
+        ..place.asked()
+    };
+    let (end, _) = place.ends(asked, Some("context")).await;
+    let How::Stopped { memory: Some(_) } = end else {
+        panic!("{end:?}");
+    };
     assert_eq!(place.results(), [("q1".to_owned(), String::new())]);
 }
 
