@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from turn_program import INSTEAD, RustEngine
+from turn_program import INSTEAD, RustEngine, require_turn
 from web_turn import AskedTurn
 from webchat_engine import REFUSED, Folders, ListModel, called, said, with_model
 
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.workspaces import Workspaces
 
+pytestmark = pytest.mark.usefixtures("turn")
 RUN = "ab" * 16
 # Says the lines of its plan, waits where it says "wait", and keeps what it was told.
 ENGINE = """
@@ -197,6 +198,11 @@ def _added(words: str) -> Steering:
     steering = Steering()
     steering.add(words)
     return steering
+
+
+@pytest.fixture(name="turn")
+def _turn() -> None:
+    require_turn()
 
 
 @pytest.fixture(name="line")
