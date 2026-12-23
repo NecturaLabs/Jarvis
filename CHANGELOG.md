@@ -1339,6 +1339,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
   before.
+- A call that `jarvis-tools` cannot read ends by itself: Python does it, and the other calls the program has go on.
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
   Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), some IPv6 addresses, and one that a
   word or a colon touches ("ip:fe80::1"). A question about `::` in C++ is no longer refused.
@@ -1425,6 +1426,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis moves no window to the background while the background is shown over a fullscreen game, and makes none there
   fullscreen or floating.
 - When you open a second window of a program that Jarvis is just opening, yours is no longer moved along.
+  Jarvis now knows which window came from its own start.
+- A program is stopped from PC audio only while all its windows were opened from there.
+- "Pause everything" stops when you cancel it, and Jarvis names the players that it paused when another one refuses.
+- When a fullscreen window closes while it is moved, Jarvis says that another window may have been changed instead. It
+  said that none was.
 - A change of a window that you named by its program is not made to another window that got its place in Hyprland's list
   meanwhile.
 - A fullscreen window that is told to leave fullscreen and does not show it yet is no longer said to have stayed as it

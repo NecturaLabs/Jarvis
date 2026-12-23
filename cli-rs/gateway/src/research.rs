@@ -93,7 +93,12 @@ impl Gateway {
     }
 
     fn research_request(&self, route: &str, args: &Value, cancel: &AtomicBool) -> Result<Value> {
-        let data = self.session.json("POST", route, args, cancel)?;
+        let mut body = args.clone();
+        if self.for_callers {
+            // The server checks their look-ups on every account (ADR 0078).
+            body["callers"] = json!(true);
+        }
+        let data = self.session.json("POST", route, &body, cancel)?;
         let text = data["text"]
             .as_str()
             .filter(|s| !s.trim().is_empty())

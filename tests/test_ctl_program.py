@@ -1894,7 +1894,9 @@ def test_nothing_is_deleted_when_the_question_cannot_be_written(
     for end in (unread, full, read):
         os.close(end)
     assert _left(state) == before
-    assert (done.returncode, done.stderr) == (2, privacy.SAID["not_shown"] + "\n")
+    # On some of GitHub's computers ONNX Runtime writes a line of its own about their hardware.
+    said = [line for line in done.stderr.splitlines() if "[W:onnxruntime:" not in line]
+    assert (done.returncode, said) == (2, [privacy.SAID["not_shown"]])
 
 
 def test_a_copy_the_user_made_of_the_memory_is_left(

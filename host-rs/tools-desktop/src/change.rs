@@ -22,7 +22,7 @@ use crate::{
     hyprland::quoted,
     open::may_begin,
     text::{folded, printable, strip},
-    windows::{Desktop, Identity, Window, at, sent_to, still},
+    windows::{Desktop, Identity, Monitor, Window, at, sent_to, still},
 };
 
 /// How long after its first step a fullscreen window's move goes on: the PC may have slept since.
@@ -173,8 +173,8 @@ pub fn check(
         programs,
         desktop,
     };
-    let (mut checked, open) = looker.look(&asked.named, |window, windows| {
-        looker.may_change(window, windows, asked.action, target, "own_words")?;
+    let (mut checked, open) = looker.look(&asked.named, |window, seen| {
+        looker.may_change(window, seen, asked.action, target, "own_words")?;
         Ok(Checked {
             window: Bound::new(window),
             leaves: asked.action == Action::FullscreenOff && window.is_game(programs),
@@ -199,13 +199,13 @@ pub fn change(
         programs,
         desktop,
     };
-    let (mut changed, open) = looker.look(&asked.named, |window, windows| {
+    let (mut changed, open) = looker.look(&asked.named, |window, seen| {
         let now = Bound::new(window);
         let is_bound = |bound: &Bound| bound.is(&now) && bound.is_titled(&now);
         if !asked.bound.as_ref().is_some_and(is_bound) {
             return Err(Failed::new(say("window", "other", &[])));
         }
-        looker.may_change(window, windows, asked.action, target, "became_fullscreen")?;
+        looker.may_change(window, seen, asked.action, target, "became_fullscreen")?;
         looker.change(window, asked.action, target, going)
     })?;
     changed.open = open;
@@ -377,6 +377,12 @@ fn spared(about: &str, what: &str, with: &[(&str, &str)]) -> Failed {
     Failed::refused(say(about, what, with)).outside(tell())
 }
 
+/// Every window as it was last, and the monitors as they were just before, or why they are not known.
+struct Seen {
+    windows: Vec<Window>,
+    monitors: Result<Vec<Monitor>, Failed>,
+}
+
 struct Looker<'a> {
     setting: &'a Setting,
     programs: &'a Programs<'a>,
@@ -384,16 +390,24 @@ struct Looker<'a> {
 }
 
 impl Looker<'_> {
+    /// Looks at the windows last, so that they are as fresh as can be when something is done to one.
+    fn see(&self) -> Result<Seen, Failed> {
+        self.programs.read();
+        let monitors = self.desktop.monitors();
+        let windows = self.desktop.windows()?;
+        Ok(Seen { windows, monitors })
+    }
+
     /// Finds the window that a call names, and gives with what came of `then` every window that was open.
     fn look<T>(
         &self,
         named: &Named,
-        then: impl FnOnce(&Window, &[Window]) -> Result<T, Failed>,
+        then: impl FnOnce(&Window, &Seen) -> Result<T, Failed>,
     ) -> Result<(T, Vec<Identity>), Failed> {
-        let windows = self.desktop.windows()?;
-        let open: Vec<_> = windows.iter().map(Window::identity).collect();
-        let found = named.find(&windows);
-        match found.and_then(|window| then(&window, &windows)) {
+        let seen = self.see()?;
+        let open: Vec<_> = seen.windows.iter().map(Window::identity).collect();
+        let found = named.find(&seen.windows);
+        match found.and_then(|window| then(&window, &seen)) {
             Ok(done) => Ok((done, open)),
             Err(failed) => Err(Failed {
                 open: Some(open),
@@ -417,12 +431,12 @@ impl Looker<'_> {
                 &[("action", &action)],
             )));
         }
-        self.look(named, |window, windows| {
+        self.look(named, |window, seen| {
             self.is_theirs(window, "close")?;
             if window.is_game(self.programs) {
                 return Err(spared("close", "spared", &[("app", &window.app())]));
             }
-            self.spare_beside(window, windows)?;
+            self.spare_beside(window, &seen.windows)?;
             then(window)
         })
     }
@@ -465,11 +479,12 @@ impl Looker<'_> {
     fn may_change(
         &self,
         window: &Window,
-        windows: &[Window],
+        seen: &Seen,
         action: Action,
         target: Option<&str>,
         moved: &str,
     ) -> Result<(), Failed> {
+        let windows = &seen.windows;
         self.is_theirs(window, "change")?;
         let app = window.app();
         if window.is_game(self.programs) {
@@ -488,7 +503,7 @@ impl Looker<'_> {
             let with = [("place", &*capital(&place)), ("app", &*game.app())];
             return Err(spared("window", "joins", &with));
         }
-        if let Some(game) = self.covered(window, windows, action, target)? {
+        if let Some(game) = self.covered(window, seen, action, target)? {
             let with = [("app", &*app), ("covered", &*game.app())];
             return Err(spared("window", "covers", &with));
         }
@@ -501,7 +516,7 @@ impl Looker<'_> {
     fn covered<'a>(
         &self,
         window: &Window,
-        windows: &'a [Window],
+        seen: &'a Seen,
         action: Action,
         target: Option<&str>,
     ) -> Result<Option<&'a Window>, Failed> {
@@ -516,14 +531,15 @@ impl Looker<'_> {
         if !covers || !laid.starts_with("special:") {
             return Ok(None);
         }
-        let monitors = self.desktop.monitors()?;
+        let monitors = seen.monitors.as_ref().map_err(Clone::clone)?;
         let is_below = |workspace: &str| {
             let mut over = monitors
                 .iter()
                 .filter(|monitor| action == Action::Focus || monitor.is_covered_by(laid));
             over.any(|monitor| monitor.has(workspace))
         };
-        Ok(windows
+        Ok(seen
+            .windows
             .iter()
             .find(|window| is_below(&window.workspace) && window.is_game(self.programs)))
     }
@@ -558,7 +574,7 @@ impl Looker<'_> {
 
     /// Moves a fullscreen window: out of fullscreen, to its place, and fullscreen again there. Each step
     /// is seen before the next, and one that is not ends it. So does a window that closed, whose address
-    /// another may have by then, and a game that became fullscreen meanwhile where the window is or goes.
+    /// another may have by then (and what the step was told may have changed that one), and a game that became fullscreen meanwhile where the window is or goes.
     /// A request that ended does not: a window left half-way is worse (ADR 0080). None is begun after
     /// `carrying`.
     fn carry(
@@ -568,7 +584,7 @@ impl Looker<'_> {
         with: &[(&str, &str)],
         carrying: Until,
     ) -> Changed {
-        let mut before: Option<(Window, Vec<Window>)> = None;
+        let mut before: Option<(Window, Seen)> = None;
         for (action, stays, stopped) in [
             (Action::FullscreenOff, "stays", ""),
             (Action::Move, "stays_small", "stopped_small"),
@@ -580,11 +596,11 @@ impl Looker<'_> {
         ] {
             let target = target.filter(|_| action == Action::Move);
             // `change` looked at all this before the first step.
-            if let Some((now, windows)) = &before {
+            if let Some((now, seen)) = &before {
                 if action.is_done(now, target) {
                     continue;
                 }
-                let may = self.may_change(now, windows, action, target, "became_fullscreen");
+                let may = self.may_change(now, seen, action, target, "became_fullscreen");
                 if let Err(failed) = may {
                     let with = [with, &[("why", &*failed.text)]].concat();
                     return Changed::unsure(say("window", stopped, &with), true);
@@ -593,7 +609,7 @@ impl Looker<'_> {
             let is_told =
                 !carrying.is_over() && self.desktop.run(&action.lua(&window.address, target));
             let seen = is_told.then(|| self.seen(window, action, target)).flatten();
-            let Some((now, windows)) = seen else {
+            let Some((now, seen)) = seen else {
                 // Hyprland may still do what it was told.
                 let is_first = action == Action::FullscreenOff;
                 let stays = if is_first && is_told {
@@ -606,38 +622,38 @@ impl Looker<'_> {
             let Some(now) = now else {
                 return Changed::unsure(say("window", "closed_moving", with), true);
             };
-            before = Some((now, windows));
+            before = Some((now, seen));
         }
         Changed::done(say("window", "carried", with))
     }
 
-    /// The window once it shows what was done, with every window then. Nothing in its place when another
+    /// The window once it shows what was done, with all that was seen then. Nothing in its place when another
     /// has its address by now: it closed.
     fn seen(
         &self,
         window: &Window,
         action: Action,
         target: Option<&str>,
-    ) -> Option<(Option<Window>, Vec<Window>)> {
+    ) -> Option<(Option<Window>, Seen)> {
         let is_it = |now: &&Window| now.identity() == window.identity();
         let is_over = |windows: &[Window]| {
             at_address(windows, &window.address)
                 .is_some_and(|now| !is_it(&now) || action.is_done(now, target))
         };
-        let windows = self.once(FACTS.limits.verify(), is_over)?;
-        let now = at_address(&windows, &window.address).filter(is_it);
-        Some((now.cloned(), windows))
+        let seen = self.once(FACTS.limits.verify(), is_over)?;
+        let now = at_address(&seen.windows, &window.address).filter(is_it);
+        Some((now.cloned(), seen))
     }
 
     /// Reads the windows until they are as they should be, and gives them, or nothing when that took too
     /// long. A list that Hyprland does not give says nothing.
-    fn once(&self, wait: Duration, is_so: impl Fn(&[Window]) -> bool) -> Option<Vec<Window>> {
+    fn once(&self, wait: Duration, is_so: impl Fn(&[Window]) -> bool) -> Option<Seen> {
         let until = Instant::now() + wait;
         loop {
-            if let Ok(windows) = self.desktop.windows()
-                && is_so(&windows)
+            if let Ok(seen) = self.see()
+                && is_so(&seen.windows)
             {
-                return Some(windows);
+                return Some(seen);
             }
             if Instant::now() >= until {
                 return None;

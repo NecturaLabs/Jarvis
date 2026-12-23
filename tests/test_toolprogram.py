@@ -4,6 +4,7 @@ A small script stands in for the program, so nothing here needs it built. What t
 does is tested in `host-rs`, and with the web tools' own tests through `rust_web_plugin`.
 """
 
+import json
 import threading
 import time
 from datetime import UTC, datetime
@@ -20,7 +21,16 @@ from jarvis.operations import OperationError, OperationRefusedError, request_sco
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
-from jarvis_host.toolprogram import CRASHES, NAME, PROTOCOL, ToolProgram, problem
+from jarvis_host.toolprogram import (
+    CRASHES,
+    DEEPEST,
+    NAME,
+    PROTOCOL,
+    ToolProgram,
+    UnsendableError,
+    check,
+    problem,
+)
 from jarvis_host.web.arctic import (
     REQUEST_GAP_S,
     SHORT_BUSY_S,
@@ -305,6 +315,97 @@ def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None
 
     assert _ask(script.link) == {"ok": True}
     assert script.starts == 1
+
+
+def _nested(deep: int) -> object:
+    return json.loads("[" * deep + "]" * deep)
+
+
+# As `json.loads` reads them from what a client sent.
+_UNREADABLE = {
+    "nan": json.loads("NaN"),
+    "infinity": json.loads("[1, -Infinity]"),
+    "beyond a double": json.loads('{"b": 1e400}'),
+    "an integer beyond a double": json.loads("9" * 400),
+    "deep": _nested(DEEPEST - 1),  # the line and its `args` are around it
+    "very deep": _nested(900),
+    "half a character": "\ud800",
+    "long": "x" * toolprogram.LONGEST_LINE,
+}
+
+
+@pytest.mark.parametrize("value", _UNREADABLE.values(), ids=_UNREADABLE)
+def test_what_the_program_cannot_read_is_not_sent_and_disturbs_no_other_call(
+    program: Make, value: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program("""
+        first = hear()
+        call = hear()
+        answer(call, name=call['name'])
+        answer(first, name=first['name'])
+        hear()
+    """)
+    said: list[object] = []
+    other = threading.Thread(target=lambda: said.append(_ask(script.link, "first")))
+    other.start()
+    until = time.monotonic() + 5
+    while len(script.told) < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+
+    for _ in range(CRASHES + 1):
+        assert script.link.call("bad", {"a": value}, session="s", within=5.0) is None
+    with pytest.raises(UnsendableError):
+        check({"a": value})
+
+    assert _ask(script.link, "good") == {"name": "good"}
+    other.join(5)
+    assert said == [{"name": "first"}]
+    assert script.starts == 1
+    assert [line["name"] for line in script.told[1:]] == ["first", "good"]
+    assert [record.levelname for record in caplog.records] == ["WARNING"] * (CRASHES + 1)
+
+
+@pytest.mark.parametrize("value", [_nested(DEEPEST - 2), 1.7976931348623157e308, -(10**308), None])
+def test_what_the_program_can_just_read_is_sent(program: Make, value: object) -> None:
+    script = program("call = hear()\nanswer(call, args=call['args'])\n")
+
+    check({"a": value})
+    assert script.link.call("x", {"a": value}, session="s", within=5.0) == {"args": {"a": value}}
+
+
+def test_a_call_ends_when_what_it_asked_back_cannot_be_sent(program: Make) -> None:
+    script = program("""
+        call = hear()
+        say(type='hear', request='', id=call['id'], piece={})
+        cancel = hear()
+        while True:
+            call = hear()
+            answer(call, told=cancel)
+    """)
+
+    def back(_said: dict[str, Any]) -> dict[str, Any]:
+        return {"words": "\ud800"}
+
+    # As after a crash: what it had done until then is not known.
+    assert script.link.call("x", {}, session="s", within=5.0, back=back) == {}
+    assert _ask(script.link) == {"told": {"type": "cancel", "id": "1"}}
+    assert script.starts == 1
+
+
+def test_a_call_the_program_could_not_read_is_as_one_it_does_not_take(
+    program: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program("""
+        call = hear()
+        say(type='tool_result', id=call['id'], result=None, error='unreadable')
+        hear()
+    """)
+
+    assert _ask(script.link) is None
+
+    (record,) = caplog.records
+    assert record.__dict__["event"] == "tools.line.unread"
+    assert record.__dict__["fields"] == {"tool": "x", "error": "unreadable"}
 
 
 @pytest.mark.parametrize(
