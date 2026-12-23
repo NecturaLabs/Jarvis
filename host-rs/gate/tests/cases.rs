@@ -80,6 +80,8 @@ fn happens(request: &mut Request, one: &Value) {
         request.ran(tool, one["args"].as_object().unwrap().clone());
     } else if let Some(words) = one["said"].as_str() {
         request.added(words.into());
+    } else if let Some(files) = one["inspected"].as_array() {
+        request.inspected.extend(files.iter().map(text));
     } else if let Some(words) = one["taken_over"].as_str() {
         request.take_over(words.into(), one["overlap"] == true);
     } else {
@@ -112,8 +114,9 @@ fn request(case: &Value) -> Request {
 
 /// Where a path of the cases leads: there are no links and no other homes.
 fn place(path: &str, request: &Request) -> Option<Value> {
-    let mut spaces = request.heard.iter().flat_map(|heard| &heard.entries);
-    let root = spaces.next().map_or("", |entry| &entry.namespace);
+    let entries = request.heard.iter().flat_map(|heard| &heard.entries);
+    let mut spaces = entries.map(|entry| &*entry.namespace);
+    let root = spaces.find(|space| !space.is_empty()).unwrap_or_default();
     if path.starts_with('~') || root.is_empty() && !path.starts_with('/') {
         return None;
     }

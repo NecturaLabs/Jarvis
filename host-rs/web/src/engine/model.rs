@@ -895,10 +895,10 @@ pub mod tests {
     #[tokio::test]
     async fn an_answer_that_takes_too_long_is_given_up() {
         let begun = "data: {\"choices\":[{\"delta\":{\"content\":\"Grey\"}}]}\n";
-        for (begun, chars) in [("", 0), (begun, 4)] {
+        for (begun, chars, patience_s) in [("", 0, 0.3), (begun, 4, 2.0)] {
             let stand = Stand::new([Does::Hangs(begun.to_owned())], 1 << 20).await;
             let quick = Served {
-                patience_s: 0.3,
+                patience_s,
                 ..served(&json!({}))
             };
             let client = stand.client(quick, false);

@@ -81,3 +81,54 @@ fn nothing_goes_on_without_a_question_that_was_asked() {
     assert_eq!(check.work.task, Task::default());
     let _: Map<String, Value> = check.metrics;
 }
+
+fn at(words: &str) -> Now<'_> {
+    Now {
+        words,
+        cancelled: false,
+        left_s: 60.0,
+        clock_s: 0.0,
+    }
+}
+
+fn says(fields: &Value) -> Reply {
+    let function = json!({"name": "workspace_intent", "arguments": fields.to_string()});
+    Reply::Said(json!({
+        "finish_reason": "tool_calls", "content": null,
+        "tool_calls": [{"type": "function", "function": function}],
+    }))
+}
+
+#[test]
+fn a_second_call_is_not_let_through_while_the_model_is_asked() {
+    let mut check = Check::new(Work::default(), &[], ("", ""), 600.0);
+    let now = at("Only look. Change nothing.");
+    assert!(matches!(check.begin(&now), Step::TakeTurn));
+    assert!(matches!(check.begin(&now), Step::TakeTurn));
+    assert!(matches!(check.turn(&now, |_| false), Step::Ask { .. }));
+    assert!(matches!(check.begin(&now), Step::TakeTurn));
+    assert!(matches!(check.turn(&now, |_| false), Step::Ask { .. }));
+    let answer = says(&json!({"label": "READ", "no_changes": true}));
+    let done = check.answered(&answer, &now, |_| false);
+    assert!(matches!(done, Step::Done(label) if label == "READ"));
+    // What was decided about these words holds, and the model is not asked again.
+    assert!(matches!(check.begin(&now), Step::Done(label) if label == "READ"));
+    assert!(check.work.task.is("no_changes"));
+}
+
+#[test]
+fn a_folder_is_found_in_the_longest_words() {
+    let work = Work {
+        root: "/workspace".into(),
+        ..Work::default()
+    };
+    let mut check = Check::new(work, &[], ("", ""), 600.0);
+    let words = format!("{}Fix it in shop.", "a ".repeat(400_000));
+    let now = at(&words);
+    check.begin(&now);
+    check.turn(&now, |_| false);
+    let answer = says(&json!({"label": "CHANGE", "project": "shop"}));
+    check.answered(&answer, &now, |_| false);
+    assert_eq!(check.work.project(), "shop");
+    assert!(!check.work.in_project("other/config.json"));
+}

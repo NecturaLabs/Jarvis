@@ -443,6 +443,8 @@ impl Target<'_> {
 
     /// Adds to a file in the encoding that it is in.
     fn append(&self, content: &str, most: u64) -> Result<(), No> {
+        let alone = self.at.alone();
+        let _alone = alone.map_err(|why| told(why, self.shown))?;
         let mut file = match self.open(OFlags::RDWR | OFlags::APPEND) {
             Err(No::System(error)) if error.kind() == io::ErrorKind::NotFound => {
                 return self.fill_new(content.as_bytes());

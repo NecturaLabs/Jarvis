@@ -72,6 +72,7 @@ MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = f" {contract.TEXTS['transcript']['cut']}"
 UNREAD = contract.TEXTS["transcript"]["unread"]
 MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line cannot be read again
+LONGEST_LINE = 64 * 1024 * 1024  # of ours; a sandboxed tool can put any other in a profile's folder
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
 SEARCH_BYTES = 64 * 1024 * 1024  # what one search reads at most, newest first
@@ -471,18 +472,24 @@ def _private_folder(folder: Path) -> None:
 
 
 def _last_line(fd: int, size: int) -> bytes:
-    """Return the file's last line without its newline, read back from the end a piece at a time."""
+    """Return the file's last line without its newline, read back from the end a piece at a time.
+
+    Nothing when it is longer than any line of ours.
+    """
     end = size - 1 if os.pread(fd, 1, size - 1) == b"\n" else size
-    tail = b""
+    parts = list[bytes]()  # the last one first
     at = end
     while at > 0:
+        if end - at >= LONGEST_LINE:
+            return b""
         start = max(0, at - TAIL_BYTES)
-        tail = os.pread(fd, at - start, start) + tail
+        part = os.pread(fd, at - start, start)
         at = start
-        newline = tail.rfind(b"\n")
+        newline = part.rfind(b"\n")
+        parts.append(part[newline + 1 :])
         if newline >= 0:
-            return tail[newline + 1 :]
-    return tail
+            break
+    return b"".join(reversed(parts))
 
 
 def _last_uuid(fd: int) -> str | None:

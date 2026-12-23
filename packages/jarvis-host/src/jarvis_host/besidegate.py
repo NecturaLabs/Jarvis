@@ -41,8 +41,9 @@ class BesideGate:
         """Compare later: `refused` is what Python answered, None for a call that may run."""
         with self._lock:
             if self._thread is None:
-                self._thread = threading.Thread(target=self._go_on, name="gate", daemon=True)
-                self._thread.start()
+                thread = threading.Thread(target=self._go_on, name="gate", daemon=True)
+                thread.start()  # the next call tries again when there is no room for one now
+                self._thread = thread
         try:
             self._asked.put_nowait((asked, "" if refused is None else refused.text))
         except queue.Full:

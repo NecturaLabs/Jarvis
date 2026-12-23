@@ -29,6 +29,9 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
 - **What is missing, unknown or unreadable is refused.** Each field must be there, also when it is empty. A call without a
   request is refused, while Python still runs one, as only tests make such calls. So is one with a number of 2⁶³ or
   more among its arguments, which Rust could take for another number and Python compares as it is.
+- Where a path leads is told once for each call, with Jarvis's own folder. A text whose files are in another folder is
+  compared in full with a path that names no folder, which can refuse more than Python does.
+- Rust knows the characters of Unicode 17, and Python 3.14 those of Unicode 16. Each reads a newer sign in its own way.
 - Every list, length and sentence is in `contracts/gate.json`, and both languages read it.
 - `contracts/cases/gate.json` and `gate_web.json` hold what must come of a call. `tests/rust_gate.py` asks both languages
   about random calls and reports each difference.

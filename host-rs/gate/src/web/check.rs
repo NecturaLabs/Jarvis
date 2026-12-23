@@ -200,7 +200,8 @@ impl Check {
             .retain(|key, _| lists(&FACTS.web.kept, key));
     }
 
-    /// Begins to find out what the words allow. Another call while one is under way starts again.
+    /// Begins to find out what the words allow. Another call while one is under way starts again: the
+    /// answer to a question asked before is then not given to [`Check::answered`].
     pub fn begin(&mut self, now: &Now) -> Step {
         (self.rounds, self.asking) = (0, None);
         self.round(now)
@@ -222,7 +223,6 @@ impl Check {
         self.added();
         self.work.task.set("words", now.words);
         self.work.task.set("scope", UNFINISHED);
-        self.decided = Some((now.words.into(), UNFINISHED.into()));
         self.note("timeout");
         self.metrics.insert("finish".into(), "interrupted".into());
         self.asking = Some(Asking {

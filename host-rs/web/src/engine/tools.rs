@@ -15,9 +15,9 @@ use jarvis_contracts::{Json, TEXTS};
 use jarvis_tools_web::{service::json as read_json, wire::Later};
 use serde_json::{Map, Value, json};
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     task::JoinHandle,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 use super::sandbox::{Engine, Input, Lines};
@@ -27,7 +27,13 @@ const SAID: Json = TEXTS.at("tools");
 const STARTS: Duration = Duration::from_secs(60);
 /// It is killed when it does not end by itself.
 const ENDS: Duration = Duration::from_secs(1);
+/// To write what still waits, and to end, once nobody needs it any more.
+const CLOSES: Duration = Duration::from_secs(2);
 const LONGEST_LINE: usize = 16 * 1024 * 1024;
+/// Bytes of the lines passed on that nobody took yet. No more is read until there is room.
+const ROOM: usize = LONGEST_LINE;
+/// What a short line counts at least: read, it takes more than its bytes.
+const LEAST: usize = 1024;
 /// Calls of one request.
 const MOST_WAITING: usize = 8;
 
@@ -53,9 +59,22 @@ pub enum Said {
         result: Object,
     },
     /// A line about its work, not checked yet.
-    Relayed(Object),
+    Relayed(Relayed),
     /// What `finish` came to. `None` when it ended first.
     Finished(Option<Object>),
+}
+
+/// A line that takes room until it is dropped.
+#[derive(Debug)]
+pub struct Relayed {
+    pub line: Object,
+    _room: OwnedSemaphorePermit,
+}
+
+impl PartialEq for Relayed {
+    fn eq(&self, other: &Self) -> bool {
+        self.line == other.line
+    }
 }
 
 /// A call of the engine.
@@ -107,6 +126,8 @@ pub fn named(tools: &Value, only_acting: bool) -> HashSet<String> {
 #[derive(Default)]
 struct Open {
     calls: HashMap<String, String>,
+    /// How often it was asked how its work went, and did not say so yet.
+    finishes: usize,
     /// It ended: what is asked now gets no answer.
     is_gone: bool,
 }
@@ -150,10 +171,15 @@ impl Shared {
     }
 }
 
+/// A line for the program, and the place of an answer until that is written.
+type Line = (Value, Option<OwnedSemaphorePermit>);
+
 /// The program while it runs.
 struct Host {
     /// Its input ends when this is dropped.
-    lines: mpsc::UnboundedSender<Value>,
+    lines: mpsc::UnboundedSender<Line>,
+    /// Says that nobody needs it any more.
+    closes: Option<oneshot::Sender<()>>,
     reads: JoinHandle<()>,
     /// What it offers, once it is ready.
     ready: Option<oneshot::Receiver<Object>>,
@@ -237,16 +263,20 @@ impl Tools {
             let engine = (self.starts)().await.map_err(|_| NoTools)?;
             let (lines, to_write) = mpsc::unbounded_channel();
             let (is_ready, ready) = oneshot::channel();
-            let _ = lines.send(self.setup.clone().into());
+            let _ = lines.send((self.setup.clone().into(), None));
+            let (closes, closed) = oneshot::channel();
             let reader = Reader {
                 shared: self.shared.clone(),
                 lines: lines.downgrade(),
                 is_ready: Some(is_ready),
                 was_asked: false,
+                answers: Arc::new(Semaphore::new(1)),
+                room: Arc::new(Semaphore::new(ROOM)),
             };
             self.host = Some(Host {
                 lines,
-                reads: tokio::spawn(run(engine, to_write, reader)),
+                closes: Some(closes),
+                reads: tokio::spawn(run(engine, to_write, closed, reader)),
                 ready: Some(ready),
             });
         }
@@ -255,7 +285,7 @@ impl Tools {
 
     fn write(&self, line: Value) {
         if let Some(host) = &self.host {
-            let _ = host.lines.send(line);
+            let _ = host.lines.send((line, None));
         }
     }
 
@@ -363,11 +393,13 @@ impl Tools {
         site: bool,
     ) -> Result<(), NoTools> {
         self.warm().await?;
+        self.shared.open().finishes += 1;
         self.write(json!({"finish": reply, "complete": is_complete, "site": site}));
         Ok(())
     }
 
-    /// Ends the program, and with its sandbox all it started.
+    /// Ends the program, and with its sandbox all it started: by force when it does not take what waits
+    /// for it.
     pub async fn close(&mut self) {
         self.write(json!({"stop": true}));
         let Some(mut host) = self.host.take() else {
@@ -377,6 +409,9 @@ impl Tools {
             &mut host.lines,
             mpsc::unbounded_channel().0,
         ));
+        if let Some(closes) = host.closes.take() {
+            let _ = closes.send(());
+        }
         let _ = (&mut host.reads).await;
     }
 }
@@ -388,7 +423,8 @@ async fn run(
         output,
         keeper,
     }: Engine,
-    to_write: mpsc::UnboundedReceiver<Value>,
+    to_write: mpsc::UnboundedReceiver<Line>,
+    closed: oneshot::Receiver<()>,
     mut reader: Reader,
 ) {
     let mut output = output;
@@ -398,10 +434,15 @@ async fn run(
         tokio::pin!(writes);
         let reads = reader.reads(&mut output);
         tokio::pin!(reads);
+        let is_late = async {
+            let _ = closed.await;
+            sleep(CLOSES).await;
+        };
         tokio::select! {
             is_well = &mut reads => is_well,
             // Its input is at its end, or closed: it has a moment to say the last of it.
             is_well = &mut writes => is_well && timeout(ENDS, reads).await.unwrap_or(false),
+            () = is_late => false,
         }
     };
     drop(output);
@@ -411,8 +452,8 @@ async fn run(
 }
 
 /// Writes the lines to the program. Returns false when it does not take them.
-async fn writes(mut input: Input, mut lines: mpsc::UnboundedReceiver<Value>) -> bool {
-    while let Some(line) = lines.recv().await {
+async fn writes(mut input: Input, mut lines: mpsc::UnboundedReceiver<Line>) -> bool {
+    while let Some((line, _place)) = lines.recv().await {
         let line = format!("{line}\n");
         match input.write(line.as_bytes()).await {
             Ok(()) => {}
@@ -425,10 +466,14 @@ async fn writes(mut input: Input, mut lines: mpsc::UnboundedReceiver<Value>) -> 
 
 struct Reader {
     shared: Arc<Shared>,
-    lines: mpsc::WeakUnboundedSender<Value>,
+    lines: mpsc::WeakUnboundedSender<Line>,
     is_ready: Option<oneshot::Sender<Object>>,
     /// Whether it asked if a site is complete. It may once: each time costs a question to the model.
     was_asked: bool,
+    /// The place for the one answer that may wait to be written.
+    answers: Arc<Semaphore>,
+    /// What the lines passed on may take.
+    room: Arc<Semaphore>,
 }
 
 impl Reader {
@@ -444,18 +489,21 @@ impl Reader {
                 return false;
             };
             if let Value::Object(message) = message {
-                self.line(message).await;
+                self.line(message, line.len()).await;
             }
         }
     }
 
-    fn answer(&self, answer: Value) {
+    /// Nothing more is read while an answer waits: a program that asks and does not read would fill the
+    /// memory.
+    async fn answer(&self, answer: Value) {
+        let place = self.answers.clone().acquire_owned().await.ok();
         if let Some(lines) = self.lines.upgrade() {
-            let _ = lines.send(answer);
+            let _ = lines.send((answer, place));
         }
     }
 
-    async fn line(&mut self, mut message: Object) {
+    async fn line(&mut self, mut message: Object, size: usize) {
         let object = |value: Value| match value {
             Value::Object(value) => value,
             _ => Object::new(),
@@ -470,26 +518,38 @@ impl Reader {
             self.shared
                 .ended(question.as_str().unwrap_or_default(), result);
         } else if let Some(finished) = message.remove("finished") {
-            let _ = self
-                .shared
-                .said
-                .send(Said::Finished(Some(object(finished))));
+            let left = self.shared.open().finishes.checked_sub(1);
+            let Some(left) = left else {
+                return; // nobody asked
+            };
+            self.shared.open().finishes = left;
+            let finished = Said::Finished(Some(object(finished)));
+            let _ = self.shared.said.send(finished);
         } else if message.contains_key("scope") {
             let (label, task) = self.shared.answers.scope().await;
-            self.answer(json!({"scoped": {"label": label, "task": task}}));
+            self.answer(json!({"scoped": {"label": label, "task": task}}))
+                .await;
         } else if let Some(reply) = message.get("verify") {
             let reply = reply.as_str().unwrap_or_default();
             let is_complete = !std::mem::replace(&mut self.was_asked, true)
                 && self.shared.answers.is_complete(reply).await;
-            self.answer(json!({"verified": is_complete}));
+            self.answer(json!({"verified": is_complete})).await;
         } else if let Some(asked) = message.get("leaves") {
             let asked = asked.as_array().into_iter().flatten();
             let named =
                 asked.map(|one| one.as_str().map_or_else(|| one.to_string(), str::to_owned));
             let left = self.shared.answers.follow(named.collect()).await;
-            self.answer(json!({"left": left}));
+            self.answer(json!({"left": left})).await;
         } else if !message.is_empty() {
-            let _ = self.shared.said.send(Said::Relayed(message));
+            let takes = u32::try_from(size.clamp(LEAST, ROOM)).unwrap_or(u32::MAX);
+            let room = self.room.clone().acquire_many_owned(takes).await;
+            if let Ok(_room) = room {
+                let line = Relayed {
+                    line: message,
+                    _room,
+                };
+                let _ = self.shared.said.send(Said::Relayed(line));
+            }
         }
     }
 }
@@ -521,6 +581,10 @@ mod tests {
 
     /// Tools that a shell script stands in for.
     fn tools(script: &str) -> (Tools, UnboundedReceiver<Said>) {
+        tools_of(script, Arc::new(Server))
+    }
+
+    fn tools_of(script: &str, server: Arc<dyn Answers>) -> (Tools, UnboundedReceiver<Said>) {
         let script = script.to_owned();
         let starts: Starts = Box::new(move || {
             let command = ["/bin/sh", "-c", &script].map(Into::into);
@@ -529,7 +593,7 @@ mod tests {
         });
         let (said, comes) = mpsc::unbounded_channel();
         let setup = json!({"words": "herons"}).as_object().unwrap().clone();
-        let mut tools = Tools::new(starts, setup, Arc::new(Server), said);
+        let mut tools = Tools::new(starts, setup, server, said);
         let tool = |name: &str, effect: bool| json!({"effect": effect, "schema": {"function": {"name": name}}});
         tools.offer(&json!([
             tool("web_search", false),
@@ -578,7 +642,7 @@ mod tests {
 
     async fn echoed(comes: &mut UnboundedReceiver<Said>) -> Value {
         match next(comes).await {
-            Said::Relayed(mut line) => line.remove("told").unwrap(),
+            Said::Relayed(mut told) => told.line.remove("told").unwrap(),
             other => panic!("{other:?}"),
         }
     }
@@ -725,6 +789,78 @@ mod tests {
                 assert_eq!(next(&mut comes).await, ended("q2", over));
             }
         }
+    }
+
+    /// Its answers are longer than a pipe takes.
+    struct Long;
+
+    impl Answers for Long {
+        fn scope(&self) -> Later<'_, (String, Object)> {
+            Box::pin(async { ("x".repeat(1 << 18), Object::new()) })
+        }
+
+        fn is_complete<'a>(&'a self, _reply: &'a str) -> Later<'a, bool> {
+            Box::pin(async { false })
+        }
+
+        fn follow(&self, _addresses: Vec<String>) -> Later<'_, Vec<String>> {
+            Box::pin(async { vec![] })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_program_that_does_not_read_its_answers_is_not_read_on() {
+        const ASKS: &str = r#"for i in 1 2 3; do echo '{"scope": 1}'; done; echo '{"told": 1}'"#;
+        let (mut tools, mut comes) =
+            tools_of(&format!("{ASKS}; exec cat >/dev/null"), Arc::new(Long));
+        tools.warm().await.unwrap();
+        assert_eq!(echoed(&mut comes).await, 1);
+
+        let (mut tools, mut comes) = tools_of(&format!("{ASKS}; exec sleep 60"), Arc::new(Long));
+        tools.warm().await.unwrap();
+        let more = timeout(Duration::from_secs(1), comes.recv()).await;
+        assert!(more.is_err(), "it was read on: {more:?}");
+    }
+
+    #[tokio::test]
+    async fn a_program_that_reads_slowly_holds_up_nobody_at_the_end() {
+        let (mut tools, mut comes) =
+            tools(r#"echo '{"told": 1}'; while sleep 0.5; do head -c 100000 > /dev/null; done"#);
+        tools.warm().await.unwrap();
+        echoed(&mut comes).await;
+        for _ in 0..100 {
+            tools.added(&"x".repeat(100_000));
+        }
+        let closed = timeout(Duration::from_secs(20), tools.close()).await;
+        assert!(closed.is_ok());
+        assert_eq!(next(&mut comes).await, Said::Finished(None));
+    }
+
+    #[tokio::test]
+    async fn lines_that_nobody_takes_do_not_pile_up() {
+        let (mut tools, mut comes) = tools(
+            r#"echo '{"finished": {}}'; exec awk 'BEGIN { for (i = 1; ; i++) print "{\"told\": " i "}" }'"#,
+        );
+        tools.warm().await.unwrap();
+        let mut waits = 0;
+        while comes.len() > waits || waits == 0 {
+            waits = comes.len();
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
+        assert_eq!(waits, ROOM / LEAST);
+        // It goes on where it was as they are taken, and nobody asked what its work came to.
+        for number in 1..=2 * u64::try_from(waits).unwrap() {
+            assert_eq!(echoed(&mut comes).await, number);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_that_is_too_long_ends_the_program() {
+        let (mut tools, mut comes) = tools(
+            r#"printf '{"told": "'; head -c 17000000 /dev/zero | tr '\0' x; echo '"}'; exec sleep 60"#,
+        );
+        tools.warm().await.unwrap();
+        assert_eq!(next(&mut comes).await, Said::Finished(None));
     }
 
     #[tokio::test]
