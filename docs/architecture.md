@@ -40,7 +40,7 @@ Paths are relative to either Python package.
   (ADR 0070), `jarvis-tools` (ADR 0072).
 - `client/`: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py`, `office.py`, `sought.py`; in Rust: `rustdocuments.py`.
-  `research.py`: lookups.
+  `research.py`.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
   `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
   `wake_listen.py`: wake words (ADR 0062).
