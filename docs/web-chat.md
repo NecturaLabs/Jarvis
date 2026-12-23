@@ -61,7 +61,7 @@ running while the server restarts. `jarvisctl doctor` says whether the program c
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
 holds the address alone: people can sign in and read their chats, and every message is told that Jarvis is
 under maintenance. The log and `jarvisctl doctor` name the cause, the doctor also the repair. A request that was cut then goes on
-once the program runs again. `server = "python"` under
+once the program runs again, unless it was stopped meanwhile. `server = "python"` under
 `[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) has the same effect, and the doctor fails on it.
 
 With `start = "rust"` there, `jarvis-web` starts first and the Python server behind it. When one of the two ends, so does the

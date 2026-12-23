@@ -11,7 +11,7 @@ from jarvis import config, contract
 from jarvis.transcript import SESSION_ID
 from jarvis_host.webchat.chaterrors import ChatBusyError, ChatStoppedError
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
-from jarvis_host.webchat.runs import ProfileLease, Run
+from jarvis_host.webchat.runs import ProfileLease, Run, write_private
 from jarvis_host.webchat.stopped_turns import keep_waiting
 from jarvis_host.webchat.store import chat_id
 from jarvis_host.webchat.wire import CHECKPOINT_VERSION, ENGINE_CHECKPOINT, clean_checkpoint
@@ -60,6 +60,23 @@ def take_stop(folder: Path, request: str) -> bool:
         return False
     stop.unlink(missing_ok=True)
     return True
+
+
+def stop_cut(folder: Path, request: str, chat: str) -> bool:
+    """Stop the requests that wait on disk for the program; return whether one has either name.
+
+    Whoever takes them up next saves what they did and does not go on (`_noted_stop`).
+    """
+    stopped = False
+    for file in folder.glob("*.json"):
+        of_chat, _, of_request = file.stem.partition(".")
+        if (request and of_request == request) or (chat and of_chat == chat):
+            try:
+                write_private(file.with_suffix(".stopped"), b"")
+            except OSError:
+                file.unlink(missing_ok=True)  # sooner lost than done against someone's will
+            stopped = True
+    return stopped
 
 
 def wait_ended(ended: Callable[[float], bool], stop: threading.Event, wait_s: float) -> None:
@@ -276,7 +293,7 @@ def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resum
 
 
 def _noted_stop(file: Path) -> bytes | None:
-    """Return how the Rust program was asked to stop this run (`host-rs/web/src/runs/run.rs`)."""
+    """Return how this run was stopped (`stop_cut`, and `host-rs/web/src/runs/run.rs`)."""
     try:
         return file.with_suffix(".stopped").read_bytes()
     except FileNotFoundError:

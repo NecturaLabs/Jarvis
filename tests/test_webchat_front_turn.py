@@ -155,7 +155,11 @@ def _names_chats() -> bool:
 
 @contextmanager
 def _serving(
-    root: Path, *, who: str = "owner", videos: VideoHost | None = None
+    root: Path,
+    *,
+    who: str = "owner",
+    videos: VideoHost | None = None,
+    before: Side | None = None,
 ) -> Generator[_Serves]:
     with pytest.MonkeyPatch.context() as patch, Strata() as model:
         model.scope = allows("CHANGE")
@@ -165,7 +169,7 @@ def _serving(
         patch.setattr(turn_front, "SCOPED", False)  # no systemd in a test
         patch.delattr(type(sandbox), "reply")  # only the program answers here
         state = root / "state"
-        with serving(state, rust=True, model=model.model, sandbox=sandbox) as side:
+        with serving(state, rust=True, model=model.model, sandbox=sandbox, before=before) as side:
             try:
                 yield _Serves(side, model, root, who)
             finally:
@@ -492,6 +496,31 @@ def test_without_the_program_nothing_is_answered_and_what_was_cut_waits_for_it(
     # The file of a request goes just after its page heard the end.
     assert wait_until(lambda: waiting() == [page.request]), waiting()
     assert not server.keeps(page.request)
+
+
+@pytest.mark.parametrize("by", ["request", "chat"])
+def test_what_was_cut_can_be_stopped_while_the_program_is_away(tmp_path: Path, by: str) -> None:
+    with _serving(tmp_path) as server, pytest.MonkeyPatch.context() as patch:
+        patch.setattr(front, "CRASHES", 1)
+        assert server.side.front is not None
+        server.model.answers = [_runs("echo begun > begun.txt; sleep 30")]
+        with server.page() as page:
+            page.until("step", kind="tool")
+            assert wait_until((server.workspace / "begun.txt").exists)
+            os.kill(server.side.front.pid, signal.SIGKILL)
+        assert wait_until(lambda: server.side.site.chat.keeper is None)
+        named = {"request": page.request} if by == "request" else {"chat": page.chat}
+        assert server.posts("/api/stop", {"chat": "f" * 32}) == {"stopped": False}
+        assert server.posts("/api/stop", named) == {"stopped": True}
+        kept = server.side.site.root / "runs" / server.profile
+        assert not list(kept.glob("*.stop")), "it is no stop of a message that may still come"
+    with _serving(tmp_path, before=server.side) as again:
+        # The next program does not go on with it, and its chat says so.
+        assert wait_until(lambda: not list(kept.iterdir())), list(kept.iterdir())
+        assert again.keeps(page.request)
+        assert not again.model.asked
+        chat = again.gets(f"/api/chat?chat={page.chat}", "owner").json()
+        assert chat["messages"][1]["stopped"] is True
 
 
 # Nobody has such a host, and no server is asked for one.

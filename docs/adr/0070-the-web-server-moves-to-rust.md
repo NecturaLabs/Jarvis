@@ -508,7 +508,8 @@ changed and tested together, and only the Rust one was in use.
 
 - **Without a usable `jarvis-web`** the Python server still holds the address, so people can sign in and read their chats. A
   message is told that Jarvis is under maintenance.
-- **A request that was cut** waits on disk until the program runs again. Python takes up none of the engine's.
+- **A request that was cut** waits on disk until the program runs again. Python takes up none of the engine's. A stop is
+  noted beside it, so the program does not go on with it.
 - **`jarvisctl doctor` fails** without the program, and for `[webchat] server = "python"`, and names the repair.
 - **The tools beside the engine stay in Python,** in their own sandbox (`toolhost.py`).
 - **The shared cases stay** (`contracts/cases/web_engine.json`, `gate_web.json`). Rust is held to all of them, Python to those of
