@@ -56,7 +56,8 @@ cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir h
 `jarvisctl webchat serve` starts the program itself and ends it. The one built in the checkout is used only while
 it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
 `jarvisctl update --apply` brings a new one, also after a `git pull`, or you run the command above. Then restart the
-server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
+server. After a `git pull` restart the speech service, too (`systemctl --user try-restart jarvis-speech`): it keeps
+running while the server restarts. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
 serves the address alone. The log names each of these. To have it serve alone always, set `server = "python"` under
 `[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and restart the server.
