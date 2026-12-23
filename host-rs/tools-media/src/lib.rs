@@ -41,7 +41,6 @@ pub struct Media {
     downloading: Arc<Semaphore>,
     /// Held for reading by whatever is not over yet.
     working: Arc<RwLock<()>>,
-    units: AtomicU64,
 }
 
 /// Why a call has no answer.
@@ -96,7 +95,6 @@ impl Media {
             program: program.into().into(),
             downloading: Arc::new(Semaphore::new(1)),
             working: Arc::default(),
-            units: AtomicU64::new(0),
         }
     }
 
@@ -110,11 +108,24 @@ impl Media {
         self.working.clone().read_owned().await
     }
 
-    /// A name for a scope that no other has.
-    fn unit(&self, what: &str) -> String {
-        let number = self.units.fetch_add(1, Ordering::Relaxed);
+    /// A name for a scope that no other has, also not one of another `Media` in this process.
+    fn unit(what: &str) -> String {
+        static UNITS: AtomicU64 = AtomicU64::new(0);
+        let number = UNITS.fetch_add(1, Ordering::Relaxed);
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let since = since.map_or(0, |since| since.as_millis());
         format!("jarvis-{what}-{}-{since}-{number}", std::process::id())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The end of one scope would be the end of its namesake.
+    #[test]
+    fn no_two_scopes_have_one_name() {
+        let names: std::collections::HashSet<_> = (0..1000).map(|_| Media::unit("test")).collect();
+        assert_eq!(names.len(), 1000);
     }
 }

@@ -210,6 +210,7 @@ fn main() -> anyhow::Result<ExitCode> {
         runner: Arc::new(relay),
         pc,
         program: "/proc/self/exe".into(),
+        log: None,
     };
     jarvis_tools::serve(place, |_| Ok(Arc::new(relay)))?;
     Ok(ExitCode::SUCCESS)

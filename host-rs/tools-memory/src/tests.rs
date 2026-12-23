@@ -241,6 +241,23 @@ fn a_recall_ends_when_the_request_goes_on_without_it() {
     assert_eq!(days(), 1);
 }
 
+/// The request then says that it goes on without it, and not that the memories cannot be read.
+#[test]
+fn a_recall_of_a_busy_file_ends_with_its_time() {
+    let (_folder, setting) = place();
+    save(&setting, "The bike is red.");
+    let file = setting["file"].as_str().unwrap();
+    let busy = rusqlite::Connection::open(file).unwrap();
+    busy.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    for part in 0..30 {
+        // SQLite waits for whole milliseconds, so what is over them matters.
+        let until = Until::after(Duration::from_micros(20_000 + part * 33));
+        let args = json!({"words": "What colour is the bike?", "outside": false, "until": until});
+        let said = asked(RECALL, args, Value::Null, json!("owner"), &setting);
+        assert_eq!(said["failed"]["kind"], "stopped", "{said}");
+    }
+}
+
 #[test]
 fn a_call_that_cannot_be_read_is_not_answered() {
     let (_folder, setting) = place();
