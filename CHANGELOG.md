@@ -45,10 +45,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say. Each group has a switch
   under `[tools]`, and `"python"` there gives it back to Python: `pc`, `desktop`, `commands`, `processes`, `memory`,
   `schedule`, `artifacts`, `documents`, `calculate`, `guides` and `about`. Without the program Python does its work, but
-  for the pages of reports and the health of your drives. The voice service takes about 8 MB more memory when idle and
-  about 13 MB more once it has used every group.
+  for the pages of reports and the health of your drives. The voice service takes about 2 MB more memory of its own
+  when idle and about 6 MB more once most groups were used.
 - `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
-- An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
+- An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on. When that
+  call was to change something, Jarvis says that it may or may not have been done, and does not do it again.
 - `jarvis-tools` lists, reads, searches and writes your files, within the same folders and with the same files kept
   shut.
 - `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens your programs,

@@ -114,15 +114,18 @@ acp` and `jarvisctl -p` were played with both sides: the model was offered the s
 health of the drives, which only Rust reads (`tests/test_tools_default.py`).
 
 - **What happens without the program stays as each group decided.** What only reads is done again by Python; a change that
-  the program had is never made twice.
+  the program had is never made twice. An answer in a form that Python does not know counts as none (`jsonutil.answered`): a
+  front end that runs for days can meet a program that was built after it.
 - **Shell commands, reminders and videos have a program each.** A file or window that hangs ends the program that was asked,
   and a command, a due reminder or a long download must not end with it.
 - **Text that others wrote stays marked when nobody knows what came of a call.** The model is then told what the call was,
   and a window's title in that is not Jarvis's own word (`UncertainOutcomeError.origin`).
-- **In Jarvis Web** the program takes over artifacts and documents, inside the request's sandbox. The other groups there
-  move with the server's own turn.
-- On one PC on 2026-12-23 the voice service took 59 MB of its own before and 67 MB after when idle, and 60 and 74 MB once each tool
-  had run. Starting the program took 6 to 30 ms, and calls took as long as in Python or less, but for some that already took under 2 ms.
+- **In Jarvis Web** the program takes over artifacts and documents, inside the request's sandbox. While Python serves or
+  answers there, it also looks up an account's memories for a request and for the Memories page. The other groups move
+  with the server's own turn.
+- On one PC on 2026-12-23 the voice service had 59 MB of its own before and 61 MB after when idle, and 61 and 66 MB once most
+  tools had run, with two programs. The programs share their file, about 9 MB of which is then in memory. Starting one
+  took 6 to 30 ms, and calls took as long as in Python or less, but for some that already took under 2 ms.
 
 ## Related
 
