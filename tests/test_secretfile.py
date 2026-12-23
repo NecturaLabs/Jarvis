@@ -77,13 +77,12 @@ def test_a_secret_that_is_not_text_is_an_error_of_the_documented_kind(tmp_path: 
 def test_a_folder_in_a_secrets_place_is_refused_and_leaves_nothing_open(tmp_path: Path) -> None:
     folder = tmp_path / "token"
     folder.mkdir(mode=0o700)
-    before = open_files.count()
 
     for _ in range(5):
         with pytest.raises(PermissionError, match="regular file"):
             read_private(folder)
 
-    assert open_files.count() == before
+    assert not open_files.under(tmp_path)
 
 
 def test_a_missing_secret_reads_as_none(tmp_path: Path) -> None:

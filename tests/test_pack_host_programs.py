@@ -49,6 +49,8 @@ def test_the_digest_of_a_commit_is_the_one_of_its_checkout(tmp_path: Path, git: 
     """An update works it out from `git archive`, a build from the checkout."""
     packed = tmp_path / "sources.tar"
     folders = ("host-rs", "cli-rs", "contracts")
+    # A file that was only touched counts as changed until git has looked at it again.
+    subprocess.run([git, "-C", str(ROOT), "update-index", "-q", "--refresh"], check=False)
     tree = subprocess.run(
         [git, "-C", str(ROOT), "stash", "create"], capture_output=True, text=True, check=True
     ).stdout.strip()
