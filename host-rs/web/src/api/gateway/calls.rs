@@ -440,7 +440,7 @@ impl Api {
         let question = Question::ModelTurn {
             profile: &caller.computer.profile,
             effort: call.effort(),
-            computer: &caller.computer.id,
+            computer: Some(&caller.computer.id),
             words: &call.words,
         };
         let turn = tokio::select! {

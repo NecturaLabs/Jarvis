@@ -132,6 +132,7 @@ class Strata:
     address: str = ""
     # Answers a question of the web filters, which is no call of a computer.
     judge: Callable[[dict[str, Any]], tuple[int, bytes] | None] = lambda _body: None
+    stop: Callable[[], None] = lambda: None  # turns it off: a connection is refused from then on
 
     @contextmanager
     def serving(self, tls: ssl.SSLContext | None = None) -> Generator[None]:
@@ -142,12 +143,17 @@ class Strata:
             server.socket = tls.wrap_socket(server.socket, server_side=True)
         self.address = f"http{'s' if tls else ''}://127.0.0.1:{server.server_port}/v1"
         threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def stop() -> None:
+            server.shutdown()
+            server.server_close()
+
+        self.stop = stop
         try:
             yield
         finally:
             self.go_on.set()
-            server.shutdown()
-            server.server_close()
+            stop()
 
 
 class _Handler(BaseHTTPRequestHandler):

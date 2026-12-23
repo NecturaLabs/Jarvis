@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::{sync::Semaphore, task::spawn_blocking, time::timeout};
 
-use super::recent::Recent;
+use super::{model::Trouble, recent::Recent};
 use crate::{
     api::{Answer, Api, Halt, Said},
     door::Wanted,
@@ -237,8 +237,6 @@ impl Request for Heard {
 struct Line {
     api: Arc<Api>,
     account: String,
-    computer: String,
-    words: String,
 }
 
 impl Line {
@@ -253,8 +251,8 @@ impl Line {
             .turn(link::Question::ModelTurn {
                 profile: &place,
                 effort: None,
-                computer: &self.computer,
-                words: &self.words,
+                computer: None,
+                words: "",
             })
             .await?;
         let served = Served {
@@ -266,10 +264,11 @@ impl Line {
             patience_s: model.patience().as_secs_f64(),
             is_remote: model.is_remote(),
         };
-        let client = Client::new(Arc::clone(model), served, Box::new(|| false));
-        let answer = client
-            .ask(&Question::of_the_filter(question), &mut |_| ())
-            .await;
+        // One that is off has nobody wait, and the turn is free for others.
+        let is_off = |why: &Trouble| *why == Trouble::Unreached;
+        let client = Client::new(Arc::clone(model), served, Box::new(is_off));
+        let question = Question::of_the_filter(question).pinned();
+        let answer = client.ask(&question, &mut |_| ()).await;
         turn.over().await;
         answer.map_err(|why| anyhow::anyhow!("{why:?}"))
     }
@@ -412,8 +411,6 @@ impl Api {
         let line = Line {
             api: Arc::clone(self),
             account: asker.account.to_owned(),
-            computer: asker.computer.to_owned(),
-            words: words.clone(),
         };
         let heard = Heard {
             words,

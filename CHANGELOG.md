@@ -62,7 +62,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
   holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
-  look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. It signs accounts in at Spotify
+  look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
+  model server off, a look-up that must be checked first is refused at once. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. The Python server
   answers the rest, and everything without the program or with `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for

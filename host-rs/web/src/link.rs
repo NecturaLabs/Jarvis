@@ -193,8 +193,9 @@ pub enum Question<'a> {
     ModelTurn {
         profile: &'a str,
         effort: Option<&'a str>,
-        /// The computer's look-ups are judged by these words of its user (ADR 0079).
-        computer: &'a str,
+        /// The computer's look-ups are judged by these words of its user (ADR 0079). A question of the
+        /// judge has no computer: nobody said anything new.
+        computer: Option<&'a str>,
         words: &'a str,
     },
     /// A place for a large download of an account, also asked with a socket.
