@@ -44,9 +44,6 @@ from typing import TYPE_CHECKING, Any, Self
 
 from jarvis import contract, wording
 from jarvis.operations import (
-    REMEMBERED_LISTING,
-    REMEMBERED_OWN,
-    REMEMBERED_PRIVATE,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -96,12 +93,11 @@ FENCED: int = _FACTS["fence"]["failed"]  # the exit status when nothing ran for 
 _ENDS: dict[str, str] = contract.SHELL["said"]
 CHANGED = _SAID["changed"]
 NOT_STARTED = _ENDS["not_started"]
-OUTSIDE_TEXT = "text from off this PC came into this request or the conversation it remembers"
+OUTSIDE_TEXT = _SAID["outside_text"]
 # Outside text that does not make a command serious: the PC's own (the owner's files, command
 # output, listings, skills), now or remembered (the owner's choice, 2026-12-02, ADR 0033).
 OWN_TEXT = frozenset(
-    {origin.value for origin in ON_THE_PC}
-    | {REMEMBERED_OWN, REMEMBERED_LISTING, REMEMBERED_PRIVATE}
+    {origin.value for origin in ON_THE_PC} | set(contract.GATE["origins"]["remembered_on_the_pc"])
 )
 # Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command. It waits
 # until the sandbox ends with its parent: its process 1 sees to that and then sleeps. Then it leaves
@@ -332,7 +328,7 @@ class CodingShell:
         That is PC audio (under the owner's grant too), a schedule, or a microphone request PC
         audio played over (#86): nothing asks first (ADR 0041), and a quiet upload is not serious.
         """
-        refuse_unless_owner(current_request(), "run a command", allow_overlap=False)
+        refuse_unless_owner(current_request(), _SAID["action"], allow_overlap=False)
         return args
 
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -348,7 +344,7 @@ class CodingShell:
         command is not spelled out as `pc_shell`'s spoken question is.
         """
         folder = Path(str(args.get("folder", "")))
-        return f"run this command in the project folder {folder.name}: {args.get('command', '')}"
+        return _SAID["summary"].format(name=folder.name, command=args.get("command", ""))
 
     @staticmethod
     def serious(args: dict[str, Any]) -> str:

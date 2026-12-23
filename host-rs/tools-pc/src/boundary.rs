@@ -11,7 +11,7 @@ use std::{
 };
 
 use jarvis_tools_web::text::is_space;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 use crate::{
@@ -49,7 +49,7 @@ static SECRET_PATHS: LazyLock<Vec<(usize, Pattern)>> = LazyLock::new(|| {
 /// All paths are absolute and followed through their links, but `workspace_given`.
 ///
 /// A field that is missing or misspelled is an error: a boundary without its `deny` would open more.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Boundary {
     pub home: PathBuf,

@@ -32,6 +32,8 @@
     "per_message": 4,
     "bytes": 10485760,
     "pixels": 24000000,
+    "pc_pixels": 40000000,
+    "pc_file_bytes": 20971520,
     "side": 2560,
     "png_bytes": 3145728,
     "jpeg_quality": 85,

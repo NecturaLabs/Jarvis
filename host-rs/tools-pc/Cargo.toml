@@ -11,8 +11,10 @@ publish = false
 workspace = true
 
 [dependencies]
+base64 = "=0.23.1"
 fancy-regex = "=0.21.0"
 getrandom = "=0.4.4"
+jarvis-pictures = { path = "../pictures" }
 jarvis-program = { path = "../program" }
 jarvis-system = { path = "../system" }
 jarvis-tools-web = { path = "../tools-web" }

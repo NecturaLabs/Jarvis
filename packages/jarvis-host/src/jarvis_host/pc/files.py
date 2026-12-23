@@ -43,7 +43,6 @@ from typing import TYPE_CHECKING, Any, cast
 from jarvis import contract, operationdata
 from jarvis.files import FolderBusyError, alone_in
 from jarvis.operations import (
-    DATA_WRAP_CHARS,
     FileReference,
     Operation,
     Result,
@@ -83,7 +82,7 @@ MAX_SCANNED: int = _LIMITS[
 MAX_READ_BYTES: int = _LIMITS["read_bytes"]
 KIB = 1024
 # A result's header without its path, its closing line and the agent's wrapper around it.
-HEADROOM = 200 + DATA_WRAP_CHARS
+HEADROOM: int = _LIMITS["headroom"]
 # What one result always holds, however long its path: a few spelled-out brackets, so reading
 # in parts always moves on. Only a path near the longest at the lowest cap makes a result overshoot.
 MIN_ROOM: int = _LIMITS["least_room"]
@@ -343,7 +342,7 @@ class _Search:
             raise _StopError("time")
 
 
-FILE_PICTURE = "the picture file you read"
+FILE_PICTURE: str = contract.FILES["picture"]["name"]
 _PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")
 
 
@@ -370,18 +369,23 @@ def _picture(path: Path, shown: str, data: bytes, info: os.stat_result) -> Resul
     if info.st_size > MAX_FILE_BYTES:
         if text:
             return None
-        msg = f"{shown} is a picture too large to look at ({_size(info.st_size)})."
+        msg = _say("picture", "too_large", shown, size=_size(info.st_size))
         raise FileRefusalError(msg)
     try:
         look = prepare(data, FILE_PICTURE)  # the file's own name is anyone's: only in `said`
     except PictureError as exc:
         if text:
             return None
-        msg = f"{shown} could not be read as a picture: {exc}"
+        msg = _say("picture", "unread", shown, why=exc)
         raise FileRefusalError(msg) from exc
-    said = (
-        f"Picture {path.name} ({_size(info.st_size)}, {look.width} by {look.height} as you see"
-        f" it, changed {_when(info.st_mtime)})."
+    said = _say(
+        "picture",
+        "seen",
+        name=path.name,
+        size=_size(info.st_size),
+        width=look.width,
+        height=look.height,
+        when=_when(info.st_mtime),
     )
     return Result(said, Origin.FILE, look=look)
 
@@ -997,15 +1001,15 @@ class FileOps:
         path = Path(str(args.get("path", "")))
         where = self._said_file(path)
         mode = str(args.get("mode"))
+        mode = mode if mode in {"edit", "replace", "append"} else "create"
+        text = _say("summary", mode, file=where)
         if mode == "edit":
-            return f"change {where}"
-        verb = {"replace": "replace", "append": "add to"}.get(mode, "create")
-        text = f"{verb} {'the file ' if verb == 'create' else ''}{where}"
+            return text
         new = int(args.get("new_folders") or 0) if path.is_absolute() else 0
         if new:
             made = [p.name for p in path.parents[:new]]
-            noun = "folder" if new == 1 else "folders"
-            text += f", making the new {noun} {_listed(made[::-1])}"
+            what = "folder" if new == 1 else "folders"
+            text += _say("summary", what, names=_listed(made[::-1]))
         return text
 
     def _said_file(self, path: Path) -> str:
@@ -1013,14 +1017,15 @@ class FileOps:
 
         Control characters in a name are shown as marks, so a name cannot add a line.
         """
+        within, unnamed = _say("summary", "in"), _say("summary", "unnamed")
         if not path.is_absolute():
-            names = [path.name, *reversed(path.parent.parts)] if path.name else ["a file"]
-            return " in ".join(_printable(name) for name in names)
+            names = [path.name, *reversed(path.parent.parts)] if path.name else [unnamed]
+            return within.join(_printable(name) for name in names)
         folder = self._boundary.show(path.parent).removeprefix("~/")
         if folder == "~":
-            return f"{_printable(path.name)} in your home folder"
+            return _say("summary", "at_home", name=_printable(path.name))
         names = [path.name, *reversed([part for part in folder.split("/") if part])]
-        return " in ".join(_printable(name) for name in names)
+        return within.join(_printable(name) for name in names)
 
     def write_file(self, args: dict[str, Any]) -> Result:
         """Write the bound file, if what was bound still holds.

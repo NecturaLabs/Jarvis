@@ -576,9 +576,8 @@ class AppOps:
                     "workspaces": WORKSPACES,
                 },
                 prepare=self.bind,
-                spoken_summary=lambda a: (
-                    f"open {a.get('app', 'a program')} "
-                    f"{_where(str(a.get('where', DEFAULT_WORKSPACE)))}"
+                spoken_summary=lambda a: _SAID["summary"].format(
+                    name=a["app"], place=_where(str(a.get("where", DEFAULT_WORKSPACE)))
                 ),
             ),
         ]
