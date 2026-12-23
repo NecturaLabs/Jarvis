@@ -18,7 +18,7 @@ from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.config import Config, ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.grounding import workspace_source
-from jarvis.model import Delta, ModelCancelledError, ModelContextError
+from jarvis.model import Delta, ModelCancelledError, ModelContextError, ModelError
 from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
@@ -35,6 +35,7 @@ from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import NAME, CommandNetwork
 from jarvis_host.webchat.engine_receipts import Receipts
+from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_shut import SCRATCH
 from jarvis_host.webchat.engine_tools import Described, HostTools, fingerprint
 from jarvis_host.webchat.engine_turn import read_by_engine
@@ -717,3 +718,51 @@ def test_only_a_refused_artifact_beside_a_site_leaves_the_site_finished(
     assert not limits.beyond_a_site(failed)  # nothing was asked yet
     limits.scope()
     assert limits.beyond_a_site(failed) is beyond
+
+
+@pytest.mark.parametrize(
+    ("limit", "command", "write"),
+    [
+        ({"no_changes": True}, {"ok": True, "read_only": True}, {"ok": False}),
+        ({"no_commands": True}, {"ok": False}, {"ok": True}),
+        (
+            {"only_project": True, "project": "shop"},
+            {"ok": True, "folder": "shop"},
+            {"ok": False},
+        ),
+    ],
+)
+def test_what_the_user_ruled_out_outlasts_a_check_of_added_words_that_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: dict[str, object],
+    command: dict[str, object],
+    write: dict[str, object],
+) -> None:
+    model = with_model(monkeypatch, ListModel([], scope={"label": "CHANGE", **limit}))
+    own = cast("OwnCalls", cast("object", SimpleNamespace(model=model, turn=nullcontext)))
+    request = Request(foreign=False, typed="Look at the title in shop.")
+    limits = RequestLimits(tmp_path, "", "a" * 32, request, [], own, tmp_path)
+    asked = (
+        ("run_command", {"command": "make"}, command),
+        ("write_file", {"path": "/workspace/notes.md", "content": "Hello"}, write),
+    )
+
+    def held() -> None:
+        for name, args, expected in asked:
+            told = limits.allows(name, args)
+            assert {key: told.get(key) for key in expected} == expected
+            assert told.keys() - expected.keys() <= {"text", "reason"}
+
+    held()
+    failed: list[object] = []
+
+    def fails(*_: object, **__: object) -> dict[str, Any]:
+        failed.append(1)
+        raise ModelError("The check did not answer.")
+
+    monkeypatch.setattr(type(model), "chat", fails)
+    request.added("Also check the footer.")
+    limits.steered()
+    held()
+    assert failed == [1]
