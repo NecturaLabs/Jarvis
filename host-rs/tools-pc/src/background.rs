@@ -80,9 +80,10 @@ struct Kept {
 #[derive(Clone)]
 enum Over {
     Ended(Option<i32>),
-    /// Whether nothing of it was seen to be left.
-    Stopped {
-        ended: bool,
+    Stopped,
+    /// Something of it may still run: its scope was not seen to be gone.
+    Left {
+        stopped: bool,
     },
     NotStarted(String),
 }
@@ -96,7 +97,7 @@ impl Kept {
     async fn end(&self) -> Over {
         let mut over = self.over.clone();
         let ended = over.wait_for(Option::is_some).await;
-        let lost = Over::Stopped { ended: false };
+        let lost = Over::Left { stopped: true };
         match ended {
             Ok(over) => over.clone().unwrap_or(lost),
             Err(_) => lost,
@@ -179,6 +180,20 @@ fn not_run(why: &str, step: &str) -> Done {
     }
 }
 
+/// What is said of a command that was not seen to end. `UNCERTAIN` of `jarvis/wording.py`.
+fn left(output: &str) -> Done {
+    let output = match output {
+        "" => String::new(),
+        output => format!("\n{output}"),
+    };
+    Done {
+        text: format!("Uncertain: {}.{output}", say_shell("left", &[])),
+        spoken: String::new(),
+        ok: false,
+        acted: true,
+    }
+}
+
 fn start_of(command: &str, characters: usize) -> String {
     command.chars().take(characters).collect()
 }
@@ -215,26 +230,31 @@ pub(crate) async fn start(commands: &Commands, new: New, stop: &Stop) -> Result<
     // A call that is given up while it waits leaves nothing that nobody was told of.
     let leash = Leash(job.stop.clone());
     let running = commands.clone();
-    let (stop, kept) = (job.stop.clone(), job.clone());
+    let (own, kept) = (job.stop.clone(), job.clone());
     tokio::spawn(async move {
-        let ended = match running.run(new.job, stop).await {
-            Ok(ran) => Over::Ended(ran.status),
+        let ended = match running.run(new.job, own).await {
+            Ok(ran) if ran.ended => Over::Ended(ran.status),
+            Ok(_) => Over::Left { stopped: false },
             Err(No::Said(text)) => Over::NotStarted(text),
-            Err(No::Stopped { ended }) => Over::Stopped { ended },
-            Err(No::Folder(_)) => Over::Stopped { ended: true },
+            Err(No::Stopped { ended: false }) => Over::Left { stopped: true },
+            Err(No::Stopped { ended: true } | No::Folder(_)) => Over::Stopped,
         };
         running.jobs.ended(&kept);
         let _ = over.send(Some(ended));
     });
     let deadline = Instant::now() + Duration::from_secs_f64(CODING.background.settle_s);
     let mut listens = BTreeSet::new();
-    while listens.is_empty() && !job.is_over() && Instant::now() < deadline {
+    while listens.is_empty() && !job.is_over() && !stop.is_set() && Instant::now() < deadline {
         listens = job.listens(commands).await;
         if listens.is_empty() {
             let _ = timeout(LOOK, job.end()).await;
         }
     }
-    let over = if job.is_over() || job.why.get().is_some() {
+    // The user has given it up, and may not hear of a command that goes on.
+    if stop.is_set() {
+        job.stop.set();
+    }
+    let over = if job.is_over() || job.stop.is_set() {
         Some(job.end().await)
     } else {
         None
@@ -244,12 +264,14 @@ pub(crate) async fn start(commands: &Commands, new: New, stop: &Stop) -> Result<
     if let Some(over) = over {
         let why = match (over, job.why.get()) {
             (Over::NotStarted(text), _) => return Err(No::Said(text)),
+            (Over::Left { stopped: true }, None) => return Err(No::Stopped { ended: false }),
+            (Over::Left { .. }, _) => return Ok(left(output)),
             (_, Some(why)) => why.clone(),
             (Over::Ended(status), None) => {
                 let status = status.unwrap_or(-1).to_string();
                 say_background("ended", &[("status", &status)])
             }
-            (Over::Stopped { ended }, None) => return Err(No::Stopped { ended }),
+            (Over::Stopped, None) => return Err(No::Stopped { ended: true }),
         };
         let why = say_background("failed", &[("why", &why)]);
         return Ok(Done {
@@ -311,13 +333,8 @@ pub(crate) async fn stop(commands: &Commands, named: &Named) -> Option<Done> {
         return has_ended.then(|| unknown(commands, named));
     };
     known.stop.set();
-    if matches!(known.end().await, Over::Stopped { ended: false }) {
-        return Some(Done {
-            text: format!("Uncertain: {}.", say_shell("left", &[])),
-            spoken: String::new(),
-            ok: false,
-            acted: true,
-        });
+    if matches!(known.end().await, Over::Left { .. }) {
+        return Some(left(""));
     }
     let command = start_of(&known.command, 60);
     let text = say_background("stopped", &[("id", &known.id), ("command", &command)]);

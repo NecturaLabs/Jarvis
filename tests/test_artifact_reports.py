@@ -7,7 +7,7 @@ import pytest
 from rust_reports import SIDE, artifact_ops, both_sides
 
 from jarvis import config, contract
-from jarvis.artifacts import BUILT, NOT_BUILT, UNSEEN, ArtifactOps
+from jarvis.artifacts import BUILT, NOT_BUILT, PAGE_REFUSED, UNSEEN, ArtifactOps
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -364,6 +364,19 @@ def test_a_report_comes_whole(tmp_path: Path) -> None:
     with pytest.raises(OperationError, match="whole"):
         use("artifact_create", **REPORT, part=1, more=True)
     assert not list(tmp_path.rglob("*.html"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["artifacts/html/x.html", "./artifacts/plans/x.HTM"],
+)
+def test_the_engine_may_write_no_page_among_the_artifacts(tmp_path: Path, path: str) -> None:
+    turn = _turn(tmp_path)
+    with request_scope(foreign=False, words="Make a page."):
+        with pytest.raises(OperationRefusedError) as refused:
+            turn.allow("write_file", {"path": path, "content": "<p>x</p>"})
+        assert str(refused.value) == PAGE_REFUSED
+        turn.allow("write_file", {"path": "demo/index.html", "content": "<p>x</p>"})
 
 
 def test_a_report_edited_by_hand_is_shown_as_its_text(use: Use, tmp_path: Path) -> None:

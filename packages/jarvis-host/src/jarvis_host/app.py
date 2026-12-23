@@ -632,6 +632,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         act_preview_only=web_turn,
         check_page=online.check_page if web_turn else None,
         why_not=online.why_not,
+        addresses=online.addresses,
     )
 
 
@@ -1012,7 +1013,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     ]
     if web_turn and "browser_preview" in off:
         off = {*off, "browser_act"}
-    ops = [op for op in ops if op.name not in off]
+    ops = [online.addresses.withheld(op) for op in ops if op.name not in off]
     online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
     usable = skills.filtered(shipped, offered, offered_lines)
     if usable != shipped:
@@ -1030,6 +1031,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             *((shell.reset,) if shell is not None else ()),
         ),
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
+        heard=(online.addresses.heard,),
+        gave=(online.addresses.gave,),
     )
 
 

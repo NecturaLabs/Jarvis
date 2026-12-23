@@ -71,10 +71,10 @@ MAX_NAME = 80  # characters of an element's name kept
 MAX_SCREENSHOT_BYTES = 8_000_000
 SCREEN_STEP_PX = 640  # how far one screenshot part is below the last (the window is 1280x720)
 MAX_PARTS = 20
-# The roles text may be typed into; anything else (a button, a link, a password) is refused.
+# The roles text may be typed into; anything else (a button, a link) is refused.
 TYPABLE = frozenset({"textbox", "searchbox", "combobox"})
-# Input types never typed into; a password field's role is a plain `textbox`.
-UNTYPABLE = frozenset({"password", "hidden", "file"})
+UNTYPABLE = frozenset({"hidden", "file"})  # input types never typed into
+UNSEEN = "password"  # the type of a field that takes only a password (`BrowserOps.bind`)
 # A snapshot row starts with a role and an optional quoted name. Only metadata after the name
 # can supply a ref. A link's address is the browser's own (`this.href`).
 _REF_LINE = re.compile(
@@ -951,8 +951,12 @@ class Browser:
                 raise BrowserError(msg)
             return self._act([["click", f"@{expect.ref}"]], "click that", acting=True)
 
-    def fill(self, expect: Element, url: str, text: str, *, submit: bool) -> View:
+    def fill(
+        self, expect: Element, url: str, text: str, *, submit: bool, password: bool = False
+    ) -> View:
         """Type `text` into a field the owner agreed to, then press Enter if `submit`.
+
+        A `password` goes only into a field for one, which does not show it, and nothing else does.
 
         An `UncertainActionError` says the text was sent and may have reached the page.
 
@@ -968,8 +972,9 @@ class Browser:
                 _view, rows = self._same(expect, url, [["get", "attr", f"@{expect.ref}", "type"]])
             finally:
                 self._idle()
-            if _field(rows[0], "value").strip().lower() in UNTYPABLE:
-                msg = "typing into a password field is not allowed"
+            kind = _field(rows[0], "value").strip().lower()
+            if kind in UNTYPABLE or (kind == UNSEEN) is not password:
+                msg = "only a password is typed into a password field, and nowhere else"
                 raise BrowserError(msg)
             commands = [["fill", f"@{expect.ref}", "--", text]]
             if submit:

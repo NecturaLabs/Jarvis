@@ -35,7 +35,8 @@ from jarvis.operations import (
     FileReference,
     Heard,
 )
-from jarvis.policy import Origin
+from jarvis.policy import GIVES_ADDRESSES, Origin
+from jarvis.redact import named_plainly, typed_there, untyped
 from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
 from jarvis_host.enginelink import decision
@@ -561,6 +562,7 @@ class EngineLines:
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})
         result.pop("more", None)  # only this server grants it
+        typed_there(*self._calls.get(call, ("", {})), result.pop("typed", None))
         began, granted = self._open.pop(question, ""), dict[str, object]()
         origin = self._from[call] = str(result.get("origin", ""))
         if origin != "own":
@@ -585,8 +587,15 @@ class EngineLines:
     def _saw(self, heard: Heard) -> None:
         """Keep what the request read from outside, for the checks here and those of the tools."""
         take_in(self.request, heard)
+        if heard.origin in GIVES_ADDRESSES:
+            self._gave(heard.text)
         if heard.text and self.request.heard_text:
             self._heard.append(self.request.heard_text[-1])
+
+    def _gave(self, text: str) -> None:
+        """Keep with the chat that the addresses in `text` are given, also where no tool follows."""
+        if self.events.web_turn is not None:
+            self.events.web_turn.gave(text)
 
     def _approve(self, message: dict[str, Any]) -> None:
         """Answer for the user, whom nobody asks in Jarvis Web.
@@ -639,12 +648,14 @@ class EngineLines:
         name, args = self._calls[key]
         if name in OWN_TOOLS:
             return
-        op = STEP_NAMES.get(name, name)
+        op, args = STEP_NAMES.get(name, name), untyped(name, args)
         if name not in self.tools.names:  # those record their own calls, once checked
             short = {k: v[:LONGEST_ARGUMENT] for k, v in args.items() if isinstance(v, str)}
             told = with_digests(args, HASHED)
             told.update({k: v for k, v in short.items() if k not in HASHED})
             made_up = {} if name in HERE else {"by": ENGINE}  # a tool nobody has: not for the log
+            if made_up:  # nor is what the model hid in its arguments
+                told = with_digests({k: v for k, v in args.items() if named_plainly(k)}, args)
             self.kept.audit.record("tool_call", op=op, args=told, **made_up)
         self._running[key] = op
         self.steps.call(CallShown(op, args, key))
@@ -674,7 +685,7 @@ class EngineLines:
         code = how_it_ended(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         self.receipts.ended(name, args, code, event.get("exit_code"))
-        told = self.steps.call(CallShown(op, args, key, text=text, ok=ok))
+        told = self.steps.call(CallShown(op, untyped(name, args), key, text=text, ok=ok))
         about: dict[str, object] = {"op": op, "action": key}
         ended = {"event": _ENDED.get(outcome, "tool_result"), "ok": ok}
         self._show(self.steps.event({**about, **ended}))
@@ -702,6 +713,7 @@ class EngineLines:
             self.request.added(words)
             self.limits.steered()
             self.tools.added(words)
+            self._gave(words)
             self.kept.transcript.user(
                 self.kept.session, words, origin=Origin.OWNER_SPEECH.value, steering=True
             )

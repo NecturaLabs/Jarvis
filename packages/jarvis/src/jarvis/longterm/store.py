@@ -254,7 +254,8 @@ def one_line(text: str, most: int = MAX_TEXT) -> str:
     return line
 
 
-def _luhn(digits: str) -> bool:
+def luhn(digits: str) -> bool:
+    """Whether digits pass the checksum of a card number."""
     total = 0
     for place, digit in enumerate(reversed(digits)):
         value = int(digit) * (2 if place % 2 else 1)
@@ -301,7 +302,7 @@ def _is_card(number: str) -> bool:
     """
     if not _CARD_DIGITS["least"] <= len(number) <= _CARD_DIGITS["most"]:
         return False
-    return not number.isascii() or (_CARD_BEGINS.match(number) is not None and _luhn(number))
+    return not number.isascii() or (_CARD_BEGINS.match(number) is not None and luhn(number))
 
 
 def looks_secret(text: str) -> str:

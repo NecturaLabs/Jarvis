@@ -1,5 +1,7 @@
 """The decision table and the action identity: a tool runs unless it is off (ADR 0041)."""
 
+import hashlib
+import json
 from dataclasses import dataclass
 
 import pytest
@@ -45,6 +47,17 @@ def test_unknown_operation_is_denied() -> None:
     decision = decide(None, "rm_rf", {})
     assert decision.verdict is Verdict.DENY
     assert decision.op_class is None
+
+
+def test_a_hash_of_words_typed_into_a_page_cannot_be_guessed_from() -> None:
+    args = {"element": "e2", "text": "gl1der"}
+    canonical = json.dumps(
+        {"op": "browser_act", "args": args}, sort_keys=True, separators=(",", ":")
+    )
+    told = action_hash("browser_act", args)
+    assert told != hashlib.sha256(canonical.encode()).hexdigest()
+    assert told == action_hash("browser_act", dict(args))
+    assert told != action_hash("browser_act", {**args, "text": "gl2der"})
 
 
 def test_action_hash_binds_operation_and_exact_arguments() -> None:

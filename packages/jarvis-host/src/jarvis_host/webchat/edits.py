@@ -44,7 +44,7 @@ MAX_DEPTH = 48
 MAX_COPIES = 256
 STALE = "stale_revision: the file changed. Read it again before editing."
 PARTIAL = "incomplete_read: read all parts of the current file first."
-UNSHOWN = "incomplete_read: show what it holds with artifact_list and its path first."
+UNSHOWN = "incomplete_read: read all parts of it first (artifact_list with its path, or read_file)."
 REMOVALS = {
     "controls": r"<(?:button|input|select|textarea|a)\b",
     "handlers": r"\bon[A-Z]\w*|addEventListener",
@@ -250,10 +250,10 @@ class Edits:
 
         return replace(result, delivered=delivered)
 
-    def _current(self, path: Path, unread: str) -> str:
+    def _current(self, path: Path) -> str:
         read = self.reads.get(path)
         if read is None:
-            raise OperationRefusedError(unread, category="incomplete")
+            raise OperationRefusedError(UNSHOWN, category="incomplete")
         if read != _revision(path):
             raise OperationRefusedError(STALE, category="stale")
         return read
@@ -317,8 +317,7 @@ class Edits:
             created = workspaces.create_file(self.root, rel, data)
             self.reads[path] = str(created["revision"])
             return Result(f"Created {rel}.")
-        unread = UNSHOWN if op.name.startswith("artifact_") else PARTIAL
-        rev = _revision(path) if "built" in args else self._current(path, unread)
+        rev = _revision(path) if "built" in args else self._current(path)
         if op.name == "artifact_delete":
             workspaces.delete_file(self.root, rel, revision=rev)
             self.reads.pop(path, None)

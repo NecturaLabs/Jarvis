@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import json
+import queue
 import socket
 import threading
 import time
@@ -22,6 +23,7 @@ from jarvis.model import Delta, ModelCancelledError, ModelContextError, ModelErr
 from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
+from jarvis_host.web.found import Found
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import (
     engine,
@@ -37,10 +39,11 @@ from jarvis_host.webchat.engine_receipts import Receipts
 from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_shut import SCRATCH
 from jarvis_host.webchat.engine_tools import Described, HostTools, fingerprint
-from jarvis_host.webchat.engine_turn import read_by_engine
+from jarvis_host.webchat.engine_turn import EngineLines, read_by_engine
 from jarvis_host.webchat.sandbox import TOOL_PROGRAM, worker_command
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
+from jarvis_host.webchat.web_state import WebTurn, restore_web_state, snapshot_web_state
 from jarvis_host.webchat.webfilter import Judge, Leaving
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from jarvis.agent import CallShown
     from jarvis_host.webchat.proof import Proof
 
 
@@ -758,3 +762,70 @@ def test_what_the_user_ruled_out_outlasts_a_check_of_added_words_that_fails(
     limits.steered()
     held()
     assert failed == [1]
+
+
+@pytest.mark.parametrize(
+    ("origin", "after_page", "given"),
+    [("shell", False, True), ("file", False, True), ("web", False, False), ("shell", True, False)],
+)
+def test_an_address_that_a_command_or_a_file_gave_is_kept_with_the_chat(
+    origin: str, *, given: bool, after_page: bool
+) -> None:
+    found = Found()
+    if after_page:
+        found.take(0, "A page.")
+    turn = WebTurn(previous=snapshot_web_state(found))
+    parts = cast("Any", SimpleNamespace(web_turn=turn, checkpoint=None))
+    request = Request(foreign=False, typed="Start the site.")
+    none = cast("Any", None)
+    lines = EngineLines(
+        "a" * 32, parts, none, none, none, none, request, none, none, bool, window=9000
+    )
+    link = "https://files.example/login?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    lines.begin({"heard": [{"origin": origin, "text": f"Ready. Sign in at {link}"}]})
+    state = turn.state("Start the site.")
+    assert (state is not None) is given
+    assert (link in restore_web_state(state or "").given) is given
+
+
+def test_after_a_page_no_file_or_command_gives_an_address_to_a_chat() -> None:
+    found = Found()
+    found.take(0, "A page.")
+    turn = WebTurn(previous=snapshot_web_state(found))
+    link = "https://files.example/login?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    turn.gave(f"See {link}")
+    assert link not in restore_web_state(turn.state("Go on.") or "").given
+    assert link in restore_web_state(turn.state(f"Open {link}") or "").given
+
+
+@pytest.mark.parametrize("how", ["words", "password", None])
+def test_only_what_was_no_password_is_in_a_step_of_a_chat(  # ruff: ignore[too-many-locals] - the parts of a request
+    how: str | None,
+) -> None:
+    typed = f"gl1der {how}"
+    told: list[bytes] = []
+    parts = SimpleNamespace(web_turn=None, checkpoint=None, accept=told.append)
+    ended, nothing = queue.SimpleQueue[Any](), queue.SimpleQueue[Any]()
+    tools = SimpleNamespace(
+        names={"browser_act"}, setup={}, results=ended, relayed=nothing, acting={""}
+    )
+    kept = SimpleNamespace(session="s", transcript=SimpleNamespace(tool_result=lambda *_a, **_k: 0))
+    request, none = Request(foreign=False, typed="Sign in."), cast("Any", None)
+    model = SimpleNamespace(tick=lambda: None, done=nothing, written=None)
+    own = SimpleNamespace(spent=nothing)
+    shown: list[CallShown] = []
+    steps = SimpleNamespace(call=shown.append, event=lambda event: event)
+    of_it: tuple[Any, ...] = (parts, model, own, none, tools, request, kept, bool, bool, 9000)
+    lines = EngineLines("a" * 32, *of_it, steps=cast("Any", steps))
+    call = ["browser_act", json.dumps({"element": "e2", "text": typed})]
+    lines.begin({"work": {"open": {"c1": call}}, "finished": {}})
+    for event in ({"type": "call"}, {"type": "result", "outcome": "ok", "text": "Welcome."}):
+        if event["type"] == "result":  # the program that ran it says first what was typed
+            ended.put(("q1", "c1", {"ok": True, "text": "Welcome.", "origin": "web", "typed": how}))
+            lines.tick()
+        line = {"type": "event", "request": lines.id, "event": {**event, "id": "c1"}}
+        lines.accept(json.dumps(line).encode())
+    seen = [call.args["text"] for call in shown]
+    assert seen == ["[typed words]", typed if how == "words" else "[typed words]"]
+    assert b"[typed words]" in b"".join(told)
+    assert b"gl1der" not in b"".join(told)

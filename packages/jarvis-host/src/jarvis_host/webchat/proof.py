@@ -17,7 +17,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis import contract
-from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES
+from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES, PAGE_REFUSED, artifact_kind
 from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -34,6 +34,7 @@ from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
 from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
+from jarvis_host.web.outgoing import NO_DETAILS
 from jarvis_host.webchat.edits import (
     DOCUMENTS,
     MAX_COPIES,
@@ -198,7 +199,10 @@ _WEB_HELP = {
     ),
     "weather": ("Weather for the user's specified location. Ask if no place was given."),
     "web_search": "Search with keywords. Set read to fetch top results. Credit snippets as such.",
-    "web_read": "Open by URL or result. After a challenge use another source.",
+    "web_read": (
+        "Open by URL or result. After a challenge use another source. "
+        + NO_DETAILS.format(person="user")
+    ),
     "reddit_search": (
         "Find Reddit discussions. Restrict subreddit only when named. Read via reddit_read."
     ),
@@ -599,6 +603,8 @@ class Proof:
         artifact = name.startswith("artifact_") or target.is_relative_to(
             self.edits.root / ARTIFACTS_DIR
         )
+        if name == "write_file" and artifact and artifact_kind(target.name) == "html":
+            raise OperationRefusedError(PAGE_REFUSED, category="target")
         if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
                 "The site request did not include a separate artifact. Reply in chat.",
