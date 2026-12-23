@@ -189,6 +189,7 @@ impl Place {
         TurnAsked {
             profile: self.folder.path().join("p1"),
             workspace: self.folder.path().join("files"),
+            held: Arc::new(()),
             request: RUN.to_owned(),
             logged: String::new(),
             account: String::new(),
@@ -811,8 +812,12 @@ while read -r line; do
 done"#;
 
 fn calls(id: &str, name: &str, following: usize) -> String {
+    calls_with(id, name, following, &json!({"query": "tides"}))
+}
+
+fn calls_with(id: &str, name: &str, following: usize, args: &Value) -> String {
     let call = json!({
-        "id": id, "call": "c1", "name": name, "args": {"query": "tides"}, "approved": [],
+        "id": id, "call": "c1", "name": name, "args": args, "approved": [],
         "outside": [], "reviewed": false, "automatic": false, "following": following,
     });
     let call = call.to_string();
@@ -1051,6 +1056,136 @@ async fn words_that_are_added_count_once_the_engine_took_them() {
             json!(["In metres.", "And low water?"]),
         ]
     );
+}
+
+const DOWNLOAD: &str = download::DOWNLOAD;
+
+/// The same with a download that is offered. A search says nothing before the next line is there.
+fn with_downloads() -> String {
+    let tools = SEARCHES.replace("\"tools\": [%s,", "\"tools\": [%s, %s,");
+    let tools = tools.replace(
+        "\"$(tool web_search false)\"",
+        &format!("\"$(tool {DOWNLOAD} true)\" \"$(tool web_search false)\""),
+    );
+    assert!(tools.contains(DOWNLOAD));
+    tools
+}
+
+/// What the owner asks for, whom no filter judges.
+fn owners(place: &Place, words: &str) -> TurnAsked {
+    TurnAsked {
+        is_owner: true,
+        words: words.to_owned(),
+        ..place.asked()
+    }
+}
+
+const TABLE: &str = "http://tides.example/table.csv";
+
+#[tokio::test]
+async fn a_download_waits_for_what_runs_and_holds_up_what_comes_after_it() {
+    let args = json!({"url": TABLE, "path": "table.csv"});
+    let engine = [
+        calls("q1", "memory_save", 0),
+        calls_with("q2", DOWNLOAD, 0, &args),
+        calls("q3", "memory_save", 0),
+        format!("take; take; take\n{DONE}"),
+    ];
+    let mut place = Place::with(&engine.concat(), &with_downloads(), r#"{"content": ""}"#).await;
+    for name in ["route", "fib_trie"] {
+        fs::write(place.folder.path().join(name), "").unwrap(); // This computer has no network.
+    }
+    place.server.networks = place.folder.path().to_owned();
+    let words = format!("Save {TABLE}");
+    let (end, _) = place.ends(owners(&place, &words), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let ended = ["q1", "q2", "q3"].map(|id| (id.to_owned(), String::new()));
+    assert_eq!(place.results(), ended);
+    assert!(place.folder.path().join("files/table.csv").is_file());
+    // The tools never saw the call, and heard of its file before the next one.
+    assert_eq!(place.given(), ["q1", "q3"]);
+    let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
+    let mut told = told.lines().skip_while(|line| !line.contains("\"q1\""));
+    let fetched = json!({"fetched": {"path": "table.csv", "how": "saved"}});
+    let next: Value = serde_json::from_str(told.nth(1).unwrap()).unwrap();
+    assert_eq!(next, fetched);
+}
+
+#[tokio::test]
+async fn a_download_that_no_engine_asks_for_so_reaches_nothing() {
+    let engine = [
+        calls_with("q1", DOWNLOAD, 0, &json!({"x".repeat(50_000): 7})),
+        "take\n".to_owned(),
+        calls_with("q2", DOWNLOAD, 0, &json!({"url": TABLE})),
+        format!("take\n{DONE}"),
+    ]
+    .concat();
+    for (tools, why) in [(&*with_downloads(), "invalid"), (SEARCHES, "denied")] {
+        let place = Place::with(&engine, tools, r#"{"content": ""}"#).await;
+        let words = format!("Save {TABLE}");
+        place.ends(owners(&place, &words), None).await;
+        let ended = ["q1", "q2"].map(|id| (id.to_owned(), why.to_owned()));
+        assert_eq!(place.results(), ended);
+        let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
+        assert!(!told.contains("fetched"), "{told}");
+        let log = place.folder.path().join("p1/state/jarvis/audit.jsonl");
+        assert!(fs::metadata(log).unwrap().len() < 5_000);
+        assert_eq!(
+            fs::read_dir(place.folder.path().join("files"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+}
+
+/// A site that takes the question and never answers.
+struct Silent;
+
+impl Wire for Silent {
+    fn resolve<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+    ) -> Later<'a, std::io::Result<Vec<std::net::IpAddr>>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn open<'a>(
+        &'a self,
+        _address: std::net::SocketAddr,
+        _secure: Option<jarvis_tools_web::wire::Secure<'a>>,
+    ) -> Later<'a, std::io::Result<jarvis_tools_web::wire::Opened>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_download_ends_when_it_is_withdrawn_or_the_request_is_stopped() {
+    let args = json!({"url": TABLE, "path": "table.csv"});
+    let begins = calls_with("q1", DOWNLOAD, 0, &args);
+    let withdrawn =
+        format!("{begins}sleep 0.2; say '\"type\": \"cancel\", \"id\": \"q1\"'\ntake\n{DONE}");
+    let stopped = format!(
+        r#"{begins}sleep 0.2; say '"type": "event", "event": {{"type": "context", "used": 5, "window": 10}}'
+        while take; do case "$line" in *'"tool_result"'*) break ;; esac; done
+        say '"type": "finish", "outcome": "stopped", "turn": {{"request": "When?", "reply": ""}}'"#
+    );
+    for (engine, stops_at) in [(withdrawn, None), (stopped, Some("context"))] {
+        let mut place = Place::with(&engine, &with_downloads(), r#"{"content": ""}"#).await;
+        place.server.wire = Arc::new(Silent);
+        let asked = owners(&place, &format!("Save {TABLE}"));
+        let (end, _) = place.ends(asked, stops_at).await;
+        assert_eq!(
+            matches!(end, How::Stopped { .. }),
+            stops_at.is_some(),
+            "{end:?}"
+        );
+        assert_eq!(place.results(), [("q1".to_owned(), "cancelled".to_owned())]);
+        assert!(!place.folder.path().join("files/table.csv").exists());
+        let log = fs::read_to_string(place.folder.path().join("p1/state/jarvis/audit.jsonl"));
+        assert!(log.unwrap().contains("\"tool_blocked\""));
+    }
 }
 
 #[tokio::test]

@@ -35,6 +35,7 @@ use super::{
     CHECKPOINT, Ends, Replied, TurnAsked, TurnEvent, Why,
     beside::{Beside, Ended, Now},
     checks::Checks,
+    download::Done,
     events::{self, Events},
     heard::{self, Outside, WEB, known_as},
     kept::Kept,
@@ -554,6 +555,7 @@ impl Reads {
         let made = &self.made;
         let now = Now {
             listed: &self.links.listed(),
+            numbered: &|number| self.links.numbered(number),
             whole: &|path| made.read_at(path),
             marks: self.outside.marks(),
             is_stopped: self.is_stopping || *self.stop.borrow(),
@@ -612,6 +614,13 @@ impl Reads {
         Ok(None)
     }
 
+    /// Takes a download that is over.
+    pub async fn fetched(&mut self, done: Done) -> Result<(), Ends> {
+        let ended = self.beside.fetched(done);
+        self.tool_ended(ended).await?;
+        self.goes_on().await
+    }
+
     async fn tool_ended(&mut self, ended: Ended) -> Result<(), Ends> {
         let Ended {
             question,
@@ -630,6 +639,8 @@ impl Reads {
             typed(&made.name, &made.args, how == Some("password".into()));
         }
         let name = self.beside.over(&question);
+        let is_kept = self.beside.tools.acts(&name) && !TRANSIENT.contains(&&*name);
+        self.beside.is_unsure |= is_kept && result.get("uncertain") == Some(&true.into());
         let origin = heard::place(&result);
         // One beside it in the same answer may be of another tool.
         let args = made.filter(|made| made.name == name).map(|made| &made.args);

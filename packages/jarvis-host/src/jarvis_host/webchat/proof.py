@@ -586,8 +586,7 @@ class Proof:
         effect = op.side_effect and name not in TRANSIENT
         if effect:
             if rec.pending or len(rec.effects) >= MAX_RECEIPTS:
-                msg = "This action may already have run. Reconcile the workspace before continuing."
-                raise OperationRefusedError(msg)
+                raise OperationRefusedError(_REFUSED["unsure"])
             rec.pending = _signature(op, args)
         try:
             result = self._perform(op, args)
@@ -688,6 +687,24 @@ class Proof:
             and not self._parts
         )
 
+    def fetched(self, path: str, how: str) -> None:
+        """Note what became of a download that the server made in the place of a tool here."""
+        if how == "saved":
+            self._written(path)
+            self._changed(path)
+            self._wrote_files = True
+        elif how == "unsure":
+            self.record.pending = digest(["workspace_download", path])
+        else:
+            self._refused(path)
+
+    def _changed(self, destination: str) -> None:
+        """Let no check of the preview stand that a change to this file may have outdated."""
+        if not self._unrelated_write(destination):
+            self._invalidate()
+        self.record.revision = scan(self.edits.root).stamp
+        self.active = True
+
     def _unrelated_write(self, destination: str) -> bool:
         if not self.preview_stamp or self.preview_stamp != self._preview_revision():
             return False
@@ -699,7 +716,6 @@ class Proof:
 
     def _perform(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
-        root = self.edits.root
         if name in WRITERS:
             result = self.edits.write(op, args)
             destination = _destination(name, args)
@@ -707,10 +723,7 @@ class Proof:
                 self._written(destination)
             if "part" in args:
                 self._parts = None
-            if not self._unrelated_write(destination):
-                self._invalidate()
-            self.record.revision = scan(root).stamp
-            self.active = True
+            self._changed(destination)
             if result.ok:
                 self._wrote_files = True
             else:

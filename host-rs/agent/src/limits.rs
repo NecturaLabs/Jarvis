@@ -1,9 +1,8 @@
 //! What a request may use, as the settings say for its channel and mode.
 
+use jarvis_contracts::EFFORTS; // least first, each with its label
 use serde_json::{Map, Value};
 
-/// Jarvis's efforts, least first.
-const EFFORTS: [&str; 4] = ["none", "low", "medium", "high"];
 /// The steps and calls of a thorough request that only its time ends.
 const UNBOUNDED: u64 = 1_000_000;
 
@@ -41,7 +40,7 @@ pub struct Limits {
 
 /// Where an effort is among Jarvis's, 0 for one that is none.
 fn rank(effort: &Value) -> usize {
-    let at = EFFORTS.iter().position(|known| effort == known);
+    let at = EFFORTS.iter().position(|(known, _)| effort == known);
     at.unwrap_or_default()
 }
 
@@ -54,7 +53,7 @@ fn budget(section: &Map<String, Value>, effort: usize) -> u64 {
         0 => (low.min(high), high),
         _ => (low, high.max(low)),
     };
-    match EFFORTS[effort] {
+    match EFFORTS[effort].0 {
         "none" => 0,
         "low" => low,
         "high" => high,
@@ -67,8 +66,8 @@ impl Limits {
     pub fn of(section: &Map<String, Value>, context_tokens: u64) -> Self {
         let count = |name: &str| section[name].as_u64().unwrap_or_default();
         let seconds = |name: &str| section[name].as_f64().unwrap_or_default();
-        let level = |effort| Thinking {
-            effort: EFFORTS[effort],
+        let level = |effort: usize| Thinking {
+            effort: EFFORTS[effort].0,
             tokens: budget(section, effort),
         };
         let (starts, most) = (rank(&section["thinking"]), rank(&section["thinking_max"]));

@@ -1,6 +1,6 @@
 //! The settings as one of Jarvis's modes has them (`jarvis_host/modes.py`, `effective`).
 
-use jarvis_contracts::CHOICES;
+use jarvis_contracts::EFFORTS;
 use serde_json::{Map, Value};
 
 /// What coding mode has of its own for the model server, once it is set.
@@ -13,8 +13,7 @@ pub fn coding(values: &Map<String, Value>) -> Map<String, Value> {
     for (channel, own) in [("agent", &coding["voice"]), ("chat", &coding["chat"])] {
         lay(&mut all[channel], own);
         let effort = |name: &str| {
-            let efforts: [(&str, &str); 4] = CHOICES.at("effort").pairs();
-            efforts
+            EFFORTS
                 .iter()
                 .position(|(effort, _)| all[channel][name] == *effort)
         };
