@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod callers;
 mod draft;
 mod history;
 mod input;
@@ -28,6 +29,8 @@ pub fn reply_timing_with_estimate(
 ) -> String {
     history::timing(event, elapsed, estimate)
 }
+#[cfg(test)]
+mod callers_tests;
 #[cfg(test)]
 mod shell_tests;
 #[cfg(test)]

@@ -393,7 +393,7 @@ def test_in_the_sandbox_pc_audio_saves_memory_notes_and_a_persona_into_the_sandb
     sandbox: None, monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
     del sandbox
-    jarvis = build(Config(), via=via)
+    jarvis = build(Config(agent=config.AgentConfig(engine="python")), via=via)
     script = [
         call("memory_save", {"text": "The visitor's dog is called Biscuit."}),
         call("remember", {"note": "Visitors may ask about the weather."}),
@@ -420,7 +420,7 @@ def test_sandbox_memory_persona_and_notes_are_empty_at_first_and_lives_are_untou
     sandbox: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del sandbox
-    jarvis = build(Config(), via="acp")
+    jarvis = build(Config(agent=config.AgentConfig(engine="python")), via="acp")
     assert MemoryStore(paths.memory_file()).newest() == []
     assert not PersonaStore(paths.persona_file()).style()
     monkeypatch.setattr(

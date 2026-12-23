@@ -21,6 +21,7 @@ from jarvis.operations import (
     OperationStoppedError,
     Registry,
     Result,
+    UncertainOutcomeError,
     request_scope,
     validate_args,
 )
@@ -652,6 +653,43 @@ def test_a_command_ends_as_soon_as_its_request_is_stopped(monkeypatch: pytest.Mo
     assert time.monotonic() - started < 5
 
 
+def test_a_stopped_command_is_not_said_to_have_ended_when_that_was_not_seen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _scope_ends(monkeypatch, ended=False)
+    uncertain = pytest.raises(UncertainOutcomeError, match="may still be running")
+
+    with request_scope(foreign=False, cancelled=lambda: True), uncertain:
+        run_in_scope(
+            [sys.executable, "-c", "import signal; signal.pause()"], "jarvis-shell-s", 30, 4000
+        )
+
+
+def test_a_command_that_is_stopped_before_it_has_a_scope_never_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`systemd-run` waits for the service manager, and only then starts the command."""
+    made, began = tmp_path / "made", tmp_path / "began"
+
+    def end(_unit: str) -> bool:  # the manager makes the scope while it is asked to end it
+        made.touch()
+        asked = time.monotonic()
+        while not began.exists() and time.monotonic() - asked < 1:
+            time.sleep(0.01)
+        return True
+
+    monkeypatch.setattr(shell, "_end_scope", end)
+    waits = f"until [ -e {made} ]; do sleep 0.01; done; touch {began}"
+
+    with (
+        request_scope(foreign=False, cancelled=lambda: True),
+        pytest.raises(OperationStoppedError),
+    ):
+        run_in_scope(["/bin/sh", "-c", waits], "jarvis-shell-s", 30, 4000)
+
+    assert not began.exists()
+
+
 @dataclass
 class FakeSystemctl:
     """Answers `systemctl --user show` with each state in turn, the last one for ever."""
@@ -711,6 +749,13 @@ def test_a_user_manager_that_cannot_be_asked_is_reported_not_gone(
     monkeypatch.setattr(subprocess, "run", FakeSystemctl(["inactive"], error=error))
 
     assert not shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
+
+
+def test_a_command_with_a_zero_character_is_a_failure_not_a_crash() -> None:
+    ops = ShellOps(ON, HOME, max_chars=100)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="could not be started"):
+        _op(ops).run({"command": "echo a\0b"})
 
 
 def test_the_description_says_a_command_runs_at_once() -> None:

@@ -249,6 +249,7 @@ impl<H: Host> Runtime<H> {
         match steer.origin {
             Origin::User if std::mem::take(&mut state.overheard) => {
                 // From here on the request is the user's, and only their words name a target.
+                state.window.heard = Heard::Parts;
                 state.outside.append(&mut state.heard);
             }
             Origin::PcAudio => {

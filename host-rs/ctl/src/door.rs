@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     agent, archive, control, forget, help, journal,
     line::{Asked, LINE, is_agent},
-    logs, overview, profile, shown,
+    logs, memory, overview, profile, shown,
     status::{self, Settings},
 };
 
@@ -124,6 +124,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "hush"
             | "archive"
             | "forget"
+            | "memory"
             | "unload"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
@@ -197,6 +198,7 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
         }
         "archive" => archive::answer(asked, agent, state).map(|said| Answer::Said(said, 0)),
         "forget" if asked.has("--everything") => forget::answer(place),
+        "memory" => memory::answer(asked, agent, place),
         "status" => {
             let settings = status::settings(place)?;
             let (said, code) = status::answer(asked, agent, &settings, place)?;

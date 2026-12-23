@@ -370,7 +370,7 @@ def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() 
 def test_web_file_guide_names_only_the_workspace() -> None:
     from jarvis import config as cfg_mod  # ruff: ignore[import-outside-top-level]
     from jarvis_host.skills import values_for  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.worker import web_files  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.webconfig import web_files  # ruff: ignore[import-outside-top-level]
 
     owner = cfg_mod.Config()
     web = owner.model_copy(update={"files": web_files(owner.files)})
@@ -440,12 +440,12 @@ def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
 def test_worker_prompt_and_tool_surface_are_container_scoped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis_host.webchat import worker as worker_mod  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import webconfig, worker  # ruff: ignore[import-outside-top-level]
 
     ws = tmp_path / "workspace"
     ws.mkdir(mode=0o700)
     monkeypatch.setattr(
-        worker_mod,
+        webconfig,
         "web_files",
         lambda owner: owner.model_copy(
             update={
@@ -471,8 +471,8 @@ def test_worker_prompt_and_tool_surface_are_container_scoped(
         "fixture",
         transport=httpx.MockTransport(model_reply),
     )
-    worker_mod.answer(model, [], "Hi", lambda _text: None)
-    worker_mod.answer(model, [], "Build", lambda _text: None, workspace_shell=True, mode="coding")
+    worker.answer(model, [], "Hi", lambda _text: None)
+    worker.answer(model, [], "Build", lambda _text: None, workspace_shell=True, mode="coding")
     normal, coding = payloads
     tools_list = cast("list[dict[str, dict[str, object]]]", normal["tools"])
     normal_tools = {str(t["function"]["name"]) for t in tools_list}
@@ -507,6 +507,7 @@ def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
 
     monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
 
     assert [model.pin_prefix for model in used] == [False]

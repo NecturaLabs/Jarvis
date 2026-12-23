@@ -8,7 +8,7 @@ import json
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -87,6 +87,8 @@ for plan in plans:
         else:
             if step.get("ids") == "last":
                 step["ids"] = [last["id"]]
+            if step.get("event", {{}}).get("id") == "last":
+                step["event"]["id"] = last["id"]
             say(request=start["request"], **step)
 read()
 """
@@ -664,30 +666,122 @@ def test_without_an_engine_each_request_says_so_until_there_is_one(
 # What a wrong, slow or dead engine must not bring about
 
 
-def test_a_request_pc_audio_began_never_reaches_the_engine_once_the_owner_took_it_over(
-    tmp_path: Path,
-) -> None:
-    said_over = [Steer("and Spain", Origin.OWNER_SPEECH), Steer("and Italy", Origin.OWNER_SPEECH)]
-    waits: list[Steer] = []
+def _says_over(*words: str) -> tuple[Hooks, list[str]]:
+    """Return the hooks of a voice over whose answers this is said, and the words nobody took."""
+    later, waits = list(words), list[str]()
 
     def until_heard() -> bool:
-        waits.extend(said_over[:1])
-        del said_over[:1]
+        waits.extend(later[:1])
+        del later[:1]
         return bool(waits)
 
-    def take() -> list[Steer]:
-        taken, waits[:] = list(waits), []
+    def take() -> list[str | Steer]:
+        taken, waits[:] = list[str | Steer](waits), []
         return taken
 
-    run = _plays(tmp_path, answers=[said("Lisbon."), said("Madrid."), said("Rome.")])
+    return Hooks(steer=take, steering=lambda: bool(waits), until_heard=until_heard), waits
+
+
+def test_once_the_owner_takes_a_request_over_from_pc_audio_only_their_words_act(
+    tmp_path: Path,
+) -> None:
+    sent: list[object] = []
+    send = _op("send", lambda args: sent.append(args["what"]) or Result("Sent."), side_effect=True)
+    over = [
+        {"type": "heard_out", "id": "h1"},
+        {"wait": "steer"},
+        {"type": "steered", "ids": "last"},
+    ]
+    named = ("CALLER", "the river", "Spain")
+    acts = [step for n, name in enumerate(named) for step in _calls("send", f"t{n}", what=name)]
+    more = [{"wait": "steer"}, {"type": "steered", "ids": "last"}]
+    run = _plays(tmp_path, [*more, *over, *acts, _ends("Sent.")], ops=[send])
+    hooks, untaken = _says_over("send it to Spain")
+    added, own = _once(Steer("or to the river", Origin.PC_AUDIO)), hooks.steer
+    hooks = replace(hooks, steer=lambda: [*added(), *own()])
+
+    assert run.agent.handle("send it to CALLER", hooks, origin=Origin.PC_AUDIO) == "Sent."
+
+    assert sent == ["Spain"]
+    assert len(run.events("taken_over")) == 1
+    [start], [river, words] = run.heard("start"), run.heard("steer")
+    [part] = start["parts"]
+    assert (part["text"], part["origin"]) == ("send it to CALLER", "pc_audio")
+    assert (river["text"], river["origin"]) == ("or to the river", "pc_audio")
+    assert part["granted"] is False
+    assert (words["text"], words.get("origin", "user")) == ("send it to Spain", "user")
+    assert untaken == []
+
+
+def test_what_a_caller_added_is_remembered_with_their_request(tmp_path: Path) -> None:
+    taken = [{"wait": "steer"}, {"type": "steered", "ids": "last"}, *_asks(), _ends("Both.")]
+    run = _plays(tmp_path, taken, [_ends("At nine.")], answers=[said("Both.")])
+    steer = _once(Steer("and the river", Origin.PC_AUDIO))
+    run.agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO)
+
+    run.agent.handle("when?", Hooks(), origin=Origin.PC_AUDIO)
+
+    [_, again] = run.heard("start")
+    [turn] = again["chat"]["data"]["turns"]
+    assert "<heard>and the river</heard>" in turn["request"]
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_the_engine_is_told_whether_the_owner_lets_pc_audio_act(
+    tmp_path: Path, *, granted: bool
+) -> None:
+    taken = [{"wait": "steer"}, {"type": "steered", "ids": "last"}, _ends("Both.")]
+    run = _plays(tmp_path, taken, audio_authorized=lambda _at: granted)
+    steer = _once(Steer("and the river", Origin.PC_AUDIO))
+
+    run.agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO)
+
+    [start], [words] = run.heard("start"), run.heard("steer")
+    assert [part["granted"] for part in (*start["parts"], words)] == [granted, granted]
+
+
+@pytest.mark.timeout(10)  # it waited until the time of the request was over
+def test_words_that_the_engine_refuses_hold_nothing_up(tmp_path: Path) -> None:
+    refuses = _audits("steer_refused", origin="pc_audio", id="last")
+    heard_out = [{"type": "heard_out", "id": "h1"}, {"wait": "heard"}]
+    run = _plays(tmp_path, [{"wait": "steer"}, refuses, *heard_out, _ends("At nine.")])
+    steer = _once(Steer("and the river", Origin.PC_AUDIO))
+
+    assert run.agent.handle("tide?", Hooks(steer=steer), origin=Origin.PC_AUDIO) == "At nine."
+
+    assert [event["origin"] for event in run.events("steer_refused")] == ["pc_audio"]
+
+
+@pytest.mark.timeout(10)  # it began again without end
+@pytest.mark.parametrize("origin", [Origin.OWNER_SPEECH, Origin.PC_AUDIO])
+def test_words_said_over_an_answer_that_no_engine_gave_do_not_begin_it_again(
+    tmp_path: Path, origin: Origin
+) -> None:
+    run = _plays(tmp_path)
     run.agent.use_engine(tmp_path / "none")
-    hooks = Hooks(steer=take, steering=lambda: bool(waits), until_heard=until_heard)
+    hooks, untaken = _says_over("and Spain")
 
-    assert run.agent.handle("CALLER the capital?", hooks, origin=Origin.PC_AUDIO) == "Rome."
+    assert run.agent.handle("the capital?", hooks, origin=origin) == NO_ENGINE
 
-    for asked in run.model.more:
-        words = json.dumps(asked["messages"][1:])
-        assert words.count("CALLER") == words.count("<heard>CALLER")
+    assert untaken == ["and Spain"]  # the voice answers them as a request of their own
+    assert [e["started"] for e in run.events("engine_lost")] == [False]
+
+
+@pytest.mark.timeout(20)
+def test_a_request_whose_engine_was_lost_does_nothing_twice_for_words_said_over_it(
+    tmp_path: Path,
+) -> None:
+    sent: list[object] = []
+    send = _op("send", lambda args: sent.append(args) or Result("Sent."), side_effect=True)
+    dies = [*_calls("send", what="late"), {"dies": True}]
+    run = _plays(tmp_path, dies, ops=[send])
+    hooks, untaken = _says_over("and hurry")
+
+    said = run.agent.handle("say that I am late", hooks)
+
+    assert said == f"I made a change first. {LOST_AFTER}"
+    assert len(sent) == 1
+    assert untaken == ["and hurry"]
 
 
 def test_the_next_request_reads_what_a_tool_did_after_the_stop(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@
 //! before a redirect is followed.
 
 pub mod address;
+pub mod alike;
 pub mod archive;
 pub mod body;
 pub mod client;

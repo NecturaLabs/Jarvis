@@ -34,7 +34,7 @@
     {
       "what": "long-term memory",
       "places": [
-        "memory.sqlite", "memory.sqlite-journal", "memory.sqlite-wal", "memory.sqlite-shm"
+        "memory.sqlite", "memory.sqlite-journal", "memory.sqlite-wal", "memory.sqlite-shm", "memory.sqlite.jarvis-before-first-change"
       ]
     },
     {
@@ -66,6 +66,7 @@
     "strata-update-test.log": "what it said in that trial",
     "t3-push.key": "the key for messages into T3 Code",
     "mode.json": "the mode the model runs in",
+    "web-filters.json": "which web filters are switched off",
     "mutes.json": "whether the microphone and the PC's sound are muted",
     "voice-restart-pending": "a restart that waits for a quiet moment",
     "songs": "a song on its way to the voice service, which removes it",

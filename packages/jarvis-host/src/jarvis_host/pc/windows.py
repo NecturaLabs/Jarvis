@@ -5,7 +5,7 @@ program the owner named that has one window open, or on a number from the latest
 same request, and only once the model has read it (a call written beside the listing, in the same
 model message, is refused: the number would be a guess).
 The number is bound to that window's Hyprland address, stable id, class and PID before any
-question (its title too, for a close of a window with no stable id), and checked again when
+question (its title too, for a window with no stable id), and checked again when
 the call runs. Everything goes through Hyprland's socket (`pc/hyprland.py`):
 no program is started. A window list Hyprland does not give is an error, never "no windows".
 
@@ -16,9 +16,10 @@ A fullscreen window that may be a game's (`crashrisk`) is left alone: a game can
 moved, resized, closed or covered, or when a window is moved onto, laid out beside or focused over
 it. So nothing but focusing the fullscreen window itself, taking it out of fullscreen, or moving it
 on the owner's own words just now (out of fullscreen, moved, fullscreen again) is done to it;
-nothing is done to another window on its workspace, no window is moved there, and no special
-workspace is opened over a monitor that shows one. Fullscreen is Hyprland's live state
-(`fullscreen` or `fullscreenClient` above 0), read when acting, on any workspace.
+nothing is done to another window on its workspace, no window is moved there, no special workspace
+is opened over a monitor that shows one, and on one that is no window is laid over it. Fullscreen
+is Hyprland's live state (`fullscreen` or `fullscreenClient` above 0), read when acting, on any
+workspace.
 """
 
 import re
@@ -33,6 +34,7 @@ from jarvis.operations import (
     OperationError,
     OperationNudgeError,
     OperationRefusedError,
+    OperationStoppedError,
     Request,
     Result,
     current_request,
@@ -46,22 +48,27 @@ from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, not_owner_because
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 _LIMITS: Final = contract.DESKTOP["limits"]
 _PLACE: Final[dict[str, str]] = contract.DESKTOP["said"]["place"]
 _SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["windows"]
+_CHANGE: Final[dict[str, str]] = contract.DESKTOP["said"]["window"]
+_CLOSE: Final[dict[str, str]] = contract.DESKTOP["said"]["close"]
 MAX_LISTED: Final[int] = _LIMITS["listed"]
 MAX_TITLE: Final[int] = _LIMITS["title"]
 MAX_APP: Final[int] = _LIMITS["app"]
-VERIFY_S = 1.5  # how long an action is read back before it is said not to have shown
-CLOSE_WAIT_S = 3.0
-POLL_S = 0.1
+# How long an action is read back before it is said not to have shown.
+VERIFY_S: Final[float] = _LIMITS["verify_s"]
+CLOSE_WAIT_S: Final[float] = _LIMITS["close_s"]
+POLL_S: Final[float] = _LIMITS["look_s"]
 _ADDRESS: Final = re.compile(contract.DESKTOP["address"])
 STABLE_ID = hyprland.STABLE_ID
 ACTIONS = ("focus", "move", "fullscreen_on", "fullscreen_off", "float_on", "float_off")
 UNREADABLE: Final = _SAID["unreadable"]
+UNNAMED: Final = "name the window by a window number or a program."
 FULLSCREEN_SAFE = frozenset({"focus", "fullscreen_off"})  # all that may be done to a fullscreen one
+LAID_OVER = frozenset({"focus", "move", "fullscreen_on", "float_on"})  # may cover what is below
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +116,10 @@ class Monitor:
     workspace: str
     special: str  # the special workspace shown over it, "" when none
     scale: float = 1.0
+
+
+# The monitors as they were read, or raises why they are not known.
+type Screens = Callable[[], list[Monitor]]
 
 
 class Desktop(Protocol):
@@ -368,6 +379,10 @@ class WindowOps:
         reached = self._reached(record, rows) if rows else None
         return Result(seen.text, Origin.PROCESS, delivered=reached, note=seen.note)
 
+    def keep_open(self, windows: Iterable[WindowId]) -> None:
+        """Forget which windows PC audio opened that are not among `windows`, all that are open."""
+        self._spawns.keep_only(windows)
+
     def look(self, args: dict[str, Any]) -> Seen:
         """Read the windows, those of `workspace` if the call names one, and write their list.
 
@@ -376,7 +391,7 @@ class WindowOps:
         """
         wanted = args.get("workspace")
         windows = sorted(self.desktop.windows(), key=_order)
-        self._spawns.keep_only(w.identity for w in windows)
+        self.keep_open(w.identity for w in windows)
         target = SPECIAL if wanted == BACKGROUND else str(wanted)
         if wanted is not None:
             windows = [w for w in windows if w.workspace == target]
@@ -440,19 +455,32 @@ class WindowOps:
         not a refusal; the desktop's own error passes through when it cannot list its windows.
         """
         windows = self.desktop.windows()
-        self._spawns.keep_only(w.identity for w in windows)
+        self.keep_open(w.identity for w in windows)
         current = next((w for w in windows if w.address == window.address), None)
         if current is None or current.identity != window.identity:
-            _deny(
-                f"The {window.app} window that was listed is no longer open.",
-                "List the windows again to see what is open now.",
-            )
+            _deny(_SAID["gone"].format(app=window.app), _SAID["gone_step"])
         return current, windows
 
     # --- pc_window --------------------------------------------------------------------------
 
     @staticmethod
-    def _owner_request(action: str = "change a window") -> Request:
+    def moved_to(args: dict[str, Any]) -> str:
+        """Return the workspace that a move names.
+
+        Raises:
+            OperationError: it names none.
+        """
+        if args.get("workspace") is None:
+            raise OperationError(_CHANGE["which_workspace"])
+        return str(args["workspace"])
+
+    @staticmethod
+    def owner_request(action: str = _CHANGE["action"]) -> Request:
+        """Return the request, unless it is neither the owner's own nor may act for them.
+
+        Raises:
+            OperationRefusedError: it may not do `action`.
+        """
         request = current_request()
         if request is None or not request.may_act_for_owner:
             raise OperationRefusedError(wording.owner_only(action, not_owner_because(request)))
@@ -465,51 +493,74 @@ class WindowOps:
             OperationRefusedError: the request is from PC audio and did not open `window`.
         """
         if request.foreign and not self._spawns.opened_window(window.identity):
-            msg = (
-                f"a request heard in PC audio can {verb} only a window that was opened from PC "
-                "audio, and this one was not."
-            )
-            raise OperationRefusedError(msg)
+            raise OperationRefusedError(_CHANGE["callers"].format(verb=verb))
 
-    def _spared(self, window: Win, windows: list[Win], action: str, target: str) -> None:
+    def _screens(self) -> Screens:
+        """Read the monitors, before the windows: the windows are then the last thing looked at.
+
+        That they cannot be read is an error only for what needs them.
+        """
+        try:
+            monitors = self.desktop.monitors()
+        except OperationError as exc:
+            failed = exc
+
+            def unknown() -> list[Monitor]:
+                raise failed
+
+            return unknown
+        return lambda: monitors
+
+    def _spared(
+        self, window: Win, windows: list[Win], screens: Screens, action: str, target: str
+    ) -> None:
         """Refuse what could disturb a fullscreen window: see the module's docstring.
 
         The owner's own words may move the fullscreen window itself (`_carried`).
         """
         if _spared_game(window) and action not in FULLSCREEN_SAFE and not _carried(action):
             _deny(
-                f"The {window.app} window is fullscreen, and a fullscreen program such as a game "
-                "can crash when it is changed. Only showing it or taking it out of fullscreen "
-                "is done to it.",
+                _CHANGE["spared"].format(app=window.app),
                 wording.TELL_OWNER,
                 refused=True,
             )
         beside = fullscreen_on(window.workspace, windows, but=window.address)
         if beside is not None:
             _deny(
-                f"The {window.app} window shares its workspace with the fullscreen {beside.app}, "
-                "which can crash when the windows around it change.",
+                _CHANGE["beside"].format(app=window.app, beside=beside.app),
                 wording.TELL_OWNER,
                 refused=True,
             )
         there = fullscreen_on(target, windows, but=window.address) if target else None
         if there is not None:
             _deny(
-                f"{where(target).capitalize()} has the fullscreen {there.app}, which can crash "
-                "when a window joins it.",
+                _CHANGE["joins"].format(place=where(target).capitalize(), app=there.app),
                 wording.TELL_OWNER,
                 refused=True,
             )
-        if action == "focus" and window.workspace.startswith("special:"):
-            showing = {m.workspace for m in self.desktop.monitors()}
-            covered = next((w for w in windows if w.workspace in showing and _spared_game(w)), None)
-            if covered is not None:
-                _deny(
-                    f"Showing the {window.app} window would cover the fullscreen {covered.app}, "
-                    "which can crash.",
-                    wording.TELL_OWNER,
-                    refused=True,
-                )
+        covered = self._covered(window, windows, screens, action, target)
+        if covered is not None:
+            _deny(
+                _CHANGE["covers"].format(app=window.app, covered=covered.app),
+                wording.TELL_OWNER,
+                refused=True,
+            )
+
+    def _covered(
+        self, window: Win, windows: list[Win], screens: Screens, action: str, target: str
+    ) -> Win | None:
+        """Return the game that the window would be laid over, as special workspaces are.
+
+        Showing a window opens its special workspace over a monitor. The others lay it over a game
+        only where that workspace is on screen already.
+        """
+        laid = target or window.workspace
+        if not laid.startswith("special:") or action not in LAID_OVER:
+            return None
+        if action != "focus" and self._done(window, action, target):
+            return None
+        below = {m.workspace for m in screens() if action == "focus" or m.special == laid}
+        return next((w for w in windows if w.workspace in below and _spared_game(w)), None)
 
     @staticmethod
     def _target(action: str, workspace: object) -> str:
@@ -530,60 +581,51 @@ class WindowOps:
         if "window" in args:
             return self.listed(int(args["window"]))
         if "program" not in args:
-            msg = "name the window by a window number or a program."
-            raise OperationError(msg)
+            raise OperationError(UNNAMED)
         wanted = str(args["program"]).strip().casefold()
         found = [w for w in self.desktop.windows() if wanted in _program_names(w.app)]
         if len(found) == 1:
             return found[0]
         name = printable(str(args["program"]), MAX_TITLE)
-        if not found:
-            msg = f"No {name} window is open. Call pc_windows to see what is."
-        else:
-            msg = (
-                f"{len(found)} {name} windows are open. Call pc_windows and use the number of "
-                "the one the owner means."
-            )
-        raise OperationError(msg)
+        what = "several" if found else "none"
+        raise OperationError(_CHANGE[what].format(name=name, count=len(found)))
 
     def bind(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind the window the call names to it, checked against what it may do.
 
-        Raises:
-            OperationError: not the owner's own request, a window not named as `named` takes it,
-                a window closed since, a move without a workspace, or one a fullscreen window
-                forbids.
+        Refused are what is not the owner's own request, a window not named as `named` takes it, a
+        window closed since, a move without a workspace, and one a fullscreen window forbids.
         """
-        request = self._owner_request()
+        request = self.owner_request()
         action = str(args["action"])
         workspace = args.get("workspace")
-        if action == "move" and workspace is None:
-            msg = "a move needs a workspace. Ask the owner which workspace they want."
-            raise OperationError(msg)
+        if action == "move":
+            self.moved_to(args)
         target = self._target(action, workspace)
+        screens = self._screens()
         window, windows = self.now(self.named(args))
         self._callers_own(request, window, "change")
         if _spared_game(window) and _carried(action) and not _own_words(request):
             _deny(
-                f"The {window.app} window is fullscreen, and only the owner's own words just now "
-                "move a fullscreen window.",
+                _CHANGE["own_words"].format(app=window.app),
                 wording.TELL_OWNER,
                 refused=True,
             )
-        self._spared(window, windows, action, target)
+        self._spared(window, windows, screens, action, target)
         if action == "fullscreen_off" and window.fullscreen and _spared_game(window):
-            self._asked_for(request, window)
+            self.asked_for(request, window.address, window.app)
         return {
-            **_naming(args),
+            **naming(args),
             "action": action,
             **({"workspace": workspace} if action == "move" else {}),
             "address": window.address,
+            "stable": window.stable,
             "app": window.app,
             "title": printable(window.title, MAX_TITLE),
         }
 
     @staticmethod
-    def _asked_for(request: Request, window: Win) -> None:
+    def asked_for(request: Request, address: str, app: str) -> None:
         """Have the model read once that a game leaves fullscreen only when the owner asked.
 
         Another tool refused for a fullscreen game is no reason to change that window: a step of
@@ -592,14 +634,9 @@ class WindowOps:
         Raises:
             OperationNudgeError: the first time in a request once an action was tried in it.
         """
-        if request.acted and request.refuse_once(f"fullscreen_off:{window.address}"):
-            msg = (
-                f"The {window.app} window was left fullscreen. Take it out only if the owner asked "
-                "for that window to leave fullscreen, never to make room for something else."
-            )
-            raise OperationNudgeError(
-                msg, origin=Origin.PROCESS, note="If they did ask, make the same call again."
-            )
+        if request.acted and request.refuse_once(f"fullscreen_off:{address}"):
+            msg = _CHANGE["leaves"].format(app=app)
+            raise OperationNudgeError(msg, origin=Origin.PROCESS, note=_CHANGE["leaves_step"])
 
     @staticmethod
     def _lua(action: str, address: str, target: str) -> str:
@@ -632,137 +669,181 @@ class WindowOps:
             "float_off": not window.floating,
         }[action]
 
-    def _shows(self, address: str, check: Callable[[Win | None], bool], wait_s: float) -> bool:
-        """Read the window back until `check` holds for it, for at most `wait_s`."""
+    def _until(
+        self, check: Callable[[list[Win]], bool], wait_s: float
+    ) -> tuple[list[Win], Screens] | None:
+        """Read the windows until `check` holds and return them, or None after `wait_s`.
+
+        With them the monitors as they were just before.
+        """
         deadline = self._clock() + wait_s
         while True:
+            screens = self._screens()
             try:
                 windows: list[Win] | None = self.desktop.windows()
             except OperationError:
                 windows = None  # an unreadable list proves nothing either way
-            if windows is not None and check(
-                next((w for w in windows if w.address == address), None)
-            ):
-                return True
+            if windows is not None and check(windows):
+                return windows, screens
             if self._clock() >= deadline:
-                return False
+                return None
             self._sleep(POLL_S)
+
+    def _seen(
+        self, window: Win, action: str, target: str
+    ) -> tuple[Win | None, list[Win], Screens] | None:
+        """Read `window` back until it shows `action`: it, every window and the monitors, or None.
+
+        In its place None when another window has its address by now: it closed.
+        """
+
+        def over(windows: list[Win]) -> bool:
+            now = _at(windows, window.address)
+            return now is not None and (
+                now.identity != window.identity or self._done(now, action, target)
+            )
+
+        read = self._until(over, VERIFY_S)
+        if read is None:
+            return None
+        windows, screens = read
+        now = _at(windows, window.address)
+        is_it = now is not None and now.identity == window.identity
+        return now if is_it else None, windows, screens
 
     def act(self, args: dict[str, Any]) -> Result:
         """Do the bound action, if the window is still the one listed, and read it back.
 
         Raises:
             OperationError: what `bind` refuses, checked again now, or Hyprland did not take it.
+            OperationStoppedError: the request ended before anything was done.
         """
         bound = args if "address" in args else self.bind(args)
         action = str(bound["action"])
         target = self._target(action, bound.get("workspace"))
+        screens = self._screens()
         window, windows = self.now(self.named(bound))
-        if window.address != bound["address"]:
-            msg = "that window now names another window. List the windows again."
-            raise OperationError(msg)
-        request = self._owner_request()
+        if not _is_bound(window, bound):
+            raise OperationError(_CHANGE["other"])
+        request = self.owner_request()
         self._callers_own(request, window, "change")
         if _spared_game(window) and _carried(action) and not _own_words(request):
             _deny(
-                f"The {window.app} window became fullscreen, and only the owner's own words just "
-                "now move a fullscreen window.",
+                _CHANGE["became_fullscreen"].format(app=window.app),
                 wording.TELL_OWNER,
                 refused=True,
             )
-        self._spared(window, windows, action, target)
-        said = _said(action, window.app, target)
+        self._spared(window, windows, screens, action, target)
         if self._done(window, action, target):
-            return Result(f"The {window.app} window is already {said[1]}.", Origin.PROCESS)
+            state = _said(f"{action}_state", window.app, target)
+            return Result(_CHANGE["already"].format(app=window.app, state=state), Origin.PROCESS)
+        if request.cancelled():
+            raise OperationStoppedError(_CHANGE["stopped"])
         if window.fullscreen and _carried(action):
-            return self._carry(window, target)
+            return self._carry(window, target, screens)
         if not self.desktop.run(self._lua(action, window.address, target)):
-            _deny(
-                f"The desktop did not take the command, so the {window.app} window was not changed."
-            )
-        if self._shows(
-            window.address, lambda w: w is not None and self._done(w, action, target), VERIFY_S
-        ):
-            return Result(f"{said[0]}.", Origin.PROCESS)
+            _deny(_CHANGE["not_taken"].format(app=window.app))
+        seen = self._seen(window, action, target)
+        if seen is not None and seen[0] is not None:
+            return Result(_said(f"{action}_done", window.app, target), Origin.PROCESS)
         return Result(
-            wording.line(
-                wording.UNCERTAIN, f"it was asked to {said[2]}, but the window does not show it yet"
-            ),
+            _CHANGE["unseen"].format(what=_said(f"{action}_asked", window.app, target)),
             Origin.PROCESS,
             ok=False,
             acted=True,
             note=wording.TELL_OWNER,
         )
 
-    def _carry(self, window: Win, target: str) -> Result:
+    def _carry(self, window: Win, target: str, screens: Screens) -> Result:
         """Move a fullscreen window: out of fullscreen, to `target`, and fullscreen again there.
 
-        Each step is read back before the next, so a step that did not show stops the rest.
+        Each step is read back before the next, so a step that did not show stops the rest. So does
+        a window that closed, whose address another may have by then (and what the step was told may
+        have changed that one), and a game that became fullscreen meanwhile where the window is or
+        goes. A request that ended does not: a window
+        left half-way is worse (ADR 0080).
         """
-        steps = (
-            ("fullscreen_off", lambda w: not w.fullscreen),
-            ("move", lambda w: w.workspace == target),
-            ("fullscreen_on", lambda w: w.fullscreen),
-        )
-        for done, (action, check) in enumerate(steps):
-            if not self.desktop.run(self._lua(action, window.address, target)) or not (
-                self._shows(window.address, lambda w, c=check: w is not None and c(w), VERIFY_S)
-            ):
-                return self._carry_stopped(window, target, done)
-        return Result(
-            f"Moved the {window.app} window {where(target)}, still fullscreen.", Origin.PROCESS
-        )
+        now, windows = window, list[Win]()
+        for done, action in enumerate(("fullscreen_off", "move", "fullscreen_on")):
+            place_to = target if action == "move" else ""
+            if done:  # `act` looked at all this before the first step
+                if self._done(now, action, place_to):
+                    continue
+                try:
+                    self._spared(now, windows, screens, action, place_to)
+                except OperationError as exc:
+                    stopped = ("stopped_small", "stopped_small_there")[done - 1]
+                    return self._half_way(stopped, window, target, why=str(exc))
+            told = self.desktop.run(self._lua(action, window.address, target))
+            seen = self._seen(window, action, target) if told else None
+            if seen is None:
+                return self._carry_stopped(window, target, done, told=told)
+            if seen[0] is None:
+                return self._half_way("closed_moving", window, target)
+            now, windows, screens = seen[0], seen[1], seen[2]
+        return Result(_said("carried", window.app, target), Origin.PROCESS)
 
     @staticmethod
-    def _carry_stopped(window: Win, target: str, done: int) -> Result:
-        """Say how far a fullscreen window's move went before a step did not show."""
-        reached = (
-            f"the {window.app} window is still fullscreen where it was",
-            f"the {window.app} window was taken out of fullscreen, but is not {where(target)} yet",
-            f"the {window.app} window was moved {where(target)}, but is not fullscreen again yet",
-        )[done]
+    def _half_way(what: str, window: Win, target: str, *, why: str = "") -> Result:
+        """Say how far a fullscreen window's move went before something was in its way."""
+        text = _CHANGE[what].format(app=window.app, place=where(target), why=why)
+        return Result(text, Origin.PROCESS, ok=False, acted=True, note=wording.TELL_OWNER)
+
+    @staticmethod
+    def _carry_stopped(window: Win, target: str, done: int, *, told: bool) -> Result:
+        """Say how far a fullscreen window's move went before a step did not show.
+
+        Hyprland may still do what it was `told`.
+        """
+        first = "stays_unseen" if told else "stays"
+        reached = (first, "stays_small", "stays_small_there")[done]
         return Result(
-            wording.line(wording.UNCERTAIN if done else wording.FAILED, reached),
+            _said(reached, window.app, target),
             Origin.PROCESS,
             ok=False,
-            acted=bool(done),
+            acted=told or bool(done),
             note=wording.TELL_OWNER,
         )
 
     # --- pc_window_close --------------------------------------------------------------------
 
+    def may_close(self) -> Request:
+        """Return the request, unless it may not close a window: text of others may steer it.
+
+        Raises:
+            OperationRefusedError: it is not the owner's, or read outside text that is no listing.
+        """
+        request = self.owner_request(_CLOSE["action"])
+        if outside := request.outside - LISTING_OR_REMEMBERED:
+            raise OperationRefusedError(
+                wording.owner_only(_CLOSE["action"], wording.read_outside(outside))
+            )
+        return request
+
     def bind_close(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind the number to the window it named; only on the owner's own words.
 
-        Raises:
-            OperationRefusedError: not the owner's own request, outside text in it, a call from
-                PC audio on a window it did not open, a fullscreen window, or one beside a
-                fullscreen window.
+        Refused are what is not the owner's own request, outside text in it, a call from PC audio on
+        a window it did not open, a fullscreen window, and one beside a fullscreen window.
         """
-        request = self._owner_request("close a window")
-        if outside := request.outside - LISTING_OR_REMEMBERED:
-            raise OperationRefusedError(
-                wording.owner_only("close a window", wording.read_outside(outside))
-            )
+        request = self.may_close()
         window, windows = self.now(self.named(args))
         self._callers_own(request, window, "close")
         if _spared_game(window):
             _deny(
-                f"The {window.app} window is fullscreen, and a fullscreen program such as a game "
-                "must not be interrupted.",
+                _CLOSE["spared"].format(app=window.app),
                 wording.TELL_OWNER,
                 refused=True,
             )
         beside = fullscreen_on(window.workspace, windows, but=window.address)
         if beside is not None:
             _deny(
-                f"The {window.app} window shares its workspace with the fullscreen {beside.app}, "
-                "which can crash when the windows around it change.",
+                _CHANGE["beside"].format(app=window.app, beside=beside.app),
                 wording.TELL_OWNER,
                 refused=True,
             )
         return {
-            **_naming(args),
+            **naming(args),
             "address": window.address,
             "stable": window.stable,
             "app": window.app,
@@ -775,32 +856,26 @@ class WindowOps:
         Raises:
             OperationError: what `bind_close` refuses, checked again now, a window that shows
                 another title than the one asked about, or Hyprland did not take it.
+            OperationStoppedError: the request ended before the window was asked to close.
         """
         bound = args if "address" in args else self.bind_close(args)
-        fresh = self.bind_close(_naming(bound))
+        fresh = self.bind_close(naming(bound))
         if fresh["address"] != bound["address"] or fresh["stable"] != bound.get("stable", ""):
-            msg = "that window now names another window. Nothing was closed."
-            raise OperationError(msg)
+            raise OperationError(_CLOSE["other"])
         # The stable id proves it is the same window, whose title may change (a browser tab);
         # without one, a changed title is the only sign that another window took the address.
         if not fresh["stable"] and fresh["title"] != bound["title"]:
-            msg = (
-                "that window's title changed since the owner was asked, so nothing was closed. "
-                "Ask the owner again."
-            )
-            raise OperationError(msg)
+            raise OperationError(_CLOSE["title_changed"])
+        if self.owner_request(_CLOSE["action"]).cancelled():
+            raise OperationStoppedError(_CLOSE["stopped"])
         address, app = str(bound["address"]), str(bound["app"])
         window = hyprland.lua_string(f"address:{address}")
         if not self.desktop.run(f"hl.dispatch(hl.dsp.window.close({{ window = {window} }}))"):
-            _deny(f"The desktop did not take the command, so the {app} window was not closed.")
-        if self._shows(address, lambda w: w is None, CLOSE_WAIT_S):
-            return Result(f"Closed the {app} window.", Origin.PROCESS)
+            _deny(_CLOSE["not_taken"].format(app=app))
+        if self._until(lambda windows: _at(windows, address) is None, CLOSE_WAIT_S) is not None:
+            return Result(_CLOSE["closed"].format(app=app), Origin.PROCESS)
         return Result(
-            wording.line(
-                wording.UNCERTAIN,
-                f"the {app} window was asked to close but is still open after "
-                f"{CLOSE_WAIT_S:g} seconds, and may be asking to save",
-            ),
+            _CLOSE["still_open"].format(app=app, seconds=f"{CLOSE_WAIT_S:g}"),
             Origin.PROCESS,
             ok=False,
             acted=True,
@@ -880,7 +955,7 @@ class WindowOps:
         ]
 
 
-def _naming(args: dict[str, Any]) -> dict[str, Any]:
+def naming(args: dict[str, Any]) -> dict[str, Any]:
     """Return how a call named its window, `window` or `program`, to bind and check it again."""
     if "window" in args:
         return {"window": int(args["window"])}
@@ -891,6 +966,20 @@ def _program_names(klass: str) -> set[str]:
     """Return the names a window's class answers to: itself, and its last dotted part."""
     name = klass.casefold()
     return {name, name.rsplit(".", 1)[-1]}
+
+
+def _at(windows: list[Win], address: str) -> Win | None:
+    return next((w for w in windows if w.address == address), None)
+
+
+def _is_bound(window: Win, bound: dict[str, Any]) -> bool:
+    """Whether `window` is the one that a call was bound to, and none that took its address.
+
+    Its stable id proves it, though its title may change. Without one the title has to be the same.
+    """
+    if (window.address, window.stable) != (bound["address"], bound.get("stable", "")):
+        return False
+    return bool(window.stable) or printable(window.title, MAX_TITLE) == bound.get("title")
 
 
 def _carried(action: str) -> bool:
@@ -907,28 +996,9 @@ def _own_words(request: Request) -> bool:
     return request.owner_asked and not request.scheduled and not request.pc_overlap
 
 
-def _said(action: str, app: str, target: str) -> tuple[str, str, str]:
-    """Return what was done, the state it leaves, and what was asked, in words."""
-    return {
-        "focus": (f"Showed the {app} window", "focused", f"show the {app} window"),
-        "move": (
-            f"Moved the {app} window {where(target)}",
-            where(target),
-            f"move the {app} window {where(target)}",
-        ),
-        "fullscreen_on": (
-            f"Made the {app} window fullscreen",
-            "fullscreen",
-            f"make the {app} window fullscreen",
-        ),
-        "fullscreen_off": (
-            f"Took the {app} window out of fullscreen",
-            "out of fullscreen",
-            f"take the {app} window out of fullscreen",
-        ),
-        "float_on": (f"Made the {app} window float", "floating", f"make the {app} window float"),
-        "float_off": (f"Tiled the {app} window", "tiled", f"tile the {app} window"),
-    }[action]
+def _said(what: str, app: str, target: str) -> str:
+    """Return a text about changing the window of `app`; `target` is where a move sends it."""
+    return _CHANGE[what].format(app=app, place=where(target) if target else "")
 
 
 def _summary(args: dict[str, Any]) -> str:
@@ -940,6 +1010,6 @@ def _summary(args: dict[str, Any]) -> str:
         if args.get("workspace") == BACKGROUND
         else str(args.get("workspace"))
     )
-    said = _said(action, app, target)[2] if action in ACTIONS else "change a window"
+    said = _said(f"{action}_asked", app, target) if action in ACTIONS else _CHANGE["action"]
     title = args.get("title")
     return f"{said} called {title}" if title else said

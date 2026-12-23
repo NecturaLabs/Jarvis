@@ -1302,6 +1302,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-memory"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-secrets",
+ "jiff",
+ "regex",
+ "rusqlite",
+ "rustix",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "unicase",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "jarvis-rs"
 version = "0.1.2"
 dependencies = [
@@ -1315,6 +1332,7 @@ dependencies = [
  "jarvis-gateway",
  "jarvis-local",
  "jarvis-media",
+ "jarvis-memory",
  "jarvis-terminal",
  "jarvis-voice",
  "jiff",
@@ -1325,6 +1343,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml_edit",
+ "unicase",
  "unicode-normalization",
  "url",
  "zip",

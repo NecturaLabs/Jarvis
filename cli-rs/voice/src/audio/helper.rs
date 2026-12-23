@@ -4,7 +4,7 @@ use super::{POLL, Wav};
 use crate::{Frame, RATE, SAMPLES, set};
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{atomic::AtomicBool, mpsc::SyncSender},
     thread::{self, JoinHandle},
@@ -14,19 +14,30 @@ use std::{
 /// What Jarvis plays is called, so that a mixer shows it and it never hears itself.
 pub(super) const NAME: &str = "Jarvis";
 
-pub(super) fn tool(name: &str) -> Option<PathBuf> {
-    ["/usr/bin", "/bin", "/usr/local/bin"]
-        .map(|dir| Path::new(dir).join(name))
-        .into_iter()
-        .find(|program| program.is_file())
+/// A program of the system. It dies with the thread that starts it, so that nothing goes on
+/// recording when this program was killed. That thread has to stay for as long as it runs.
+pub(super) fn tool(name: &str) -> Option<Command> {
+    let find = |name: &str| {
+        ["/usr/bin", "/bin", "/usr/local/bin"]
+            .map(|dir| Path::new(dir).join(name))
+            .into_iter()
+            .find(|program| program.is_file())
+    };
+    let program = find(name)?;
+    let Some(tie) = find("setpriv") else {
+        return Some(Command::new(program)); // Without util-linux it cannot be tied.
+    };
+    let mut command = Command::new(tie);
+    // It becomes the program, so the process ID stays the same.
+    command.args(["--pdeathsig", "KILL", "--"]).arg(program);
+    Some(command)
 }
 
 fn command(record: bool, rate: u32, channels: u16) -> Result<Command, String> {
     for name in ["pw-cat", "pacat"] {
-        let Some(program) = tool(name) else {
+        let Some(mut cmd) = tool(name) else {
             continue;
         };
-        let mut cmd = Command::new(program);
         cmd.arg(if record { "--record" } else { "--playback" })
             .arg("--raw")
             .arg(format!("--rate={rate}"))
@@ -143,9 +154,85 @@ fn output(mut cmd: Command, wav: Wav, cancel: &AtomicBool) -> Result<(), String>
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use std::{fs, sync::mpsc, time::Duration};
+    use std::{env, fs, sync::mpsc, time::Duration};
+
+    /// Do `work` in a copy of this test, and kill that copy once `count` programs left their process
+    /// IDs in files of the folder. Returns those that go on.
+    pub fn left_by_a_killed_program<T>(
+        test: &str,
+        count: usize,
+        work: impl FnOnce(&Path) -> T,
+    ) -> Vec<u32> {
+        const KEY: &str = "JARVIS_VOICE_FIXTURE";
+        const WAIT: Duration = Duration::from_secs(10);
+        if let Some(dir) = env::var_os(KEY) {
+            let _kept = work(Path::new(&dir));
+            thread::sleep(WAIT * 2);
+            panic!("nobody killed it");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut copy = Helper(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", test])
+                .env(KEY, dir.path())
+                .env("TMPDIR", dir.path())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let started = || -> Vec<u32> {
+            let files = fs::read_dir(dir.path()).unwrap().map(|file| file.unwrap());
+            let files = files.filter(|f| f.file_name().to_str().unwrap().starts_with("pid."));
+            let texts = files.map(|file| fs::read_to_string(file.path()).unwrap());
+            texts.filter_map(|pid| pid.trim().parse().ok()).collect()
+        };
+        let until = |done: &dyn Fn() -> bool, limit| {
+            let began = Instant::now();
+            while !done() && began.elapsed() < limit {
+                thread::sleep(POLL);
+            }
+        };
+        until(&|| started().len() >= count, WAIT);
+        let pids = started();
+        copy.0.kill().unwrap();
+        copy.0.wait().unwrap();
+        assert_eq!(pids.len(), count, "not all began");
+        // One that ended may wait for whoever collects it.
+        let runs = |pid: &u32| {
+            let stat = fs::read_to_string(format!("/proc/{pid}/stat"));
+            stat.is_ok_and(|stat| !stat.rsplit_once(") ").unwrap().1.starts_with('Z'))
+        };
+        until(&|| !pids.iter().any(runs), Duration::from_secs(2));
+        let left: Vec<_> = pids.into_iter().filter(runs).collect();
+        for pid in &left {
+            let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+        }
+        left
+    }
+
+    #[test]
+    fn no_recorder_or_player_outlives_a_killed_program() {
+        let test = "audio::platform::tests::no_recorder_or_player_outlives_a_killed_program";
+        let left = left_by_a_killed_program(test, 2, |dir| {
+            // Neither reads or writes, so neither notices a closed pipe.
+            let silent = |name: &str| {
+                let mut program = tool("sh").unwrap();
+                let script = format!("echo $$ > pid.{name}; exec sleep 60");
+                program.args(["-c", &script]).current_dir(dir);
+                program
+            };
+            let player = silent("player");
+            thread::spawn(move || {
+                let wav = Wav::parse(&super::super::fixture(&[0; 100])).unwrap();
+                output(player, wav, &AtomicBool::new(false))
+            });
+            let (tx, rx) = mpsc::sync_channel(2);
+            (start_input(silent("recorder"), tx).unwrap(), rx)
+        });
+        assert!(left.is_empty(), "{left:?}");
+    }
 
     #[test]
     fn native_pipe_transports_only_pcm_and_ignores_partial_frames() {

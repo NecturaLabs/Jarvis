@@ -111,6 +111,50 @@
       "wake_no_file": " (no file {file})"
     }
   },
+  "memory": {
+    "newest": 20,
+    "yes": ["y", "yes"],
+    "said": {
+      "nothing": "Long-term memory holds nothing yet.",
+      "all": "{count} kept, newest first:",
+      "newest": "The newest {found} of {count} (`--all` lists every one):",
+      "search": "{found} of {count} share a word with it, best match first:",
+      "search_whole": "The best {found} of {count} share a word with it (a search reaches that far):",
+      "unused": "{found} of {count} not used in {days} days, longest unused first:",
+      "line": "[{id}] {day}  {text}",
+      "extras": "  ({extras})",
+      "topics": "topics: {topics}",
+      "outside": "saved beside outside text",
+      "last_used": "  last used {day}",
+      "list_words": "list takes no words",
+      "list_words_fix": "jarvisctl memory search WORDS",
+      "topics_alone": "--topics goes with correct",
+      "topics_alone_fix": "jarvisctl memory correct 12 \"...\" --topics \"a, b\"",
+      "cannot_use": "long-term memory could not be used: {why}",
+      "cannot_use_fix": "check {file}",
+      "missing": "there is no memory {ids}",
+      "missing_fix": "jarvisctl memory",
+      "changed": "memory [{id}] changed meanwhile and was kept",
+      "changed_fix": "look at it again",
+      "copy_fix": "delete that file",
+      "forget_numbers": "forget takes the numbers of the memories",
+      "forget_numbers_fix": "jarvisctl memory forget 12 15",
+      "nobody": "forget asks at the terminal, and nobody is there",
+      "nobody_fix": "add --yes to forget unasked",
+      "ask": "Forget {what} for good? [y/N] ",
+      "one": "this memory",
+      "several": "these {count} memories",
+      "not_forgotten": "Nothing was forgotten.",
+      "forgot": "forgot [{id}]",
+      "correct_what": "correct takes a memory's number and its new text",
+      "correct_what_fix": "jarvisctl memory correct 12 \"...\"",
+      "secret": "long-term memory never keeps a secret, and {why}",
+      "known": "memory [{id}] already says that; nothing was changed",
+      "corrected": "memory {line}",
+      "no_audit": "the change was made, but the audit log could not be written: {why}",
+      "mark_stays": "still marked as saved beside outside text: some of its old words or topics were kept. New words with other topics (`--topics WORDS`, or `--topics ''`) take the mark off."
+    }
+  },
   "groups": [
     {
       "title": "Everyday",
@@ -654,6 +698,13 @@
                 "summary": "turn everyone but the owner away for now, or say if so",
                 "arguments": [
                   {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
+                ]
+              },
+              "filter": {
+                "summary": "show the web filters for everyone else, or switch one",
+                "arguments": [
+                  {"name": "name", "takes": "optional", "help": "the filter to switch"},
                   {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
                 ]
               },

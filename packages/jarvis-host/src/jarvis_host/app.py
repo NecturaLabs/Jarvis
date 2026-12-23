@@ -23,7 +23,6 @@ from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
-from jarvis.longterm.store import MemoryStore
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -34,7 +33,6 @@ from jarvis.operations import (
     OperationError,
     Registry,
     Result,
-    UncertainOutcomeError,
     current_request,
 )
 from jarvis.paths import audit_file, spotify_token_file, transcripts_dir
@@ -64,22 +62,28 @@ from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
+from jarvis_host.memoryprogram import store as memory_store
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
-from jarvis_host.pc.apps import AppOps, PageOps
-from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
-from jarvis_host.pc.media import MediaOps
-from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.rustdesktop import installed_programs, window_ops
+from jarvis_host.pc.rustcoding import coding_shell
+from jarvis_host.pc.rustdesktop import (
+    app_ops,
+    installed_programs,
+    media_ops,
+    page_ops,
+    power_ops,
+    screenshot_ops,
+    volume_ops,
+    window_ops,
+)
 from jarvis_host.pc.rustfiles import file_ops
-from jarvis_host.pc.screenshot import ScreenshotOps, save_folder
-from jarvis_host.pc.shell import ShellOps
+from jarvis_host.pc.rustshell import shell_ops
+from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.stats import StatsOps
-from jarvis_host.pc.volume import VolumeOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.workspace import (
     files_in_use,
@@ -627,6 +631,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         else None,
         act_preview_only=web_turn,
         check_page=online.check_page if web_turn else None,
+        why_not=online.why_not,
     )
 
 
@@ -671,37 +676,6 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     return Boundary.of(files, base, protected=protected, workspace=not problem)
 
 
-def _wpctl(args: Sequence[str]) -> str:
-    """Run `wpctl` for `pc_volume`; a failure is said as an OperationError.
-
-    Raises:
-        OperationError: the sound server could not be reached or refused the change.
-    """
-    from jarvis_host import audio  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which a typed request may never need
-
-    try:
-        return audio.wpctl(args)
-    except audio.AudioError as exc:
-        raise OperationError(str(exc)) from exc
-
-
-def _playerctl(args: Sequence[str]) -> str:
-    """Run `playerctl` for `pc_media`; a failure is said as an OperationError.
-
-    Raises:
-        UncertainOutcomeError: playerctl did not answer in time, so the command may have run.
-        OperationError: no player answered, or playerctl is missing.
-    """
-    from jarvis_host import audio  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which a typed request may never need
-
-    try:
-        return audio.playerctl(args)
-    except audio.ControlTimeoutError as exc:
-        raise UncertainOutcomeError(str(exc)) from exc
-    except audio.AudioError as exc:
-        raise OperationError(str(exc)) from exc
-
-
 def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shares with them
     config: Config,
     limits: Limits,
@@ -727,8 +701,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         *StatsOps(
             Sampler(), usage=processes.usage, unit=config.weather.temperature_unit
         ).operations(),
-        *VolumeOps(_wpctl).operations(),
-        *MediaOps(_playerctl).operations(),
+        *volume_ops(config.tools).operations(),
+        *media_ops(config.tools).operations(),
         *file_ops(
             config.tools,
             boundary,
@@ -737,11 +711,12 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *processes.operations(),
         *windows.operations(),
-        *ScreenshotOps(
-            windows, save_folder(home or Path.home(), os.environ), shown_pictures=shown
+        *screenshot_ops(
+            config.tools, windows, save_folder(home or Path.home(), os.environ), shown
         ).operations(),
         *([] if watching is None else watching.operations()),
-        *AppOps(
+        *app_ops(
+            config.tools,
             config.apps.programs,
             installed=(
                 functools.partial(installed_programs, config.tools)
@@ -749,9 +724,10 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
                 else None
             ),
         ).operations(),
-        *([] if address is None else PageOps(address).operations()),
-        *PowerOps().operations(),
-        *ShellOps(
+        *([] if address is None else page_ops(config.tools, address).operations()),
+        *power_ops(config.tools).operations(),
+        *shell_ops(
+            config.tools,
             config.shell,
             home or Path.home(),
             max_chars=limits.tool_text_chars,
@@ -915,7 +891,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         )
 
     shown = chat_pictures() if channel == "chat" else None
-    memory = memory or MemoryOps(MemoryStore(paths.memory_file()), web=web_turn)
+    memory = memory or MemoryOps(memory_store(paths.memory_file(), config.tools), web=web_turn)
     online = web_ops(
         web,
         shown,
@@ -938,7 +914,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     )
     speech_voice = None if channel != "voice" or voice_control is None else voice_control.setting
     shell = (
-        CodingShell(
+        coding_shell(
+            config.tools,
             config.coding.shell,
             files_boundary(config),
             max_chars=limits.tool_text_chars,
@@ -1371,7 +1348,7 @@ def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> Audi
 def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
     """Return the voice service's screen watches, over the window tools and the screen capture."""
     windows = window_ops(tools)
-    shots = ScreenshotOps(windows, save_folder(Path.home(), os.environ))
+    shots = screenshot_ops(tools, windows, save_folder(Path.home(), os.environ))
     return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
 
 
@@ -1454,7 +1431,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     notes, memory = (
         NotesStore(paths.notes_file(), person=person),
         MemoryOps(
-            MemoryStore(paths.memory_file(), language=persona.language),
+            memory_store(paths.memory_file(), config.tools, language=persona.language),
             web=web_turn,
             person=person,
         ),

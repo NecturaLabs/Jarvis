@@ -16,6 +16,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
@@ -118,6 +119,8 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
         ["pause", "--json"],
         ["pause", "--json", "--agent"],
         ["statu"],
+        ["speed", "1.2"],
+        ["wake", "on", "hey_jarvis"],
         ["statu", "--help"],
         ["webchat", "nothing", "--help"],
         ["--agent", "nothing", "--help"],
@@ -1715,20 +1718,40 @@ def test_what_cannot_be_deleted_is_named_and_the_rest_still_goes(
     assert not capsys.readouterr().out
 
 
-def test_nothing_is_deleted_when_the_list_cannot_be_shown(
-    environment: Path, state: Path, units: Units
+@pytest.mark.parametrize("answers", ["rust", "python"])
+@pytest.mark.parametrize("fault", ["closed", "no reader", "full", "only to read"])
+def test_nothing_is_deleted_when_the_question_cannot_be_written(
+    environment: Path, state: Path, units: Units, answers: str, fault: str
 ) -> None:
-    units("inactive", "inactive")
+    """Python answers when systemd does not. It then gets what the program made of the output."""
+    units("inactive" if answers == "rust" else "", "inactive")
+    if answers == "python":
+        python = environment / "bin" / "python"
+        python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n', encoding="utf-8")
     _remember(state)
     before = tree_of(state)
-    read, write = os.pipe()
-    os.close(read)
+    reader, unread = os.pipe()
+    os.close(reader)
+    full = os.open("/dev/full", os.O_WRONLY)
+    read = os.open(keep_file(state.parent / "a file", ""), os.O_RDONLY)
 
-    done = forget_typing(environment, "forget everything\n", "--everything", to=write)
+    done = subprocess.run(
+        [NAMED, "command", environment, "forget", "--everything"],
+        input="forget everything\n",
+        stdout={"no reader": unread, "full": full, "only to read": read}.get(fault),
+        stderr=subprocess.PIPE,
+        text=True,
+        preexec_fn=(lambda: os.close(1)) if fault == "closed" else None,
+        check=False,
+        timeout=30,
+    )
 
-    os.close(write)
-    assert (done.returncode, done.stderr) == (1, "")
+    for end in (unread, full, read):
+        os.close(end)
     assert tree_of(state) == before
+    # On some of GitHub's computers ONNX Runtime writes a line of its own about their hardware.
+    said = [line for line in done.stderr.splitlines() if "[W:onnxruntime:" not in line]
+    assert (done.returncode, said) == (2, [privacy.SAID["not_shown"]])
 
 
 def test_a_copy_the_user_made_of_the_memory_is_left(

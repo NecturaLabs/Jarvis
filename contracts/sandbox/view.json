@@ -1,0 +1,52 @@
+{
+  "programs": [
+    "7z", "7za", "[", "ar", "as", "awk", "base32", "base64", "basename", "bash", "biome", "bunzip2",
+    "bwrap", "bzip2", "c++", "cargo", "cat", "cc", "chmod", "chown", "chromium", "cksum", "clang",
+    "clang++", "clang-format", "clang-tidy", "clippy-driver", "cmake", "cmp", "comm", "corepack", "cp",
+    "cpp", "curl", "cut", "dash", "date", "df", "diff", "dirname", "dotnet", "du", "echo", "egrep",
+    "env", "eslint", "expr", "false", "fgrep", "file", "find", "fmt", "fold", "g++", "gawk", "gcc",
+    "git", "go", "gofmt", "grep", "gunzip", "gzip", "head", "hexdump", "id", "join", "jq", "kill", "ld",
+    "ld.bfd", "less", "ln", "ls", "make", "md5sum", "mkdir", "more", "mv", "nl", "nm", "node", "npm",
+    "nproc", "npx", "objdump", "od", "paste", "patch", "pdfimages", "pdftoppm", "pdftotext", "pip",
+    "pip3", "printenv", "printf", "prlimit", "ps", "pwd", "python", "python3", "python3.14", "ranlib",
+    "readlink", "realpath", "rm", "rmdir", "ruff", "rustc", "rustfmt", "sed", "seq", "sh", "sha1sum",
+    "sha256sum", "sha512sum", "shellcheck", "shfmt", "sleep", "sort", "split", "sqlite3", "stat",
+    "strip", "tail", "tar", "tee", "test", "timeout", "touch", "tr", "tree", "true", "tsc", "ty",
+    "uname", "uniq", "unxz", "unzip", "unzstd", "wc", "which", "whoami", "xargs", "xz", "yes", "zcat",
+    "zip", "zstd"
+  ],
+  "libraries": [
+    "7zip", "awk", "bash", "bfd-plugins", "chromium", "clang", "cmake", "coreutils", "gawk", "gcc",
+    "gconv", "getconf", "git-core", "go", "icu", "krb5", "ldscripts", "locale", "node_modules",
+    "openssl-3", "ossl-modules", "p11-kit", "pkcs11", "pkgconfig", "python3.14", "rustlib", "sasl2",
+    "tar", "terminfo"
+  ],
+  "emptied": [
+    "python3.14/site-packages", "node_modules"
+  ],
+  "kept": [
+    "node_modules/npm", "node_modules/corepack", "node_modules/semver", "node_modules/nopt",
+    "node_modules/node-gyp"
+  ],
+  "linked": [
+    "Scrt1.o", "crt1.o", "crti.o", "crtn.o", "gcrt1.o", "libanl.a", "libanl.so", "libatomic.so",
+    "libc.a", "libc.so", "libc_nonshared.a", "libdl.a", "libm.a", "libm.so", "libmvec.a", "libmvec.so",
+    "libnss_dns.so.2", "libnss_files.so.2", "libpthread.a", "libresolv.a", "libresolv.so", "librt.a",
+    "libstdc++.so", "libutil.a", "libz.so", "rcrt1.o"
+  ],
+  "opened": [
+    "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so", "libsoftokn3.so"
+  ],
+  "shared": [
+    "aclocal", "autoconf", "awk", "bison", "ca-certificates", "cmake", "dotnet", "file", "fontconfig",
+    "fonts", "gcc-16", "git-core", "i18n", "iana-etc", "icu", "libtool", "locale", "mime", "misc",
+    "pkgconfig", "poppler", "readline", "terminfo", "zoneinfo"
+  ],
+  "headers": [
+    "glibc", "linux-api-headers", "gcc", "python", "zlib", "libxcrypt"
+  ],
+  "unreadable": [
+    "cpuinfo", "meminfo", "version", "cmdline", "partitions", "swaps", "devices", "diskstats",
+    "modules", "zoneinfo", "buddyinfo", "interrupts", "iomem", "ioports", "misc", "consoles"
+  ]
+}

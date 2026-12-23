@@ -14,11 +14,12 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
-from webchat_engine import ListModel, called, engine_sandbox, said
+from webchat_engine import REFUSED, ListModel, called, engine_sandbox, said
 
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
@@ -30,6 +31,7 @@ from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.videos import VideoHost
 from jarvis_host.webchat.web_state import WebTurn
+from jarvis_host.webchat.webfilter import NO_WEB
 from jarvis_host.webchat.wire import clean_checkpoint
 
 if TYPE_CHECKING:
@@ -148,7 +150,9 @@ class Program:
 
     def ask(self, model: ListModel, words: str, **more: Any) -> Told:  # ruff: ignore[any-type] - whatever `reply` takes
         """Send one request and return what came of it. `told` is filled also when it fails."""
-        told: Told = more.pop("told", None) or Told(WebTurn(run_id="ab" * 16))
+        # The Python worker has the web for the owner only.
+        turn = WebTurn(run_id="ab" * 16, web_owner=more.pop("owner", self.name == "python"))
+        told: Told = more.pop("told", None) or Told(turn)
         with _served(model) as url:
             told.reply = self.sandbox.reply(
                 self.profile(more.pop("who", "p1")),
@@ -186,6 +190,30 @@ def _web(
 
 def _results(model: ListModel) -> list[str]:
     return [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+
+
+def test_nobody_but_the_owner_reaches_the_web_unjudged(web: Program) -> None:
+    fetch = "curl -sS --max-time 5 https://tides.example/ && echo it came"
+    asks = [web.called("web_search", query="high tide")]
+    if web.name == "python":
+        asks.append(web.called("run_command", command=fetch))
+    model = ListModel([*asks, said("At noon.")], refuses=lambda _sent: "refuse")
+    web.ask(model, "When is high tide?", owner=False)
+    results = _results(model)
+    assert len(results) == len(asks)
+    why = NO_WEB if web.name == "python" else REFUSED
+    assert all(why in result for result in results), results
+    assert "it came" not in results[-1]
+
+
+def test_no_video_is_offered_where_nobody_judges(web: Program) -> None:
+    offers = SimpleNamespace(offered=lambda: True)
+    python = replace(web.sandbox.python, videos=cast("VideoHost", offers))
+    web.sandbox = replace(web.sandbox, python=python)
+    for owner in (True, False):
+        web.ask(model := ListModel([said("At noon.")]), "When is high tide?", owner=owner)
+        offered = {tool["function"]["name"] for tool in model.given[0]["tools"]}
+        assert ("watch_video" in offered) is (owner or web.name == "rust")
 
 
 def test_files_are_listed_found_read_written_and_changed(web: Program) -> None:
@@ -337,6 +365,29 @@ def test_what_the_user_shut_stays_shut(web: Program) -> None:
         (text,) = _results(model)
         assert text.count("4711") == 1
         assert text.count("Permission denied") == 4
+
+
+def test_a_shut_name_holds_however_its_accents_are_stored(web: Program) -> None:
+    settings = web.profile() / "config" / "jarvis"
+    settings.mkdir(parents=True, exist_ok=True)
+    one, two = "caf\u00e9", "cafe\u0301"  # one sign, and a letter with its accent apart
+    deny = f'["{one}*", "/workspace/r\u00e9sum\u00e9", "n\u0303u*"]'
+    (settings / "config.toml").write_text(f"[files]\ndeny = {deny}\n", encoding="utf-8")
+    files = web.files()
+    names = (f"{two}.txt", "re\u0301sume\u0301/a.txt", "\u00f1u.txt")
+    for name in names:
+        (files / name).parent.mkdir(exist_ok=True)
+        (files / name).write_text("The tide code is 4711.\n")
+    reads = [web.called("read_file", f"r{n}", path=name) for n, name in enumerate(names)]
+    web.ask(model := ListModel([*reads, said("None can be read.")]), "Read all files.")
+    results = _results(model)
+    assert len(results) == len(names)
+    assert "4711" not in "".join(results)
+    if web.name == "rust":
+        web.ask(
+            model := ListModel([web.called("run_command", command="cat *"), said("No.")]), "Go."
+        )
+        assert "4711" not in _results(model)[0]
 
 
 def test_a_command_runs_and_says_how_it_ended(web: Program) -> None:

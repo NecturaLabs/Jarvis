@@ -27,6 +27,7 @@ from ctl_cases import (
 )
 
 from jarvis import contract, paths
+from jarvis.longterm.store import MemoryStore
 from jarvis_host.cli import data, start
 
 if TYPE_CHECKING:
@@ -97,6 +98,26 @@ def test_a_command_answers_from_the_sandbox(
     units("inactive", "inactive")
 
     assert told in same_answer(environment, capsys, *words).stdout
+
+
+@pytest.mark.parametrize("agent", [[], ["--agent"]])
+def test_the_sandbox_has_memories_of_its_own(
+    environment: Path, sandbox: Path, capsys: pytest.CaptureFixture[str], agent: list[str]
+) -> None:
+    live = MemoryStore(paths.live_state_dir() / "memory.sqlite")
+    live.save("The live key is under the mat.")
+    own = MemoryStore(sandbox / "memory.sqlite")
+    own.save("The sandbox key is in the shed.")
+
+    listed = same_answer(environment, capsys, "memory", *agent)
+    gone = ask_program(environment, "memory", "forget", "1", "--yes", *agent)
+
+    assert "shed" in listed.stdout
+    assert "mat" not in listed.stdout
+    assert gone.returncode == 0
+    assert (len(live.newest()), own.newest()) == (1, [])
+    assert "memory" in (sandbox / "audit.jsonl").read_text(encoding="utf-8")
+    assert not (paths.live_state_dir() / "audit.jsonl").exists()
 
 
 @pytest.mark.usefixtures("sandbox")
