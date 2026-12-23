@@ -118,9 +118,7 @@ so is a card number with a sign between its groups, as in `4111.1111.1111.1111`.
 Latin (`look_alikes`) count as Latin in a word that has any, the ideographic full stop as a dot, and a long dash in a number
 that begins with a plus or a 0 as a hyphen.
 
-Three things pass, because ordinary searches look like them: a code without a known beginning in several short pieces (part
-numbers), four groups of a card number with commas or words between them (a list of models), and private details spelled out in
-words. A query or a place of
+Part numbers and lists of model numbers are ordinary searches and stay so. A query or a place of
 more than 4,000 characters, counted as a reader sees it, is refused as too long to be checked.
 
 ## Amendment (2026-12-23): the addresses of pages

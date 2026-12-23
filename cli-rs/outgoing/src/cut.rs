@@ -33,8 +33,7 @@ static PLAIN: LazyLock<Regex> =
 
 /// Whether a card's number is in a query, in groups as cards have them with a sign between two.
 ///
-/// With commas or words there it passes: lists of model numbers look so, and one in ten of them would
-/// be a card's.
+/// A comma is no such sign: a list of model numbers is an ordinary search.
 pub(crate) fn card(text: &str) -> bool {
     let text = with_plain_digits(text);
     let mut runs: Vec<Vec<&str>> = vec![vec![]];
@@ -75,8 +74,7 @@ fn is_sign(gap: &str) -> bool {
 /// Whether a key whose beginning is known is cut over several words of a query.
 ///
 /// The words are joined. Only changes within one count, or between two of a single character: the code
-/// of a key has many, and "sk-learn 1.8 py312" few. A code without such a beginning is not told from
-/// part numbers.
+/// of a key has many, and "sk-learn 1.8 py312" few.
 pub(crate) fn key(text: &str) -> bool {
     let pieces: Vec<&str> = text
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
