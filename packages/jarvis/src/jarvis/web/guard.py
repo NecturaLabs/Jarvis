@@ -557,6 +557,12 @@ class _Gunzip:
     def __init__(self) -> None:
         super().__init__()
         self._member = zlib.decompressobj(wbits=_GZIP_BITS)
+        self._begun = False
+
+    @property
+    def cut(self) -> bool:
+        """Whether the body ended within a file of it."""
+        return self._begun and not self._member.eof
 
     def __call__(self, data: bytes, max_length: int) -> bytes:
         """Return at most `max_length` bytes inflated from `data` and what came before it.
@@ -569,12 +575,32 @@ class _Gunzip:
                 if not data.strip(b"\0"):
                     break  # zeros padding the end of the file
                 self._member = zlib.decompressobj(wbits=_GZIP_BITS)
+            self._begun = True
             out += self._member.decompress(data, max_length - len(out))
             data = self._member.unused_data if self._member.eof else b""
         return out
 
 
-def inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
+class _Deflated:
+    """Inflates a body that `deflate` made."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._body = zlib.decompressobj()
+        self._begun = False
+
+    @property
+    def cut(self) -> bool:
+        """Whether the body ended before what it holds did."""
+        return self._begun and not self._body.eof
+
+    def __call__(self, data: bytes, max_length: int) -> bytes:
+        """Return at most `max_length` bytes inflated from `data`; zlib's own error if broken."""
+        self._begun = self._begun or bool(data)
+        return self._body.decompress(data, max_length)
+
+
+def inflater(encoding: str) -> _Gunzip | _Deflated | None:
     """Return the inflate step for a body's `Content-Encoding`, or None when it is not compressed.
 
     The step takes compressed bytes and the most bytes it may return.
@@ -588,7 +614,7 @@ def inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
     if name in {"gzip", "x-gzip"}:
         return _Gunzip()
     if name == "deflate":
-        return zlib.decompressobj().decompress
+        return _Deflated()
     msg = f"{name!r} is not a compression that is read here"
     raise UnknownCompressionError(msg)
 
@@ -597,12 +623,13 @@ def read_capped(
     response: httpx.Response,
     limit: int = MAX_ANSWER_BYTES,
     *,
+    whole: bool = False,
     clock: Callable[[], float] = time.monotonic,
 ) -> bytes:
     """Return an answer's body, reading no more than `limit` decoded bytes, in `ANSWER_LIMIT_S`.
 
     The network's bytes are inflated here, never to more than the cap allows: a small compressed
-    body can hold gigabytes.
+    body can hold gigabytes. With `whole` one that ends before its compression does is broken.
 
     Raises:
         ValueError: the body is larger than `limit`.
@@ -636,6 +663,9 @@ def read_capped(
         if clock() > deadline:
             msg = "the answer took too long to arrive"
             raise httpx.ReadTimeout(msg)
+    if whole and inflate and inflate.cut:
+        msg = "the answer's compressed text has no end"
+        raise httpx.DecodingError(msg)
     return b"".join(chunks)
 
 

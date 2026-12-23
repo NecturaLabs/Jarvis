@@ -15,7 +15,6 @@ from jarvis import (
     __version__,
     efforts,
     paths,
-    profiles,
     replyguard,
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
@@ -54,7 +53,6 @@ from jarvis_host import (
     voices,
 )
 from jarvis_host import modes as mode_state
-from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
 from jarvis_host.pc import hearing
@@ -102,6 +100,7 @@ from jarvis_host.personaprompt import (
 from jarvis_host.recording import NAME as RECORD_NAME
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
+from jarvis_host.rustabout import about_ops
 from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.rustcalc import calculator
 from jarvis_host.rustguides import Prompt, guides_for
@@ -882,17 +881,15 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *(browsing.operations() if browsing is not None else []),
         *pc_operations(config, limits, shown=shown, watching=watching, address=online.address),
         *calculator(config.tools, channel_format(config, channel)),
-        *AboutOps(
-            config if speech_voice is None else lambda: with_voice(config, speech_voice()),
+        *about_ops(
+            config.tools,
+            lambda: config if speech_voice is None else with_voice(config, speech_voice()),
             channel,
             limits,
-            refused=profiles.own_files_refused(files_boundary(config)),
+            files_boundary(config),
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
             reported_model=reported_model,
             web=web_turn,
-            coding=coding,
-            workspace_shell=config.boundaries.classes.get("run_command") != "deny"
-            and any(op.name == "run_command" for op in additional),
         ).operations(),
         profileops.operation(),
         *rustmedia.operations(
