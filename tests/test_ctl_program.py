@@ -26,73 +26,34 @@ from typing import TYPE_CHECKING, cast, override
 from zipfile import ZipFile
 
 import pytest
+from ctl_cases import (
+    NAMED,
+    OLD_SETTINGS,
+    PAGES,
+    ROOT,
+    STATUS,
+    ask_program,
+    environment,
+    forget_typing,
+    keep_file,
+    pytestmark,
+    same_answer,
+    state,
+    tree_of,
+    units,
+    voice_service,
+)
 
 from jarvis import __version__, config, config_migrate, contract, logread, paths
 from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import modes, privacy, services
-from jarvis_host.cli import data, parser, start, status
+from jarvis_host.cli import data, parser, start
 from jarvis_host.pc.hearing import save_authority
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    type Units = Callable[[str, str], None]
-
-NAMED = os.environ.get("JARVIS_CTL_PROGRAM", "")
-pytestmark = pytest.mark.skipif(not NAMED, reason="needs the built program")
-
-ROOT = Path(__file__).resolve().parent.parent
-PAGES: list[list[str]] = [
-    [],
-    *([name] for name in sorted(parser.COMMAND_NAMES)),
-    *(
-        [name, action]
-        for group in contract.jarvisctl()["groups"]
-        for name, command in group["commands"].items()
-        for action in command.get("actions", {}).get("of", {})
-    ),
-]
-# In place of Python: says how it was started, then ends as a command that failed.
-PYTHON = '#!/bin/sh\necho "$$ $(pwd) $*"\nexit 7\n'
-
-
-@pytest.fixture
-def environment(tmp_path: Path) -> Path:
-    """The Python folder of a checkout with the sources of this one."""
-    checkout = tmp_path / "a check out"
-    (checkout / ".venv" / "bin").mkdir(parents=True)
-    for name in ("contracts", "host-rs", "cli-rs"):
-        (checkout / name).symlink_to(ROOT / name)
-    packages = checkout / ".venv" / "lib" / "python3.14" / "site-packages"
-    (packages / f"jarvis-{__version__}.dist-info").mkdir(parents=True)
-    (packages / "jarvis_host-9.9.9.dist-info").mkdir()
-    python = checkout / ".venv" / "bin" / "python"
-    python.write_text(PYTHON, encoding="utf-8")
-    python.chmod(0o700)
-    return checkout / ".venv"
-
-
-@pytest.fixture
-def state(host_namespace: None) -> Path:
-    """The host's own state folder, empty."""
-    del host_namespace
-    paths.state_dir().mkdir(parents=True, exist_ok=True)
-    return paths.state_dir()
-
-
-def _ask(environment: Path, *words: str | bytes, **env: str) -> subprocess.CompletedProcess[str]:
-    """Ask the program, always in this test's own folders and never in those of the user."""
-    done = subprocess.run(
-        [NAMED, "command", environment, *words],
-        capture_output=True,
-        text=True,
-        errors="surrogateescape",
-        env=dict(os.environ) | env,
-        check=False,
-        timeout=20,
-    )
-    assert "panicked" not in done.stderr  # Python takes over then too, and hides it
-    return done
+    from ctl_cases import Units
 
 
 @pytest.mark.parametrize("width", [20, 33, 47, 64, 80, 200])
@@ -109,9 +70,12 @@ def test_every_help_page_is_the_one_python_writes(
         with pytest.raises(SystemExit):
             made.parse_args([*page, "--help"])
 
-        got = _ask(environment, *page, "--help", COLUMNS=str(width))
+        got = ask_program(environment, *page, "--help", COLUMNS=str(width))
 
         assert (got.stdout, got.returncode) == (capsys.readouterr().out, 0), page
+
+
+__all__ = ["environment", "pytestmark", "state", "units"]
 
 
 def test_the_script_takes_this_program_for_the_one_it_starts(tmp_path: Path) -> None:
@@ -142,9 +106,9 @@ def test_the_script_takes_this_program_for_the_one_it_starts(tmp_path: Path) -> 
 def test_help_and_the_version_need_no_python(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    assert _ask(environment, "--version").stdout == f"jarvisctl {__version__}\n"
-    listed = _ask(environment, "help").stdout
-    assert listed == _ask(environment, "-h").stdout
+    assert ask_program(environment, "--version").stdout == f"jarvisctl {__version__}\n"
+    listed = ask_program(environment, "help").stdout
+    assert listed == ask_program(environment, "-h").stdout
     assert "Everyday" in listed
 
 
@@ -182,15 +146,15 @@ def test_python_takes_over_what_the_program_does_not_answer(
 
 
 def test_python_answers_an_agent_and_words_that_are_no_text(environment: Path) -> None:
-    assert _ask(environment, "--help", JARVIS_AGENT_FORMAT="1").returncode == 7
-    assert _ask(environment, b"\xff", "--help").returncode == 7
+    assert ask_program(environment, "--help", JARVIS_AGENT_FORMAT="1").returncode == 7
+    assert ask_program(environment, b"\xff", "--help").returncode == 7
 
 
 def test_python_answers_where_the_version_is_not_certain(environment: Path) -> None:
     lib = environment / "lib" / "python3.14" / "site-packages"
     (lib / "jarvis-0.0.1.dist-info").mkdir()
 
-    assert _ask(environment, "--version").returncode == 7
+    assert ask_program(environment, "--version").returncode == 7
 
 
 def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> None:
@@ -198,30 +162,17 @@ def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> N
     host.unlink()
     host.mkdir()
 
-    assert _ask(environment, "--help").returncode == 7
-    assert _ask(environment, "--version").returncode == 7
+    assert ask_program(environment, "--help").returncode == 7
+    assert ask_program(environment, "--version").returncode == 7
 
 
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    done = _ask(environment, "acp")  # one that Python always answers
+    done = ask_program(environment, "acp")  # one that Python always answers
 
     assert done.returncode == 127
     assert "cannot be started" in done.stderr
-
-
-def _same(
-    environment: Path, capsys: pytest.CaptureFixture[str], *words: str, **env: str
-) -> subprocess.CompletedProcess[str]:
-    """Ask both, and return the answer they agree on. The stand-in for Python would end with 7."""
-    got = _ask(environment, *words, **env)
-    with pytest.MonkeyPatch.context() as patch:
-        for name, value in env.items():
-            patch.setenv(name, value)
-        code = start.main(words)
-    assert (got.stdout, got.returncode) == (capsys.readouterr().out, code), words
-    return got
 
 
 NOW = datetime.now().astimezone()
@@ -289,11 +240,13 @@ def test_the_log_files_are_read_and_shown_as_python_does(
 ) -> None:
     assert logs.is_dir()
 
-    _same(environment, capsys, "logs", *words)
-    told = _same(environment, capsys, "logs", *words, "--agent").stdout
+    same_answer(environment, capsys, "logs", *words)
+    told = same_answer(environment, capsys, "logs", *words, "--agent").stdout
 
     assert json.loads(told)["count"] == count
-    assert _same(environment, capsys, "logs", *words, JARVIS_AGENT_FORMAT=" On ").stdout == told
+    assert (
+        same_answer(environment, capsys, "logs", *words, JARVIS_AGENT_FORMAT=" On ").stdout == told
+    )
 
 
 def test_the_days_of_the_log_folders_are_the_users_own(
@@ -316,7 +269,9 @@ def test_the_days_of_the_log_folders_are_the_users_own(
         patch.setenv("TZ", "Etc/GMT+12")
         time.tzset()
         try:
-            assert "early" in _same(environment, capsys, "logs", "--since", f"{hours}h").stdout
+            assert (
+                "early" in same_answer(environment, capsys, "logs", "--since", f"{hours}h").stdout
+            )
         finally:
             patch.undo()
             time.tzset()
@@ -337,7 +292,7 @@ def test_python_reads_the_log_lines_it_reads_differently(
 ) -> None:
     (logs / str(NOW.date()) / "run-2.jsonl").write_text(f"{line}\n", encoding="utf-8")
 
-    assert _ask(environment, "logs", "--files").returncode == 7
+    assert ask_program(environment, "logs", "--files").returncode == 7
 
 
 @pytest.mark.parametrize(
@@ -360,13 +315,13 @@ def test_python_does_what_the_program_does_not_read(
 ) -> None:
     assert logs.is_dir()
 
-    assert _ask(environment, *words).returncode == 7
+    assert ask_program(environment, *words).returncode == 7
 
 
 def test_the_sandbox_is_left_to_python(environment: Path, logs: Path) -> None:
     (logs.parent / "profile").write_text("sandbox\n", encoding="utf-8")
 
-    assert _ask(environment, "logs", "--files").returncode == 7
+    assert ask_program(environment, "logs", "--files").returncode == 7
 
 
 UNIT = {"_SYSTEMD_USER_UNIT": services.JARVIS_UNIT, "PRIORITY": "6"}
@@ -569,48 +524,6 @@ def test_no_new_log_record_is_lost_for_what_only_python_takes_for_json(
         assert shown == [logread.render(json.loads(line)) + "\n" for line in lines]
 
 
-@contextlib.contextmanager
-def _service(reply: bytes, pause: float = 0) -> Generator[None]:
-    """The voice service, as far as its control socket: it answers every request with `reply`.
-
-    With `pause` it answers a byte at a time and waits as long before each.
-    """
-    paths.runtime_dir().mkdir(parents=True, exist_ok=True)
-    with socket.socket(socket.AF_UNIX) as door:
-        door.bind(str(paths.runtime_dir() / "control.sock"))
-        door.listen()
-
-        def serve() -> None:
-            with contextlib.suppress(OSError):
-                while True:
-                    asking, _ = door.accept()
-                    with asking, contextlib.suppress(BrokenPipeError):
-                        asked = asking.recv(4096)
-                        assert asked == b'{"command": "status"}\n'
-                        for part in [bytes([one]) for one in reply] if pause else [reply]:
-                            time.sleep(pause)
-                            asking.sendall(part)
-
-        served = threading.Thread(target=serve, daemon=True)
-        served.start()
-        try:
-            yield
-        finally:
-            door.shutdown(socket.SHUT_RDWR)
-            served.join(5)
-
-
-STATUS: dict[str, object] = {
-    "ok": True,
-    "state": "idle",
-    "paused": False,
-    "model": "ready",
-    "profile": "live",
-    "note": "\u05e9 \u2028",
-    "level": 0.5,
-}
-
-
 @pytest.mark.usefixtures("state")
 @pytest.mark.parametrize(
     "changed",
@@ -626,11 +539,14 @@ STATUS: dict[str, object] = {
 def test_a_running_service_says_the_same_through_both(
     environment: Path, capsys: pytest.CaptureFixture[str], changed: dict[str, object]
 ) -> None:
-    with _service(json.dumps(STATUS | changed).encode() + b"\n"):
-        said = _same(environment, capsys, "status").stdout
+    with voice_service(json.dumps(STATUS | changed).encode() + b"\n"):
+        said = same_answer(environment, capsys, "status").stdout
         assert said.startswith("jarvis: ")
-        assert json.loads(_same(environment, capsys, "status", "--json").stdout)["running"] is True
-        assert '"\u05e9 ' in _same(environment, capsys, "--agent", "status").stdout
+        assert (
+            json.loads(same_answer(environment, capsys, "status", "--json").stdout)["running"]
+            is True
+        )
+        assert '"\u05e9 ' in same_answer(environment, capsys, "--agent", "status").stdout
 
 
 @pytest.mark.usefixtures("state")
@@ -639,8 +555,8 @@ def test_a_running_service_says_the_same_through_both(
     [b"", b"no\n", b"[]\n", b'{"ok": false, "error": "busy"}\n', b'{"ok": true, "state": 1}\n'],
 )
 def test_python_tells_of_a_service_that_answers_otherwise(environment: Path, reply: bytes) -> None:
-    with _service(reply):
-        assert _ask(environment, "status").returncode == 7
+    with voice_service(reply):
+        assert ask_program(environment, "status").returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -651,16 +567,16 @@ def test_python_reads_other_settings_for_the_status(environment: Path, settings:
     paths.config_dir().mkdir(parents=True, exist_ok=True)
     (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
 
-    with _service(json.dumps(STATUS).encode() + b"\n"):
-        assert _ask(environment, "status").returncode == 7
+    with voice_service(json.dumps(STATUS).encode() + b"\n"):
+        assert ask_program(environment, "status").returncode == 7
 
 
 @pytest.mark.usefixtures("state")
 def test_a_service_that_answers_slowly_is_left_to_python_soon(environment: Path) -> None:
     """Python waits for it again, and longer, so a wait here comes on top."""
-    with _service(json.dumps(STATUS).encode() + b"\n", pause=0.05):  # 6 s and more in all
+    with voice_service(json.dumps(STATUS).encode() + b"\n", pause=0.05):  # 6 s and more in all
         began = time.monotonic()
-        assert _ask(environment, "status").returncode == 7
+        assert ask_program(environment, "status").returncode == 7
         assert time.monotonic() - began < 3
 
 
@@ -740,12 +656,12 @@ def test_without_the_service_the_model_servers_state_is_told(
 ) -> None:
     model_server.answers["/v1/models"] = listed
 
-    done = _same(environment, capsys, "status")
+    done = same_answer(environment, capsys, "status")
 
     said = f"jarvis: not running, model: {ends[0]}, profile: live\n"
     assert (done.stdout, done.returncode) == (said, ends[1])
-    assert _same(environment, capsys, "status", "--json").returncode == 0
-    assert _same(environment, capsys, "status", "--agent").returncode == 0
+    assert same_answer(environment, capsys, "status", "--json").returncode == 0
+    assert same_answer(environment, capsys, "status", "--agent").returncode == 0
     assert model_server.asked == [("/v1/models", "Bearer a-key")] * 6
 
 
@@ -755,7 +671,7 @@ def test_a_model_file_that_is_gone_is_told(
     model_server.answers.clear()
     (state / "model.gguf").unlink()
 
-    assert "is its drive mounted?" in _same(environment, capsys, "status").stdout
+    assert "is its drive mounted?" in same_answer(environment, capsys, "status").stdout
 
 
 @pytest.mark.parametrize(
@@ -783,12 +699,12 @@ def test_the_model_is_unloaded_by_one_request(
     asked = "/v1/unload application/json {}"
     model_server.answers[asked] = answer
 
-    got = _ask(environment, "unload")
+    got = ask_program(environment, "unload")
 
     assert model_server.asked == [(asked, "Bearer a-key")]
     assert got.returncode == code
-    assert _same(environment, capsys, "unload").stdout == got.stdout
-    assert _same(environment, capsys, "unload", "--agent").returncode == code
+    assert same_answer(environment, capsys, "unload").stdout == got.stdout
+    assert same_answer(environment, capsys, "unload", "--agent").returncode == code
     assert model_server.asked == [(asked, "Bearer a-key")] * 5
 
 
@@ -802,14 +718,16 @@ def test_a_model_that_cannot_be_asked_is_not_unloaded(
         port = once.getsockname()[1]  # no one listens there any more
     settings.write_text(f"[strata]\nport = {port}\n", encoding="utf-8")
 
-    assert "could not unload" in _same(environment, capsys, "unload").stdout  # there is no key
+    assert (
+        "could not unload" in same_answer(environment, capsys, "unload").stdout
+    )  # there is no key
     write_private(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
-    assert _same(environment, capsys, "unload").returncode == 1
-    assert _ask(environment, "unload", "now").returncode == 7
+    assert same_answer(environment, capsys, "unload").returncode == 1
+    assert ask_program(environment, "unload", "now").returncode == 7
     settings.write_text(
         '[strata]\nmode = "remote"\n[model]\nbase_url = "https://x.example/v1"\n', encoding="utf-8"
     )
-    assert _ask(environment, "unload").returncode == 7
+    assert ask_program(environment, "unload").returncode == 7
 
 
 def test_no_request_is_sent_without_a_key(
@@ -817,7 +735,7 @@ def test_no_request_is_sent_without_a_key(
 ) -> None:
     (state / "strata.env").unlink()
 
-    assert "unreachable" in _same(environment, capsys, "status", "--performance").stdout
+    assert "unreachable" in same_answer(environment, capsys, "status", "--performance").stdout
     assert not model_server.asked
 
 
@@ -834,7 +752,7 @@ def test_a_key_that_is_not_as_written_is_left_to_python(
     else:
         write_private(keys, f'STRATA_API_KEY="{"  " if wrong == "blank" else "a-key "}"\n')
 
-    assert _ask(environment, "status").returncode == 7
+    assert ask_program(environment, "status").returncode == 7
     assert not model_server.asked
 
 
@@ -857,7 +775,7 @@ def test_an_unusual_answer_of_the_model_server_is_left_to_python(
 ) -> None:
     model_server.answers["/v1/models"] = answer
 
-    assert _ask(environment, "status").returncode == 7
+    assert ask_program(environment, "status").returncode == 7
 
 
 def test_the_key_goes_to_the_model_server_alone(
@@ -870,12 +788,12 @@ def test_the_key_goes_to_the_model_server_alone(
         serving = threading.Thread(target=other.serve_forever, args=(0.01,))
         serving.start()
         proxies = dict.fromkeys(("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"), proxy)
-        assert "loaded" in _same(environment, capsys, "status", **proxies).stdout
+        assert "loaded" in same_answer(environment, capsys, "status", **proxies).stdout
         for place in ("/elsewhere", f"{proxy}/elsewhere"):
             model_server.answers["/v1/models"] = (
                 f"HTTP/1.1 302 Found\r\nLocation: {place}\r\nContent-Length: 0\r\n\r\n"
             ).encode()
-            assert "unreachable" in _same(environment, capsys, "status").stdout
+            assert "unreachable" in same_answer(environment, capsys, "status").stdout
         other.shutdown()
         serving.join()
 
@@ -892,7 +810,7 @@ def test_an_address_with_two_slashes_in_a_row_is_left_to_python(
         encoding="utf-8",
     )
 
-    assert _ask(environment, "status").returncode == 7
+    assert ask_program(environment, "status").returncode == 7
     assert not model_server.asked
 
 
@@ -903,7 +821,7 @@ def test_a_number_python_shows_in_its_own_way_is_left_to_it(
     metrics = f'{{"engine": {{"max_context": {odd}}}}}'
     model_server.answers["/metrics"] = b"HTTP/1.1 200 OK\r\n\r\n" + metrics.encode()
 
-    assert _ask(environment, "status", "--performance").returncode == 7
+    assert ask_program(environment, "status", "--performance").returncode == 7
 
 
 @pytest.mark.parametrize(
@@ -938,14 +856,14 @@ def test_the_last_requests_measurements_are_told(
 ) -> None:
     model_server.answers["/metrics"] = metrics
 
-    said = _same(environment, capsys, "status", "--performance").stdout
+    said = same_answer(environment, capsys, "status", "--performance").stdout
 
     assert said.startswith("Strata context ")
     assert said.endswith("jarvis: not running, model: loaded, profile: live\n")
-    told = _same(environment, capsys, "status", "--performance", "--json").stdout
+    told = same_answer(environment, capsys, "status", "--performance", "--json").stdout
     assert len(json.loads(told)["performance"]) == 11
-    with _service(json.dumps(STATUS).encode() + b"\n"):
-        assert _same(environment, capsys, "status", "--performance").stdout.count("\n") == 4
+    with voice_service(json.dumps(STATUS).encode() + b"\n"):
+        assert same_answer(environment, capsys, "status", "--performance").stdout.count("\n") == 4
 
 
 @pytest.mark.usefixtures("model_server")
@@ -964,20 +882,7 @@ def test_a_service_with_too_many_waiting_counts_as_none(
             with contextlib.suppress(BlockingIOError):
                 one.connect(place)
 
-        assert "not running, model: loaded" in _same(environment, capsys, "status").stdout
-
-
-@pytest.fixture
-def units(monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]) -> Units:
-    """Say to both programs how the voice service and the model server are."""
-
-    def told(voice: str, server: str) -> None:
-        states = {services.JARVIS_UNIT: voice, services.STRATA_UNIT: server}
-        monkeypatch.setattr(status, "unit_state", states.__getitem__)
-        cases = "".join(f'"--user is-active {unit}") echo {of};;\n' for unit, of in states.items())
-        stub_program("systemctl", script=f'case "$*" in\n{cases}*) exit 9;;\nesac\n')
-
-    return told
+        assert "not running, model: loaded" in same_answer(environment, capsys, "status").stdout
 
 
 @pytest.mark.parametrize(
@@ -1001,7 +906,7 @@ def test_without_a_command_what_runs_is_told(
 ) -> None:
     units(voice, server)
 
-    lines = _same(environment, capsys).stdout.splitlines()
+    lines = same_answer(environment, capsys).stdout.splitlines()
 
     assert lines[:3] == [
         first,
@@ -1023,7 +928,7 @@ def test_a_model_server_that_tells_no_state_leaves_it_out(
     units("inactive", "active")
     model_server.answers["/v1/models"] = listed
 
-    first = _same(environment, capsys).stdout.splitlines()[0]
+    first = same_answer(environment, capsys).stdout.splitlines()[0]
 
     assert first == "jarvis: stopped   model server: running"
 
@@ -1075,9 +980,9 @@ def test_what_is_heard_on_the_pc_is_told(
         save_authority(heard, state / "pc-audio-authority.json", granted=given != "taken back")
 
     if given and apps == ["Ä-Ruf"]:
-        assert _ask(environment).returncode == 7  # Python makes such letters small
+        assert ask_program(environment).returncode == 7  # Python makes such letters small
         return
-    line = _same(environment, capsys).stdout.splitlines()[1]
+    line = same_answer(environment, capsys).stdout.splitlines()[1]
 
     assert ("authority on" in line) is (given == "for these")
     assert line.startswith("pc audio: on (") is (listens == "true")
@@ -1109,7 +1014,7 @@ def test_how_long_the_spotify_login_lasts_is_told(
         login["authorized_at"] = time.time() - days * 86400
     write_private_json(state / "spotify-token.json", login)
 
-    shown = _same(environment, capsys).stdout
+    shown = same_answer(environment, capsys).stdout
 
     assert shown.splitlines()[2] == said
 
@@ -1122,12 +1027,12 @@ def test_a_spotify_login_without_one_of_its_tokens_is_left_to_python(
     units("inactive", "inactive")
     login: dict[str, object] = {"access_token": "a", "refresh_token": "b", "expires_at": 1}
     write_private_json(state / "spotify-token.json", login)
-    assert _ask(environment).returncode == 0
+    assert ask_program(environment).returncode == 0
 
     login[token] = held
     write_private_json(state / "spotify-token.json", login)
 
-    assert _ask(environment).returncode == 7
+    assert ask_program(environment).returncode == 7
 
 
 @pytest.mark.parametrize("name", ["pc-audio-authority.json", "spotify-token.json"])
@@ -1136,7 +1041,7 @@ def test_a_private_file_that_is_not_as_written_is_left_to_python(
     environment: Path, state: Path, units: Units, name: str, holds: str
 ) -> None:
     units("inactive", "inactive")
-    assert _ask(environment).returncode == 0
+    assert ask_program(environment).returncode == 0
     write_private(state / name, holds)
     if holds == "open to others":
         write_private(state / name, "{}")
@@ -1145,14 +1050,14 @@ def test_a_private_file_that_is_not_as_written_is_left_to_python(
         (state / name).rename(state / "elsewhere")
         (state / name).symlink_to(state / "elsewhere")
 
-    assert _ask(environment).returncode == 7
+    assert ask_program(environment).returncode == 7
 
 
 @pytest.mark.usefixtures("state")
 def test_a_systemd_that_does_not_answer_is_left_to_python(environment: Path, units: Units) -> None:
     units("", "inactive")
 
-    assert _ask(environment).returncode == 7
+    assert ask_program(environment).returncode == 7
 
 
 @pytest.mark.parametrize(
@@ -1190,12 +1095,12 @@ def test_the_wake_words_and_their_models_are_told(
         (models / name).touch()
     (models / "folder.onnx").mkdir()
 
-    lines = _same(environment, capsys, "wake").stdout.splitlines()
+    lines = same_answer(environment, capsys, "wake").stdout.splitlines()
 
     assert lines[0] == f"wake word: {said}"
     assert "folder" not in " ".join(lines[1:])
     assert any(line.startswith("  off off_one") for line in lines)
-    told = json.loads(_same(environment, capsys, "wake", "--agent").stdout)
+    told = json.loads(same_answer(environment, capsys, "wake", "--agent").stdout)
     assert (told["output"], told["errors"]) == (lines, [])
 
 
@@ -1207,17 +1112,17 @@ def test_a_setting_is_shown_and_never_changed_here(
     _set_audio("speech_speed = 1\nlisten_to_pc = true\n")
     before = (paths.config_dir() / "config.toml").read_bytes()
 
-    assert _same(environment, capsys, command).returncode == 0
-    assert json.loads(_same(environment, capsys, "--agent", command).stdout)["ok"] is True
+    assert same_answer(environment, capsys, command).returncode == 0
+    assert json.loads(same_answer(environment, capsys, "--agent", command).stdout)["ok"] is True
 
     given = {"speed": "1.5", "pc-audio": "off", "wake": "azure"}[command]
-    assert _ask(environment, command, given).returncode == 7
+    assert ask_program(environment, command, given).returncode == 7
     assert (paths.config_dir() / "config.toml").read_bytes() == before
     (paths.config_dir() / "config.toml").write_text("[audio]\nspeech_speed = 9\n")
-    assert _ask(environment, command).returncode == 7  # Python says what is wrong with it
+    assert ask_program(environment, command).returncode == 7  # Python says what is wrong with it
     _set_audio("")
     (paths.state_dir() / "profile").write_text("sandbox\n", encoding="utf-8")
-    assert _ask(environment, command).returncode == 7
+    assert ask_program(environment, command).returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -1226,8 +1131,8 @@ def test_an_app_name_that_breaks_a_line_is_told_to_an_agent_in_two(
 ) -> None:
     _set_audio('listen_to_pc = true\npc_audio_apps = ["a\u2028b"]\n')
 
-    assert "a\u2028b" in _same(environment, capsys, "pc-audio").stdout
-    told = json.loads(_same(environment, capsys, "pc-audio", "--agent").stdout)
+    assert "a\u2028b" in same_answer(environment, capsys, "pc-audio").stdout
+    told = json.loads(same_answer(environment, capsys, "pc-audio", "--agent").stdout)
     assert [line[-1] for line in told["output"]] == ["a", ")"]
 
 
@@ -1260,10 +1165,6 @@ def _acting(reply: bytes | None) -> Generator[list[bytes]]:
             place.unlink()
 
 
-# Of a release that asked before it acted, with two settings that nothing reads any more.
-OLD_SETTINGS = "schema_version = 1\n[model]\nmax_tokens = 5\n[chat]\nresume = 5\n"
-
-
 @pytest.mark.usefixtures("state")
 @pytest.mark.parametrize(
     "words",
@@ -1292,8 +1193,8 @@ def test_settings_no_longer_read_are_named_and_the_program_goes_on(
     monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
     monkeypatch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
 
-    with _service(json.dumps(STATUS).encode() + b"\n"):
-        got = _ask(environment, *words)
+    with voice_service(json.dumps(STATUS).encode() + b"\n"):
+        got = ask_program(environment, *words)
         code = start.main(words)
 
     said = capsys.readouterr()
@@ -1317,7 +1218,7 @@ def test_settings_no_longer_read_beside_wrong_ones_are_named_by_python_alone(
     paths.config_dir().mkdir(parents=True, exist_ok=True)
     (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS + fault, encoding="utf-8")
 
-    done = _ask(environment, *words)
+    done = ask_program(environment, *words)
 
     assert (done.returncode, done.stderr) == (7, "")
 
@@ -1334,7 +1235,7 @@ def test_settings_no_longer_read_are_named_once_when_python_has_to_answer(
     (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
     assert config.load().strata.mode == "remote"
 
-    done = _ask(environment, *words)
+    done = ask_program(environment, *words)
 
     assert (done.returncode, done.stderr) == (7, "")
 
@@ -1346,7 +1247,7 @@ def test_settings_no_longer_read_are_named_when_the_model_is_unloaded(
     settings.write_text(OLD_SETTINGS + settings.read_text(encoding="utf-8"), encoding="utf-8")
     model_server.answers["/v1/unload application/json {}"] = {"ok": True}
 
-    done, told = _ask(environment, "unload"), _ask(environment, "unload", "--agent")
+    done, told = ask_program(environment, "unload"), ask_program(environment, "unload", "--agent")
 
     notes = done.stderr.splitlines()
     assert [note.split()[1] for note in notes] == ["model.max_tokens", "chat.resume"]
@@ -1362,7 +1263,7 @@ def test_settings_no_longer_read_are_named_before_the_journal(
     (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS, encoding="utf-8")
     _journal(stub_program, json.dumps(UNIT | {"MESSAGE": "here"}) + "\n")
 
-    done = _ask(environment, "logs")
+    done = ask_program(environment, "logs")
 
     assert (done.returncode, done.stderr.count("is no longer read")) == (0, 2)
     assert done.stdout.endswith("here\n")
@@ -1372,9 +1273,9 @@ def test_settings_no_longer_read_are_named_before_the_journal(
 def test_settings_no_longer_read_are_left_to_python_with_logs_that_have_no_journal(
     environment: Path,
 ) -> None:
-    _keep(paths.config_dir() / "config.toml", OLD_SETTINGS)
+    keep_file(paths.config_dir() / "config.toml", OLD_SETTINGS)
 
-    done = _ask(environment, "logs")
+    done = ask_program(environment, "logs")
 
     assert (done.returncode, done.stderr) == (7, "")
 
@@ -1387,7 +1288,7 @@ def test_settings_no_longer_read_are_named_once_before_the_live_log(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     units("active", "inactive")
-    _keep(paths.config_dir() / "config.toml", OLD_SETTINGS)
+    keep_file(paths.config_dir() / "config.toml", OLD_SETTINGS)
     _journal(stub_program, json.dumps(UNIT | {"MESSAGE": "here"}) + "\n")
 
     said, code = _watched(environment, terminal=True)
@@ -1402,9 +1303,9 @@ def test_settings_no_longer_read_are_named_once_before_the_live_log(
 def test_settings_no_longer_read_are_named_where_the_variable_says(
     environment: Path, wanted: str
 ) -> None:
-    _keep(paths.config_dir() / "config.toml", OLD_SETTINGS)
+    keep_file(paths.config_dir() / "config.toml", OLD_SETTINGS)
 
-    done = _ask(environment, "speed", JARVIS_AGENT_FORMAT=wanted)
+    done = ask_program(environment, "speed", JARVIS_AGENT_FORMAT=wanted)
 
     told = json.loads(done.stdout)["errors"] if wanted == "1" else done.stderr.splitlines()
     assert [note.split()[1] for note in told] == ["model.max_tokens", "chat.resume"]
@@ -1438,11 +1339,11 @@ def test_the_voice_service_is_told_once_and_python_never_says_it_again(
     code: int,
 ) -> None:
     with _acting(reply) as asked:
-        got = _ask(environment, command)
+        got = ask_program(environment, command)
         assert got.returncode == code
         assert asked == [f'{{"command": "{command}"}}\n'.encode()[: 5 if reply is None else None]]
-        assert _same(environment, capsys, command).stdout == got.stdout
-        told = json.loads(_same(environment, capsys, command, "--agent").stdout)
+        assert same_answer(environment, capsys, command).stdout == got.stdout
+        told = json.loads(same_answer(environment, capsys, command, "--agent").stdout)
         assert (told["ok"], told["exit"]) == (code == 0, code)
         assert len(asked) == 5  # one for each time either program was asked
 
@@ -1452,9 +1353,9 @@ def test_the_voice_service_is_told_once_and_python_never_says_it_again(
 def test_no_voice_service_is_told_so(
     environment: Path, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
-    assert "not running" in _same(environment, capsys, command).stdout
-    assert _same(environment, capsys, "--agent", command).returncode == 1
-    assert _ask(environment, command, "now").returncode == 7
+    assert "not running" in same_answer(environment, capsys, command).stdout
+    assert same_answer(environment, capsys, "--agent", command).returncode == 1
+    assert ask_program(environment, command, "now").returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -1466,7 +1367,7 @@ def test_a_voice_service_that_hangs_is_given_up_after_the_same_wait(environment:
         door.listen()
         began = time.monotonic()
 
-        done = _ask(environment, "pause")
+        done = ask_program(environment, "pause")
 
         assert 9.5 < time.monotonic() - began < 13
     assert (done.stdout, done.returncode) == ("jarvis: Jarvis did not answer in time\n", 1)
@@ -1496,13 +1397,6 @@ TYPED: list[dict[str, object]] = [
 ]
 
 
-def _keep(path: Path, content: bytes | str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content if isinstance(content, bytes) else content.encode())
-    path.chmod(0o600)
-    return path
-
-
 def _lines(rows: list[dict[str, object]]) -> str:
     return "".join(json.dumps({"ts": "2026-12-01T10:00:00+00:00"} | row) + "\n" for row in rows)
 
@@ -1511,23 +1405,25 @@ def _lines(rows: list[dict[str, object]]) -> str:
 def kept(state: Path) -> Path:
     """Conversations and recordings of every kind, and files that are none. Returns the folder."""
     # The last one of a move of the logs that broke off.
-    _keep(state / "audit.jsonl.6", _lines([{"via": "voice", "event": "request", "text": "first"}]))
-    _keep(state / "audit.jsonl.7", _lines([{"event": "request", "text": "too old"}]))
-    _keep(state / "audit.jsonl.2", _lines([{"via": "voice"} | row for row in SPOKEN]))
-    _keep(state / "audit.jsonl", '[1]\n\n{"event": "reply", "te\n' + _lines(TYPED) + '{"event"')
+    keep_file(
+        state / "audit.jsonl.6", _lines([{"via": "voice", "event": "request", "text": "first"}])
+    )
+    keep_file(state / "audit.jsonl.7", _lines([{"event": "request", "text": "too old"}]))
+    keep_file(state / "audit.jsonl.2", _lines([{"via": "voice"} | row for row in SPOKEN]))
+    keep_file(state / "audit.jsonl", '[1]\n\n{"event": "reply", "te\n' + _lines(TYPED) + '{"event"')
     for name in ("jarvis-kept", "other"):
-        _keep(state / "acp-sessions" / f"{name}.json", "{}")
+        keep_file(state / "acp-sessions" / f"{name}.json", "{}")
     chats = state / "chat-archive"
-    _keep(chats / "b.json", '{"version": 2}')
-    _keep(chats / "b.log.jsonl", _lines(TYPED))
-    _keep(chats / "a.json", json.dumps({"version": 1, "log": [SPOKEN[1], 5, SPOKEN[2]]}))
-    _keep(chats / "a.memory.json", '{"version": 1, "log": [{"event": "request"}]}')
-    _keep(chats / "cut.json", '{"version": 1, "log": [')
-    _keep(chats / "empty.json", "")
+    keep_file(chats / "b.json", '{"version": 2}')
+    keep_file(chats / "b.log.jsonl", _lines(TYPED))
+    keep_file(chats / "a.json", json.dumps({"version": 1, "log": [SPOKEN[1], 5, SPOKEN[2]]}))
+    keep_file(chats / "a.memory.json", '{"version": 1, "log": [{"event": "request"}]}')
+    keep_file(chats / "cut.json", '{"version": 1, "log": [')
+    keep_file(chats / "empty.json", "")
     for name in ("output-2.wav", "output-10.wav", "utterance-1.wav", "output-2.wav.part"):
-        _keep(state / "recordings" / name, b"RIFF" * 9)
+        keep_file(state / "recordings" / name, b"RIFF" * 9)
     for name in ("utterance-7.wav", "utterance-\u0663.wav", "output-1.wav"):
-        _keep(state.parent / "mic" / name, os.urandom(50_000))
+        keep_file(state.parent / "mic" / name, os.urandom(50_000))
     (state.parent / "out").mkdir()
     return state.parent
 
@@ -1572,7 +1468,7 @@ def test_the_archive_is_the_one_python_writes(
         monkeypatch.setenv(name, value)
     asked = ("archive", "./out/a=b.zip", *words)
 
-    got = _ask(environment, *asked)
+    got = ask_program(environment, *asked)
 
     mine = _inside(kept / "out" / "a=b.zip")
     assert [each.name for each in (kept / "out").iterdir()] == ["a=b.zip"]
@@ -1598,7 +1494,7 @@ def _no_large_files() -> None:
 
 
 def test_an_archive_that_cannot_be_whole_leaves_nothing(environment: Path, kept: Path) -> None:
-    _keep(kept / "jarvis-host" / "recordings" / "output-5.wav", os.urandom(200_000))
+    keep_file(kept / "jarvis-host" / "recordings" / "output-5.wav", os.urandom(200_000))
 
     done = subprocess.run(
         [NAMED, "command", environment, "archive", kept / "out" / "a.zip"],
@@ -1614,7 +1510,7 @@ def test_an_archive_that_cannot_be_whole_leaves_nothing(environment: Path, kept:
 
 
 SPOILED: dict[str, Callable[[Path], object]] = {
-    "a file of that name": lambda kept: _keep(kept / "out" / "a.zip", "there"),
+    "a file of that name": lambda kept: keep_file(kept / "out" / "a.zip", "there"),
     "a link of that name": lambda kept: (kept / "out" / "a.zip").symlink_to("nowhere"),
     "no folder for it": lambda kept: (kept / "out").rmdir(),
     "a recording that is a link": lambda kept: (
@@ -1627,16 +1523,16 @@ SPOILED: dict[str, Callable[[Path], object]] = {
     "a session open to others": lambda kept: (
         kept / "jarvis-host" / "acp-sessions" / "jarvis-kept.json"
     ).chmod(0o640),
-    "a log that is no text": lambda kept: _keep(
+    "a log that is no text": lambda kept: keep_file(
         kept / "jarvis-host" / "audit.jsonl", b'{"event": "\xff"}\n'
     ),
-    "a number only Python knows": lambda kept: _keep(
+    "a number only Python knows": lambda kept: keep_file(
         kept / "jarvis-host" / "audit.jsonl.5", '{"event": NaN}\n'
     ),
-    "such a number in a chat": lambda kept: _keep(
+    "such a number in a chat": lambda kept: keep_file(
         kept / "jarvis-host" / "chat-archive" / "c.json", '{"version": NaN}'
     ),
-    "a request without words": lambda kept: _keep(
+    "a request without words": lambda kept: keep_file(
         kept / "jarvis-host" / "audit.jsonl", '{"event": "request", "text": null}\n'
     ),
 }
@@ -1649,7 +1545,7 @@ def test_what_python_reads_or_says_otherwise_is_left_to_it(
     SPOILED[how](kept)
     before = sorted(kept.rglob("*"))
 
-    assert _ask(environment, "archive", str(kept / "out" / "a.zip")).returncode == 7
+    assert ask_program(environment, "archive", str(kept / "out" / "a.zip")).returncode == 7
     assert sorted(kept.rglob("*")) == before
 
 
@@ -1661,7 +1557,7 @@ def test_an_archive_asked_for_otherwise_is_left_to_python(
 ) -> None:
     monkeypatch.chdir(kept / "out")
 
-    assert _ask(environment, "archive", *words).returncode == 7
+    assert ask_program(environment, "archive", *words).returncode == 7
     assert not list((kept / "out").iterdir())
 
 
@@ -1671,51 +1567,21 @@ def _remember(state: Path) -> Path:
     outside = state.parent.parent / "outside"
     if state.is_dir():
         shutil.rmtree(state)
-    _keep(outside / "mine", "mine")
+    keep_file(outside / "mine", "mine")
     kept = contract.kept()
     places = [place for kind in kept["goes"] for place in kind["places"]]
     for name in [*places, *(name.replace("*", "m") for name in kept["stays"] if name != "profile")]:
         is_file = "." in name or name in {"chat-history", "voice-restart-pending"}
-        _keep(state / name if is_file else state / name / "in" / "a file", name)
+        keep_file(state / name if is_file else state / name / "in" / "a file", name)
     for mark in kept["set_aside"]:
-        _keep(state / f"notes.json{mark}1", mark)
-        _keep(state / f"audit.jsonl{mark[:-1]}", "no copy of ours")
+        keep_file(state / f"notes.json{mark}1", mark)
+        keep_file(state / f"audit.jsonl{mark[:-1]}", "no copy of ours")
     (state / "wake-clips" / "in" / "link").symlink_to(outside)
     shutil.rmtree(state / "recordings")
     (state / "recordings").symlink_to(outside)
     (state / "chat-pictures" / "waiting").symlink_to("nowhere")
     os.mkfifo(state / "persona.json.bad-")
     return outside
-
-
-def _left(state: Path) -> dict[str, str]:
-    """What is in a folder, by its path in it: links are not followed."""
-    return {
-        str(path.relative_to(state)): (
-            f"link to {path.readlink()}"
-            if path.is_symlink()
-            else path.read_text(encoding="utf-8")
-            if path.is_file()
-            else "folder"
-            if path.is_dir()
-            else "other"
-        )
-        for path in sorted(state.rglob("*"))
-    }
-
-
-def _forget(
-    environment: Path, typed: str, *words: str, to: int = subprocess.PIPE
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [NAMED, "command", environment, "forget", *words],
-        input=typed,
-        stdout=to,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-        timeout=20,
-    )
 
 
 @pytest.mark.parametrize(
@@ -1743,17 +1609,17 @@ def test_forgetting_deletes_and_leaves_what_it_does_in_python(
     units("inactive", "failed")
     monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
     outside = _remember(state)
-    before = _left(state)
+    before = tree_of(state)
 
-    got = _forget(environment, typed, "--everything")
+    got = forget_typing(environment, typed, "--everything")
 
-    left = _left(state)
-    assert _left(outside) == {"mine": "mine"}
+    left = tree_of(state)
+    assert tree_of(outside) == {"mine": "mine"}
     _remember(state)
     monkeypatch.setattr("sys.stdin", io.StringIO(typed))
     assert start.main(["forget", "--everything"]) == code
     assert (got.stdout, got.stderr, got.returncode) == (capsys.readouterr().out, "", code)
-    assert left == _left(state)
+    assert left == tree_of(state)
     stay = {name.replace("*", "m") for name in contract.kept()["stays"]} - {"profile"}
     stay |= {f"audit.jsonl{mark[:-1]}" for mark in contract.kept()["set_aside"]}
     if code == 0:
@@ -1790,17 +1656,17 @@ def test_nothing_is_forgotten_while_jarvis_runs(
     states = {services.JARVIS_UNIT: voice, services.STRATA_UNIT: server}
     monkeypatch.setattr(data, "unit_state", states.__getitem__)
     _remember(state)
-    before = _left(state)
+    before = tree_of(state)
 
     with (state / (locked or "other.lock")).open("a") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        got = _forget(environment, "forget everything\n", "--everything")
+        got = forget_typing(environment, "forget everything\n", "--everything")
         assert start.main(["forget", "--everything"]) == 2
 
     assert (got.stdout, got.stderr, got.returncode) == ("", capsys.readouterr().err, 2)
     assert why in got.stderr
     (state / "other.lock").unlink(missing_ok=True)
-    assert _left(state) == before
+    assert tree_of(state) == before
 
 
 def test_nothing_is_forgotten_when_a_request_began_at_the_question(
@@ -1808,7 +1674,7 @@ def test_nothing_is_forgotten_when_a_request_began_at_the_question(
 ) -> None:
     units("inactive", "inactive")
     _remember(state)
-    before = _left(state)
+    before = tree_of(state)
     with subprocess.Popen(
         [NAMED, "command", environment, "forget", "--everything"],
         stdin=subprocess.PIPE,
@@ -1826,7 +1692,7 @@ def test_nothing_is_forgotten_when_a_request_began_at_the_question(
 
     assert (rest, asking.returncode) == (b"", 2)
     assert wrong.decode() == f"{contract.kept()['said']['answering']}\n"
-    assert _left(state) == before
+    assert tree_of(state) == before
 
 
 def test_what_cannot_be_deleted_is_named_and_the_rest_still_goes(
@@ -1839,7 +1705,7 @@ def test_what_cannot_be_deleted_is_named_and_the_rest_still_goes(
     shut = state / "logs" / "in"
     shut.chmod(0o500)
 
-    got = _forget(environment, "forget everything\n", "--everything")
+    got = forget_typing(environment, "forget everything\n", "--everything")
 
     assert got.returncode == 1
     assert got.stdout.splitlines()[-2:] == [
@@ -1865,15 +1731,15 @@ def test_nothing_is_deleted_when_the_list_cannot_be_shown(
 ) -> None:
     units("inactive", "inactive")
     _remember(state)
-    before = _left(state)
+    before = tree_of(state)
     read, write = os.pipe()
     os.close(read)
 
-    done = _forget(environment, "forget everything\n", "--everything", to=write)
+    done = forget_typing(environment, "forget everything\n", "--everything", to=write)
 
     os.close(write)
     assert (done.returncode, done.stderr) == (1, "")
-    assert _left(state) == before
+    assert tree_of(state) == before
 
 
 def test_a_copy_the_user_made_of_the_memory_is_left(
@@ -1886,15 +1752,15 @@ def test_a_copy_the_user_made_of_the_memory_is_left(
     """Jarvis makes no `memory.sqlite.backup`, so it is a file like any it does not know."""
     units("inactive", "inactive")
     monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
-    _keep(state / "memory.sqlite", "the memory")
-    copy = _keep(state / "memory.sqlite.backup", "the user's copy")
+    keep_file(state / "memory.sqlite", "the memory")
+    copy = keep_file(state / "memory.sqlite.backup", "the user's copy")
     typed = "forget everything\n"
 
-    first = _forget(environment, typed, "--everything")
+    first = forget_typing(environment, typed, "--everything")
 
     assert (first.returncode, "deleted long-term memory" in first.stdout) == (0, True)
     assert not (state / "memory.sqlite").exists()
-    second = _forget(environment, typed, "--everything")
+    second = forget_typing(environment, typed, "--everything")
     monkeypatch.setattr("sys.stdin", io.StringIO(typed))
     assert start.main(["forget", "--everything"]) == second.returncode == 0
     assert second.stdout == capsys.readouterr().out
@@ -1908,7 +1774,7 @@ def test_nothing_kept_asks_nothing(
     units("inactive", "inactive")
     assert state.is_dir()
 
-    got = _forget(environment, "", "--everything")
+    got = forget_typing(environment, "", "--everything")
 
     assert (got.stdout, got.returncode) == ("Nothing is kept: there is nothing to forget.\n", 0)
     assert not capsys.readouterr().out
@@ -1924,7 +1790,7 @@ def test_nothing_is_forgotten_when_the_question_is_not_seen(
     """An output that was closed before the start shows nothing. One sent to nowhere is a choice."""
     units("inactive", "inactive")
     _remember(state)
-    before = _left(state)
+    before = tree_of(state)
     typed = "forget everything\n"
 
     got = subprocess.run(
@@ -1937,7 +1803,7 @@ def test_nothing_is_forgotten_when_the_question_is_not_seen(
         timeout=20,
     )
 
-    assert _left(state) == before
+    assert tree_of(state) == before
     monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
     monkeypatch.setattr("sys.stdin", io.StringIO(typed))
     with monkeypatch.context() as closed:
@@ -1945,9 +1811,11 @@ def test_nothing_is_forgotten_when_the_question_is_not_seen(
         code = start.main(["forget", "--everything"])
     assert (got.stderr, got.returncode) == (capsys.readouterr().err, code)
     assert ("could not be shown" in got.stderr, code) == (True, 2)
-    assert _left(state) == before
+    assert tree_of(state) == before
     with Path(os.devnull).open("w", encoding="utf-8") as nowhere:
-        assert _forget(environment, typed, "--everything", to=nowhere.fileno()).returncode == 0
+        assert (
+            forget_typing(environment, typed, "--everything", to=nowhere.fileno()).returncode == 0
+        )
 
 
 def test_another_way_to_forget_is_left_to_python(
@@ -1955,24 +1823,24 @@ def test_another_way_to_forget_is_left_to_python(
 ) -> None:
     units("inactive", "inactive")
     _remember(state)
-    before = _left(state)
+    before = tree_of(state)
     typed = "forget everything\n"
 
     for words in ([], ["--everything", "--agent"], ["--every"], ["--everything", "now"]):
-        assert _forget(environment, typed, *words).returncode == 7
+        assert forget_typing(environment, typed, *words).returncode == 7
     units("", "inactive")  # systemd does not answer
-    assert _forget(environment, typed, "--everything").returncode == 7
+    assert forget_typing(environment, typed, "--everything").returncode == 7
     units("inactive", "inactive")
     (state / "profile").write_text("sandbox", encoding="utf-8")
-    assert _forget(environment, typed, "--everything").returncode == 7
+    assert forget_typing(environment, typed, "--everything").returncode == 7
     (state / "profile").unlink()
     (state / "voice-service.lock").unlink()
     (state / "voice-service.lock").symlink_to("nowhere")
-    assert _forget(environment, typed, "--everything").returncode == 7
+    assert forget_typing(environment, typed, "--everything").returncode == 7
 
     (state / "voice-service.lock").unlink()
-    _keep(state / "voice-service.lock", "voice-service.lock")
-    assert _left(state) == before
+    keep_file(state / "voice-service.lock", "voice-service.lock")
+    assert tree_of(state) == before
 
 
 def _set_audio(lines: str) -> None:
