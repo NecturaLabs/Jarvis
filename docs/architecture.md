@@ -101,7 +101,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `plugins.py` | Plugin marketplace skills as `plugin:skill` (ADR 0027). | Read a plugin's code, hooks or servers; start anything. |
 | `pluginsync.py`, `pluginchange.py` | Git for plugins and `jarvisctl plugins`: clone, hold, review, update. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
-| `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py` | What each operation is, who has it; groups opened on request (ADR 0022). | Match the owner's words; run a tool. |
+| `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py` | Operations and who has them; groups on request (ADR 0022). | Match phrases; run a tool. |
 | `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |
 | `memory.py` | `Conversation`: turns and summary in a token budget, saved and loaded. | Decide what is trusted. |
 
