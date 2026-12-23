@@ -11,7 +11,7 @@ mod icons;
 mod markdown;
 mod page;
 
-use jarvis_contracts::{CHOICES, Json, LIMITS, words};
+use jarvis_contracts::{CHOICES, Json, LIMITS, TEXTS, words};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -265,9 +265,8 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
 fn within(fields: Value) -> Result<Value> {
     let most = LIMIT.at("all_bytes").whole();
     if fields.to_string().len() > most {
-        return Err(Wrong::new(format!(
-            "The report is longer than {most} bytes. Shorten it, or make two of it."
-        )));
+        let words = TEXTS.at("artifact_tools").at("report_size").words();
+        return Err(Wrong::new(words.replace("{limit}", &most.to_string())));
     }
     Ok(fields)
 }
