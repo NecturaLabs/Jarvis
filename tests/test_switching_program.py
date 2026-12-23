@@ -210,6 +210,21 @@ def test_only_the_user_s_own_request_switches_the_model(both: Both, who: str) ->
     assert modes.current() == "normal"
 
 
+def test_the_sandbox_never_switches_the_model_it_shares(both: Both) -> None:
+    both.make(Setup())
+    switcher = both.switcher("rust")
+    try:
+        paths.select_profile(paths.SANDBOX)
+        with handling(_request()):
+            done = switcher.switch("coding", "model")
+    finally:
+        paths.select_profile(paths.LIVE)
+    assert done.error == SAID["switch_sandbox"]
+    assert not both.machine.read("calls")
+    assert in_step(both.machine)
+    assert modes.current() == "normal"
+
+
 def test_a_call_without_a_request_switches_nothing(both: Both) -> None:
     both.make(Setup())
     switcher = both.switcher("rust")
