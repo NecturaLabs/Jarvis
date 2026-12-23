@@ -352,6 +352,21 @@ def _asked(step: Step, on: Asked, host: str = "") -> str:
     return said
 
 
+HERE = "0100007F"  # 127.0.0.1, as Linux lists it
+
+
+def _bound(port: int) -> set[tuple[str, str]]:
+    """Return at which addresses of this PC something takes connections to a port."""
+    found = set()
+    for kind in ("tcp", "udp", "tcp6", "udp6"):
+        for line in Path(f"/proc/net/{kind}").read_text("ascii").splitlines()[1:]:
+            _, local, remote, *_ = line.split()
+            address, at = local.split(":")
+            if int(at, 16) == port and remote.endswith(":0000"):
+                found.add((kind, address))
+    return found
+
+
 def _logged() -> Counter[tuple[object, ...]]:
     """Return what the log files say of the requests, and start them anew."""
     logs = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "logs"
@@ -390,6 +405,7 @@ def test_both_ways_to_start_serve_the_same_site(site: Path, tmp_path: Path, secu
     for folder, start in ((site, _by_python), (second, _by_itself)):
         port = _free()
         with _running(start(*_options(folder, *more, port=port)), "listening") as server:
+            assert _bound(port) == {("tcp", HERE), *([("udp", HERE)] if secure else [])}
             on = Asked(port, dict(kept), secure)
             answers.append({name: _asked(step, on) for name, step in STEPS.items()})
             for host in ("evil.example", f"127.0.0.1:{port}", f"localhost:{port}", ""):
@@ -611,6 +627,18 @@ def test_a_damaged_table_stops_the_start(site: Path) -> None:
 
 
 @needs_web
+def test_files_of_accounts_that_others_can_read_are_closed_to_them(site: Path) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    _seeded(site)
+    files = [site / "access.sqlite3", site / "consent.sqlite3"]
+    for file in files:
+        file.chmod(0o644)
+    command = [WEB, "serve", "/usr/bin/false", *_options(site, port=_free())]
+    subprocess.run(command, capture_output=True, check=False, timeout=60)
+    assert {file.stat().st_mode & 0o777 for file in files} == {0o600}
+
+
+@needs_web
 def test_a_certificate_is_kept_whoever_made_it(site: Path) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
     options = ["--https", f"--origin={SITE}"]
@@ -647,20 +675,33 @@ def _by_jarvisctl(*options: str) -> list[str]:
     return [CTL, "command", str(ROOT / ".venv"), "webchat", "serve", *options]
 
 
-def _starts_with(first: str, program: str) -> None:
+def _starts_with(first: str, program: str, server: str = "rust") -> None:
     more = f"start = {json.dumps(first)}\nprogram = {json.dumps(program)}\n"
-    _set(APART + more, "https://127.0.0.1:1/v1")
+    _set(APART.replace('server = "rust"', f'server = "{server}"') + more, "https://127.0.0.1:1/v1")
 
 
 @needs_ctl
-@pytest.mark.parametrize(("first", "expected"), [("python", "python"), ("rust", "jarvis-web")])
-def test_the_settings_say_which_program_is_first(site: Path, first: str, expected: str) -> None:
-    _starts_with(first, WEB)
-    with _running(_by_jarvisctl(*_options(site, port=_free())), "listening") as server:
+@pytest.mark.parametrize(
+    ("server", "first", "programs"),
+    [
+        ("rust", "python", ["python", "jarvis-web"]),
+        ("rust", "rust", ["jarvis-web", "python"]),
+        ("python", "rust", ["python"]),
+    ],
+)
+def test_the_settings_say_which_program_is_first(
+    site: Path, server: str, first: str, programs: list[str]
+) -> None:
+    _starts_with(first, WEB, server)
+    with _running(_by_jarvisctl(*_options(site, port=_free())), "listening") as started:
         # The process that was started is the server, so a unit's signals reach it.
-        words = Path(f"/proc/{server.pid}/cmdline").read_bytes().split(b"\0")
-        assert Path(words[0].decode()).name == expected
-        assert len(_children(server.pid)) == 1
+        found = []
+        for pid in (started.pid, *_children(started.pid)):
+            words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            found.append(Path(words[0].decode()).name)
+            # What either makes is for the user alone.
+            assert "Umask:\t0077" in Path(f"/proc/{pid}/status").read_text("utf-8")
+        assert found == programs
 
 
 @needs_ctl
