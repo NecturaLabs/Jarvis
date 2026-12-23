@@ -41,6 +41,8 @@ pub struct Options {
     pub page: String,
     pub discord: Option<PathBuf>,
     pub google: Option<PathBuf>,
+    /// Each account has a workspace, in which its requests are answered.
+    pub has_workspaces: bool,
     pub spotify: bool,
     /// How many requests may use the model at once.
     pub slots: i64,
@@ -166,6 +168,7 @@ impl Options {
             page: page.unwrap_or_default(),
             discord,
             google,
+            has_workspaces: is_isolated,
             spotify: asked.has("--spotify"),
             slots,
             certificate,

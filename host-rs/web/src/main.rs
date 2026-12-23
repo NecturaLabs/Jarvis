@@ -33,9 +33,16 @@ mod told;
 mod words;
 mod workspace;
 
-use std::{io::Write as _, os::fd::OwnedFd, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    io::Write as _,
+    os::fd::OwnedFd,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context as _;
+use jarvis_program::log::{Event, Level};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
@@ -82,16 +89,19 @@ async fn serve() -> anyhow::Result<()> {
         signal(SignalKind::hangup())?,
     ];
     let (link, hello, sockets) = Link::open(std::io::stdin()).await?;
-    hold(hello, sockets, Arc::new(link), None).await
+    let never = std::future::pending();
+    hold(hello, sockets, Arc::new(link), None, never).await
 }
 
-/// Holds the address until the Python server at the other end of `link` is gone. Once it serves, it
-/// says `listening`, or tells the Python server that waits to hear it.
+/// Holds the address until the Python server at the other end of `link` is gone, or `stop` asks for the
+/// end: then the running requests are set aside first. Once it serves, it says `listening`, or tells the
+/// Python server that waits to hear it.
 pub async fn hold(
     hello: Hello,
     mut sockets: Vec<OwnedFd>,
     link: Arc<Link>,
     listening: Option<&str>,
+    stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!sockets.is_empty(), "no address to serve");
     let listener = std::net::TcpListener::from(sockets.remove(0));
@@ -127,12 +137,29 @@ pub async fn hold(
     if let Some((life, cut)) = cut {
         tokio::spawn(life.resume(cut));
     }
-    link.listen(|asked| {
-        if let Some(life) = &requests {
-            tokio::spawn(Arc::clone(life).tell(asked));
-        }
-    })
-    .await;
+    let ends = async {
+        stop.await;
+        let began = Instant::now();
+        // What the requests need of the Python server still comes meanwhile.
+        let cut = match &requests {
+            Some(life) => life.drain().await,
+            None => 0,
+        };
+        Event::new(Level::Info, "program.stopped", "The web server stopped")
+            .count("cut_runs", cut as u64)
+            .took(began.elapsed())
+            .write();
+        link.close();
+        std::future::pending().await // `listen` hears of it
+    };
+    tokio::select! {
+        () = ends => {}
+        () = link.listen(|asked| {
+            if let Some(life) = &requests {
+                tokio::spawn(Arc::clone(life).tell(asked));
+            }
+        }) => {}
+    }
     tcp.abort();
     if let Some(udp) = udp {
         udp.abort();

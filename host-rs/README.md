@@ -309,6 +309,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
 | `services/src/environment.rs` | Whether everything in the Python environment came with Jarvis, and its removal |
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
+| `services/src/programs.rs` | Whether a Rust program can be used: it is there, whole, and of the version and sources that are wanted |
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
 | `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |

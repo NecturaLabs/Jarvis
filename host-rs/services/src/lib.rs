@@ -22,6 +22,7 @@ mod newer;
 mod place;
 pub mod plugins;
 mod profile;
+pub mod programs;
 mod python;
 mod ran;
 pub mod record;

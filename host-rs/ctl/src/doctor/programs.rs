@@ -1,19 +1,17 @@
 //! The Rust programs of Jarvis: whether each can be used, and whether `jarvisctl` starts its own.
 
 use std::{
-    collections::HashMap,
     fs::{self, Metadata},
     os::unix::fs::MetadataExt as _,
-    path::{Component, Path, PathBuf},
-    process::Command,
-    time::Duration,
+    path::{Path, PathBuf},
 };
 
 use jarvis_accounts::site::chosen;
-use jarvis_program::build::{HOST, digest};
-use jarvis_services::{builds::is_intact, setup::quoted};
-use jarvis_settings::folders::expanded;
-use jarvis_system::ran::Ran;
+use jarvis_services::{
+    builds::is_intact,
+    programs::{self, BUILT, Digests, Unusable, checkouts_of, place},
+    setup::quoted,
+};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -25,19 +23,11 @@ use crate::{
     webchat,
 };
 
-/// For a program to say which version it is.
-const SAYS: Duration = Duration::from_secs(10);
-/// On one path, as in Linux itself.
-const MOST_LINKS: usize = 40;
-const BUILT: &str = "host-rs/target/release";
 const CTL: &str = "jarvis-ctl";
 const WEB: &str = "jarvis-web";
 const ENGINE: &str = "jarvis-engine";
 const TOOLS: &str = "jarvis-tools";
 const OTHERS_WRITE: u32 = 0o022;
-
-/// The digest of the sources each checkout has now, worked out once.
-type Digests = HashMap<PathBuf, Option<String>>;
 
 /// The checks of every program that the settings choose.
 pub(super) fn all(known: &Known) -> Part {
@@ -102,14 +92,6 @@ fn filters(known: &Known, why: Option<&str>, part: &mut Part) {
     }
     if let Some(why) = why {
         part.note("filter_none", &[("why", why)]);
-    }
-}
-
-/// The program that is started: the one the settings name, or the checkout's own.
-fn place(checkout: &Path, home: &Path, name: &str, set: &str) -> PathBuf {
-    match set {
-        "" => checkout.join(BUILT).join(name),
-        set => expanded(set, home).unwrap_or_else(|| set.into()),
     }
 }
 
@@ -245,94 +227,19 @@ fn mended(path: &Path, checkout: &Path) -> String {
     fix
 }
 
-/// Why the program at `path` cannot be used as `name`.
+/// Why the program at `path` cannot be used as `name`, in words.
 fn problem(path: &Path, name: &str, digests: &mut Digests) -> Option<String> {
-    let shown = path.display().to_string();
-    let because = |what| Some(say(what, &[("path", &shown)]));
-    if !path.is_file() {
-        return because("program_missing");
-    }
-    if !is_intact(path) {
-        return because("program_damaged"); // and so it is not started, not even to say what it is
-    }
-    let ran = Ran::of(Command::new(path).arg("--version").env_clear(), SAYS);
-    let ran = ran.ok().filter(Ran::succeeded).map(|ran| ran.text());
-    let said: Vec<_> = ran
-        .iter()
-        .flat_map(|text| text.split_whitespace())
-        .collect();
-    let protocol = KNOWS.programs[name].to_string();
-    match *said {
-        [] => return because("program_fails"),
-        [one, _, "protocol", number, ..] if one == name && number == protocol => {}
-        _ => return because("program_other"),
-    }
-    for checkout in checkouts_of(path) {
-        let now = digests.entry(checkout.clone());
-        let now = now.or_insert_with(|| digest(&checkout, &HOST).ok());
-        let is_current =
-            matches!(said.get(4..6), Some(["sources", of]) if Some(*of) == now.as_deref());
-        if !is_current {
+    let why = programs::problem(path, name, KNOWS.programs[name].into(), digests)?;
+    let path = path.display().to_string();
+    let about = [("path", &*path)];
+    Some(match why {
+        Unusable::Missing => say("program_missing", &about),
+        Unusable::Damaged => say("program_damaged", &about),
+        Unusable::Fails => say("program_fails", &about),
+        Unusable::Other => say("program_other", &about),
+        Unusable::Old(checkout) => {
             let checkout = checkout.display().to_string();
-            return Some(say(
-                "program_old",
-                &[("path", &shown), ("checkout", &checkout)],
-            ));
+            say("program_old", &[("path", &path), ("checkout", &checkout)])
         }
-    }
-    None
-}
-
-/// The checkouts of Jarvis that a path lies in. A link can lead from one into another, or out of all
-/// of them, and hides neither side.
-fn checkouts_of(path: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    for way in ways(path).into_iter().chain([real]) {
-        let is_checkout = |one: &&Path| one.join("host-rs/Cargo.toml").is_file();
-        let checkout = way.ancestors().skip(1).find(is_checkout);
-        if let Some(checkout) = checkout.filter(|one| !found.contains(&one.to_path_buf())) {
-            found.push(checkout.to_owned());
-        }
-    }
-    found
-}
-
-/// The path as it is named, and again after each link on it.
-fn ways(path: &Path) -> Vec<PathBuf> {
-    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    let mut ways = vec![without_steps_back(&whole)];
-    for _ in 1..MOST_LINKS {
-        let way = &ways[ways.len() - 1];
-        let mut upper: Vec<_> = way.ancestors().collect();
-        upper.reverse();
-        let Some(link) = upper.into_iter().find(|one| one.is_symlink()) else {
-            break;
-        };
-        let (Ok(to), Ok(rest)) = (fs::read_link(link), way.strip_prefix(link)) else {
-            break;
-        };
-        let parent = link.parent().unwrap_or(link);
-        let mut next = parent.join(to);
-        if rest != Path::new("") {
-            next.push(rest);
-        }
-        ways.push(without_steps_back(&next));
-    }
-    ways
-}
-
-/// A path without `.` and `..`, each of which takes the name before it away.
-fn without_steps_back(path: &Path) -> PathBuf {
-    let mut whole = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                whole.pop();
-            }
-            Component::CurDir => {}
-            part => whole.push(part),
-        }
-    }
-    whole
+    })
 }

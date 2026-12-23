@@ -481,9 +481,15 @@ behind it, over the same socket and with the same messages, for what only that o
   with 127, which Jarvis's own units take as a reason not to start it again. A line or settings that are wrong are still Python's to explain.
 - **The two live and die together.** When one ends, the other reads the end of the socket and ends, too, and systemd
   starts both again. With Python first, a crashed `jarvis-web` was started again beside it.
-- **A stop reaches the Python server from the program,** which goes on until the running requests are set aside and
-  their pages know. A key at the terminal goes to the program alone. While the Python server still starts, a stop ends
-  both at once. One that hangs is killed 45 seconds after the stop, before systemd would end both.
+- **A stop is the program's.** It sets the running requests aside and tells their pages, for 20 seconds at most, and
+  then closes the socket, which ends the Python server. One that still runs 30 seconds later is killed, before systemd
+  would end both. A key at the terminal goes to the program alone. While the Python server still starts, a stop ends
+  both at once.
+- **The program tidies up:** recordings that nobody sent, old logs, and chats that were quiet for a week. It compresses
+  those with `ruzstd`, which it reads them with already, at a level that makes them about a tenth to twice as large as
+  Python's did. It reads each back before the original is deleted.
+- **The program says at the start why its engine cannot be used,** by the same check as `jarvisctl doctor`. The site is
+  served all the same and is under maintenance.
 - **What is wrong ends the start.** The program makes every table before it serves, and one that cannot be made ends the
   start with a line that names the file. The Python server made some of them at the first request for them and failed
   that request. Files that others could read are for the user alone from then on. The files of `--tls-cert` and

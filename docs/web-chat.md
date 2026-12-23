@@ -66,6 +66,23 @@ With `start = "rust"` there, `jarvis-web` starts first and the Python server beh
 other, and whatever keeps the server running starts both again. Without a usable program Jarvis Web then does not
 start, and says what to do.
 
+Jarvis writes no systemd unit for the web server. In one of your own, these lines start it again after a crash, and not
+when only you can mend what is wrong: 2 is a wrong option or setting, 127 a program that cannot be used.
+
+~~~ini
+[Unit]
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Restart=on-failure
+RestartSec=1
+RestartPreventExitStatus=2 127
+~~~
+
+`systemctl --user stop` sets running requests aside, for up to 20 seconds, and the next start goes on with them. Leave
+`TimeoutStopSec` at its 90 seconds.
+
 ### The Rust engine
 
 The Rust engine, the agent of the terminal client, answers the requests

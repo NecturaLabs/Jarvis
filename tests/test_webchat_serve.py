@@ -389,8 +389,8 @@ def _bound(port: int) -> set[tuple[str, str]]:
     return found
 
 
-def _lines() -> list[dict[str, object]]:
-    """Return what the log files say of the requests so far."""
+def _lines(event: str = "web.request.ended") -> list[dict[str, object]]:
+    """Return what the log files say of the requests so far, or of something else."""
     logs = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "logs"
     lines = [
         json.loads(line)
@@ -398,7 +398,7 @@ def _lines() -> list[dict[str, object]]:
         for line in file.read_text("utf-8").splitlines(keepends=True)
         if line.endswith("\n")
     ]
-    return [line for line in lines if line.get("event") == "web.request.ended"]
+    return [line for line in lines if line.get("event") == event]
 
 
 def _logged(asked: int) -> Counter[tuple[object, ...]]:
@@ -561,6 +561,24 @@ def _children(pid: int) -> list[int]:
     """Return what any thread of a process started and still has."""
     tasks = Path(f"/proc/{pid}/task").glob("*/children")
     return sorted({int(child) for task in tasks for child in task.read_text("ascii").split()})
+
+
+@needs_web
+@pytest.mark.parametrize("there", [False, True], ids=["no program", "another program"])
+def test_the_log_says_at_the_start_why_nobody_is_answered(
+    site: Path, tmp_path: Path, there: bool
+) -> None:
+    engine = tmp_path / "made-up-engine"
+    if there:
+        engine.write_text("#!/bin/sh\necho jarvis-other 1 protocol 1\n", encoding="utf-8")
+        engine.chmod(0o755)
+    _set(f'{APART}engine_program = "{engine}"\n', "https://127.0.0.1:1/v1")
+    port = _free()
+    with _running(_by_itself(*_options(site, port=port)), f":{port}"):
+        said = _lines("program.refused")
+        assert "answers nobody" in str(said)
+    assert [line["why"] for line in said] == ["other" if there else "missing"]
+    assert str(engine) not in str(said)
 
 
 def _tidies(pid: int) -> list[str]:
@@ -870,7 +888,8 @@ def _starting(site: Path, python: Path) -> Generator[tuple[subprocess.Popen[str]
     pids = [server.pid]
     try:
         assert server.stderr is not None
-        assert server.stderr.readline() == "began\n"
+        # Before it the program says that there is no engine here.
+        assert "began\n" in [server.stderr.readline() for _ in range(2)]
         pids += _children(server.pid)
         _, child = pids
         yield server, child

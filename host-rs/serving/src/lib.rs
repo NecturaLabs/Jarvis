@@ -17,7 +17,10 @@ use std::{
 
 use jarvis_line::{LINE, filled};
 use jarvis_logs::LogFiles;
-use jarvis_services::{Mode, Place, Strata, keys};
+use jarvis_services::{
+    Mode, Place, Strata, keys,
+    programs::{self, Digests, Unusable},
+};
 use jarvis_settings::folders::Folders;
 use serde_json::Value;
 
@@ -28,6 +31,8 @@ use crate::{
 pub use told::AUTHORITIES;
 
 const PROGRAM: &str = "jarvis-web";
+/// What answers the requests, each in a sandbox of its own.
+const ENGINE: &str = "jarvis-engine";
 
 /// A sentence of `webchat` in `contracts/jarvisctl.json`.
 pub fn said(name: &str, about: &[(&str, &str)]) -> String {
@@ -70,8 +75,26 @@ pub struct Site {
     pub listening: String,
     /// The folder with a folder for each account.
     pub profiles: PathBuf,
+    /// The program that answers the requests, where accounts have workspaces.
+    engine: Option<PathBuf>,
     /// Where what it does is logged, by the settings.
     pub logs: LogFiles,
+}
+
+impl Site {
+    /// Why no request is answered, though the site is served: with the name of the program.
+    pub fn answers_nobody(&self) -> Option<(&'static str, Unusable)> {
+        let protocol = told::protocol(ENGINE);
+        let why = programs::problem(self.engine.as_ref()?, ENGINE, protocol, &mut Digests::new());
+        why.map(|why| (ENGINE, why))
+    }
+}
+
+/// What was read of a site.
+pub struct Read {
+    pub hello: Value,
+    pub logs: LogFiles,
+    engine: PathBuf,
 }
 
 /// Reads what a site is served with. Nothing is made and nothing bound yet.
@@ -79,7 +102,7 @@ pub struct Site {
 /// # Errors
 ///
 /// What is asked for cannot be served.
-pub fn read(options: &Options, python: &Path) -> Result<(Value, LogFiles), Stop> {
+pub fn read(options: &Options, python: &Path) -> Result<Read, Stop> {
     let tls = match &options.certificate {
         Certificate::None => None,
         Certificate::Files { chain, key } => Some((chain.clone(), key.clone())),
@@ -117,7 +140,17 @@ pub fn read(options: &Options, python: &Path) -> Result<(Value, LogFiles), Stop>
         defaults: &defaults.values,
         key: &key,
     };
-    Ok((known.told(tls.as_ref())?, logs))
+    let set = values["webchat"]["engine_program"].as_str();
+    Ok(Read {
+        hello: known.told(tls.as_ref())?,
+        logs,
+        engine: programs::place(
+            &told::checkout(&place),
+            place.home(),
+            ENGINE,
+            set.unwrap_or_default(),
+        ),
+    })
 }
 
 /// Makes what a site keeps and binds its address.
@@ -126,7 +159,11 @@ pub fn read(options: &Options, python: &Path) -> Result<(Value, LogFiles), Stop>
 ///
 /// What is asked for cannot be served, or a file or the address cannot be had.
 pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
-    let (hello, logs) = read(options, python)?;
+    let Read {
+        hello,
+        logs,
+        engine,
+    } = read(options, python)?;
     if let Certificate::Files { chain, key } = &options.certificate {
         certificate::given(chain, key).map_err(|why| {
             let [chain, key] = [chain, key].map(|file| file.display().to_string());
@@ -155,6 +192,7 @@ pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
         sockets,
         listening: said("listening", &about),
         profiles: options.state.join("profiles"),
+        engine: options.has_workspaces.then_some(engine),
         logs,
     })
 }

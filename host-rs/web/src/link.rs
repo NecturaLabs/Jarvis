@@ -362,6 +362,11 @@ impl Link {
         UnixStream::from_std(ours)
     }
 
+    /// Ends the socket, from which the Python server knows that it is to end.
+    pub fn close(&self) {
+        let _ = rustix::net::shutdown(&self.socket, rustix::net::Shutdown::Both);
+    }
+
     /// Waits until the Python server is gone.
     pub async fn ended(&self) {
         let _ = self.is_over.subscribe().wait_for(|is_over| *is_over).await;
