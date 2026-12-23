@@ -597,6 +597,13 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         match &*call.name {
+            "calculate" => {
+                let Ok(asked) = Calculated::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let done = tokio::task::spawn_blocking(move || asked.answer()).await;
+                return done.unwrap_or_else(|_| json!({}));
+            }
             memory::NAME => {
                 let Ok(asked) = memory::Asked::deserialize(call.args) else {
                     return Value::Null;
@@ -665,6 +672,21 @@ fn media_answer(answer: Result<Value, Failed>) -> Value {
         Failed::Stopped(text) => json!({"failed": {"kind": "stopped", "text": text}}),
         Failed::Inside(_) => json!({}),
     })
+}
+
+/// A sum, which the calculator of the terminal client works out.
+#[derive(Deserialize)]
+struct Calculated {
+    expression: String,
+}
+
+impl Calculated {
+    fn answer(&self) -> Value {
+        match jarvis_local::work_out(&self.expression) {
+            Ok(answer) => json!({"answer": answer}),
+            Err(no) => json!({"why": no.why, "unreadable": no.unreadable}),
+        }
+    }
 }
 
 /// What is about to leave for the web, the user's newest words, and the filters that are off.

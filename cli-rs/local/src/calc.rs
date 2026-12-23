@@ -1,19 +1,36 @@
-//! A bounded arithmetic grammar. Decimal tokens and arithmetic stay rational.
+//! A bounded arithmetic grammar, as the server reads it (`jarvis/calc.py`). What is written stays an exact
+//! fraction, and so does what is made of it, until a function such as a square root gives a float.
 use crate::{Error, Result};
+use jarvis_contracts::{CALCULATOR, Json};
 use num_bigint::BigInt;
 use num_rational::BigRational as Number;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::LazyLock};
+use std::{cmp::Ordering, collections::HashSet, sync::LazyLock};
+use unicode_normalization::UnicodeNormalization as _;
 
-type Math<T> = std::result::Result<T, &'static str>;
-const LARGE: &str = "The answer is too big to work out.";
-const DOMAIN: &str = "The answer is not a real number.";
-const ZERO: &str = "You can't divide by zero.";
-const SYNTAX: &str = "Use a valid arithmetic expression without thousands separators.";
-const MAX_BITS: u64 = 100_000;
-const MAX_POWER: i32 = 10000;
+type Math<T> = std::result::Result<T, Unworked>;
+const MOST: Json = CALCULATOR.at("most");
+const MAX_CHARS: usize = MOST.at("characters").whole();
+const MAX_NODES: usize = MOST.at("nodes").whole();
+const MAX_DEPTH: usize = MOST.at("brackets").whole();
+const MAX_BITS: u64 = MOST.at("bits").whole() as u64;
+const MAX_POWER: i32 = MOST.at("exponent").code();
+const MAX_FACTORIAL: u32 = MOST.at("factorial").whole() as u32;
+const MAX_PLACES: i32 = MOST.at("places").code();
+const SAID: Json = CALCULATOR.at("said");
+const LARGE: &str = SAID.at("large").words();
+const LARGE_NUMBER: &str = SAID.at("large_number").words();
+const TOO_SMALL: &str = SAID.at("small").words();
+const NEAR_ONE: &str = SAID.at("base").words();
+const DOMAIN: &str = SAID.at("not_real").words();
+const ZERO: &str = SAID.at("zero").words();
+const SYNTAX: &str = SAID.at("unread").words();
+const COMMA: &str = SAID.at("comma").words();
+const DEEP: &str = SAID.at("brackets").words();
+/// How strongly a sign holds: more than a product, less than a power.
+const SIGN: u8 = 5;
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -46,178 +63,472 @@ fn integer(n: i32) -> Number {
 fn size(n: &Number) -> u64 {
     n.numer().bits().max(n.denom().bits())
 }
-fn bounded(x: Number) -> Math<Number> {
-    if size(&x) > MAX_BITS {
-        Err(LARGE)
-    } else {
-        Ok(x)
+
+/// Which of two is larger. The library's own way goes one call deeper for each step of a continued
+/// fraction, which is too deep for large ones that are close. Its `==` does the same.
+fn order(x: &Number, y: &Number) -> Ordering {
+    (x.numer() * y.denom()).cmp(&(y.numer() * x.denom()))
+}
+fn same(x: &Number, y: &Number) -> bool {
+    x.numer() == y.numer() && x.denom() == y.denom()
+}
+
+/// Why a sum was not worked out. The server's calculator says the same (`jarvis/calc.py`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unworked {
+    pub why: String,
+    /// It cannot be read, so writing it in another way can help.
+    pub unreadable: bool,
+}
+
+impl Unworked {
+    fn sentence(&self) -> String {
+        let mut rest = self.why.chars();
+        let first = rest.next().map(|c| c.to_ascii_uppercase());
+        first.into_iter().chain(rest).chain(['.']).collect()
     }
 }
-fn approx(x: f64) -> Math<Number> {
-    if x.is_nan() {
-        return Err(DOMAIN);
-    }
-    Number::from_float(x).ok_or(LARGE)
+
+fn refused<T>(why: impl Into<String>) -> Math<T> {
+    Err(Unworked {
+        why: why.into(),
+        unreadable: false,
+    })
 }
-fn float(x: &Number) -> Math<f64> {
-    x.to_f64().filter(|v| v.is_finite()).ok_or(LARGE)
+fn unreadable<T>(why: impl Into<String>) -> Math<T> {
+    Err(Unworked {
+        why: why.into(),
+        unreadable: true,
+    })
+}
+
+/// What is said of a limit, and of a name in the sum.
+fn most(key: &str, limit: impl ToString) -> String {
+    SAID.at(key).words().replace("{most}", &limit.to_string())
+}
+fn named(key: &str, name: &str) -> String {
+    let said = SAID.at(key).words();
+    said.replace("{name}", &format!("'{name}'"))
+}
+
+/// A value on the way to the answer. It is exact until a function gives one that cannot be.
+#[derive(Debug, Clone)]
+enum Amount {
+    Exact(Number),
+    Float(f64),
+}
+use Amount::{Exact, Float};
+
+impl Amount {
+    fn checked(self) -> Math<Self> {
+        match &self {
+            Exact(x) if size(x) > MAX_BITS => refused(LARGE),
+            Float(x) if x.is_nan() => refused(DOMAIN),
+            Float(x) if x.is_infinite() => refused(LARGE),
+            _ => Ok(self),
+        }
+    }
+    fn exact(&self) -> Number {
+        match self {
+            Exact(x) => x.clone(),
+            // None but a finite one is kept.
+            Float(x) => Number::from_float(*x).unwrap_or_else(Number::zero),
+        }
+    }
+    fn float(&self) -> Math<f64> {
+        match self {
+            Exact(x) => match x.to_f64().filter(|x| x.is_finite()) {
+                Some(x) => Ok(x),
+                None => refused(LARGE),
+            },
+            Float(x) => Ok(*x),
+        }
+    }
+    fn whole(&self, what: &str) -> Math<BigInt> {
+        let x = self.exact();
+        if x.is_integer() {
+            Ok(x.to_integer())
+        } else {
+            refused(const { SAID.at("whole").words() }.replace("{what}", what))
+        }
+    }
+    fn is_zero(&self) -> bool {
+        self.exact().is_zero()
+    }
+    fn is_negative(&self) -> bool {
+        self.exact().is_negative()
+    }
 }
 
 fn literal(token: &str) -> Math<(Number, usize)> {
     let s = token.to_ascii_lowercase().replace('_', "");
+    let read = |raw: &str, radix| match BigInt::parse_bytes(raw.as_bytes(), radix) {
+        Some(n) => Ok(n),
+        None => unreadable(SYNTAX),
+    };
     for (prefix, radix) in [("0x", 16), ("0b", 2), ("0o", 8)] {
         if let Some(raw) = s.strip_prefix(prefix) {
-            let n = BigInt::parse_bytes(raw.as_bytes(), radix).ok_or(SYNTAX)?;
+            let n = read(raw, radix)?;
             let digits = n.to_string().trim_matches('0').len();
             return Ok((Number::from_integer(n), digits));
         }
     }
     let (mantissa, exp) = if let Some((base, power)) = s.split_once('e') {
-        let exponent = power.parse::<i32>().map_err(|_| LARGE)?;
+        let exponent = power.parse::<i32>().unwrap_or(i32::MAX);
         if exponent.unsigned_abs() > MAX_POWER as u32
             || s.parse::<f64>().is_ok_and(|n| n.is_infinite())
         {
-            return Err(LARGE);
+            return refused(LARGE_NUMBER);
         }
         (base, exponent)
     } else {
         (s.as_str(), 0)
     };
     let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    if whole.starts_with('0')
-        && whole.len() > 1
-        && !(whole.trim_matches('0').is_empty() && mantissa.contains('.'))
-    {
-        return Err(SYNTAX);
-    }
     let raw = format!("{whole}{frac}");
-    let n = BigInt::parse_bytes(raw.as_bytes(), 10).ok_or(SYNTAX)?;
+    let n = read(&raw, 10)?;
+    // 0_1 is no number, 0_1.5 is one and a half.
+    if mantissa == s && !s.contains('.') && s.starts_with('0') && !n.is_zero() {
+        return unreadable(SYNTAX);
+    }
     let x = Number::from_integer(n) * integer(10).pow(exp - frac.len() as i32);
     Ok((x, raw.trim_matches('0').len()))
 }
 
-fn logarithm(x: &Number) -> Math<f64> {
-    if x <= &Number::zero() {
-        return Err(DOMAIN);
+/// The natural logarithm of a whole number above 0, also of one that is no float.
+fn ln_whole(n: &BigInt) -> f64 {
+    if let Some(x) = n.to_f64().filter(|x| x.is_finite()) {
+        return x.ln();
     }
-    if *x > Number::new(1.into(), 2.into()) && *x < integer(2) {
-        return Ok(float(&(x - Number::one()))?.ln_1p());
-    }
-    let log = |n: &BigInt| {
-        let shift = n.bits().saturating_sub(52);
-        (n >> shift).to_f64().unwrap().ln() + shift as f64 * std::f64::consts::LN_2
-    };
-    Ok(log(x.numer()) - log(x.denom()))
+    let bits = n.bits();
+    let mantissa = (n >> (bits - 64)).to_f64().unwrap_or_default() / 2f64.powi(64);
+    mantissa.ln() + 2f64.ln() * bits as f64
 }
 
-fn power(x: Number, y: &Number) -> Math<Number> {
-    if x.is_zero() && y.is_negative() {
-        return Err(ZERO);
+/// The natural logarithm of a number above 0. Near 1 the difference of two would lose it.
+fn ln(x: &Number) -> Math<f64> {
+    if order(x, &Number::new(1.into(), 2.into())).is_gt() && order(x, &integer(2)).is_lt() {
+        return Ok(Exact(x - Number::one()).float()?.ln_1p());
     }
-    if y.is_integer() {
-        let p = y.to_integer().to_i32().ok_or(LARGE)?;
-        if p.unsigned_abs() > MAX_POWER as u32 || u64::from(p.unsigned_abs()) * size(&x) > MAX_BITS
-        {
-            return Err(LARGE);
-        }
-        return Ok(x.pow(p));
-    }
-    if x.is_negative() {
-        return Err(DOMAIN);
-    }
-    approx(float(&x)?.powf(float(y)?))
+    Ok(ln_whole(x.numer()) - ln_whole(x.denom()))
 }
 
-fn func(name: &str, args: Vec<Number>) -> Math<Number> {
-    let range = match name {
-        "min" | "max" => 1..=20,
-        "round" | "log" => 1..=2,
-        _ => 1..=1,
-    };
-    if !range.contains(&args.len()) {
-        return Err("Check the number of function arguments.");
+/// The logarithm when it is a whole number: that of 1000 to 10 is 3.
+fn exact_log(x: &Number, base: &Number) -> Math<Option<Number>> {
+    let guess = (ln(x)? / ln(base)?).round_ties_even();
+    if !guess.is_finite() {
+        return refused(LARGE);
     }
-    let x = &args[0];
-    match name {
-        "abs" => Ok(x.abs()),
-        "min" => Ok(args.into_iter().min().unwrap()),
-        "max" => Ok(args.into_iter().max().unwrap()),
-        "floor" => Ok(x.floor()),
-        "ceil" => Ok(x.ceil()),
-        "round" => {
-            let places = args.get(1).cloned().unwrap_or_else(Number::zero);
-            if !places.is_integer() || places.is_negative() || places > integer(10) {
-                return Err("Rounding takes 0 to 10 places.");
+    if guess.abs() > f64::from(MAX_POWER) || size(base) * guess.abs() as u64 > MAX_BITS {
+        return Ok(None);
+    }
+    let guess = guess as i32;
+    Ok(same(&base.pow(guess), x).then(|| integer(guess)))
+}
+
+/// `base` is None for the natural logarithm.
+fn logarithm(x: &Amount, base: Option<&Amount>) -> Math<Amount> {
+    let positive = |x: &Amount| !x.is_negative() && !x.is_zero();
+    if !positive(x) || base.is_some_and(|base| !positive(base) || base.exact().is_one()) {
+        return refused(const { SAID.at("log").words() });
+    }
+    let base = match base {
+        Some(Exact(base)) => {
+            let below = ln(base)?;
+            if below == 0.0 {
+                return refused(NEAR_ONE);
             }
-            let scale = integer(10).pow(places.to_integer().to_i32().unwrap());
-            Ok((x * &scale).round() / scale)
-        }
-        "factorial" => {
-            if !x.is_integer() || x.is_negative() {
-                return Err("A factorial needs a nonnegative whole number.");
-            }
-            let n = x
-                .to_integer()
-                .to_u32()
-                .filter(|&n| n <= 1000)
-                .ok_or(LARGE)?;
-            Ok(Number::from_integer((1..=n).map(BigInt::from).product()))
-        }
-        "sqrt" => {
-            if x.is_negative() {
-                return Err(DOMAIN);
-            }
-            let root = Number::new(x.numer().sqrt(), x.denom().sqrt());
-            if &root * &root == *x {
-                Ok(root)
-            } else {
-                approx(float(x)?.sqrt())
-            }
-        }
-        "log" | "log2" | "log10" => {
-            let default = integer(if name == "log2" { 2 } else { 10 });
-            let base = args.get(1).unwrap_or(&default);
-            let divisor = logarithm(base)?;
-            if divisor == 0.0 {
-                return Err(DOMAIN);
-            }
-            let result = logarithm(x)? / divisor;
-            if let Some(n) = result.round().to_i32()
-                && power(base.clone(), &integer(n)).is_ok_and(|v| v == *x)
+            if let Exact(x) = x
+                && let Some(whole) = exact_log(x, base)?
             {
-                return Ok(integer(n));
+                return Ok(Exact(whole));
             }
-            approx(result)
-        }
-        "ln" => approx(logarithm(x)?),
-        "exp" => approx(float(x)?.exp()),
-        "radians" => approx(float(x)?.to_radians()),
-        "degrees" => approx(float(x)?.to_degrees()),
-        "sin" | "cos" | "tan" => {
-            let v = float(x)?;
-            let epsilon = ((v.abs().next_up() - v.abs()) * 4.0).min(1e-9);
-            if name == "tan" && v.cos().abs() <= epsilon {
-                return Err("Tangent is undefined.");
+            match x {
+                Exact(_) => below,
+                Float(_) => match Exact(base.clone()).float()?.ln() {
+                    0.0 => return refused(NEAR_ONE),
+                    below => below,
+                },
             }
-            let y = match name {
-                "sin" => v.sin(),
-                "cos" => v.cos(),
-                _ => v.tan(),
-            };
-            approx(if (y - y.round()).abs() <= epsilon {
-                y.round()
-            } else {
-                y
-            })
         }
-        _ => Err("Unknown arithmetic function."),
+        Some(Float(base)) => {
+            return Ok(Float(x.float()?.ln() / base.ln()));
+        }
+        None => 1.0,
+    };
+    Ok(Float(match x {
+        Exact(x) => ln(x)? / base,
+        Float(x) => x.ln() / base,
+    }))
+}
+
+fn power(x: &Amount, y: &Amount) -> Math<Amount> {
+    if let (Exact(x), Exact(y)) = (x, y)
+        && y.is_integer()
+    {
+        let p = y.to_integer().to_i32().unwrap_or(i32::MAX);
+        if p.unsigned_abs() > MAX_POWER as u32 || u64::from(p.unsigned_abs()) * size(x) > MAX_BITS {
+            return refused(LARGE);
+        }
+        if x.is_zero() && p < 0 {
+            return refused(ZERO);
+        }
+        return Ok(Exact(x.pow(p)));
     }
+    if x.is_negative() && y.float()?.fract() != 0.0 {
+        return refused(const { SAID.at("power").words() });
+    }
+    let (x, y) = (x.float()?, y.float()?);
+    if x == 0.0 && y < 0.0 {
+        return refused(DOMAIN);
+    }
+    Ok(Float(x.powf(y)))
+}
+
+/// How few and how many numbers a function takes, None when there is no such function.
+fn takes(name: &str) -> Option<(usize, usize)> {
+    Some(match name {
+        "min" | "max" => (1, 20),
+        "round" | "log" => (1, 2),
+        "abs" | "floor" | "ceil" | "sqrt" | "ln" | "log2" | "log10" | "exp" | "sin" | "cos"
+        | "tan" | "radians" | "degrees" | "factorial" => (1, 1),
+        _ => return None,
+    })
+}
+
+/// `y`, or the whole number that only rounding keeps it from. The sine of pi is 0.
+fn snapped(y: f64, x: f64) -> Amount {
+    let ulp = x.abs().next_up() - x.abs();
+    if (y - y.round_ties_even()).abs() <= (ulp * 4.0).min(1e-9) {
+        Exact(Number::from_float(y.round_ties_even()).unwrap_or_else(Number::zero))
+    } else {
+        Float(y)
+    }
+}
+
+fn factorial(x: &Amount) -> Math<Amount> {
+    let n = x.whole("a factorial")?;
+    if n.is_negative() {
+        return refused(const { SAID.at("factorial").words() });
+    }
+    match n.to_u32().filter(|n| *n <= MAX_FACTORIAL) {
+        Some(n) => Ok(Exact(Number::from_integer(
+            (1..=n).map(BigInt::from).product(),
+        ))),
+        None => refused(most("large_factorial", MAX_FACTORIAL)),
+    }
+}
+
+fn rounded(x: &Amount, places: Option<&Amount>) -> Math<Amount> {
+    let places = places.map_or(Ok(BigInt::zero()), |places| places.whole("rounding"))?;
+    let Some(places) = places.to_i32().filter(|n| (0..=MAX_PLACES).contains(n)) else {
+        return refused(most("places", MAX_PLACES));
+    };
+    let scale = integer(10).pow(places);
+    // Half goes away from 0, as on a calculator.
+    Ok(Exact((x.exact() * &scale).round() / scale))
+}
+
+fn root(x: &Amount) -> Math<Amount> {
+    if x.is_negative() {
+        return refused(const { SAID.at("root").words() });
+    }
+    if let Exact(x) = x {
+        let root = Number::new(x.numer().sqrt(), x.denom().sqrt());
+        if same(&(&root * &root), x) {
+            return Ok(Exact(root));
+        }
+    }
+    Ok(Float(x.float()?.sqrt()))
+}
+
+/// What the function called `name`, which there is, makes of `args`.
+fn applied(name: &str, args: &[Amount]) -> Math<Amount> {
+    let x = &args[0];
+    let float = |function: fn(f64) -> f64| Ok(Float(function(x.float()?)));
+    let whole = |function: fn(&Number) -> Number| Ok(Exact(function(&x.exact())));
+    let ten = Exact(integer(10));
+    match name {
+        "abs" if x.is_negative() => Ok(negative(x.clone())),
+        "abs" => Ok(x.clone()),
+        // The first of those that are the same.
+        "min" | "max" => {
+            let better = if name == "min" {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+            let best = args[1..].iter().fold(x, |best, one| {
+                let is_better = order(&one.exact(), &best.exact()) == better;
+                if is_better { one } else { best }
+            });
+            Ok(best.clone())
+        }
+        "floor" => whole(Number::floor),
+        "ceil" => whole(Number::ceil),
+        "round" => rounded(x, args.get(1)),
+        "factorial" => factorial(x),
+        "sqrt" => root(x),
+        "log" | "log10" => logarithm(x, Some(args.get(1).unwrap_or(&ten))),
+        "log2" => logarithm(x, Some(&Exact(integer(2)))),
+        "ln" => logarithm(x, None),
+        "exp" => float(f64::exp),
+        "radians" => float(f64::to_radians),
+        "degrees" => float(f64::to_degrees),
+        _ => {
+            let x = x.float()?;
+            if name == "sin" {
+                return Ok(snapped(x.sin(), x));
+            }
+            let cos = snapped(x.cos(), x);
+            if name == "cos" {
+                Ok(cos)
+            } else if cos.is_zero() {
+                refused(const { SAID.at("undefined").words() })
+            } else {
+                Ok(snapped(x.tan(), x))
+            }
+        }
+    }
+}
+
+fn negative(x: Amount) -> Amount {
+    match x {
+        Exact(x) => Exact(-x),
+        Float(x) => Float(-x),
+    }
+}
+
+/// The whole times `y` goes into `x`, rounded down, and what is left, with the sign of `y`.
+fn float_parts(x: f64, y: f64) -> (f64, f64) {
+    let mut left = x % y;
+    let mut times = (x - left) / y;
+    if left != 0.0 && (y < 0.0) != (left < 0.0) {
+        left += y;
+        times -= 1.0;
+    }
+    let whole = times.floor();
+    (
+        if times - whole > 0.5 {
+            whole + 1.0
+        } else {
+            whole
+        },
+        left,
+    )
+}
+
+/// The same of fractions. It is reduced once only, which takes longest with large ones.
+fn parts(x: &Number, y: &Number) -> (BigInt, Number) {
+    let (top, bottom) = (x.numer() * y.denom(), x.denom() * y.numer());
+    let mut left = &top % &bottom;
+    if !left.is_zero() && left.is_negative() != bottom.is_negative() {
+        left += &bottom;
+    }
+    let whole = (top - &left) / bottom;
+    (whole, Number::new(left, x.denom() * y.denom()))
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Op {
+    Power,
+    Times,
+    Over,
+    WholeOver,
+    Left,
+    Plus,
+    Minus,
+}
+
+fn joined(op: Op, x: &Amount, y: &Amount) -> Math<Amount> {
+    if matches!(op, Op::Over | Op::WholeOver | Op::Left) && y.is_zero() {
+        return refused(ZERO);
+    }
+    let (Exact(a), Exact(b)) = (x, y) else {
+        if matches!(op, Op::Power) {
+            return power(x, y);
+        }
+        let (x, y) = (x.float()?, y.float()?);
+        if matches!(op, Op::Over | Op::WholeOver | Op::Left) && y == 0.0 {
+            return refused(TOO_SMALL);
+        }
+        return Ok(Float(match op {
+            Op::Power => x.powf(y),
+            Op::Times => x * y,
+            Op::Over => x / y,
+            Op::WholeOver => float_parts(x, y).0,
+            Op::Left => float_parts(x, y).1,
+            Op::Plus => x + y,
+            Op::Minus => x - y,
+        }));
+    };
+    Ok(Exact(match op {
+        Op::Power => return power(x, y),
+        Op::Times => a * b,
+        Op::Over => a / b,
+        Op::WholeOver => Number::from_integer(parts(a, b).0),
+        Op::Left => parts(a, b).1,
+        Op::Plus => a + b,
+        Op::Minus => a - b,
+    }))
+}
+
+/// A sum as it is written.
+enum Sum {
+    Number(Number),
+    TooLarge,
+    Name(String),
+    Negative(Box<Sum>),
+    Joined(Op, Box<[Sum; 2]>),
+    Call(String, Vec<Sum>),
+}
+
+impl Sum {
+    fn value(&self) -> Math<Amount> {
+        match self {
+            Self::Number(x) => Exact(x.clone()).checked(),
+            Self::TooLarge => refused(LARGE_NUMBER),
+            Self::Name(name) => Ok(Float(match &**name {
+                "pi" => std::f64::consts::PI,
+                "tau" => std::f64::consts::TAU,
+                "e" => std::f64::consts::E,
+                _ => return refused(named("name", name)),
+            })),
+            Self::Negative(x) => Ok(negative(x.value()?)),
+            Self::Joined(op, of) => joined(*op, &of[0].value()?, &of[1].value()?)?.checked(),
+            Self::Call(name, args) => {
+                let Some((fewest, most)) = takes(name) else {
+                    return refused(named("no_function", name));
+                };
+                if !(fewest..=most).contains(&args.len()) {
+                    return refused(
+                        const { SAID.at("takes").words() }
+                            .replace("{name}", name)
+                            .replace("{fewest}", &fewest.to_string())
+                            .replace("{most}", &most.to_string()),
+                    );
+                }
+                let args: Vec<_> = args.iter().map(Self::value).collect::<Math<_>>()?;
+                applied(name, &args)?.checked()
+            }
+        }
+    }
+}
+
+/// Whether a text begins with the word `mod`, which 5 mode does not have.
+fn is_mod(text: &str) -> bool {
+    text.strip_prefix("mod")
+        .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
 }
 
 struct Parser<'a> {
     rest: &'a str,
+    /// What the sum is made of, counted as the server counts it.
     nodes: usize,
+    /// The brackets around this place, and the most of them so far. A percentage and a factorial
+    /// have one of their own.
     depth: usize,
+    deepest: usize,
     operands: Vec<Number>,
 }
 
@@ -231,142 +542,226 @@ impl Parser<'_> {
         }
     }
 
-    fn atom(&mut self) -> Math<Number> {
-        self.rest = self.rest.trim_start();
-        if self.consume("-") {
-            return Ok(-self.expr(5)?);
-        }
-        if self.consume("+") {
-            return self.expr(5);
-        }
-        if let Some(token) = TOKEN.find(self.rest) {
-            let (mut x, digits) = literal(token.as_str())?;
-            if digits >= 3 {
-                self.operands.push(x.clone());
-            }
-            self.rest = &self.rest[token.end()..];
-            let adjacent = self.rest.starts_with('%');
-            if let Some(next) = self.rest.trim_start().strip_prefix('%') {
-                let operand = |s: &str| {
-                    s.starts_with(|c: char| {
-                        c.is_ascii_alphanumeric() || matches!(c, '(' | '.' | '_')
-                    })
-                };
-                if adjacent && next.strip_prefix('-').is_some_and(operand) {
-                    return Err("Ambiguous percent before minus. Use mod for a remainder.");
-                }
-                if !operand(next.trim_start())
-                    && (adjacent || !next.trim_start().starts_with(['+', '-']))
-                {
-                    self.rest = next;
-                    x /= integer(100);
-                }
-            }
-            return Ok(x);
-        }
-        let end = self
-            .rest
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .unwrap_or(self.rest.len());
-        let name = &self.rest[..end];
-        self.rest = &self.rest[end..];
-        if !self.consume("(") {
-            return match name {
-                "pi" => approx(std::f64::consts::PI),
-                "tau" => approx(std::f64::consts::TAU),
-                "e" => approx(std::f64::consts::E),
-                _ => Err(SYNTAX),
-            };
-        }
+    fn open(&mut self) -> Math<()> {
         self.depth += 1;
-        if self.depth > 30 {
-            return Err("Too many nested brackets.");
-        }
-        let mut args = vec![self.expr(0)?];
-        while self.consume(",") {
-            if name.is_empty() || args.len() == 20 {
-                return Err(SYNTAX);
-            }
-            args.push(self.expr(0)?);
-        }
-        if !self.consume(")") {
-            return Err(SYNTAX);
-        }
-        self.depth -= 1;
-        if name.is_empty() {
-            Ok(args.remove(0))
+        self.deepest = self.deepest.max(self.depth);
+        if self.depth > MAX_DEPTH {
+            unreadable(DEEP)
         } else {
-            func(name, args)
+            Ok(())
         }
     }
 
-    fn expr(&mut self, min: u8) -> Math<Number> {
-        self.nodes += 1;
-        if self.nodes > 100 {
-            return Err("Expression too long.");
+    fn close(&mut self) -> Math<()> {
+        self.depth -= 1;
+        if self.consume(")") {
+            Ok(())
+        } else if self.rest.trim_start().starts_with(',') {
+            unreadable(COMMA)
+        } else {
+            unreadable(SYNTAX)
         }
-        let mut x = bounded(self.atom()?)?;
-        if self.consume("!") {
-            x = func("factorial", vec![x])?;
+    }
+
+    fn number(&mut self, token: &str) -> Math<Sum> {
+        if token.starts_with('0') && token[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            return unreadable(COMMA);
+        }
+        let number = match literal(token) {
+            Ok((x, digits)) => {
+                if digits >= 3 {
+                    self.operands.push(x.clone());
+                }
+                Sum::Number(x)
+            }
+            Err(no) if no.unreadable => return Err(no),
+            // Said only once all of the sum is read.
+            Err(_) => Sum::TooLarge,
+        };
+        self.nodes += 1;
+        self.rest = &self.rest[token.len()..];
+        let adjacent = self.rest.starts_with('%');
+        let Some(next) = self.rest.trim_start().strip_prefix('%') else {
+            return Ok(number);
+        };
+        let operand =
+            |s: &str| s.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '(' | '.' | '_'));
+        if adjacent && next.strip_prefix('-').is_some_and(operand) {
+            return refused(const { SAID.at("minus").words() });
+        }
+        let after = next.trim_start();
+        // 5% mod 3 is what is left of a percentage.
+        if operand(after) && !is_mod(after) || !adjacent && after.starts_with(['+', '-']) {
+            return Ok(number);
+        }
+        self.rest = next;
+        self.nodes += 3;
+        self.deepest = self.deepest.max(self.depth + 1);
+        let hundred = Sum::Number(integer(100));
+        Ok(Sum::Joined(Op::Over, Box::new([number, hundred])))
+    }
+
+    fn atom(&mut self) -> Math<Sum> {
+        self.rest = self.rest.trim_start();
+        if self.consume("(") {
+            self.open()?;
+            let inner = self.sum(0)?;
+            self.close()?;
+            return Ok(inner);
+        }
+        if self.rest.starts_with('!') {
+            return refused(const { SAID.at("mark").words() });
+        }
+        if let Some(token) = TOKEN.find(self.rest) {
+            return self.number(token.as_str());
+        }
+        let end = self
+            .rest
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(self.rest.len());
+        // Names that look the same are the same, as in Python.
+        let name: String = self.rest[..end].nfkc().collect();
+        if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            return unreadable(SYNTAX);
+        }
+        self.rest = &self.rest[end..];
+        self.nodes += 2;
+        if !self.consume("(") {
+            return Ok(Sum::Name(name));
+        }
+        self.open()?;
+        self.nodes += 1;
+        let mut args = vec![];
+        while !self.rest.trim_start().starts_with(')') {
+            args.push(self.sum(0)?);
+            if !self.consume(",") {
+                break;
+            }
+        }
+        self.close()?;
+        Ok(Sum::Call(name, args))
+    }
+
+    fn sum(&mut self, min: u8) -> Math<Sum> {
+        let mut signs = vec![];
+        while let Some(sign) = ["-", "+"].into_iter().find(|sign| self.consume(sign)) {
+            signs.push(sign);
+            self.nodes += 2;
+        }
+        // A sign holds what follows it up to a product.
+        let mut x = if signs.is_empty() {
+            self.operand()?
+        } else {
+            self.sum(SIGN)?
+        };
+        if signs.iter().filter(|sign| **sign == "-").count() % 2 == 1 {
+            x = Sum::Negative(Box::new(x));
         }
         loop {
             self.rest = self.rest.trim_start();
-            let Some((op, prec)) = [
-                ("**", 6),
-                ("//", 3),
-                ("mod", 3),
-                ("*", 3),
-                ("/", 3),
-                ("%", 3),
-                ("+", 1),
-                ("-", 1),
+            let Some((sign, op, prec)) = [
+                ("**", Op::Power, 6),
+                ("//", Op::WholeOver, 3),
+                ("mod", Op::Left, 3),
+                ("*", Op::Times, 3),
+                ("/", Op::Over, 3),
+                ("%", Op::Left, 3),
+                ("+", Op::Plus, 1),
+                ("-", Op::Minus, 1),
             ]
             .into_iter()
-            .find(|(op, _)| self.rest.starts_with(op)) else {
+            .find(|(sign, ..)| self.rest.starts_with(sign)) else {
                 break;
             };
+            let next = &self.rest[sign.len()..];
             if prec < min {
                 break;
             }
-            self.rest = &self.rest[op.len()..];
-            let rhs = self.expr(if op == "**" { 5 } else { prec + 1 })?;
-            if matches!(op, "/" | "//" | "mod" | "%") && rhs.is_zero() {
-                return Err(ZERO);
+            if sign == "mod" && !is_mod(self.rest) {
+                return unreadable(SYNTAX);
             }
-            x = bounded(match op {
-                "**" => power(x, &rhs)?,
-                "*" => x * rhs,
-                "+" => x + rhs,
-                "-" => x - rhs,
-                "/" => x / rhs,
-                "//" => (x / rhs).floor(),
-                _ => &x - (&x / &rhs).floor() * rhs,
-            })?;
+            self.rest = next;
+            self.nodes += 2;
+            let y = self.sum(if prec == 6 { SIGN } else { prec + 1 })?;
+            x = Sum::Joined(op, Box::new([x, y]));
         }
+        Ok(x)
+    }
+
+    /// A number, a name, a call or a sum in brackets, with the ! after it.
+    fn operand(&mut self) -> Math<Sum> {
+        let before = std::mem::replace(&mut self.deepest, self.depth);
+        let mut x = self.atom()?;
+        if self.consume("!") {
+            if self.rest.starts_with('!') {
+                return refused(const { SAID.at("double").words() });
+            }
+            self.nodes += 3;
+            self.deepest += 1;
+            x = Sum::Call("factorial".into(), vec![x]);
+        }
+        self.deepest = self.deepest.max(before);
         Ok(x)
     }
 }
 
-fn evaluate(expression: &str) -> Math<(String, Vec<Number>)> {
+/// The sum as it is written, and the numbers in it that need a source.
+fn read(expression: &str) -> Math<(Sum, Vec<Number>)> {
+    if expression.chars().count() > MAX_CHARS {
+        return unreadable(most("characters", MAX_CHARS));
+    }
     let input = expression
         .replace(['×', '·'], "*")
         .replace('÷', "/")
         .replace(['−', '–'], "-")
         .replace('^', "**");
-    if !input.is_ascii() || input.len() > 600 {
-        return Err(SYNTAX);
+    if input.trim().is_empty() {
+        return unreadable(const { SAID.at("empty").words() });
     }
     let mut parser = Parser {
         rest: &input,
+        nodes: 1,
         depth: 0,
-        nodes: 0,
+        deepest: 0,
         operands: vec![],
     };
-    let value = parser.expr(0)?;
-    if !parser.rest.trim().is_empty() {
-        return Err(SYNTAX);
+    let sum = parser.sum(0)?;
+    let rest = parser.rest.trim();
+    if rest.starts_with(',') {
+        return unreadable(COMMA);
     }
-    Ok((shown(value), parser.operands))
+    if !rest.is_empty() {
+        return unreadable(SYNTAX);
+    }
+    if parser.deepest > MAX_DEPTH {
+        return unreadable(DEEP);
+    }
+    if parser.nodes > MAX_NODES {
+        return unreadable(const { SAID.at("long").words() });
+    }
+    Ok((sum, parser.operands))
+}
+
+fn evaluate(expression: &str) -> Math<(String, Vec<Number>)> {
+    let (sum, numbers) = read(expression)?;
+    Ok((written(&sum.value()?), numbers))
+}
+
+/// The answer to a sum, without marks between its thousands.
+pub fn work_out(expression: &str) -> Math<String> {
+    Ok(evaluate(expression.trim())?.0)
+}
+
+fn written(x: &Amount) -> String {
+    match x {
+        // The digits that tell it from every other float, not all it has.
+        Float(x) if x.fract() != 0.0 || x.abs() >= 1e20 => {
+            let digits = literal(&format!("{:e}", x.abs()))
+                .map_or_else(|_| Float(x.abs()).exact(), |(read, _)| read);
+            shown(if *x < 0.0 { -digits } else { digits })
+        }
+        x => shown(x.exact()),
+    }
 }
 
 fn shown(x: Number) -> String {
@@ -624,7 +1019,7 @@ impl Sources {
     }
     pub(crate) fn calculate(&mut self, s: &str) -> Result<Value> {
         let expr = s.trim();
-        let (raw, numbers) = evaluate(expr).map_err(Error::invalid)?;
+        let (raw, numbers) = evaluate(expr).map_err(|no| Error::invalid(&no.sentence()))?;
         self.words.read();
         self.before.read();
         self.results.read();
@@ -697,6 +1092,34 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+    /// However large its numbers are: another program's work may be in this process.
+    #[test]
+    fn a_sum_needs_little_of_the_stack() {
+        for sum in [
+            "max(2**9999/3**9999, 2**9999/(3**9999+1))",
+            "min(3**9999/7**9999, 3**9999/7**9999 + 1/7**9999/3**9000)",
+            "log(3**9000/7**9000 + 1/7**9999/3**9000, 3/7)",
+        ] {
+            let small = std::thread::Builder::new().stack_size(192 * 1024);
+            let answer = small.spawn(move || work_out(sum)).unwrap().join();
+            assert!(answer.unwrap().is_ok(), "{sum}");
+        }
+    }
+    #[test]
+    fn a_refusal_says_why_and_whether_to_write_it_again() {
+        for (sum, why, unreadable) in [
+            ("pi / 1e-400", TOO_SMALL, false),
+            ("e mod 1e-400", TOO_SMALL, false),
+            ("log(pi, 1 + 1/10**80)", NEAR_ONE, false),
+            ("log(5, 1 + 1/10**400)", NEAR_ONE, false),
+            ("1 / 0", ZERO, false),
+            ("max(1,000.5)", COMMA, true),
+            ("2 +", SYNTAX, true),
+        ] {
+            let why = why.to_owned();
+            assert_eq!(work_out(sum), Err(Unworked { why, unreadable }), "{sum}");
+        }
     }
     #[test]
     fn every_shared_text_gives_its_numbers() {

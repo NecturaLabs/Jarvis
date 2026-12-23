@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import (
     __version__,
-    calc,
     efforts,
     paths,
     profiles,
@@ -109,6 +108,7 @@ from jarvis_host.recording import NAME as RECORD_NAME
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
 from jarvis_host.rustartifacts import artifact_operations
+from jarvis_host.rustcalc import calculator
 from jarvis_host.rustmemory import memory_ops
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
@@ -931,7 +931,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *online.operations(),
         *(browsing.operations() if browsing is not None else []),
         *pc_operations(config, limits, shown=shown, watching=watching, address=online.address),
-        *calc.operations(channel_format(config, channel)),
+        *calculator(config.tools, channel_format(config, channel)),
         *AboutOps(
             config if speech_voice is None else lambda: with_voice(config, speech_voice()),
             channel,

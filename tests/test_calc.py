@@ -312,6 +312,20 @@ def test_a_logarithm_to_a_base_too_close_to_one_says_so() -> None:
         evaluate("log(5, 1 + 1/10**400)")
 
 
+@pytest.mark.parametrize("base", ["1 + 1/10**20", "1 + 1/10**80", "1 - 1/10**80"])
+def test_a_logarithm_of_a_float_to_a_base_that_rounds_to_one_says_so(base: str) -> None:
+    # Regression: math.log divided by zero, and no reason was given.
+    with pytest.raises(CalcError, match="too close to 1"):
+        evaluate(f"log(pi, {base})")
+
+
+@pytest.mark.parametrize("sum_", ["pi / 1e-400", "pi // 1e-400", "e mod 51.5e-400"])
+def test_a_float_divided_by_a_number_too_small_for_one_says_so(sum_: str) -> None:
+    # Regression: as above.
+    with pytest.raises(CalcError, match="too small to divide by"):
+        evaluate(sum_)
+
+
 def test_the_description_says_what_percent_and_remainder_are() -> None:
     (op,) = operations()
 

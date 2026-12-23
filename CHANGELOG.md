@@ -50,6 +50,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
+- `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
+  `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
@@ -266,6 +268,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
+  `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
+  numbers, and a sum that cannot be worked out says why in the same words.
 - Jarvis opens an address that holds a key, a token, a password or a card number only when the conversation gave it, exactly
   so: you wrote it, also in an earlier message, a search returned it, or a page showed it. A preview, a file or a command
   counts too while no text of the web is in the conversation. Links with a signature or a token open as before, and so do
@@ -1371,6 +1376,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.
 - When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.

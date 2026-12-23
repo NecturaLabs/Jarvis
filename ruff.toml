@@ -54,6 +54,7 @@ known-first-party = ["jarvis", "jarvis_host"]
 "tests/rust_reports.py" = ["INP001"]
 "tests/rust_spotify_plugin.py" = ["INP001"]
 "tests/rust_memory_plugin.py" = ["INP001"]
+"tests/rust_calc_plugin.py" = ["INP001"]
 "tests/rust_web_plugin.py" = ["INP001"]
 "tests/scripted_program.py" = ["INP001"]
 # The OAuth callback test makes a real request to the in-process loopback server with the standard
