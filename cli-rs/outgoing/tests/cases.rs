@@ -1,6 +1,8 @@
 //! What a look-up may carry off this PC, from the cases Python is held to as well.
 use jarvis_contracts::{Json, WEB};
-use jarvis_outgoing::{Given, Known, place_refusal, refusal, search_refusal, spelled, why};
+use jarvis_outgoing::{
+    Given, Known, hides, place_refusal, refusal, search_refusal, spelled, why, without_secrets,
+};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -142,6 +144,34 @@ fn a_query_leaves_as_the_shared_cases_say() {
         let expected = why.map(|why| SAID.at(kind).words().replace("{why}", why));
         assert_eq!(told, expected, "{at}: {asked:?}");
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Logged {
+    text: Vec<String>, // in parts, too
+    #[serde(default)]
+    address: bool,
+    hidden: bool,
+    kept: Option<String>, // where it differs
+}
+
+#[test]
+fn the_audit_log_keeps_what_the_shared_cases_say() {
+    let cases = include_str!("../../../contracts/cases/withheld.json");
+    let cases: Vec<Logged> = serde_json::from_str(cases).unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let text = case.text.concat();
+        assert_eq!(hides(&text, case.address), case.hidden, "{text:?}");
+        assert_eq!(without_secrets(&text, 300), case.kept.unwrap_or(text));
+    }
+    let long = format!(
+        "{} https://a.example/?k={}",
+        "é".repeat(299),
+        "x".repeat(3000)
+    );
+    assert!(without_secrets(&long, 300).chars().count() <= 2300);
 }
 
 #[test]

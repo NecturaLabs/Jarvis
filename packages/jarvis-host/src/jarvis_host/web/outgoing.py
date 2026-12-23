@@ -386,17 +386,10 @@ _SLACK_DIGITS = 8  # how a Slack token goes on
 _MOST_WRITTEN = 12 * MAX_SHOWN
 # The arguments of each tool that are an address or may hold one, for the audit log. A click's are
 # the page it is on and where its link goes.
-ADDRESS_ARGS: Final[dict[str, tuple[str, ...]]] = {
-    "browser_act": ("text", "page", "goes_to"),
-    "browser_open": ("url",),
-    "media_download": ("url",),
-    "open_url": ("url",),
-    "see_pictures": ("url",),
-    "watch_video": ("source",),
-    "web_read": ("url",),
-}
-_MIXED_ARGS: Final = frozenset({"text", "source"})  # words, which may have an address in them
-_NOT_KEPT: Final = "[an address with a secret in it]"
+ADDRESS_ARGS: Final[dict[str, list[str]]] = _RULES["arguments"]
+# Words, which may have an address in them.
+_MIXED_ARGS: Final = frozenset(_RULES["mixed_arguments"])
+_NOT_KEPT: Final = _SAID["withheld"]
 
 
 def _written(text: str) -> Iterator[list[str]]:
@@ -812,13 +805,13 @@ class Addresses:
             withheld=lambda args: [
                 key
                 for key in keys
-                if (text := str(args.get(key) or "")) and _hides(text, whole=key not in _MIXED_ARGS)
+                if (text := str(args.get(key) or "")) and hides(text, whole=key not in _MIXED_ARGS)
             ],
             kept_text=masked,
         )
 
 
-def _hides(text: str, *, whole: bool) -> bool:
+def hides(text: str, *, whole: bool) -> bool:
     """Whether the audit log keeps `text` as a digest; with `whole` the text itself is an address.
 
     Else it is words, which may hold a key or an address with one.

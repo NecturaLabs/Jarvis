@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from jarvis import (
     __version__,
@@ -401,7 +401,8 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     return text
 
 
-PAGE_HEADROOM = 200  # a read page's title line, within the channel's tool_text_chars
+# A read page's title line, within the channel's tool_text_chars.
+PAGE_HEADROOM: Final[int] = contract.WEB["answers"]["headroom"]
 MAX_HINT_NAME_CHARS = 100
 MAX_HINT_CHARS = 800
 MIN_ECHO_WORDS = 4

@@ -45,6 +45,11 @@ pub fn write_to(place: Option<Place>) {
     PLACE.set(place);
 }
 
+/// Where the lines of this thread go, for another one that works for it. `None` is the standard error.
+pub fn place() -> Option<Place> {
+    PLACE.with_borrow(Clone::clone)
+}
+
 static OF_ALL: OnceLock<Place> = OnceLock::new();
 
 /// Gives the lines of every thread without a place of its own to `place`, for as long as the program
@@ -177,6 +182,11 @@ pub fn set_level(name: &str) {
     if let Some((level, _)) = Level::ALL.iter().find(|(_, known)| *known == name) {
         LEAST.store(*level as u8, Ordering::Relaxed);
     }
+}
+
+/// The least level that is written, for another program that is to log as this one does.
+pub fn level() -> &'static str {
+    Level::ALL[usize::from(LEAST.load(Ordering::Relaxed))].1
 }
 
 /// One line. Nothing is written before `write`.

@@ -25,6 +25,7 @@ def checkout(tmp_path: Path) -> Path:
         "pictures/a",
         "records/a",
         "program/a",
+        "reader/a",
         "schedule/a",
         "acp/a",
         "services/a",

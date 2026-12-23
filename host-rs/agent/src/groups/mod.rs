@@ -1,19 +1,24 @@
 //! The groups of tools, one file for each. A new one goes on the list of [`all`].
 
 mod apps;
+mod browser;
 mod calc;
 mod desktop;
 mod documents;
 mod files;
 pub(crate) mod guides;
+mod links;
 mod listed;
+mod media;
 mod memory;
 mod own;
 mod schedule;
 mod shell;
+mod shown;
 mod spawned;
 mod spotify;
 mod stats;
+mod web;
 
 use std::sync::Arc;
 
@@ -24,6 +29,7 @@ use crate::tool::Group;
 
 /// Every group there is, for one conversation.
 pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box<dyn Group>> {
+    let links = Arc::new(links::Links::new(values, place));
     let listed = Arc::<listed::Listed>::default();
     vec![
         Box::new(own::Own),
@@ -37,5 +43,17 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(apps::Apps::new(listed)),
         Box::new(documents::Documents::new(values, place)),
         Box::new(spotify::Music::new(values, place, session)),
+        Box::new(web::Web(links.clone())),
+        Box::new(media::Videos::new(values, place, links.clone())),
+        Box::new(browser::Browsing::new(values, place, links)),
     ]
+}
+
+/// Lets the groups of a mode go on with what those of the mode before remember.
+pub fn go_on(groups: &mut [Box<dyn Group>], before: &[Box<dyn Group>]) {
+    for (group, before) in groups.iter_mut().zip(before) {
+        if let Some(memory) = before.memory() {
+            group.go_on(memory);
+        }
+    }
 }

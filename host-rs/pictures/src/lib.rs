@@ -30,6 +30,9 @@ const MOST_PIXELS: usize = PICTURE.at("pixels").whole();
 /// The same for a file on the user's own PC.
 pub const PC_PIXELS: usize = PICTURE.at("pc_pixels").whole();
 const LONGEST_SIDE: u32 = PICTURE.at("side").whole() as u32;
+/// The same when many are looked at together, and for one that the user is shown.
+pub const MANY_SIDE: u32 = PICTURE.at("many_side").whole() as u32;
+pub const SHOWN_SIDE: u32 = PICTURE.at("shown_side").whole() as u32;
 const LARGEST_PNG: usize = PICTURE.at("png_bytes").whole();
 const QUALITY: u8 = PICTURE.at("jpeg_quality").whole() as u8;
 /// As zlib by itself, which Pillow leaves as it is: how large a PNG gets decides what a photo becomes.
@@ -84,30 +87,37 @@ pub fn prepare(bytes: &[u8]) -> Result<Picture, Wrong> {
 
 /// The same with a limit of the caller's.
 pub fn prepare_up_to(bytes: &[u8], most_pixels: usize) -> Result<Picture, Wrong> {
-    catch_unwind(|| read(bytes, most_pixels)).unwrap_or(Err(Wrong::Broken))
+    prepare_within(bytes, most_pixels, LONGEST_SIDE)
 }
 
-fn read(bytes: &[u8], most: usize) -> Result<Picture, Wrong> {
+/// The same with a longest side of the caller's, too.
+pub fn prepare_within(bytes: &[u8], most_pixels: usize, side: u32) -> Result<Picture, Wrong> {
+    catch_unwind(|| read(bytes, most_pixels, side)).unwrap_or(Err(Wrong::Broken))
+}
+
+fn read(bytes: &[u8], most: usize, side: u32) -> Result<Picture, Wrong> {
     let file = Cursor::new(bytes);
     match image::guess_format(bytes) {
         // It reads all before the pixels at once, so it is told its limits first.
         Ok(ImageFormat::Png) => {
             let decoder = PngDecoder::with_limits(file, up_to(memory(most)));
-            drawn(decoder, false, most)
+            drawn(decoder, false, most, side)
         }
-        Ok(ImageFormat::Bmp) => drawn(BmpDecoder::new(file), false, most),
-        Ok(ImageFormat::Gif) => drawn(GifDecoder::new(file), true, most),
+        Ok(ImageFormat::Bmp) => drawn(BmpDecoder::new(file), false, most, side),
+        Ok(ImageFormat::Gif) => drawn(GifDecoder::new(file), true, most, side),
         Ok(ImageFormat::WebP) if is_as_long_as_it_says(bytes) => {
             if has_too_many_pixels(bytes, most) {
                 return Err(Wrong::TooLarge);
             }
-            drawn(WebPDecoder::new(file), false, most)
+            drawn(WebPDecoder::new(file), false, most, side)
         }
         // Its decoder makes up what is missing at the end.
-        Ok(ImageFormat::Jpeg) => drawn(JpegDecoder::new(file), false, most).and_then(|picture| {
-            let is_whole = ends(bytes).ok_or(Wrong::Broken);
-            is_whole.map(|()| picture)
-        }),
+        Ok(ImageFormat::Jpeg) => {
+            drawn(JpegDecoder::new(file), false, most, side).and_then(|picture| {
+                let is_whole = ends(bytes).ok_or(Wrong::Broken);
+                is_whole.map(|()| picture)
+            })
+        }
         _ => Err(Wrong::Unknown),
     }
 }
@@ -123,6 +133,7 @@ fn drawn(
     decoder: ImageResult<impl ImageDecoder>,
     may_be_opaque: bool,
     most: usize,
+    side: u32,
 ) -> Result<Picture, Wrong> {
     let mut decoder = decoder.map_err(|_| Wrong::Unknown)?;
     let (width, height) = decoder.dimensions();
@@ -141,9 +152,9 @@ fn drawn(
     };
     // Rounded as it is once it is upright: from 5 on a turn makes the height the width.
     let size = if turned.to_exif() < 5 {
-        shrunk(drawn.width(), drawn.height())
+        shrunk(drawn.width(), drawn.height(), side)
     } else {
-        let (height, width) = shrunk(drawn.height(), drawn.width());
+        let (height, width) = shrunk(drawn.height(), drawn.width(), side);
         (width, height)
     };
     let mut drawn = if is_opaque {
@@ -183,12 +194,12 @@ fn orientation(decoder: &mut impl ImageDecoder) -> Orientation {
 }
 
 /// The size that fits the longest side, rounded as `Image.thumbnail` rounds it.
-fn shrunk(width: u32, height: u32) -> (u32, u32) {
-    if width.max(height) <= LONGEST_SIDE {
+fn shrunk(width: u32, height: u32, longest: u32) -> (u32, u32) {
+    if width.max(height) <= longest {
         return (width, height);
     }
     let shape = f64::from(width) / f64::from(height);
-    let side = f64::from(LONGEST_SIDE);
+    let side = f64::from(longest);
     // Of the two whole numbers around it the one that keeps the shape better, the smaller at a tie.
     let round = |exact: f64, off: &dyn Fn(f64) -> f64| {
         let (below, above) = (exact.floor(), exact.ceil());
@@ -201,13 +212,13 @@ fn shrunk(width: u32, height: u32) -> (u32, u32) {
     };
     if shape <= 1.0 {
         let width = round(side * shape, &|n| (shape - n / side).abs());
-        (width, LONGEST_SIDE)
+        (width, longest)
     } else {
         let off = |n: f64| match n {
             0.0 => 0.0,
             n => (shape - side / n).abs(),
         };
-        (LONGEST_SIDE, round(side / shape, &off))
+        (longest, round(side / shape, &off))
     }
 }
 
@@ -353,7 +364,7 @@ mod tests {
             ((5333, 1777), (2560, 853)),
             ((3001, 2999), (2560, 2558)),
         ] {
-            assert_eq!(shrunk(size.0, size.1), fits, "{size:?}");
+            assert_eq!(shrunk(size.0, size.1, LONGEST_SIDE), fits, "{size:?}");
         }
     }
 
@@ -409,6 +420,13 @@ mod tests {
         for odd in [&b""[..], b"GIF89a", b"<svg/>", b"\x89PNG\r\n\x1a\n"] {
             assert_eq!(prepare(odd).unwrap_err(), Wrong::Unknown, "{odd:?}");
         }
+    }
+
+    #[test]
+    fn a_picture_that_is_shown_is_smaller() {
+        let bytes = png(&RgbImage::from_pixel(1600, 800, Rgb([1, 2, 3])).into());
+        let shown = prepare_within(&bytes, PC_PIXELS, SHOWN_SIDE).unwrap();
+        assert_eq!((shown.width, shown.height), (1024, 512));
     }
 
     #[test]

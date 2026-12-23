@@ -40,8 +40,9 @@ MAX_PNG_BYTES: Final[int] = _LIMITS["png_bytes"]
 JPEG_QUALITY: Final[int] = _LIMITS["jpeg_quality"]
 FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "BMP")
 SUFFIXES = frozenset(f".{end}" for end in contract.FILES["pictures"])
-SHOWN_SIDE = 1024  # a picture shown in the chat: enough for a terminal's width
-KEPT_PICTURES = 50
+MANY_PICTURES_SIDE: Final[int] = _LIMITS["many_side"]  # so eight fit: about 900 tokens each
+SHOWN_SIDE: Final[int] = _LIMITS["shown_side"]  # in the chat: enough for a terminal's width
+KEPT_PICTURES: Final[int] = _LIMITS["shown_kept"]
 _EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg"}
 
 

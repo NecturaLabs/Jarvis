@@ -121,6 +121,7 @@ on:
       - "tests/rust_*.py"
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
+      - "tests/test_reader_questions.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
@@ -262,6 +263,7 @@ on:
       - "tests/rust_*.py"
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
+      - "tests/test_reader_questions.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
@@ -709,7 +711,7 @@ jobs:
             tests/test_webchat_turn_program.py tests/test_web_turn.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
-          uv run --no-sync pytest -q tests/test_reader.py
+          uv run --no-sync pytest -q tests/test_reader.py tests/test_reader_questions.py
           PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
             tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
           wait "$coding" || { cat coding.txt; exit 1; }
