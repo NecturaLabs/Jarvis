@@ -14,6 +14,7 @@ use std::{
     sync::Arc,
 };
 
+use jarvis_system::until::Until;
 use jarvis_tools_web::{client::Client, service, text};
 use rustix::{fs::OFlags, io::Errno, process};
 use serde::Deserialize;
@@ -145,11 +146,14 @@ impl Tokens {
             return Ok(record.access_token);
         }
         let grant = self
-            .grant(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", &record.refresh_token),
-                ("client_id", &self.login.client_id),
-            ])
+            .grant(
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", &record.refresh_token),
+                    ("client_id", &self.login.client_id),
+                ],
+                None,
+            )
             .await?;
         let renewed = Record {
             access_token: grant.access_token,
@@ -167,28 +171,34 @@ impl Tokens {
     }
 
     /// Exchanges the code a login came back with, and saves what it grants over any older login.
-    pub async fn exchange(&self, code: &str, callback: &str, verifier: &str) -> Done<()> {
+    /// After `until` the code is not sent.
+    pub async fn exchange(
+        &self,
+        code: &str,
+        callback: &str,
+        verifier: &str,
+        until: Until,
+    ) -> Done<()> {
         let this = self.clone();
         let form = [code, callback, verifier].map(str::to_owned);
         let under_way = self.refreshing.clone().read_owned().await;
         let exchange = tokio::spawn(async move {
-            let done = this.exchanged(&form).await;
+            let done = this.exchanged(&form, until).await;
             drop(under_way);
             done
         });
         exchange.await.unwrap_or_else(|_| Err(down()))
     }
 
-    async fn exchanged(&self, [code, callback, verifier]: &[String; 3]) -> Done<()> {
-        let grant = self
-            .grant(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("redirect_uri", callback),
-                ("client_id", &self.login.client_id),
-                ("code_verifier", verifier),
-            ])
-            .await?;
+    async fn exchanged(&self, [code, callback, verifier]: &[String; 3], until: Until) -> Done<()> {
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", callback),
+            ("client_id", &self.login.client_id),
+            ("code_verifier", verifier),
+        ];
+        let grant = self.grant(&form, Some(until)).await?;
         let Some(refresh_token) = grant.refresh_token else {
             return Err(Failed::new(Kind::Auth, say("login", "no_refresh", &[])));
         };
@@ -205,13 +215,14 @@ impl Tokens {
         save(&self.login.file, &record).map_err(|_| auth("unreadable"))
     }
 
-    async fn grant(&self, form: &[(&str, &str)]) -> Done<Grant> {
+    async fn grant(&self, form: &[(&str, &str)], until: Option<Until>) -> Done<Grant> {
         let pairs: Vec<(&str, String)> = form.iter().map(|(k, v)| (*k, (*v).to_owned())).collect();
         let letter = Letter {
             method: http::Method::POST,
             url: &FACTS.token,
             body: Some(("application/x-www-form-urlencoded", text::query(&pairs))),
             token: None,
+            until,
         };
         let said = net::send(&self.client, letter, FACTS.limits.token_s, false)
             .await
