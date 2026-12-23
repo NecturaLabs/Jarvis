@@ -40,7 +40,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/owner.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
-      - "packages/jarvis-host/src/jarvis_host/plugins.py"
+      - "packages/jarvis-host/src/jarvis_host/plugin*.py"
       - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
@@ -134,7 +134,7 @@ on:
       - "tests/test_guide*.py"
       - "tests/test_longterm_ops.py"
       - "tests/test_*skills.py"
-      - "tests/test_plugins.py"
+      - "tests/test_plugin*.py"
       - "tests/test_tools_default.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
@@ -178,7 +178,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/owner.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
-      - "packages/jarvis-host/src/jarvis_host/plugins.py"
+      - "packages/jarvis-host/src/jarvis_host/plugin*.py"
       - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
@@ -267,7 +267,7 @@ on:
       - "tests/test_guide*.py"
       - "tests/test_longterm_ops.py"
       - "tests/test_*skills.py"
-      - "tests/test_plugins.py"
+      - "tests/test_plugin*.py"
       - "tests/test_tools_default.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
@@ -370,6 +370,15 @@ jobs:
           command -v bwrap || { sudo apt-get update -q && sudo apt-get install -qy bubblewrap; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           uv run --no-sync pytest -q tests/test_ctl_*.py
+
+      - name: The plugins' tests, with the program at work
+        env:
+          JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+          JARVIS_PLUGINS_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/plugins
+          PYTHONPATH: tests
+        run: |
+          uv run --no-sync pytest -q -p rust_plugins_plugin -m "not local" \
+            tests/test_plugins.py tests/test_pluginsync_git.py
 
       - name: The artifact tools' tests, by Python and by the program, which writes the reports of both
         env:

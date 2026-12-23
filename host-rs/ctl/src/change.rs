@@ -8,13 +8,13 @@ use std::{
     fs::File,
     io::{self, Read as _, Seek as _, Write as _},
     os::fd::{AsFd as _, OwnedFd},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::Duration,
 };
 
 use jarvis_contracts::TEXTS;
-use jarvis_local::auditlog::AuditLog;
+use jarvis_local::auditlog::{AuditLog, Rules};
 use jarvis_program::pyjson;
 use jarvis_services::{
     Place, general, holds,
@@ -42,7 +42,7 @@ use crate::{
     door::Answer,
     line::{Asked, LINE, filled},
     memory::kept_by,
-    overview, private,
+    overview, plugins, private,
     shown::{self, said},
     status::Settings,
     tools::{self, Tool},
@@ -60,7 +60,7 @@ const SPEED: [&str; 2] = ["audio", "speech_speed"];
 const VOICE: [&str; 2] = ["audio", "voice"];
 const HEARD: [&str; 2] = ["audio", "transcribe_languages"];
 
-type Values = Map<String, Value>;
+pub type Values = Map<String, Value>;
 
 /// Does it, or leaves it to Python before anything is said.
 pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
@@ -75,6 +75,7 @@ pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) ->
         }
         "pc-audio" => pc_audio(call, asked),
         "wake" => wake(call, asked),
+        "plugins" => plugins::answer(call, asked, values),
         _ => None,
     }
 }
@@ -82,9 +83,9 @@ pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) ->
 /// One command that changes something.
 pub struct Call {
     command: &'static str,
-    place: Place,
+    pub place: Place,
     /// Whether the answer is one line of JSON.
-    agent: bool,
+    pub agent: bool,
     /// What an agent is told at the end.
     lines: Vec<String>,
     errors: Vec<String>,
@@ -135,7 +136,7 @@ impl Call {
     }
 
     /// The answer that `work` gives, which returns the exit code.
-    fn goes(mut self, work: impl FnOnce(&mut Self) -> u8 + 'static) -> Answer {
+    pub fn goes(mut self, work: impl FnOnce(&mut Self) -> u8 + 'static) -> Answer {
         Answer::Goes(Box::new(move || {
             let code = work(&mut self);
             self.close(code)
@@ -143,7 +144,7 @@ impl Call {
     }
 
     /// Ends a command that did nothing, because of what is wrong with it.
-    fn refused(self, why: String) -> Answer {
+    pub fn refused(self, why: String) -> Answer {
         self.goes(move |call| {
             call.warn(&why);
             2
@@ -175,7 +176,7 @@ impl Call {
         self.save_what(|_| Ok(Some(changes.to_vec())))
     }
 
-    fn save_what<'a>(
+    pub fn save_what<'a>(
         &mut self,
         changes: impl FnOnce(&Values) -> Result<Option<Vec<Change<'a>>>, NotSaved>,
     ) -> Result<Values, u8> {
@@ -202,19 +203,31 @@ impl Call {
 
     /// Writes down that a setting changed. Returns whether it could.
     fn audit(&mut self, values: &Values, event: &Value) -> bool {
-        // The user's own folder may be reached by a link, as when it lies on another drive.
-        let state = Path::new(&self.place.state);
-        let state = state.canonicalize().unwrap_or_else(|_| state.to_owned());
-        let rules = kept_by(values).unwrap_or_default();
-        let log = AuditLog {
-            state: &state,
-            rules,
-        };
-        let noted = log.record(event);
+        let noted = self.log(values).record(event);
         if let Err(why) = &noted {
-            self.warn(&said("not_audited", &[("why", &why.to_string())]));
+            self.not_noted(&why.to_string());
         }
         noted.is_ok()
+    }
+
+    /// The audit log, kept as the settings say.
+    pub fn log(&self, values: &Values) -> Log {
+        // The user's own folder may be reached by a link, as when it lies on another drive.
+        let state = Path::new(&self.place.state);
+        Log {
+            state: state.canonicalize().unwrap_or_else(|_| state.to_owned()),
+            rules: kept_by(values).unwrap_or_default(),
+        }
+    }
+
+    /// Says that something was done and not written down.
+    pub fn not_noted(&mut self, why: &str) {
+        self.warn(&said("not_audited", &[("why", why)]));
+    }
+
+    /// Gives an agent one more field, which it gets when the command did its work.
+    pub fn field(&mut self, name: &str, value: Value) {
+        self.fields.insert(name.to_owned(), value);
     }
 
     /// Has the running voice service take what was saved. One that is off takes it when it starts.
@@ -251,6 +264,19 @@ impl Call {
         self.lines.extend(lines(&out));
         self.errors.extend(lines(&err));
         restarted
+    }
+}
+
+/// Where the events of a command are written down.
+pub struct Log {
+    state: PathBuf,
+    rules: Rules,
+}
+
+impl Log {
+    pub fn record(&self, event: &Value) -> io::Result<()> {
+        let (state, rules) = (&*self.state, self.rules);
+        AuditLog { state, rules }.record(event)
     }
 }
 

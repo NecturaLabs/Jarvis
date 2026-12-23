@@ -99,7 +99,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
 | `prompts/skills/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
 | `plugins.py` | Plugin marketplace skills as `plugin:skill` (ADR 0027). | Read a plugin's code, hooks or servers; start anything. |
-| `pluginsync.py`, `pluginchange.py` | Git for plugins and `jarvisctl plugins`: clone, hold, review, update. | Run downloaded code; fetch with no plugin enabled. |
+| `pluginsync.py`, `plugingit.py`, `pluginchange.py` | `services/src/plugins/` in Python, for `update`: hold, review. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py` | Operations and who has them; groups on request (ADR 0022). | Match phrases; run a tool. |
 | `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |

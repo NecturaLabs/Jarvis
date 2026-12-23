@@ -2,9 +2,13 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Final, Literal
 
-MAX_AUDITED_FILES = 100  # changed file names one audit event lists (it says how many there were)
+from jarvis import contract
+
+_SAID: Final[dict[str, str]] = contract.PLUGINS["said"]
+# Changed file names one audit event lists (it says how many there were).
+MAX_AUDITED_FILES: Final[int] = contract.PLUGINS["limits"]["audited_files"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,21 +30,26 @@ class Change:
         """Return the line `jarvisctl plugins update` prints for it."""
         match self.action:
             case "downloaded":
-                return f"{self.name}: downloaded {self.after[:12]}"
+                return _SAID["downloaded"].format(name=self.name, after=self.after[:12])
             case "updated":
-                more = f" and now names {', '.join(self.new_sources)}" if self.new_sources else ""
-                return f"{self.name}: {self.before[:12]} → {self.after[:12]}{more}"
+                sources = ", ".join(self.new_sources)
+                return _SAID["updated"].format(
+                    name=self.name,
+                    before=self.before[:12],
+                    after=self.after[:12],
+                    names=_SAID["names"].format(sources=sources) if sources else "",
+                )
             case "current":
-                return f"{self.name}: up to date at {self.after[:12]}"
+                return _SAID["current"].format(name=self.name, after=self.after[:12])
             case "held":
-                what = "new commit" if self.before else "first download of"
-                return (
-                    f"{self.name}: {what} {self.after[:12]} is held until "
-                    f"{_when(self.until)}; "
-                    f"`jarvisctl plugins review {self.name}` shows what changed"
+                return _SAID["held"].format(
+                    name=self.name,
+                    what=_SAID["held_new" if self.before else "held_first"],
+                    after=self.after[:12],
+                    until=_when(self.until),
                 )
             case "failed":
-                return f"{self.name}: failed ({self.error})"
+                return _SAID["failed"].format(name=self.name, why=self.error)
 
     def audit(self) -> dict[str, object]:
         """Return the fields of the audit event that records it."""
