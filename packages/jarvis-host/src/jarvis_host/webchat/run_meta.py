@@ -251,13 +251,15 @@ def cut_meta(file: Path, chats: Chats) -> dict[str, object] | str | None:
 
 def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resume] | str | None:
     """Under the profile lease, restore a cut run or return its already committed chat ID."""
-    meta = cut_meta(file, chats)
+    stopped = file.with_suffix(".stopped")  # `host-rs/web/src/runs/run.rs` notes a stop there
+    meta = None if stopped.exists() else cut_meta(file, chats)
     events = file.with_suffix(".ndjson")
     if not isinstance(meta, dict):
         events.unlink(missing_ok=True)
         events.with_suffix(".cursor").unlink(missing_ok=True)
         discard_pictures(file)
         file.unlink(missing_ok=True)
+        stopped.unlink(missing_ok=True)
         return meta
     run = Run.restore(
         events,

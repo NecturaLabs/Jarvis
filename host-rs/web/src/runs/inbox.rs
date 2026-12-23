@@ -24,6 +24,8 @@ struct State {
     /// How many of them the worker was sent, and how many the agent took.
     sent: usize,
     taken: usize,
+    /// How many of those the request's own file has.
+    saved: usize,
     /// The worker takes them.
     is_read: bool,
     is_closed: bool,
@@ -103,6 +105,22 @@ impl Inbox {
     pub fn took(&self, count: usize) {
         let mut state = self.lock();
         state.taken = count.clamp(state.taken, state.sent);
+    }
+
+    /// The request's file has what the agent took by now. Returns the IDs of those that are new in it.
+    pub fn saved(&self) -> Vec<String> {
+        let mut state = self.lock();
+        let new = state.saved..state.taken;
+        state.saved = state.taken;
+        let ids = state.steers[new].iter().map(|steer| steer.id.clone());
+        ids.collect()
+    }
+
+    /// All words that were added, and those that a request which is cut now does not find again.
+    pub fn all_and_unsaved(&self) -> (Vec<String>, Vec<Steer>) {
+        let state = self.lock();
+        let all = state.steers.iter().map(|steer| steer.id.clone()).collect();
+        (all, state.steers[state.saved..].to_vec())
     }
 
     /// The words that the agent did not take.

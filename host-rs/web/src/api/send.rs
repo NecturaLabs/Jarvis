@@ -14,7 +14,10 @@ use tokio::{
     task::spawn_blocking,
 };
 
-use super::{AfterChange as _, Answer, Api, Asked, Content, Pieces, Said, is_id};
+use super::{
+    AfterChange as _, Answer, Api, Asked, Content, Pieces, Said, is_id,
+    places::{Kind, Place},
+};
 use crate::{
     runs::{Manner, NotStarted, Page, Refused, Send, new_id},
     store::access::Identity,
@@ -28,6 +31,8 @@ pub(super) const MESSAGE: Json = TEXTS.at("message");
 const COMPACTION: Json = TEXTS.at("compaction");
 const LONGEST: usize = LIMITS.at("message").at("characters").whole();
 const MOST_PICTURES: usize = LIMITS.at("picture").at("per_message").whole();
+/// A page's place among its account's, and among all.
+type PagePlace = (Place, OwnedSemaphorePermit);
 /// What an account's list of people says it did last.
 pub(super) const SENT: &str = "Sent a message";
 
@@ -191,7 +196,7 @@ impl Api {
             let said = json!({"error": words, "limit": true});
             return Ok(only(event("error", said)));
         }
-        let Some(place) = self.place() else {
+        let Some(place) = self.place(&user.profile) else {
             refused("busy");
             return Ok(failed(RUN.at("busy")));
         };
@@ -239,9 +244,10 @@ impl Api {
         })
     }
 
-    /// Room for one more page that follows a request.
-    fn place(&self) -> Option<OwnedSemaphorePermit> {
-        Arc::clone(&self.pages).try_acquire_owned().ok()
+    /// Room for one more page of an account that follows a request.
+    fn place(&self, profile: &str) -> Option<PagePlace> {
+        let own = self.places.take(profile, Kind::Page)?;
+        Some((own, Arc::clone(&self.pages).try_acquire_owned().ok()?))
     }
 
     /// Sends a page the events of a request until that is over, or the page's session ends. The
@@ -252,7 +258,7 @@ impl Api {
         user: &Identity,
         page: Page,
         is_told: bool,
-        place: OwnedSemaphorePermit,
+        place: PagePlace,
     ) -> Said {
         let who: Arc<(String, String)> = Arc::new((asked.session(), user.profile.clone()));
         let access = Arc::clone(&self.access);
@@ -288,7 +294,7 @@ impl Api {
                 None => return refused(),
             },
         };
-        let Some(place) = self.place() else {
+        let Some(place) = self.place(&user.profile) else {
             return Ok(Said::error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 RUN.at("busy").words(),

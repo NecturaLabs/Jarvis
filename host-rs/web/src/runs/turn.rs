@@ -160,6 +160,8 @@ pub trait Hears {
     /// Returns once it is on disk, or cannot be: the worker waits for that.
     fn checkpoint(&mut self, state: Box<RawValue>) -> impl Future<Output = ()> + Send;
     fn title(&mut self, title: Title);
+    /// A restart cuts the request: its pages hear nothing more of it, and the next start goes on.
+    fn cut(&mut self);
 }
 
 /// One piece of work under way. When this is dropped the worker stops, and saves nothing.
@@ -230,7 +232,11 @@ impl Work {
                 _ = pings.tick() => self.write(&Tells::Here).await?,
                 () = ticket.stop.wait(), if !is_stopped => {
                     is_stopped = true;
-                    self.write(&Tells::Stop(ticket.told())).await?;
+                    let told = ticket.told();
+                    if told.cut {
+                        hears.cut(); // before the worker can say that it stopped
+                    }
+                    self.write(&Tells::Stop(told)).await?;
                 }
                 () = ticket.turn(), if wants => {
                     (wants, ahead) = (false, None);
@@ -401,6 +407,8 @@ mod tests {
         fn title(&mut self, title: Title) {
             self.titles.push(title);
         }
+
+        fn cut(&mut self) {}
     }
 
     /// The Python server's end.

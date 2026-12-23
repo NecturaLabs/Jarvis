@@ -29,7 +29,7 @@ use super::{
     feed::Page,
     inbox::Steer,
     line::{self, Line, Manner, Refused, Ticket, Told},
-    queue::{Kind, Place, Queued, Queues, request_words},
+    queue::{Kind, Queued, Queues, request_words},
     run::{self, Meta, New, Owner, Run},
     titles::Titles,
     turn::{Asked, Hears, Message, Over, Title, Work},
@@ -54,6 +54,10 @@ const CHECK: Duration = Duration::from_millis(250);
 const STARTING: Duration = Duration::from_secs(5);
 /// How long a restart waits for what it cuts.
 const LAST_WORDS: Duration = Duration::from_secs(20);
+/// How soon a cut request is tried again that cannot go on now, and how often when nobody else is
+/// before it.
+const AGAIN: Duration = Duration::from_millis(500);
+const TRIES: usize = 120;
 /// How long the end of the Python server may take to be known here once a socket of its broke.
 const GONE: Duration = Duration::from_secs(1);
 
@@ -96,6 +100,8 @@ struct Drive {
     /// The account's folder of runs, which no other server may use meanwhile.
     lease: File,
     send: Send,
+    /// Its file has it. A command needs none.
+    is_saved: bool,
     hear: Hear,
     /// A restart cut it.
     goes_on: bool,
@@ -115,13 +121,45 @@ impl Hears for Hear {
 
     async fn checkpoint(&mut self, state: Box<RawValue>) {
         self.meta.checkpoint = Some(state);
-        block_in_place(|| self.run.save(&self.meta));
+        block_in_place(|| {
+            if !self.run.save(&self.meta) {
+                return;
+            }
+            let new = self.run.inbox.saved();
+            if !new.is_empty() {
+                self.life.queues.let_go(&self.run.profile, &new);
+            }
+        });
     }
 
     fn title(&mut self, title: Title) {
         let run = &self.run;
         let whose = (&*run.profile, &*run.request, &*run.session);
         self.life.name(whose, title);
+    }
+
+    fn cut(&mut self) {
+        block_in_place(|| self.run.suspend());
+    }
+}
+
+/// What a restart or a crash cut of an account, and its place in the line for the first of it.
+pub struct Cut {
+    profile: String,
+    files: Vec<PathBuf>,
+    place: Option<Ticket>,
+}
+
+/// Why a cut request does not go on now.
+enum NotYet {
+    /// Another one of the account is before it.
+    Refused(Refused),
+    Failed,
+}
+
+impl<E: Into<anyhow::Error>> From<E> for NotYet {
+    fn from(_: E) -> Self {
+        Self::Failed
     }
 }
 
@@ -245,12 +283,24 @@ impl Life {
     }
 
     /// Adds words to a request, from the browser session that sent it, while someone may still reach
-    /// it. They wait elsewhere when this is false.
-    pub fn adds(&self, run: &Run, session: &str, steer: Steer) -> bool {
-        !run.is_command
-            && run.session == session
-            && self.line.goes_on(&run.profile, &run.request)
-            && run.inbox.add(steer)
+    /// it. They wait elsewhere when this is false. A crash loses none of them.
+    pub fn adds(&self, run: &Run, item: &Queued) -> bool {
+        let is_reached = !run.is_command
+            && run.session == item.session
+            && self.line.goes_on(&run.profile, &run.request);
+        if !is_reached {
+            return false;
+        }
+        self.queues.lend(&run.profile, &run.chat, item.clone());
+        let is_added = run.inbox.add(Steer {
+            id: item.id.clone(),
+            text: item.text.clone(),
+        });
+        if !is_added {
+            let id = std::slice::from_ref(&item.id);
+            self.queues.let_go(&run.profile, id);
+        }
+        is_added
     }
 
     pub fn last(&self, profile: &str) -> Map<String, Value> {
@@ -347,7 +397,10 @@ impl Life {
             let page = run.feed.follow(0);
             if let Some(item) = &drive.send.queued {
                 let (profile, chat) = (&run.profile, &run.chat);
-                life.queues.began(profile, &run.request, item.clone());
+                block_in_place(|| {
+                    let (request, item) = (&run.request, item.clone());
+                    life.queues.began(profile, request, item, drive.is_saved);
+                });
                 run.tell("queue", life.queues.view(profile, chat));
             }
             life.launch(drive);
@@ -376,6 +429,7 @@ impl Life {
                 new_session().map_err(NotStarted::Failed)?,
             ),
         };
+        let queued = send.queued.as_ref().map(|item| json!(item));
         let meta = Meta::new(New {
             chat: send.chat.clone(),
             request: send.request.clone(),
@@ -387,6 +441,7 @@ impl Life {
             title,
             existing,
             images: send.images.clone(),
+            queued,
         });
         let is_command = send
             .queued
@@ -400,12 +455,13 @@ impl Life {
         // A command is never gone on with, even after an abrupt restart.
         let file = (!is_command).then(|| run::file_of(&folder, &meta));
         let run = Run::new(owner, &meta, file);
-        run.save(&meta);
+        let is_saved = run.save(&meta) || is_command;
         let life = Arc::clone(self);
         Ok(Drive {
             ticket,
             lease,
             send,
+            is_saved,
             hear: Hear { life, run, meta },
             goes_on: false,
         })
@@ -461,6 +517,11 @@ impl Life {
         let run = Arc::clone(&drive.hear.run);
         let done = self.work_on(&mut drive).await;
         let (mut failed, mut waited, mut timings, mut rest) = (String::new(), None, None, None);
+        if drive.ticket.told().cut {
+            block_in_place(|| run.suspend()); // the drain may not have come to it yet
+        } else if done.is_err() {
+            drive.ticket.ends(); // the page's next message may come as soon as it hears of the end
+        }
         match done {
             Ok(done) => {
                 failed = done.over.failed;
@@ -484,9 +545,14 @@ impl Life {
         }
         let told = drive.ticket.told();
         run.inbox.close();
-        if !told.cut {
-            block_in_place(|| run.is_not_to_go_on());
-        }
+        let is_gone = block_in_place(|| {
+            // What it leaves is in the queue's file before its own goes.
+            let is_gone = self.leaves(&run, &drive.send, &drive.hear.meta, told);
+            if !told.cut {
+                run.is_not_to_go_on();
+            }
+            is_gone
+        });
         log_end(&run, told.cut, &failed, (began, waited), timings.as_ref());
         if let Some(timings) = timings {
             lock(&self.last).insert(run.profile.clone(), timings);
@@ -494,13 +560,12 @@ impl Life {
         let Drive {
             ticket,
             lease,
-            send,
             hear,
             ..
         } = drive;
         drop(lease);
         drop(ticket); // the account's next request may start
-        self.go_on(&run, &send, &hear.meta, told).await;
+        self.go_on(&run, told, is_gone).await;
         run.is_settled.store(true, Ordering::Release);
         rest.map(|work| (work, hear))
     }
@@ -607,25 +672,18 @@ impl Life {
         refused().unwrap_or(Some(Ends::Broken))
     }
 
-    /// Starts what the chat's queue holds next, as the way its request ended allows.
-    ///
-    /// Words the agent never took wait first in the queue. After `done`, or a stop that a person asked
-    /// for, the chat's next message starts, else the one that waits longest elsewhere. After an error
-    /// the message goes back first into its queue, which is held, and another chat's goes on. After a
-    /// sign-out, a revoked account or a restart nothing starts.
-    async fn go_on(self: &Arc<Self>, run: &Arc<Run>, send: &Send, meta: &Meta, told: Told) {
+    /// Puts what a request did not get done first into its chat's queue: words the agent never took, and
+    /// after an error the message itself. Returns whether nothing of it is wanted any more.
+    fn leaves(&self, run: &Run, send: &Send, meta: &Meta, told: Told) -> bool {
         let (profile, chat) = (&*run.profile, &*run.chat);
-        let is_gone = block_in_place(|| {
-            let is_deleted =
-                || meta.existing && self.chats.of(profile).has(chat).is_ok_and(|is| !is);
-            told.signed_out || !self.approved(profile) || is_deleted()
-        });
-        let left = if is_gone {
-            Vec::new()
-        } else {
-            run.inbox.waiting()
+        let is_deleted = || meta.existing && self.chats.of(profile).has(chat).is_ok_and(|is| !is);
+        let is_gone = told.signed_out || !self.approved(profile) || is_deleted();
+        let (mut took, unsaved) = run.inbox.all_and_unsaved();
+        let left = match (is_gone, told.cut) {
+            (true, _) => Vec::new(),
+            (false, true) => unsaved,
+            (false, false) => run.inbox.waiting(),
         };
-        let ended = run.ended().0;
         let words = |Steer { id, text }| Queued {
             id,
             speak: send.speak,
@@ -637,15 +695,29 @@ impl Life {
         };
         let mut back: Vec<Queued> = left.into_iter().rev().map(words).collect();
         let sent = self.queues.finished(profile, &run.request);
-        let has_failed = ended == Some("error");
+        took.extend(sent.iter().map(|item| item.id.clone()));
+        let has_failed = run.ended().0 == Some("error");
         // It failed before its reply was saved.
         back.extend(sent.filter(|_| has_failed));
-        let lost = block_in_place(|| self.queues.give_back(profile, chat, back, has_failed));
+        let lost = self
+            .queues
+            .give_back(profile, chat, back, &took, has_failed);
         for _ in 0..lost {
             log_lost(profile);
         }
+        is_gone
+    }
+
+    /// Starts what the chat's queue holds next, as the way its request ended allows.
+    ///
+    /// After `done`, or a stop that a person asked
+    /// for, the chat's next message starts, else the one that waits longest elsewhere. After an error
+    /// the message goes back first into its queue, which is held, and another chat's goes on. After a
+    /// sign-out, a revoked account or a restart nothing starts.
+    async fn go_on(self: &Arc<Self>, run: &Arc<Run>, told: Told, is_gone: bool) {
+        let (profile, chat) = (&*run.profile, &*run.chat);
         let is_asked = told.asked && !told.cut && !is_gone;
-        match ended {
+        match run.ended().0 {
             Some("done") => self.start_next(profile, Some(chat)).await,
             Some("stopped") if is_asked => self.start_next(profile, Some(chat)).await,
             Some("error") => self.start_next(profile, None).await,
@@ -712,9 +784,13 @@ impl Life {
         started
     }
 
-    /// Puts a message first in its chat's queue again.
+    /// Puts a message that was taken first in its chat's queue again.
     pub fn put_back(&self, profile: &str, chat: &str, item: Queued) {
-        if self.queues.add(profile, chat, item, Place::First).is_err() {
+        let took = [item.id.clone()];
+        let lost = self
+            .queues
+            .give_back(profile, chat, vec![item], &took, false);
+        if lost > 0 {
             log_lost(profile);
         }
     }
@@ -730,7 +806,7 @@ impl Life {
         if let Some(run) = run
             .filter(|run| stopped && run.is_going() && (run.request == request || run.chat == chat))
         {
-            run.is_not_to_go_on();
+            block_in_place(|| run.is_stopped(how));
         }
         stopped
     }
@@ -766,25 +842,33 @@ impl Life {
         cut.len()
     }
 
-    /// Goes on with what a restart or a crash cut. No account waits for another one's.
-    pub async fn resume(self: Arc<Self>) {
-        let mut accounts: Vec<Vec<PathBuf>> = Vec::new();
-        for (profile, file) in block_in_place(|| self.cut()) {
-            match accounts.last_mut() {
-                Some(files) if run::account_of(&files[0]) == Some(&*profile) => files.push(file),
-                _ => accounts.push(vec![file]),
-            }
+    /// Takes the places of the requests that a restart or a crash cut, before anyone may send another,
+    /// and tidies up after the ones that were over.
+    pub async fn reserve(self: &Arc<Self>) -> Vec<Cut> {
+        let accounts = block_in_place(|| {
+            run::sweep(&self.root.join("queues"));
+            self.cut()
+        });
+        let mut cut = Vec::new();
+        for (profile, files) in accounts {
+            let place = match files.first() {
+                Some(file) => self.place_of(&profile, file).await.ok(),
+                None => continue,
+            };
+            cut.push(Cut {
+                profile,
+                files,
+                place,
+            });
         }
-        let each = accounts.into_iter().map(|files| {
+        cut
+    }
+
+    /// Goes on with what a restart or a crash cut. No account waits for another one's.
+    pub async fn resume(self: Arc<Self>, cut: Vec<Cut>) {
+        let each = cut.into_iter().map(|account| {
             let life = Arc::clone(&self);
-            tokio::spawn(async move {
-                let mut resumed = 0;
-                for file in files {
-                    // One that cannot go on now stays for the next start.
-                    resumed += u64::from(life.resume_one(file).await.unwrap_or(false));
-                }
-                resumed
-            })
+            tokio::spawn(async move { life.resume_account(account).await })
         });
         let mut resumed = 0;
         for account in each.collect::<Vec<_>>() {
@@ -798,7 +882,8 @@ impl Life {
         }
     }
 
-    fn cut(&self) -> Vec<(String, PathBuf)> {
+    /// The files of cut requests, by account.
+    fn cut(&self) -> Vec<(String, Vec<PathBuf>)> {
         let entries = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten().flatten();
         let mut found = Vec::new();
         for account in entries(&self.root.join("runs")) {
@@ -808,47 +893,91 @@ impl Life {
             if !self.chats.profiles.join(&profile).is_dir() {
                 continue;
             }
-            for file in entries(&account.path()) {
-                let file = file.path();
-                if file.extension().is_some_and(|kind| kind == "json") {
-                    found.push((profile.clone(), file));
+            run::sweep(&account.path());
+            let files = entries(&account.path()).map(|file| file.path());
+            let is_kept = |file: &PathBuf| file.extension().is_some_and(|kind| kind == "json");
+            let mut files: Vec<_> = files.filter(is_kept).collect();
+            files.sort();
+            // A crash between its two files leaves a message in both.
+            for file in &files {
+                if let (Some((chat, _)), Some(item)) = (run::names_of(file), queued(file)) {
+                    self.queues.remove(&profile, chat, &item.id);
                 }
             }
+            found.push((profile, files));
         }
-        found.sort();
         found
     }
 
-    /// The account's place is taken first, so that no new message of it comes between.
-    async fn resume_one(self: &Arc<Self>, file: PathBuf) -> anyhow::Result<bool> {
-        let (Some(profile), Some((chat, request))) = (run::account_of(&file), run::names_of(&file))
-        else {
-            return Ok(false);
-        };
+    async fn place_of(&self, profile: &str, file: &Path) -> Result<Ticket, NotYet> {
+        let (chat, request) = run::names_of(file).ok_or(NotYet::Failed)?;
         let asked = line::Asked {
             profile: profile.to_owned(),
             request: request.to_owned(),
             session: String::new(),
             chat: chat.to_owned(),
         };
-        let Ok(ticket) = self.line.admit(asked, true).await else {
-            return Ok(false);
-        };
+        let ticket = self.line.admit(asked, true).await;
+        let ticket = ticket.map_err(NotYet::Refused)?;
         ticket.leaves(); // nobody waits behind it until its turn is asked for
+        if let Some(how) = block_in_place(|| run::stopped(file)) {
+            self.line.stop(profile, request, "", how);
+        }
+        Ok(ticket)
+    }
+
+    /// Goes on with an account's cut requests, one after the other, and returns how many that are. One
+    /// that cannot go on now is tried again: its message must not wait for the next restart.
+    async fn resume_account(self: &Arc<Self>, account: Cut) -> u64 {
+        let (profile, mut place) = (account.profile, account.place);
+        let mut resumed = 0;
+        for file in account.files {
+            let mut tries = 0;
+            while tries < TRIES && !self.line.is_draining() {
+                let went = match place.take() {
+                    Some(place) => self.resume_one(place, &profile, &file).await,
+                    None => match self.place_of(&profile, &file).await {
+                        Ok(place) => self.resume_one(place, &profile, &file).await,
+                        Err(not_yet) => Err(not_yet),
+                    },
+                };
+                match went {
+                    Ok(goes_on) => {
+                        resumed += u64::from(goes_on);
+                        break;
+                    }
+                    Err(NotYet::Refused(Refused::Stopped)) => {
+                        block_in_place(|| run::forget(&file)); // someone stopped it meanwhile
+                        break;
+                    }
+                    Err(NotYet::Refused(_)) => {}
+                    Err(NotYet::Failed) => tries += 1,
+                }
+                sleep(AGAIN).await;
+            }
+        }
+        resumed
+    }
+
+    async fn resume_one(
+        self: &Arc<Self>,
+        ticket: Ticket,
+        profile: &str,
+        file: &Path,
+    ) -> Result<bool, NotYet> {
         let lease = block_in_place(|| lease(&run::folder(&self.root, profile)))?;
-        let asked = Asked::Recover {
-            profile,
-            file: &file,
-        };
+        let queued = block_in_place(|| queued(file));
+        let asked = Asked::Recover { profile, file };
         let work = self.work(&asked).await?;
         // Whoever stops it meanwhile stops it in the line: what it did before the cut is kept.
         let left = work.answer(std::future::pending()).await;
         if left.is_err() && ticket.told().asked {
-            block_in_place(|| run::forget(&file));
+            block_in_place(|| run::forget(file));
+            return Ok(false);
         }
         let left = left?;
         if !left.is_object() {
-            block_in_place(|| run::forget(&file));
+            block_in_place(|| run::forget(file));
             drop((lease, ticket));
             if let Some(chat) = left.as_str() {
                 self.start_next(profile, Some(chat)).await; // its reply was saved before the cut
@@ -858,14 +987,21 @@ impl Life {
         let mut meta: Meta = serde_json::from_str(&left.to_string())?;
         // The file may take that right away, and never give it.
         meta.web_owner &= block_in_place(|| self.access.is_owner(profile))?;
+        meta.queued = queued.as_ref().map(|item| json!(item));
         let profile = profile.to_owned();
         let owner = Owner {
             profile: profile.clone(),
             session: String::new(),
             is_command: false,
         };
-        let run = block_in_place(|| Run::restore(owner, &meta, file))?;
-        block_in_place(|| run.save(&meta));
+        let run = block_in_place(|| Run::restore(owner, &meta, file.to_owned()))?;
+        let is_saved = block_in_place(|| {
+            let is_saved = run.save(&meta);
+            if let Some(item) = queued {
+                self.queues.began(&profile, &meta.request, item, true);
+            }
+            is_saved
+        });
         let send = Send {
             profile,
             request: meta.request.clone(),
@@ -880,6 +1016,7 @@ impl Life {
             ticket,
             lease,
             send,
+            is_saved,
             hear: Hear { life, run, meta },
             goes_on: true,
         });
@@ -953,6 +1090,12 @@ fn lease(folder: &Path) -> io::Result<File> {
     let folder: File = rustix::fs::open(folder, flags, Mode::empty())?.into();
     flock(&folder, FlockOperation::NonBlockingLockExclusive)?;
     Ok(folder)
+}
+
+/// The entry of the queue that a cut request was.
+fn queued(file: &Path) -> Option<Queued> {
+    let meta: Meta = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    Queued::read(&meta.queued?)
 }
 
 fn log_lost(profile: &str) {

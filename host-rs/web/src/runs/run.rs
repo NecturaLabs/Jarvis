@@ -13,11 +13,13 @@ use super::{
     feed::{Feed, Named},
     files,
     inbox::Inbox,
+    line::Manner,
     log::Log,
 };
 
 /// The version of `Meta` that both servers read.
 const VERSION: u32 = 1;
+const REPLACED: &[u8] = b"replaced";
 
 /// What is kept of a request to go on with it: `webchat/run_meta.py` reads the same file.
 #[derive(Deserialize, Serialize)]
@@ -42,6 +44,9 @@ pub struct Meta {
     pub images: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     reconcile: bool,
+    /// The entry of the queue that it was. The Python server reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<Value>,
 }
 
 /// What a new request is kept with.
@@ -56,6 +61,7 @@ pub struct New {
     pub title: String,
     pub existing: bool,
     pub images: Vec<String>,
+    pub queued: Option<Value>,
 }
 
 impl Meta {
@@ -82,6 +88,7 @@ impl Meta {
             checkpoint: None,
             images: new.images,
             reconcile: false,
+            queued: new.queued,
         }
     }
 
@@ -147,6 +154,21 @@ pub fn events_of(file: &Path) -> PathBuf {
     file.with_extension("ndjson")
 }
 
+/// Where it is noted that someone stopped a request, with `REPLACED` in it when another message was
+/// sent in its place. `webchat/run_meta.py` looks for the same.
+fn stop_of(file: &Path) -> PathBuf {
+    file.with_extension("stopped")
+}
+
+/// How a request was stopped whose end a crash cut off, if it was.
+pub fn stopped(file: &Path) -> Option<Manner> {
+    let noted = std::fs::read(stop_of(file)).ok()?;
+    Some(Manner {
+        settles: false,
+        replaces: noted == REPLACED,
+    })
+}
+
 /// Where a request is kept. A command is not: it is no message that could go on.
 pub fn file_of(folder: &Path, meta: &Meta) -> PathBuf {
     folder.join(format!("{}.{}.json", meta.chat, meta.request))
@@ -155,10 +177,27 @@ pub fn file_of(folder: &Path, meta: &Meta) -> PathBuf {
 /// Removes what is kept of a request that is over: itself, its events and its pictures.
 pub fn forget(file: &Path) {
     let events = events_of(file);
-    for file in [file, &events, &events.with_extension("cursor")] {
+    let cursor = events.with_extension("cursor");
+    for file in [file, &events, &cursor, &stop_of(file)] {
         let _ = files::remove(file); // one that stays is found at the next start, and goes then
     }
     discard_pictures(file);
+}
+
+/// Removes what a crash left in an account's folder of requests that were over, or of a file that was
+/// being written.
+pub fn sweep(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let file = entry.path();
+        let kind = file.extension().and_then(|kind| kind.to_str());
+        if kind == Some("tmp") {
+            let _ = files::remove(&file);
+        } else if matches!(kind, Some("ndjson" | "cursor" | "pictures" | "stopped"))
+            && !file.with_extension("json").exists()
+        {
+            forget(&file.with_extension("json"));
+        }
+    }
 }
 
 fn discard_pictures(file: &Path) {
@@ -282,20 +321,32 @@ impl Run {
         (log.ended, log.seq)
     }
 
-    /// Keeps the request as it is now, unless it does not go on any more.
-    pub fn save(&self, meta: &Meta) {
-        if let Some(file) = self.file().as_deref()
-            && let Ok(words) = serde_json::to_vec(meta)
-        {
-            // Without it a restart goes on from an earlier point, or not at all.
-            let _ = files::write(file, &words);
+    /// Keeps the request as it is now, unless it does not go on any more. Says whether it did: without
+    /// it a restart goes on from an earlier point, or not at all.
+    pub fn save(&self, meta: &Meta) -> bool {
+        let file = self.file();
+        let words = file.as_deref().zip(serde_json::to_vec(meta).ok());
+        words.is_some_and(|(file, words)| files::write(file, &words).is_ok())
+    }
+
+    /// Someone stopped it. A restart does not go on with it, and only keeps what it did.
+    pub fn is_stopped(&self, how: Manner) {
+        let mut kept = self.file();
+        let Some(file) = kept.as_deref() else {
+            return;
+        };
+        let how = if how.replaces { REPLACED } else { b"" };
+        if files::write(&stop_of(file), how).is_err() {
+            let _ = files::remove(file); // sooner lost than done against someone's will
+            *kept = None;
         }
     }
 
-    /// No restart goes on with it: someone stopped it, or it is over.
+    /// No restart goes on with it: it is over.
     pub fn is_not_to_go_on(&self) {
         if let Some(file) = self.file().take() {
             let _ = files::remove(&file);
+            let _ = files::remove(&stop_of(&file));
             discard_pictures(&file);
         }
     }
