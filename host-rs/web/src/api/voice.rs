@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use tokio::{
     sync::mpsc,
     task::spawn_blocking,
-    time::{Instant, timeout, timeout_at},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 
 use super::{
@@ -417,42 +417,55 @@ impl Api {
     }
 }
 
-/// Passes on what is spoken of `text`, event by event, as fast as the page takes it. When it ends early
-/// what was sent has no last word.
+/// Passes on what is spoken of `text` until all is said, or who listens may no longer.
 async fn events(
     talk: &mut Talk,
     text: &str,
     pieces: &mpsc::Sender<Bytes>,
     is_here: impl Fn() -> bool + Clone + Send + 'static,
 ) {
+    let spoken = spoken(talk, text, pieces);
+    tokio::pin!(spoken);
+    loop {
+        tokio::select! {
+            biased; // what comes at the moment of a look waits for it
+            () = sleep(CHECK) => {
+                if !matches!(spawn_blocking(is_here.clone()).await, Ok(true)) {
+                    return;
+                }
+            }
+            () = &mut spoken => return,
+        }
+    }
+}
+
+/// Passes on what is spoken of `text`, event by event, as fast as the page takes it. When it ends early
+/// what was sent has no last word.
+async fn spoken(talk: &mut Talk, text: &str, pieces: &mpsc::Sender<Bytes>) {
+    // The last word waits for what was sent before it.
+    let ends = async || {
+        let _ = timeout(SENDING, pieces.send(Bytes::new())).await;
+    };
     let fails = async || {
         let mut event = pyjson::dumps(&json!({
             "type": "error", "error": SAID.at("unspoken").words(),
         }));
         event.push('\n');
-        let _ = pieces.send(event.into()).await;
-        let _ = pieces.send(Bytes::new()).await;
+        if let Ok(Ok(())) = timeout(SENDING, pieces.send(event.into())).await {
+            ends().await;
+        }
     };
     if timeout(ANSWER, talk.give(text.as_bytes())).await.is_err() {
         return fails().await;
     }
-    let mut looks = Instant::now() + CHECK;
     loop {
         let about = match timeout(NEXT, talk.answer()).await {
             Err(_) => return fails().await, // the models hang
             Ok(Err(_)) => return,
             Ok(Ok((about, _))) => about,
         };
-        if Instant::now() >= looks {
-            let is_here = is_here.clone();
-            if !matches!(spawn_blocking(is_here).await, Ok(true)) {
-                return;
-            }
-            looks = Instant::now() + CHECK;
-        }
         let Some(size) = about.get("event").and_then(Value::as_u64) else {
-            let _ = pieces.send(Bytes::new()).await;
-            return;
+            return ends().await;
         };
         let passes = async {
             let mut left = size;
@@ -529,6 +542,33 @@ mod tests {
         let error: Value = serde_json::from_slice(&taken.recv().await.unwrap()).unwrap();
         assert_eq!(error["type"], "error");
         assert_eq!(taken.recv().await.unwrap(), Bytes::new());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn who_signs_out_waits_for_no_model() {
+        let (mut talk, _python) = Talk::pair();
+        let (pieces, mut taken) = mpsc::channel(4);
+        let began = Instant::now();
+        events(&mut talk, "One thing.", &pieces, || false).await;
+        assert!(began.elapsed() < CHECK * 2, "{:?}", began.elapsed());
+        drop(pieces);
+        assert_eq!(taken.recv().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_does_not_take_the_end_of_a_reply_is_given_up() {
+        for whole in [true, false] {
+            let (mut talk, mut python) = Talk::pair();
+            let (pieces, _taken) = mpsc::channel(1);
+            python.say(json!({"event": 8}), &[]).await.unwrap();
+            python.say(json!({}), b"an event").await.unwrap();
+            if whole {
+                python.say(json!({"over": true}), &[]).await.unwrap();
+            }
+            let spoken = events(&mut talk, "One thing.", &pieces, || true);
+            let longest = NEXT + SENDING * 2;
+            assert!(timeout(longest + CHECK, spoken).await.is_ok(), "{whole}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

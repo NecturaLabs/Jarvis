@@ -460,6 +460,30 @@ def test_who_signs_out_or_is_shut_out_hears_no_more(pairs: tuple[Pair, Pair]) ->
             assert ws.closed().reason == "signed out"
 
 
+@pytest.mark.parametrize("path", [LISTEN, f"{LISTEN}?request=1", WAKE_LISTEN])
+def test_a_page_that_goes_on_sending_and_leaves_before_its_words_keeps_no_recording(
+    pair: Pair, slow: Slow, path: str
+) -> None:
+    pair.models.live_words = lambda _samples: "private"
+    pair.models.transcribe = lambda _samples: slow() or "private words"
+    with _socket(pair, path) as ws:
+        ws.receive()
+        if path == WAKE_LISTEN:
+            act_out(ws, BEGIN)
+            act_out(ws, NAME)
+            assert ws.receive()["type"] == "wake"
+        act_out(ws, LOUD * 2 * SECOND)
+        act_out(ws, STOP)
+        assert slow.began.wait(5)
+        for _ in range(5):  # what a page still hears until it is told the words
+            act_out(ws, LOUD * SECOND)
+        ws.abort()
+    time.sleep(0.5)
+    slow.let_go.set()
+    settle_down(pair)
+    assert _kept(pair, []) == []
+
+
 def _events(reply: bytes) -> list[dict[str, object]]:
     return [json.loads(line) for line in _whole(reply).partition("\r\n\r\n")[2].splitlines()]
 

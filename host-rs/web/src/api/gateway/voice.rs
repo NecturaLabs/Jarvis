@@ -587,7 +587,7 @@ impl Voice {
 }
 
 /// What a client can do during a dictation.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Asks {
     /// Only say that it is done. When it sends nothing it is gone.
     Page,
@@ -616,6 +616,8 @@ struct Client<S> {
     next: Option<Result<Heard, Stop>>,
     /// What came after that, when it is sound.
     after: Option<Result<Heard, Stop>>,
+    /// What was asked for in the dictation that is over, until its last words are told.
+    over: Option<Asks>,
     /// When the sign-in is checked again.
     check: Instant,
 }
@@ -628,6 +630,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             text: Vec::new(),
             next: None,
             after: None,
+            over: None,
             check: Instant::now() + CHECK,
         }
     }
@@ -667,8 +670,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         Ok(())
     }
 
+    /// Whether nobody will ask for what came: what a client still sends of a dictation that is over.
+    /// It is let go of, so that a client that leaves is seen.
+    fn is_for_nobody(&self, heard: &Heard) -> bool {
+        match (heard, self.over) {
+            (_, None) => false,
+            (Heard::Command(command), Some(Asks::AfterTheWakeWord)) => command.is_empty(),
+            _ => true, // the next sound to listen to comes in a burst, which is announced
+        }
+    }
+
     /// Keeps what came while the models were asked, for `hear` to tell.
     fn keep(&mut self, heard: Heard) {
+        if self.next.is_none() && self.is_for_nobody(&heard) {
+            return;
+        }
         if let (Some(Ok(Heard::Sound(sound))), Heard::Sound(more)) = (&mut self.next, &heard) {
             sound.extend_from_slice(more);
         } else if self.next.is_none() {
@@ -687,6 +703,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         sound: &[u8],
         longest: Duration,
     ) -> Result<Value, Stop> {
+        while let Some(Ok(heard)) = &self.next
+            && self.is_for_nobody(heard)
+        {
+            self.next = self.after.take();
+        }
+        if matches!(&self.next, Some(Err(_))) {
+            self.next.take().transpose()?; // it left, or broke the rules
+        }
         let ends = Instant::now() + longest;
         let answers = async {
             talk.say(words, sound).await?;
@@ -812,8 +836,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             End::Failed(error) => json!({"type": "error", "error": error}),
             End::Over(rest) => {
                 self.socket.flush().await?;
+                self.over = Some(asks);
                 let last = self.asked(&mut talk, json!({"end": true}), &rest, LATE);
                 let last = last.await?;
+                self.over = None;
                 self.look().await?;
                 match (last.get("final"), last.get("error")) {
                     (Some(words), _) => {
@@ -1182,6 +1208,74 @@ mod tests {
         let ended = listened.asked(&mut talk, json!({}), b"", ANSWER).await;
         assert_eq!(ended, Err(Stop::Because(SIGNED_OUT)));
         assert_eq!(began.elapsed().as_secs(), CHECK.as_secs());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_leaves_before_its_last_words_waits_for_none() {
+        let sound = frame(2, &[1; 500]);
+        let much = frame(2, &[1; 1000]).repeat(AT_ONCE / 200);
+        let stop = frame(1, br#"{"type": "stop"}"#);
+        let nothing = frame(1, b"{}");
+        for (says, asks) in [
+            (sound.clone(), Asks::Page),
+            (sound.clone(), Asks::AfterTheWakeWord),
+            ([sound.clone(), much.clone()].concat(), Asks::Page),
+            ([sound.clone(), much].concat(), Asks::AfterTheWakeWord),
+            ([sound, nothing.clone()].concat(), Asks::AfterTheWakeWord),
+            ([stop.clone(), stop, nothing].concat(), Asks::Page),
+        ] {
+            let (mut listened, mut page, _) = client();
+            let (talk, mut python) = Talk::pair();
+            page.write_all(&says).await.unwrap();
+            page.shutdown().await.unwrap(); // what is written to one that left fails only later
+            let python = tokio::spawn(async move {
+                while !python.answer().await.unwrap().0["end"].is_boolean() {
+                    let answer = json!({"words": "", "ended": true});
+                    python.say(answer, &[]).await.unwrap();
+                }
+                python // it never tells the last words
+            });
+            let began = Instant::now();
+            let ended = listened.dictate(talk, BytesMut::new(), asks).await;
+            assert_eq!(ended, Err(Stop::Gone), "{asks:?}, {} bytes", says.len());
+            assert!(began.elapsed() < CHECK);
+            python.abort();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_said_after_a_request_waits_for_its_last_words() {
+        let (mut listened, mut page, _) = client();
+        let (talk, mut python) = Talk::pair();
+        for says in [
+            frame(2, &[1; 500]),
+            frame(2, &[2; 500]),
+            frame(1, br#"{"type": "burst_start"}"#),
+            frame(2, b"ab"),
+            frame(1, br#"{"type": "stop"}"#),
+        ] {
+            page.write_all(&says).await.unwrap();
+        }
+        let python = tokio::spawn(async move {
+            while !python.answer().await.unwrap().0["end"].is_boolean() {
+                tokio::time::sleep(CHECK / 10).await;
+                let answer = json!({"words": "", "ended": true});
+                python.say(answer, &[]).await.unwrap();
+            }
+            tokio::time::sleep(CHECK / 10).await;
+            python.say(json!({"final": "all"}), &[]).await.unwrap();
+        });
+        let asks = Asks::AfterTheWakeWord;
+        let ended = listened.dictate(talk, BytesMut::new(), asks).await;
+        assert_eq!(ended, Ok(()));
+        python.await.unwrap();
+        let until = Instant::now() + IDLE;
+        let next = listened.hear(until).await;
+        assert!(matches!(next, Ok(Heard::Command(command)) if command == "burst_start"));
+        let next = listened.hear(until).await;
+        assert!(matches!(next, Ok(Heard::Sound(sound)) if &sound[..] == b"ab"));
+        let next = listened.hear(until).await;
+        assert!(matches!(next, Ok(Heard::Command(command)) if command == "stop"));
     }
 
     #[tokio::test(start_paused = true)]

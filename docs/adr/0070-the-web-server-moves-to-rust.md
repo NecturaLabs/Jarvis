@@ -385,7 +385,7 @@ its origin where a computer has a token.
 - **The files stay Python's:** a recording that waits for its request, and a reply that was read aloud, are kept in the
   same folders with the same rights and for as long. A recording whose page has left before its words came is not kept.
 - **A reply is read aloud while it is written,** as before. Each event goes on as soon as it is spoken, and no more than
-  the page takes. The sign-in is looked at again every second, also between the events of one reply.
+  the page takes. The sign-in is looked at again every second, also while the next event is waited for.
 - **An account has at most three** replies and samples at once. One more is told that the server is busy.
 - **A page that is slow or silent** has a time for each step: for a recording to arrive, for the models to answer, and for
   each event to be taken.
