@@ -550,9 +550,11 @@ fn expire_calls(root: &Path, days: usize) -> Result<()> {
                 continue;
             }
         };
-        // The lock goes last, so that a call that was deleted in part is found again.
+        // The lock goes last, so that a call that was deleted in part is found again. Windows deletes it as it
+        // is let go, and not before.
+        let last = cfg!(unix).then_some(&lock);
         let others = files.iter().map(|(name, _)| name);
-        for name in others.filter(|name| **name != lock).chain([&lock]) {
+        for name in others.filter(|name| **name != lock).chain(last) {
             if let Err(why) = directory.remove(name) {
                 failed.get_or_insert(why.into());
                 break;
@@ -1298,7 +1300,9 @@ mod tests {
     /// As if the call had been used last a day before it is deleted.
     fn age(p: &Profile, id: &str) {
         let old = SystemTime::now() - Duration::from_secs(31 * 86400);
-        for path in files(p, id) {
+        // On Windows nobody else can open the lock while it is held.
+        let is_open = |path: &PathBuf| cfg!(unix) || path.extension() != Some("lock".as_ref());
+        for path in files(p, id).into_iter().filter(is_open) {
             let file = fs::File::options().write(true).open(path).unwrap();
             file.set_modified(old).unwrap();
         }
@@ -1330,7 +1334,8 @@ mod tests {
         Ok(())
     }
 
-    /// An attempt that failed leaves a new lock.
+    /// An attempt that failed leaves a new lock. On Windows it leaves none.
+    #[cfg(unix)]
     #[test]
     fn an_old_call_with_a_new_lock_is_old() -> Result<()> {
         let (root, p, _) = fixture()?;

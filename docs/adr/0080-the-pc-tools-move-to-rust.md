@@ -146,13 +146,22 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
 `pc_stats` in Rust also tells what each drive says of its own health. Python does not get this: it is on its way out.
 
 - **One crate, `cli-rs/disks`, for every system.** The terminal client runs on Linux, Windows and macOS. What the figures
-  mean, from when one is a warning and how it is said are the same everywhere; only where they come from differs. Linux
-  has a source. The others say that Jarvis cannot read it there.
+  mean, from when one is a warning and how it is said are the same everywhere; only where they come from differs.
 - **UDisks gives the figures on Linux.** Reading a drive itself takes administrator rights, which Jarvis does not have and
   does not ask for. UDisks does it every ten minutes and tells any user. Jarvis asks only for what UDisks holds: no call
   reads a drive anew, wakes, tests or switches anything, and a UDisks that is not running is not started.
 - **`busctl` asks it, not a D-Bus crate.** It comes with systemd. A call takes a few milliseconds and can be ended when it
   hangs. `zbus`, on which the crate `udisks2` is built, is a large tree of packages for three calls.
+- **Windows is asked through its drivers.** A drive opened with no right to read or write it still gives its NVMe health
+  log and its model and size, and needs no administrator. SATA attributes come only as far as Windows keeps them for
+  its own forecast of a failure, and without the limits their maker set. The rest is said to need administrator rights,
+  no prompt for them is shown, and such a drive is counted as one that did not give all of its figures.
+- **macOS is asked through `diskutil`.** It comes with the system and gives the health log of internal drives. Calling
+  IOKit would need `unsafe` and an interface that Apple does not document. Apple names the group of these figures "not
+  guaranteed", so each one may be missing.
+- **The terminal client has a tool of its own, `disk_health`.** It runs in the client and nowhere else. The engine that
+  Jarvis Web starts refuses to begin with it, since it would tell of the server's drives. People in a call do not get it.
+  The names of drives and folders in its answer are marked as text from outside.
 - **No ready-made reader fits.** `diskwatch` (MIT), like most, is a program around `smartctl`, which needs administrator
   rights and a package more. The crate `smartmon` needs the rights too.
 - **A figure is given only where its meaning is known.** SATA drives number their attributes as each maker likes. How much

@@ -60,6 +60,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   only when it warns: it says it is failing, has a figure at its maker's limit, has errors, runs out of spare blocks or has
   used 90% of its life. Figures older than an hour come with their age. UDisks
   gives the figures; Jarvis reads them without extra rights and tests no drive.
+- The terminal client can tell how healthy your drives are, on Linux, Windows and macOS and without administrator
+  rights: how much of their life is used, spare blocks, errors and temperature. What a drive or the system does not tell
+  is said to be unknown. Jarvis Web and people in a call do not get this tool, `disk_health`.
 - `jarvis-tools` reads the guides Jarvis works by: its own, yours, those of the plugins you enabled and Omarchy's.
 - `jarvis-tools` says what Jarvis is and how it is set up, and reads its own settings files for the model. The value of a
   setting whose name Jarvis does not know, such as a misspelt one, is left out.
@@ -75,7 +78,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` also finds what was said in earlier sessions and reads one back
   (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
   answers only the user's own request and gives up after 20 seconds.
-- `jarvis-tools` changes the notes you ask Jarvis to keep, in the same file and with the same answers. A change whose request you stop before it is made is not made.
+- `jarvis-tools` changes the notes you ask Jarvis to keep, in the same file and with the same answers. A change whose
+  request you stop before it is made is not made.
 - `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
   same answers. A style and a language set at the same moment are now both kept, in Python too.
 - `jarvis-tools` works out sums, with the calculator the terminal client has.
