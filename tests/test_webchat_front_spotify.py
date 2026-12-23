@@ -16,7 +16,7 @@ import front_sides
 import httpx
 import pytest
 from front_program import needs_program
-from front_sides import SITE, Side, alike, both, get, kept_files, post, remember, serving
+from front_sides import SITE, TESTER, Side, alike, both, get, kept_files, post, remember, serving
 from test_spotify_ops import GLASS_HARBOR, LOW_TIDE, NIGHT_FERRY, FakeSpotify
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
@@ -356,6 +356,13 @@ def test_a_computer_links_an_account_through_a_browser(servers: Pair) -> None:
         servers.same("open", get("/spotify/cli?ticket={ticket}"))
         servers.each(lambda m, a=answer: m.grants.append(httpx.Response(a[0], json=a[1])))
         assert " 400 " in servers.same(name, get(back, cookies=cookie))
+    servers.same("connect", ask(CONNECT, {}))
+    servers.same("open", get("/spotify/cli?ticket={ticket}"))
+    for side in servers.sides:
+        file_of(side).unlink()
+        side.store.revoke_entry("google", TESTER)
+    assert " 400 " in servers.same("revoked meanwhile", get(back, cookies=cookie))
+    assert not any(file_of(side).exists() for side in servers.sides)
     assert handed_on == []
 
 

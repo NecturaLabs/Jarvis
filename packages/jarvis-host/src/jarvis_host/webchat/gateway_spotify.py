@@ -84,7 +84,8 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
     not belong to a CLI flow.
 
     Raises:
-        AuthError: The callback does not match the browser or the stored flow.
+        AuthError: The callback does not match the browser or the stored flow, or the account may
+            no longer use Jarvis.
     """
     if (
         not code
@@ -107,6 +108,8 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
         or not hmac.compare_digest(digest, hashlib.sha256(state.encode()).hexdigest())
     ):
         raise AuthError
+    if not (link.store.approved(profile) or link.store.is_owner(profile)):
+        raise AuthError  # revoked since it began
     root = site_root / "profiles" / profile
     save_callback(
         link.tools,

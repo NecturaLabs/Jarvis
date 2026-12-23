@@ -459,9 +459,13 @@ impl Api {
         {
             let mut parts = kept.splitn(3, ':');
             let (profile, _, verifier) = (parts.next(), parts.next(), parts.next());
-            let done = profile.zip(verifier).is_some_and(|(profile, verifier)| {
-                self.save(asked, music, profile, code, verifier)
-            });
+            let done = match profile.zip(verifier) {
+                // It may have been revoked since the flow began.
+                Some((profile, verifier)) if self.may_enter(profile)? => {
+                    self.save(asked, music, profile, code, verifier)
+                }
+                _ => false,
+            };
             return Ok(if done {
                 page(StatusCode::OK, "connected", expired)
             } else {

@@ -599,6 +599,11 @@ impl Api {
         Ok(self.turns_away(&user.profile)?.then(closed))
     }
 
+    /// Whether one of an account's sign-ins may still use the site.
+    fn may_enter(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.access.approved(profile)? || self.access.is_owner(profile)?)
+    }
+
     /// Whether an account is refused because the site is closed for maintenance.
     fn turns_away(&self, profile: &str) -> anyhow::Result<bool> {
         Ok(self.maintenance.exists() && !self.access.is_owner(profile)?)

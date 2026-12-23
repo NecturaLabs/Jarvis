@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 import numpy as np
 import onnxruntime as ort
 
+from jarvis.contract import TEXTS
 from jarvis.files import write_atomic_bytes
 from jarvis.sentences import split_sentences
 from jarvis_host.pcm import nothing, to_int16
@@ -358,7 +359,7 @@ def _bounded_float(value: object, name: str, low: float, high: float) -> float:
 
 def _bounded_int(value: object, name: str, low: int, high: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        msg = f"malformed Pocket TTS voice file: {name} is no integer"
+        msg = f"malformed Pocket TTS voice file: {TEXTS['argument']['whole'].format(name=name)}"
         raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - malformed file is ValueError
     if not low <= value <= high:
         msg = f"malformed Pocket TTS voice file: {name} out of range [{low}, {high}]"

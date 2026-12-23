@@ -30,7 +30,7 @@ from jarvis_host.spotify.errors import (
 from jarvis_host.spotify.ops import QUEUED_LATELY, SpotifyOps
 from jarvis_host.spotify.rustspotify import RustSpotifyOps, save_callback, spotify_ops
 from jarvis_host.webchat import gateway_spotify, profile
-from jarvis_host.webchat.auth import AuthStore
+from jarvis_host.webchat.auth import AuthStore, Identity
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -540,8 +540,11 @@ def test_a_testers_login_goes_the_way_the_owners_settings_say(
 
     _, state = link.begin(tmp_path, callback, "session")
     link.finish(tmp_path, callback, "session", browser=state, state=state, code="c")
+    store.allow_discord("77", permitted=True)
+    someone = Identity("77", "someone", email="someone@example.com")
+    assert store.grant(someone)
     started = gateway_spotify.start_cli_oauth(
-        link, gateway_spotify.begin_cli_ticket(link, "someone"), callback
+        link, gateway_spotify.begin_cli_ticket(link, someone.profile), callback
     )
     assert started
     gateway_spotify.finish_cli_oauth(
