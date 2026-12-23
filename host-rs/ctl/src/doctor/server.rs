@@ -85,7 +85,7 @@ pub fn model(known: &Known) -> Part {
     part
 }
 
-/// The port of an address with a host, as in `http://host:1/v1`.
+/// The port of an address with a host, as in `http://name.example:1/v1`.
 fn port_of(address: &str) -> Option<u64> {
     let (_, rest) = address.split_once("://")?;
     let place = rest.split(['/', '?', '#']).next()?;
