@@ -102,6 +102,7 @@ impl Turns for Line {
 struct Place {
     folder: Private,
     server: Server,
+    inbox: Inbox,
     stop: watch::Sender<bool>,
 }
 
@@ -174,6 +175,7 @@ impl Place {
         Self {
             folder,
             server,
+            inbox: Inbox::default(),
             stop: watch::Sender::new(false),
         }
     }
@@ -227,7 +229,8 @@ impl Place {
             }
         };
         let turns = Arc::new(line);
-        let works = turn(&self.server, asked, events, turns, self.stop.subscribe());
+        let stop = self.stop.subscribe();
+        let works = turn(&self.server, asked, events, turns, &self.inbox, stop);
         let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
             .await
             .unwrap();
@@ -393,7 +396,14 @@ async fn an_engine_that_only_says_it_is_there_ends_with_the_requests_time() {
     let place = Place::new(r#"while :; do say '"type": "alive"'; sleep 0.05; done"#).await;
     let (asked, (events, mut told)) = (place.asked(), mpsc::channel(4));
     let line = Arc::new(Line::default());
-    let mut run = Run::new(&place.server, &asked, events, line, place.stop.subscribe());
+    let mut run = Run::new(
+        &place.server,
+        &asked,
+        events,
+        line,
+        &place.inbox,
+        place.stop.subscribe(),
+    );
     run.limit = Duration::from_millis(300);
     let keeps = async {
         while let Some(event) = told.recv().await {
@@ -440,6 +450,7 @@ async fn a_request_that_nobody_follows_ends() {
         place.asked(),
         events,
         turns,
+        &place.inbox,
         place.stop.subscribe(),
     );
     let end = timeout(PATIENCE, works).await.unwrap();
@@ -530,8 +541,16 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     };
     let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
     assert_eq!(end, How::Stopped { memory: None });
-    let [_, TurnEvent::Steered(taken), TurnEvent::ModelWait(ahead)] = &told[..] else {
-        panic!("{told:?}");
+    // What the engine took is kept at once.
+    let kinds = kinds(&told);
+    let told = &told[1..];
+    let [
+        TurnEvent::Steered(taken),
+        TurnEvent::Checkpoint(..),
+        TurnEvent::ModelWait(ahead),
+    ] = told
+    else {
+        panic!("{kinds:?}");
     };
     assert_eq!((*taken, *ahead), (0, Some(2)));
 }
@@ -893,4 +912,71 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
     assert!(matches!(end, How::Stopped { .. }), "{end:?}");
     assert_eq!(place.given(), ["q1"]);
     assert_eq!(place.results(), [("q1".to_owned(), String::new())]);
+}
+
+#[tokio::test]
+async fn work_that_runs_hears_of_a_stop_while_the_engine_can_still_keep_it() {
+    // The work ends once it is told to, and the engine waits for what became of it.
+    let engine = [
+        calls("q1", "web_search", 0),
+        r#"say '"type": "event", "event": {"type": "context", "used": 5, "window": 10}'
+        while take; do
+            case "$line" in *'"tool_result"'*) break ;; esac
+        done
+        say '"type": "finish", "outcome": "stopped", "turn": {"request": "When?", "reply": ""}'"#
+            .to_owned(),
+    ];
+    let waits = SEARCHES.replace(
+        "\"text\": \"High at noon.\", \"origin\": \"web\"}}\\n' \"$id\"",
+        "\"text\": \"\", \"origin\": \"own\"}}\\n' \"$(read -r line; echo \"$id\")\"",
+    );
+    assert_ne!(waits, SEARCHES);
+    let place = Place::with(&engine.concat(), &waits, r#"{"content": ""}"#).await;
+    let asked = TurnAsked {
+        is_owner: true,
+        ..place.asked()
+    };
+    let (end, _) = place.ends(asked, Some("context")).await;
+    let How::Stopped { memory: Some(_) } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(place.results(), [("q1".to_owned(), String::new())]);
+}
+
+#[tokio::test]
+async fn words_that_are_added_count_once_the_engine_took_them() {
+    let engine = format!(
+        r#"take; take
+        say '"type": "steered", "ids": ["1"]'
+        say '"type": "steered", "ids": ["2", "3", "4"]'
+        {DONE}"#
+    );
+    let place = Place::new(&engine).await;
+    for (id, text) in [("a", "In metres."), ("b", "And low water?")] {
+        let (id, text) = (id.to_owned(), text.to_owned());
+        assert!(place.inbox.add(crate::runs::inbox::Steer { id, text }));
+    }
+    let (end, told) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let heard = place.heard();
+    let steers = heard.iter().filter(|line| line["type"] == "steer");
+    let steers: Vec<_> = steers.map(|line| (&line["id"], &line["text"])).collect();
+    let sent = [("1", "In metres."), ("2", "And low water?")];
+    let sent = sent.map(|(id, text)| (json!(id), json!(text)));
+    assert_eq!(steers, [(&sent[0].0, &sent[0].1), (&sent[1].0, &sent[1].1)]);
+    let taken = told.iter().filter_map(|event| match event {
+        TurnEvent::Steered(count) => Some(json!(count)),
+        TurnEvent::Checkpoint(kept, _) => Some(kept["steers"].clone()),
+        _ => None,
+    });
+    assert_eq!(
+        taken.collect::<Vec<_>>(),
+        [
+            json!([]),
+            json!(1),
+            json!(["In metres."]),
+            json!(2),
+            json!(["In metres.", "And low water?"]),
+        ]
+    );
 }

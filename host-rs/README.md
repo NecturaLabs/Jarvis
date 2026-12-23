@@ -44,13 +44,14 @@ Holds Jarvis Web's address in front of the Python server
 | `socket.rs` | WebSocket frames: messages in, texts out |
 | `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
 | `api/sites.rs`, `store/sites.rs` | Hosted sites: what their owner sees and changes, and the pages everyone else gets |
+| `api/releases.rs`, `release/` | Making a site and its releases: reading a page as Python's `html.parser` does, taking its files from the workspace, and putting what it needs into it |
 | `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over `link::Talk` |
 | `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
 | `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
-| `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
+| `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
@@ -80,7 +81,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-web/src/client.rs`, `wire.rs` | HTTP/1.1 and HTTP/2, TLS, names and sockets |
 | `tools-web/src/proxy.rs` | The only way out of a download's sandbox: public addresses, a credential and one count of bytes |
 | `tools-web/src/body.rs` | A body up to its limit, decompressed |
-| `tools-web/src/page.rs` | One page or picture, a checked redirect at a time, and cookies |
+| `tools-web/src/page.rs` | One page, picture or file, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
 | `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
 | `tools-spotify/src/lib.rs` | `Spotify::call`, one step of one operation, and what an account's calls share |
@@ -110,6 +111,8 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `gate/src/web/check.rs`, `words.rs` | The check of what the user's words allow in a web chat: what the model is asked, and its answer bound to those words |
 | `gate/src/web/allow.rs`, `instruction.rs` | An edit, a command or a standing instruction held to them |
 | `gate/src/wire.rs` | A call as Python tells it, also for the comparison in use (`[tools] gate`); what cannot be read is refused |
+| `tools-about/src/lib.rs`, `about.rs` | `call`, one call about Jarvis itself, and what it says of how it is set up. `Web` is all that Jarvis Web is told |
+| `tools-about/src/files.rs`, `hide.rs` | Jarvis's own settings files, a fixed list by name, and what is left out of them |
 | `tools-guides/src/lib.rs` | `call`, one call about the guides the model reads: all of them, their list in the prompt, or a part of one |
 | `tools-guides/src/shipped.rs`, `own.rs`, `plugins.rs`, `market.rs`, `omarchy.rs` | The four kinds: Jarvis's own, the user's, the enabled plugins' with the marketplaces that list them, and Omarchy's |
 | `tools-guides/src/opened.rs`, `front.rs`, `json.rs` | Folders and files opened without following a link, a guide's head, and JSON as Python takes it |
@@ -168,7 +171,7 @@ raise `PROTOCOL` and the number in `contracts/doctor.json`, which Python reads, 
 and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
-`desktop.json`, `processes.json`, `schedule.json` and `skills.json`. The `tools-` libraries and
+`desktop.json`, `processes.json`, `schedule.json`, `about.json` and `skills.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
@@ -178,15 +181,23 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. The script
 [`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
-that name, starts it, and starts Python where it cannot run. `update` and `restart` always go to Python there, so
+that name, starts it, and starts Python where there is none. `update` and `restart` always go to Python there, so
 that a broken program never keeps an install from being mended.
-It starts the program only when that says its version within two seconds, and only in the `.venv` of a checkout: the
-checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
+It starts the program only in the `.venv` of a checkout: the checkout, the program and every folder between them belong to
+the user, and no one else, a group included, may write there.
+
+The program must also be the one that was put there, by the `SHA256SUMS` beside it. Where it is not, the script starts
+nothing, says to run `install.sh --programs` and ends with 127, for which systemd does not start a service again. A program
+that was found whole is noted in `.whole` beside it, with its size, inode and times and the start of the PC, and read again
+once one of them changed. A build without sums, such as one that Cargo made in the checkout, has to say its version within
+two seconds instead, and Python takes over when it does not. So does one on a PC whose `sha256sum` cannot run.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
   journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload` and `doctor`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+- `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
+  --programs` asks it of a whole build that is kept beside a damaged one.
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
   ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
