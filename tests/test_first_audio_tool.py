@@ -25,6 +25,7 @@ from test_first_audio_timing import (
 from jarvis import agent as agent_module
 from jarvis import config
 from jarvis.agent import Agent
+from jarvis.agent.constants import LOST
 from jarvis.audit import AuditLog
 from jarvis.model import ModelError
 from jarvis.operations import Registry
@@ -434,3 +435,27 @@ def test_a_key_file_that_is_not_private_refuses_without_showing_the_key(
     )
     assert code == 2
     assert "test-key" not in capsys.readouterr().err
+
+
+def test_an_engine_that_cannot_be_used_is_a_refusal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = first_audio.main(
+        ["--engine", str(tmp_path / "jarvis-engine")],
+        connector=lambda _cfg: pytest.fail("the model is asked for nothing"),
+    )
+
+    assert code == first_audio.EXIT_REFUSED
+    assert "jarvis-engine" in capsys.readouterr().err
+
+
+def test_a_request_the_engine_lost_is_a_failure() -> None:
+    audit = AuditLog(None)
+
+    assert first_audio.failure("The owls sleep.", audit) is None
+    assert first_audio.failure(LOST, audit) == "the engine did not answer"
+    assert first_audio.failure("That needed more steps than one request may take.", audit) == (
+        "ran out of steps"
+    )
+    audit.record("engine_lost")
+    assert first_audio.failure("Half an", audit) == "the engine did not answer"

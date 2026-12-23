@@ -66,9 +66,12 @@ def _carried(turn: TurnState, before: TurnState | None, web_cap: int) -> None:
     puts the actions after it behind a yes. The words typed into it come along; they were
     audited and counted as the owner's own the first time. What it called and looked up is
     remembered with the request, though the new mode's model starts its own calls afresh.
+    A request that PC audio began and the owner took over stays the owner's.
     """
     if before is None:
         return
+    turn.foreign = turn.foreign and before.foreign
+    turn.pc_words += before.pc_words[1:]  # the first are the request's own, which it has
     if web_cap:
         _carry_files(turn, before, web_cap)
     turn.earlier = [*before.earlier, *before.actions]
@@ -243,6 +246,7 @@ class Agent(AgentSteps):
                 noted=noted,
                 hushed=hooks.hushed,
                 making_sound=hooks.making_sound,
+                tell=self._told,
                 pc_overlap=bool(hooks.pc_overlap) and not foreign,
             ) as request,
             self._audit.watching(hooks.recorded),

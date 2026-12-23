@@ -1,6 +1,6 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
-use jarvis_contracts::{LIMITS, TEXTS};
-use jarvis_local::{Folders, ProfileDir, auditlog};
+use jarvis_contracts::{LIMITS, TEXTS, folders::Folders};
+use jarvis_local::{ProfileDir, auditlog};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use std::{
@@ -62,16 +62,11 @@ impl Profile {
         os: &str,
         lookup: impl Fn(&str) -> Option<PathBuf>,
     ) -> Result<Self, String> {
-        // Windows has no folder of its own for caches, so there it stands in the client's.
-        let cache = lookup("XDG_CACHE_HOME").filter(|folder| folder.is_absolute());
-        let in_state = os == "windows" && cache.is_none();
-        let user = Folders::of(home, os, lookup);
-        let (config, state) = (user.config.join("jarvis"), user.state.join("jarvis"));
-        let cache = if in_state {
-            state.join("Cache")
-        } else {
-            user.cache.join("jarvis")
-        };
+        let Folders {
+            config,
+            state,
+            cache,
+        } = Folders::of(home, os, lookup);
         let settings = load(&config)?;
         Ok(Self {
             config,
@@ -231,6 +226,18 @@ impl Profile {
     }
     pub fn enabled(&self, section: &str, key: &str) -> bool {
         self.setting(section, key).and_then(Item::as_bool) == Some(true)
+    }
+    /// The apps in which callers may talk to Jarvis. None while that is off.
+    pub fn callers_apps(&self) -> Vec<String> {
+        if !self.enabled("pc_audio", "enabled") {
+            return vec![];
+        }
+        let apps = self.setting("pc_audio", "apps").and_then(Item::as_array);
+        let names = apps.into_iter().flatten();
+        names
+            .filter_map(|name| Some(name.as_str()?.trim().to_owned()))
+            .filter(|name| !name.is_empty())
+            .collect()
     }
     pub fn effort(&self) -> &str {
         self.text("client", "effort", "high")
@@ -483,6 +490,30 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
             }
         }
     }
+    if let Some(calls) = settings.get("pc_audio") {
+        let calls = calls.as_table_like().ok_or("Invalid pc_audio table")?;
+        validate_keys(calls, "pc_audio.", "pc_audio_fields")?;
+        if calls.get("enabled").is_some_and(|item| !item.is_bool()) {
+            return Err(validation(
+                "pc_audio.enabled",
+                "bool_type",
+                "Input should be a valid boolean",
+            ));
+        }
+        let names = |item: &Item| {
+            let list = item.as_array()?;
+            list.iter()
+                .all(|name| name.as_str().is_some_and(app_name))
+                .then_some(())
+        };
+        if calls.get("apps").is_some_and(|item| names(item).is_none()) {
+            return Err(validation(
+                "pc_audio.apps",
+                "value_error",
+                "Value error, pc_audio.apps must be a list of app names, such as [\"discord\"]",
+            ));
+        }
+    }
     let Some(client) = settings.get("client") else {
         return Ok(None);
     };
@@ -544,6 +575,10 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
             &format!("Value error, {error}"),
         )
     })
+}
+
+fn app_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 100 && !name.chars().any(char::is_control)
 }
 
 fn validate_keys(

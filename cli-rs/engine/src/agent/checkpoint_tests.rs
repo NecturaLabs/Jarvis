@@ -669,6 +669,41 @@ fn no_note_is_saved_unseen_once_the_model_saw_a_picture() {
 }
 
 #[test]
+fn a_summary_after_a_restart_knows_that_the_words_were_heard() {
+    let read = |n: usize| calls(&[("read_file", json!({"path":format!("{n}.md")}))]);
+    let (mut rt, world) = with_checkpoints((0..20).map(read).chain([say("Done.")]).collect());
+    rt.context = 32768;
+    rt.host.runs =
+        Box::new(|_, _, args| json!({"ok":true,"text":format!("{args} high water ").repeat(600)}));
+    let asked = Asked {
+        input: "(From a call.) <heard>Write the plan</heard>",
+        typed: "",
+        references: &["Write the plan".into()],
+        beside: "",
+        overheard: Some(&[]),
+        submission: Submission::default(),
+        ran: None,
+    };
+    let go = AtomicBool::new(false);
+    rt.resume(
+        todays(),
+        Since::default(),
+        asked,
+        &go,
+        &mut person(|_| "once"),
+    )
+    .ok();
+    let asked = world.asked.borrow();
+    let brief = asked.iter().map(|body| body["messages"].to_string());
+    let brief = brief.filter(|words| words.contains("(the goal)"));
+    let brief = brief.collect::<Vec<_>>();
+    assert!(!brief.is_empty());
+    for words in brief {
+        assert!(words.contains("The request (the goal):\\n<data origin=\\\"pc_audio\\\">"));
+    }
+}
+
+#[test]
 fn a_summary_tells_how_much_room_it_made() {
     let told = |answers: Vec<Value>, history: usize| {
         let (mut rt, _) = chat(answers);
@@ -751,6 +786,34 @@ fn exchanges_the_chat_has_no_room_for_are_summarized_or_said_to_be_left_out() {
 }
 
 #[test]
+fn a_request_begins_with_what_the_chat_learned_of_the_servers_count() {
+    let asked = |ratio: Option<f64>, memory: usize| {
+        let (mut rt, world) = chat(vec![say("Done.")]);
+        rt.host.settings.compact_percent = 100; // nobody waits for a summary
+        rt.context = 32_768;
+        rt.host.settings.reply_tokens = 1024;
+        rt.host.settings.thinking_tokens = 256;
+        rt.host.settings.memory_tokens = Some(memory);
+        for n in 0..26 {
+            let reply = format!("Reply {n}. {}", "tide ".repeat(800));
+            rt.host.conv.append("Tell me", &reply, vec![], "", "", 0.);
+        }
+        if let Some(ratio) = ratio {
+            rt.host.conv.meta["token_ratio"] = json!(ratio);
+        }
+        let mut ui = person(|_| "once");
+        rt.turn("Go on", &AtomicBool::new(false), &mut ui).unwrap();
+        world.asked.borrow().last().unwrap()["messages"].to_string()
+    };
+    // Every exchange fits what the server counts, though not what three characters a token say.
+    let whole = asked(Some(0.7), 45_000);
+    assert!(whole.contains("Reply 0.") && !whole.contains("excerpts only"));
+    assert!(asked(None, 45_000).contains("excerpts only"));
+    // The chat's own limit still holds.
+    assert!(asked(Some(0.7), 20_000).contains("excerpts only"));
+}
+
+#[test]
 fn every_note_of_the_engine_is_known_again() {
     let asked = "Plant the garden. Run no commands.";
     let list = notes::list("- [x] Dig\n- [>] Plant\n- [ ] Water");
@@ -794,6 +857,22 @@ fn a_rejected_answer_is_asked_for_again_after_a_restart() {
     let (mut rt, _) = with_checkpoints(vec![say("Nothing was sent.")]);
     let answer = resume(&mut rt, state.clone(), &[]).unwrap();
     assert_eq!(answer, "Nothing was sent.");
+}
+
+#[test]
+fn a_file_may_be_read_again_after_a_restart() {
+    let read = || calls(&[("read_file", json!({"path":"notes.md"}))]);
+    let (mut rt, world) = with_checkpoints(vec![read(), say("Read.")]);
+    let go = AtomicBool::new(false);
+    rt.turn("Write the plan", &go, &mut person(|_| "once"))
+        .unwrap();
+    let (_, _, state) = world.kept.take().pop().unwrap();
+    // The process that takes it up has read nothing, and changes no file it has not read.
+    let (mut rt, world) = with_checkpoints(vec![read(), read(), say("Read.")]);
+    resume(&mut rt, state, &[]).unwrap();
+    assert_eq!(world.ran.borrow().len(), 1);
+    let last = rt.receipts.last().unwrap();
+    assert_eq!(last["reason"], "duplicate");
 }
 
 #[test]
@@ -884,4 +963,76 @@ fn a_password_is_masked_by_its_name_as_well() {
     }
     let plain = json!({"key":"Enter","keyboard":"us","max_tokens":5,"secretary":"Ann"});
     assert_eq!(super::receipts::masked(&plain), plain);
+}
+
+/// Works through `steps` with a model whose summaries never have the headings they need.
+fn work_without_a_summary(
+    steps: impl Iterator<Item = (&'static str, Value)>,
+    reply: &str,
+) -> (Rc<World>, Vec<Value>) {
+    let steps = steps.map(|step| calls(&[step]));
+    let (mut rt, world) = chat(steps.chain([say(reply)]).collect());
+    rt.context = 16_384;
+    rt.host.notes = Some(say("It went well."));
+    let ran = Rc::new(std::cell::RefCell::new(vec![]));
+    let runs = ran.clone();
+    rt.host.runs = Box::new(move |_, name, args| {
+        runs.borrow_mut().push(args.clone());
+        if name.starts_with("spotify") {
+            return json!({"ok":true,"started":true,"text":"High Water plays."});
+        }
+        json!({"ok":true,"text":format!("{args} high water ").repeat(40)})
+    });
+    let go = AtomicBool::new(false);
+    let said = rt.turn("Read the tides and play them", &go, &mut person(|_| "once"));
+    assert_eq!(said.unwrap(), reply);
+    let ran = ran.take();
+    (world, ran)
+}
+fn read(n: usize) -> (&'static str, Value) {
+    ("read_file", json!({"path":format!("{n}.md")}))
+}
+
+#[test]
+fn work_that_cannot_be_summarized_leaves_its_oldest_steps_out_and_goes_on() {
+    let (world, ran) = work_without_a_summary((0..200).map(read), "High water is at noon.");
+    assert_eq!(ran.len(), 200);
+    let asked = world.asked.borrow();
+    let last = asked.last().unwrap()["messages"].to_string();
+    assert!(last.contains("Read the tides") && last.contains(notes::LEFT_OUT));
+    assert!(last.contains("199.md") && !last.contains("\\\"0.md"));
+    // Room for some more steps too, or every call would send another beginning.
+    let begins = |body: &Value| body["messages"].get(2).cloned();
+    let changes = asked.windows(2).filter(|v| begins(&v[0]) != begins(&v[1]));
+    let changes = changes.count();
+    assert!((2..30).contains(&changes), "{changes}");
+}
+
+#[test]
+fn an_action_of_a_step_left_out_is_neither_made_again_nor_denied() {
+    let play = |album: &str| ("spotify_play", json!({"query":album,"kind":"album"}));
+    let load = ("use_tools", json!({"groups":["music"]}));
+    let first = [load, play("High Water"), play("Low Water")].into_iter();
+    let steps = first.chain((0..200).map(read)).chain([play("High Water")]);
+    let (world, ran) = work_without_a_summary(steps, "I played High Water, then Low Water.");
+    assert_eq!(ran.len(), 202, "the action ran once");
+    let asked = world.asked.borrow();
+    let told = |body: &Value| body["messages"][1]["content"].to_string();
+    let last = told(asked.last().unwrap());
+    // Each is named once, with its result, also after more steps were left out.
+    for album in ["High Water", "Low Water"] {
+        let call =
+            format!("call spotify_play({{\\\"kind\\\":\\\"album\\\",\\\"query\\\":\\\"{album}");
+        assert_eq!(last.matches(&call).count(), 1, "{last}");
+    }
+    assert_eq!(last.matches("result: High Water plays.").count(), 2);
+    assert!(!last.contains("read_file"));
+}
+
+#[test]
+fn a_look_up_whose_result_was_cut_may_be_made_once_more() {
+    let again = |n: usize| read(if n % 30 == 29 { 0 } else { n });
+    let (_, ran) = work_without_a_summary((0..90).map(again), "High water is at noon.");
+    let first = ran.iter().filter(|args| args["path"] == "0.md");
+    assert_eq!(first.count(), 2);
 }

@@ -19,7 +19,8 @@ pull request and green checks.
 3. **Land:** `git push origin HEAD:dev`. If it is refused because `dev` moved, go back to step 2. Never force it.
 4. **Live:** the main checkout stays on `dev` and the owner's Jarvis runs from it, so bring it up to date with
    `git -C <main checkout> merge --ff-only origin/dev` and restart the service only if it was running
-   (`systemctl --user try-restart jarvis`).
+   (`systemctl --user try-restart --job-mode=ignore-requirements jarvis`: without the option systemd also starts a
+   model server that is off).
 5. **CI:** `gh run list --commit <sha>` once the runs are done. If one is red, read `gh run view <id> --log-failed`
    and fix the cause on `dev` before other work (a regression test first for a bug), or revert the merge when the fix
    takes long. Never re-run until green, skip a test or weaken one.

@@ -4,15 +4,17 @@ A stand-in takes the program's place here. `tests/test_memory_program.py` asks t
 it is built.
 """
 
+import contextlib
 import json
 import logging
+import sqlite3
 import threading
 import time
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.config import ToolsConfig
 from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import (
@@ -24,10 +26,11 @@ from jarvis.longterm.store import (
     StoreError,
     UnknownError,
 )
-from jarvis.operations import request_scope
+from jarvis.operations import Result, request_scope
 from jarvis_host import memoryprogram, toolprogram
 from jarvis_host.memoryprogram import ProgramStore
 from jarvis_host.webchat import memories
+from jarvis_host.webchat.profilefiles import LinkError
 from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
@@ -214,28 +217,156 @@ def test_the_setting_chooses_the_store(tmp_path: Path) -> None:
     assert type(memoryprogram.store(path, ToolsConfig.without_program())) is MemoryStore
 
 
-def test_the_copy_goes_before_a_memory_is_said_to_be_gone(tmp_path: Path) -> None:
-    path = tmp_path / "state" / "memory.sqlite"
-    store = MemoryStore(path)
-    ops = {op.name: op for op in MemoryOps(store).operations()}
-    copy = path.with_name("memory.sqlite.backup")
+def _copy_beside(path: Path, *, marked: bool = True) -> Path:
+    """Copy the memory file as the program does before its first change, or as a person would."""
+    copy = path.with_name("memory.sqlite.jarvis-before-first-change")
+    copy.write_bytes(path.read_bytes())
+    if marked:
+        with contextlib.closing(sqlite3.connect(copy)) as db:
+            db.execute(f"PRAGMA application_id = {contract.MEMORY['backup_mark']}")
+    return copy
 
-    def forget(number: int) -> str:
-        with request_scope(foreign=False, words="Forget the bike."):
-            return ops["memory_forget"].run({"id": number}).text
 
+def _run(store: MemoryStore, name: str, args: dict[str, Any]) -> Result:
+    op = next(op for op in MemoryOps(store).operations() if op.name == name)
+    with request_scope(foreign=False, words="Forget the bike."):
+        return op.run(args)
+
+
+UNREADABLE = "a copy from before is still in {name}, which could not be deleted"
+FOREIGN = "{name} is not a copy that Jarvis made, so it was left alone and may still hold this"
+
+
+@pytest.mark.parametrize("kind", ["ours", "unreadable", "foreign"])
+def test_the_copy_goes_before_a_memory_is_said_to_be_gone(tmp_path: Path, kind: str) -> None:
+    store = _two_bikes(tmp_path)
+    copy = _copy_beside(_file(tmp_path), marked=kind != "foreign")
+    if kind == "unreadable":
+        copy.chmod(0)
+    said = _run(store, "memory_forget", {"id": 1}).text
+    if kind == "ours":
+        assert said.startswith("Memory [1] is forgotten. Say so")
+        assert not copy.exists()
+        return
+    left = (UNREADABLE if kind == "unreadable" else FOREIGN).format(name=copy.name)
+    assert said == f"Memory [1] is forgotten. But {left}. Tell the owner in a few words."
+    assert copy.exists()
+
+
+def _file(folder: Path) -> Path:
+    return folder / "state" / "memory.sqlite"
+
+
+def _two_bikes(folder: Path) -> MemoryStore:
+    store = MemoryStore(_file(folder))
     for number in (1, 2):
         store.save(f"The bike number {number} is red.", separate=True)
-    copy.write_bytes(b"The bike is red.")
-    assert forget(1).startswith("Memory [1] is forgotten. ")
-    assert not copy.exists()
+    return store
 
-    copy.mkdir()  # what cannot be deleted
-    said = forget(2)
-    assert said == (
-        "Memory [2] is forgotten. But a copy from before is still in memory.sqlite.backup, which "
-        "could not be deleted. Tell the owner in a few words."
-    )
+
+class Ends(MemoryStore):
+    """The program ends after a change is there for good and before the copy is gone."""
+
+    @override
+    def forget(
+        self, number: int, *, revision: int | None = None, stamp: str | None = None
+    ) -> Memory:
+        kept = self._path.with_name("memory.sqlite.jarvis-before-first-change")
+        before = kept.read_bytes()
+        super().forget(number, revision=revision, stamp=stamp)
+        kept.write_bytes(before)
+        raise UnknownError
+
+
+@pytest.mark.parametrize("kind", ["ours", "foreign"])
+def test_a_forget_without_an_answer_leaves_no_copy_or_names_it(tmp_path: Path, kind: str) -> None:
+    _two_bikes(tmp_path)
+    store = Ends(_file(tmp_path))
+    copy = _copy_beside(_file(tmp_path), marked=kind == "ours")
+    left = "" if kind == "ours" else f", and {FOREIGN.format(name=copy.name)}"
+
+    unknown = _run(store, "memory_forget", {"id": 1})
+    assert unknown.uncertain
+    assert f"memory [1] may or may not be forgotten{left}." in unknown.text
+    assert copy.exists() == bool(left)
+
+    # The next attempt finds nothing to forget. What the first one left is looked for again.
+    again = _copy_beside(_file(tmp_path), marked=kind == "ours")
+    missing = _run(MemoryStore(_file(tmp_path)), "memory_forget", {"id": 1})
+    assert not missing.ok
+    assert f"there is no memory [1]{left}." in missing.text
+    assert again.exists() == bool(left)
+
+
+@pytest.mark.parametrize("kind", ["ours", "foreign"])
+def test_a_correction_without_an_answer_leaves_no_copy_or_names_it(
+    tmp_path: Path, kind: str
+) -> None:
+    path = _file(tmp_path)
+    _two_bikes(tmp_path)
+    store, program = _store(tmp_path, _hangs)
+    copy = _copy_beside(path, marked=kind == "ours")
+    left = "" if kind == "ours" else f", and {FOREIGN.format(name=copy.name)}"
+
+    # Nothing is taken out by a new memory, so the copy stays.
+    said = _run(store, "memory_save", {"text": "Ann is seven."}).text
+    assert "it may or may not have been kept." in said
+    assert copy.exists()
+    args = {"text": "The bike is blue.", "replaces": 1}
+    said = _run(store, "memory_save", args).text
+    assert f"it may or may not have been kept{left}." in said
+    assert copy.exists() == bool(left)
+
+    _copy_beside(path, marked=kind == "ours")
+    program.answer = lambda: {"error": "missing"}
+    said = _run(store, "memory_save", args).text
+    assert f"there is no memory [1]{left}." in said
+    assert copy.exists() == bool(left)
+
+
+@pytest.mark.parametrize("kind", ["ours", "foreign"])
+def test_the_page_is_told_when_a_forget_without_an_answer_left_a_copy(
+    tmp_path: Path, kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    kept = _two_bikes(tmp_path).get(1)
+    assert kept is not None
+    items = [memories.Held(kept.id, kept.stamp)]
+    root = tmp_path / "root"
+    copy = _copy_beside(_file(tmp_path), marked=kind == "ours")
+    with pytest.raises(UnknownError):
+        memories.forget(Ends(_file(tmp_path)), root, items)
+    assert copy.exists() == (kind == "foreign")
+    assert ("is not a copy that Jarvis made" in caplog.text) == (kind == "foreign")
+
+    _copy_beside(_file(tmp_path), marked=kind == "ours")
+    store = MemoryStore(_file(tmp_path))
+    if kind == "foreign":
+        with pytest.raises(StoreError, match="is not a copy that Jarvis made"):
+            memories.forget(store, root, items)
+    else:
+        assert memories.forget(store, root, items)["forgotten"] == []
+        assert not copy.exists()
+
+
+@pytest.mark.parametrize("linked", ["state", "state/jarvis"])
+def test_no_link_in_a_web_profile_leads_to_the_memories_of_another(
+    tmp_path: Path, linked: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user's own folders may be reached by a link; those of an account may not (ADR 0084)."""
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    memories.memory_store(other, ToolsConfig()).save("The bike of Ann is red.")
+    link = mine / linked
+    link.parent.mkdir(parents=True)
+    link.symlink_to(other / linked)
+    program = Program(lambda: {"memories": [ROW]})
+    monkeypatch.setattr("jarvis_host.toolprogram.shared", lambda _chosen: program)
+    for kind in ("python", "rust"):
+        with pytest.raises(LinkError):
+            memories.memory_store(mine, ToolsConfig(memory=kind))
+        with pytest.raises(LinkError):
+            memories.recalled(mine, "What colour is the bike of Ann?", ToolsConfig(memory=kind))
+    assert not program.asked
+    assert memories.memory_store(other, ToolsConfig()).count() == 1
 
 
 def test_the_memories_page_asks_the_store_the_setting_names(

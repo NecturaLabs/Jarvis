@@ -395,8 +395,11 @@ class Conversation:
             shed += 1
         return shed
 
-    def drop_to_fit(self) -> int:
+    def drop_to_fit(self, *, spare: bool = False) -> int:
         """Shed work, drop the oldest turns, then the summary, until it fits; return drops.
+
+        With `spare` it drops down to `SHED_TO` of the budget at once, though not the latest turns
+        that fit, so the next requests begin like this one and the server reuses what it read.
 
         The latest turn is never dropped: one too big alone (a long paste) is cut to fit, where
         its bulk is, so the follow-up still knows what was just said. Only the turns dropped
@@ -404,7 +407,10 @@ class Conversation:
         """
         self.shed_work(self.budget)
         dropped = 0
-        while len(self.turns) > 1 and self.over_budget():
+        room = int(self.budget * SHED_TO) if spare and self.over_budget() else self.budget
+        while len(self.turns) > 1 and (
+            self.over_budget() or (len(self.turns) > KEEP_RECENT and self.cost() > room)
+        ):
             del self.turns[0]
             dropped += 1
         if self.over_budget():

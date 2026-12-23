@@ -1,7 +1,8 @@
 //! Inspect and edit the client's own long-term memory: the words of `jarvis memory`.
 use crate::{Profile, Reply, storage};
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::Args;
+use jarvis_local::ProfileDir;
 use jarvis_memory::{Error, Memory as Kept, New, Read, Saved, Store, rules};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
@@ -167,6 +168,14 @@ impl Memory {
                 2,
                 "FAIL --topics goes with correct  -> jarvis memory correct 12 \"...\" --topics \"a, b\"",
             ));
+        }
+        // The store would go through a link to the folder. This program keeps nothing behind one, its
+        // audit log neither, so a memory would be gone with no record of it.
+        match ProfileDir::open(&p.state, false) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                bail!("its folder is a link, is behind one or cannot be opened ({error})")
+            }
+            _ => {}
         }
         if matches!(self.action.as_str(), "list" | "search") {
             return self.list(Store::new(path));

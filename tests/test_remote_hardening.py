@@ -42,6 +42,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
+
+
 def _listing(_request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"data": [LISTED]})
 
@@ -618,11 +621,19 @@ def _waited_for(calls: list[tuple[str, ...]]) -> tuple[str, ...]:
     return ready
 
 
-@pytest.mark.parametrize(("remote", "waits_for_strata"), [(True, False), (False, True)])
-def test_the_update_waits_for_strata_only_when_strata_is_local(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, remote: bool, waits_for_strata: bool
+@pytest.mark.parametrize(
+    ("remote", "ran", "waits_for_strata"),
+    [(True, False, False), (False, True, True), (False, False, False)],
+)
+def test_the_update_waits_for_strata_only_when_strata_is_local_and_ran(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    remote: bool,
+    ran: bool,
+    waits_for_strata: bool,
 ) -> None:
-    calls = _update_calls(monkeypatch, strata_unit_active=False)
+    calls = _update_calls(monkeypatch, strata_unit_active=ran)
     checkout = update.Checkout(tmp_path, "main", "origin")
     action = update.Apply(checkout, "a" * 40, "b" * 40, remote=remote)
 
@@ -781,7 +792,7 @@ def test_the_key_never_reaches_logs_audit_or_error_text(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    cfg = _remote()
+    cfg = _remote().model_copy(update={"agent": PYTHON})
     config.save(cfg)
     services.write_remote_key(cfg, SENTINEL)
 

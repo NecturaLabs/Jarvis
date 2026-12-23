@@ -4,7 +4,12 @@
 //! let in by the computer's sign-in and by how its account stands now.
 
 mod calls;
+pub mod chat;
+mod messages;
 pub mod model;
+mod reports;
+mod trust;
+mod words;
 
 use std::{sync::atomic::AtomicBool, time::Duration};
 
@@ -15,18 +20,29 @@ use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
-use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience};
+use super::{
+    Answer, Api, Asked, Halt, LARGEST_BODY as LARGEST_SMALL, MAINTENANCE, Route, Said, files,
+    room::Patience,
+};
 use crate::{store::devices::Holder, told};
+
+pub(super) use reports::whole as with_report;
 
 const PREFIX: &str = "/gateway/v1/";
 pub const USAGE: &str = "/gateway/v1/usage";
 const MODELS: &str = "/gateway/v1/models";
+pub const CHAT: &str = "/gateway/v1/chat/ws";
 const COMPLETIONS: &str = "/gateway/v1/chat/completions";
 pub const DELETE_IF_CURRENT: &str = "/gateway/v1/workspace/delete-if-current";
 /// A file of 50 MB as Base64, and what is around it.
 pub const LARGEST_BODY: usize = 68 * 1024 * 1024;
-/// Bytes a second that a slow line still sends.
-const SLOWEST: usize = 128 * 1024;
+/// A conversation with its pictures.
+pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
+    .at("model_call")
+    .at("bytes")
+    .whole();
+const SITES_UPDATE: &str = "/gateway/v1/sites/update";
+const SITES_DELETE: &str = "/gateway/v1/sites/delete";
 const NO_CALL: &str = "invalid_request";
 const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
@@ -60,10 +76,9 @@ pub fn is_call(path: &str) -> bool {
 /// The most bytes a request for `path` may send.
 pub fn largest_body(path: &str) -> usize {
     if is_call(path) {
-        jarvis_contracts::LIMITS
-            .at("model_call")
-            .at("bytes")
-            .whole()
+        LARGEST_CALL
+    } else if matches!(path, SITES_UPDATE | SITES_DELETE) {
+        LARGEST_SMALL
     } else {
         LARGEST_BODY
     }
@@ -72,10 +87,11 @@ pub fn largest_body(path: &str) -> usize {
 /// How long to wait for a body of `length` bytes. A model call may pause for longer.
 pub fn patience(path: &str, length: usize) -> Patience {
     let (least, pause) = if is_call(path) { (60, 60) } else { (15, 5) };
-    Patience {
-        whole: Duration::from_secs(least + (length / SLOWEST) as u64),
-        pause: Duration::from_secs(pause),
-    }
+    Patience::for_length(
+        length,
+        Duration::from_secs(least),
+        Duration::from_secs(pause),
+    )
 }
 
 /// What is said to a body that is no model call, or does not come.
@@ -105,13 +121,16 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "usage") => Api::own_usage,
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
-        (true, "chat/completions") => |_, _, _| Err(Halt::HandOn),
+        (true, "chat/completions") | (false, "chat/ws") => |_, _, _| Err(Halt::HandOn),
+        (false, "sites") => Api::sites,
+        (true, "sites/update") => Api::change_site,
+        (true, "sites/delete") => Api::delete_site,
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
-        (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
+        (false, "workspace/file") => Api::file_with_report,
         (false, "workspace/download") => Api::download,
-        (true, "workspace/create") => Api::create_file,
-        (true, "workspace/update") => Api::update_file,
-        (true, "workspace/rename") => Api::rename_file,
+        (true, "workspace/create") => Api::create_or_build,
+        (true, "workspace/update") => Api::update_or_build,
+        (true, "workspace/rename") => Api::rename_no_page,
         (true, "workspace/delete" | "workspace/delete-if-current") => Api::delete_file,
         _ => return None,
     }))

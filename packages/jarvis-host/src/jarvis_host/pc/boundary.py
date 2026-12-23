@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import contract
 from jarvis.config import SYSTEM_FOLDER_NAMES, ConfigError, deny_pattern, workspace_refusal
+from jarvis.filedefaults import one_form
 from jarvis.operations import OperationError, OperationRefusedError
 from jarvis.policy import Origin
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
@@ -115,13 +116,16 @@ def _anchored(pattern: str, home: Path) -> str:
 def _starts_with(path: Path, pattern: str) -> bool:
     """Return whether a resolved path is what an absolute pattern names, or inside it."""
     depth = len(PurePosixPath(pattern).parts)
-    return len(path.parts) >= depth and fnmatch.fnmatch(str(Path(*path.parts[:depth])), pattern)
+    start = one_form(str(Path(*path.parts[:depth])))
+    return len(path.parts) >= depth and fnmatch.fnmatch(start, one_form(pattern))
 
 
 def _named(names: Iterable[str], patterns: Iterable[str]) -> bool:
     """Return whether one of the names matches one of the patterns, case-blind."""
-    folded = [name.casefold() for name in names]
-    return any(fnmatch.fnmatchcase(name, p.casefold()) for p in patterns for name in folded)
+    folded = [one_form(name).casefold() for name in names]
+    return any(
+        fnmatch.fnmatchcase(name, one_form(p).casefold()) for p in patterns for name in folded
+    )
 
 
 def credential_file(parts: Iterable[str]) -> bool:

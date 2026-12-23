@@ -33,12 +33,62 @@ could say what had changed.
   again in Python.
 - **A write that nobody waits for any more is not made late.** Python waits 60 seconds. It sends with each write the time
   after which the program must change nothing, 30 seconds on, by a clock that also runs while the program is stopped. The
-  program looks at it right before it adds to a file, makes one or puts one in another's place. So only a change that the
-  system had already begun can still come after Jarvis said that it may have been done.
+  program looks at it right before it makes a folder or a file, adds to a file or puts one in another's place. So only a
+  change that the system had already begun can still come after Jarvis said that it may have been done. A new file gets its
+  name once it is whole.
 - **A regular expression runs in a process of its own**, as in Python: the program starts itself again as
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
   for minutes without a step back. Each is read as Python reads it and written anew for the engine.
+- **Shell commands have a setting of their own**, `[tools] commands`, `python` by default. It covers `pc_shell` and
+  `run_command`. The words, the limits and the programs around a command are in `contracts/shell.json`, and the sandbox of
+  `run_command` is in `contracts/coding.json`. Python still decides whose request may run one and what is serious, binds the
+  folder that `pc_shell` starts in and names each scope.
+- **A command that goes on in the background ends with the program that keeps it**, as it ended with Jarvis before. In a
+  scope that outlives the program, a server could go on for hours after Jarvis was killed. When the program ends while
+  Jarvis goes on, `stop_command` says that the command ended with it.
+- **What the sandbox mounts is opened first, without following a link**, and given to `bwrap` by number, as in Python. The
+  standard library cannot hand an open file to a program under its own number and the workspace forbids `unsafe`, so
+  `command-fds` does it. The network fence is still the script for the system's `python3`; both sides read the same one.
+- **Nothing of a command goes on after Jarvis has given it up.** What `systemd-run` starts in the scope is first a line of
+  bash that waits. It says over a socket that it is there, and becomes the command only when the program tells it to. Right
+  before that the program looks whether the request was stopped, whether 10 seconds have passed (by the same clock as a
+  write) and whether Python has hung up. So a command that runs always has its scope, and whoever ends the scope ends the
+  command. When the program is killed first, the line of bash hears the end of the socket and never starts the command.
+  Killed later, the program takes the command with it (`setpriv --pdeathsig`), and Python ends the scope by its name, says
+  that what the command did is not known, and does not run it again. Before, a command that was stopped in its first
+  moments could go on in a scope that was made only after it had been "ended".
+- **A command in the background that is stopped while it starts ends, too, and is never said to run.** Python looks at the
+  stop once more after the program's answer. It is said to have ended only when its scope was seen to be gone. A stop that
+  comes later, after the answer "Started" and before the model has written its reply, does not end the command. The user
+  may then not hear of it, but the model reads it in the next request.
+- **One case is left**, in Python as well: when Jarvis is killed, in Rust when the program is killed with it, nobody ends
+  the scope of a `pc_shell` command. The shell itself is killed, but what it had started goes on until its time limit. A
+  `run_command` is killed with all that it started, as its sandbox ends with it. Python ties a command to itself with
+  `setpriv`, as the program does, and a line of `sh` then starts it only if Jarvis is still there.
+- **What is tied to its starter is tied to a thread**, not to the program: `bwrap --die-with-parent` and
+  `setpriv --pdeathsig` end a command with the thread that started it. So a command in the background is started by a
+  thread of its own, which stays as long as the command does, in Python as in Rust.
+- **A `run_command` begins only once its sandbox ends with Jarvis.** `bwrap` starts the sandbox's first process, which
+  ties itself to `bwrap` in its own time. The script of the network fence, which runs before the command, waits until that
+  is done and then looks whether that `bwrap` is still there. It hears so from a pipe whose writing end that `bwrap` alone
+  holds (`--json-status-fd`), and it leaves when the pipe has hung up. The script and the line of bash that makes the pipe
+  are in `contracts/coding.json`, so both languages do the same, and nothing new runs in the sandbox.
+- **The end of a scope is a kill and then a stop.** A scope whose launcher was killed as it was made holds nothing, and a
+  kill alone never ends that one.
+- **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
+  past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
+  command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.
+- **The list of running programs has a setting of its own**, `[tools] processes`, `python` by default. It covers
+  `find_processes` and `stop_process`. The program reads the processes and Hyprland's windows, says which of them are
+  never stopped, and stops one. Python still decides whose request may stop one, remembers which PIDs a request was
+  shown, and watches them.
+  The program is not Jarvis's own process, so it is told that one and counts itself as Jarvis, too. The words, the limits
+  and the names of what is never stopped are in `contracts/processes.json`.
+- **A process is stopped only as it was listed**, by its PID, its program and when it started. The program holds it by a
+  pidfd first, checks it while it is held and signals only what it holds, so a PID that another process got is never
+  signalled. It signals nothing later than 5 seconds after Python asked. A stop that got no answer is not made again:
+  Jarvis looks whether the process is gone, and else says that it may or may not have been told to stop.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences
@@ -50,18 +100,35 @@ could say what had changed.
 - **Bad:** two copies until Python's is removed. The web chat, the shell and the sites still use Python's boundary.
 - A few expressions differ. Rust also accepts a look-behind whose length varies, and it does not know `\N{…}`. The reason
   it gives for a wrong expression can be worded differently.
-- **To settle before `rust` becomes the default:** a few rare letters are judged differently.
+- A few rare letters are judged differently. This may be made one later, and does not hold back the switch to `rust`.
   - When case is ignored, `\w` and `\W` inside a set (`[\w-]`, `[^\W]`) take the combining Greek iota `U+0345` for a letter
     in Rust and not in Python. No other character differs there.
   - An expression in ASCII mode, `(?a)` or `(?a:…)`, that ignores case: Python pairs only ASCII letters. Rust also pairs `k`
     with the Kelvin sign `U+212A`, `s` with `ſ` (`U+017F`), `é` with `É`, and `[a-z]` with these and `İ` and `ı`.
   - In `(?a:…)`, but not after `(?a)`, Python's `\W`, `\S` and `\D` miss a character that is a letter, space or digit only
     outside ASCII, such as `é`. That is Python's own mistake, and Rust finds it.
+- A path that leads through more than 200,000 names and links is not followed to its end in Rust. It is refused when it is
+  opened and left out of a listing, which then says that there is more. Python follows it, however long that takes.
 - A listing that takes longer than a search may, 8 seconds, ends there in Rust and says that there is more. Python has no
   such end.
+
+## Added 2026-12-23: a fullscreen window's move
+
+`host-rs/tools-desktop` holds the tools for windows and programs, behind `[tools] desktop`. A fullscreen window is moved in
+three steps: out of fullscreen, to its place, and fullscreen again there. Between two steps the desktop can change.
+
+- **A request that ends between the steps does not stop them.** A window left half-way is worse than a move that nobody
+  waits for any more. No step is begun 25 seconds after the first, as the PC may have slept.
+- **What could harm does stop them:** a game that is fullscreen by then where the window is or goes, or below it. So does a
+  window that closed, as Hyprland may give its address to the next one. Jarvis then says how far it got, and that the
+  next one may have been changed: the window may have closed just before the last step was sent.
+- Each step is judged by the same list of windows that showed the step before as done, so nothing is looked at twice.
+  The programs and screens it is judged with are read before that list, so that no time is lost between it and the
+  step.
 
 ## Related
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
-- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/processes.py`

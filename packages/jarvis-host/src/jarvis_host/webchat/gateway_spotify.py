@@ -16,9 +16,17 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.config import SpotifyConfig
-from jarvis.operations import ArgumentError, OperationError, UncertainOutcomeError, validate_args
+from jarvis.contract import CALLERS
+from jarvis.operations import (
+    ArgumentError,
+    OperationError,
+    Result,
+    UncertainOutcomeError,
+    validate_args,
+)
 from jarvis.policy import Origin
 from jarvis_host.spotify.auth import authorize_callback, make_pkce
+from jarvis_host.spotify.errors import SpotifyError
 from jarvis_host.spotify.rustspotify import save_callback, spotify_ops
 from jarvis_host.webchat import gateway_workspace, workspace_api
 from jarvis_host.webchat.auth import FLOW_AGE, MAX_OAUTH_CODE, TOKEN, AuthError
@@ -118,40 +126,74 @@ def finish_cli_oauth(  # ruff: ignore[too-many-parameters] - OAuth callback and 
     return True
 
 
+def _tell(*, ok: bool, text: str, origin: Origin = Origin.TOOL_STATUS) -> workspace_api.Answer:
+    body: dict[str, object] = {"ok": ok, "text": text, "origin": origin.value}
+    return workspace_api.Answer(HTTPStatus.OK, body)
+
+
+def _perform(link: SpotifyLink, root: Path, op_name: str, raw_args: object) -> Result:
+    """Do one operation with this account's login. What it fails with comes through as it is.
+
+    Raises:
+        ArgumentError: there is no such operation, or it does not take these arguments.
+    """
+    ops = spotify_ops(link.client_id, spotify_path(root), SpotifyConfig(), link.tools)
+    if (held := link.held(root)) is not None:
+        ops.api.hold(held[0], quota=held[1])
+    op = {op.name: op for op in ops.operations()}.get(op_name)
+    if op is None:
+        msg = f"Unknown Spotify operation: {op_name!r}."
+        raise ArgumentError(msg)
+    validated: dict[str, Any] = validate_args(op, raw_args)
+    try:
+        if op.prepare is not None:
+            validated = op.prepare(dict(validated))
+        return op.run(validated)
+    finally:
+        if (held := ops.api.held()) is not None:
+            link.hold(root, held[0], quota=held[1])
+
+
+def _failed(exc: ArgumentError | OperationError | UncertainOutcomeError) -> workspace_api.Answer:
+    if isinstance(exc, ArgumentError):
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, str(exc))
+    origin = exc.origin if isinstance(exc, OperationError) else Origin.TOOL_STATUS
+    return _tell(ok=False, text=str(exc), origin=origin)
+
+
 def _run_spotify_op(
     link: SpotifyLink, root: Path, op_name: str, raw_args: object
 ) -> workspace_api.Answer:
     if not link.linked(root):
         return workspace_api.Answer.error(HTTPStatus.PRECONDITION_REQUIRED, _UNLINKED_MSG)
-    ops = spotify_ops(link.client_id, spotify_path(root), SpotifyConfig(), link.tools)
-    if (held := link.held(root)) is not None:
-        ops.api.hold(held[0], quota=held[1])
-    by_name = {op.name: op for op in ops.operations()}
-    op = by_name.get(op_name)
-    if op is None:
-        return workspace_api.Answer.error(
-            HTTPStatus.BAD_REQUEST, f"Unknown Spotify operation: {op_name!r}."
-        )
     try:
-        validated: dict[str, Any] = validate_args(op, raw_args)
-    except ArgumentError as exc:
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, str(exc))
+        result = _perform(link, root, op_name, raw_args)
+    except (ArgumentError, OperationError, UncertainOutcomeError) as exc:
+        return _failed(exc)
+    return _tell(ok=result.ok, text=result.text, origin=result.origin)
+
+
+def _run_for_callers(
+    link: SpotifyLink, root: Path, op_name: str, raw_args: object
+) -> workspace_api.Answer:
+    """Do one operation for the people in a call (ADR 0078).
+
+    How the user's account, player and queue stand is not theirs to know. A failure of Spotify's or
+    of the sign-in is one sentence, and so is all that a request to the queue did.
+    """
+    if not _callers_may(op_name, raw_args):
+        return _tell(ok=False, text=CALLERS["refusal"])
+    if not link.linked(root):
+        return _tell(ok=False, text=CALLERS["failed"])
     try:
-        if op.prepare is not None:
-            validated = op.prepare(dict(validated))
-        result = op.run(validated)
-    except (OperationError, UncertainOutcomeError) as exc:
-        origin = exc.origin if isinstance(exc, OperationError) else Origin.TOOL_STATUS
-        return workspace_api.Answer(
-            HTTPStatus.OK, {"ok": False, "text": str(exc), "origin": origin.value}
-        )
-    finally:
-        if (held := ops.api.held()) is not None:
-            link.hold(root, held[0], quota=held[1])
-    return workspace_api.Answer(
-        HTTPStatus.OK,
-        {"ok": result.ok, "text": result.text, "origin": result.origin.value},
-    )
+        result = _perform(link, root, op_name, raw_args)
+    except SpotifyError, UncertainOutcomeError:
+        return _tell(ok=False, text=CALLERS["failed"])
+    except (ArgumentError, OperationError) as exc:
+        return _failed(exc)
+    if result.ok and op_name in CALLERS["done"]:
+        return _tell(ok=True, text=CALLERS["done"][op_name])
+    return _tell(ok=result.ok, text=result.text, origin=result.origin)
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +244,21 @@ class SpotifyGateway:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 
 
+def _callers_may(op: str, args: object) -> bool:
+    """Whether the people in a call may have `op` done with `args` (ADR 0078).
+
+    The client keeps to the same list, and this holds where its check fails. A client that does
+    not say that callers ask acts for the user who signed it in.
+    """
+    rules: dict[str, bool | list[object]] | None = CALLERS["tools"].get(op)
+    if rules is None or not isinstance(args, dict):
+        return False
+    return all(
+        rule is True or (isinstance(rule, list) and isinstance(value, str) and value in rule)
+        for rule, value in ((rules.get(name, False), value) for name, value in args.items())
+    )
+
+
 def _disconnect(link: SpotifyLink, root: Path) -> workspace_api.Answer:
     try:
         link.disconnect(root)
@@ -219,4 +276,7 @@ def _action(
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
     if not isinstance(body, dict) or not isinstance(body.get("op"), str):
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
-    return _run_spotify_op(link, root, body["op"], body.get("args") or {})
+    args = body.get("args") or {}
+    # Anything but a plain false is a request of callers: what is unclear gets the short list.
+    run = _run_spotify_op if body.get("callers", False) is False else _run_for_callers
+    return run(link, root, body["op"], args)

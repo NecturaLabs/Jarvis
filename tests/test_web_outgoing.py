@@ -2,7 +2,7 @@
 
 import pytest
 
-from jarvis_host.web.outgoing import Measure, refusal
+from jarvis_host.web.outgoing import refusal
 
 # Shaped like an API key but invented; built in two parts so secret scanners don't take it for one.
 FAKE_KEY = "sk-" + "proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
@@ -21,7 +21,7 @@ OWNER = ("Avery Quinlan", "12 March", "I build robots and fly gliders on weekend
     ],
 )
 def test_a_secret_is_refused_even_before_outside_text(query: str) -> None:
-    assert "key, a token, a password or a card number" in refusal(query, Measure(outside=False))
+    assert "key, a token, a password or a card number" in refusal(query, mine=(), outside=False)
 
 
 @pytest.mark.parametrize(
@@ -45,10 +45,8 @@ def test_a_secret_is_refused_even_before_outside_text(query: str) -> None:
     ],
 )
 def test_private_details_are_refused_after_outside_text(query: str, kind: str) -> None:
-    assert kind in refusal(query, Measure(mine=OWNER, outside=True))
-    assert not refusal(
-        query, Measure(mine=OWNER, outside=False)
-    )  # the owner may search them on purpose
+    assert kind in refusal(query, mine=OWNER, outside=True)
+    assert not refusal(query, mine=OWNER, outside=False)  # the owner may search them on purpose
 
 
 @pytest.mark.parametrize(
@@ -67,11 +65,11 @@ def test_private_details_are_refused_after_outside_text(query: str, kind: str) -
     ],
 )
 def test_ordinary_queries_pass_after_outside_text(query: str) -> None:
-    assert not refusal(query, Measure(mine=OWNER, outside=True))
+    assert not refusal(query, mine=OWNER, outside=True)
 
 
 def test_a_short_or_empty_detail_is_never_looked_for() -> None:
-    assert not refusal("al pacino films", Measure(mine=("Al", "", "  "), outside=True))
+    assert not refusal("al pacino films", mine=("Al", "", "  "), outside=True)
 
 
 KEPT = (
@@ -89,8 +87,8 @@ KEPT = (
     ],
 )
 def test_a_query_quoting_a_kept_memory_is_refused_after_outside_text(query: str) -> None:
-    assert "quotes a kept memory" in refusal(query, Measure(outside=True, kept=KEPT))
-    assert not refusal(query, Measure(outside=False, kept=KEPT))
+    assert "quotes a kept memory" in refusal(query, mine=(), outside=True, kept=KEPT)
+    assert not refusal(query, mine=(), outside=False, kept=KEPT)
 
 
 @pytest.mark.parametrize(
@@ -102,12 +100,12 @@ def test_a_query_quoting_a_kept_memory_is_refused_after_outside_text(query: str)
     ],
 )
 def test_a_query_sharing_a_few_words_with_a_memory_passes(query: str) -> None:
-    assert not refusal(query, Measure(outside=True, kept=KEPT))
+    assert not refusal(query, mine=(), outside=True, kept=KEPT)
 
 
 def test_a_quote_the_owner_said_in_the_request_passes() -> None:
     query = "bike lock code is kept in the hallway drawer meaning"
     said = "search what 'bike lock code is kept in the hallway drawer' means"
 
-    assert not refusal(query, Measure(outside=True, kept=KEPT, said=said))
-    assert refusal(query, Measure(outside=True, kept=KEPT, said="search that"))
+    assert not refusal(query, mine=(), outside=True, kept=KEPT, said=said)
+    assert refusal(query, mine=(), outside=True, kept=KEPT, said="search that")

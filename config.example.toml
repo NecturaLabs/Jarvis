@@ -15,9 +15,7 @@ auto = false
 [webchat]
 server = "rust"
 program = ""
-# What answers requests there: "python", or "rust". engine_accounts get the other one.
-engine = "rust"
-engine_accounts = []
+# Another build of `jarvis-engine`, which answers the requests; empty: the checkout's.
 engine_program = ""
 
 # Skill plugins from marketplaces in the Claude Code format. Nothing is downloaded until a plugin is
@@ -57,7 +55,7 @@ thinking_temperature = "model"  # a call that thinks: the model card's sampling;
 # raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
 # raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
-engine = "python"  # or "rust": the program jarvis-engine works out your requests
+engine = "rust"  # the program jarvis-engine works out your requests; or "python"
 engine_program = ""  # empty: the one built in the checkout
 max_steps = 16
 max_lookups = 5
@@ -375,9 +373,10 @@ reddit_comments = 6
 read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
 
-# Which side runs the web tools, the Spotify operations, videos (`media`), your files (`pc`), the list of windows
-# and programs (`desktop`) and long-term memory: "rust" for the program built in host-rs/, with Python where there
-# is none, or "python" alone (docs/configuration.md). `program` names another build of it.
+# Which side runs the web tools, the Spotify operations, videos (`media`), your files (`pc`), the lists of
+# windows and programs (`desktop`), long-term memory, shell commands (`commands`), running programs (`processes`) and
+# what Jarvis saves as `artifacts`: "rust" for the program built in host-rs/, with Python where there is none, or
+# "python" alone (docs/configuration.md). `program` names another build of it.
 [tools]
 web = "rust"
 spotify = "rust"
@@ -385,6 +384,9 @@ media = "rust"
 pc = "python"
 desktop = "python"
 memory = "python"
+commands = "python"
+processes = "python"
+artifacts = "python"
 program = ""
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search

@@ -8,7 +8,7 @@ import json
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -19,12 +19,16 @@ from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.constants import (
     CALL_TOO_LONG,
     CONTEXT_FULL,
+    LOST,
+    LOST_AFTER,
     NO_ACTION,
+    NO_ENGINE,
     TOO_LONG,
     TOO_LONG_ALONE,
 )
 from jarvis.agent.endings import nothing_said
 from jarvis.audit import AuditLog
+from jarvis.callgate import CallGate
 from jarvis.config import AgentConfig
 from jarvis.model import ModelContextError, ModelError, Thinking
 from jarvis.operations import Notice, Operation, Registry, Result
@@ -34,7 +38,7 @@ from jarvis.todos import TodoList
 from jarvis.todos import operation as _plan_operation
 from jarvis_host import enginechoice
 from jarvis_host.app import no_action_operation
-from jarvis_host.engineagent import LOST, LOST_AFTER, EngineAgent
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.router import use_tools_operation
 
@@ -49,16 +53,18 @@ type Step = dict[str, Any]
 
 TWO_AT_ONCE = [{"content": name, "status": "in_progress"} for name in "ab"]
 
+VERSION = f"{NAME} 0.1.0 protocol {PROTOCOL}"
 # Plays one plan a request: says each step, or waits for a message of the kind a step names.
 ENGINE = f"""#!{sys.executable}
-import json, os, pathlib, signal, sys
+import json, os, pathlib, select, signal, sys
 if sys.argv[1:] == ["--version"]:
-    print("{NAME} 0.1.0 protocol {PROTOCOL}")
+    print("{VERSION}")
     sys.exit()
 here = pathlib.Path(__file__)
 plans, heard = json.loads(here.with_name("plans").read_text()), here.with_name("heard").open("w")
+lines = open(0, "rb", buffering=0)  # nothing read ahead, which "holds" would not see
 def read():
-    line = sys.stdin.readline()
+    line = lines.readline().decode()
     if not line:
         sys.exit()
     heard.write(line); heard.flush()
@@ -74,6 +80,9 @@ for plan in plans:
         if "wait" in step:
             while (last := read())["type"] != step["wait"]:
                 pass
+        elif "holds" in step:  # for an answer that is not to come yet
+            if select.select([lines], [], [], step["holds"])[0]:
+                read()
         elif "dies" in step:
             os._exit(3)
         elif "hangs" in step:
@@ -83,6 +92,8 @@ for plan in plans:
         else:
             if step.get("ids") == "last":
                 step["ids"] = [last["id"]]
+            if step.get("event", {{}}).get("id") == "last":
+                step["event"]["id"] = last["id"]
             say(request=start["request"], **step)
 read()
 """
@@ -179,9 +190,19 @@ def _asks(*tools: str, key: str = "q1", **more: Any) -> list[Step]:  # ruff: ign
 def _calls(name: str, key: str = "t1", **args: object) -> list[Step]:
     return [
         _event("call", id=f"m-{key}", name=name, args=args),
-        {"type": "tool_call", "id": key, "call": f"m-{key}", "name": name, "args": args},
+        _call(name, key, **args),
         {"wait": "tool_result"},
     ]
+
+
+def _call(name: str, key: str, **args: object) -> Step:
+    call = {"id": key, "call": f"m-{key}", "name": name, "args": args}
+    return {"type": "tool_call", "following": 0, **call}
+
+
+def _before(following: int, call: Step) -> Step:
+    """Say that so many calls come after this one that begin together with it."""
+    return {**call, "following": following}
 
 
 def _event(kind: str, **more: object) -> Step:
@@ -225,6 +246,27 @@ def test_a_request_is_told_whole_and_its_answer_is_said(tmp_path: Path) -> None:
     assert again["chat"]["data"]["turns"][0]["reply"] == "Dry."
 
 
+def test_the_engine_is_told_how_much_of_the_window_the_chat_may_take(tmp_path: Path) -> None:
+    """What fitted here has to fit there, or it leaves out exchanges and all is read again."""
+    limits = Limits(memory_tokens=6000, context_tokens=32_768)
+    plan = [*_asks("weather"), _ends("Dry.")]
+    answer = {**said("Dry."), "usage": {"prompt_tokens": 40}}
+    run = _plays(
+        tmp_path, plan, [_ends("Dry.")], answers=[answer], ops=[_op("weather")], limits=limits
+    )
+
+    run.agent.handle("rain?", Hooks())
+    run.agent.handle("when?", Hooks())
+
+    first, second = run.heard("start")
+    assert first["chat"]["meta"] == {"token_ratio": 1.0}
+    learned = second["chat"]["meta"]["token_ratio"]
+    assert 0 < learned < 1
+    assert first["limits"]["memory_tokens"] == 6000
+    assert second["limits"]["memory_tokens"] == int(6000 / learned)
+    assert second["limits"]["compact_percent"] == 100  # a summary waits for the end of the reply
+
+
 def test_a_call_is_decided_run_and_audited_here(tmp_path: Path) -> None:
     ran: list[Mapping[str, Any]] = []
     shown: list[CallShown] = []
@@ -244,6 +286,73 @@ def test_a_call_is_decided_run_and_audited_here(tmp_path: Path) -> None:
     assert not unknown["ok"]
     assert [event["op"] for event in run.events("tool_result")] == ["play"]
     assert [call.op for call in shown if call.text is not None] == ["play"]
+
+
+def test_nothing_runs_before_all_calls_that_begin_together_are_decided(tmp_path: Path) -> None:
+    """However long the second call is on its way, the first one's result does not come before."""
+    plan = [
+        _before(2, _call("look", "t1", what="tides")),
+        {"holds": 0.5},
+        _before(1, _call("nothing", "t2")),
+        {"holds": 0.5},
+        _call("look", "t3", what="winds"),
+        *[{"holds": 3.0}] * 3,  # for the three results
+        _ends("Calm."),
+    ]
+    look = _op("look", lambda args: Result(args["what"], Origin.WEB), concurrent=True)
+    run = _plays(tmp_path, plan, ops=[look])
+
+    assert run.agent.handle("tides and winds?", Hooks()) == "Calm."
+
+    told = [event["event"] for event in run.audit.events if event.get("op") == "look"]
+    assert told == ["tool_call", "tool_call", "tool_result", "tool_result"]
+    assert sorted(result["text"] for result in run.results() if result["ok"]) == ["tides", "winds"]
+    assert len(run.results()) == 3
+
+
+@pytest.mark.parametrize("how", ["stop", "loss", "cancel"])
+def test_a_call_whose_neighbours_never_came_does_not_run(how: str, tmp_path: Path) -> None:
+    ran: list[object] = []
+
+    def look(args: dict[str, Any]) -> Result:
+        ran.append(args)
+        return Result("Calm.")
+
+    ending: dict[str, list[Step]] = {
+        "stop": [{"wait": "stop"}, {"wait": "tool_result"}, _ends(outcome="stopped")],
+        "loss": [{"dies": True}],
+        "cancel": [{"type": "cancel", "id": "t1"}, {"wait": "tool_result"}, _ends()],
+    }
+    plan = [_before(1, _call("look", "t1")), {"holds": 0.3}, *ending[how]]
+    run = _plays(tmp_path, plan, ops=[_op("look", look, concurrent=True)])
+
+    def cancelled() -> bool:
+        return how == "stop" and bool(run.events("tool_call"))
+
+    run.agent.handle("tides?", Hooks(cancelled=cancelled))
+
+    assert not ran
+    [end] = run.events("tool_result")
+    assert end["ok"] is False
+    assert [result["reason"] for result in run.results()] == ["cancelled"] * (how != "loss")
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_what_became_of_a_call_that_broke_off_is_not_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def breaks(*_args: object) -> Result:
+        raise MemoryError
+
+    run = _plays(tmp_path, [*_calls("send"), _ends()], ops=[_op("send", side_effect=True)])
+    monkeypatch.setattr(CallGate, "run_counted", breaks)
+    run.agent.handle("send it", Hooks())
+    # The call answers before its thread has ended; its error belongs to this test, not the next.
+    for thread in threading.enumerate():
+        if thread.name == "jarvis-tool":
+            thread.join(10)
+    [result] = run.results()
+    assert "not known" in result["text"]
 
 
 def test_what_a_page_said_is_checked_here_before_an_action(tmp_path: Path) -> None:
@@ -605,33 +714,156 @@ def test_an_engine_that_can_be_used_is_chosen(tmp_path: Path) -> None:
     assert agent.handle("hello", Hooks()) == "Hello."
 
 
+@pytest.mark.parametrize("fault", ["missing", "another protocol", "does not run", "says nothing"])
+def test_without_an_engine_each_request_says_so_until_there_is_one(
+    tmp_path: Path, fault: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    path, whole = tmp_path / NAME, ENGINE
+    if fault == "another protocol":
+        path.write_text(whole.replace(f"protocol {PROTOCOL}", "protocol 0"), encoding="utf-8")
+    elif fault == "does not run":
+        path.write_text("#!/nonexistent\n", encoding="utf-8")
+    elif fault == "says nothing":
+        path.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{VERSION}"\n', encoding="utf-8")
+    if path.exists():
+        path.chmod(0o755)
+    model, audit = Model([said("Python's answer.")]), AuditLog(None)
+    made_of = (cast("Any", model), Registry([no_action_operation()]), "system", audit, {})
+    agent = enginechoice.agent_for(AgentConfig(engine_program=str(path)), *made_of)
+
+    for _ in range(2):  # a second one, too: nothing takes over
+        assert agent.handle("hello", Hooks()) == NO_ENGINE
+
+    assert not model.more  # Python's own loop never ran
+    assert not agent.memory.turns
+    lost = [event for event in audit.events if event["event"] == "engine_lost"]
+    assert [event["started"] for event in lost] == [False, False]
+    assert "The engine cannot be used" in caplog.text or "did not get ready" in caplog.text
+    assert str(tmp_path) not in caplog.text
+
+    _engine(tmp_path, [_ends("Hello.")])
+    assert agent.handle("hello", Hooks()) == "Hello."  # without a restart
+
+
 # What a wrong, slow or dead engine must not bring about
 
 
-def test_a_request_pc_audio_began_never_reaches_the_engine_once_the_owner_took_it_over(
-    tmp_path: Path,
-) -> None:
-    said_over = [Steer("and Spain", Origin.OWNER_SPEECH), Steer("and Italy", Origin.OWNER_SPEECH)]
-    waits: list[Steer] = []
+def _says_over(*words: str) -> tuple[Hooks, list[str]]:
+    """Return the hooks of a voice over whose answers this is said, and the words nobody took."""
+    later, waits = list(words), list[str]()
 
     def until_heard() -> bool:
-        waits.extend(said_over[:1])
-        del said_over[:1]
+        waits.extend(later[:1])
+        del later[:1]
         return bool(waits)
 
-    def take() -> list[Steer]:
-        taken, waits[:] = list(waits), []
+    def take() -> list[str | Steer]:
+        taken, waits[:] = list[str | Steer](waits), []
         return taken
 
-    run = _plays(tmp_path, answers=[said("Lisbon."), said("Madrid."), said("Rome.")])
+    return Hooks(steer=take, steering=lambda: bool(waits), until_heard=until_heard), waits
+
+
+def test_once_the_owner_takes_a_request_over_from_pc_audio_only_their_words_act(
+    tmp_path: Path,
+) -> None:
+    sent: list[object] = []
+    send = _op("send", lambda args: sent.append(args["what"]) or Result("Sent."), side_effect=True)
+    over = [
+        {"type": "heard_out", "id": "h1"},
+        {"wait": "steer"},
+        {"type": "steered", "ids": "last"},
+    ]
+    named = ("CALLER", "the river", "Spain")
+    acts = [step for n, name in enumerate(named) for step in _calls("send", f"t{n}", what=name)]
+    more = [{"wait": "steer"}, {"type": "steered", "ids": "last"}]
+    run = _plays(tmp_path, [*more, *over, *acts, _ends("Sent.")], ops=[send])
+    hooks, untaken = _says_over("send it to Spain")
+    added, own = _once(Steer("or to the river", Origin.PC_AUDIO)), hooks.steer
+    hooks = replace(hooks, steer=lambda: [*added(), *own()])
+
+    assert run.agent.handle("send it to CALLER", hooks, origin=Origin.PC_AUDIO) == "Sent."
+
+    assert sent == ["Spain"]
+    assert len(run.events("taken_over")) == 1
+    [start], [river, words] = run.heard("start"), run.heard("steer")
+    [part] = start["parts"]
+    assert (part["text"], part["origin"]) == ("send it to CALLER", "pc_audio")
+    assert (river["text"], river["origin"]) == ("or to the river", "pc_audio")
+    assert part["granted"] is False
+    assert (words["text"], words.get("origin", "user")) == ("send it to Spain", "user")
+    assert untaken == []
+
+
+def test_what_a_caller_added_is_remembered_with_their_request(tmp_path: Path) -> None:
+    taken = [{"wait": "steer"}, {"type": "steered", "ids": "last"}, *_asks(), _ends("Both.")]
+    run = _plays(tmp_path, taken, [_ends("At nine.")], answers=[said("Both.")])
+    steer = _once(Steer("and the river", Origin.PC_AUDIO))
+    run.agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO)
+
+    run.agent.handle("when?", Hooks(), origin=Origin.PC_AUDIO)
+
+    [_, again] = run.heard("start")
+    [turn] = again["chat"]["data"]["turns"]
+    assert "<heard>and the river</heard>" in turn["request"]
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_the_engine_is_told_whether_the_owner_lets_pc_audio_act(
+    tmp_path: Path, *, granted: bool
+) -> None:
+    taken = [{"wait": "steer"}, {"type": "steered", "ids": "last"}, _ends("Both.")]
+    run = _plays(tmp_path, taken, audio_authorized=lambda _at: granted)
+    steer = _once(Steer("and the river", Origin.PC_AUDIO))
+
+    run.agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO)
+
+    [start], [words] = run.heard("start"), run.heard("steer")
+    assert [part["granted"] for part in (*start["parts"], words)] == [granted, granted]
+
+
+@pytest.mark.timeout(10)  # it waited until the time of the request was over
+def test_words_that_the_engine_refuses_hold_nothing_up(tmp_path: Path) -> None:
+    refuses = _audits("steer_refused", origin="pc_audio", id="last")
+    heard_out = [{"type": "heard_out", "id": "h1"}, {"wait": "heard"}]
+    run = _plays(tmp_path, [{"wait": "steer"}, refuses, *heard_out, _ends("At nine.")])
+    steer = _once(Steer("and the river", Origin.PC_AUDIO))
+
+    assert run.agent.handle("tide?", Hooks(steer=steer), origin=Origin.PC_AUDIO) == "At nine."
+
+    assert [event["origin"] for event in run.events("steer_refused")] == ["pc_audio"]
+
+
+@pytest.mark.timeout(10)  # it began again without end
+@pytest.mark.parametrize("origin", [Origin.OWNER_SPEECH, Origin.PC_AUDIO])
+def test_words_said_over_an_answer_that_no_engine_gave_do_not_begin_it_again(
+    tmp_path: Path, origin: Origin
+) -> None:
+    run = _plays(tmp_path)
     run.agent.use_engine(tmp_path / "none")
-    hooks = Hooks(steer=take, steering=lambda: bool(waits), until_heard=until_heard)
+    hooks, untaken = _says_over("and Spain")
 
-    assert run.agent.handle("CALLER the capital?", hooks, origin=Origin.PC_AUDIO) == "Rome."
+    assert run.agent.handle("the capital?", hooks, origin=origin) == NO_ENGINE
 
-    for asked in run.model.more:
-        words = json.dumps(asked["messages"][1:])
-        assert words.count("CALLER") == words.count("<heard>CALLER")
+    assert untaken == ["and Spain"]  # the voice answers them as a request of their own
+    assert [e["started"] for e in run.events("engine_lost")] == [False]
+
+
+@pytest.mark.timeout(20)
+def test_a_request_whose_engine_was_lost_does_nothing_twice_for_words_said_over_it(
+    tmp_path: Path,
+) -> None:
+    sent: list[object] = []
+    send = _op("send", lambda args: sent.append(args) or Result("Sent."), side_effect=True)
+    dies = [*_calls("send", what="late"), {"dies": True}]
+    run = _plays(tmp_path, dies, ops=[send])
+    hooks, untaken = _says_over("and hurry")
+
+    said = run.agent.handle("say that I am late", hooks)
+
+    assert said == f"I made a change first. {LOST_AFTER}"
+    assert len(sent) == 1
+    assert untaken == ["and hurry"]
 
 
 def test_the_next_request_reads_what_a_tool_did_after_the_stop(tmp_path: Path) -> None:
@@ -852,6 +1084,7 @@ def test_a_front_end_that_fails_costs_only_its_own_request(tmp_path: Path) -> No
         ["finish"],
         {"type": "tool_call", "id": "1"},
         {"type": "tool_call", "id": "1", "name": 4, "args": {}},
+        {"type": "tool_call", "id": "1", "name": "look", "args": {}},
         {"type": "model_call", "id": "1", "body": []},
         {"type": "event", "event": {}},
         {"type": "event", "event": {"type": "say"}},

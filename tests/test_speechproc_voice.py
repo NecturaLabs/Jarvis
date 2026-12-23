@@ -461,6 +461,8 @@ def test_the_doctor_checks_the_unit_and_the_process_only_with_the_setting(
     assert doctor.speech_process_checks(off, no_service=False) == []
     checks = doctor.speech_process_checks(on, no_service=False)
     assert [ok for ok, _, _ in checks] == [False, False]
+    # A restart of the voice service would also start a model server that is off.
+    assert checks[1][2] == f"systemctl --user restart {services.SPEECH_UNIT}, then jarvisctl logs"
     services.write_speech_unit()
     with serving(wire.socket_path()):
         checks = doctor.speech_process_checks(on, no_service=False)

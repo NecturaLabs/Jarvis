@@ -1,0 +1,59 @@
+{
+  "slugs": [
+    ["Q4 Migration Plan!", "q4-migration-plan"],
+    ["   ???   ", "untitled"],
+    ["", "untitled"],
+    ["--A  b--", "a-b"],
+    ["e\u0301te\u0301 2026", "ete-2026"],
+    ["\u4e16\u754c", "untitled"],
+    ["a_b.c/d", "a-b-c-d"],
+    ["I\u0307stanbul", "istanbul"]
+  ],
+  "extensions": [
+    ["markdown", "", "md"],
+    ["markdown", "python", "md"],
+    ["html", "", "html"],
+    ["report", "", "html"],
+    ["plan", "python", "html"],
+    ["code", "python", "py"],
+    ["code", " Rust\n", "rs"],
+    ["code", "C++", "cpp"],
+    ["code", "unknown", "txt"],
+    ["code", "", "txt"]
+  ],
+  "kinds": [
+    ["artifacts/research/report.md", "markdown"],
+    ["artifacts/notes/a.MARKDOWN", "markdown"],
+    ["artifacts/html/demo.html", "html"],
+    ["artifacts/html/demo.HTM", "html"],
+    ["artifacts/code/script.py", "code"],
+    ["artifacts/notes/md", "code"],
+    ["artifacts/notes/a.md.txt", "code"],
+    ["artifacts/notes/a.", "code"]
+  ],
+  "paths": [
+    "artifacts/plans/launch.md",
+    "artifacts/code/0",
+    "artifacts/html/A.b_c-d.e",
+    "artifacts/notes/a."
+  ],
+  "no_paths": [
+    "",
+    "artifacts",
+    "artifacts/plans",
+    "artifacts/plans/",
+    "artifacts/other/a.md",
+    "artifacts/plans/../escape.md",
+    "artifacts/plans/.hidden.md",
+    "artifacts/plans/_a",
+    "artifacts/plans/a..b",
+    "artifacts/plans/a/b",
+    "artifacts//a",
+    "/artifacts/plans/a",
+    "artifacts/plans/a b",
+    "artifacts/plans/\u00e9",
+    "artifacts/plans/a\n",
+    "Artifacts/plans/a",
+    "notes/file.md"
+  ]
+}

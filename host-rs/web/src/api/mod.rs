@@ -3,14 +3,19 @@
 //! A request is checked in the order the Python server checks it. Until something is changed, a
 //! request that cannot be answered here is handed on, and the Python server answers it instead.
 
+mod artifacts;
 mod chats;
+mod document;
 mod files;
 pub mod gateway;
+mod known;
 mod oauth;
 mod own;
 mod owner;
 pub mod room;
+mod shared;
 mod sign_in;
+pub mod sites;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +43,7 @@ use crate::{
     store::{
         Db,
         access::{Access, Identity},
+        artifacts::Artifacts,
         chats::Files,
         consent::Consent,
         devices::Devices,
@@ -48,8 +54,9 @@ use crate::{
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
 };
+use known::Known;
 use oauth::{Exchange, Google};
-use room::{Patience, Place, Room};
+use room::{Patience, Place, Rooms};
 
 /// What every request may send.
 pub const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
@@ -68,6 +75,8 @@ const LARGEST_FILE: usize = 4 * jarvis_contracts::LIMITS
     .div_ceil(3)
     + 4096;
 const SESSION_COOKIE: &str = "jarvis-chat";
+/// The header of what a page may load. An answer without its own gets the site's.
+pub const POLICY: &str = "Content-Security-Policy";
 const SIGN_IN_FIRST: &str = "Sign in to Jarvis first.";
 const TERMS_FIRST: &str = jarvis_contracts::TEXTS
     .at("service")
@@ -285,6 +294,23 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/files/delete") => {
             Member(|api, asked, user| api.delete_file(asked, &user.profile))
         }
+        (false, "/api/artifacts") => Member(Api::artifacts),
+        (false, "/api/artifact") => Member(Api::artifact),
+        (false, "/api/artifact/preview") => Member(Api::preview),
+        (true, "/api/artifacts/create") => Member(Api::create_artifact),
+        (true, "/api/artifacts/save") => Member(Api::save_artifact),
+        (true, "/api/artifacts/delete") => Member(Api::delete_artifact),
+        (true, "/api/artifacts/share") => Member(Api::share_artifact),
+        (false, "/api/shared/artifact") => Anyone(Api::shared_artifact),
+        (false, "/artifact-auth/google/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.google.as_ref()))
+        }
+        (false, "/artifact-auth/discord/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.discord.as_ref()))
+        }
+        (true, shared::SIGN_OUT) => Anyone(Api::view_end),
+        (false, path) if shared::is_page(path) => Anyone(Api::shared_page),
+        (false, path) if document::is_document(path) => Anyone(Api::shared_document),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -298,6 +324,14 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/devices/allow") => Member(|api, asked, user| api.decide(asked, user, true)),
         (true, "/api/devices/deny") => Member(|api, asked, user| api.decide(asked, user, false)),
         (true, "/api/devices/revoke") => Member(Api::revoke_device),
+        (false, "/api/sites") => Member(|api, asked, user| api.sites(asked, &user.profile)),
+        (true, "/api/sites/update") => {
+            Member(|api, asked, user| api.change_site(asked, &user.profile))
+        }
+        (true, "/api/sites/delete") => {
+            Member(|api, asked, user| api.delete_site(asked, &user.profile))
+        }
+        (false, path) if path.starts_with(sites::PREFIX) => Anyone(Api::hosted),
         (false, "/api/access") => Member(Api::access),
         (true, "/api/access/allow") => Member(Api::allow),
         (true, "/api/access/revoke") => Member(Api::revoke),
@@ -324,17 +358,19 @@ pub fn patience(path: &str, length: usize) -> Patience {
     if gateway::is_of_it(path) {
         gateway::patience(path, length)
     } else {
-        Patience {
-            whole: Duration::from_secs(10),
-            pause: Duration::from_secs(5),
-        }
+        Patience::new(Duration::from_secs(10), Duration::from_secs(5))
     }
+}
+
+/// Whether a page's own form sends `path`: with a query, and with nothing in its body.
+pub fn is_form(path: &str) -> bool {
+    path == shared::SIGN_OUT
 }
 
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
 pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     route(is_post, path).map(|_| match path {
-        "/api/files/save" => LARGEST_EDIT,
+        "/api/files/save" | "/api/artifacts/create" | "/api/artifacts/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
         _ if gateway::is_of_it(path) => gateway::largest_body(path),
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
@@ -362,6 +398,8 @@ pub struct Api {
     usage: Usage,
     settings: Choices,
     chats: Files,
+    artifacts: Artifacts,
+    hosting: sites::Hosting,
     shown: Shown,
     /// Is there while the site serves its owners alone.
     maintenance: PathBuf,
@@ -370,11 +408,14 @@ pub struct Api {
     exchange: Exchange,
     /// The origin of the page when it is hosted apart, else "".
     page: String,
+    /// What the site's own pages may load.
+    policy: String,
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
     under_way: Semaphore,
-    room: Arc<Room>,
+    room: Rooms,
+    chats_open: Arc<gateway::chat::Open>,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
@@ -386,6 +427,7 @@ impl Api {
     pub fn new(
         accounts: Accounts,
         page: String,
+        policy: String,
         most: usize,
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
@@ -406,6 +448,8 @@ impl Api {
             },
             settings: accounts.settings,
             chats: Files::new(accounts.profiles),
+            artifacts: Artifacts(db(accounts.artifacts, 10)),
+            hosting: sites::Hosting::new(accounts.sites),
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(
@@ -420,10 +464,12 @@ impl Api {
             discord: accounts.discord,
             google: accounts.google,
             page,
+            policy,
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),
-            room: Arc::default(),
+            chats_open: Arc::default(),
+            room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
@@ -431,20 +477,19 @@ impl Api {
     }
 
     /// Room for a body this large, or any of a computer: only for someone who may use the site now.
-    /// Otherwise the Python server says what is wrong. Without room there is an answer for the
-    /// account, and the body is read by neither.
+    /// Otherwise the Python server says what is wrong. Without room this is the account, and the
+    /// body is read by neither.
     pub async fn takes(
         self: &Arc<Self>,
         wanted: &Wanted,
         length: usize,
-    ) -> Result<Place, Option<Box<(Said, String)>>> {
+    ) -> Result<Place, Option<String>> {
         let is_from_computer = gateway::is_of_it(&wanted.path);
         let is_small = length <= LARGEST_BODY;
         if length == 0 || is_small && !is_from_computer {
             return Ok(Place::default());
         }
         let (api, wanted) = (Arc::clone(self), wanted.clone());
-        let path = wanted.path.clone();
         let admitted = spawn_blocking(move || {
             let call = wanted.call.as_ref()?;
             let account = if is_from_computer {
@@ -457,17 +502,22 @@ impl Api {
                 }
                 user.profile
             };
+            let room = if gateway::is_call(&wanted.path) {
+                &api.room.calls
+            } else {
+                &api.room.files
+            };
             let place = if is_small {
                 Some(Place::default())
             } else {
-                api.room.take(account.clone(), length)
+                room.enter(account.clone(), api.access.is_owner(&account).ok()?)
             };
             Some((place, account))
         });
         match admitted.await.ok().flatten() {
             None => Err(None),
             Some((Some(place), _)) => Ok(place),
-            Some((None, account)) => Err(Some(Box::new((gateway::no_room(&path), account)))),
+            Some((None, account)) => Err(Some(account)),
         }
     }
 
@@ -511,8 +561,16 @@ impl Api {
         let call = wanted.call.as_ref().ok_or(Halt::HandOn)?;
         let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
         let body = match call.length {
+            Some(0) => Map::new(),
             // What is not a plain object is for the Python server to refuse.
-            Some(_) => serde_json::from_slice(body).map_err(|_| Halt::HandOn)?,
+            Some(_) if body.len() <= LARGEST_BODY => {
+                serde_json::from_slice(body).map_err(|_| Halt::HandOn)?
+            }
+            // As values many small ones would take many times their bytes, in Python as well.
+            Some(_) => match Known::read(body, &files::FIELDS).and_then(gateway::with_report) {
+                Ok(body) => body,
+                Err(_) => return Ok(unreadable(&wanted.path)),
+            },
             None => Map::new(),
         };
         let asked = Asked {
@@ -564,6 +622,11 @@ impl Api {
             return Ok(Some(Said::json(StatusCode::FORBIDDEN, &terms)));
         }
         Ok(self.turns_away(&user.profile)?.then(closed))
+    }
+
+    /// Whether one of an account's sign-ins may still use the site.
+    fn may_enter(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.access.approved(profile)? || self.access.is_owner(profile)?)
     }
 
     /// Whether an account is refused because the site is closed for maintenance.

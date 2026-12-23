@@ -74,7 +74,7 @@ to disable the model’s command tool in every permission mode.
 | Jarvis's own Voxtype settings (generated) | `~/.config/jarvis-host/voxtype.toml`, `voxtype-card.toml` for Whisper on the graphics card, and `voxtype-speech-test.toml` for `jarvisctl speech-test` | `jarvisctl run`, at each start; `jarvisctl speech-test` |
 | Your own skills | `~/.config/jarvis-host/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvisctl restart` |
 | User units | `~/.config/systemd/user/jarvis.service` and `jarvis-strata.service`; `jarvis-update.timer` and `jarvis-update.service` while automatic updates are on | `jarvisctl setup`, `jarvisctl update` |
-| Install record | `~/.local/state/jarvis-host/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvisctl` link the installer made, model folders Jarvis made | `jarvisctl setup`, the installer, `jarvisctl update --auto`; `jarvisctl uninstall` removes what it lists |
+| Install record | `~/.local/state/jarvis-host/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvisctl` link the installer made, model folders Jarvis made | `jarvisctl setup`, the installer, `jarvisctl update --auto`; `jarvisctl uninstall` removes what it lists except the model folders |
 | The `jarvisctl` command | `~/.local/bin/jarvisctl`, a link to the checkout's `.venv/bin/jarvisctl`, made only where no file of that name is | the installer |
 | Strata API key, Spotify tokens, audit log, action count, reminders and scheduled requests, Strata log | `~/.local/state/jarvis-host/` (`$XDG_STATE_HOME/jarvis-host/`): `strata.env`, `spotify-token.json`, `audit.jsonl` (and five older `audit.jsonl.1` to `.5`), `actions.json`, `schedule.json` (and its `schedule.json.lock`), `strata.log` | Jarvis; the key, token, log, count and jobs files are mode 0600 |
 | Jarvis's workspace: what it makes without a path, exported chats | `~/Documents/Jarvis` (`files.workspace`), mode 0700; its `workspace-files.json` list of files Jarvis made is in the state folder | Jarvis makes it (when it starts, at `jarvisctl setup`); you may use it too |
@@ -226,14 +226,18 @@ The timer checks daily with up to two hours of randomized delay. Update attempts
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
 
+An update starts again only what ran before it. When the model server or the voice service ran and does not come
+back, the update tries it again, then names it and exits 1.
+
 A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
 `jarvisctl doctor` warns when Strata's signed update feed offers a newer engine or Control, and
-`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`:
+`jarvisctl update` says so in its preview. `jarvisctl update --apply` installs them with `strata update`
+while the model server runs (with the server off they wait, because Strata's test loads the model):
 it waits until no request is being answered, stops the voice and Strata services while Strata
 installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
 were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
-uses, keeping the engine before one that Strata could not fully test. A failed Strata update is
-reported and audited and does not stop Jarvis's own update. None of this runs with
+uses, keeping the engine before one that Strata could not fully test and any version with a model of yours in it. A failed Strata update is
+reported and audited and does not stop Jarvis's own update, which also tries a model server again that did not come back. None of this runs with
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves
 out hashing the model files and looking for updates, which only add notes and take seconds.
@@ -249,15 +253,19 @@ installer's default checkout, and leaves a `jarvisctl` link it did not record ma
 asks you to type `yes` (`--yes` goes on without asking; without a terminal it refuses). It removes nothing when a unit will not stop. A second run finds nothing and
 changes nothing.
 
-| Flag | Also removes |
-|---|---|
-| `--remove-config` | `~/.config/jarvis`: the config, your own skills, the generated Strata profile and Voxtype settings |
-| `--remove-data` | what is in `~/.local/state/jarvis`: memory, transcripts, recordings, the audit log, keys and tokens |
-| `--remove-models` | `data_dir`, when it is Jarvis's own (its default, the installer's, or one `jarvisctl setup` made); in a folder of yours, only Jarvis's folders in it (`wake`, `vad`, `voices`, `plugins`, `azure-wake`, `sing`, `speech-test`) |
+The `.venv` goes only when all that is in it came with Jarvis. With one file or link of yours in it, or a folder that
+cannot be read, all of it stays, and a note names the file. Move or delete that file and run the command again. The
+environment and the link are looked at once more right before they go, so a file you put there meanwhile stays, too.
+The command then exits 1.
 
-Never removed: the source checkout (the default one lies in the state folder and stays there), the
-workspace, Strata and its model, a speech, RVC or Azure keyword model the config names by path,
-Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,
+Your settings and skills (`~/.config/jarvis-host`), your data (`~/.local/state/jarvis-host`: memory,
+transcripts, recordings, the audit log, keys and tokens) and the model and voice files (`data_dir`)
+always stay. The end of the command says where they are, so that you can delete them by hand. The options
+`--remove-config`, `--remove-data` and `--remove-models` of earlier releases are gone: with one of them the
+command says so, exits 2 and removes nothing.
+
+Never touched either: the source checkout (the default one lies in the state folder), the workspace,
+Strata and its model, Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,
 `remove` and `keep` (each `path` and `what` or `why`), `notes`, `done`, `stopped`, `removed` and
 `failed`, also when it refused for want of `--yes`.
 
@@ -350,8 +358,8 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `engine` | `"python"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Python agent or the Rust engine. With both, Python decides whether a tool may run, runs it and keeps the conversation. Python always answers requests heard in PC audio. Without a usable program the Python agent answers and the log says why. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
+| `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |
 | `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice; one heard in PC audio keeps `max_lookups`. The chat's searches take `depth` too, with `[chat]`'s own `thorough_lookups` and `thorough_seconds` ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
@@ -361,7 +369,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | `max_seconds` | `90.0` | 10 to 3600 | Longest one request may take (180 s more when the model must load first). Time spent watching a video for you does not count. Once an action has run, the model still gets at least 15 s to say how it went, and a request that runs out of time after one says what it did. |
 | `reply_tokens` | `1024` | 64 to 8192 | Most tokens the model writes in one answer. The prompt asks for replies that fit; a reply the cap ends anyway is carried on: the model is asked for the rest in another answer, joined to what it wrote and streamed on from there, at no cost to `max_steps`, up to 12 parts; only a reply that repeats itself up to the cut, one cut on the request's last step, or one past 12 parts says it was cut short. An explicit request to repeat words aloud uses a phrase and a count. The expanded text must fit the spoken reply's character limit. One `write_file` call limits both `content` and `find` to about half the reply budget at three characters per token, up to 20,000 characters per field. The coding prompt gives the limit. New files above it are written in parts ending at line breaks. For an edit, use a unique passage within the limit. A tool call the cap cuts off anyway is not run: the model is told how much one answer holds and writes the text in parts (a song one verse to a `sing` call, sung in order); a second cut call ends the request and says so. |
 | `tool_text_chars` | `3000` | 500 to 50000 | Most characters of one tool result the model reads. |
-| `memory_tokens` | `12000` | 0 to 200000, or unset | Room the remembered conversation may take of the context window; left out of the file in `[chat]`, as much as the window leaves. When a reply makes it outgrow that, the oldest requests' tool calls and results (kept with `memory_detail = "full"`) are left out first, down to three quarters of the room, the latest request's only when it alone does not fit; when it still does not fit, the model summarizes the oldest turns after the reply, on its own time (the latest two stay word for word); if that fails, the oldest are dropped. A request that finds it over its room (a plain command's turns, a saved conversation) is given the newest turns that fit, and the summary follows its reply. Jarvis uses less when the window cannot hold it beside the prompt, a reply and two tool results. The newest turn is always kept, even at 0 (cut short when long), so a follow-up ("and the other one?") still knows what it follows. |
+| `memory_tokens` | `12000` | 0 to 200000, or unset | Room the remembered conversation may take of the context window; left out of the file in `[chat]`, as much as the window leaves. When a reply makes it outgrow that, the oldest requests' tool calls and results (kept with `memory_detail = "full"`) are left out first, down to three quarters of the room, the latest request's only when it alone does not fit; when it still does not fit, the model summarizes the oldest turns after the reply, on its own time (the latest two stay word for word); if that fails, the oldest are dropped, also down to three quarters. A request that finds it over its room (a plain command's turns, a saved conversation) is given the newest turns that fit, and the summary follows its reply. Jarvis uses less when the window cannot hold it beside the prompt, a reply and two tool results. The newest turn is always kept, even at 0 (cut short when long), so a follow-up ("and the other one?") still knows what it follows. |
 | `memory_detail` | `full` | `condensed`, `full` | What later requests keep of one. `condensed`: the request, the reply, what was done and what was looked up. `full`: also its tool calls and their results, as the model read them, so a follow-up has the pages, files and outputs a request read without fetching them again, and the model server reuses what it already read of them. Outside text in them stays data while it is remembered. A request in full detail takes more of `memory_tokens`; when it runs short, the oldest work goes first, and the chat says in one line what it condensed. |
 | `memory_idle_s` | `900.0` | 0 or more | Forget the conversation after this long without a request (time the PC spends asleep counts); `0` never forgets. Speech is short-term memory: a follow-up ("louder", "the next one", "answer the next ten like that") comes over a few requests, and after a quarter of an hour idle an old exchange is likelier to steer the next command wrong than to help. Asking Jarvis to clear or forget the conversation, in any words, forgets it at once (`forget_conversation`), and a style the owner asked for (`set_persona`) and the notes they asked Jarvis to keep for good (`remember`: a name, a standing instruction) are kept apart and outlive the reset. `jarvisctl -p` remembers nothing between runs; a scheduled request shares speech's conversation and these limits. With `[channels] shared` on (the default) the voice keeps one session in a file, which has no idle reset ([ADR 0035](adr/0035-one-session-for-voice-and-chat.md)): this applies only with sharing off. |
 | `thinking` | `none` | `none`, `low`, `medium`, `high` | How hard the model thinks before each answer at the start of a request (Strata's reasoning effort). Each word is sent as one of the model's own efforts, least to most, as its chat template names them: on Qwen4 `low`, `medium` and `high` go out as `low`, `high` and `xhigh` ([models.md](models.md#thinking)). `none` answers at once; on everyday requests thinking made answers slower and no more accurate ([models.md](models.md#thinking)). Thinking is never spoken or shown, and costs time: at about 65 tokens a second, the full cap below is about 3 s more before the first words of each model call. |
@@ -585,8 +593,14 @@ Both units are written by `jarvisctl setup`; their text is `jarvis_unit` and `st
   is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
   running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
   the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
-  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
-  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped, or
+  that nobody started since login, stays off, and nothing starts while a switch of modes holds the mode lock.
+- With Strata off, a changed setting or an update restarts the voice service without it. Jarvis then says
+  that its model is turned off when you ask it something; `jarvisctl start` turns it on. Users of Jarvis Web and of
+  the terminal client on another computer read only that Jarvis cannot answer now.
+- Jarvis Web starts no Strata by itself, but a unit of yours for `jarvisctl webchat serve` that has
+  `Wants=jarvis-strata.service` does with each start and restart. To leave Strata off, restart it with
+  `systemctl --user restart --job-mode=ignore-requirements jarvis-webchat`.
 - Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
   leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units (`systemd-run --user`). For optional checks with the model
@@ -1309,8 +1323,8 @@ offered). The tools:
   outside data, so it can check what it built. It asks nothing.
 - `browser_preview` opens what Jarvis built; a `?query` or `#hash` after the path goes to the page,
   and `browser_open` opens the preview's own address in the preview without a search.
-- `browser_act` clicks something on the page, or types up to 200 characters into a text box (never a
-  password field) and presses Enter. It runs without a question
+- `browser_act` clicks something on the page, or types up to 200 characters into a text box and presses Enter.
+  Into a password field it types anything in a preview, and elsewhere only a password that you wrote in the conversation. It runs without a question
   ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)); the audit log names the element, the site and
   the words (and where a link goes). Jarvis refuses an action when it cannot identify the link or name the
   full host. `[boundaries.classes]` can switch it off (`deny`).
@@ -1340,7 +1354,7 @@ Jarvis neither reads nor drives your browser.
 | `read_roots` | `["/"]` | `~`, paths under `~/`, absolute paths | Folders whose files Jarvis may list, read and search (`list_dir`, `read_file`, `search_files`). The default is the whole PC: what is private (keys, tokens, logins, Jarvis's own state, `/proc`, `/sys`, `/dev` and `/run`) and hidden under home stays shut, as below. Name folders to narrow it; a `read_roots` you set replaces the list, so add `/usr/share/omarchy` (Omarchy's own skills and docs, read-only) when you narrow it. |
 | `write_roots` | `["/"]` | the same | The default is the whole PC, with what is private, hidden, or a system folder still refused. Folders Jarvis may create files in, or replace, add to or edit them (`write_file`, run without a question), and preview a page built there (`browser_preview`). |
 | `workspace` | `~/Documents/Jarvis` | `~`, a path under `~/`, an absolute path | Jarvis's own folder: always readable and writable whatever the roots say, and where a file written with a bare name or relative path goes. It is made mode 0700 if missing. It must be a real folder (not a link) of yours that nobody else can write to, under folders nobody else can write to or owns, root aside (unless sticky, like `/tmp`), else it is not used and `jarvisctl doctor` says why and which folder to `chmod go-w` (a group-writable `~` or `~/Documents` is refused even if the group is only you); it is judged again at every write. It may not be home, a hidden folder under home or inside one, hold or lie inside Jarvis's state or config folders, or use `..`. Inside it, hidden names are allowed (secret names and `.git`, `.hg`, `.svn` are not) ([ADR 0025](adr/0025-workspace-folder.md)). Also the folder `/export` in the chat saves to and where `pc_shell` starts (home if it is missing or a link when the command is prepared, and the run uses that folder). |
-| `deny` | `[]` | shell-style patterns | More names (`diary*`), paths under home (`.config/app`, `~/Documents/private`) or absolute paths (`/data/finance`) never read or written, with what is inside them. A trailing slash or a leading `./` makes no difference. An entry that could never match (`..` in it, `~` alone, another user's `~name`) is refused when the config loads. |
+| `deny` | `[]` | shell-style patterns | More names (`diary*`), paths under home (`.config/app`, `~/Documents/private`) or absolute paths (`/data/finance`) never read or written, with what is inside them. A trailing slash or a leading `./` makes no difference, nor whether an accent is stored with its letter or apart from it. An entry that could never match (`..` in it, `~` alone, another user's `~name`) is refused when the config loads. |
 | `hidden_allow` | the desktop's settings: `.config/hypr`, `omarchy`, `waybar`, `walker`, `mako`, `swayosd`, `kitty`, `alacritty`, `ghostty`, `foot`, `btop`, `fastfetch`, `jarvis` | paths under home, shell-style | The hidden files and folders directly under home Jarvis may read (`.config/app` and the like). Everything else hidden there (shell history, app logins, cookies, caches) stays shut; `[]` shuts them all. A hidden folder deeper down (`~/Projects/site/.git`) is not shut by this; secret names still are. |
 
 A relative path (`notes.md`, `drafts/a.md`) means the workspace: `write_file` always writes it there, and
@@ -1411,8 +1425,11 @@ After its sources change, it is not used until there is a new build.
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `pc` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, reads, searches and writes your files, within the same [`[files]`](#files-the-folders-jarvis-may-read-and-write) rules. Pictures stay on Python. Without a usable program Python does all of it. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
-| `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the open windows, and finds the installed programs and Steam games that Jarvis can open. Opening and changing them stays on Python. Without a usable program Python does all of it. |
-| `memory` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` keeps, finds and forgets long-term memories, in the same file. Before it first changes that file it leaves a copy beside it, `memory.sqlite.backup`, which goes with the first memory you correct or forget, or after 30 days. A request waits at most a quarter of a second for its memories and then goes on without them. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. The Memories page of Jarvis Web follows this setting too; `jarvisctl memory` stays on Python. |
+| `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens programs, Steam games and web pages, and changes the PC's volume, its media players and its power. Without a usable program Python does all of it. What the program had when it crashed or stopped answering is not done again, and Jarvis says that it may have been. |
+| `memory` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` keeps, finds and forgets long-term memories, in the same file. Before it first changes that file it leaves a copy beside it, `memory.sqlite.jarvis-before-first-change`, which goes with the first memory you correct or forget, or after 30 days. A file of yours at that name is not replaced: there is no copy then, and Jarvis names the file when you forget something. Only `jarvisctl forget --everything` deletes it, with everything else of that name. A request waits at most a quarter of a second for its memories and then goes on without them. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. The Memories page of Jarvis Web follows this setting too. `jarvisctl memory` works on the same file either way. |
+| `commands` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` runs the shell commands of [`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder of [`[coding.shell]`](#codingshell-commands-in-a-project-folder), with the same limits and the same sandbox, in a second `jarvis-tools` of their own. Whose request may run one stays with Python. Without a usable program Python runs them. When the program ends with a command, the command is ended too and not run again, and Jarvis says that what it did is not known. A command kept in the background ends with the program as well. |
+| `processes` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the running programs, says which of them are never stopped, and stops one. Watching one stays on Python, and so does which of them a request was shown. Without a usable program Python does it all. A stop that got no answer is not made again. |
+| `artifacts` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes, changes, shows and deletes what Jarvis saves under `artifacts/`. In Jarvis Web, Python still saves and deletes the files. Without a usable program Python does all of it, except the pages of reports and plans, which always need the program. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web
@@ -1423,9 +1440,7 @@ After its sources change, it is not used until there is a new build.
 |---|---|---|---|
 | `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
-| `engine` | `"rust"` | `"python"`, `"rust"` | What answers a request: the Rust engine or the Python worker. Web search, documents, sites and the other tools the engine cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
-| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name, for example to keep a few on Python. |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 
 ## `[testers]`: tester accounts and their limits
 
@@ -1563,8 +1578,10 @@ Hyprland itself starts the program, with a `[workspace N silent]` rule so it doe
 Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 seconds, moves it if
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
-where it is. A request heard in PC audio opens a program only under your grant, and only what such a
-request opened may later be changed, moved, closed or stopped from PC audio. `open_app` runs without a question.
+where it is. When two of its windows show, one may be yours, so none is moved. A request heard in PC audio opens
+a program only under your grant, and only what such a request opened may later be changed, moved, closed or stopped
+from PC audio. That is a window known to come from that start: not one of a program that was running already.
+A program is stopped from PC audio only while all its windows were opened that way. `open_app` runs without a question.
 
 ```toml
 [apps.programs.spotify]
@@ -1641,7 +1658,7 @@ In code, whatever the model says:
   `dconf-service`, the accessibility bus, `gvfs*`, `mako`, `swayosd-server`, `hyprsunset`, `walker`,
   `elephant`, `fcitx5`, Omarchy's own `omarchy-*` helpers, Voxtype and Strata. A name is checked in full
   (a program's executable, or a script's file name), not only its first 15 characters. The list, with the
-  reason for each, is in `packages/jarvis-host/src/jarvis_host/pc/processes.py`.
+  reason for each, is in `contracts/processes.json`.
 
 ## Reminders and scheduled requests
 

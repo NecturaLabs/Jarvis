@@ -20,7 +20,6 @@ from jarvis import (
     replyguard,
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
-from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
 from jarvis.model import StrataModel
@@ -33,7 +32,6 @@ from jarvis.operations import (
     OperationError,
     Registry,
     Result,
-    UncertainOutcomeError,
     current_request,
 )
 from jarvis.paths import audit_file, spotify_token_file, transcripts_dir
@@ -67,19 +65,24 @@ from jarvis_host.memoryprogram import store as memory_store
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
-from jarvis_host.pc.apps import AppOps, PageOps
-from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
-from jarvis_host.pc.media import MediaOps
-from jarvis_host.pc.power import PowerOps
-from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.rustdesktop import installed_programs, window_ops
+from jarvis_host.pc.rustcoding import coding_shell
+from jarvis_host.pc.rustdesktop import (
+    app_ops,
+    installed_programs,
+    media_ops,
+    page_ops,
+    power_ops,
+    screenshot_ops,
+    volume_ops,
+    window_ops,
+)
 from jarvis_host.pc.rustfiles import file_ops
-from jarvis_host.pc.screenshot import ScreenshotOps, save_folder
-from jarvis_host.pc.shell import ShellOps
+from jarvis_host.pc.rustprocesses import process_ops
+from jarvis_host.pc.rustshell import shell_ops
+from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.stats import StatsOps
-from jarvis_host.pc.volume import VolumeOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.workspace import (
     files_in_use,
@@ -107,6 +110,7 @@ from jarvis_host.personaprompt import (
 from jarvis_host.recording import NAME as RECORD_NAME
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
+from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
@@ -375,10 +379,12 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     via: str | None = None,
     reported_model: str | None = None,
     web_owner: bool = False,
+    elsewhere: Collection[str] = (),
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
     Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
+    `elsewhere` names tools the model has that another program runs: a guide may need them too.
     """
     web = via == WEB_VIA
     user_audience = web
@@ -416,7 +422,9 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         skill
         for skill in skills.usable(
             skills.guides(extra.skills, web=web),
-            None if registry is None else lambda tool: registry.get(tool) is not None,
+            None
+            if registry is None
+            else lambda tool: tool in elsewhere or registry.get(tool) is not None,
         )
         if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
@@ -623,6 +631,8 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         else None,
         act_preview_only=web_turn,
         check_page=online.check_page if web_turn else None,
+        why_not=online.why_not,
+        addresses=online.addresses,
     )
 
 
@@ -667,37 +677,6 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     return Boundary.of(files, base, protected=protected, workspace=not problem)
 
 
-def _wpctl(args: Sequence[str]) -> str:
-    """Run `wpctl` for `pc_volume`; a failure is said as an OperationError.
-
-    Raises:
-        OperationError: the sound server could not be reached or refused the change.
-    """
-    from jarvis_host import audio  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which a typed request may never need
-
-    try:
-        return audio.wpctl(args)
-    except audio.AudioError as exc:
-        raise OperationError(str(exc)) from exc
-
-
-def _playerctl(args: Sequence[str]) -> str:
-    """Run `playerctl` for `pc_media`; a failure is said as an OperationError.
-
-    Raises:
-        UncertainOutcomeError: playerctl did not answer in time, so the command may have run.
-        OperationError: no player answered, or playerctl is missing.
-    """
-    from jarvis_host import audio  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which a typed request may never need
-
-    try:
-        return audio.playerctl(args)
-    except audio.ControlTimeoutError as exc:
-        raise UncertainOutcomeError(str(exc)) from exc
-    except audio.AudioError as exc:
-        raise OperationError(str(exc)) from exc
-
-
 def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shares with them
     config: Config,
     limits: Limits,
@@ -718,13 +697,13 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
     """
     boundary = files_boundary(config, home)
     windows = window_ops(config.tools) if watching is None else watching.windows
-    processes = ProcessOps() if watching is None else watching.processes
+    processes = process_ops(config.tools) if watching is None else watching.processes
     return [
         *StatsOps(
             Sampler(), usage=processes.usage, unit=config.weather.temperature_unit
         ).operations(),
-        *VolumeOps(_wpctl).operations(),
-        *MediaOps(_playerctl).operations(),
+        *volume_ops(config.tools).operations(),
+        *media_ops(config.tools).operations(),
         *file_ops(
             config.tools,
             boundary,
@@ -733,11 +712,12 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *processes.operations(),
         *windows.operations(),
-        *ScreenshotOps(
-            windows, save_folder(home or Path.home(), os.environ), shown_pictures=shown
+        *screenshot_ops(
+            config.tools, windows, save_folder(home or Path.home(), os.environ), shown
         ).operations(),
         *([] if watching is None else watching.operations()),
-        *AppOps(
+        *app_ops(
+            config.tools,
             config.apps.programs,
             installed=(
                 functools.partial(installed_programs, config.tools)
@@ -745,9 +725,10 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
                 else None
             ),
         ).operations(),
-        *([] if address is None else PageOps(address).operations()),
-        *PowerOps().operations(),
-        *ShellOps(
+        *([] if address is None else page_ops(config.tools, address).operations()),
+        *power_ops(config.tools).operations(),
+        *shell_ops(
+            config.tools,
             config.shell,
             home or Path.home(),
             max_chars=limits.tool_text_chars,
@@ -934,7 +915,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     )
     speech_voice = None if channel != "voice" or voice_control is None else voice_control.setting
     shell = (
-        CodingShell(
+        coding_shell(
+            config.tools,
             config.coding.shell,
             files_boundary(config),
             max_chars=limits.tool_text_chars,
@@ -1010,7 +992,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *(
             [
                 todo_operation(todos or TodoList()),
-                *ArtifactOps.operations_for(files_boundary(config).workspace),
+                *artifact_operations(
+                    config.tools, files_boundary(config).workspace, limits.tool_text_chars
+                ),
             ]
             if channel == "chat"
             else []
@@ -1029,7 +1013,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     ]
     if web_turn and "browser_preview" in off:
         off = {*off, "browser_act"}
-    ops = [op for op in ops if op.name not in off]
+    ops = [online.addresses.withheld(op) for op in ops if op.name not in off]
     online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
     usable = skills.filtered(shipped, offered, offered_lines)
     if usable != shipped:
@@ -1047,6 +1031,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             *((shell.reset,) if shell is not None else ()),
         ),
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
+        heard=(online.addresses.heard,),
+        gave=(online.addresses.gave,),
     )
 
 
@@ -1367,8 +1353,8 @@ def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> Audi
 def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
     """Return the voice service's screen watches, over the window tools and the screen capture."""
     windows = window_ops(tools)
-    shots = ScreenshotOps(windows, save_folder(Path.home(), os.environ))
-    return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
+    shots = screenshot_ops(tools, windows, save_folder(Path.home(), os.environ))
+    return ScreenWatch(windows, shots, process_ops(tools), audit=audit)
 
 
 def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl | None) -> str:
@@ -1388,6 +1374,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     via: str | None = None,
     session: str = "",
     units: mode_state.Units | None = None,
+    model_off: Callable[[], bool] | None = None,
     listening: Listening | None = None,
     pc_enabled: Callable[[], bool] | None = None,
     recording: OutputRecorder | None = None,
@@ -1400,6 +1387,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     web_checks: Callable[[], str] = str,
     web_owner: bool = False,
     web_workspace_shell: bool = False,
+    web_elsewhere: Collection[str] = (),
     coding_only: Sequence[Operation] = (),
     conversation_mode: mode_state.Mode | None = None,
     mode_changed: Callable[[str], None] = lambda _mode: None,
@@ -1407,8 +1395,10 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     """Assemble the agent from the config.
 
     `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
+    `model_off` says whether the model server was turned off, so that a request can say so.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
+    `web_elsewhere` are tools the program that asks the model has by itself.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1422,6 +1412,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     units = None if mode is not None or own_mode or paths.profile() == paths.SANDBOX else units
     if model_client is None:
         config, key, model = _agent_model(config)
+        if model_off is not None and not model.remote:
+            model = replace(model, server_off=model_off)
     else:
         model, key = model_client, ""
     privacy.expire_kept(config.privacy)
@@ -1518,6 +1510,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             via=via,
             reported_model=reported_model,
             web_owner=web_owner,
+            elsewhere=web_elsewhere,
         )
         client = (
             model.with_mode_settings(cfg.model)

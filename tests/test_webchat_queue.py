@@ -733,13 +733,15 @@ def test_a_page_does_not_wait_for_a_run_that_cannot_start_yet(
     service.queues.add(root, chat, Queued("Later."))  # waits for the run in another chat
     chats = Chats(root / "chat.sqlite3")
     began = time.monotonic()
-    assert run_control.await_run(service, chats, chat) is None
+    assert run_control.await_run(service, chats.file.parent, chat) is None
     assert time.monotonic() - began < 2
     service.draining = True
     worker.gate("Over there.").set()
     _until(lambda: service.run_of("local") is None)
     began = time.monotonic()
-    assert run_control.await_run(service, chats, chat) is None  # restarting: nothing starts
+    assert (
+        run_control.await_run(service, chats.file.parent, chat) is None
+    )  # restarting: nothing starts
     assert time.monotonic() - began < 2
 
 
@@ -1157,6 +1159,55 @@ def test_a_chat_whose_first_message_was_interrupted_still_gets_a_title(
     _start(origin, "Third.", "d" * 32, key)
     _until(lambda: "Third." in worker.words and not service.holds("local"))
     assert _chat(origin, key)["title"] == "About Second."
+
+
+def test_a_new_chat_is_found_while_its_next_message_starts(
+    site: tuple[ChatService, _Worker, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Its first message was stopped, so nothing of it is saved yet and nothing runs in it.
+    service, worker, origin = site
+    starting, go = threading.Event(), threading.Event()
+    real = cast("Callable[..., object]", service.start_run)
+
+    def slow(*args: object, **kw: object) -> object:
+        starting.set()
+        assert go.wait(10)
+        return real(*args, **kw)
+
+    key = _start(origin, "First.", "a" * 32)
+    _until(worker.running.is_set)
+    monkeypatch.setattr(ChatService, "start_run", lambda _self, *args, **kw: slow(*args, **kw))
+    body = {"chat": key, "request": "a" * 32, "message": "Second.", "interrupt": True}
+    with ThreadPoolExecutor(2) as pool:
+        added = pool.submit(_post, origin, "/api/queue/add", body)
+        assert starting.wait(10)
+        look = pool.submit(_chat, origin, key)
+        threading.Timer(0.3, go.set).start()
+        opened = look.result(timeout=10)
+        assert added.result(timeout=10).status_code == 200
+    assert opened.get("running"), opened
+
+
+def test_a_chat_saved_while_it_is_opened_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = ChatService(_model(), sandbox=cast("Any", _Worker()))
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    chats.file.parent.mkdir(parents=True)
+    key, looks = "a" * 32, itertools.count()
+    real = cast("Callable[..., object]", chats.get)
+
+    def first_look_misses(*args: object, **kw: object) -> object:
+        if next(looks) == 0:
+            assert real(*args, **kw) is None
+            chats.add(key, "A title", "First.", "Answered: First.", 1)
+            return None
+        return real(*args, **kw)
+
+    monkeypatch.setattr(Chats, "get", lambda _self, *args, **kw: first_look_misses(*args, **kw))
+    found = run_control.chat_detail(service, chats, key)
+    assert found is not None
+    assert found["title"] == "A title"
 
 
 def test_a_reply_that_is_whole_when_the_stop_comes_is_kept(tmp_path: Path) -> None:

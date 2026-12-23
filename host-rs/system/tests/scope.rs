@@ -5,24 +5,35 @@
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
 use std::{
+    env,
+    ffi::OsString,
     fs::{self, File},
-    path::PathBuf,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
-use jarvis_system::scope::{Job, Ran, Runner as _, SYSTEMD_RUN, Stop, Systemd, Trouble, end};
+use jarvis_system::{
+    scope::{Job, Live, Ran, Runner as _, SYSTEMD_RUN, Stop, Systemd, Trouble, end},
+    until::Until,
+};
 
 fn job(script: &str) -> Job {
     Job {
-        command: ["/bin/sh", "-c", script].map(String::from).to_vec(),
+        command: ["/bin/sh", "-c", script].map(OsString::from).to_vec(),
         unit: format!("jarvis-test-none-{}", std::process::id()),
         limit: Duration::from_secs(20),
+        until: None,
         keep: 1000,
         input: None,
+        given: Vec::new(),
+        live: Live::default(),
         holds: Box::new(()),
     }
 }
@@ -61,6 +72,70 @@ async fn a_program_that_says_much_goes_on_and_its_start_is_kept() {
     assert_eq!(ran.status, Some(4));
     assert_eq!(ran.output.len(), 1000);
     assert!(ran.output.starts_with("start\nxxx"));
+}
+
+/// Who asked for it has said by then that it may have run.
+#[tokio::test]
+async fn a_program_that_comes_too_late_is_not_started() {
+    let mut late = job("exit 3");
+    late.until = Some(Until::default());
+    let ran = run(late).await;
+    assert!(
+        matches!(ran, Err(Trouble::NotStarted(ErrorKind::TimedOut))),
+        "{ran:?}"
+    );
+
+    let mut early = job("exit 3");
+    early.until = Some(Until::after(Duration::from_secs_f64(60.0)));
+    assert_eq!(run(early).await.unwrap().status, Some(3));
+}
+
+const PID: &str = "JARVIS_SCOPE_TEST_PID";
+
+#[tokio::test]
+#[ignore = "the program that the next test ends"]
+async fn a_program_runs_until_this_one_is_ended() {
+    if let Ok(file) = env::var(PID) {
+        let _ = run(job(&format!(
+            "echo $$ > {file}.new; mv {file}.new {file}; exec sleep 20"
+        )))
+        .await;
+    }
+}
+
+/// Before it has a scope of its own, nobody else could end it.
+#[test]
+fn a_program_ends_with_the_one_that_started_it() {
+    let file = env::temp_dir().join(format!("jarvis-scope-pid-{}", std::process::id()));
+    let mut other = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_program_runs_until_this_one_is_ended",
+            "--ignored",
+        ])
+        .env(PID, &file)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(comes(|| file.exists()));
+    let pid = fs::read_to_string(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    let program = Path::new("/proc").join(pid.trim());
+    assert!(program.exists());
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(comes(|| !program.exists()));
+}
+
+fn comes(what: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !what() {
+        if Instant::now() > until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    true
 }
 
 #[tokio::test]
@@ -163,7 +238,7 @@ fn scoped(name: &str, script: &str) -> (Job, PathBuf) {
         "-c",
         &script,
     ]
-    .map(String::from)
+    .map(OsString::from)
     .to_vec();
     (job, mark)
 }

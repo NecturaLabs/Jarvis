@@ -5,8 +5,13 @@
 import errno
 import io
 import os
+import select
+import subprocess
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -18,11 +23,14 @@ from jarvis.operations import (
     REMEMBERED_PRIVATE,
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc.background import Background, Process
+from jarvis_host.pc import background
+from jarvis_host.pc.background import Background, Job, Process
 from jarvis_host.pc.coding_shell import (
     FENCE,
     FENCED,
@@ -33,7 +41,10 @@ from jarvis_host.pc.coding_shell import (
     CodingShell,
 )
 from jarvis_host.pc.files import Boundary
-from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran, run_in_scope
+from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran, run_in_scope, start_in_scope
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @dataclass
@@ -401,13 +412,96 @@ def test_a_fence_that_could_not_be_put_up_runs_nothing_and_says_so(home: Path) -
     assert "fence" not in result.spoken
 
 
+def _fence(tmp_path: Path, first: str, parent: int) -> tuple[list[str], Path, Path]:
+    """Return the script that runs first in the sandbox, what its process 1 does and what it runs.
+
+    `first` is the state of process 1: running until it is tied to its parent, asleep from then on.
+    `parent` is the pipe that hangs up when that parent ends.
+    """
+    state, ran = tmp_path / "stat", tmp_path / "ran"
+    state.write_text(f"1 (bwrap) {first} 0 1 1", encoding="ascii")
+    script = FENCE.replace("/proc/1/stat", str(state))
+    # Up to where it puts up the fence, which not every kernel can.
+    looks = script[: script.index("libc = ")] + f"open({str(ran)!r}, 'w').close()\n"
+    return [PYTHON, "-I", "-S", "-c", looks, "6", "443", "true", str(parent)], state, ran
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_command_begins_in_its_sandbox_only_while_the_sandbox_has_its_parent(
+    tmp_path: Path, *, there: bool
+) -> None:
+    hears, held = os.pipe()
+    command, _, ran = _fence(tmp_path, "S", hears)
+    if not there:
+        os.close(held)
+
+    done = subprocess.run(
+        command, pass_fds=(hears,), stderr=subprocess.PIPE, timeout=20, check=False
+    )
+
+    os.close(hears)
+    if there:
+        os.close(held)
+    assert done.stderr == b""
+    assert ran.exists() is there
+
+
+def test_a_command_begins_in_its_sandbox_only_once_that_ends_with_its_parent(
+    tmp_path: Path,
+) -> None:
+    hears, held = os.pipe()
+    command, state, ran = _fence(tmp_path, "R", hears)
+    with subprocess.Popen(command, pass_fds=(hears,)) as process:
+        time.sleep(0.4)
+        assert process.poll() is None
+        assert not ran.exists()
+
+        new = tmp_path / "new"
+        new.write_text("1 (bwrap (S) x) S 0 1 1", encoding="ascii")
+        new.replace(state)
+        assert process.wait(20) == 0
+
+    os.close(hears)
+    os.close(held)
+    assert ran.exists()
+
+
+def test_the_pipe_that_the_sandbox_listens_to_hangs_up_when_bwrap_ends(home: Path) -> None:
+    runner = FakeRunner()
+    _run(_shell(home, runner), "bun test", str(home / "Projects" / "game"))
+    argv = runner.calls[0]
+    command = argv[argv.index("--no-new-privs") + 1 :]
+    # What stands in for bwrap says what it was started with, and stays.
+    bwrap = home / "bwrap"
+    bwrap.write_text('#!/bin/sh\nprintf "%s\\0" "$@" end\nread -r _\n', encoding="ascii")
+    bwrap.chmod(0o755)
+
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        assert process.stdout is not None
+        heard = b""
+        while not heard.endswith(b"\0end\0"):
+            heard += os.read(process.stdout.fileno(), 65536) or b"\0end\0"
+        said = heard.decode().split("\0")[:-2]
+        assert said[0] == "--json-status-fd"  # bwrap keeps this one from the sandbox
+        assert said[2:-1] == command[command.index(str(bwrap)) + 1 :]
+        hears = os.open(f"/proc/{process.pid}/fd/{said[-1]}", os.O_RDONLY)
+        parent = select.poll()
+        parent.register(hears, 0)
+        assert parent.poll(0) == []
+
+        process.kill()
+        process.wait(20)
+        assert parent.poll(5000) == [(hears, select.POLLHUP)]
+    os.close(hears)
+
+
 @pytest.mark.local
 def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> None:
     # Run the fence itself (no sandbox): a connect to a loopback listener on an unlisted port is
     # refused, the same connect to a port the fence lists (here the listener's own) gets through.
     import socket  # ruff: ignore[import-outside-top-level] - only this real test opens one
-    import subprocess  # ruff: ignore[import-outside-top-level] - only this real test runs the fence
 
+    hears, held = os.pipe()
     with socket.create_server(("127.0.0.1", 0)) as server:
         port = server.getsockname()[1]
         probe = (
@@ -416,7 +510,8 @@ def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> Non
         )
         fenced, listed = (
             subprocess.run(
-                [PYTHON, "-I", "-S", "-c", FENCE, str(LANDLOCK_ABI), ports, probe],
+                [PYTHON, "-I", "-S", "-c", FENCE, str(LANDLOCK_ABI), ports, probe, str(hears)],
+                pass_fds=(hears,),
                 check=False,
                 capture_output=True,
                 text=True,
@@ -425,6 +520,8 @@ def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> Non
             for ports in ("443", f"443,{port}")
         )
 
+    os.close(hears)
+    os.close(held)
     assert fenced.returncode != 0, fenced.stderr  # EACCES: refused by the fence
     assert listed.returncode == 0, listed.stderr
 
@@ -624,17 +721,23 @@ class FakeScopes:
 
     listening: set[tuple[str, int]] = field(default_factory=lambda: {("127.0.0.1", 5173)})
     ended: list[str] = field(default_factory=list[str])
+    gone: bool = True  # whether a scope is seen to be gone once it was ended
+    takes_s: float = 0
 
     def end(self, unit: str) -> bool:
+        time.sleep(self.takes_s)
         self.ended.append(unit)
-        return True
+        return self.gone
 
     def listeners(self, _unit: str) -> set[tuple[str, int]]:
         return set(self.listening)
 
 
 def _background_shell(
-    home: Path, scopes: FakeScopes, **config: object
+    home: Path,
+    scopes: FakeScopes,
+    starter: Callable[[], Process] = FakeProcess,
+    **config: object,
 ) -> tuple[CodingShell, list[list[str]]]:
     files = FilesConfig(read_roots=[str(home)], write_roots=[str(home / "Projects")])
     settings = CodingShellConfig.model_validate(
@@ -647,7 +750,7 @@ def _background_shell(
     def start(argv: list[str], given: tuple[int, ...]) -> Process:
         _mounted(argv, given)
         started.append(argv)
-        return FakeProcess()
+        return starter()
 
     shell = CodingShell(
         settings,
@@ -660,9 +763,11 @@ def _background_shell(
     return shell, started
 
 
-def _start_background(shell: CodingShell, home: Path) -> Result:
+def _start_background(
+    shell: CodingShell, home: Path, stopped: Callable[[], bool] = lambda: False
+) -> Result:
     op = shell.operations()[0]
-    with request_scope(foreign=False, words="serve it"):
+    with request_scope(foreign=False, words="serve it", cancelled=stopped):
         assert op.prepare is not None
         bound = op.prepare(
             {
@@ -693,6 +798,162 @@ def test_a_background_command_keeps_running_and_gives_the_owner_its_link(home: P
     assert argv[argv.index("HOST") + 1] == "127.0.0.1"
     assert "RuntimeMaxSec=14400" in argv
     assert scopes.ended == []
+
+
+def test_a_background_command_stopped_while_it_starts_ends_and_is_not_said_to_run(
+    home: Path,
+) -> None:
+    # The security review (2026-12-23): it was said to run 8 s after the owner had stopped it.
+    scopes = FakeScopes(listening=set())
+    shell, started = _background_shell(home, scopes)
+    op = shell.operations()[0]
+    args = {"command": "x", "folder": str(home / "Projects" / "game"), "background": True}
+
+    with request_scope(foreign=False, words="serve it", cancelled=lambda: bool(started)):
+        assert op.prepare is not None
+        with pytest.raises(OperationStoppedError):
+            op.run(op.prepare(args))
+
+    assert len(started) == len(scopes.ended) == 1
+    assert shell.background.running() == []
+
+
+def test_a_request_that_was_stopped_starts_nothing_in_the_background(home: Path) -> None:
+    shell, started = _background_shell(home, FakeScopes())
+
+    with pytest.raises(OperationStoppedError):
+        _start_background(shell, home, lambda: True)
+
+    assert started == []
+
+
+def test_a_stop_while_the_ports_are_asked_for_still_ends_the_command(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scopes = FakeScopes()
+    shell, started = _background_shell(home, scopes)
+    stopped = threading.Event()
+
+    def ports(_job: Job) -> list[int]:
+        stopped.set()
+        return [5173]
+
+    monkeypatch.setattr(shell.background, "ports", ports)
+
+    with pytest.raises(OperationStoppedError):
+        _start_background(shell, home, stopped.is_set)
+
+    assert len(started) == len(scopes.ended) == 1
+    assert shell.background.running() == []
+
+
+def test_a_stopped_background_command_that_was_not_seen_to_end_is_said_so(home: Path) -> None:
+    shell, started = _background_shell(home, FakeScopes(listening=set(), gone=False))
+
+    with pytest.raises(UncertainOutcomeError, match="may still be running"):
+        _start_background(shell, home, lambda: bool(started))
+
+
+def test_a_stop_beside_another_end_answers_once_that_is_over(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    others: list[threading.Thread] = []
+
+    class EndsMeanwhile(Job):
+        """It ends elsewhere just after the first look of a stop at whether it has ended."""
+
+        why = ""
+
+        @property
+        @override
+        def ended(self) -> str:
+            seen = self.why
+            if others and others[0].ident is None:
+                others[0].start()
+                while not self.why:
+                    time.sleep(0.01)
+            return seen
+
+        @ended.setter
+        @override
+        def ended(self, why: str) -> None:
+            self.why = why
+
+    monkeypatch.setattr(background, "Job", EndsMeanwhile)
+    monkeypatch.setattr(background, "WATCH_S", 60)  # its own watcher looks no more
+    shell, _ = _background_shell(home, FakeScopes(listening=set(), takes_s=0.5))
+    _start_background(shell, home)
+    (job,) = shell.background.running()
+    other = threading.Thread(target=shell.background.stop, args=(job.id,))
+    others.append(other)
+
+    stopped = shell.background.stop(job.id)
+
+    assert stopped is job
+    assert not job.left
+    other.join()
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_wide_background_command_is_said_to_be_ended_only_when_that_was_seen(
+    home: Path, monkeypatch: pytest.MonkeyPatch, *, gone: bool
+) -> None:
+    # The thread that watches it finds it first, and is still ending it when the start looks.
+    wide = ("0.0.0.0", 5173)  # ruff: ignore[hardcoded-bind-all-interfaces] - what a server must not do
+    scopes = FakeScopes(listening={wide}, gone=gone, takes_s=0.5)
+    shell, _ = _background_shell(home, scopes)
+
+    def settle(job: Job, **_given: object) -> None:
+        while not job.ended:
+            time.sleep(0.01)
+
+    monkeypatch.setattr(shell.background, "settle", settle)
+
+    result = _start_background(shell, home)
+
+    assert len(scopes.ended) == 1
+    assert (result.ok, result.acted) == (False, True)
+    assert ("it was ended" in result.text) is gone
+    left = "Uncertain: the command ran, but something it started may still be running."
+    assert result.text.startswith(left) is not gone
+
+
+def test_a_background_command_outlives_the_thread_of_its_request(home: Path) -> None:
+    # `bwrap --die-with-parent` ends it with the thread that started it.
+    starters: list[threading.Thread] = []
+
+    def start() -> Process:
+        starters.append(threading.current_thread())
+        return start_in_scope(["/usr/bin/sleep", "60"], ())
+
+    scopes = FakeScopes()
+    shell, _ = _background_shell(home, scopes, start)
+    request = threading.Thread(target=_start_background, args=(shell, home))
+    request.start()
+    request.join(20)
+    (job,) = shell.background.running()
+    assert job.process is not None
+    time.sleep(0.3)
+
+    assert job.process.poll() is None
+    assert starters[0].is_alive()
+
+    assert shell.background.stop(job.id) is not None
+    assert job.process.poll() is not None
+    starters[0].join(5)
+    assert not starters[0].is_alive()
+
+
+def test_a_background_command_that_cannot_start_leaves_none_running(home: Path) -> None:
+    def start() -> Process:
+        raise OSError("no such program")
+
+    shell, _ = _background_shell(home, FakeScopes(), start)
+
+    with pytest.raises(OperationError, match="could not be started"):
+        _start_background(shell, home)
+
+    assert shell.background.running() == []
 
 
 def test_a_background_command_listening_beyond_the_pc_is_ended_by_its_scope(home: Path) -> None:

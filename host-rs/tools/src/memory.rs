@@ -81,11 +81,8 @@ impl Held {
 
 /// Does what is asked. It waits for the disk, and for another program that has the file.
 pub fn call(asked: &Asked) -> Value {
-    let store = Store {
-        path: &asked.path,
-        language: &asked.language,
-        now: None,
-    };
+    let mut store = Store::new(&asked.path);
+    store.language = &asked.language;
     done(store, &asked.what).unwrap_or_else(|error| {
         let (kind, says) = match &error {
             Error::File(why) => ("file", why.as_str()),

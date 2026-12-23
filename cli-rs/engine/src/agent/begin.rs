@@ -289,6 +289,8 @@ impl<H: Host> Runtime<H> {
             heard: overheard.unwrap_or_default().to_vec(),
             ..Turn::default()
         };
+        progress.state.window.ratio = self.token_ratio();
+        progress.state.window.heard = Heard::of(overheard.is_some(), &self.heard_parts, input);
         progress
             .messages
             .push(json!({"role":"system","content":self.system_prompt()}));

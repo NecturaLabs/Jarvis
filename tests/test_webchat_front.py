@@ -549,8 +549,12 @@ def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(
 
 
 def test_the_python_server_serves_alone_when_it_is_chosen(tmp_path: Path) -> None:
-    with entry.listener(0, _site(tmp_path), None, WebchatConfig(server="python")) as running:
+    site = _site(tmp_path)
+    with entry.listener(0, site, None, WebchatConfig(server="python")) as running:
         assert isinstance(running, Server)
+        # From its start on, not from when somebody first asks for an artifact.
+        with closing(sqlite3.connect(site.root / "artifacts.sqlite3")) as db:
+            assert db.execute("SELECT count(*) FROM built_since").fetchone() == (1,)
 
 
 def test_without_a_setting_the_program_is_the_one_of_the_checkout() -> None:

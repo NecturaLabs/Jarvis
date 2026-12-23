@@ -2,6 +2,7 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
+use jarvis_program::address::{is_loopback, is_private, is_tailscale};
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::{
@@ -153,23 +154,6 @@ fn is_label(label: &str) -> bool {
         && label
             .bytes()
             .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
-}
-
-fn is_loopback(address: IpAddr) -> bool {
-    address.to_canonical().is_loopback()
-}
-
-fn is_tailscale(address: IpAddr) -> bool {
-    matches!(address, IpAddr::V4(four) if four.octets()[0] == 100 && four.octets()[1] & 0xc0 == 64)
-}
-
-fn is_private(address: IpAddr) -> bool {
-    is_loopback(address)
-        || is_tailscale(address)
-        || match address {
-            IpAddr::V4(four) => four.is_private(),
-            IpAddr::V6(six) => six.is_unique_local(),
-        }
 }
 
 /// Whether `host` is an address, not a name, on this computer or a private network.

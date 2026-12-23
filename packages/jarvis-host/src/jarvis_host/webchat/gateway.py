@@ -15,13 +15,14 @@ import contextlib
 import json
 import logging
 import math
+import re
 import select
 import socket
 import threading
 import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 from uuid import uuid4
 
 from jarvis import contract
@@ -30,6 +31,7 @@ from jarvis.jsonutil import obj
 from jarvis.model import ModelError, RelayConnectError, RelayError
 from jarvis_host.webchat import maintenance, weblog
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
+from jarvis_host.webchat.gateway_filter import Asker, request_words
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
 
@@ -50,7 +52,9 @@ COMPLETIONS = "/gateway/v1/chat/completions"
 USAGE = "/gateway/v1/usage"
 TEXTS: dict[str, str] = contract.TEXTS["gateway"]
 GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE, *WEB_ROUTES})
-MAX_CALL_BODY: int = contract.LIMITS["model_call"]["bytes"]  # a conversation with its pictures
+_CALL: Final = contract.LIMITS["model_call"]
+_PICTURE: Final = re.compile(rf"data:image/(?:{'|'.join(_CALL['pictures'])});base64,")
+MAX_CALL_BODY: int = _CALL["bytes"]  # a conversation with its pictures
 BODY_S = 60.0  # the whole body arrives within this
 WRITE_S = 30.0
 BUSY_RETRY_S = 2
@@ -217,27 +221,80 @@ def error(message: str, kind: str, **more: object) -> dict[str, object]:
     return {"error": {"message": message, "type": kind, **more}}
 
 
-def _holds_all(message: object) -> bool:
-    """Whether a message holds all that it shows.
+def _messages(raw: object) -> list[dict[str, Any]] | None:
+    """The messages of a call made anew from what each may hold, or None when one holds more.
 
-    Strata opens a path or an address in a message by itself, on the owner's PC and network. So a
-    picture is here as its own bytes, and what is neither text nor a picture does not pass.
+    The model server may open a path or an address in a message by itself, on the owner's PC and
+    network. So a picture is here as its own bytes, and nothing unknown goes on.
     """
-    if not isinstance(message, dict):
+    if not isinstance(raw, list) or not raw:
+        return None
+    messages = [known for message in raw if (known := _message(message)) is not None]
+    return messages if len(messages) == len(raw) else None
+
+
+def _message(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    message = {name: raw[name] for name in _CALL["message_fields"] if name in raw}
+    for name, value in message.items():
+        parts = {"content": _is_part, "tool_calls": _is_object}.get(name)
+        if isinstance(value, list) and parts is not None:
+            if not all(map(parts, value)):
+                return None
+        elif not (value is None or (isinstance(value, str) and name != "tool_calls")):
+            return None
+    return message
+
+
+def _is_object(value: object) -> bool:
+    return isinstance(value, dict)
+
+
+def _is_word(value: object) -> bool:
+    return isinstance(value, str)
+
+
+def _is_integer(value: object) -> bool:
+    return type(value) is int and -(2**63) <= value < 2**63
+
+
+# What each field of a call may be. A model server may take another type for something else: it
+# streams for `"stream": 1`, which this server would not count as a stream.
+_IS: Final[dict[str, Callable[[Any], bool]]] = {
+    "messages": lambda value: isinstance(value, list),
+    "yes_no": lambda value: isinstance(value, bool),
+    "integer": _is_integer,
+    "number": lambda value: isinstance(value, float) or _is_integer(value),
+    "word": _is_word,
+    "words": lambda value: (
+        _is_word(value) or (isinstance(value, list) and all(map(_is_word, value)))
+    ),
+    "choice": lambda value: _is_word(value) or _is_object(value),
+    "object": _is_object,
+    "objects": lambda value: isinstance(value, list) and all(map(_is_object, value)),
+}
+_FIELDS: Final = {name: _IS[kind] for kind, names in _CALL["fields"].items() for name in names}
+
+
+def _can_be_sent(call: dict[str, Any]) -> bool:
+    """Whether each number of it is finite and each letter whole."""
+    try:
+        json.dumps(call, ensure_ascii=False, allow_nan=False).encode()
+    except ValueError:
         return False
-    content = message.get("content")
-    if not isinstance(content, list):
-        return content is None or isinstance(content, str)
-    return all(isinstance(part, dict) and _holds_itself(part) for part in content)
+    return True
 
 
-def _holds_itself(part: dict[str, Any]) -> bool:
-    kind = part.get("type", "text")
-    if "image_url" not in part:
-        return kind == "text"
-    picture = part["image_url"]
-    url = picture.get("url") if isinstance(picture, dict) else None
-    return kind == "image_url" and isinstance(url, str) and url.startswith("data:image/")
+def _is_part(part: object) -> bool:
+    """Whether it is a text, or a picture that is here itself."""
+    match part:
+        case {"type": "text", "text": str(), **more}:
+            return not more
+        case {"type": "image_url", "image_url": {"url": str(url), **beside}, **more}:
+            return bool(_PICTURE.match(url)) and not beside and not more
+        case _:
+            return False
 
 
 def _counted_guess(body: dict[str, Any], pieces: int) -> Spent:
@@ -314,7 +371,9 @@ class Gateway:
 
     def _dispatch(self, exchange: Exchange, computer: Computer, used: Usage) -> None:
         if exchange.path in WEB_ROUTES:
-            self.research.serve(exchange)
+            owner = self.usage.owner(computer.profile)
+            asker = Asker(computer.id, computer.profile, owner, self.chat, exchange.gone)
+            self.research.serve(exchange, asker)
         else:
             self._complete(exchange, computer, used)
 
@@ -359,16 +418,19 @@ class Gateway:
     def prepared(self, body: dict[str, Any]) -> dict[str, Any] | None:
         """The call as it goes to Strata: the owner's model, nothing set of Strata, a capped reply.
 
-        None when it is no chat completion at all, or names a file or an address to open.
+        None when it is no chat completion at all, or holds what the model server might open or
+        take for something else.
         """
-        messages = body.get("messages")
-        if not isinstance(messages, list) or not messages or not all(map(_holds_all, messages)):
+        sent = {name: body[name] for name in _FIELDS if body.get(name) is not None}
+        messages = _messages(sent.get("messages"))
+        if messages is None or not all(_FIELDS[name](value) for name, value in sent.items()):
             return None
-        sent = {
-            key: value
-            for key, value in body.items()
-            if key != "n" and not key.startswith("strata_")
-        }
+        sent["messages"] = messages
+        if (known := sent.get("chat_template_kwargs")) is not None:
+            fields = _CALL["template_fields"]
+            sent["chat_template_kwargs"] = {
+                name: known[name] for name in fields if isinstance(known.get(name), bool)
+            }
         model = self.chat.model
         sent["model"] = model.config.model
         if isinstance(effort := sent.get("reasoning_effort"), str):
@@ -382,18 +444,17 @@ class Gateway:
                 sent[key] = cap
         if sent.get("stream") is True:
             sent["stream_options"] = {"include_usage": True}
-        else:
-            sent.pop("stream_options", None)
-        return sent
+        return sent if _can_be_sent(sent) else None
 
     def _complete(self, exchange: CompletionExchange, computer: Computer, used: Usage) -> None:
         try:
             body = self.prepared(exchange.read_json())
-        except ValueError, TimeoutError:
+        except ValueError, TimeoutError, RecursionError:
             body = None
         if body is None:
             exchange.answer(HTTPStatus.BAD_REQUEST, error(TEXTS["no_call"], "invalid_request"))
             return
+        self.research.filter.recent.said(computer.id, request_words(body["messages"]))
         line_key = f"{computer.profile}:cli"
         if self.chat.holds(line_key):
             exchange.answer(
@@ -455,20 +516,22 @@ class Gateway:
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
-        except ModelError, OSError:
+        except (ModelError, OSError) as exc:
             LOG.warning("a gateway call could not reach the model server")
+            if isinstance(exc, RelayError):  # it was sent, and may have been worked on
+                count(_counted_guess(body, 0))
             exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_silent"], "upstream"))
             return
         if not self._passed(exchange, answer):
             return
-        try:
-            reply = json.loads(content)
-            usage = reply.get("usage")
-        except ValueError, AttributeError:
-            usage = None
-        else:
-            content = _unnamed(reply).encode()
+        reply = _parse_event(content)
+        usage = None if reply is None else reply.get("usage")
         count(Spent.from_usage(usage) if usage is not None else _counted_guess(body, 0))
+        if reply is None:  # nobody knows what it says, such as the model's real name
+            LOG.warning("the model server answered a gateway call with no answer of a model")
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_failed"], "upstream"))
+            return
+        content = _unnamed(reply).encode()
         exchange.head(answer.status, extra, length=len(content))
         exchange.write(content)
 
@@ -510,8 +573,9 @@ class Gateway:
             with guard:
                 exchange.head(answer.status, extra, kind="text/event-stream")
                 _pass_on(exchange, answer, tally)
-                tally.finish(body)
-                exchange.end()
+            # Nobody listens for a cancel now: the next message may be the next call.
+            tally.finish(body)
+            exchange.end()
         except OSError:  # the computer left: closing the stream stops the reply on Strata's side
             LOG.info("a computer left during its gateway call")
         except RelayError:
@@ -569,11 +633,12 @@ def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> No
         if usage is not None and not tally.noted:
             tally.count(usage)
             tally.noted.append(usage)
-        exchange.chunk(shown.encode() + b"\n")
+        if shown is not None:
+            exchange.chunk(shown.encode() + b"\n")
 
 
-def _parse_event(data: str) -> dict[str, Any] | None:
-    """Read one SSE JSON object; None when it is none."""
+def _parse_event(data: str | bytes) -> dict[str, Any] | None:
+    """Read one JSON object of the model server; None when it is none."""
     try:
         event = json.loads(data)
     except ValueError, RecursionError:
@@ -596,11 +661,19 @@ def _unnamed(event: dict[str, Any]) -> str:
     return json.dumps(event, separators=(",", ":"))  # escapes: half an emoji cannot be encoded
 
 
-def _event(line: str) -> tuple[Spent | None, int, str]:
-    """Read one server-sent line: its usage, whether it is a piece, and the line to pass on."""
+def _event(line: str) -> tuple[Spent | None, int, str | None]:
+    """Read one server-sent line: its usage, whether it is a piece, and the line to pass on.
+
+    None for a line nobody knows: it could say anything, such as the model's real name.
+    """
+    if not line or line.startswith(":"):  # the end of an event, or a sign of life
+        return None, 0, line[:1]
     if not line.startswith("data:"):
-        return None, 0, line
-    event = _parse_event(line.removeprefix("data:").strip())
+        return None, 0, None
+    data = line.removeprefix("data:").strip()
+    if data == "[DONE]":
+        return None, 0, f"data: {data}"
+    event = _parse_event(data)
     if event is None:
-        return None, 0, line
+        return None, 0, None
     return *_cost(event), f"data: {_unnamed(event)}"

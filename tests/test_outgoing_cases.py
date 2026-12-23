@@ -1,8 +1,7 @@
-"""What a look-up may carry off this PC: the same from Python as from Rust.
+"""What a look-up may carry off this PC: the shared cases, for Python's check.
 
-`contracts/cases/outgoing.json` holds the cases: with `place` about the place of `time_now` and
-`weather`, else about a search. The Rust test of the same file is in
-`host-rs/tools-web/tests/outgoing.rs`.
+`contracts/cases/outgoing.json` holds them. A case with `place` is about the place of `time_now` and
+`weather`, any other about a search.
 """
 
 import itertools
@@ -12,34 +11,37 @@ from typing import Any
 
 import pytest
 
-from jarvis import contract
 from jarvis.operations import OperationRefusedError, request_scope
-from jarvis_host.web.outgoing import Measure, check_place, refusal
+from jarvis_host.web.outgoing import check_place, refusal
 
 CASES = json.loads(Path("contracts/cases/outgoing.json").read_text(encoding="utf-8"))
-SAID = contract.WEB["said"]["outgoing"]
+WHY = {
+    "": "",
+    "secret": "it holds what looks like a key, a token, a password or a card number",
+    "email": "it holds an e-mail address",
+    "address": "it holds an address on this PC or a private network",
+    "phone": "it holds a phone number",
+    "detail": "it holds the owner's own details",
+    "quote": "it quotes a kept memory",
+}
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if "place" not in c], ids=itertools.count())
-def test_a_query_leaves_as_the_shared_cases_say(case: dict[str, Any]) -> None:
-    by = Measure(
-        outside=case["outside"],
-        mine=tuple(case.get("mine", ())),
-        kept=tuple(case.get("kept", ())),
-        said=case.get("said", ""),
-    )
-    why = refusal("".join(case["query"]), by)
-
-    assert why == (SAID[case["why"]] if case["why"] else "")
-
-
-@pytest.mark.parametrize("case", [c for c in CASES if "place" in c], ids=itertools.count())
-def test_a_place_leaves_as_the_shared_cases_say(case: dict[str, Any]) -> None:
-    refused = ""
+@pytest.mark.parametrize("case", CASES, ids=itertools.count())
+def test_a_look_up_leaves_as_the_shared_cases_say(case: dict[str, Any]) -> None:
+    asked, why = "".join(case["query"]), WHY[case["why"]]
+    if not case.get("place"):
+        said = refusal(
+            asked,
+            mine=case.get("mine", ()),
+            outside=case["outside"],
+            kept=case.get("kept", ()),
+            said=case.get("said", ""),
+        )
+        assert said == why
+        return
     with request_scope(foreign=case["outside"]):
-        try:
-            check_place("".join(case["query"]))
-        except OperationRefusedError as exc:
-            refused = str(exc)
-
-    assert refused == (SAID["place"].format(why=SAID[case["why"]]) if case["why"] else "")
+        if why:
+            with pytest.raises(OperationRefusedError, match=why):
+                check_place(asked)
+        else:
+            check_place(asked)

@@ -64,11 +64,19 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **A recall has a limit of its own,** 250 ms: 125 times the slowest median above, and short beside the first word of a
   reply. When it is over, the request goes on without memories, and nothing is asked twice.
 - **The file** keeps its format, so either version opens it. A stricter rule never changes or drops what is kept.
+- **Links.** The folder of the file may be reached by a link, as when `~/.local/state` is on another drive. The store looks
+  up once where that is, and uses that folder for the file, its copy and SQLite's own files. A link at one of these files
+  is never followed. The terminal client and the folders of a web account allow no link above the file either, and check that themselves.
 - **The backup.** Before its first change the new store writes a copy beside the file from SQLite's own bytes of it
-  (`sqlite3_serialize`: SQLite's backup would wait for ever for the lock it is under), mode 0600. The copy goes at the first correction or forgetting, before Jarvis says that it is done. If it cannot be deleted,
-  the answer says so. Otherwise it goes after 30 days or with the Python store, whichever is first. The
+  (`sqlite3_serialize`: SQLite's backup would wait for ever for the lock it is under), mode 0600. The copy goes at the
+  first correction or forgetting, before that change is there for good: the program may end right after it. If it
+  cannot be deleted, the answer says so. After a change that got no answer, or for a memory that is not there any more,
+  Jarvis tries again and says what stays. Otherwise the copy goes after 30 days, with either store. The
   host's `forget --everything` deletes it with the memories. No `archive` holds memories, and the client's
   `forget --everything` leaves them, so neither knows the copy. The client only corrects and forgets, so it never makes one.
+- **Only our copy.** It has a name nobody chooses, `memory.sqlite.jarvis-before-first-change`, and a mark in SQLite's
+  header (`application_id`). Without the mark a file of that name is the user's: both stores leave it, no copy is made,
+  and Jarvis names it when something is forgotten.
 
 ## Consequences
 

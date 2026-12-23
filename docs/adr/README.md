@@ -17,17 +17,17 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
 | [0007](0007-outside-services-for-answers.md) | Reach SearXNG's engines, Open-Meteo and Arctic Shift to answer questions | accepted; amended by 0053 |
 | [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted; amended 2026-12-03: no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner; amended by 0056 |
-| [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041; amended 2026-12-08: a search may not carry a secret, or private details after outside text |
+| [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041; amended 2026-12-08: a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together carry a secret |
 | [0010](0010-azure-keyword-wake-word.md) | Offer an Azure custom keyword model as a second wake word, run offline in its own process | accepted |
 | [0011](0011-reminders-and-scheduled-requests.md) | Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service; a scheduled request runs as the owner's own | accepted |
 | [0012](0012-lower-wake-score-while-speaking.md) | Hold the wake word to a lower score while Jarvis speaks | accepted |
 | [0013](0013-free-speech-no-new-shortcuts.md) | Understand free speech with typed tools; add no new shortcuts | accepted |
 | [0014](0014-model-raises-its-own-thinking.md) | Let the model raise its own thinking within a request | accepted |
 | [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted; amended 2026-12-02: a 10 s ring for the echo check |
-| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041; amended by 0053; amended 2026-12-08 and 2026-12-09: `web_read` reads a page with no text or a 403 in the browser, amended 2026-12-14 for Web preview verification |
+| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041; amended by 0053; amended 2026-12-08 and 2026-12-09: `web_read` reads a page with no text or a 403 in the browser, amended 2026-12-14 for Web preview verification; amended 2026-12-23: a password may be typed in a preview, or where the owner wrote it |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted; amended by 0051 (the web chat switches per chat) and 0052 (long runs) |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | accepted; amended 2026-12-03: the chat sings through the voice service; amended 2026-12-08: SoulX-Singer is the singer |
-| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded; amended 2026-12-22: updates follow `dev`; amended by 0077 |
+| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded; amended 2026-12-22: updates follow `dev`, and uninstall deletes no settings, data or models; amended by 0077 |
 | [0020](0020-model-on-another-machine.md) | Optionally serve Strata on another machine owned by the user, with the Jarvis client on the PC it controls | accepted; amended by 0061 |
 | [0021](0021-screen-watch.md) | Watch a window or the screen and say when something shows up, with one check by the same model that runs no call | accepted |
 | [0022](0022-tool-router.md) | Let the model route itself through tool groups, off by default until measured | accepted; follow-up (2026-12-01): any future routing keeps every schema in the prompt and restricts the choice at decode time |
@@ -39,8 +39,8 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0028](0028-voice-and-chat-as-two-channels.md) | Voice and chat as two cooperating channels: a spoken request is its own, and a typed tool hands the owner's words to the open chat | superseded by 0062 |
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
 | [0030](0030-one-conversation-across-voice-and-chat.md) | One conversation across voice and chat, each answered the way it was asked (amends 0028) | superseded by 0062 |
-| [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted, amended by 0033; amended by 0041; amended 2026-12-03: playlist changes have their own switch; amended by 0043: in the sandbox, a contained operation needs no grant; amended by 0078 |
-| [0032](0032-jarvis-keeps-strata-current.md) | Jarvis keeps the local Strata current and removes its old versions (amends 0019) | accepted |
+| [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted, amended by 0033; amended by 0041; amended 2026-12-03: playlist changes have their own switch; amended by 0043: in the sandbox, a contained operation needs no grant; amended by 0078; amended 2026-12-23: only a window known to be its own |
+| [0032](0032-jarvis-keeps-strata-current.md) | Jarvis keeps the local Strata current and removes its old versions (amends 0019) | accepted; amended 2026-12-23: a version with a model of the user in it stays |
 | [0033](0033-serious-actions-and-coding-commands.md) | Serious actions always need the owner's yes; bypass skips every other question; a sandboxed shell for coding work and power changes (amends 0002, 0016, 0031) | accepted; amended 2026-12-02: Jarvis's own command is serious unless it only reports; amended 2026-12-03: a `jarvis` file outside a `bin` folder counts after a wrapper; amended 2026-12-03: a brace expansion is unreadable and more package runners start a command; amended by 0041; amended 2026-12-03: a serious call over other audio, with PC audio not listened to, is refused; amended by 0056 |
 | [0034](0034-configurable-persona.md) | A configurable AI-assistant persona: name, personality, traits and form of address in `[persona]` | accepted |
 | [0035](0035-one-session-for-voice-and-chat.md) | One session for voice and chat: one conversation file both keep, speech like dictation into the chat, no idle reset (supersedes the sharing of 0030) | superseded by 0062 |
@@ -81,13 +81,14 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0070](0070-the-web-server-moves-to-rust.md) | Move the web server to Rust one group of addresses at a time, behind a program that holds the address (amends 0048) | accepted; amended by 0077 |
 | [0071](0071-the-engine-is-a-process.md) | The engine runs as a process that asks for everything it cannot do itself | proposed |
 | [0072](0072-the-web-tools-move-to-rust.md) | Move the web tools to Rust as a library, behind a program that Python asks | accepted |
-| [0073](0073-jarvis-web-on-the-rust-engine.md) | Answer Jarvis Web with the Rust engine, one account at a time (amends 0048) | proposed |
+| [0073](0073-jarvis-web-on-the-rust-engine.md) | Answer Jarvis Web with the Rust engine (amends 0048) | accepted |
 | [0074](0074-one-log-format-for-every-program.md) | One log format for every program, without anybody's words | accepted |
 | [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |
 | [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |
 | [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | accepted |
+| [0078](0078-callers-talk-to-the-terminal-client.md) | Let the people in a call talk to Jarvis through a fixed mode of the terminal client (amends 0003, 0031, 0062) | accepted |
 | [0079](0079-two-uses-the-web-is-refused-for.md) | Refuse the web for two uses, judged by the model before a request leaves the server | proposed |
 | [0080](0080-the-pc-tools-move-to-rust.md) | Use the PC from Rust, with the rules that guard it first | accepted |
 | [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |
-| [0078](0078-callers-talk-to-the-terminal-client.md) | Let the people in a call talk to Jarvis through a fixed mode of the terminal client (amends 0003, 0031, 0062) | accepted |
 | [0084](0084-one-store-for-long-term-memory.md) | Keep long-term memory in one Rust store that Python asks through `jarvis-tools` (amends 0040) | accepted |
+| [0085](0085-artifacts-are-filled-templates.md) | Build every report and plan from our template, and make every other page a Site (amends 0061, 0070) | proposed |

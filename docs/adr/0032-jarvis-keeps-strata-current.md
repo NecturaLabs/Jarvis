@@ -1,6 +1,6 @@
 # ADR: Jarvis keeps the local Strata current
 
-**Status:** accepted (2026-11-29)
+**Status:** accepted (2026-11-29); amended 2026-12-23 (below): a version with a model of the user in it stays
 **Date:** 2026-11-29
 **Amends:** [ADR 0019](0019-install-and-update.md)
 
@@ -51,6 +51,21 @@ reported and audited (`strata-update`) and leaves Jarvis's own update in place.
 
 Nothing runs for a Strata on another machine (`strata.mode = "remote"`) or a PC without a Strata
 install.
+
+## Amendment (2026-12-23): a version with a model of the user in it stays
+
+An old engine or Control folder that holds a model file (`.gguf`, `.safetensors`, `.onnx`, `.bin` and the like)
+stays, whether a run config names the file or not, and Jarvis says so. Control comes with a few small files of
+those kinds, so a file that the Control in use has at the same place does not count. A folder that cannot be
+read to the end stays, too. The cost is an old version left on disk when Strata stops shipping such a file.
+
+## Amendment (2026-12-23): with the model server off, a newer Strata waits
+
+`strata update` loads the model to test the new engine. An update starts nothing that was stopped, so with
+the model server off it installs no newer Strata, says so (audited as `strata-update` `server off`, which
+`jarvis doctor` notes) and leaves it to a later apply. `jarvisctl update` without `--apply` says that it waits.
+The cost is that a Strata whose server is always off stays old. A server that ran and does not come back after
+Strata's update is tried again, and fails the whole update when it stays away ([ADR 0019](0019-install-and-update.md)).
 
 ## Trust
 

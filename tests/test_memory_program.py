@@ -111,12 +111,29 @@ def test_a_file_from_before_is_copied_until_something_is_forgotten(
 ) -> None:
     here, there = MemoryStore(_path(tmp_path)), ProgramStore(_path(tmp_path), program)
     here.save(FACTS[0])
-    copy = _path(tmp_path).with_name("memory.sqlite.backup")
+    copy = _path(tmp_path).with_name("memory.sqlite.jarvis-before-first-change")
     there.save(FACTS[1])
     assert [memory.text for memory in MemoryStore(copy).newest()] == [FACTS[0]]
     assert copy.stat().st_mode & 0o777 == 0o600
     here.forget(1)
     assert not copy.exists()
+
+
+def test_the_folder_may_be_reached_by_a_link(tmp_path: Path, program: ToolProgram) -> None:
+    """The user's state may lie on another drive: both use the file there, and its copy goes too."""
+    (tmp_path / "drive").mkdir()
+    (tmp_path / "state").symlink_to(tmp_path / "drive")
+    path = _path(tmp_path).parent / "jarvis" / "memory.sqlite"
+    here, there = MemoryStore(path), ProgramStore(path, program)
+    here.save(FACTS[0])
+    there.save(FACTS[1])
+    assert there.newest() == here.newest()
+    assert len(there.newest()) == 2
+    copy = tmp_path / "drive" / "jarvis" / "memory.sqlite.jarvis-before-first-change"
+    assert copy.is_file()
+    there.forget(1)
+    assert not copy.exists()
+    assert here.count() == there.clear() == 1
 
 
 def test_a_change_that_a_crash_cut_off_is_not_made_again(

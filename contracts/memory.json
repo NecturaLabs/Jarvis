@@ -2,7 +2,9 @@
   "search_depth": 200,
   "days_of_use": 10,
   "lock_wait_s": 2,
-  "backup": ".backup",
+  "backup": ".jarvis-before-first-change",
+  "backup_mark": 1246577488,
+  "backup_kept_days": 30,
   "ranking": {
     "search_hits": 8,
     "scan_rows": 10000,

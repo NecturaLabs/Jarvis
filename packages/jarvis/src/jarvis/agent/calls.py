@@ -46,7 +46,7 @@ from jarvis.operations import (
     cut_inert,
     inert_chars,
 )
-from jarvis.policy import ON_THE_PC, TRUSTED_ORIGINS, Origin
+from jarvis.policy import GIVES_ADDRESSES, ON_THE_PC, TRUSTED_ORIGINS, Origin
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
 from jarvis.toolgroups import USE_TOOLS
@@ -317,6 +317,8 @@ class AgentCalls(AgentGate):
         self, request: Request, call: dict[str, Any], result: Result, body: str, cap: int
     ) -> None:
         name = call_name(call)
+        if result.origin in GIVES_ADDRESSES:
+            self._registry.gave(body)
         # What the model read (`body` below is cut to the same room), listings included: a
         # file's line, a window title or a process name is for anyone to write.
         if self._registry.web_root:

@@ -10,10 +10,18 @@ use tokio::{
 };
 
 use crate::{
-    api::{self, Api, Content, Halt, Said, room::Place},
+    api::{
+        self, Api, Content, Halt, Said,
+        gateway::{
+            self,
+            chat::{self, Chat},
+        },
+        room::Place,
+    },
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
+    socket,
     told::{self, Told},
     words::strip,
 };
@@ -52,10 +60,16 @@ pub struct Call {
     pub is_from_elsewhere: bool,
     /// Whether the browser would show the answer in place of the page.
     pub navigates: bool,
+    /// Whether the browser asks for what a frame shows. One that does not say so asks for a page.
+    pub is_framed: bool,
     /// How long the head of the request is.
     pub head: usize,
     /// How long its body is, when it sends one.
     pub length: Option<usize>,
+    /// The answer to a WebSocket's handshake, when it is one.
+    pub upgrade: Option<String>,
+    /// What a chat socket may do beyond the first version, by its header.
+    pub abilities: chat::Abilities,
 }
 
 impl Wanted {
@@ -110,7 +124,8 @@ impl Door {
         let api = accounts
             .map(|accounts| {
                 let (page, most) = (hello.page.clone(), hello.connections);
-                Api::new(accounts, page, most, Arc::clone(&link)).map(Arc::new)
+                let policy = hello.content_security_policy.clone();
+                Api::new(accounts, page, policy, most, Arc::clone(&link)).map(Arc::new)
             })
             .transpose()?;
         Ok(Self {
@@ -132,6 +147,11 @@ impl Door {
     /// Counts a request as under way until the permit is dropped.
     pub async fn enter(&self) -> Option<SemaphorePermit<'_>> {
         self.requests.acquire().await.ok()
+    }
+
+    /// What counts the requests under way, for a connection that has many.
+    pub fn requests(&self) -> &Semaphore {
+        &self.requests
     }
 
     /// Waits until no request is under way, for `longest` at most.
@@ -201,6 +221,27 @@ impl Door {
         Answered::Reply(self.reply(wanted, said))
     }
 
+    /// Lets a computer have a chat socket, or says why not.
+    pub async fn chat(&self, wanted: &Wanted, told: &mut Told) -> Result<Chat, Answered> {
+        let (Some(api), Some(_)) = (&self.api, &wanted.call) else {
+            return Err(Answered::HandOn);
+        };
+        let request = told.named(wanted).0.to_owned();
+        let (chat, account) = api.open_chat(wanted, request).await;
+        told.account = account;
+        match chat {
+            Ok(chat) => {
+                told.sending(wanted, StatusCode::SWITCHING_PROTOCOLS);
+                Ok(chat)
+            }
+            Err(Ok(said)) => {
+                told.answered(wanted, said.status);
+                Err(Answered::Reply(self.reply(wanted, said)))
+            }
+            Err(Err(_)) => Err(Answered::HandOn),
+        }
+    }
+
     /// Room for the body of a request, or what happens to the request without reading it.
     pub async fn takes(
         &self,
@@ -214,15 +255,18 @@ impl Door {
         match api.takes(wanted, length).await {
             Ok(place) => Ok(place),
             Err(None) => Err(Answered::HandOn),
-            Err(Some(refused)) => {
-                let (said, account) = *refused;
-                let request = told.named(wanted).0;
-                told::refused(request, Some(&account), "large-body", "no-room");
-                told.account = account;
-                told.answered(wanted, said.status);
-                Err(Answered::Reply(self.reply(wanted, said)))
-            }
+            Err(Some(account)) => Err(Answered::Reply(self.no_room(wanted, account, told))),
         }
+    }
+
+    /// The answer when there is no room for the body of a request, or for the rest of it.
+    pub fn no_room(&self, wanted: &Wanted, account: String, told: &mut Told) -> Reply {
+        let request = told.named(wanted).0;
+        told::refused(request, Some(&account), "large-body", "no-room");
+        told.account = account;
+        let said = gateway::no_room(&wanted.path);
+        told.answered(wanted, said.status);
+        self.reply(wanted, said)
     }
 
     /// The answer to a client that is too slow with its body.
@@ -233,7 +277,7 @@ impl Door {
     }
 
     fn reply(&self, wanted: &Wanted, said: Said) -> Reply {
-        if api::gateway::is_bare(&wanted.path) {
+        if gateway::is_bare(&wanted.path) {
             return bare(said);
         }
         let hello = &self.hello;
@@ -253,12 +297,11 @@ impl Door {
             headers.push(("Transfer-Encoding", "chunked".to_owned()));
             headers.push(("X-Accel-Buffering", "no".to_owned()));
         }
+        headers.push(("X-Content-Type-Options", "nosniff".to_owned()));
+        if !said.extra.iter().any(|(name, _)| *name == api::POLICY) {
+            headers.push((api::POLICY, hello.content_security_policy.clone()));
+        }
         headers.extend([
-            ("X-Content-Type-Options", "nosniff".to_owned()),
-            (
-                "Content-Security-Policy",
-                hello.content_security_policy.clone(),
-            ),
             ("Referrer-Policy", "no-referrer".to_owned()),
             ("Permissions-Policy", hello.permissions_policy.clone()),
             ("Connection", "close".to_owned()),
@@ -336,9 +379,9 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let largest = api::largest_body(is_post, path).filter(|_| has_api);
     let is_file = !is_post && (path == STATUS || files.has(path));
     // Whoever changes something is told what a query means by the Python server.
-    if (largest.is_none() && !is_file)
-        || ((is_post || api::gateway::is_bare(path)) && path != target)
-    {
+    let is_form = is_post && api::is_form(path);
+    let is_bare = (is_post && !is_form) || gateway::is_bare(path) || path == gateway::CHAT;
+    if (largest.is_none() && !is_file) || (is_bare && path != target) {
         return Look::HandOn;
     }
     let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");
@@ -390,12 +433,31 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let mut length = None;
     if is_post {
         let is_ours = from_page || all("origin") == [origin.as_bytes()];
-        length = largest.and_then(|largest| body_length(&all, largest));
+        length = if is_form {
+            let is_empty = all("content-length") == [b"0"] && all("transfer-encoding").is_empty();
+            is_empty.then_some(0)
+        } else {
+            largest.and_then(|largest| body_length(&all, largest))
+        };
         if length.is_none() || (!is_ours && !api::is_for_computers(path)) {
             return Look::HandOn;
         }
     }
-    let first = |name| all(name).first().map(|value| latin1(value));
+    let first = |name: &str| all(name).first().map(|value| latin1(value));
+    let mut upgrade = None;
+    if path == gateway::CHAT {
+        upgrade = socket::accept(|name| first(name).filter(|_| all(name).len() == 1));
+        // A page has an origin, and only the client of this repository asks without one. The Python
+        // server tells the others so.
+        let is_odd = |name: &&str| !all(name).is_empty();
+        if upgrade.is_none()
+            || ["origin", "content-length", "transfer-encoding"]
+                .iter()
+                .any(is_odd)
+        {
+            return Look::HandOn;
+        }
+    }
     let call = largest.map(|_| {
         Box::new(Call {
             query: query.to_owned(),
@@ -409,8 +471,11 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             request: first(jarvis_contracts::LOGS.at("header").words()).unwrap_or_default(),
             is_from_elsewhere: first("sec-fetch-site").as_deref() == Some("cross-site"),
             navigates: first("sec-fetch-mode").as_deref() == Some("navigate"),
+            is_framed: first("sec-fetch-dest").as_deref() == Some("iframe"),
             head,
             length,
+            upgrade,
+            abilities: chat::Abilities::read(&first(chat::HEADER).unwrap_or_default()),
         })
     });
     Look::Own(Wanted {
@@ -565,6 +630,37 @@ mod tests {
                 "{path} {headers:?}"
             );
         }
+    }
+
+    #[test]
+    fn only_a_clean_handshake_of_a_computer_opens_a_chat_socket() {
+        let (hello, files) = site();
+        let look = |target: &str, headers: &str| {
+            let head = format!("GET {target} HTTP/1.1\r\nHost: chat.test\r\n{headers}\r\n");
+            look(&hello, &files, true, head.as_bytes())
+        };
+        let good = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                    Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+        let Look::Own(wanted) = look(gateway::CHAT, good) else {
+            panic!("it is one");
+        };
+        let accept = wanted.call.unwrap().upgrade;
+        assert_eq!(accept.as_deref(), Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
+        for more in [
+            "Origin: https://chat.test\r\n",
+            "Content-Length: 0\r\n",
+            "Transfer-Encoding: chunked\r\n",
+            "Upgrade: websocket\r\n",
+        ] {
+            let headers = format!("{good}{more}");
+            assert_eq!(look(gateway::CHAT, &headers), Look::HandOn, "{more}");
+        }
+        assert_eq!(look(gateway::CHAT, ""), Look::HandOn);
+        assert_eq!(look("/gateway/v1/chat/ws?a", good), Look::HandOn);
+        let Look::Own(wanted) = look("/", good) else {
+            panic!("a page has no socket");
+        };
+        assert!(wanted.call.is_none());
     }
 
     #[test]

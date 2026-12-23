@@ -25,13 +25,16 @@ def checkout(tmp_path: Path) -> Path:
         "settings/a",
         "tools/src/lib.rs",
         "system/a",
+        "tools-artifacts/a",
         "tools-desktop/a",
         "tools-media/a",
         "tools-pc/a",
+        "tools-processes/a",
         "tools-spotify/a",
         "tools-web/a",
         "engine/a",
         "filter/a",
+        "reports/a",
         "web/a",
     ):
         _write(folder / "host-rs" / name, name)
@@ -43,6 +46,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/log/src/lib.rs",
         "cli-rs/process/a",
         "cli-rs/memory/a",
+        "cli-rs/outgoing/a",
         "cli-rs/secrets/a",
         "contracts/a.json",
     ):

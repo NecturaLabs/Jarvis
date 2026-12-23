@@ -39,7 +39,8 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to a model server on this PC. Every other request goes to the
+for the terminal client, whose model calls it passes to the model server. It keeps saved artifacts, who may
+see them, and the pages others see of them. Every other request goes to the
 Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
@@ -65,10 +66,23 @@ other tools run beside it in a sandbox of their own. `jarvisctl update --apply` 
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
 ~~~
 
-`jarvisctl doctor` checks the program and says whom it answers. Without a usable one a Python worker answers, and the
-log says why. To have the worker answer always, set `engine = "python"` under `[webchat]` and restart the server. For
-single accounts, name them in `engine_accounts`. Chats go on with either, and a request that the restart cut is
-finished by the program that began it.
+`jarvisctl doctor` checks the program and fails without a usable one. The server runs all the same: it tells people that it is
+under maintenance, the log says why, and it answers as soon as the program is there. A request that a restart cut goes on
+where it was. When that is not possible it ends as interrupted, and nothing is done twice.
+
+Two uses of the web are refused to everyone but the owner: sexual content involving minors, and planning violence or terrorism
+([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)). The served model judges each search, address, download
+and site that a command contacts with the user's own words before anything leaves. The same holds for the look-ups of
+the terminal client. A refusal is one plain sentence; nothing is listed or counted. Without a judgment nothing is sent,
+and the user is told that it can be tried again. This needs `jarvis-tools`.
+
+A refusal counts only when a second, closer look refuses too, so that one word with two meanings does not decide.
+Where a link, a redirect or a picture on a page leads is judged as well, before it is opened or shown. One request reaches at most
+20 new sites by commands, links and redirects.
+
+`jarvisctl webchat filter` lists the filters and says which are on. `jarvisctl webchat filter violence off` switches one
+off, and `on` switches it on again. The next look-up goes by it, without a restart. The filter about minors is always on.
+`jarvisctl doctor` says when one is off, and when `jarvis-tools` is missing.
 
 ### Discord sign-in
 
@@ -96,6 +110,7 @@ verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
+What the account shared, documents and sites, is offline until one of its sign-ins is approved again.
 An independent approval can still admit the user again.
 
 To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:
@@ -230,10 +245,12 @@ on every call that the account is still approved, has accepted the current terms
 The call waits in the model's line like a web chat request; a second call from the same account
 while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
 key, maps the client’s effort to the served model’s [effort levels](models.md),
-drops `n` and every `strata_*` field, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
+passes on only the fields listed in `contracts/limits.json`, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
+The terminal client sends the same calls over one WebSocket, `/gateway/v1/chat/ws` ([ADR 0064](adr/0064-cli-model-websocket.md)).
+An account may have eight of these open; one closes after 90 seconds without a call and after 30 minutes in any case.
 `jarvisctl webchat tier --state-dir DIR T2 ACCOUNT` sets an account's tier once it has signed in.
 
 The same device credentials protect the following routes under `/gateway/v1/`.
@@ -259,7 +276,7 @@ arguments, but anything typed in chat is still part of the conversation.
 
 In **Files**, each sandboxed account has a permanent **Artifacts** folder backed by `artifacts/<category>/` in their workspace
 (`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
-Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
+Owners can create, preview (markdown, HTML in a frame, and code), edit inline, delete,
 and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google emails or Discord
 user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
 kept separate from `access.sqlite3` and Jarvis web chat approval.
@@ -278,13 +295,19 @@ the underlying category folders. Previews and edits in Artifacts support the ful
 doesn’t change access. Check the file name and path before confirming deletion.
 Shared Markdown pages display headings, flat lists, pipe tables and fenced code.
 The read-only viewer supports a smaller set of formats than the editor preview.
+A report or plan that Jarvis built is shown in a frame, as is an HTML artifact from before Jarvis built them. Any
+other HTML among the artifacts is shown as its text, and so is a page that you edit by hand. What others get of a
+report is only what its page shows. The frame is loaded from an address of its own (`/a/<id>/document`, in Files
+`/api/artifact/preview`). Without `jarvis-tools` the Python server shows no
+HTML artifact. Only the script of Jarvis's own reports runs there, never one the document brings.
+Styles and pictures must be inside the document, and links to other sites open in a new tab when
+they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
+A page that needs scripts of its own is a hosted site.
 
 ### Hosted sites
 
-Ask Jarvis to build a website, or ask for a detailed research report or plan in browser chat
-(which defaults to a private one-page sidebar-navigation site artifact built from Jarvis's
-shipped light/dark `report` and `plan` starter templates; ask for a `.md`
-file explicitly when you want plain Markdown instead). The reply includes a private **Open site**
+Ask Jarvis to build a website or a web app. A detailed report or plan is an
+[artifact](#artifacts-and-read-only-sharing) instead. The reply includes a private **Open site**
 link after verification. Only you can open it while signed in. To share with anyone who has
 the link, request public sharing or choose **Make public** in **Sites**. A review or code sample
 does not create a site. A draft stays in Files.
@@ -300,7 +323,7 @@ A completed, verified build replaces it at the same address and keeps its audien
 Ask for a draft if you want to decide when to update the link. To host a folder yourself,
 choose **Sites → New site** and select the output folder containing `index.html`.
 Use relative links and local assets. Bundle server-dependent features separately.
-The internal preview and its screenshots are private to the worker.
+The internal preview and its screenshots stay with Jarvis.
 
 **Open** and **Copy link** are beside each site that is online. **Manage** lets you rename it, set how long it stays online
 counted from now (up to 72 hours), change who can open it, update from Files, restore the previous version or stop
@@ -321,7 +344,7 @@ public sharing while retaining access, rollback, privacy and stop controls.
 
 ## Profiles and tools
 
-Every tester worker has its own filesystem view, processes, and Jarvis state. A profile keeps up
+Every tester's requests have their own filesystem view, processes, and Jarvis state. A profile keeps up
 to 100 conversations and 100 turns per conversation. Browser chat uses written-agent instructions
 and container-scoped skills and `about_jarvis` facts (never exposing host paths, desktop services,
 or internal overrides). Web search uses the host's configured search endpoint. A follow-up
@@ -332,19 +355,20 @@ checks the destination before every fetch.
 
 Jarvis matches tasks to the skills available in that workspace. For code that
 handles permissions, secrets, external input, files or network requests, the
-prompt directs Jarvis to read the built-in `security-guidance` skill. The worker
+prompt directs Jarvis to read the built-in `security-guidance` skill. Jarvis
 reads it from the installed package. Workspace files and host plugins cannot
 replace it. Reading a skill grants no additional access.
 
-For a plain answer the model can reply directly on its first turn. The
-worker still offers the same permitted tools. The prompt asks Jarvis to
+For a plain answer the model can reply directly on its first turn. It is
+still offered the same permitted tools. The prompt asks Jarvis to
 avoid network tools when the user rules out browsing and never guess
 current facts.
 
-The worker lists only skills whose tools the profile can use. Jarvis can
+Jarvis lists only skills whose tools the profile can use. The guide to files is left out:
+it explains the file tools of the voice agent, and the engine has its own. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a
-guide page, the worker allows one reread of that page. A guide can never
+guide page, one reread of that page is allowed. A guide can never
 authorize a tool. When the profile offers both guides, the prompt pairs
 security guidance with interface design for sign-in screens and with
 coding guidance for access-control repairs. Both reads can run together
@@ -354,14 +378,12 @@ to skip guides for ordinary facts and calculations.
 
 After a file inspection, Web reports that it recorded no edits if there
 are no effects, checks or other verification notes. This note can
-contradict the answer. The worker keeps the record across recovery
-without restoring edit access. A failed save does not count as an edit.
+contradict the answer. The record outlives a restart. A failed save does not count as an edit.
 Web tracks document corrections by output file. An incomplete read
 request that never ran does not count as an inspection. Check Steps
 for partial results and refusals.
 
-When a proposed edit would duplicate the surrounding file, Jarvis can
-retry with just the replacement text. A correction to one file leaves
+A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check
 requests a quote only for public sharing.
 
@@ -377,7 +399,7 @@ alone, or request an implementation to include related edits, tests and rebuilds
 Running an existing script allows its workspace outputs. Request separate edits if
 you need those too. Tell Jarvis in any words or language to run no commands or change no files, and
 the check that reads your request enforces it. If the first check cannot finish, only the model follows
-it. The worker checks what you requested. Material it reads cannot grant permission.
+it. The server checks what you requested. Material it reads cannot grant permission.
 When Jarvis did nothing but ask you something, your answer continues your own earlier request, so it may do
 what that request asked for. What Jarvis offered in its question never counts.
 
@@ -420,21 +442,18 @@ destination checks and closes when the turn ends. Local tools `browser_preview` 
 `browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
 
 Questions, plans, ideas and reviews stay in chat unless you request a change or a saved
-result. For new interfaces and redesigns, the worker can read one design guide. It covers
+result. For new interfaces and redesigns, Jarvis can read one design guide. It covers
 layout, type, contrast, keyboard navigation and motion. React performance advice applies
 to React projects. Apple conventions apply to Apple targets and Apple-inspired designs.
 A separate guide covers testing the rendered page when preview controls are available.
 
-With listing and search enabled, use `search_files` in `inventory` mode with path `.`
-for a bounded recursive list of searchable files. A partial inventory can omit matches.
-The worker can reuse complete
-reads in the same request. Restarting a worker requires fresh reads and a new preview.
+A file that was read stays known during the request. After a restart Jarvis opens a new preview.
 
 Jarvis keeps the beginning and end of verbose command output within an 8 KiB
 display budget. It continues to drain output up to the 64 MiB safety limit.
 Closing stdout early does not end the time limit or disable Stop.
 
-Open the output directory, including its assets. The worker checks the files against a
+Open the output directory, including its assets. Jarvis checks the files against a
 manifest on every request. The folder can contain up to 10,000 entries and 128 MiB of
 eligible assets. Hidden files, dependencies under `node_modules`, links and credential files
 such as `server.pem` or `id_rsa` stay out. The preview URL is private. A changed build needs a new preview.
@@ -447,20 +466,20 @@ establish that a control works or that a backend accepted a transaction. A scree
 does not establish that the model inspected the picture. After a repair, Jarvis can rebuild and repeat checks in the same request.
 The reply should identify any checks still missing or failing.
 
-The manifest identifies the served bytes. An external rebuild and a successful worker
+The manifest identifies the served bytes. An external rebuild and a successful
 command provide separate evidence. Observations include a bounded sample of visible labels
-and selections. The worker can check whether focus is inside a dialog or on a selected
+and selections. Jarvis can check whether focus is inside a dialog or on a selected
 control. A passing interaction only clears a failure for the same output, page, viewport,
 action, input and starting state. If the bounded record drops an unresolved check,
 the reply flags the gap.
 
-For each operation the worker records a result code, including stale reads, reviews,
+For each operation Jarvis records a result code, including stale reads, reviews,
 refusals, repeats, unsuccessful exits, timeouts, output limits and uncertain effects.
 The workspace decision reports its status, completion reason, call count, elapsed time
 and available token counts. These fields contain no source text.
 
-Jarvis can watch a video (`watch_video`): a link, or a video file in the workspace. The worker has
-no speech engine or graphics card, so it hands the call to the server, which watches it as the
+Jarvis can watch a video (`watch_video`): a link, or a video file in the workspace. The sandbox of
+the tools has no speech engine or graphics card, so it hands the call to the server, which watches it as the
 desktop Jarvis does and sends back the transcript and frames. The server checks the call again: a
 web address, or a file under `/workspace` opened from that profile's workspace without following a
 link. One video is watched at a time across the PC, the desktop Jarvis included; a second request
@@ -494,8 +513,8 @@ click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byt
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
 Jarvis can read, search and edit any file in the workspace, whatever its name: `password-reset.tsx`,
-`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. With the Rust engine,
-commands cannot read what it closes either, if it was there when the request began. When more than 500 files and
+`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. 
+Commands cannot read what it closes either, if it was there when the request began. When more than 500 files and
 folders match, no command runs. An entry that is a path follows that path only: a command that moves a folder above it
 takes the file out of the rule, so prefer a name. A preview and a hosted
 site never serve credential files (`.env`, `.npmrc`, `.netrc`, private keys, `.ssh`, `.git`, and data
@@ -507,9 +526,9 @@ and a site that links to one does not publish.
 All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
 in a delivered page of the current file. Appending, replacing or deleting an existing file still
 requires a complete read. When the model first proposes a write or
-command, the worker checks the request with the same model. The model identifies the requested actions, named project and any explicit request for sharing.
+command, the server checks the request with the same model. The model identifies the requested actions, named project and any explicit request for sharing.
 The check cannot use workspace tools and does not see file contents or web results. It uses a
-temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
+temperature of zero for this decision, leaving reply settings alone. After you steer the request, the server checks again before the next proposed
 action. Each check counts toward usage.
 
 The check blocks a command only if you asked for none. If you asked for no change, a command runs with a
@@ -523,25 +542,21 @@ A direct follow-up such as “Extract” can authorize the action without repeat
 Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
 current failures or preview observations, not unrelated earlier checks.
 When you ask only to run checks, the command sees a read-only workspace and gets its
-own temporary folder. A refused file change fails on its own and leaves commands alone. Commands
-also see a read-only workspace while any replacement awaits review.
+own temporary folder. A refused file change fails on its own and leaves commands alone.
 
-Before replacing a whole file, the model receives a summary of removals and must
-return the review code for those exact bytes and revision.
-An exact edit needs a unique match, including overlaps. By default, `find` is literal.
-With `as_read` enabled, the worker maps a unique displayed match back to whole characters
-of that revision. It refuses ambiguous matches between literal entities and escaped
-brackets. New content stays literal. If another writer changed the file, read the new
-revision through the last page before retrying.
+Before replacing a whole file, the model is told which lines would go and must make the same
+call again. A file made in this request, or a replacement that removes no line, needs no second look.
+An exact edit needs a unique match. `find` and the new content are literal: a passage that only
+fits with `<` and `>` in place of their escapes is refused, and the model is told to write it so.
+If another writer changed the file, it has to be read again before the change.
 
-A listing, an import and a search result grant no permission. The worker checks file
+A listing, an import and a search result grant no permission. Jarvis checks file
 contents, search context and command output even after a later listing. To identify
-a target yourself, give its exact workspace path, including its directories and case.\nQuote the whole path if it contains spaces.
+a target yourself, give its exact workspace path, including its directories and case. Quote the whole path if it contains spaces.
 A different file with the same name cannot authorize the change.
 
-A command can change files too.
-The worker compares file revisions before and after it and can undo a retained change only
-while its result is unchanged. The service excludes other profile writers during a turn.
+A command can change files too. Jarvis tells the model how many it changed. It can undo its own
+edits while their result is unchanged, and never what a command did. The service excludes other profile writers during a turn.
 
 The gateway accepts `"version": 2` on the existing workspace routes. Create is exclusive.
 Update and single-file delete require the `revision` from the current file. A missing
@@ -591,11 +606,10 @@ and the page sends it when that reply is done.
 
 ### Long runs share the model
 
-The model is held one call at a time, not for a whole request. A request's worker asks for the
-model before each model call (`{"turn": "want"}`), the server grants it first come, first served
-across every profile (`{"turn": "go"}`), and the worker gives it back after the call
-(`{"turn": "done"}`). A long run therefore lets other profiles' requests be answered between its
-calls, and goes on after them. The turn is also given back when the worker ends, when it is
+The model is held one call at a time, not for a whole request. A request asks for the
+model before each model call, the server grants it first come, first served
+across every profile, and it is given back after the call. A long run therefore lets other profiles' requests be answered between its
+calls, and goes on after them. The turn is also given back when the request ends, when it is
 stopped, and when one call holds it for more than half an hour. Making a chat's title takes a turn
 the same way, and gives way to a request that is waiting. A running request that waits more than
 two seconds for its next turn tells the page (`model_wait`: `waiting`, and `ahead`, the requests
@@ -667,7 +681,7 @@ that request, without its words.
 Entries without a kind are messages, including text beginning with a slash.
 Set `identified: true` on a steer to receive its ID and a `steers` event.
 A chat detail response lists unread steers. The same edit, remove and send routes
-accept a steer ID up to worker dispatch. A stale mutation returns HTTP 404. If the turn ends first, the same ID
+accept a steer ID until Jarvis takes it. A stale mutation returns HTTP 404. If the turn ends first, the same ID
 identifies the queued message. Manual compaction reports counts or a reason and
 keeps the summary private on the server.
 The server rechecks the account limit and the original browser session before dispatch.
@@ -677,35 +691,33 @@ The meter and the plan reach the page as events while the run works: `context` (
 `estimated`) after every model call and, as an estimate, after every tool result; `compacted`
 (`before`, `after`) for work or conversation compaction. The event marks estimates
 and distinguishes a trim from a summary. The page also receives the todo list,
-which is also saved with the reply. The worker sends a heartbeat every 10 seconds; one that is
-silent for 60 seconds is ended. Every line a worker writes is checked: known keys, bounded sizes
+which is also saved with the reply. The engine sends a heartbeat every 10 seconds; one that is
+silent for 60 seconds is ended. Every line it writes is checked: known keys, bounded sizes
 and types, and what does not pass is dropped.
 
-A request remembers what earlier requests in its chat did, not only what they said. Each worker
+A request remembers what earlier requests in its chat did, not only what they said. Each engine
 starts afresh, so its last line also carries the turn the agent kept of the request (its tool
 calls and the results and pages they returned, up to 256 KiB; a larger one is kept without them).
 The server keeps it with the reply (`turn_memory`, removed with the reply or the chat, never sent
-to the page) and gives the newest back with the next request, up to 384 KiB in all; the worker
+to the page) and gives the newest back with the next request, up to 384 KiB in all; the engine
 reads each as a saved conversation's turn, in the words the chat shows, and marks it outside or
 private whenever its work holds such text. A follow-up therefore answers from a page an earlier
 request read instead of searching and reading it again; the remembered conversation's room
 (`[chat] memory_tokens`) is made by summarizing first: the older requests with what their tools returned, then
 the newest one's own work. Only when that fails, or is not enough, is the oldest work left out, as everywhere.
 
-The server sets a single worker deadline using the longest of `[chat]`’s
+The server sets a single deadline using the longest of `[chat]`’s
 `max_seconds` and `thorough_seconds` and `[coding.chat]`’s `max_seconds`, plus
-two minutes for cleanup. The worker uses long-task budgets for fields left at
-their chat defaults. The profile cannot change the server’s limits.
+two minutes for cleanup. Fields left at their chat defaults get long-task budgets. The profile cannot change the server’s limits.
 
 ### Restarts
 
 On SIGTERM the service takes no new request (it says "Jarvis is restarting. Try again in a
-moment."), keeps each running run's latest checkpoint and event file, ends its worker without
-telling the page the run stopped, and exits. The Web worker checkpoints after each step
-and at compaction. The next worker compares the saved request and checkpoint with the
-private action record before continuing. It keeps the mode, steering order, outside sources,
-elapsed time and used calls. If an action may have run after the checkpoint or the record
-is damaged, the reply reports an interruption. Jarvis leaves the workspace in place for
+moment."), keeps each running run's latest checkpoint and event file, ends its engine without
+telling the page the run stopped, and exits. The engine checkpoints after each step
+and at compaction. The next one goes on from the checkpoint. It keeps the steering order, outside sources,
+elapsed time and used calls. If an action may have run after the checkpoint or there
+is none to go on from, the reply reports an interruption. Jarvis leaves the workspace in place for
 inspection. A stopped run stays stopped. A run cut three times or a removed profile ends
 recovery. The service keeps a private copy of attached images during recovery
 and removes it when the run ends. Earlier steps and restart notes stay with
@@ -827,7 +839,7 @@ The signed-in profile determines how replies address the user; it does not chang
 
 ## Attachments, questions and settings
 
-When a message reaches the worker, it saves a checked copy of each picture under
+When a request begins, the server saves a checked copy of each picture under
 `attachments/` in that profile’s Files. These copies use generated names and
 remain until removed from Files, even if you delete the chat. Python commands
 can import Pillow to edit a copy or save an animated GIF. The original chat
@@ -904,7 +916,7 @@ Code.
 
 The queue is headed **Your next messages** and says when they send: `Sends when Jarvis finishes`,
 with the working time added once a run has gone on for a minute (`Sends when Jarvis finishes,
-working 42 min`). Steers say **Joins at the next step**. You can edit, remove or prioritize a steer until the worker takes it. The working line
+working 42 min`). Steers say **Joins at the next step**. You can edit, remove or prioritize a steer until Jarvis takes it. The working line
 about waiting for the model uses other words, so the two are never mixed up.
 
 A queued message is edited in its row: the pencil, or ↑ in an empty box for the last one, turns the
@@ -994,7 +1006,7 @@ and recent tool exchanges. Each summary is written from the request, what was ad
 before it and the work, so a short "yes, do that" keeps its meaning. A look-up whose result was summarized
 or cleared may be made once more; an action never is. It budgets the recent exchanges against a 30% target.
 Required instructions, conversation history and the latest exchange can exceed it.
-If the summary fails, the worker keeps the existing context while it fits and
+If the summary fails, Jarvis keeps the existing context while it fits and
 trims only as needed.
 
 When a long run clears old tool outputs to make room, Jarvis saves them in the workspace's
@@ -1055,7 +1067,7 @@ When Jarvis shows a search image or takes a `browser_screenshot`, it appears in 
 enlarge it in the lightbox (with its caption, zoom toggle, download button, and arrow-key
 navigation when several images appear), and use Escape or click outside to close it. If the
 primary image host times out or refuses the request, `show_image` falls back to the search
-result's thumbnail URL before failing. The worker uses the normal web checks, and the server
+result's thumbnail URL before failing. It uses the normal web checks, and the server
 re-encodes the picture before serving it to that signed-in profile. The chat keeps up to four
 images per reply, 512 KiB each, and the latest 24 per profile. Deleting a chat removes its shown
 images from the chat, not the tool record in its transcript.
@@ -1124,8 +1136,8 @@ at the foot of the sidebar opens **Settings**, where **Account** has your sign-i
 and **Sign out**. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
-Back, Forward and reload restore the current destination. File and artifact paths appear
-in the URL fragment. A copied address includes that path and still requires access to
+Back, Forward and reload restore the current destination. A new chat has its address from its first
+message on. File and artifact paths appear in the URL fragment. A copied address includes that path and still requires access to
 the workspace. Memory searches and draft text stay out of the URL.
 
 Each chat keeps its unsent text and images while you switch conversations in the same
@@ -1245,9 +1257,9 @@ six hours): its transcript becomes `<session>.jsonl.zst` (Zstandard) and each re
 recordings stay WAV). Nothing waits on it: Jarvis searches and reads a compressed transcript as it
 is, opening the chat restores its transcript, and playing a reply restores only that recording.
 
-A profile's worker can write the folders `home/`, `data/`, `config/` and `state/` of its profile and
+The sandbox of a profile's tools can write the folders `home/`, `data/`, `config/` and `state/` of its profile and
 sees nothing else of it: not `chat.sqlite3`, which holds its chats. The folders with its settings,
-memories, transcripts and checks are mounted by themselves, so a worker cannot put anything in their
+memories, transcripts and checks are mounted by themselves, so it cannot put anything in their
 place. The server follows no link in a profile (`webchat/profilefiles.py`) and keeps any other
 folder, such as `speech/`, open while it works there. It refuses a link: memories, settings and the
 Spotify login behind it are not read or changed, and a transcript or recording stays where it is.
@@ -1260,6 +1272,7 @@ terms of use say so.
 The public root should return 200 and anonymous /api/chats requests should return 401.
 /auth/start and /auth/google/start should redirect to their configured providers with the public
 callback. After linking, both sign-in methods open the same conversations and workspace.
+If the linked sign-in had an account of its own, what that account shared goes offline.
 To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.

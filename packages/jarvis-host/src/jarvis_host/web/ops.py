@@ -33,7 +33,6 @@ from jarvis.operations import (
     current_request,
     cut_inert,
 )
-from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.web.page import (
@@ -65,13 +64,16 @@ from jarvis_host.web.found import (
     ChallengeError,
     Found,
     Listing,
+    NotSentError,
     Numbered,
+    on_one_of,
+    one_site,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import NOT_SENT, Measure, after_outside, check_place, refusal
+from jarvis_host.web.outgoing import NO_DETAILS, Addresses, after_outside, check_place, refusal
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
-from jarvis_host.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
+from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
 from jarvis_host.web.seeing import MAX_LISTED_PICTURES, MAX_SEEN_PICTURES, Seeing, page_pictures
 from jarvis_host.web.zones import Zone, clocks, find_country
 from jarvis_host.web.zonetimes import zone_times_note
@@ -305,11 +307,14 @@ class WebOps:
         self._found = found or Found()
         self.check_sources = False
         self.check_page = self._found.check_page
+        self.why_not = self._found.why_not
         self.browser_offered = browser_offered
         self._spoken = spoken
         self._deepens = spoken or deepens
         self._owner = owner or (lambda: config.owner)
         self._memories = memories or (lambda _query: [])
+        self.addresses = Addresses(self._found)
+        self.knows_given = True  # whether this conversation is the one the user is in
         # Where the channel offers the browser, what reads a page a plain read could not (#164).
         self.browse: Callable[[str], Page] | None = None
 
@@ -317,6 +322,7 @@ class WebOps:
         """Forget every address, post and picture earlier searches returned, and sites' cookies."""
         with self._found.lock:
             self._found.urls.clear()
+            self._found.given.clear()
             self._found.posts.clear()
             self._found.listed.clear()
             self._found.listed_posts.clear()
@@ -328,6 +334,7 @@ class WebOps:
             self._found.browser_blocked.clear()
             self._found.post_heads.clear()
             self._found.images.clear()
+            self._found.searched.clear()
             self._found.read.clear()
             self._found.ahead.clear()
             self._found.conversation += 1
@@ -355,6 +362,7 @@ class WebOps:
 
         Raises:
             ChallengeError: a verification screen replaced the page.
+            NotSentError: the page sent the browser on to a site that may not be shown.
         """
         host = site_of(url)
         with self._found.lock:
@@ -374,6 +382,8 @@ class WebOps:
                     if conversation == self._found.conversation:
                         self._found.browser_blocked.append(host)
             raise failed from exc
+        if not on_one_of(page.url, {one_site(url)}) and (why := self._found.why_not(page.url)):
+            raise NotSentError(why)
         self._keep(url, page, conversation)
         return page
 
@@ -393,7 +403,8 @@ class WebOps:
             conversation = self._found.conversation
         try:
             page = self._found.source(
-                self._pages.read(url, refuse=self._page_refused), check=self.check_sources
+                self._pages.read(url, refuse=self._found.followed(url, self._page_refused)),
+                check=self.check_sources,
             )
         except PageError as exc:
             self._note_unreadable(url, host, exc, conversation)
@@ -462,7 +473,8 @@ class WebOps:
         """Read `url` ahead and keep it as a read would (`_page`), then mark `ahead` done."""
         try:
             page = self._found.source(
-                self._pages.read(url, refuse=self._page_refused), check=self.check_sources
+                self._pages.read(url, refuse=self._found.followed(url, self._page_refused)),
+                check=self.check_sources,
             )
         except PageError as exc:
             self._note_unreadable(url, site_of(url), exc, conversation)
@@ -515,13 +527,10 @@ class WebOps:
                 self._found.blocked.append(host)
 
     def _answered(self, name: str, args: dict[str, Any]) -> Result | None:
-        """Return what the Rust program answers `time_now` or `weather`, or None to answer here.
-
-        The place is checked first (`check_place`), and by the program once more.
-        """
+        """Return what the Rust program answers `time_now` or `weather`, or None to answer here."""
         check_place(str(args.get("place", "")))
-        tools = self._tools
-        return None if tools is None else tools.answer(name, args, self._config, self._here())
+        tools, here = self._tools, self._here()
+        return None if tools is None else tools.answer(name, args, self._config, here)
 
     def _here(self) -> datetime:
         """Return the time now on this PC's clock."""
@@ -713,20 +722,27 @@ class WebOps:
     def _may_send(self, query: str) -> None:
         """Refuse a query the search engines may not be sent (`jarvis_host.web.outgoing`).
 
+        Outside text counts when it came into the request or the conversation it remembers; a
+        look-up made outside any request counts as one after outside text.
+
         Raises:
             OperationRefusedError: the query holds a secret, or private details or a quote of a
                 kept memory after outside text.
         """
         request = current_request()
         owner = self._owner()
-        by = Measure(
+        why = refusal(
+            query,
             mine=(owner.name, owner.birthday, owner.about),
             outside=(outside := after_outside()),
-            kept=tuple(self._memories(query)) if outside else (),
+            kept=self._memories(query) if outside else (),
             said=request.words if request is not None else "",
         )
-        if why := refusal(query, by):
-            msg = NOT_SENT.format(why=why)
+        if why:
+            msg = (
+                f"the search was not sent, because {why} and it would go to the public search "
+                "engines. Search again without it"
+            )
             raise OperationRefusedError(msg)
 
     def _hits(self, query: str, count: int, site: str = "") -> list[Hit]:
@@ -752,8 +768,11 @@ class WebOps:
         query = str(args["query"])
         reading = min(max(int(args.get("read", self._research.read_first)), 0), MAX_READ)
         self._may_send(query)
+        conversation = self._found.conversation
         searched = self._searched(query, int(args.get("count", self._research.results)))
         hits = searched.hits
+        told = (part for hit in hits for part in (hit.url, hit.title, hit.snippet))
+        self._found.take(conversation, *told, *searched.answers)
         answers = "".join(f"\nDirect answer: {answer}" for answer in searched.answers)
         if not hits:
             if answers:
@@ -775,6 +794,7 @@ class WebOps:
         if not reading:
             return Result(listing, Origin.WEB, note=self._with_times("", listing))
         read, cut = self._read_first(hits, first, query, reading, len(listing))
+        self._found.take(conversation, read)
         text = f"{listing}\n{read}"
         note = self._with_times(PASSAGES_NOTE if cut else "", text)
         return Result(text, Origin.WEB, note=note)
@@ -837,8 +857,11 @@ class WebOps:
     def admit(self, url: str) -> str:
         """Return the address to open for `url`, and remember it for follow-ups.
 
-        Reuse known spellings. Fetchers enforce network access independently.
+        Reuse known spellings. Fetchers enforce network access independently. An address the model
+        put together is refused when it holds a secret (`Addresses.check`).
         """
+        if self.knows_given:
+            url = self.addresses.check(url)
         if self.check_sources:
             self._found.admit(url)
         known = self._remembered(url)
@@ -873,6 +896,7 @@ class WebOps:
 
         Raises:
             OperationError: no search listed the result named, or the page could not be read.
+            OperationRefusedError: the page sends on to a site that may not be reached.
         """
         url = self.admit(self._named(args, "url", self._found.listed, "web_search"))
         thread = reddit_thread(url)
@@ -880,8 +904,11 @@ class WebOps:
             # Reddit refuses to serve pages to Jarvis; the archive has the thread.
             self._remember(self._found.posts, thread[0])
             return self.reddit_read({"post_id": thread[0]})
+        conversation = self._found.conversation
         try:
             page = self._page(url)
+        except NotSentError as exc:
+            raise OperationRefusedError(str(exc), category="blocked") from exc
         except PageError as exc:
             message, fields = self._unreadable(url, exc, args.get("result"))
             raise OperationError(message, **fields) from exc
@@ -893,7 +920,7 @@ class WebOps:
         # Before the text, so cutting a long page never takes them. A picture on a site that
         # answered 403 is not offered, as a page of it is not read.
         listed = [
-            f"[image_id {self._remember_image(hit)}]{f' {hit.title}' if hit.title else ''}"
+            f"[image_id {self._found.remember_image(hit)}]{f' {hit.title}' if hit.title else ''}"
             for hit in page_pictures(page, self._refused)[:MAX_LISTED_PICTURES]
         ]
         if listed:
@@ -902,6 +929,7 @@ class WebOps:
             own = self._listing_of(url, args.get("result"))
         text, note = self._passages(page.text, str(args.get("find") or "").strip(), own)
         shown = cut_inert(text, self._research.page_chars)
+        self._found.take(conversation, page.title, text[: self._research.page_chars])
         return Result(f"{head}\n{shown}", Origin.WEB, note=self._with_times(note, shown))
 
     def _passages(self, text: str, find: str, own: Listing | None) -> tuple[str, str]:
@@ -988,16 +1016,6 @@ class WebOps:
 
     # --- pictures ---------------------------------------------------------------------------
 
-    def _remember_image(self, found: ImageHit) -> str:
-        """Return the id a picture is shown by; the oldest are forgotten past `REMEMBERED`."""
-        with self._found.lock:
-            self._found.image_number += 1
-            image_id = f"i{self._found.image_number}"
-            self._found.images[image_id] = found
-            while len(self._found.images) > REMEMBERED:
-                del self._found.images[next(iter(self._found.images))]
-        return image_id
-
     def image_search(self, args: dict[str, Any]) -> Result:
         """Search for pictures and list them by id, for `show_image`.
 
@@ -1006,6 +1024,7 @@ class WebOps:
         """
         query = str(args["query"])
         self._may_send(query)
+        conversation = self._found.conversation
         try:
             found = self._search.images(query, limit=int(args.get("count", self._research.results)))
         except SearchUnavailableError as exc:
@@ -1015,82 +1034,35 @@ class WebOps:
         found = [hit for hit in found if not self._refused(hit.image_url)]
         if not found:
             return Result("The search found no pictures.")
+        for hit in found:
+            self._found.take(conversation, hit.title, hit.page_url, hit.image_url)
         lines: list[str] = []
         for number, hit in enumerate(found, 1):
             host = urlsplit(hit.page_url or hit.image_url).hostname
             size = f", {hit.width}x{hit.height}" if hit.width and hit.height else ""
-            lines.append(
-                f"{number}. {hit.title} ({host}){size} [image_id {self._remember_image(hit)}]"
-            )
+            image_id = self._found.remember_image(hit, searched=True)
+            lines.append(f"{number}. {hit.title} ({host}){size} [image_id {image_id}]")
             source = _image_source(hit.page_url, specific_page=True) or _image_source(hit.image_url)
             if source:
                 lines[-1] += f"\n   Result URL: {source}"
         return Result(f"Pictures for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
     def show_image(self, args: dict[str, Any]) -> Result:
-        """Fetch a picture a recent image search or read page returned and show it in the chat.
-
-        Raises:
-            OperationError: the chat cannot show pictures, no search or page listed that id, or
-                the picture could not be fetched, read or kept.
-        """
-        image_id = str(args["image_id"]).strip().lower()
-        with self._found.lock:
-            found = self._found.images.get(image_id)
-        if self._shown is None:
-            msg = "pictures can only be shown in the chat window"
-            raise OperationError(msg)
-        if found is None:
-            msg = "no picture has that image_id in this conversation; use an id as it was listed"
-            raise OperationError(msg)
-        candidates = [found.image_url]
-        if found.thumbnail_url and found.thumbnail_url != found.image_url:
-            candidates.append(found.thumbnail_url)
-        picture = None
-        last_error = ""
-        last_exc: Exception | None = None
-        for candidate in candidates:
-            try:
-                data = self._pages.picture(candidate, refuse=self._refused)
-            except PageError as exc:
-                last_error = f"the picture could not be fetched: {exc}"
-                last_exc = exc
-                continue
-            try:
-                picture = prepare(data, found.title, max_side=SHOWN_SIDE)
-                break
-            except PictureError as exc:
-                last_error = f"the picture could not be shown: {exc}"
-                last_exc = exc
-        if picture is None:
-            msg = f"{last_error}; try another image_id from the search results"
-            raise OperationError(msg) from last_exc
-        try:
-            path = self._shown.keep(picture)
-        except OSError as exc:
-            msg = f"the picture could not be kept to show: {exc.strerror or type(exc).__name__}"
-            raise OperationError(msg) from exc
-        host = urlsplit(found.page_url or found.image_url).hostname or ""
-        return Result(
-            f"{found.title} ({host}), {picture.width} by {picture.height} pixels",
-            Origin.WEB,
-            picture=str(path),
-            caption=f"{found.title} · {host}",
-            note=(
-                "That picture is displayed in the chat. You can't see it, so say no "
-                "more about it than its title does."
-            ),
-        )
+        """Show a picture of an image search or a read page in the chat (`seeing.Seeing`)."""
+        return self._seeing().show(args, self._shown)
 
     def see_pictures(self, args: dict[str, Any]) -> Result:
         """Fetch pictures from the web for the model to see itself (`seeing.Seeing`)."""
+        return self._seeing().see(args)
+
+    def _seeing(self) -> Seeing:
         return Seeing(
             self._found,
             self._pages,
             refused=self._refused,
             page=self._page,
             address=self.address,
-        ).see(args)
+        )
 
     # --- reddit -----------------------------------------------------------------------------
 
@@ -1111,6 +1083,7 @@ class WebOps:
             widened = f"{subreddit!r} is not a subreddit name, so all of Reddit was searched. "
             query, subreddit = f"{query} {words}".strip(), ""
         count = int(args.get("count", self._research.results))
+        conversation = self._found.conversation
         site = f"reddit.com/r/{subreddit}" if subreddit else "reddit.com"
         found: list[tuple[str, str, Hit]] = []
         for hit in self._hits(query, count * 2, site):
@@ -1137,6 +1110,7 @@ class WebOps:
                 f"r/{post.subreddit}: {post.title}" if post is not None else f"r/{sub}: {hit.title}"
             )
             self._remember_head(post_id, head)
+            self._found.take(conversation, head, hit.snippet)
             if post is not None:
                 line = (
                     f"{number}. {head} (score {post.score}, "
@@ -1159,6 +1133,7 @@ class WebOps:
             msg = "that is not a Reddit post id"
             raise OperationError(msg)
         self._remember(self._found.posts, post_id)
+        conversation = self._found.conversation
         refused: RedditUnavailableError | None = None
         try:
             post: Post | None = self._reddit.posts([post_id]).get(post_id)
@@ -1190,6 +1165,7 @@ class WebOps:
             parts.extend(f"- (score {c.score}) {c.body[:MAX_COMMENT]}" for c in comments)
         else:
             parts.append("No comments archived.")
+        self._found.take(conversation, *parts)
         return Result(cut_inert("\n".join(parts), self._research.page_chars), Origin.WEB)
 
     def _named(self, args: dict[str, Any], key: str, listed: Numbered, search: str) -> str:
@@ -1346,7 +1322,7 @@ class WebOps:
             Operation(
                 "web_read",
                 "Read the main text of a web page: a web_search result by its number, or its "
-                "address.",
+                f"address. {NO_DETAILS.format(person='owner')}",
                 {
                     "type": "object",
                     "properties": {

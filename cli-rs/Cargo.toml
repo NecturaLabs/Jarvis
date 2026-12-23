@@ -24,6 +24,7 @@ jarvis-documents = { path = "documents" }
 jarvis-voice = { path = "voice", optional = true }
 jarvis-local = { path = "local" }
 jarvis-memory = { path = "memory" }
+jarvis-outgoing = { path = "outgoing" }
 jarvis-terminal = { path = "terminal" }
 jarvis-gateway = { path = "gateway" }
 jarvis-engine = { path = "engine" }
@@ -33,7 +34,7 @@ anyhow = "=1.0.105"
 jiff = "=1.1.1"
 regex = "=1.13.2"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 clap = { version = "=4.6.10", features = ["derive"] }
 serde_json = "=1.0.157"
 tempfile = "=3.27.0"
@@ -44,4 +45,4 @@ url = "=2.5.9"
 strip = "symbols"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.6", features = ["process"] }
+rustix = { version = "=1.1.6", features = ["fs", "process"] }

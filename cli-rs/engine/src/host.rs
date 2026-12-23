@@ -143,6 +143,10 @@ pub trait Workspace {
     fn starts_project(&self, path: &str) -> bool;
     /// One name for a file, however its path is written.
     fn revision_key(&self, path: &str) -> Option<String>;
+    /// Whether a file that was read now holds something else, so that it may be read again.
+    fn reads_anew(&mut self, _path: &str) -> bool {
+        false
+    }
     /// The arguments as the user sees them.
     fn shown_args(&self, args: &Value) -> Value;
 

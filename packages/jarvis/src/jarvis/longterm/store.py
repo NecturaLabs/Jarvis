@@ -93,6 +93,10 @@ CLOSE_SHARE: Final[float] = _RANKING["close_share"]
 # A use `d` days ago counts d ** -0.5: the power law of practice and forgetting.
 STRENGTH_DECAY: Final[float] = _RANKING["strength_decay"]
 _DAY_S = 86_400.0
+_COPY_KEPT_S: Final[float] = contract.MEMORY["backup_kept_days"] * _DAY_S
+_COPY_MARK: Final = int(contract.MEMORY["backup_mark"]).to_bytes(4)
+_HEADER = 100  # the bytes of a SQLite file's header
+_MARK_AT = slice(68, 72)  # where it holds `PRAGMA application_id`
 _TOKENIZER: Final[str] = contract.MEMORY["tokenizer"]
 # The tables, a statement each, and at the end the version they are of.
 _SCHEMA: Final = (*contract.MEMORY["tables"], f"PRAGMA user_version = {SCHEMA}")
@@ -250,7 +254,8 @@ def one_line(text: str, most: int = MAX_TEXT) -> str:
     return line
 
 
-def _luhn(digits: str) -> bool:
+def luhn(digits: str) -> bool:
+    """Whether digits pass the checksum of a card number."""
     total = 0
     for place, digit in enumerate(reversed(digits)):
         value = int(digit) * (2 if place % 2 else 1)
@@ -297,7 +302,7 @@ def _is_card(number: str) -> bool:
     """
     if not _CARD_DIGITS["least"] <= len(number) <= _CARD_DIGITS["most"]:
         return False
-    return not number.isascii() or (_CARD_BEGINS.match(number) is not None and _luhn(number))
+    return not number.isascii() or (_CARD_BEGINS.match(number) is not None and luhn(number))
 
 
 def looks_secret(text: str) -> str:
@@ -358,6 +363,22 @@ def _quoted(terms: Iterable[str]) -> str:
     return " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
 
 
+def _is_copy(file: Path) -> bool:
+    """Whether `file` is a copy that Jarvis made: the mark in SQLite's header says so.
+
+    An empty one was cut off before its first byte. One that is not there, or cannot be read, is an
+    `OSError`.
+    """
+    status = file.lstat()
+    if not stat.S_ISREG(status.st_mode):
+        return False
+    if not status.st_size:
+        return True
+    with file.open("rb") as opened:
+        start = opened.read(_HEADER)
+    return start.startswith(b"SQLite format 3\0") and start[_MARK_AT] == _COPY_MARK
+
+
 class MemoryStore:
     """The memories kept in one private SQLite file.
 
@@ -384,14 +405,29 @@ class MemoryStore:
         """Delete the copy that the store in Rust made before its first change; say why it stays.
 
         Words that are gone from the file must not stay in the copy. Each change that takes words
-        out has tried it already: whoever says that one is done asks here first.
+        out tries it before it is there for good, since the program may end right after: whoever
+        says that one is done, or does not know it, asks here first.
         """
         copy = self._path.with_name(self._path.name + contract.MEMORY["backup"])
         try:
-            copy.unlink(missing_ok=True)
+            if not _is_copy(copy):
+                return _FILE["foreign"].format(name=copy.name)
+            copy.unlink()
+        except FileNotFoundError:
+            return ""
         except OSError:
             return _FILE["copy"].format(name=copy.name)
         return ""
+
+    def _drop_old_copy(self) -> None:
+        """Delete a copy older than `_COPY_KEPT_S`, or dated in the future, which has no age."""
+        copy = self._path.with_name(self._path.name + contract.MEMORY["backup"])
+        try:
+            age = time.time() - copy.lstat().st_mtime
+        except OSError:
+            return
+        if not -_DAY_S <= age <= _COPY_KEPT_S:
+            self.drop_copy()  # tried again with the next use
 
     # --- the file ---------------------------------------------------------------------------
 
@@ -582,6 +618,7 @@ class MemoryStore:
         if checked is None:
             yield None
             return
+        self._drop_old_copy()
         timeout = LOCK_WAIT_S if wait is None else wait
         # `mode=rw` makes no file: at this name there may by now be a link to where none is yet.
         uri = f"{self._path.absolute().as_uri()}?mode=rw"
@@ -926,6 +963,7 @@ class MemoryStore:
                     ),
                 )
                 saved = Saved("replaced", self._by_ids(db, [replaces])[0])
+                self.drop_copy()
             elif not separate and (close := self._close(db, line)):
                 return Saved("similar", similar=tuple(close))
             elif self._count(db) >= self._limit:
@@ -937,8 +975,6 @@ class MemoryStore:
                     (line, "\n".join(about), _same(line), now, now, outside),
                 ).lastrowid
                 saved = Saved("saved", self._by_ids(db, [int(made or 0)])[0])
-        if replaces:
-            self.drop_copy()
         return saved
 
     def _held(
@@ -1032,7 +1068,7 @@ class MemoryStore:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
             gone = self._held(db, number, revision, stamp)
             db.execute("DELETE FROM memories WHERE id = ?", (number,))
-        self.drop_copy()
+            self.drop_copy()
         return gone
 
     def clear(self) -> int:
@@ -1041,7 +1077,7 @@ class MemoryStore:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
             count = self._count(db)
             db.execute("DELETE FROM memories")
-        self.drop_copy()
+            self.drop_copy()
         return count
 
     # --- finding ----------------------------------------------------------------------------

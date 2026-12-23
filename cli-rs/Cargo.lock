@@ -1319,6 +1319,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-outgoing"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-secrets",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
 name = "jarvis-rs"
 version = "0.1.2"
 dependencies = [
@@ -1333,6 +1347,7 @@ dependencies = [
  "jarvis-local",
  "jarvis-media",
  "jarvis-memory",
+ "jarvis-outgoing",
  "jarvis-terminal",
  "jarvis-voice",
  "jiff",
@@ -3673,9 +3688,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.9.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",

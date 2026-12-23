@@ -4,6 +4,7 @@ A small script stands in for the program, so nothing here needs it built. What t
 does is tested in `host-rs`, and with the web tools' own tests through `rust_web_plugin`.
 """
 
+import json
 import threading
 import time
 from datetime import UTC, datetime
@@ -16,11 +17,25 @@ from scripted_program import VERSION, scripts
 
 from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
-from jarvis.operations import OperationError, OperationRefusedError, request_scope
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    OperationStoppedError,
+    request_scope,
+)
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
-from jarvis_host.toolprogram import CRASHES, NAME, PROTOCOL, ToolProgram, problem
+from jarvis_host.toolprogram import (
+    CRASHES,
+    DEEPEST,
+    NAME,
+    PROTOCOL,
+    ToolProgram,
+    UnsendableError,
+    check,
+    problem,
+)
 from jarvis_host.web.arctic import (
     REQUEST_GAP_S,
     SHORT_BUSY_S,
@@ -91,8 +106,9 @@ def _ask(
     *,
     within: float = 5.0,
     setting: dict[str, Any] | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> dict[str, Any] | None:
-    return link.call(name, {"a": 1}, session="s", within=within, setting=setting)
+    return link.call(name, {"a": 1}, session="s", within=within, setting=setting, stopped=stopped)
 
 
 # --- the program ----------------------------------------------------------------------------------
@@ -114,6 +130,19 @@ def test_a_call_is_answered_and_the_program_starts_once(program: Make) -> None:
     assert Path(hello["certificates"]).is_file()
     assert second["args"] == {"a": 1}
     assert (second["session"], second["setting"]) == ("s", {"b": 2})
+
+
+def test_a_call_says_that_its_request_has_ended_already(program: Make) -> None:
+    # A `stop` that follows the call can come after a fast program has closed the window.
+    script = program(
+        "while True:\n    call = hear()\n    if 'name' in call: answer(call, ok=True)\n"
+    )
+
+    for stopped in (None, lambda: False, lambda: True):
+        assert _ask(script.link, stopped=stopped) == {"ok": True}
+
+    calls = [said for said in script.told if said["type"] == "tool_call"]
+    assert [call["stopped"] for call in calls] == [False, False, True]
 
 
 def test_the_program_gets_nothing_of_this_process_but_the_way_to_systemd(
@@ -265,6 +294,25 @@ def test_a_program_that_stopped_reading_blocks_no_call(
     assert script.starts == 2  # each time a new one
 
 
+def test_a_call_that_only_reads_is_left_when_it_is_stopped_and_the_program_goes_on(
+    program: Make,
+) -> None:
+    script = program("""
+        hear()
+        hear()  # that nobody waits for it
+        answer(hear(), ok=True)
+        while True: hear()
+    """)
+    began = time.monotonic()
+
+    with pytest.raises(OperationStoppedError):
+        script.link.call("x", {}, session="s", within=60.0, stopped=lambda: True, only_reads=True)
+
+    assert time.monotonic() - began < 5
+    assert _ask(script.link) == {"ok": True}
+    assert script.starts == 1
+
+
 def test_closing_leaves_no_program_behind(
     program: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,7 +333,7 @@ def test_closing_leaves_no_program_behind(
 
 def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None:
     script = program("while True: answer(hear(), ok=True)\n")
-    address = U + "\N{SMILING FACE WITH OPEN MOUTH}" * 65_514  # which `check_url` takes
+    address = U + "x" * toolprogram.LONGEST_LINE
 
     assert script.link.call("fetch", {"url": address}, session="s", within=5.0) is None
 
@@ -293,8 +341,102 @@ def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None
     assert script.starts == 1
 
 
-def test_an_unreadable_answer_ends_the_program(program: Make) -> None:
-    script = program("hear()\nlink.sendall(b'what\\n')\nhear()\n")
+def _nested(deep: int) -> object:
+    return json.loads("[" * deep + "]" * deep)
+
+
+# As `json.loads` reads them from what a client sent.
+_UNREADABLE = {
+    "nan": json.loads("NaN"),
+    "infinity": json.loads("[1, -Infinity]"),
+    "beyond a double": json.loads('{"b": 1e400}'),
+    "an integer beyond a double": json.loads("9" * 400),
+    "deep": _nested(DEEPEST - 1),  # the line and its `args` are around it
+    "very deep": _nested(900),
+    "half a character": "\ud800",
+    "long": "x" * toolprogram.LONGEST_LINE,
+}
+
+
+@pytest.mark.parametrize("value", _UNREADABLE.values(), ids=_UNREADABLE)
+def test_what_the_program_cannot_read_is_not_sent_and_disturbs_no_other_call(
+    program: Make, value: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program("""
+        first = hear()
+        call = hear()
+        answer(call, name=call['name'])
+        answer(first, name=first['name'])
+        hear()
+    """)
+    said: list[object] = []
+    other = threading.Thread(target=lambda: said.append(_ask(script.link, "first")))
+    other.start()
+    until = time.monotonic() + 5
+    while len(script.told) < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+
+    for _ in range(CRASHES + 1):
+        assert script.link.call("bad", {"a": value}, session="s", within=5.0) is None
+    with pytest.raises(UnsendableError):
+        check({"a": value})
+
+    assert _ask(script.link, "good") == {"name": "good"}
+    other.join(5)
+    assert said == [{"name": "first"}]
+    assert script.starts == 1
+    assert [line["name"] for line in script.told[1:]] == ["first", "good"]
+    assert [record.levelname for record in caplog.records] == ["WARNING"] * (CRASHES + 1)
+
+
+@pytest.mark.parametrize("value", [_nested(DEEPEST - 2), 1.7976931348623157e308, -(10**308), None])
+def test_what_the_program_can_just_read_is_sent(program: Make, value: object) -> None:
+    script = program("call = hear()\nanswer(call, args=call['args'])\n")
+
+    check({"a": value})
+    assert script.link.call("x", {"a": value}, session="s", within=5.0) == {"args": {"a": value}}
+
+
+def test_a_call_ends_when_what_it_asked_back_cannot_be_sent(program: Make) -> None:
+    script = program("""
+        call = hear()
+        say(type='hear', request='', id=call['id'], piece={})
+        cancel = hear()
+        while True:
+            call = hear()
+            answer(call, told=cancel)
+    """)
+
+    def back(_said: dict[str, Any]) -> dict[str, Any]:
+        return {"words": "\ud800"}
+
+    # As after a crash: what it had done until then is not known.
+    assert script.link.call("x", {}, session="s", within=5.0, back=back) == {}
+    assert _ask(script.link) == {"told": {"type": "cancel", "id": "1"}}
+    assert script.starts == 1
+
+
+def test_a_call_the_program_could_not_read_is_as_one_it_does_not_take(
+    program: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program("""
+        call = hear()
+        say(type='tool_result', id=call['id'], result=None, error='unreadable')
+        hear()
+    """)
+
+    assert _ask(script.link) is None
+
+    (record,) = caplog.records
+    assert record.__dict__["event"] == "tools.line.unread"
+    assert record.__dict__["fields"] == {"tool": "x", "error": "unreadable"}
+
+
+@pytest.mark.parametrize(
+    "said", ["what", '{"type": "tool_result", "id": "1"}', '{"id": "1"}', "[]"]
+)
+def test_an_unreadable_answer_ends_the_program(program: Make, said: str) -> None:
+    script = program(f"hear()\nlink.sendall({said.encode()!r} + b'\\n')\nhear()\n")
 
     assert _ask(script.link) == {}
 
@@ -592,16 +734,19 @@ def test_cookies_go_with_the_conversation(program: Make) -> None:
 
 
 @pytest.mark.parametrize("name", ["time_now", "weather"])
-def test_the_program_can_refuse_a_place_that_python_lets_through(program: Make, name: str) -> None:
+def test_the_program_is_not_told_a_place_that_may_not_leave(program: Make, name: str) -> None:
+    script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
     nothing: Any = None
-    script = program("answer(hear(), ok=False, refused=True, text='it holds a bird')\n")
-    ops = WebOps(
-        Config(), Clients(nothing, nothing, nothing, nothing, tools=RustTools(script.link))
-    )
+    tools = RustTools(script.link)
+    ops = WebOps(Config(), Clients(nothing, nothing, nothing, nothing, tools=tools))
     run = next(op.run for op in ops.operations() if op.name == name)
 
-    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="holds a bird"):
-        run({"place": "Berlin"})
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="e-mail address"):
+        run({"place": "someone@mail.example"})
+    assert script.told == []
+
+    with request_scope(foreign=True):
+        assert run({"place": "Little Harrow"}).text == "Sunny."
 
 
 def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:
@@ -620,7 +765,6 @@ def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Mak
         "home": {"place": "Berlin", "point": None},
         "temperature_unit": config.weather.temperature_unit,
         "wind_unit": config.weather.wind_unit,
-        "outside": True,  # there is no request here, so nothing says it is not
     }
 
 

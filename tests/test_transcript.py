@@ -112,6 +112,18 @@ def test_voice_and_chat_write_one_session_file_as_one_chain(tmp_path: Path) -> N
     assert second["parentUuid"] == first["uuid"]
 
 
+def test_two_answers_that_type_into_a_page_are_both_kept(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    for step, words in enumerate(("tide", "table")):
+        args = json.dumps({"ref": "e1", "text": words})
+        call = {"id": f"c{step}", "function": {"name": "browser_act", "arguments": args}}
+        kept.assistant(SESSION, {"tool_calls": [call]}, step=step, seconds=1.0, mode="normal")
+    kept.reply(SESSION, "Done.", seconds=1.0)
+
+    answers = [line["step"] for line in _lines(tmp_path / f"{SESSION}.jsonl") if "step" in line]
+    assert answers == [0, 1]
+
+
 def test_the_files_are_the_owners_only(tmp_path: Path) -> None:
     folder = tmp_path / "transcripts"
     kept = _transcript(folder)

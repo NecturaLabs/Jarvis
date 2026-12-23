@@ -1,7 +1,7 @@
 """What the user's words let one request change, decided by this server for the Rust engine.
 
-The Python worker asks the model once what a request wants before anything may change ("only
-answer", "run no commands", "only this folder"; `worker.task_check`) and holds every action to it
+Before anything may change, the model is asked once what a request wants ("only answer", "run no
+commands", "only this folder"; `taskcheck.task_check`), and every action is held to it
 (`Proof.allow`). The engine asks here before each edit and command, and so does the program that
 runs the other tools (`toolhost`), so both keep to one verdict. The model reads the user's own
 words for it and nothing else.
@@ -10,6 +10,7 @@ words for it and nothing else.
 from __future__ import annotations
 
 import logging
+import os.path
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
@@ -19,8 +20,9 @@ from jarvis.agent.narration import DEPTH, THOROUGH
 from jarvis.model import ModelCancelledError
 from jarvis.operations import OperationRefusedError, handling
 from jarvis_host.pc.boundary import Boundary
-from jarvis_host.webchat import worker
+from jarvis_host.webchat import taskcheck
 from jarvis_host.webchat.proof import UNFINISHED, Proof
+from jarvis_host.webchat.verification import KNOWN
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -37,7 +39,7 @@ WORKSPACE: Final = "/workspace"  # the user's folder, as the engine names it
 STOPPED: Final = "Stopped before it began."
 # Not "denied", which would tell the engine to try no other change in this request.
 ACTION_LIMIT: Final = "action_limit"
-READ_ONLY: Final = "The workspace was read-only for this command."
+READ_ONLY: Final = KNOWN["read_only"]
 ONE_FOLDER: Final = "Only {} was writable, as the user asked."
 
 
@@ -125,23 +127,21 @@ class RequestLimits:
                 session=self.session,
                 run=self.run,
                 words=self.request.typed,
-                resume=None,
-                recovering=False,
                 records=self.records,
             )
-            proof.change_check = worker.task_check(
+            proof.change_check = taskcheck.task_check(
                 proof, self.calls.model, self.calls.turn, self.history
             )
         if self._new_words:
             self._new_words = False
-            self._proof.event({"event": "steered"}, 0)
+            self._proof.words_added()
         return self._proof
 
     def allows(self, name: str, args: Mapping[str, object]) -> dict[str, object]:
         """Return the `checked` answer for an edit or command of the engine."""
         asked = dict(args)
         if isinstance(path := asked.get("path"), str):
-            asked["path"] = path.removeprefix(f"{WORKSPACE}/")
+            asked["path"] = path.strip().removeprefix(f"{WORKSPACE}/")  # as the engine reads it
         try:
             with self._lock, handling(self.request):
                 allowed = self._checked().allow(name, asked)
@@ -164,6 +164,17 @@ class RequestLimits:
                 return label, dict(proof.task)
         except ModelCancelledError:
             return "READ", {}
+
+    def beyond_a_site(self, action: Mapping[str, object]) -> bool:
+        """Whether an action was a separate artifact, where the user asked for a site alone.
+
+        It was refused, and the site is no less finished without it.
+        """
+        if self._proof is None or self._proof.task.get("site_only") != "yes":
+            return False
+        target = str(action.get("target", "")).removeprefix(f"{WORKSPACE}/")
+        inside = os.path.normpath(target).split("/")[0] == "artifacts"
+        return inside or str(action.get("name", "")).startswith("artifact_")
 
     def steered(self) -> None:
         """The user added words, so the next question is about all of them. Never waits."""

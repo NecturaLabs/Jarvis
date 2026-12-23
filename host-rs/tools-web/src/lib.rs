@@ -7,13 +7,13 @@
 //! before a redirect is followed.
 
 pub mod address;
+pub mod alike;
 pub mod archive;
 pub mod body;
 pub mod client;
 pub mod facts;
 mod forecast;
 pub mod guard;
-pub mod outgoing;
 pub mod page;
 mod places;
 pub mod proxy;
@@ -112,11 +112,6 @@ impl Web {
         let client = &self.client.keeping(&session.kept);
         match name {
             "time_now" | "weather" => {
-                let place = args["place"].as_str().unwrap_or_default();
-                if let Some(why) = outgoing::place_refusal(place, setting["outside"] != false) {
-                    let said = json!({"ok": false, "refused": true, "text": why, "origin": "tool"});
-                    return Ok(said);
-                }
                 let setting: Setting = read(setting.clone())?;
                 if name == "time_now" && !places::known() {
                     return Err(Unknown);
@@ -136,11 +131,6 @@ impl Web {
                     }),
                     Err(text) => json!({"ok": false, "text": text, "origin": "tool"}),
                 })
-            }
-            "may_search" => {
-                // A refusal is an answer too, and no failure for the log.
-                let why = outgoing::refusal(&read(args)?).unwrap_or_default();
-                Ok(json!({"ok": true, "text": why, "origin": "tool"}))
             }
             "find_pages" | "find_pictures" => {
                 let Search {

@@ -8,6 +8,11 @@ Each entry is an identity, not a label: Hyprland reuses window addresses and the
 PIDs, so a window is known by its address, stable id, class and PID, and a program by its PID and
 start time. A PID that was already running before the program was asked to open (a
 single-instance program that only showed a new window) is not the call's to stop.
+
+A window of the program that shows after the start need not be the call's: the owner may open the
+same program in that moment. So the program is started with a mark of its own in its environment,
+which all that it starts has too, and only a window of a process with that mark is the call's
+(`carries`).
 """
 
 import os
@@ -15,12 +20,15 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+
+from jarvis import contract
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 PROC = Path("/proc")
+MARK: Final[str] = contract.DESKTOP["mark"]
 STAT_START = 19  # the start time's place among the fields after the command name in /proc/PID/stat
 
 
@@ -45,6 +53,15 @@ def process_start(pid: int, proc: Path = PROC) -> int | None:
         return int(fields[STAT_START])
     except IndexError, ValueError:
         return None
+
+
+def carries(pid: int, mark: str, proc: Path = PROC) -> bool:
+    """Whether `pid` was started with `mark` in its environment. Not known counts as no."""
+    try:
+        environment = (proc / str(pid) / "environ").read_bytes()
+    except OSError:
+        return False
+    return f"{MARK}={mark}".encode() in environment.split(b"\0")
 
 
 def boot_ticks() -> int:
@@ -90,6 +107,11 @@ class CallerSpawns:
         """Whether a request heard in PC audio opened this very window."""
         with self._lock:
             return window in self._windows
+
+    def opened(self) -> list[WindowId]:
+        """Return every window that requests heard in PC audio opened and that is not forgotten."""
+        with self._lock:
+            return list(self._windows)
 
     def opened_process(self, pid: int, start: int) -> bool:
         """Whether a request heard in PC audio opened the program `pid` that started at `start`.

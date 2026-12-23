@@ -19,7 +19,12 @@ use rank::{Ask, RANKING};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fmt, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    fmt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub const SEARCH_HITS: usize = RANKING.at("search_hits").whole();
 const RECALL_ITEMS: usize = RANKING.at("recall_items").whole();
@@ -70,9 +75,11 @@ impl std::error::Error for Error {}
 impl From<rusqlite::Error> for Error {
     /// SQLite's own words for the code: its longer message can repeat a part of what was asked.
     fn from(error: rusqlite::Error) -> Self {
-        let why = match error.sqlite_error() {
-            Some(error) => error.to_string(),
-            None => "it holds something else than memories".to_owned(),
+        let said = error.sqlite_error().map(ToString::to_string);
+        let why = match &said {
+            // "Error code 5: database is locked": the number says nothing to a user.
+            Some(said) => said.split_once(": ").map_or(&**said, |(_, why)| why),
+            None => "it holds something else than memories",
         };
         Self::File(format!("the memory file could not be used ({why})"))
     }
@@ -216,9 +223,10 @@ pub enum Saved {
 }
 
 /// The memories in one private file.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Store<'a> {
-    pub path: &'a Path,
+    /// Looked up once, so that all one store does is done in one folder.
+    path: PathBuf,
     /// The language of replies, whose grammar words do not count. Empty for English.
     pub language: &'a str,
     /// The time to go by in place of the clock's.
@@ -252,10 +260,10 @@ fn held(db: &Connection, id: i64, read: Read<'_>) -> Done<Memory> {
     Ok(found)
 }
 
-impl<'a> Store<'a> {
-    pub fn new(path: &'a Path) -> Self {
+impl Store<'_> {
+    pub fn new(path: &Path) -> Self {
         Self {
-            path,
+            path: file::real(path),
             language: "",
             now: None,
         }
@@ -267,17 +275,21 @@ impl<'a> Store<'a> {
     }
 
     fn read<T>(&self, work: impl FnOnce(&Connection) -> Done<T>) -> Done<Option<T>> {
-        file::open(self.path, Use::Read, WAIT, work)
+        file::open(&self.path, Use::Read, WAIT, work)
     }
 
     /// Delete the copy made before the first change: words that are gone here must not stay there.
-    /// Each change that takes words out has tried it already. The error is for the user, who must
-    /// hear it before that the change is done.
+    /// Each change that takes words out tries it before it is there for good, since this program may
+    /// end right after. The error is for the user, who must hear it before that the change is done.
     pub fn drop_backup(&self) -> Result<(), String> {
-        file::drop_backup(self.path).map_err(|_| {
-            let copy = backup(self.path);
+        file::drop_backup(&self.path).map_err(|left| {
+            let copy = backup(&self.path);
             let name = copy.file_name().unwrap_or_default().to_string_lossy();
-            file::FILE.at("copy").words().replace("{name}", &name)
+            let said = match left {
+                file::Left::Foreign => "foreign",
+                file::Left::Failed(_) => "copy",
+            };
+            file::FILE.at(said).words().replace("{name}", &name)
         })
     }
 
@@ -397,9 +409,11 @@ impl<'a> Store<'a> {
         let given = given.unwrap_or_default();
         let today = day(now);
         if given.iter().any(|memory| !memory.recalled.contains(&today)) {
+            #[cfg(test)]
+            tests::reached("found");
             // The request does not wait for another program just to note a day. When the file is busy,
             // what was found still stands.
-            let _ = file::open(self.path, Use::Add, Duration::ZERO, |db| {
+            let _ = file::open(&self.path, Use::Add, Duration::ZERO, |db| {
                 for memory in &given {
                     // One corrected or forgotten since has not the words that the request recalled.
                     if held(
@@ -456,7 +470,7 @@ impl<'a> Store<'a> {
         } else {
             Use::Add
         };
-        let saved = file::open(self.path, what, WAIT, |db| {
+        let saved = file::open(&self.path, what, WAIT, |db| {
             let old = new
                 .replaces
                 .map(|(id, read)| held(db, id, read))
@@ -496,6 +510,7 @@ impl<'a> Store<'a> {
                         old.id
                     ],
                 )?;
+                let _ = self.drop_backup();
                 return Ok(Saved::Replaced(kept(old.id)?));
             }
             if !new.separate {
@@ -514,9 +529,6 @@ impl<'a> Store<'a> {
             )?;
             Ok(Saved::New(kept(db.last_insert_rowid())?))
         })?;
-        if matches!(saved, Some(Saved::Replaced(_))) {
-            let _ = self.drop_backup();
-        }
         // No file is made to change what is not there.
         saved.ok_or(Error::Missing(new.replaces.map_or(0, |(id, _)| id)))
     }
@@ -583,23 +595,23 @@ impl<'a> Store<'a> {
 
     /// Delete a memory and give it as it was. Whoever says that it is gone asks `drop_backup` first.
     pub fn forget(&self, id: i64, read: Read<'_>) -> Done<Memory> {
-        let gone = file::open(self.path, Use::Remove, WAIT, |db| {
+        let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
             let gone = held(db, id, read)?;
             db.execute("DELETE FROM memories WHERE id = ?1", [id])?;
+            let _ = self.drop_backup();
             Ok(gone)
         })?;
-        let _ = self.drop_backup();
         gone.ok_or(Error::Missing(id))
     }
 
     /// Delete every memory and say how many there were.
     pub fn clear(&self) -> Done<i64> {
-        let gone = file::open(self.path, Use::Remove, WAIT, |db| {
+        let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
             let count = count(db)?;
             db.execute("DELETE FROM memories", [])?;
+            let _ = self.drop_backup();
             Ok(count)
         })?;
-        let _ = self.drop_backup();
         Ok(gone.unwrap_or(0))
     }
 }

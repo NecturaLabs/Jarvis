@@ -40,7 +40,7 @@ _SQL = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE)\s.*\b(?:FROM|INTO|SET)\s"
 # Words of a name that say how a number is counted, not what it is about.
 UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default", "of", "per"}
 # Constants with the number and a word of a contract that are about something else, and what. Each
-# names its file below `jarvis_host/`.
+# names its file below `jarvis_host/`, or whole.
 OWN_NUMBERS = {
     "app.py:MAX_HINT_NAME_CHARS": "a playlist's name in the hints for speech to text",
     "packages/jarvis/src/jarvis/agent/constants.py:MEMORY_IDLE_S": "how long a chat is remembered",
@@ -56,6 +56,8 @@ OWN_NUMBERS = {
     "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
+    "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
+    "host-rs/web/src/engine/sandbox.rs:OPEN_FILES": "the files one command may hold open",
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
@@ -308,3 +310,15 @@ def test_only_the_tests_of_a_rust_file_are_left_out(tmp_path: Path) -> None:
     )
     assert list(_numbers(file)) == [("A", 1), ("B", 2), ("C", 3)]
     assert list(_option_lists(file)) == [frozenset({"a", "b"})]
+
+
+def _named_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    names = [name for name, _ in pairs]
+    assert len(set(names)) == len(names), sorted({name for name in names if names.count(name) > 1})
+    return dict(pairs)
+
+
+def test_no_contract_names_a_thing_twice() -> None:
+    """Two branches that add the same line leave it twice, and the last one counts unseen."""
+    for file in CONTRACTS.rglob("*.json"):
+        json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=_named_once)

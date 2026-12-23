@@ -11,9 +11,11 @@ import ssl
 import threading
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
+import rust_reports
 from front_files import (
     FILES,
     FOLDERS,
@@ -37,8 +39,18 @@ from h2.connection import H2Connection
 from h2.events import ResponseReceived
 from waiting import settle, wait_until
 
-from jarvis import logfiles
-from jarvis_host.webchat import front, gateway_workspace, maintenance, workspace_api
+from jarvis import contract, logfiles
+from jarvis.config import ModelConfig
+from jarvis.model import StrataModel
+from jarvis_host.reports import BuiltReports
+from jarvis_host.toolprogram import CRASHES, ToolProgram
+from jarvis_host.webchat import (
+    artifact_api,
+    front,
+    gateway_workspace,
+    maintenance,
+    workspace_api,
+)
 from jarvis_host.webchat.devices import Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS
 from jarvis_host.webchat.server import Server
@@ -49,7 +61,6 @@ from jarvis_host.webchat.workspaces import MAX_UPLOAD_BYTES, file_revision
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
-    from pathlib import Path
 
 pytestmark = needs_program
 WORKSPACE = "/gateway/v1/workspace/"
@@ -78,6 +89,20 @@ def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
             for who in WHO:
                 sign_in(side, who)
         yield servers
+
+
+@pytest.fixture
+def handed_on(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """The start of each request the Python server gets."""
+    seen: list[bytes] = []
+    take = Server.process_request
+
+    def counted(self: Server, request: socket.socket, address: tuple[str, int]) -> None:
+        seen.append(request.recv(200, socket.MSG_PEEK))
+        take(self, request, address)
+
+    monkeypatch.setattr(Server, "process_request", counted)
+    return seen
 
 
 def _kept(side: Side) -> dict[str, str]:
@@ -146,7 +171,7 @@ LOOKS: list[tuple[str, Step]] = [
     (HANDED_ON + "send to what is read", ask(USAGE, {})),
     (HANDED_ON + "read what is sent to", ask(WORKSPACE + "create")),
     (HANDED_ON + "no such address", ask("/gateway/v1/nothing")),
-    (HANDED_ON + "sites", ask("/gateway/v1/sites")),
+    ("its sites", ask("/gateway/v1/sites")),
 ]
 CHANGES: list[tuple[str, Step]] = [
     *(
@@ -263,6 +288,342 @@ def test_a_computer_makes_the_same_changes(sides: tuple[Side, Side]) -> None:
     assert "'web')" not in transfers
 
 
+REPORT = {
+    "kind": "report",
+    "title": "Tides",
+    "sections": [{"name": "Answer", "icon": "summary", "content": "High at **noon**."}],
+}
+TIDES, OLD_PAGE = "artifacts/research/tides.html", "artifacts/html/page.html"
+NOTE = "artifacts/notes/b.md"
+CHECKED = {"status": "Checked"}
+# What the client sent before the servers built the page (`mutate` in its workspace.rs).
+BY_AN_OLD_CLIENT = (
+    ("create", {"path": "artifacts/html/b.html", "content": "<p>x", "overwrite": False}),
+    ("update", {"path": TIDES, "revision": "NOW", "content": "<p>x"}),
+)
+REPORTS: list[tuple[str, Step]] = [
+    ("make one", _change("create", {"path": TIDES, "report": REPORT, "overwrite": False})),
+    ("make it again", _change("create", {"path": TIDES, "report": REPORT})),
+    ("read it", ask(f"{WORKSPACE}file?path={TIDES}")),
+    ("change it", _change("update", {"path": TIDES, "report": CHECKED, "revision": "NOW"})),
+    ("read it changed", ask(f"{WORKSPACE}file?path={TIDES}")),
+    *(
+        (f"no page {number}", _change(change, body))
+        for number, (change, body) in enumerate(
+            (
+                ("update", {"path": TIDES, "report": CHECKED}),
+                ("update", {"path": TIDES, "report": CHECKED, "revision": OLD}),
+                ("update", {"path": TIDES, "report": {"titel": "x"}, "revision": "NOW"}),
+                ("update", {"path": TIDES, "report": [], "revision": "NOW"}),
+                ("update", {"path": "artifacts/plans/no.html", "report": {}, "revision": OLD}),
+                ("update", {"path": OLD_PAGE, "report": CHECKED, "revision": "NOW"}),
+                ("create", {"path": OLD_PAGE, "report": {**REPORT, "kind": "page"}}),
+                ("create", {"path": "artifacts/html/b.html", "report": {**REPORT, "sections": []}}),
+                ("create", {"path": "artifacts/html/b.html", "report": REPORT, "content": "x"}),
+                ("create", {"path": "artifacts//html/b.HTM", "content": "x", "encoding": "base64"}),
+                ("create", {"path": "artifacts/b.html", "report": REPORT}),
+                ("create", {"path": "artifacts/notes/b.md", "report": REPORT}),
+                ("create", {"path": "site/index.html", "report": REPORT}),
+                ("create", {"path": "artifacts/../b.html", "content": "x"}),
+                *(
+                    ("rename", {"path": NOTE, "name": name, "revision": "NOW"})
+                    for name in ("b.html", "b.HTM")
+                ),
+                ("rename", {"path": "artifacts//notes/b.md", "name": "b.html", "revision": "NOW"}),
+            )
+        )
+    ),
+    *(
+        (f"no page by an old client: {change}", _change(change, body))
+        for change, body in BY_AN_OLD_CLIENT
+    ),
+    ("a page elsewhere", _change("create", {"path": "site/index.html", "content": "<p>x"})),
+    ("an old page is read as it is", ask(f"{WORKSPACE}file?path={OLD_PAGE}")),
+    *(
+        (f"a {kind} is renamed", _change("rename", {"path": path, "name": name, "revision": "NOW"}))
+        for kind, path, name in (("page", OLD_PAGE, "b2.html"), ("note", NOTE, "b2.md"))
+    ),
+]
+
+
+needs_reports = pytest.mark.skipif(
+    not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools"
+)
+
+
+@needs_reports
+def test_a_computer_makes_the_same_reports(sides: tuple[Side, Side]) -> None:
+    for side in sides:
+        page = files_of(side) / OLD_PAGE
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text("<p>Made before</p>")
+        note = files_of(side) / NOTE
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("<script>1</script>")
+    for name, step in REPORTS:
+        answer = alike_on_both(sides, name, step, handed_on=False)
+        assert not (name.startswith("no page") and "200 OK" in answer), name
+        if "old client" in name:
+            assert "Tell the user to run jarvis update" in answer, name
+        assert not (name.startswith("a ") and "200 OK" not in answer), name
+    pages = [(files_of(side) / TIDES).read_text() for side in sides]
+    assert pages[0] == pages[1]
+    assert "Checked" in pages[0]
+    kept = {path.name for path in (files_of(sides[1]) / "artifacts").rglob("b*")}
+    assert kept == {"b2.html", "b2.md"}
+
+
+def _report(size: int) -> dict[str, object]:
+    """Return a report whose text is `size` characters long."""
+    parts = range(-(-size // 30_000))
+    section = {"icon": "summary", "content": "word " * (size // len(parts) // 5)}
+    return {**REPORT, "sections": [{**section, "name": f"Part {n}"} for n in parts]}
+
+
+@needs_reports
+def test_a_large_report_is_taken_and_one_that_is_too_long_told_so(
+    sides: tuple[Side, Side],
+) -> None:
+    most: int = contract.LIMITS["report"]["all_bytes"]
+    create, update = {"path": TIDES}, {"path": TIDES, "revision": "NOW"}
+    for name, step, status in (
+        ("one of 70,000", _change("create", {**create, "report": _report(70_000)}), 200),
+        ("read it", ask(f"{WORKSPACE}file?path={TIDES}"), 200),
+        ("one of 90,000", _change("update", {**update, "report": _report(90_000)}), 400),
+        (
+            "the same without its kind",
+            _change("update", {**update, "report": {"sections": _report(90_000)["sections"]}}),
+            200,
+        ),
+        ("too long", _change("create", {**create, "report": _report(most)}), 400),
+        ("too long a change", _change("update", {**update, "report": _report(most)}), 400),
+        (
+            "too long for any",
+            _change("create", {**create, "report": {**REPORT, "status": [0] * most * 4}}),
+            400,
+        ),
+        (
+            "a large one of another form",
+            _change("create", {**create, "report": [_report(70_000)]}),
+            400,
+        ),
+    ):
+        said = alike_on_both(sides, name, step, handed_on=False)
+        assert f" {status} " in said.splitlines()[0], name
+        assert (f"longer than {most} bytes. Shorten it" in said) == name.startswith("too long"), (
+            name
+        )
+    pages = [(files_of(side) / TIDES).read_text() for side in sides]
+    assert pages[0] == pages[1]
+    assert pages[0].count("word") > 90_000 // 5
+
+
+@needs_reports
+def test_no_page_is_built_for_a_change_that_is_refused_in_any_case(
+    sides: tuple[Side, Side],
+) -> None:
+    for side in sides:
+        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    # The builder would refuse it: another answer shows that it was not asked.
+    wrong = {"path": TIDES, "report": {"titel": "x"}}
+    now = {**wrong, "revision": "NOW"}
+    refused = [
+        ("create", {**wrong, "version": 3}, 400),
+        ("create", {**wrong, "revision": OLD}, 400),
+        ("update", {**now, "version": 3}, 400),
+        ("update", {**now, "complete": False}, 409),
+        ("update", {**wrong, "version": 2}, 428),
+    ]
+    form = "do not have the form of the tool"
+    for change, body, status in refused:
+        said = alike_on_both(sides, str(body), _change(change, body), handed_on=False)
+        assert f" {status} " in said.splitlines()[0], body
+        assert form not in said
+    for change, body in (("create", wrong), ("update", now)):
+        assert form in alike_on_both(sides, change, _change(change, body), handed_on=False)
+    for side in sides:
+        usage, profile = side.site.usage_store(), side.kept["tester profile"]
+        usage.record_transfer(profile, "upload", usage.limits.upload_bytes_per_hour)
+    for change, body in (("create", wrong), ("update", now)):
+        said = alike_on_both(sides, f"{change}, no more", _change(change, body), handed_on=False)
+        assert " 429 " in said.splitlines()[0]
+
+
+@needs_reports
+def test_a_page_is_one_however_its_path_is_written(sides: tuple[Side, Side]) -> None:
+    for side in sides:
+        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+        note = files_of(side) / NOTE
+        note.parent.mkdir(parents=True)
+        note.write_text("<p>x")
+    before = [(files_of(side) / TIDES).read_text() for side in sides]
+    page = {"content": "<p>x"}
+    for end in ("/", "//", "///"):
+        for change, body in (
+            ("create", {"path": f"artifacts/research/x.html{end}"}),
+            ("create", {"path": f"artifacts/research/x.HTML{end}"}),
+            ("create", {"path": f"artifacts//research/x.htm{end}"}),
+            ("create", {"path": TIDES + end, "overwrite": True}),
+            ("update", {"path": TIDES + end, "revision": "NOW"}),
+        ):
+            step = _change(change, {**page, **body})
+            said = alike_on_both(sides, f"{change} {body}", step, handed_on=False)
+            assert " 400 " in said.splitlines()[0], body
+            assert "too old for reports and plans" in said, body
+        named = _change("rename", {"path": NOTE + end, "name": "b.html", "revision": "NOW"})
+        assert "can only be a report or plan" in alike_on_both(sides, end, named, handed_on=False)
+    # No file can be saved at these: they are told what any other is.
+    for path in ("artifacts/" + "d/" * 40 + "x.html", f"artifacts/{'x' * 5000}.html"):
+        said = alike_on_both(
+            sides, path[:20], _change("create", {**page, "path": path}), handed_on=False
+        )
+        assert contract.TEXTS["files"]["create_invalid"] in said
+    for side in sides:
+        assert not {path.name for path in files_of(side).rglob("*")} & {
+            "x.html",
+            "x.HTML",
+            "x.htm",
+            "b.html",
+        }
+    assert [(files_of(side) / TIDES).read_text() for side in sides] == before
+
+
+def _downloaded(side: Side) -> int:
+    """Return the bytes of the tester's downloads."""
+    with closing(sqlite3.connect(side.site.usage_store().file)) as db:
+        found = db.execute(
+            "SELECT download_used FROM account WHERE profile = ?", (side.kept["tester profile"],)
+        ).fetchone()
+    return int(found[0]) if found else 0
+
+
+@needs_reports
+def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side, Side]) -> None:
+    read = ask(f"{WORKSPACE}file?path={TIDES}")
+    for side in sides:
+        made = _change("create", {"path": TIDES, "report": {**_report(70_000), "status": "Größe"}})
+        assert " 200 " in words(side, made)
+    alike_on_both(sides, "read it", read, handed_on=False)
+    assert _downloaded(sides[0]) == _downloaded(sides[1])
+    before = _downloaded(sides[0])
+    file = json.loads(sides[0].send(read(sides[0])).partition(b"\r\n\r\n")[2])
+    report = json.dumps(file["report"], ensure_ascii=False, separators=(",", ":"))
+    size = len(file["content"].encode()) + len(report.encode())
+    assert len(report) > 70_000
+    assert _downloaded(sides[0]) - before == before == size
+    for side in sides:
+        usage, profile = side.site.usage_store(), side.kept["tester profile"]
+        most = usage.limits.download_bytes_per_hour
+        usage.record_transfer(profile, "download", most - _downloaded(side) - size + 1)
+    said = alike_on_both(sides, "one byte too many", read, handed_on=False)
+    assert " 429 " in said.splitlines()[0]
+    assert "word word" not in said
+
+
+@needs_reports
+def test_a_report_is_read_from_the_text_of_its_page_alone(sides: tuple[Side, Side]) -> None:
+    read = ask(f"{WORKSPACE}file?path={TIDES}")
+    for side in sides:
+        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    page = (files_of(sides[0]) / TIDES).read_text()
+    assert '"report"' in alike_on_both(sides, "as it was", read, handed_on=False)
+    ours = rust_reports.shown(page)
+
+    def forged(mark: str) -> bytes:
+        return rust_reports.forged(page, ours.replace("<head>", f"<head>{mark}")).encode()
+
+    bad = forged("\ufffd").replace("\ufffd".encode(), b"\xff")
+    for name, content in (("binary", forged("\0")), ("no text", bad)):
+        for side in sides:
+            (files_of(side) / TIDES).write_bytes(content)
+        said = alike_on_both(sides, name, read, handed_on=False)
+        assert " 200 " in said.splitlines()[0], name
+        assert '"report"' not in said, name
+    change = _change("update", {"path": TIDES, "report": CHECKED, "revision": "NOW"})
+    said = alike_on_both(sides, "change it", change, handed_on=False)
+    assert " 404 " in said.splitlines()[0]
+    assert {(files_of(side) / TIDES).read_bytes() for side in sides} == {bad}
+
+
+@needs_reports
+def test_a_file_behind_a_link_is_none_whatever_is_there(sides: tuple[Side, Side]) -> None:
+    for side in sides:
+        elsewhere = files_of(side, "owner") / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "there.html").write_text("a secret")
+        (files_of(side) / "artifacts").mkdir(exist_ok=True)
+        (files_of(side) / "artifacts/research").symlink_to(elsewhere)
+    answers = set()
+    for name in ("there", "nowhere"):
+        body = {"path": f"artifacts/research/{name}.html", "report": CHECKED, "revision": OLD}
+        said = alike_on_both(sides, name, _change("update", body), handed_on=False)
+        assert " 404 " in said.splitlines()[0], name
+        answers.add(said)
+    assert len(answers) == 1
+
+
+@pytest.mark.parametrize("size", [100, 70_000])
+def test_a_part_never_replaces_the_whole_file(sides: tuple[Side, Side], size: int) -> None:
+    for side in sides:
+        (files_of(side) / "long.txt").write_text("a" * 100_000)
+    body = {"path": "long.txt", "content": "b" * size, "revision": "NOW", "complete": False}
+
+    def save(side: Side) -> str:
+        now = file_revision((files_of(side) / "long.txt").lstat())
+        return post("/api/files/save", {**body, "revision": now}, "tester")(side)
+
+    for name, step in (("computer", _change("update", body)), ("page", save)):
+        said = alike_on_both(sides, name, step, handed_on=False)
+        assert " 409 " in said.splitlines()[0], name
+        assert "incomplete_read" in said, name
+    for side in sides:
+        assert (files_of(side) / "long.txt").read_text() == "a" * 100_000
+
+
+@pytest.mark.parametrize("encoding", [{}, [], ["utf-8"], None, 1, "latin-1"])
+def test_an_encoding_that_is_none_is_told_so(sides: tuple[Side, Side], encoding: object) -> None:
+    body = {"path": "a.txt", "content": "x", "encoding": encoding}
+    said = alike_on_both(sides, str(encoding), _change("create", body), handed_on=False)
+    assert " 400 " in said.splitlines()[0]
+    assert contract.TEXTS["files"]["content"] in said
+
+
+@needs_reports
+def test_the_encoding_beside_a_report_is_not_that_of_its_page(sides: tuple[Side, Side]) -> None:
+    more = {"path": TIDES, "encoding": "base64"}
+    for change, body in (
+        ("create", {**more, "report": REPORT}),
+        ("update", {**more, "report": CHECKED, "revision": "NOW"}),
+    ):
+        said = alike_on_both(sides, change, _change(change, body), handed_on=False)
+        assert " 200 " in said.splitlines()[0], change
+    for side in sides:
+        assert "Checked" in (files_of(side) / TIDES).read_text()
+
+
+@needs_reports
+@pytest.mark.parametrize("bad", ["NaN", "1e400", "9" * 400, "[" * 200 + "]" * 200, r'"\ud800"'])
+def test_a_report_nobody_can_read_leaves_the_builder_to_others(
+    sides: tuple[Side, Side], bad: str
+) -> None:
+    used = ToolProgram(Path(rust_reports.PROGRAM))
+    with contextlib.closing(used), pytest.MonkeyPatch.context() as patched:
+        patched.setattr(artifact_api, "builder", lambda: BuiltReports(lambda: used))
+        good = _change("create", {"path": TIDES, "report": REPORT})
+        assert " 200 " in words(sides[0], good)
+        first = used.pid
+        body = json.dumps({"path": OLD_PAGE, "report": {**REPORT, "status": "BAD"}})
+        step = ask(WORKSPACE + "create", body.replace('"BAD"', bad))
+        for _ in range(CRASHES + 1):
+            said = alike_on_both(sides, bad[:9], step, handed_on=True)
+            assert " 400 " in said.splitlines()[0]
+            assert "The report was not saved." in said
+        for side in sides:
+            other = _change("create", {"path": NOTE + ".html", "report": REPORT}, who="owner")
+            assert " 200 " in words(side, other)
+        assert used.pid == first
+
+
 def test_who_is_let_in_is_the_same(sides: tuple[Side, Side]) -> None:
     def everywhere(name: str, status: int, **more: Unpack[More]) -> None:
         for path in PLACES:
@@ -366,11 +727,12 @@ def test_a_file_larger_than_any_is_refused_before_it_counts(sides: tuple[Side, S
         (_seeded,) = side.site.usage_store().transfers(side.kept["tester profile"])
 
 
-def _started(side: Side, step: Step, size: int) -> socket.socket:
-    """Send the head of a body of `size` bytes, and its first byte."""
+def _started(side: Side, step: Step, size: int, *, sends: int = 1) -> socket.socket:
+    """Send the head of a body of `size` bytes, and the first ones of it."""
     head = step(side).partition("\r\n\r\n")[0]
     client = socket.create_connection(("127.0.0.1", side.port), timeout=8)
     client.sendall(re.sub(r"(?<=Content-Length: )\d+", str(size), head).encode() + b"\r\n\r\n{")
+    client.sendall(b" " * (sends - 1))
     return client
 
 
@@ -390,26 +752,24 @@ def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
         side.site.terms().accept(side.kept["second profile"], TERMS_VERSION)
 
         def start(step: Step, size: int) -> socket.socket:
-            return opened.enter_context(_started(side, step, size))
-
-        def is_one_refused(*clients: socket.socket) -> bool:
-            """Whichever came last: the program looks at them at once."""
-            ready, _, _ = select.select(clients, [], [], 5)
-            assert len(ready) == 1
-            head, _, body = _reply(ready[0]).partition(b"\r\n\r\n")
-            assert b"\r\nRetry-After: 2" in head
-            assert body == b'{"error": "The server is busy. Try again shortly."}'
-            return head.startswith(b"HTTP/1.1 429 ")
+            """Send all but the last byte."""
+            return opened.enter_context(_started(side, step, size, sends=size - 1))
 
         # One account's, from its computer and from the page: there is room for either alone.
         large, page = ask(WORKSPACE + "create", {}), post("/api/files/create", {}, "tester")
-        assert is_one_refused(start(large, 60 * MIB), start(page, 20 * MIB))
-        opened.close()
-        # Each account has room of its own, but there is not enough for three.
+        clients = [start(large, 60 * MIB), start(page, 20 * MIB)]
+        ready, _, _ = select.select(clients, [], [], 5)
+        assert len(ready) == 1  # whichever came last
+        head, _, body = _reply(ready[0]).partition(b"\r\n\r\n")
+        assert head.startswith(b"HTTP/1.1 429 ")
+        assert b"\r\nRetry-After: 2" in head
+        assert body == b'{"error": "The server is busy. Try again shortly."}'
+        # Another account has room of its own.
+        other = ask(WORKSPACE + "create", {"path": "x", "content": "x" * (3 * MIB)}, "second")
+        assert " 200 " in words(side, other)
+        # A second large call hears that it did not begin: its computer then tries again.
+        start(ask(COMPLETIONS, {}), 24 * MIB)
         settle(0.2)
-        several = [ask(WORKSPACE + "create", {}, who) for who in ("tester", "second", "owner")]
-        assert is_one_refused(*(start(step, 61 * MIB) for step in several))
-        # A model call is told that it did not begin: its computer then tries again.
         call = _reply(start(ask(COMPLETIONS, {}), 24 * MIB))
         assert call.startswith(b"HTTP/1.1 503 ")
         assert b"\r\nJarvis-Dispatch: not-started" in call
@@ -417,28 +777,16 @@ def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
         for name in ("a", "b"):  # a small one needs none
             step = ask(WORKSPACE + "create", {"path": name, "content": "x"})
             assert " 200 " in words(side, step)
-        # What was too short is for the Python server, but nothing that had no room.
-        assert all(b"create" in request for request in side.handed_on)
-        assert len(side.handed_on) <= 1
+        assert not side.handed_on
         opened.close()
         step = ask(WORKSPACE + "update", {"path": "a", "content": "x" * (60 * MIB)})
         assert wait_until(lambda: " 413 " in words(side, step))  # read whole, and then too large
 
 
-def test_the_streams_of_a_connection_hold_few_large_bodies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    handed_on: list[bytes] = []
-    take = Server.process_request
-
-    def counted(self: Server, request: socket.socket, address: tuple[str, int]) -> None:
-        handed_on.append(request.recv(200, socket.MSG_PEEK))
-        take(self, request, address)
-
-    monkeypatch.setattr(Server, "process_request", counted)
-    with serving(tmp_path / "state", rust=False) as side:
-        sign_in(side, "tester")
-    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+@contextlib.contextmanager
+def _streams(side: Side, tls: Path) -> Generator[tuple[H2Connection, ssl.SSLSocket, int]]:
+    """Serve what `side` keeps over HTTPS, and connect to it with HTTP/2."""
+    cert, key = ensure_self_signed_cert(tls)
     context = ssl.create_default_context(cafile=str(cert))
     context.set_alpn_protocols(["h2"])
     with front.serve_https(program(), 0, replace(side.site, origin=""), cert, key) as running:
@@ -447,29 +795,111 @@ def test_the_streams_of_a_connection_hold_few_large_bodies(
         with context.wrap_socket(raw, server_hostname="127.0.0.1") as client:
             connection = H2Connection(H2Configuration(client_side=True))
             connection.initiate_connection()
-            for stream in (1, 3, 5):
-                head = [
-                    (":method", "POST"),
-                    (":scheme", "https"),
-                    (":authority", f"127.0.0.1:{running.port}"),
-                    (":path", WORKSPACE + "create"),
-                    ("authorization", f"Bearer {side.kept['tester computer']}"),
-                    ("content-type", "application/json"),
-                    ("content-length", str(30 * MIB)),
-                ]
-                connection.send_headers(stream, head)
-                connection.send_data(stream, b"{")
-            client.sendall(connection.data_to_send())
-            said: list[bytes] = []
-            while not said:
-                said.extend(
-                    dict(event.headers)[b":status"]
-                    for event in connection.receive_data(client.recv(65536))
-                    if isinstance(event, ResponseReceived)
-                )
-            assert said == [b"429"]  # two fit
-            assert not handed_on
+            yield connection, client, running.port
         running.shutdown()
+
+
+def _call_head(side: Side, port: int, size: int) -> list[tuple[str, str]]:
+    return [
+        (":method", "POST"),
+        (":scheme", "https"),
+        (":authority", f"127.0.0.1:{port}"),
+        (":path", COMPLETIONS),
+        ("authorization", f"Bearer {side.kept['tester computer']}"),
+        ("content-type", "application/json"),
+        ("content-length", str(size)),
+    ]
+
+
+@pytest.fixture
+def kept(tmp_path: Path) -> Side:
+    """What a server left that is over: accounts and a computer, for one that asks a real model."""
+    with serving(tmp_path / "state", rust=False) as side:
+        sign_in(side, "tester")
+    config = ModelConfig(base_url="http://127.0.0.1:9/v1", model="m")
+    side.site.chat.model = StrataModel(config, "k")
+    return side
+
+
+def test_the_streams_of_a_connection_hold_one_large_call(
+    tmp_path: Path, kept: Side, handed_on: list[bytes]
+) -> None:
+    with _streams(kept, tmp_path / "tls") as (connection, client, port):
+        for stream in (1, 3):
+            connection.send_headers(stream, _call_head(kept, port, 24 * MIB))
+            connection.send_data(stream, b"{")
+        client.sendall(connection.data_to_send())
+        said: list[bytes] = []
+        while not said:
+            said.extend(
+                dict(event.headers)[b":status"]
+                for event in connection.receive_data(client.recv(65536))
+                if isinstance(event, ResponseReceived)
+            )
+        assert said == [b"503"]
+        assert not handed_on
+
+
+def test_a_stream_that_is_reset_leaves_the_line(
+    tmp_path: Path, kept: Side, handed_on: list[bytes]
+) -> None:
+    chat, key = kept.site.chat, f"{kept.kept['tester profile']}:cli"
+    body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "x"}]}).encode()
+    before = kept.site.usage_store().calls()
+    with (
+        _streams(kept, tmp_path / "tls") as (connection, client, port),
+        chat.claim("another", "0" * 32, threading.Event()),
+    ):
+        connection.send_headers(1, _call_head(kept, port, len(body)))
+        connection.send_data(1, body, end_stream=True)
+        client.sendall(connection.data_to_send())
+        assert wait_until(lambda: chat.holds(key))
+        connection.reset_stream(1)
+        client.sendall(connection.data_to_send())
+        assert wait_until(lambda: not chat.holds(key))
+    assert kept.site.usage_store().calls() == before
+    assert not handed_on
+
+
+def test_a_body_of_many_small_values_takes_no_more_memory_than_itself(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=True) as side:
+        lend(side, tmp_path / "files")
+        sign_in(side, "tester")
+        assert side.front is not None
+        status = Path(f"/proc/{side.front.pid}/status")
+
+        def peak() -> int:
+            found = re.findall(r"VmHWM:\s+(\d+) kB", status.read_text(encoding="ascii"))
+            return int(found[0]) // 1024
+
+        before = peak()
+        many = '{"":0},' * (20 * MIB // 7)
+        create = WORKSPACE + "create"
+        body = f'{{"path": "a", "x": [{many} 0], "content": "x"'
+        assert " 200 " in words(side, ask(create, body + "}"))
+        assert " 400 " in words(side, ask(create, body))
+        assert (files_of(side) / "a").read_text(encoding="utf-8") == "x"
+        assert not side.handed_on
+        assert peak() - before < 150
+
+
+def test_bodies_that_only_say_they_are_large_keep_nobody_out(tmp_path: Path) -> None:
+    call = {"messages": [{"role": "user", "content": "x" * 100_000}]}
+    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+        lend(side, tmp_path / "files")
+        for who in WHO:
+            sign_in(side, who)
+        for who in ("tester", "owner"):
+            for path, size in (*((COMPLETIONS, 24),) * 3, (WORKSPACE + "create", 68)):
+                opened.enter_context(_started(side, ask(path, {}, who), size * MIB))
+        side.site.terms().accept(side.kept["second profile"], TERMS_VERSION)
+        settle(0.3)
+        # Another account is let in, and one of these may still send files.
+        said = side.send(ask(COMPLETIONS, call, "second")(side))
+        assert b"The server is busy" not in said
+        for who in ("tester", "second"):
+            step = ask(WORKSPACE + "create", {"path": who, "content": "x" * MIB}, who)
+            assert b" 200 " in side.send(step(side))[:20]
 
 
 def test_nothing_changes_while_a_request_of_the_account_runs(sides: tuple[Side, Side]) -> None:
@@ -542,3 +972,20 @@ def test_use_of_the_model_is_told_with_its_windows(sides: tuple[Side, Side]) -> 
     assert '"warn_at": ' in body
     assert "Content-Security-Policy" not in head
     assert alike(head).count("\r\n") == 4
+
+
+def test_a_large_artifact_needs_a_place_too(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+        lend(side, tmp_path / "files")
+        sign_in(side, "tester")
+        steps = (  # the files alone leave 50,000 bytes
+            (ask(WORKSPACE + "create", {}), 68 * MIB),
+            (post("/api/files/create", {}, "tester"), 4 * MIB - 50_000),
+            (post("/api/artifacts/create", {}, "tester"), 100_000),
+        )
+        clients = [
+            opened.enter_context(_started(side, step, size, sends=size - 1)) for step, size in steps
+        ]
+        ready, _, _ = select.select(clients, [], [], 5)
+        assert len(ready) == 1  # whichever came last
+        assert _reply(ready[0]).startswith(b"HTTP/1.1 429 ")

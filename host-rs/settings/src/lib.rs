@@ -9,6 +9,7 @@ mod check;
 pub mod definition;
 pub mod folders;
 mod migrate;
+mod older;
 mod rules;
 pub mod words;
 pub mod write;
@@ -103,13 +104,22 @@ fn drop_derived_address(values: &mut Map<String, Value>) {
 
 fn parsed(text: &str) -> Result<DocumentMut, Refused> {
     let file = text.parse::<DocumentMut>();
-    file.map_err(|error| Refused::of_file(placed(text, &error)))
+    let file = file.map_err(|error| not_toml(text, &error))?;
+    let Some((why, at)) = older::refuses(text, &file) else {
+        return Ok(file);
+    };
+    let said = at.map_or_else(|| why.to_owned(), |at| placed(text, why, at));
+    Err(Refused::of_file(said))
+}
+
+fn not_toml(text: &str, error: &TomlError) -> Refused {
+    let at = error.span().map_or(text.len(), |span| span.start);
+    let why = error.message().lines().next().unwrap_or("not TOML");
+    Refused::of_file(placed(text, why, at))
 }
 
 /// Why a file is no TOML, and where. The line itself is not shown: it may be private.
-fn placed(text: &str, error: &TomlError) -> String {
-    let at = error.span().map_or(text.len(), |span| span.start);
-    let why = error.message().lines().next().unwrap_or("not TOML");
+fn placed(text: &str, why: &str, at: usize) -> String {
     if at >= text.len() {
         return format!("{why} (at end of document)");
     }

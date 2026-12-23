@@ -1,5 +1,6 @@
 //! What every Rust program that Python starts has in common.
 
+pub mod address;
 pub mod build;
 pub mod pyjson;
 pub mod request;

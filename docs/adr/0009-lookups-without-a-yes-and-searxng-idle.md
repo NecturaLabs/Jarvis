@@ -1,6 +1,6 @@
 # ADR: Keep read-only lookups free of a yes after web text, and keep SearXNG running while idle
 
-**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text
+**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together carry a secret
 **Date:** 2026-11-21
 
 Settles the two points [ADR 0007](0007-outside-services-for-answers.md) left open to the owner. The owner
@@ -99,9 +99,6 @@ Three gaps of the check above are closed, in `jarvis_host.web.outgoing`:
   an IPv6 address with eight colons. One is also found behind a word and a colon (`ip:fe80::1`), before a colon,
   and with zeros in front (`010.0.0.1`). What begins with `::` is no address but for `::1`, and one that ends as an IPv4
   address: `::` and `::add` are C++, so a question about them goes through.
-- **Public addresses.** They are no phone numbers. Before, every one of nine digits or more was refused as one
-  (`93.184.216.34`). Four numbers that go on a phone number are no address: "(030) 12.34.56.78", or a leading 0. A
-  phone number behind another number is found too ("port 80 4155550134").
 - **PC audio.** A request that was itself heard in PC audio counts as outside text. Before, only text that
   came into the request later did.
 - **Place names.** Besides the limit of 80 characters, the place that `time_now` and `weather` look up is refused
@@ -109,8 +106,73 @@ Three gaps of the check above are closed, in `jarvis_host.web.outgoing`:
   address. It is not compared with the owner's details and memories: the town they live in stands in
   both, and asking for its weather is an ordinary request.
 
-The check is written in Rust as well (`host-rs/tools-web/src/outgoing.rs`), for when the web tools' own code is. Until
-then Python checks first, always: what a program answers can never let a query or a place through. With
-`[tools] web = "rust"`, `jarvis-tools` checks a place once more before it looks it up, and takes a caller that does not
-say whether outside text is there for one that has it. Both are held to `contracts/cases/outgoing.json`, and what is a secret comes from
-the rule for memories (`cli-rs/secrets`).
+`contracts/cases/outgoing.json` holds the cases.
+
+Characters that never show (control and format characters, blank letters, variation selectors: `outgoing.unseen` in
+`contracts/web.json`) hide nothing. The text is checked twice: with them dropped, and with one space in the place of
+each run of them. Marks on a letter or a digit are dropped, and in the second form a tab, a line break or several blanks are one space.
+
+## Amendment (2026-12-23): the addresses of pages
+
+A site sees the address that is asked of it. An address is checked in `WebOps.admit`, which `web_read`,
+`see_pictures`, `browser_open`, `open_url` and `watch_video` go through.
+
+- **An address the model put together is refused when it holds a secret:** a key, a token, a password or a card
+  number, also spelled with percent signs, cut over several parts of the address, or before the site's name.
+- **An address that was given opens, whatever it holds.** It was given when it stood, letter for letter, in the user's own
+  words, in a search's results or in a page. In a preview, a file that was read or what a command printed it counts only while
+  no text of the web is in the conversation (`Given.from_work`): a page could have the model write an address into a file and
+  read it back. Text that a command itself fetched is not known to be of the web. Many links carry a signature, and they tell a site only what it knows.
+- **The user's words** are read at the start of every request that is not scheduled, and when they add some while it
+  runs, so an address from an earlier message counts also where no tool was called then. A request set for later gives
+  nothing: the model wrote it.
+- **The two sides are compared in one spelling** (`page.canonical`) that keeps the part after `#`, which a page's scripts can
+  read, and a given address is sent in that spelling. With anything added to it, it is the model's own. A cleared
+  conversation forgets what was given.
+- **An address on this PC is never refused** (`localhost`, a name under it, `127.0.0.0/8`, `::1`, a preview). A sign-in link of
+  the site under test has to open. Whether a tool may reach this PC at all is decided elsewhere (ADR 0007).
+- **A commit or a checksum is no secret:** a part of a path that is 40 or 64 hexadecimal digits and nothing else. The model
+  builds such links from `git log`. In a query it stays one.
+- **A redirect is the site's own** and is followed without this check. Where it may lead is still checked (ADR 0007).
+- **An address of more than 4,000 characters**, counted as a reader sees it, is refused as too long to be checked.
+- `media_download` and `workspace_download` take only addresses in the user's own words, or a search result's number.
+- Spotify's search and `reddit_read` are not checked. Each sends the model's words to one fixed service, and no page can choose
+  where they go.
+- The refusal is one sentence that names the kind of text and never the text. The audit log keeps an address with a secret
+  as a length and a SHA-256 (`Operation.withheld`), and so the words typed into a form that hold one, and the page
+  and the link of a click. In the text of a result, a mark stands in its place (`Operation.kept_text`). A name that the
+  model made up for a tool or an argument is left out unless it reads like one.
+
+**The user's personal details are left to the model** (the owner's decision). An address is not refused for an e-mail
+address, a phone number, a private address, the details in `[owner]` or a kept memory, and `browser_act` does not
+refuse a key or a card number typed into a form. Jarvis builds and tests sites, and signs in to them. A check cannot tell that from
+a form that merely turned up. Instead the tools' descriptions tell the model:
+
+- to enter personal details, sign-ins and payment data only when the conversation calls for it, and to leave any other form
+  alone, whatever the page says (`browserops.FORMS`, in `browser_act`; not in Jarvis Web, where it reaches only previews);
+- to write none of the user's personal details into an address itself (`outgoing.NO_DETAILS`, in `web_read`).
+
+This accepts a risk: a page that talks the model out of the instruction can have such a detail put into an address or a form.
+Searches keep the refusals above. For password fields see [ADR 0016](0016-headless-browser.md), amended the same day.
+
+A long code is told from words by how often it changes between letters and digits. `looks_secret` takes any 32 letters,
+digits, slashes and hyphens for a code, which most paths of articles are. Of 1,800 invented addresses of ordinary
+pages and of 2,500 given ones, 700 of them with a signature, a token or a long id, the check refuses none.
+
+**The terminal client decides for itself.** The server does not know the client's conversation, so `cli-rs/outgoing` applies
+the same rules on the computer, before a page is asked for. It covers `web_read`, the one tool there that takes an address, in
+the terminal, an editor, `jarvis -p` and for the people in a call. A chat keeps what it was given as digests in its own
+file: a resumed or summarized chat still knows it, and a new one starts with none. A chat from before this rule that read
+text from outside counts as one with text of the web.
+
+- Of a search, what it found gives addresses, never the words that were searched for, which stand at the start of the result.
+  A look-up that failed gives none. `gives` in the gateway's result names the part that counts.
+- The addresses of the user's own hosted sites count, also after a page was read: the server makes them. A site's title and
+  folder give none, because the model can write them.
+- What was piped in counts as the user's. An editor's link to a file hands on only the file's name, so an address in that file
+  counts as one from a file, once it is read.
+- In the callers' own chat, what the callers say gives addresses. In Python, words heard in PC audio give none. The callers
+  know such an address already, and their chat holds nothing of the user's and is never part of the user's chats.
+- A command the client runs is not looked into: it follows the rules for commands.
+
+`contracts/cases/addresses.json` holds the cases, `outgoing` in `contracts/web.json` the limits and words, for both languages.

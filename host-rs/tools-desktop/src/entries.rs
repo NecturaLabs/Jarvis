@@ -14,7 +14,7 @@ use std::{
 
 use jarvis_tools_web::text::{cut, is_space, one_line};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     facts::{FACTS, expression},
@@ -30,7 +30,7 @@ const DEFAULTS: &str = "DEFAULT";
 static RUNNER: LazyLock<Regex> = LazyLock::new(|| expression(&FACTS.games.runner));
 
 /// How a program is started, and how its windows are known.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Program {
     pub command: Vec<String>,
     /// A regular expression for the class of its windows, whatever its capitals.
@@ -132,7 +132,7 @@ fn last_part(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(_, last)| last)
 }
 
-/// What is known of the installed programs' windows, read once and only when it is asked for.
+/// What is known of the installed programs' windows, read once: when it is asked for, or before.
 pub struct Programs<'a> {
     folders: &'a [PathBuf],
     read: OnceCell<HashMap<String, bool>>,
@@ -146,11 +146,19 @@ impl<'a> Programs<'a> {
         }
     }
 
+    /// Reads it now, which takes a while, so that no answer has to wait for it later.
+    pub fn read(&self) {
+        self.known();
+    }
+
+    fn known(&self) -> &HashMap<String, bool> {
+        self.read.get_or_init(|| self.look())
+    }
+
     /// Whether the program whose windows have this class is a game: one in the `Game` category, or one
     /// that Wine or Steam starts. Nothing when no entry has it, those that no menu shows included.
     pub fn is_game(&self, class: &str) -> Option<bool> {
-        let read = self.read.get_or_init(|| self.look());
-        read.get(&folded(class)).copied()
+        self.known().get(&folded(class)).copied()
     }
 
     fn look(&self) -> HashMap<String, bool> {

@@ -30,7 +30,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/units.py`
 
-**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs.
+**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs, which leaves a model server that is off alone. `StrataUnits.turned_off` tells a request why nothing answers.
 
 **Must not.** Decide when a unit starts or stops; the commands do.
 
@@ -115,7 +115,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `cli/data.py`
 
-**Owns.** `jarvisctl archive` and `jarvisctl forget`.
+**Owns.** `jarvisctl archive` and `jarvisctl forget`. `forget --everything` deletes only after its question was shown and answered: with an output that was closed before the start, is full, has no reader or is open for reading only it refuses, and also with one that a program opened on the null device for reading too. `> /dev/null` in a shell is a choice, and it goes on.
 
 **Must not.** Delete while the voice service or a chat runs.
 
@@ -151,9 +151,9 @@ The output omits prompts, answers and tool arguments.
 
 ### `update.py`
 
-**Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
+**Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
-**Must not.** Cut a request, overwrite checkout edits, start stopped services, or change anything before the new version's Rust programs are ready.
+**Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), or change anything before the new version's Rust programs are ready.
 
 ### `programbuilds.py`
 
@@ -163,7 +163,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `strataupdate.py`
 
-**Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.
+**Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only while the model server runs and when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays, as does one with a model file in it that did not come with Strata. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.
 
 **Must not.** Touch a Strata on another machine, remove the engine or Control in use, a running, pinned or newest engine, or edit Strata's own run configs.
 
@@ -177,7 +177,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `strataguard.py`
 
-**Owns.** `Keeper`, which the voice service asks every minute while idle whether the local model server stopped by itself: a `failed` unit (killed for memory, stopped by its start limit, crashed) is started again after 1, 2, 4 and 8 minutes and left, with one spoken and published notice (`VoiceLoop` `notices`), after five failed tries in a row (ten minutes running in a row starts the count again); only for a local Strata, and a unit that is not there is left alone; a start the memory check skipped is tried again every minute; a unit stopped on purpose (inactive, its condition met) stays stopped; nothing starts while a switch holds the mode lock. Audits `model_server_restarted` and `model_server_left`.
+**Owns.** `Keeper`, which the voice service asks every minute while idle whether the local model server stopped by itself: a `failed` unit (killed for memory, stopped by its start limit, crashed) is started again after 1, 2, 4 and 8 minutes and left, with one spoken and published notice (`VoiceLoop` `notices`), after five failed tries in a row (ten minutes running in a row starts the count again); only for a local Strata, and a unit that is not there is left alone; a start the memory check skipped is tried again every minute; a unit stopped on purpose (inactive, its condition met) or not started since login (its condition never checked) stays off; nothing starts while a switch holds the mode lock. Audits `model_server_restarted` and `model_server_left`.
 
 **Must not.** Run `systemctl` itself (the CLI hands it the unit), or decide whether the model fits: the unit's own memory check does.
 

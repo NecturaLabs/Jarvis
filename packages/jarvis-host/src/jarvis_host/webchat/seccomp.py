@@ -12,7 +12,6 @@ ABI (32-bit `int 0x80`, x32) has other numbers, so it is never let through: x32 
 """
 
 import errno
-import os
 import platform
 import struct
 
@@ -99,18 +98,3 @@ def program() -> bytes:
     ops += _refuse_if(SOCKETPAIR, _JEQ, AF_VSOCK)
     ops.append(_op(_RET, _ALLOW))
     return b"".join(ops)
-
-
-def program_fd() -> int:
-    """Return a readable descriptor at the start of the compiled filter, for `--seccomp FD`.
-
-    The caller passes it to the child and closes it.
-    """
-    fd = os.memfd_create("jarvis-seccomp")
-    try:
-        os.write(fd, program())
-        os.lseek(fd, 0, os.SEEK_SET)
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd

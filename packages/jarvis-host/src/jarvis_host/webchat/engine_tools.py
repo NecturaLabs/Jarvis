@@ -1,10 +1,10 @@
 """The tools the Rust engine leaves to this server, run in a second sandbox of the same profile.
 
 Web search, memory, documents and the rest need the network or the profile's files, which the
-engine's sandbox does not have. `toolhost` runs them as the Python worker does, in the worker's
-own sandbox. It is started once for a request, when first needed, and ends with it. What it says
-is data, as a worker's lines are: it runs only the calls it was given, its questions are answered by
-this server's own record of the request, and every other line passes the checks of a worker's line.
+engine's sandbox does not have. `toolhost` runs them in a sandbox of
+its own. It is started once for a request, when first needed, and ends with it. What it says
+is data: it runs only the calls it was given, its questions are answered by
+this server's own record of the request, and every other line is checked as the engine's are.
 """
 
 from __future__ import annotations
@@ -104,6 +104,8 @@ class HostTools:
     setup: dict[str, object]
     scope: Callable[[], tuple[str, dict[str, str]]]  # what the user's words allow
     verify: Callable[[str], bool]  # whether a reply says that all of a site is done
+    # Why addresses that no call named may not be reached, or "" for each that may.
+    follow: Callable[[list[str]], list[str]] = lambda addresses: [""] * len(addresses)
     wake: Callable[[], None] = lambda: None  # tells the request's thread to look here
     names: frozenset[str] = frozenset()  # the tools it was offered with
     acting: frozenset[str] = frozenset()  # those that change something
@@ -116,6 +118,7 @@ class HostTools:
     _ready: threading.Event = field(default_factory=threading.Event)
     _said: dict[str, Any] = field(default_factory=dict[str, Any])
     _asked: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
+    _together: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # for `begin`
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _writing: threading.Lock = field(default_factory=threading.Lock)
     _finished: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
@@ -134,12 +137,17 @@ class HostTools:
             WorkspaceError: it did not start.
         """
         self.setup["describe"] = True
-        self._started()
+        self.warm()
         if not self._ready.wait(START_S) or not self._said:
             raise WorkspaceError
         return self._said
 
-    def _started(self) -> None:
+    def warm(self) -> None:
+        """Start the host, unless it runs: a call of it is about to come.
+
+        Raises:
+            WorkspaceError: it did not start.
+        """
         if self._process is not None:
             return
         command = self.command()
@@ -180,8 +188,9 @@ class HostTools:
         request: Request,
         barred: Callable[[str, bool], tuple[str, str]],
     ) -> None:
-        """Run a call. Its result, or that nobody knows it, comes in `results`.
+        """Have a call ready for `begin`. Its result, or that nobody knows it, comes in `results`.
 
+        `read` in `call` is the revision at which the engine read all of the file it changes.
         `heard` is the outside text of `request` that the tools do not know yet, by this server's
         record. It is emptied once they are told. `barred` says why a tool may not run
         now, and the reason in one word; it gets the name and whether the tool changes something.
@@ -201,22 +210,30 @@ class HostTools:
         if text:
             self._over(question, failed(text, started=False, reason=reason))
             return
-        self._started()
+        self.warm()
         with self._lock:
             gone = self._gone
         if gone:  # a call begun before it ended is answered by `_read`
             self._over(question, failed("Not run: the tools ended early.", started=False))
             return
         asked = {"id": question, "name": name, "args": call.get("args")}
+        if read := call.get("read"):
+            asked["read"] = read
         marks = {
             "outside": sorted(request.outside),
             "first": request.first_outside,
             "lost": sorted(request.lost_sources),
         }
-        self.write(
-            {"call": {**asked, "heard": [heard_row(text) for text in heard], "marks": marks}}
+        self._together.append(
+            {**asked, "heard": [heard_row(text) for text in heard], "marks": marks}
         )
         heard.clear()
+
+    def begin(self) -> None:
+        """Run the calls that are ready. All of them are decided there before the first one runs."""
+        together, self._together = self._together, []
+        for sent, call in enumerate(together, 1):
+            self.write({"call": {**call, "following": len(together) - sent}})
 
     def added(self, words: str) -> None:
         """Tell the host what the user added: a place named in it is the user's."""
@@ -238,7 +255,7 @@ class HostTools:
 
         `finished` returns it.
         """
-        self._started()
+        self.warm()
         self.write({"finish": reply, "complete": complete, "site": site})
 
     def finished(self, seconds: float) -> dict[str, Any] | None:
@@ -311,6 +328,10 @@ class HostTools:
         elif "verify" in message:
             asked, self._verified = self._verified, True  # once: each one is a model call
             self.write({"verified": not asked and self.verify(str(message["verify"]))})
+        elif "leaves" in message:
+            asked = message["leaves"]
+            named = [str(one) for one in asked] if isinstance(asked, list) else []
+            self.write({"left": self.follow(named)})
         elif message:
             self.relayed.put(line)
             self.wake()

@@ -10,7 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.redact import credential_input, is_secret_field, redact, redact_value, visible
+from jarvis.redact import (
+    TYPED,
+    credential_input,
+    is_secret_field,
+    redact,
+    redact_value,
+    typed,
+    untyped,
+    visible,
+)
 
 CASES = json.loads(Path("contracts/cases/masks.json").read_text(encoding="utf-8"))
 
@@ -91,3 +100,11 @@ def test_long_runs_are_masked_in_no_time(text: str) -> None:
     before = time.process_time()
     redact(visible(text))
     assert time.process_time() - before < 1  # 1,500 blank lines once took 14 seconds
+
+
+def test_words_that_were_a_password_once_stay_hidden() -> None:
+    call = {"element": "e2", "text": "robin-4 "}
+    assert untyped("browser_act", call)["text"] == TYPED  # nobody asked a page yet
+    for password, seen in ((False, "robin-4 "), (True, TYPED), (False, TYPED)):
+        typed("robin-4", password=password)
+        assert untyped("browser_act", call) == {**call, "text": seen}

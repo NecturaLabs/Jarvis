@@ -1,6 +1,9 @@
 //! Bound model input independently of the durable session.
 use super::{
-    summary::{MIN_PREFIX, fair_share, format_work_lines, result_limit, short_result, task_brief},
+    summary::{
+        Heard, MIN_PREFIX, action_lines, fair_share, format_work_lines, result_limit, short_result,
+        task_brief,
+    },
     *,
 };
 use crate::conversation::message_chars;
@@ -38,6 +41,11 @@ pub(super) struct Window {
     /// Results shortened to fit, by their place in the work. A shortened result stays the same
     /// in every later call, so the model server reuses what it already read.
     pub(super) shortened: HashMap<usize, String>,
+    /// A result the model had read was cut, and no copy of the whole text can be opened.
+    #[serde(skip)]
+    pub(super) lost: bool,
+    #[serde(skip)]
+    pub(super) heard: Heard,
     /// Tokens the last call was estimated to send, and how many the server counted for each.
     sent: usize,
     pub(super) ratio: Option<f64>,
@@ -180,6 +188,7 @@ impl Window {
             if tail[index]["role"] == "tool"
                 && let Some(text) = Self::shorten(rt, &tail[index], self.through + index, limit)
             {
+                self.lost |= index < newest && !text.contains("\n<persisted-output ");
                 tail[index]["content"] = json!(text);
                 self.shortened.insert(self.through + index, text);
             }
@@ -221,15 +230,33 @@ impl Window {
     ) -> bool {
         let room = rt.summary_room().0;
         let lines = format_work_lines(&tail[..end], result_limit(tail[..end].iter(), room / 2));
-        let brief = task_brief(request, rt.host.conversation().turns().last(), room / 6);
+        let earlier = rt.host.conversation().turns().last();
+        let brief = task_brief(request, &self.heard, earlier, room / 6);
         if lines.is_empty() {
             return false;
         }
         let Ok(note) = rt.summarize(&self.summary, &lines, &brief, cancel) else {
             return false;
         };
+        let notes = self.notes(rt, work, end, &note, rehydration);
+        if message_chars(&notes) + 256 >= message_chars(&tail[..end]) + message_chars(&self.notes) {
+            return false;
+        }
+        self.replace(tail, end, note, notes);
+        true
+    }
+
+    /// What stands for the work before `end` of the tail: the notes on it and the user's words.
+    fn notes(
+        &self,
+        rt: &Runtime<impl Host>,
+        work: &[Value],
+        end: usize,
+        note: &str,
+        rehydration: &str,
+    ) -> Vec<Value> {
         let combined = if rehydration.is_empty() {
-            note.clone()
+            note.to_owned()
         } else {
             format!("{note}\n\n{rehydration}")
         };
@@ -244,14 +271,73 @@ impl Window {
                 .filter(|&&i| i < self.through + end)
                 .map(|&i| work[i].clone()),
         );
-        if message_chars(&notes) + 256 >= message_chars(&tail[..end]) + message_chars(&self.notes) {
-            return false;
-        }
+        notes
+    }
+
+    fn replace(&mut self, tail: &mut Vec<Value>, end: usize, note: String, notes: Vec<Value>) {
         self.summary = note;
         self.notes = notes;
         self.through += end;
         tail.drain(..end);
-        true
+    }
+
+    /// Leave out the oldest steps where no summary covers them and shorter results are not enough.
+    /// The newest step stays, as the model has not read what it brought.
+    fn leave_out(
+        &mut self,
+        rt: &Runtime<impl Host>,
+        work: &[Value],
+        tail: &mut Vec<Value>,
+        rehydration: &str,
+        limit: usize,
+    ) {
+        let newest = tail.iter().rposition(has_calls).unwrap_or(0);
+        for end in (1..=newest)
+            .filter(|&at| has_calls(&tail[at]))
+            .collect::<Vec<_>>()
+        {
+            let note = self.without(rt, &tail[..end], limit / 6);
+            let notes = self.notes(rt, work, end, &note, rehydration);
+            // Room for the next steps too, or every call would send another beginning.
+            if end == newest || message_chars(&notes) + message_chars(&tail[end..]) <= limit * 3 / 4
+            {
+                return self.replace(tail, end, note, notes);
+            }
+        }
+    }
+
+    /// The summary so far, and that `left` is missing. Its actions are named in up to `room`
+    /// characters: the model would make one again, or say that it was never made.
+    fn without(&self, rt: &Runtime<impl Host>, left: &[Value], room: usize) -> String {
+        let (known, named) = self
+            .summary
+            .split_once(notes::LEFT_OUT)
+            .unwrap_or((&self.summary, ""));
+        let mut lines: Vec<String> = named
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .map(str::to_owned)
+            .collect();
+        lines.extend(action_lines(left, |name| {
+            name != "todo_write"
+                && (rt.given.acts(name)
+                    || matches!(rt.given.kind(name), "write_file" | "run_command"))
+        }));
+        let size = |lines: &[String]| lines.iter().map(|v| v.chars().count() + 1).sum::<usize>();
+        let mut cut = false;
+        while size(&lines) > room {
+            lines.remove(0);
+            cut = true;
+        }
+        if cut {
+            lines.insert(0, notes::MORE_ACTIONS.to_owned());
+        }
+        let mut parts = vec![known.trim_end(), notes::LEFT_OUT];
+        if !lines.is_empty() {
+            parts.push(notes::LEFT_ACTIONS);
+        }
+        parts.extend(lines.iter().map(String::as_str));
+        parts.join("\n").trim_start().to_owned()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -312,6 +398,9 @@ impl Window {
         }
         let room = limit.saturating_sub(message_chars(&self.notes));
         self.trim(rt, &mut tail, room);
+        if message_chars(&tail) > room {
+            self.leave_out(rt, work, &mut tail, rehydration, limit);
+        }
         let mut out = self.notes.clone();
         out.extend(tail);
         Ok(out)
@@ -341,9 +430,14 @@ impl Window {
         let fixed = Self::fixed(header, offered) + message_chars(&suffix);
         let (reply, think) = rt.host.settings().budget(rt.effort_now());
         // A reply takes what is left, so room for the longest one never brings compaction forward.
-        let reserve = (reply + think)
-            .min(rt.context - rt.compact_at())
-            .max(rt.context / 8);
+        // Where the whole window may be used, only the answer needs any.
+        let reserve = if rt.compact_at() == rt.context {
+            (reply + think).min(rt.context / 2)
+        } else {
+            (reply + think)
+                .min(rt.context - rt.compact_at())
+                .max(rt.context / 8)
+        };
         let capacity = (self.fits(rt.context - reserve) * 3).saturating_sub(fixed);
         let room = (self.due(rt.compact_at()) * 3).saturating_sub(fixed);
         let history = |limit: usize| message_chars(&rt.host.conversation().messages(limit));
@@ -421,7 +515,7 @@ impl Window {
         }
         if self.through != previously || self.failures != failures {
             self.metrics = Some(json!({
-                "failed": self.through == previously,
+                "failed": self.failures != failures || self.through == previously,
                 "before": (fixed + history_size + prior_notes + message_chars(&work[previously..])).div_ceil(3),
                 "after": used, "elapsed_ms":rt.host.instant().duration_since(started).as_millis(),
                 "summary_tokens": self.summary.chars().count().div_ceil(3)

@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jarvis_host.webchat.waldb import write_ahead
+
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
@@ -41,7 +43,7 @@ class Consent:
             db.execute("PRAGMA synchronous = NORMAL")
             if not ready:
                 with db:
-                    db.execute("PRAGMA journal_mode = WAL")
+                    write_ahead(db)
                     db.execute(
                         "CREATE TABLE IF NOT EXISTS consent ("
                         "profile TEXT NOT NULL, version TEXT NOT NULL, accepted INTEGER NOT NULL, "

@@ -1,20 +1,26 @@
 //! What Jarvis does on the PC.
 
 pub mod apart;
+pub mod background;
 pub mod boundary;
+pub mod coding;
+pub mod commands;
 mod facts;
 pub mod failed;
 pub mod files;
 pub mod found;
 #[cfg(test)]
 mod home;
+mod limits;
 mod log;
-pub mod names;
+pub use jarvis_system::names;
 mod path;
 pub mod pattern;
 mod plaintext;
+mod sandbox;
 pub mod search;
 pub mod serious;
+pub mod shell;
 mod words;
 mod workspace;
 pub mod write;

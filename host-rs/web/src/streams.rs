@@ -7,11 +7,14 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, request};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::unix::OwnedReadHalf,
-    time::{Instant, timeout},
+    time::timeout,
 };
 
 use crate::{
-    api::{self, Content, room::Patience},
+    api::{
+        self, Content,
+        room::{Patience, Place},
+    },
     door::{Answered, Door, Look, Reply},
     head::{self, Framing, LARGEST_HEAD, ReplyHead},
     plain::Gathered,
@@ -80,8 +83,9 @@ pub async fn serve(
             first: Bytes::new(),
             rest: &mut body,
         };
-        match answer_here(&head, &mut body, door, &mut told).await {
+        match answer_here(&head, &mut body, &mut answer, door, &mut told).await? {
             Answered::Reply(reply) => {
+                body.first = Bytes::new(); // its place is free while the answer is sent
                 if send(reply, &mut answer).await? {
                     told.ok();
                 } else {
@@ -127,31 +131,55 @@ impl<B: Body> Body for Replayed<'_, B> {
 async fn answer_here(
     head: &[u8],
     body: &mut Replayed<'_, impl Body>,
+    client: &mut impl Answer,
     door: &Door,
     told: &mut Told,
-) -> Answered {
+) -> io::Result<Answered> {
     let Look::Own(wanted) = door.look(head) else {
-        return Answered::HandOn;
+        return Ok(Answered::HandOn);
     };
     if let Some((_, length)) = wanted.body() {
-        let place = match door.takes(&wanted, length, told).await {
+        let mut place = match door.takes(&wanted, length, told).await {
             Ok(place) => place,
-            Err(answered) => return answered,
+            Err(answered) => return Ok(answered),
         };
-        let gathered = gather(body, length, api::patience(&wanted.path, length)).await;
+        let patience = api::patience(&wanted.path, length);
+        let gathered = gather(body, length, &mut place, patience).await;
+        if matches!(gathered, Gathered::NoRoom) {
+            body.first = Bytes::new();
+            return Ok(Answered::Reply(door.no_room(
+                &wanted,
+                place.account(),
+                told,
+            )));
+        }
         body.first = place.hold(mem::take(&mut body.first));
         match gathered {
+            Gathered::NoRoom => {} // answered above
             Gathered::Whole => {}
-            Gathered::Short => return Answered::HandOn,
-            Gathered::Slow => return Answered::Reply(door.too_slow(&wanted, told)),
+            Gathered::Short => return Ok(Answered::HandOn),
+            Gathered::Slow => return Ok(Answered::Reply(door.too_slow(&wanted, told))),
         }
     }
-    door.answer(&wanted, body.first.clone(), told).await
+    let answer = door.answer(&wanted, body.first.clone(), told);
+    Ok(if api::gateway::is_call(&wanted.path) {
+        tokio::select! {
+            answered = answer => answered,
+            // Its place in line, or the model's reply, ends with it.
+            () = client.unwanted() => return Err(io::ErrorKind::ConnectionAborted.into()),
+        }
+    } else {
+        answer.await
+    })
 }
 
 /// Reads a body of `length` bytes into its first part, for as long as `patience` lasts.
-async fn gather(body: &mut Replayed<'_, impl Body>, length: usize, patience: Patience) -> Gathered {
-    let start = Instant::now();
+async fn gather(
+    body: &mut Replayed<'_, impl Body>,
+    length: usize,
+    place: &mut Place,
+    mut patience: Patience,
+) -> Gathered {
     // What a client says it will send takes no memory until it comes.
     let mut read = BytesMut::new();
     let gathered = loop {
@@ -163,7 +191,8 @@ async fn gather(body: &mut Replayed<'_, impl Body>, length: usize, patience: Pat
                 Gathered::Short
             };
         }
-        match timeout(patience.left(start), body.rest.next()).await {
+        match timeout(patience.left(length - read.len()), body.rest.next()).await {
+            Ok(Ok(Some(piece))) if !place.grow(piece.len()) => break Gathered::NoRoom,
             Ok(Ok(Some(piece))) => read.extend_from_slice(&piece),
             Ok(_) => break Gathered::Short,
             Err(_) => break Gathered::Slow,

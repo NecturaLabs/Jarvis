@@ -1,6 +1,6 @@
 # ADR: How Jarvis installs and updates from a release branch
 
-**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded; amended 2026-12-22 (below): updates follow `dev`; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings checked builds of the Rust programs
+**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded; amended 2026-12-22 (below): updates follow `dev`, and uninstall deletes no settings, data or models; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings checked builds of the Rust programs
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -29,6 +29,31 @@ The daily user timer is opt-in. A process lock serializes update attempts. An ap
 mode and request locks while it changes code, dependencies and generated service files. An
 active voice request, including capture or playback, defers the update. A running Strata service
 keeps its model loaded when its settings stay the same.
+
+Amendment (2026-12-23): an update never starts what was stopped, the model above all. The voice unit
+wants the model server, so with the server off the voice service and its speech process are started
+together with `--job-mode=ignore-requirements`: systemd then keeps their order and leaves the server
+off. The update waits only for the services that ran before, and a rollback follows the same rule. The speech
+process is the one exception: the voice service needs it, so it runs after an update of a running voice service
+also when it was off before.
+A restart of the voice service for a changed setting does the same (`services.voice_job`). `jarvisctl
+start` and `jarvisctl restart` do start the model server: that is what they are asked for.
+
+The opposite holds as well: what ran before runs again, or the update fails. What ran is noted once, before the
+first step that stops a service, because a model server that does not come back after Strata's own update looks
+like one the user turned off. The step for Jarvis tries it again on the new version, and with nothing new for
+Jarvis it is tried once more on its own. If it still does not answer, the update names it and exits 1, never 0 or
+the 75 of an update that was put off. Each service is tried by itself: a model server that cannot start, or a speech
+process that cannot restart, does not keep the voice service down. A service that ran after Strata's step, whether Strata installed something or not, and
+that somebody stops before the next step, stays off: getting the Rust programs ready can take an hour. One that
+Strata's step could not bring back is tried again, and a stop of it in that time cannot be told apart. One that it did
+bring back and that somebody stops while the update still waits for its answer stays off.
+
+SIGTERM, which systemd sends to the timer's job when it is stopped, does what Ctrl+C does: what was stopped is
+started again, or the update is undone. An interrupt during that undo still brings back what ran. The job has 30
+minutes for it (`TimeoutStopSec`): the limit that a system sets for all units can be two seconds, and what it ends stays
+off. Each `jarvisctl update --apply` renews a job that an older version wrote. A stop on purpose does not leave the job
+failed.
 
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
 and restores generated service files and prior running services. A failed sync of the old
@@ -100,3 +125,24 @@ Releases are cut from `dev`, and `main` is not used (the owner's decision), so `
 installer default to `dev`. A config file that sets `update.branch` keeps its value. An install that chose
 `main` saved no value, since it was the default then, so it has to name it again. A checkout on another
 branch is refused as before: `jarvisctl update` says which branch is configured and leaves the switch to you.
+
+## Amendment (2026-12-22): uninstall deletes no settings, data or models
+
+The owner decided that no command of Jarvis may delete their settings, data or models. The options
+`--remove-config`, `--remove-data` and `--remove-models` are gone, with the code behind them. `jarvisctl
+uninstall` removes the units, the environment and the command link, and its last lines say where the
+settings, the data and the models are, for a person to delete by hand. Somebody who still gives one of the
+options is told so in a sentence, with exit 2, and nothing is removed: a script written for an earlier release
+must not half succeed.
+
+The terminal client follows the same rule: `jarvis uninstall` has no `--purge-state` any more. The launcher
+refuses it itself, since the client it starts may be an older build that still deletes.
+
+Alternative: deleting only files that Jarvis downloaded or wrote, by name. A list of names can be wrong or old,
+and what it deletes cannot be had back.
+
+The environment is no exception (2026-12-23). It was deleted as a folder, with any file of the user's in it. Now
+uninstall looks through all of it first. A file is Jarvis's when a package lists it in its `RECORD`, when Python compiled
+it (`.pyc`) or when it is one of the few that `uv` makes itself. With any other file or link, or with something that cannot
+be read, the environment stays and so does the install record, for a second run. Only the files that were
+recognised are deleted, one by one, and then the folders that are empty.

@@ -8,7 +8,7 @@ use rusqlite::{Connection, ToSql, params, params_from_iter};
 use std::collections::{HashMap, HashSet};
 
 pub const RANKING: Json = MEMORY.at("ranking");
-const SCAN_ROWS: i64 = RANKING.at("scan_rows").whole() as i64;
+pub const SCAN_ROWS: i64 = RANKING.at("scan_rows").whole() as i64;
 const COUNT_ROWS: i64 = RANKING.at("count_rows").whole() as i64;
 /// Counts from a store smaller than this say little, so weights are worked out as if it held as many.
 const SMALL: i64 = RANKING.at("small").whole() as i64;
