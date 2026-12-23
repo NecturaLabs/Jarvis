@@ -253,6 +253,40 @@ fn what_is_too_late_or_not_wanted_any_more_is_not_done() {
     }
 }
 
+/// Nothing is changed by a question, so nobody waits for one that hangs once the request ended.
+#[test]
+fn a_question_ends_with_the_request() {
+    let hangs = "exec /usr/bin/sleep 60\n".to_owned();
+    let players = says("a\nb\nc\nd\n");
+    for (name, args, answers) in [
+        ("check_volume", json!({"delta": 5}), vec![hangs.clone()]),
+        ("pc_volume", json!({}), vec![hangs.clone()]),
+        (
+            "check_media",
+            json!({"action": "pause"}),
+            vec![hangs.clone()],
+        ),
+        (
+            "check_media",
+            json!({"action": "pause"}),
+            vec![players.clone(), hangs.clone()],
+        ),
+        (
+            "pc_media",
+            json!({"action": "status"}),
+            vec![players.clone(), hangs.clone()],
+        ),
+    ] {
+        let pc = Pc::new(&answers, &SOUND);
+        let start = Instant::now();
+        let is_stopped = || pc.told().len() == answers.len();
+        let said = jarvis_tools_desktop::call(name, args, pc.setting(&user()), &is_stopped);
+        assert_eq!(said.unwrap()["failed"]["kind"], "stopped", "{name}");
+        assert!(start.elapsed() < Duration::from_secs(4), "{name}");
+        assert_eq!(pc.told().len(), answers.len(), "{name}");
+    }
+}
+
 /// The players that were told before are named, and no other is told.
 #[test]
 fn no_player_is_told_once_the_request_ended() {
