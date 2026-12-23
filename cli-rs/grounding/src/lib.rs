@@ -12,7 +12,7 @@ use std::{collections::HashSet, sync::LazyLock};
 
 use serde::Deserialize;
 
-pub use amounts::amounts;
+pub use amounts::{amounts, digit};
 #[cfg(feature = "host")]
 pub use caseless::default_case_fold_str as casefold;
 pub use effect::{owns_effect, repeats};

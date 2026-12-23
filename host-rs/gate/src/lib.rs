@@ -2,7 +2,8 @@
 //!
 //! [`decide`] is given a call, what the tool is, the request it belongs to and the settings. It says
 //! that the call runs, or refuses it with the words the model reads, and gives the lines the audit log
-//! keeps. It runs nothing and reads no file. What it is not told, or cannot read, it refuses.
+//! keeps. It runs nothing and reads no file. What it is not told, or cannot read, it refuses. What the
+//! user's words allow in a web chat is in [`web`].
 
 mod decide;
 mod facts;
@@ -12,6 +13,7 @@ mod path;
 mod refusal;
 pub mod request;
 mod shown;
+pub mod web;
 pub mod wire;
 mod workspace;
 

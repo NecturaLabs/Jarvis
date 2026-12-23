@@ -857,6 +857,7 @@ dependencies = [
 name = "jarvis-gate"
 version = "0.1.0"
 dependencies = [
+ "fancy-regex",
  "jarvis-grounding",
  "jarvis-program",
  "jarvis-settings",

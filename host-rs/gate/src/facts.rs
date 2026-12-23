@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde::Deserialize;
+use serde_json::Value;
 
 pub static FACTS: LazyLock<Facts> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../contracts/gate.json"))
@@ -21,6 +22,7 @@ pub struct Facts {
     pub refused: HashMap<String, Said>,
     pub sources: HashMap<String, String>,
     pub owner: Owner,
+    pub web: Web,
 }
 
 /// The tools a rule is about, by name.
@@ -80,6 +82,29 @@ pub struct Step {
     pub overlap: String,
     pub outside: String,
     pub remembered: String,
+}
+
+/// What a web chat's request may change, by the user's words.
+#[derive(Deserialize)]
+pub struct Web {
+    /// What the model reads before the user's words when it is asked what they allow.
+    pub prompt: Vec<String>,
+    pub tool: Value,
+    pub tokens: u32,
+    pub argument_characters: usize,
+    pub rounds: usize,
+    pub asked: usize,
+    pub earlier_characters: usize,
+    pub answer_s: f64,
+    /// What the user can rule out.
+    pub limits: Vec<String>,
+    /// What holds from one check to the next when that one does not finish.
+    pub kept: Vec<String>,
+    /// The labels that let something change.
+    pub changes: Vec<String>,
+    pub documents: Vec<String>,
+    pub refused: HashMap<String, String>,
+    pub one_folder: String,
 }
 
 /// Why a call was refused, as the audit log keeps it.

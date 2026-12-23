@@ -8,7 +8,7 @@ use crate::{Side, plain::split};
 const DIGITS: usize = 9;
 
 /// What a digit is worth. Digits of other scripts count in Python: each script has its ten in a row.
-fn digit(side: Side, c: char) -> Option<i64> {
+pub fn digit(side: Side, c: char) -> Option<i64> {
     if let Some(digit) = c.to_digit(10) {
         return Some(digit.into());
     }

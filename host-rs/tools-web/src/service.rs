@@ -64,33 +64,7 @@ pub fn json<T: DeserializeOwned>(body: &[u8]) -> Option<T> {
     let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
     serde_json::from_slice(body)
         .ok()
-        .or_else(|| serde_json::from_slice(&whole_characters(body)?).ok())
-}
-
-fn whole_characters(body: &[u8]) -> Option<Vec<u8>> {
-    let mut fixed = body.to_vec();
-    let unit = |at: usize| {
-        let escape = body.get(at..at + 6)?;
-        let digits = std::str::from_utf8(escape.strip_prefix(b"\\u")?).ok()?;
-        u16::from_str_radix(digits, 16).ok()
-    };
-    let (mut at, mut changed) = (0, false);
-    while at < body.len() {
-        if body[at] != b'\\' {
-            at += 1;
-            continue;
-        }
-        at += match (unit(at), unit(at + 6)) {
-            (Some(0xd800..=0xdbff), Some(0xdc00..=0xdfff)) => 12,
-            (Some(0xd800..=0xdfff), _) => {
-                fixed[at..at + 6].copy_from_slice(b"\\ufffd");
-                changed = true;
-                6
-            }
-            _ => 2,
-        };
-    }
-    changed.then_some(fixed)
+        .or_else(|| serde_json::from_slice(&pyjson::whole_characters(body)?).ok())
 }
 
 /// `str(value or "")` for what stands where a text belongs. A list or an object there is no text.

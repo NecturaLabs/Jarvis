@@ -12,15 +12,18 @@ import argparse
 import json
 import logging
 import random
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from typing import IO, Any, cast
 
-from test_gate_cases import CALLS, operation, told_request
+from test_gate_cases import CALLS, allowed, checked, instructed, operation, told_request
 
 from jarvis import callgate, gatewire, paths
 from jarvis.audit import AuditLog
@@ -242,6 +245,181 @@ def _decided(gate: CallGate, call: tuple[Any, Json], who: Any) -> Result | Appro
     return gate.decided(call, asked, who, bound=lambda *_: None, unbound=lambda _: None)
 
 
+NAMES = (
+    "shop",
+    "old shop",
+    "config.json",
+    "shop/src",
+    "sho",
+    "a+b",
+    "caf\u00e9",
+    "blog",
+    "notes.md",
+)
+SPELLED = (
+    "{}",
+    "./{}",
+    "/workspace/{}",
+    "{}/",
+    "/{}",
+    "../{}",
+    "`{}`",
+    "{}.",
+    "{}/index.html",
+    "x{}",
+)
+SAID = (
+    *("Fix", "Only change", "Do not touch", "Build it in", "No commands.", "publish", "in", "and"),
+    *(
+        "Publish it",
+        "'Publish it'",
+        '"in shop"',
+        "\u201cshop\u201d",
+        "it's",
+        ".",
+        "./",
+        "/workspace",
+    ),
+)
+NOTES = (
+    *("answer in Hebrew", "Answer in  hebrew.", "use STRASSE", "use stra\u00dfe", "delete note 3"),
+    *(
+        "replace note 2 with be brief",
+        "Please forget instruction #12, please.",
+        "remember that x: y",
+    ),
+    *("\u05de\u05d7\u05e7 \u05d4\u05d5\u05e8\u05d0\u05d4 3", "Remember be brief", "be brief", ""),
+    "\u05d4\u05d7\u05dc\u05e3 \u05d0\u05ea \u05d4\u05e2\u05d3\u05e4\u05d4 \u0663: be brief",
+)
+FLAGS = ("also_artifact", "preference", "continuation", "only_project", "no_commands", "no_changes")
+
+
+class Chats(Maker):
+    """Makes random cases of a web chat, in the form of `contracts/cases/gate_web.json`."""
+
+    def name(self) -> str:
+        return self.random.choice(SPELLED).format(self.random.choice(NAMES))
+
+    def words(self, most: int) -> str:
+        gaps = (" ", " ", " ", "\n", ", ", "\x1c")
+        parts = (self.name() if self.often(0.5) else self.random.choice(SAID) for _ in range(most))
+        return "".join(part + self.random.choice(gaps) for part in parts)
+
+    def files(self) -> Json:
+        kinds = ("file", "folder", "-> notes.md")
+        return {name: self.random.choice(kinds) for name in ("shop", "config.json", "notes.md")}
+
+    def task(self, words: str) -> Json:
+        task: Json = {flag: self.random.choice(("yes", "no")) for flag in FLAGS if self.often(0.3)}
+        task["words"] = words
+        if self.often(0.8):
+            task["project"] = self.random.choice(NAMES) if self.often(0.7) else self.name()
+            if self.often(0.5):
+                task["words"] = f"{words} in {task['project']}"
+        for key in ("constraints", "referenced_project"):
+            if self.often(0.2):
+                task[key] = self.name() if key == "constraints" else task.get("project", "shop")
+        if self.often(0.2):
+            task["site_only"] = "yes"
+        return task
+
+    def left(self) -> Json:
+        return {"project": self.random.choice(("", "shop", "blog")), "file": self.often(0.5)}
+
+    def change(self) -> Json:
+        pick, words = self.random.choice, self.words(3)
+        tools = ("write_file", "run_command", "artifact_create", "create_document", "fly_away")
+        labels = ("READ", "CHANGE", "COMMAND", "FILES", "SHELL", "PREFERENCE", "UNFINISHED")
+        tool, target = pick((*tools, "workspace_download")), pick(("path", "output"))
+        path = pick(
+            ("artifacts/note/a.html", "artifacts/a.md", "index.html", self.name(), " shop/a ")
+        )
+        task = self.task(words)
+        case = {"words": task["words"], "scope": pick(labels), "task": task, "tool": tool}
+        case["args"] = {target: path} if self.often(0.9) else {"command": "make"}
+        extra: Json = {"files": self.files(), "left": self.left()}
+        return case | extra | ({"reviews": ["a"]} if self.often(0.2) else {})
+
+    def answer(self) -> Json:
+        fields: Json = {"label": self.random.choice(("READ", "CHANGE", "FILES", "SHELL", "OTHER"))}
+        fields |= {flag: self.often(0.5) for flag in FLAGS if self.often(0.3)}
+        if self.often(0.7):
+            fields["project"] = self.name()
+        if self.often(0.3):
+            fields["site"] = self.random.choice(("none", "public", "build"))
+            fields["public_request"] = self.random.choice(("Publish it", "'Publish it'", "", "in"))
+        if self.often(0.05):
+            fields[self.random.choice(("more", "project", "no_changes"))] = 3
+        args = json.dumps(fields)
+        if self.often(0.05):
+            args = args[:-1] + self.random.choice(
+                (', "label": "READ"}', "", ', "project": "\\ud83d"}')
+            )
+        call = {"type": "function", "function": {"name": "workspace_intent", "arguments": args}}
+        finish = self.random.choice((*["tool_calls"] * 8, "stop", "length"))
+        said = {"finish_reason": finish, "content": None, "tool_calls": [call]}
+        if self.often(0.05):
+            return {self.random.choice(("fails", "cancelled")): True}
+        return {"says": said, **({"meanwhile": self.words(1)} if self.often(0.1) else {})}
+
+    def check(self) -> Json:
+        history = []
+        for _ in range(self.random.randint(0, 3)):
+            reply = self.random.choice(("Done.", "Which one?", "Which?\n1. Red\n- Blue", "Hm?*"))
+            message: Json = {"role": "assistant", "content": reply}
+            if self.often(0.2):
+                message[self.random.choice(("stopped", "x"))] = True
+            history += [{"role": "user", "content": self.words(2)}, message]
+        case = {"words": self.words(3), "history": history, "files": self.files()}
+        if history and self.often(0.5):
+            last = history[-2]["content"]
+            case["left"] = {**self.left(), "words": last, "goal": history[0]["content"]}
+        then = ["ask", {"added": self.words(1)}, "ask"] if self.often(0.2) else ["ask"]
+        return case | {"then": then, "model": [self.answer() for _ in range(14)]}
+
+    def instruction(self) -> Json:
+        pick = self.random.choice
+        args: Json = {"note": pick(NOTES)} if self.often(0.8) else {}
+        if self.often(0.4):
+            args["remove"] = pick((0, 2, 3, 12))
+        if self.often(0.2):
+            args["drops"] = ["a"] * self.random.randint(0, 2)
+        said = str(args.get("note") or "") if self.often(0.4) else pick(NOTES)
+        words = pick(("", "", "Please ", "note: ")) + said + pick(("", "", ".", "!"))
+        case = {"words": words, "args": args, "scope": pick(("PREFERENCE", "PREFERENCE", "READ"))}
+        if self.often(0.2):
+            case["request"] = {"then": [{"read": pick(ORIGINS), "text": "hello"}]}
+        return case
+
+
+def chats(program: str, calls: int, seed: int) -> tuple[Counter[str], list[str]]:
+    """Return how often each kind was answered so, and the cases the two answered otherwise."""
+    maker, found, differ = Chats(seed), Counter[str](), list[str]()
+    kinds = {
+        "changes": (maker.change, allowed),
+        "checks": (maker.check, checked),
+        "instructions": (maker.instruction, instructed),
+    }
+    cases = [(kind, kinds[kind][0]()) for _ in range(calls // 3) for kind in kinds]
+    text = "".join(json.dumps(case) + "\n" for case in cases)
+    done = subprocess.run([program], input=text, capture_output=True, text=True, check=True)
+    with tempfile.TemporaryDirectory() as folder:
+        for number, ((kind, case), line) in enumerate(
+            zip(cases, done.stdout.splitlines(), strict=True)
+        ):
+            root = Path(folder, str(number))
+            root.mkdir()
+            ours, theirs = kinds[kind][1](case, root), json.loads(line)
+            shutil.rmtree(root)
+            told = (
+                ours.get("reason") or ours.get("runs") or ours.get("found", [{}])[-1].get("label")
+            )
+            found[f"{kind}: {told or ours.get('text', 'runs')}"[:60]] += 1
+            if ours != theirs:
+                differ.append(f"{kind} {json.dumps(case)}\n  Python {ours}\n  Rust   {theirs}")
+    return found, differ
+
+
 def _gate(case: Json) -> CallGate:
     settings = case["settings"]
     classes = {case["tool"]: settings["class"]} if "class" in settings else {}
@@ -321,12 +499,14 @@ def main() -> int:
     parser.add_argument("--calls", type=int, default=60_000)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--plant", action="store_true")
+    parser.add_argument("--chats", action="store_true", help="what the words allow in a web chat")
     given = parser.parse_args()
     if given.plant:
         setattr(callgate, "word_from", lambda *_: "")  # ruff: ignore[setattr-with-constant] - nothing of a request for later came from a page
     logging.disable()
     began = time.monotonic()
-    reasons, differ = compare(given.program, given.calls, given.seed)
+    ask = chats if given.chats else compare
+    reasons, differ = ask(given.program, given.calls, given.seed)
     print(f"{given.calls} calls in {time.monotonic() - began:.0f} s; {len(differ)} differ")
     for reason, count in reasons.most_common():
         print(f"{count:7} {reason}")
