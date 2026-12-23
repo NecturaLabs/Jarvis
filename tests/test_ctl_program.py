@@ -1369,6 +1369,49 @@ def test_settings_no_longer_read_are_named_before_the_journal(
 
 
 @pytest.mark.usefixtures("state")
+def test_settings_no_longer_read_are_left_to_python_with_logs_that_have_no_journal(
+    environment: Path,
+) -> None:
+    _keep(paths.config_dir() / "config.toml", OLD_SETTINGS)
+
+    done = _ask(environment, "logs")
+
+    assert (done.returncode, done.stderr) == (7, "")
+
+
+@pytest.mark.usefixtures("state")
+def test_settings_no_longer_read_are_named_once_before_the_live_log(
+    environment: Path,
+    units: Units,
+    stub_program: Callable[..., Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    units("active", "inactive")
+    _keep(paths.config_dir() / "config.toml", OLD_SETTINGS)
+    _journal(stub_program, json.dumps(UNIT | {"MESSAGE": "here"}) + "\n")
+
+    said, code = _watched(environment, terminal=True)
+
+    assert (code, "live log" in said, "here" in said) == (0, True, True)
+    notes = capfd.readouterr().err.splitlines()
+    assert [note.split()[1] for note in notes] == ["model.max_tokens", "chat.resume"]
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("wanted", ["1", "no"])
+def test_settings_no_longer_read_are_named_where_the_variable_says(
+    environment: Path, wanted: str
+) -> None:
+    _keep(paths.config_dir() / "config.toml", OLD_SETTINGS)
+
+    done = _ask(environment, "speed", JARVIS_AGENT_FORMAT=wanted)
+
+    told = json.loads(done.stdout)["errors"] if wanted == "1" else done.stderr.splitlines()
+    assert [note.split()[1] for note in told] == ["model.max_tokens", "chat.resume"]
+    assert (done.returncode, not done.stderr) == (0, wanted == "1")
+
+
+@pytest.mark.usefixtures("state")
 @pytest.mark.parametrize("command", ["pause", "resume", "hush"])
 @pytest.mark.parametrize(
     ("reply", "code"),

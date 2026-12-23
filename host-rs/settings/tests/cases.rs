@@ -107,6 +107,19 @@ fn every_file_is_read_as_the_cases_say() {
 }
 
 #[test]
+fn a_file_that_only_a_newer_toml_allows_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let folders = folders(home.path());
+    let files = cases("newer_toml");
+    assert!(files.len() > 9);
+    for file in files {
+        let text = file.as_str().unwrap();
+        let refused = parse(text, &folders).map(|_| text).unwrap_err();
+        assert!(refused.keys.is_empty(), "{text}: {}", refused.said);
+    }
+}
+
+#[test]
 fn every_change_leaves_the_rest_of_a_file_alone() {
     let home = tempfile::tempdir().unwrap();
     let folders = folders(home.path());
