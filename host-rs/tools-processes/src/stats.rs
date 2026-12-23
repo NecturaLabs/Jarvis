@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jarvis_disks::Unknown;
 use serde::Deserialize;
 
 use crate::{
@@ -20,6 +21,9 @@ use crate::{
     report::{Asked, Figures, Report, Unit, report},
     sensors::{self, Memory, Ticks},
 };
+
+/// How long the drives are asked for their health: less than the rest, so that what came in time is told of.
+const DRIVES: Duration = Duration::from_secs(2);
 
 /// Where the figures are, and how the user reads a temperature.
 #[derive(Deserialize)]
@@ -51,6 +55,9 @@ pub fn stats(asked: &Asked, place: &Place, setting: &Setting, pc: &Arc<dyn Pc>) 
         let processes = place.processes.clone();
         move || Ticks::read(&processes)
     };
+    // Begun first, so that it is done while the processor is measured.
+    let asks = pc.clone();
+    let drives = begin("drives", move || asks.drives(DRIVES));
     let before = within("ticks", time, ticks()).flatten();
     pc.pause(Duration::from_secs_f64(facts.cpu_sample_s));
     let until = Instant::now() + time;
@@ -87,10 +94,13 @@ pub fn stats(asked: &Asked, place: &Place, setting: &Setting, pc: &Arc<dyn Pc>) 
 
     let whole = whole.by(until);
     let mut found: Vec<Disk> = Vec::new();
+    let mut places = Vec::new();
     for disk in disks {
-        if let Some(disk) = disk.by(until).flatten()
-            && !found.iter().any(|other| other.is_same(&disk))
-        {
+        let Some(disk) = disk.by(until).flatten() else {
+            continue;
+        };
+        places.extend(disk.point.clone().map(|point| (disk.name.clone(), point)));
+        if !found.iter().any(|other| other.is_same(&disk)) {
             found.push(disk);
         }
     }
@@ -109,6 +119,8 @@ pub fn stats(asked: &Asked, place: &Place, setting: &Setting, pc: &Arc<dyn Pc>) 
             .and_then(|programs| programs.by(until))
             .unwrap_or_else(Vec::<Use>::new),
         disks: found,
+        places,
+        drives: drives.by(until).unwrap_or(Err(Unknown::Late)),
     };
     report(asked, &figures, setting.unit)
 }

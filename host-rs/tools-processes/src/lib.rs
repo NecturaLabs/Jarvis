@@ -27,6 +27,8 @@ use std::{
 };
 
 pub use disks::Space;
+pub use jarvis_disks as drives;
+use jarvis_disks::{Drive, Unknown};
 use jarvis_system::scope::Stop;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -66,6 +68,8 @@ pub trait Pc: Send + Sync {
     fn pause(&self, time: Duration);
     /// How large the file system is that a folder is on, and how much of it is used.
     fn space(&self, folder: &Path) -> Option<Space>;
+    /// What the drives say of their health, in this time at most.
+    fn drives(&self, time: Duration) -> Result<Vec<Drive>, Unknown>;
 }
 
 /// The computer itself.
@@ -82,6 +86,10 @@ impl Pc for Computer {
             total: found.f_blocks * found.f_frsize,
             used: found.f_blocks.saturating_sub(found.f_bfree) * found.f_frsize,
         })
+    }
+
+    fn drives(&self, time: Duration) -> Result<Vec<Drive>, Unknown> {
+        drives::read(time)
     }
 }
 

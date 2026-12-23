@@ -114,7 +114,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-processes/src/stop.rs` | One process checked, told to end and waited for |
 | `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
 | `tools-processes/src/stats.rs`, `report.rs` | What this PC is and how busy it is, and that in words |
-| `tools-processes/src/sensors.rs`, `disks.rs` | The figures of the processor, memory, graphics card and sensors, and how full the disks are |
+| `tools-processes/src/sensors.rs`, `disks.rs` | The figures of the processor, memory, graphics card and sensors, and how full the disks are; how healthy they are is in [`cli-rs/disks`](../cli-rs/disks/README.md) |
 | `tools-processes/src/watch.rs` | One look of a watch at a process, a window or a picture, compared with the look before |
 | `tools-processes/src/bounded.rs` | Work that may hang in Linux itself: waited for once, for a limited time |
 | `tools-memory/src/lib.rs`, `facts.rs` | `memory_save`, `memory_search`, `memory_forget` and a request's recall, and their words |

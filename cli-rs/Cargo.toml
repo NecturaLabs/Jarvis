@@ -1,5 +1,5 @@
 [workspace]
-members = ["process"]
+members = ["disks", "process"]
 resolver = "3"
 
 [package]

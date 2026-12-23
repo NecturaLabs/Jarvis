@@ -29,6 +29,7 @@
       [" GB RAM", " gigabytes of memory"],
       [" GB", " gigabytes"],
       [" MB", " megabytes"],
+      [" TB", " terabytes"],
       [" (?)", ""]
     ]
   },

@@ -173,7 +173,9 @@ can say so, and ends one that the program let run just before it was told of a s
 
 **Owns.** `RustStats`: `pc_stats` through `jarvis-tools`, when `[tools] processes` is `rust` (`stats_ops` chooses). The program reads each part (the processor, the sensors, the graphics card, each disk, the programs) on a thread of its own and words the answer; a part that does not come in time is left out and not begun again until it comes back. The words and limits are in `contracts/processes.json` (`stats`). Without a program, or with an answer in another form, `StatsOps` reads it all.
 
-**Must not.** Read the same figures in Python after the program did not answer in time.
+Only here `about` may be `disk_health`, and the description names it: the program asks the crate `cli-rs/disks` for the drives. That crate holds their figures, from when one is a warning, and the words. Without the program the answer begins with `NO_HEALTH`.
+
+**Must not.** Read the same figures in Python after the program did not answer in time. Give a serial number or another name of one single drive to anyone, a log included.
 
 ### `pc/volume.py`
 

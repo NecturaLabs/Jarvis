@@ -48,6 +48,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` can also list your running programs and stop the one you mean, tell how your PC is doing and look at what
   you have Jarvis watch. A graphics driver or disk that hangs then costs a few seconds and its own figures. It is off by
   default: set `processes = "rust"` under `[tools]`.
+- `jarvis-tools` also tells how healthy your drives are, as they say themselves: how much of their life is used, spare
+  blocks, bad sectors or media errors, temperature, hours and what was written. Ask how the PC is doing and a drive is named
+  only when it warns: it says it is failing, has errors, runs out of spare blocks or has used 90% of its life. UDisks
+  gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the

@@ -16,13 +16,19 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use jarvis_system::scope::Stop;
-use jarvis_tools_processes::{Pc, Space, call};
+use jarvis_tools_processes::{
+    Pc, Space, call,
+    drives::{Drive, Health, Unknown},
+};
 use serde_json::{Value, json};
 
 const USER: u32 = 1000;
@@ -98,8 +104,8 @@ impl Hanging {
     }
 }
 
-/// A PC whose disks are this large, but for the folder `/hangs`.
-struct Test;
+/// A PC whose disks are this large, but for the folder `/hangs`, and whose drives say this of themselves.
+struct Test(fn() -> Result<Vec<Drive>, Unknown>);
 
 impl Pc for Test {
     fn pause(&self, _: Duration) {}
@@ -113,10 +119,23 @@ impl Pc for Test {
             used: 40 * GIB,
         })
     }
+
+    fn drives(&self, _: Duration) -> Result<Vec<Drive>, Unknown> {
+        self.0()
+    }
 }
 
 fn asked(name: &str, args: Value, setting: &Value) -> Value {
-    let pc: Arc<dyn Pc> = Arc::new(Test);
+    asked_with(name, args, setting, || Err(Unknown::NoAnswer))
+}
+
+fn asked_with(
+    name: &str,
+    args: Value,
+    setting: &Value,
+    drives: fn() -> Result<Vec<Drive>, Unknown>,
+) -> Value {
+    let pc: Arc<dyn Pc> = Arc::new(Test(drives));
     let done = call(name, args, setting.clone(), &pc, &Stop::default()).unwrap();
     done["done"].clone()
 }
@@ -258,6 +277,169 @@ fn nothing_is_known_of_a_pc_that_says_nothing() {
     assert_eq!(said, nothing);
 }
 
+fn drive(model: &str, folders: &[&str], life_used: Option<u32>) -> Drive {
+    Drive {
+        model: model.into(),
+        bytes: 2_000_000_000_000,
+        folders: folders.iter().map(PathBuf::from).collect(),
+        health: life_used.map(|used| Health {
+            life_used: Some(used),
+            celsius: Some(40.0),
+            ..Health::default()
+        }),
+    }
+}
+
+/// A PC with the user's folder and the system on file systems of their own.
+fn mounted(folder: &Folder) -> Value {
+    let mut setting = pc(folder);
+    let mounts = "1 0 0:1 / / rw - ext4 /dev/a rw\n2 1 0:2 / /srv rw - ext4 /dev/b rw\n";
+    setting["mounts"] = json!(folder.write("mounts", mounts));
+    setting["disks"] = json!([["~", "/srv/me"], ["/", "/"]]);
+    setting
+}
+
+#[test]
+fn the_health_of_the_drives_is_told_when_it_is_asked_for() {
+    let _alone = alone();
+    let folder = Folder::new("health");
+    let setting = mounted(&folder);
+    let well = || {
+        Ok(vec![
+            drive("Orbit A", &["/", "/boot"], Some(61)),
+            drive("Orbit B", &["/srv"], Some(3)),
+            drive("Orbit C", &["/data/long", "/data"], Some(1)),
+            drive("Orbit D", &["/run/media/me/IGNORE"], None),
+        ])
+    };
+
+    let said = asked_with("pc_stats", json!({"programs": false}), &setting, well);
+    let text = said.to_string();
+    assert!(
+        !text.contains("Orbit") && !text.contains("health"),
+        "{text}"
+    );
+
+    let args = json!({"programs": false, "about": "disk_health"});
+    let said = asked_with("pc_stats", args, &setting, well);
+    let text = said["text"].as_str().unwrap();
+    for line in [
+        "System disk (Orbit A, 2.0 terabytes): reports no problem, 61 percent of its life used, 40 degrees Celsius.",
+        "Home disk (Orbit B, 2.0 terabytes): reports no problem, 3 percent",
+        "Disk /data (Orbit C, 2.0 terabytes): reports",
+        "Drive (Orbit D, 2.0 terabytes): tells nothing about its health.",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert_eq!(
+        said["spoken"],
+        "Nothing is near its limit. 3 of 4 drives report no problem, 1 of 4 drives tells nothing about its \
+         health and the most worn, the system disk, has used 61 percent of its life."
+    );
+    let written = said["written"].as_str().unwrap();
+    assert!(
+        written.contains("- **Home disk (Orbit B, 2.0 TB)**: reports no problem, 3% of"),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_drive_that_warns_is_named_whatever_was_asked() {
+    let _alone = alone();
+    let folder = Folder::new("warns");
+    let mut setting = mounted(&folder);
+    setting["disks"] = json!([["~", "/me"], ["/", "/"]]);
+    let ill = || {
+        let mut worn = drive("Orbit A", &["/"], Some(93));
+        worn.health.as_mut().unwrap().fails = true;
+        Ok(vec![
+            worn,
+            drive("Orbit B", &["/srv"], Some(90)),
+            drive("Orbit C", &[], Some(2)),
+        ])
+    };
+
+    let said = asked_with("pc_stats", json!({"about": "cpu"}), &setting, ill);
+
+    let text = said["text"].as_str().unwrap();
+    let verdict = "Worth a look: the system and home disk says it is failing and has used 93 percent of its life; \
+                   the drive Orbit B has used 90 percent of its life.\n";
+    assert!(text.starts_with(verdict), "{text}");
+    assert!(
+        text.contains("System and home disk (Orbit A, ") && !text.contains("Orbit C"),
+        "{text}"
+    );
+}
+
+#[test]
+fn drives_that_nothing_is_known_of_are_never_called_well() {
+    let _alone = alone();
+    let folder = Folder::new("unknown");
+    let mut setting = pc(&folder);
+    let args = json!({"programs": false, "about": "disk_health"});
+    let said = asked("pc_stats", args.clone(), &setting);
+    let why = "The health of the drives is not known: UDisks, which watches them, is missing or not running.";
+    assert!(said["text"].as_str().unwrap().contains(why), "{said}");
+    assert_eq!(said["spoken"], format!("Nothing is near its limit. {why}"));
+
+    // With nothing else known either, nothing is said to be well.
+    setting["processes"] = json!("/nonexistent");
+    setting["system"] = json!("/nonexistent");
+    setting["disks"] = json!([]);
+    let said = asked("pc_stats", args.clone(), &setting);
+    assert_eq!(said["text"], format!("PC: Processor (8 threads).\n{why}"));
+
+    let none = asked_with("pc_stats", args, &setting, || Ok(Vec::new()));
+    let text = none["text"].as_str().unwrap();
+    assert!(
+        text.ends_with("No drive was found that could tell of its health."),
+        "{text}"
+    );
+}
+
+#[test]
+fn drives_that_hang_leave_the_rest_and_are_asked_again_when_they_came_back() {
+    static HANGS: AtomicBool = AtomicBool::new(true);
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    let _alone = alone();
+    let folder = Folder::new("drives");
+    let setting = pc(&folder);
+    let hangs = || {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        while HANGS.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(Vec::new())
+    };
+    let ask = |args| asked_with("pc_stats", args, &setting, hangs)["text"].to_string();
+    let health = json!({"about": "disk_health"});
+
+    let began = Instant::now();
+    let text = ask(health.clone());
+    assert!(began.elapsed() < SOON, "{:?}", began.elapsed());
+    assert!(text.contains("did not answer in time."), "{text}");
+    assert!(
+        text.contains("orbit") && text.contains("Home disk: 40 of 100"),
+        "{text}"
+    );
+
+    let began = Instant::now();
+    ask(json!({}));
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+
+    HANGS.store(false, Ordering::SeqCst);
+    let until = Instant::now() + SOON;
+    while !ask(health.clone()).contains("No drive was found") {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Answers as Hyprland does, each request after `time`.
 fn hyprland(folder: &Folder, name: &str, time: Duration) -> PathBuf {
     let socket = folder.0.join(name);
@@ -353,7 +535,7 @@ fn a_program_that_takes_the_picture_and_hangs_is_ended_in_time() {
         other.set();
     });
     setting["environment"]["PATH"] = json!(format!("{}:/usr/bin", folder.0.display()));
-    let pc: Arc<dyn Pc> = Arc::new(Test);
+    let pc: Arc<dyn Pc> = Arc::new(Test(|| Err(Unknown::NoAnswer)));
     let began = Instant::now();
     let done = call("watch_look", window(), setting, &pc, &stop).unwrap();
     stopping.join().unwrap();
