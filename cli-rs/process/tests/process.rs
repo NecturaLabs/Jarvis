@@ -122,8 +122,8 @@ impl Other {
         other
     }
     fn hello(&mut self) {
-        self.say(json!({"type":"hello","versions":[1]}));
-        assert_eq!(self.next("hello")["version"], 1);
+        self.say(json!({"type":"hello","versions":[2]}));
+        assert_eq!(self.next("hello")["version"], 2);
     }
     fn project(&self) -> PathBuf {
         self.folder.path().join("project")
@@ -974,11 +974,11 @@ fn nothing_of_one_request_reaches_the_next() {
 
 #[test]
 fn anything_unexpected_on_the_line_ends_the_process() {
-    let greeting = r#"{"type":"hello","versions":[1]}"#;
+    let greeting = r#"{"type":"hello","versions":[2]}"#;
     for lines in [
         vec!["not json"],
         vec![r#"{"type":"stop","request":"r1"}"#],
-        vec![r#"{"type":"hello","versions":[2]}"#],
+        vec![r#"{"type":"hello","versions":[1]}"#],
         vec![greeting, greeting],
         vec![greeting, r#"{"type":"dance"}"#],
         vec![greeting, r#"{"type":"stop","request":"r1"}"#],
@@ -1035,7 +1035,7 @@ fn the_commands_end_when_the_process_is_told_to_or_nobody_listens() {
     let mut process = command.spawn().unwrap();
     let mut input = process.stdin.take().unwrap();
     drop(process.stdout.take());
-    writeln!(input, r#"{{"type":"hello","versions":[1]}}"#).unwrap();
+    writeln!(input, r#"{{"type":"hello","versions":[2]}}"#).unwrap();
     let end = Instant::now() + WAIT;
     while process.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "it waits for nobody");
@@ -1701,6 +1701,21 @@ fn a_call_too_long_to_send_is_refused_and_its_text_from_outside_not_forgotten() 
     assert!(last(&call).contains("this call is too long"));
     other.says(&call, "I cannot look.");
     assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn a_call_too_long_to_send_is_not_waited_for_by_those_beside_it() {
+    let glance = definition("glance", false, json!({"concurrent":true}));
+    let mut other = Other::ready();
+    other.start("r1", "Tide and wind?", speaking(&json!([glance])));
+    let call = other.on_to("model_call");
+    let ask = |query: &str| ("glance", json!({"query":query}));
+    // As words of a reply it fits into one message, and with what a call has besides not.
+    let long = "x".repeat(16 * 1024 * 1024 - 400);
+    asks_for_all(&mut other, &call, &[ask("tide"), ask(&long)], "tool_calls");
+    let ask = other.on_to("tool_call");
+    assert_eq!(ask["args"]["query"], "tide");
+    assert_eq!(ask["following"], 0);
 }
 
 #[test]
@@ -3267,6 +3282,9 @@ fn look_ups_side_by_side_all_begin_before_one_ends() {
         "tool_calls",
     );
     let asks: Vec<_> = (0..3).map(|_| other.on_to("tool_call")).collect();
+    // None of them runs before the last one is decided, so each says how many are still to come.
+    let following: Vec<_> = asks.iter().map(|ask| ask["following"].clone()).collect();
+    assert_eq!(following, [2, 1, 0]);
     for ask in asks.iter().rev() {
         let query = ask["args"]["query"].as_str().unwrap();
         other.answer(ask, "tool_result", found(&format!("About the {query}")));
@@ -3323,6 +3341,7 @@ fn what_acts_or_was_asked_already_never_begins_beside_others() {
     ];
     asks_for_all(&mut other, &call, &wanted, "tool_calls");
     let ask = other.on_to("tool_call");
+    assert_eq!(ask["following"], 0); // it waits for none that is refused here
     other.answer(&ask, "tool_result", found("High at nine."));
     // The same look-up again is refused, and the action waits for both.
     assert_eq!(other.past_audits("approve")["action"]["op"], "send_message");
@@ -4254,7 +4273,7 @@ fn logging() -> (Other, PathBuf) {
     }
     let log = folder.path().join("log");
     let mut other = Other::logging(folder, Stdio::from(std::fs::File::create(&log).unwrap()));
-    other.say(json!({"type":"hello","versions":[1],"log_level":"DEBUG"}));
+    other.say(json!({"type":"hello","versions":[2],"log_level":"DEBUG"}));
     other.next("hello");
     (other, log)
 }

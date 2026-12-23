@@ -50,7 +50,7 @@ from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.turn_memory import clean_turn_memory
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.webfilter import STOPPED as WITHDRAWN
-from jarvis_host.webchat.webfilter import known, leaving
+from jarvis_host.webchat.webfilter import Leaving, Refusal, known, leaving
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.turns import TurnRelay
     from jarvis_host.webchat.videos import TurnVideos
-    from jarvis_host.webchat.webfilter import Checks, Leaving, Refusal
+    from jarvis_host.webchat.webfilter import Checks
 
 log = logging.getLogger(__name__)
 
@@ -186,6 +186,14 @@ class Kept:
 
 
 @dataclass(slots=True)
+class Together:
+    """Calls that begin together, by question, once all of them are decided."""
+
+    calls: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+    refused: dict[str, Refusal] = field(default_factory=dict[str, Refusal])
+
+
+@dataclass(slots=True)
 class EngineLines:
     """Answers the engine's lines until the request's reply; `sandbox.read_reply` reads them."""
 
@@ -226,9 +234,13 @@ class EngineLines:
     )
     _open: dict[str, str] = field(default_factory=dict[str, str])  # tools under way, by question
     # By a number of this server's own: the engine could give two calls one name.
-    _judged: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+    _judged: dict[str, tuple[Together, str]] = field(
+        default_factory=dict[str, tuple[Together, str]]
+    )
     _questions: int = 0
     _held: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # not begun yet
+    # Not begun either, as more calls are to begin with them.
+    _coming: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     _calls: dict[str, tuple[str, dict[str, Any]]] = field(
         default_factory=dict[str, tuple[str, dict[str, Any]]]
     )
@@ -353,14 +365,20 @@ class EngineLines:
         key = _key(message)
         self.model.cancel(key)
         self.tools.cancel(key)
-        waiting = [held for held in self._held if held["id"] == key]
-        for asked in waiting:
-            self._held.remove(asked)
-        judged = [number for number, held in self._judged.items() if held["id"] == key]
-        waiting.extend(self._judged.pop(number) for number in judged)
+        waiting = [held for held in (*self._coming, *self._held) if held["id"] == key]
+        for held in (self._coming, self._held):
+            held[:] = [message for message in held if message["id"] != key]
+        judged = [together for together, _ in self._judged.values() if key in together.calls]
+        for number in [n for n, (_, held) in self._judged.items() if held == key]:
+            del self._judged[number]
+        for together in judged[:1]:
+            waiting.append(together.calls.pop(key))
+            together.refused.pop(key, None)
         for asked in waiting:
             withdrawn = failed(STOPPED, started=False, reason="cancelled")
             self._tool_ended(key, str(asked.get("call") or ""), withdrawn)
+        for together in judged[:1]:
+            self._begin(together)
 
     def _answered(self, call: Call) -> None:
         self.model.over()
@@ -409,37 +427,50 @@ class EngineLines:
     # Tools
 
     def _tool_call(self, message: dict[str, Any]) -> None:
-        """Start a tool of this server. `HostTools` refuses one this request does not have.
+        """Start a tool of this server with those that begin together with it, once all are here.
+
+        `HostTools` refuses one this request does not have.
 
         Raises:
-            WorkspaceError: the question is open already, or more wait than an engine ever asks.
+            WorkspaceError: the question is open already, more wait than an engine ever asks, or it
+                does not say how many follow.
         """
         self._stop_check()
-        key = _key(message)
-        if key in self._open or any(held["id"] == key for held in self._held):
+        key, following = _key(message), message.get("following")
+        waiting = [*self._coming, *self._held]
+        if key in self._open or any(held["id"] == key for held in waiting):
             raise WorkspaceError
-        if len(self._open) + len(self._held) >= MOST_WAITING:
+        if len(self._open) + len(waiting) >= MOST_WAITING:
             raise WorkspaceError
-        self._held.append(message)
-        self._start_held()
+        if type(following) is not int or following < 0:
+            raise WorkspaceError
+        self._coming.append(message)
+        if following == 0:
+            self._held += self._coming
+            self._coming.clear()
+            self._start_held()
 
     def _start_held(self) -> None:
         """Start what waits, but nothing beyond the last look-ups until their results are here."""
+        if self.stopping or self.cancelled():
+            return
+        together, asks = Together(), list[tuple[str, Leaving]]()
         while self._held and not self.lookups.last(len(self._open)):
-            if self.stopping or self.cancelled():
-                return
             message = self._held.pop(0)
             key, name = _key(message), str(message.get("name", ""))
             self._open[key] = name
             self.asked.add(name)
-            sends = self._leaves(name, obj(message.get("args")))
-            if sends is None or self.checks is None:
-                self._run(key, message)
-                continue
-            self._questions += 1
-            self._judged[str(self._questions)] = message
+            together.calls[key] = message
+            if (sends := self._leaves(name, obj(message.get("args")))) is not None:
+                self._questions += 1
+                asks.append((str(self._questions), sends))
+                self._judged[str(self._questions)] = together, key
+        if self.checks is not None and asks:
             self.tools.warm()  # what sends nothing need not wait for the answer
-            self.checks.ask(str(self._questions), sends)
+            for number, sends in asks:
+                self.checks.ask(number, sends)
+        elif together.calls:
+            self._begin(together)
 
     def _leaves(self, name: str, args: dict[str, Any]) -> Leaving | None:
         """Return what a tool is about to send to the web and somebody must judge first."""
@@ -448,16 +479,28 @@ class EngineLines:
         return leaving(name, args, known(self.events.web_state))
 
     def _may_leave(self, number: str, refused: Refusal | None) -> None:
-        """Start a tool once it was judged, unless it was refused or withdrawn meanwhile."""
-        if (message := self._judged.pop(number, None)) is None or self.stopping:
+        """Note what was said of a tool, and start it once all it begins with were judged."""
+        if (judged := self._judged.pop(number, None)) is None or self.stopping:
             return
-        key = _key(message)
-        if refused is None and not self.cancelled():
-            self._run(key, message)
+        together, key = judged
+        if refused is not None:
+            together.refused[key] = refused
+        self._begin(together)
+
+    def _begin(self, together: Together) -> None:
+        """Start calls together, but for those refused or withdrawn, once nobody judges any."""
+        if any(waiting is together for waiting, _ in self._judged.values()):
             return
-        told = refused or WITHDRAWN
-        over = failed(told.text, started=False, reason=told.reason)
-        self._tool_ended(key, str(message.get("call") or ""), over)
+        stopped = self.cancelled()
+        refused = dict.fromkeys(together.calls, WITHDRAWN) if stopped else {}
+        refused.update(together.refused)
+        for key, message in together.calls.items():
+            if key not in refused:
+                self._run(key, message)
+        self.tools.begin()
+        for key, told in refused.items():
+            over = failed(told.text, started=False, reason=told.reason)
+            self._tool_ended(key, str(together.calls[key].get("call") or ""), over)
 
     def _run(self, key: str, message: dict[str, Any]) -> None:
         """Start a tool. An artifact changes only as the engine read it, which it is told here."""

@@ -46,7 +46,7 @@ SILENT_S: Final = 30.0  # without a word from the engine, which says every ten s
 # What each message holds that is read here, and as what: one that does not is no engine's.
 _HOLDS: Final[Mapping[str, Mapping[str, type | tuple[type, ...]]]] = {
     "model_call": {"id": str, "body": dict, "timeout_ms": (int, float)},
-    "tool_call": {"id": str, "name": str, "args": dict},
+    "tool_call": {"id": str, "name": str, "args": dict, "following": int},
     "cancel": {"id": str},
     "cut_call": {"id": str, "name": str, "arguments": str},
     "heard_out": {"id": str},
@@ -95,7 +95,8 @@ class Side:
 
     `ask` returns the model's answer to a body, or raises why there is none: it gets how many
     seconds the call may take, whether it was called off, and what hears the pieces. `admit` decides
-    a tool call and returns what runs it on a thread of its own, or None when it may not run.
+    a tool call and returns what runs it on a thread of its own, or None when it may not run. It
+    may never be run, when the request ends first.
     `ran` returns the result of a decided call for the engine, or None when the request is to stop.
     `cut_args` reads the arguments of the whole part of a call that was cut. `event` shows or says
     what the engine tells, and `audit` keeps a decision of its own. `steered` notes words that join
@@ -136,6 +137,9 @@ class _ModelCall:
     began: bool = False  # the model wrote something: it is loaded and reads no more
 
 
+type _Decided = tuple[ToolCall, Callable[[], None] | None]
+
+
 @dataclass(slots=True)
 class EngineRequest:
     """Runs one request on the running engine, which must be free, and returns its `finish`.
@@ -151,6 +155,8 @@ class EngineRequest:
     line: Line = field(init=False)
     _model: _ModelCall | None = None
     _unread: set[str] = field(default_factory=set[str])  # words sent and not yet taken in
+    # Calls decided here, with what runs them, until all that begin with them are decided too.
+    _decided: list[_Decided] = field(default_factory=list[_Decided])
     _running: int = 0  # tools at work here
     _heard: bool = False  # the answer was heard: what is said now is another request
     _stopping: float | None = None  # when it was told to stop
@@ -223,6 +229,7 @@ class EngineRequest:
 
     def _settle(self) -> None:
         """Wait for the tools that still run, as an action has no second answer to who asked."""
+        self._give_up()
         ended = False
         while self._running:
             said = self.line.said.get()
@@ -242,6 +249,7 @@ class EngineRequest:
         if self._stopping is None:
             self._stopping = time.monotonic()
             self._send("stop")
+            self._give_up()
 
     def _look(self) -> None:
         """Pass on what the owner did since: a stop, or words said over the request.
@@ -299,7 +307,7 @@ class EngineRequest:
             "heard_out": self._heard_out,
             "steered": lambda said: self._unread.difference_update(said["ids"]),
             "event": self._event,
-            "audit": self._decided,
+            "audit": self._audited,
             "approve": self._approve,
         }
         if (answer := answers.get(said["type"])) is not None:
@@ -313,18 +321,22 @@ class EngineRequest:
 
     def _tool_call(self, said: dict[str, Any]) -> None:
         shown = str(said.get("call") or "")
-        self._tool(ToolCall(str(said["id"]), shown, said["name"], said["args"]))
+        self._decide(ToolCall(str(said["id"]), shown, said["name"], said["args"]))
+        if said["following"] <= 0:
+            self._begin()
 
     def _cancel(self, said: dict[str, Any]) -> None:
         # A tool stops with the request (`Request.cancelled`) and still says how it ended.
         if self._model is not None and self._model.id == said["id"]:
             self._model.stopped.set()
+        if any(call.id == said["id"] for call, _ in self._decided):
+            self._give_up()  # those that were to follow never come
 
     def _cut_call(self, said: dict[str, Any]) -> None:
         args = self.side.cut_args(said["name"], said["arguments"])
         self._send("cut_args", id=said["id"], **({"args": args} if args is not None else {}))
 
-    def _decided(self, said: dict[str, Any]) -> None:
+    def _audited(self, said: dict[str, Any]) -> None:
         event = obj(said["event"])
         if event.get("event") == "steer_refused":  # nobody will read those words
             self._unread.discard(str(event.get("id")))
@@ -361,18 +373,32 @@ class EngineRequest:
     def _later(self, tell: Callable[[], None]) -> None:
         self.line.said.put(_Done(self.id, tell))
 
-    def _tool(self, call: ToolCall) -> None:
+    def _decide(self, call: ToolCall) -> None:
         # The model reads the owner's newest words before it does anything more.
         if self._unread or self.hooks.steering():
             self._send("tool_result", id=call.id, result=STEERED)
             return
         if self._stopping is not None:
             return
-        run = self.side.admit(call)
-        if run is None:
-            self._ran(call)
-            return
+        self._decided.append((call, self.side.admit(call)))
 
+    def _begin(self) -> None:
+        """Run the calls that begin together. What one of them reads counts against no other."""
+        decided, self._decided = self._decided, []
+        for call, run in decided:
+            if run is not None:
+                self._run(call, run)
+        for call, run in decided:
+            if run is None:
+                self._ran(call)
+
+    def _give_up(self) -> None:
+        """End the calls that wait for others, none of which will run any more."""
+        decided, self._decided = self._decided, []
+        for call, _ in decided:
+            self._ran(call)
+
+    def _run(self, call: ToolCall, run: Callable[[], None]) -> None:
         def runs() -> None:
             began = time.monotonic()
             try:

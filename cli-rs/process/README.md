@@ -77,7 +77,7 @@ From the engine:
 |---|---|---|
 | `hello` | `version`, `engine` | The version in use |
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
-| `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it, as a hint: only a yes you recorded yourself counts. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command. For `remember` it holds everything the request and the chat have read, files and commands included |
+| `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic`, `following` | Run a tool, once the `following` calls after this one are here and decided too (see `concurrent` below). `approved` lists the hashes of the approvals given for it, as a hint: only a yes you recorded yourself counts. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command. For `remember` it holds everything the request and the chat have read, files and commands included |
 | `check` | `id`, `name`, `args` | With `checks` in `start`: may this edit or command begin here? Asked before every `write_file` and `run_command` that runs here. The other side then decides alone on a command whose words also stand in text from outside |
 | `cut_call` | `id`, `name`, `arguments` | The length limit cut this call of a `partial` tool. `arguments` is the text as far as it came |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
@@ -142,8 +142,9 @@ process cannot start with its arguments, plain text after the line says why and 
   `effect` and an `origin` like that tool's (`web` for `web_search`, `shell` for `run_command`), it also gets the help the engine
   has for that tool, such as a hint after searches that find nothing new, and its results count in `proof` in the same way. It cannot stand for `use_tools`, `todo_write` or `no_action`.
 - **More in a definition**, all off unless named. `concurrent`: a look-up that may begin beside its neighbours in the same answer of the
-  model. Each gets its `tool_call` at once, up to four together, the results may come in any order, and a stop sends a `cancel` for every
-  open one and waits for none but the first.
+  model. Each gets its `tool_call` at once, up to four together, and `following` in each counts those still to come. Decide and log all of
+  them before the first one runs: what one reads must not count against another, or not by chance. The results may come in any order, and
+  a stop sends a `cancel` for every open one and waits for none but the first. Those still to come never come after it.
   `narrated`: the argument `progress` is a line for the user, which never reaches the tool (see `working` below). `partial`: the start of a
   call that was cut can stand alone (`cut_call`): say in the `note` of its result that only the start arrived. `alone` is what the model reads when this call was not the only one of its answer, and then none
   of them runs. `clamped` names amounts: a call with a number past either end of its range comes to you all the same, and you bring it to

@@ -68,13 +68,16 @@ for step in plan:
             pass
     elif "raw" in step:
         print(step["raw"], flush=True)
+    elif "holds" in step:  # what comes next is long on its way
+        time.sleep(step["holds"])
     elif "beats" in step:
         while not time.sleep(0.05):
             print(json.dumps({"request": run, "type": "alive"}), flush=True)
     elif "mark" in step:
         pathlib.Path(sys.argv[2]).with_name("mark").touch()
     else:
-        print(json.dumps({"request": run, **step}), flush=True)
+        alone = {"following": 0} if step.get("type") == "tool_call" else {}
+        print(json.dumps({"request": run, **alone, **step}), flush=True)
 """
 # Offers four tools, and answers `tide_table` and `browser_open` only.
 TOOLS = """
@@ -192,6 +195,7 @@ class Line:
 
 
 DONE = {"type": "finish", "outcome": "completed", "reply": "At noon."}
+_CALL = {"type": "tool_call", "id": "q1", "call": "c1", "name": "tide_table", "args": {}}
 READ = {"request": "", "reply": "", "outside": "web", "private": False}
 OUTSIDE = [
     {"role": "user", "content": "What does the page say?"},
@@ -222,6 +226,9 @@ def _line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Line:
         {"type": "error", "text": "I give up."},
         {"type": "tool_call", "id": "k" * 65, "name": "tide_table", "args": {}},
         {"type": "tool_call", "name": "tide_table", "args": {}},
+        {**_CALL, "following": None},
+        {**_CALL, "following": -1},
+        {**_CALL, "following": True},
         {"type": "model_call", "id": 7, "body": {}},
         {"raw": "x" * 5000},
         {"type": "finish", "outcome": "failed", "code": "invalid_start", "error": "bad"},
@@ -680,6 +687,60 @@ def test_what_waits_together_is_judged_together_and_alone_after_a_no(line: Line)
     ran = _ran(line)
     assert {name for name, result in ran.items() if result["ok"]} == {"one", "two", "four"}
     assert [len(asked["requests"]) for asked in model.judged] == [1, 3, 1, 1, 1]
+
+
+def _heard(result: dict[str, Any]) -> list[object]:
+    """What the tools there knew of outside text when they ran it."""
+    return json.loads(result["text"])[2]
+
+
+@pytest.mark.parametrize("judged", [False, True])
+def test_nothing_runs_before_all_calls_that_begin_together_are_decided(
+    line: Line, monkeypatch: pytest.MonkeyPatch, judged: bool
+) -> None:
+    """However long the next call or its yes is on its way, no result comes before it."""
+    if not judged:
+        monkeypatch.setattr("jarvis_host.webchat.engine_turn.leaving", lambda *_: None)
+
+    def refuses(sent: list[str]) -> str:
+        time.sleep(0.2 if "two" in sent[0] else 0)
+        return "refuse" if any("bad" in text for text in sent) else "allow"
+
+    calls = [
+        {**_asks("one", where="one"), "following": 2},
+        {"holds": 0.4},
+        {**_asks("bad", "tide_table" if judged else "tide_none", where="bad"), "following": 1},
+        {"holds": 0.4},
+        _asks("two", where="two"),
+    ]
+    line.ask(
+        *calls, *[{"wait": "tool_result"}] * 3, _asks("last", where="one"),
+        {"wait": "tool_result"}, DONE, model=ListModel([], refuses=refuses),
+    )  # fmt: skip
+    ran = _ran(line)
+    assert {key: result["ok"] for key, result in ran.items()} == {
+        "one": True, "bad": False, "two": True, "last": True,
+    }  # fmt: skip
+    assert (_heard(ran["one"]), _heard(ran["two"])) == ([], [])
+    assert len(_heard(ran["last"])) == 2
+
+
+def test_of_calls_that_begin_together_only_the_withdrawn_one_does_not_run(line: Line) -> None:
+    ended = {"wait": "tool_result"}
+    withdraw = {"type": "cancel", "id": "one"}
+    first = {**_asks("one", where="one"), "following": 1}
+    line.ask(first, withdraw, ended, _asks("two", where="two"), ended, DONE)
+    ran = _ran(line)
+    assert (ran["one"]["ok"], ran["one"]["started"], ran["two"]["ok"]) == (False, False, True)
+
+    def refuses(_sent: list[str]) -> str:
+        time.sleep(0.3)
+        return "allow"
+
+    model = ListModel([], refuses=refuses)  # withdrawn while both are judged
+    line.ask(first, _asks("two", where="two"), withdraw, ended, ended, DONE, model=model)
+    ran = _ran(line)
+    assert (ran["one"]["ok"], ran["one"]["started"], ran["two"]["ok"]) == (False, False, True)
 
 
 def test_a_call_withdrawn_while_it_is_judged_never_runs(line: Line) -> None:
