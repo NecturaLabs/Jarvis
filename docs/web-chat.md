@@ -330,7 +330,7 @@ Once a site expires, its link returns 404 while keeping your workspace files and
 intact. Tell Jarvis to serve the site again or choose **Put online** in **Sites** to bring
 it back.
 
-Ask for changes in your own words, in any language: the title or folder of a site, or just "take it offline" for
+Ask for changes in your own words, in any language: the title, address or folder of a site, or just "take it offline" for
 the site whose link the chat last gave you. If the chat has given you none, words without a name mean your only
 site, but never open it to everyone. "Make it public" also needs the site's name once the chat has changed files or run
 commands after it gave you the link. If Jarvis cannot tell which site you mean, it changes nothing, says so and asks. You can answer

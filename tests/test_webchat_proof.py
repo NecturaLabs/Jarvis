@@ -731,6 +731,32 @@ def test_an_ordinary_word_in_the_request_names_no_site(
     )
 
 
+@pytest.mark.parametrize(
+    ("words", "path", "is_named"),
+    [
+        ("Take my recipe site offline.", "site", False),
+        ("Take the site in /workspace/site offline.", "site", True),
+        ("Take ./site offline.", "site", True),
+        ("Take site/ offline.", "site", True),
+        ("Take harbour-lights offline.", "harbour-lights", True),
+        ("Take pages/tides offline.", "pages/tides", True),
+        ("Take /workspace/pages/tides offline.", "pages/tides", True),
+        (f"Take {TIDES['id']} offline.", "site", True),
+        ("Take https://jarvis.example/s/tides/ offline.", "site", True),
+        ("Take https://jarvis.example/s/tides/2 offline.", "site", False),
+    ],
+)
+def test_a_site_is_named_by_its_id_title_address_or_folder(
+    tmp_path: Path, words: str, path: str, *, is_named: bool
+) -> None:
+    other = {**TIDES, "path": path, "url": "https://jarvis.example/s/tides/"}
+    if is_named:
+        assert _asks(tmp_path, words, "stop", other, rows=[BAY, other], site_meant="named")
+        return
+    with pytest.raises(OperationRefusedError, match="which of their sites"):
+        _asks(tmp_path, words, "stop", other, rows=[BAY, other], site_meant="named")
+
+
 def test_only_the_site_that_everybody_should_see_is_opened(tmp_path: Path) -> None:
     words = "Make it public."
     assert _asks(tmp_path, words, "public", BAY, looked_at="bay/index.html")

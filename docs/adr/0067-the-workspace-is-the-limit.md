@@ -73,8 +73,9 @@ from outside still cannot make a site public, act on Spotify, or save a memory o
 
 A follow-up such as "take it offline" names no site. The check now also says how the words tell of the site
 (`site_meant`): `named` by a title, topic or order, `unnamed`, like "it" or "the site", or `new` for one that is yet to
-be made, with the user's words for it (`site_words`). Code finds a title or folder of the account's sites in the words
-by itself. Where the words are unnamed, the change goes to the site whose link the chat last delivered (the server keeps
+be made, with the user's words for it (`site_words`). Code finds the ID, title, address or folder of the account's
+sites in the words by itself. A folder that is called like an ordinary word, such as `site`, names its site only when it is
+written as a path (`./site`, `/workspace/site`): "take my recipe site offline" is not about it. Where the words are unnamed, the change goes to the site whose link the chat last delivered (the server keeps
 it with the reply), else to the account's only site, though never to make that one public. If the words also hold the
 name of another site, such as a folder called `site`, Jarvis asks. Unnamed words open the chat's site to everyone only if
 the chat has changed nothing since the link and the request looked at no other page. A name of no known site, words that

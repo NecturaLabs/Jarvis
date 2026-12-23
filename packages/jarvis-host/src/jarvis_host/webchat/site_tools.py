@@ -188,11 +188,10 @@ class SiteTools:
     def _bind(self, row: dict[str, Any] | None, plan: dict[str, object]) -> str:
         proof = self.proof
         words = proof.task.get("words", "")
-        named = self._named_in(words)
         if row:
-            is_meant = self._meant(str(plan["action"]), named) == [row]
+            is_meant = self._meant(str(plan["action"]), words) == [row]
         else:
-            is_meant = not named or proof.task.get("site_meant") == _NEW
+            is_meant = not self._told_in(words) or proof.task.get("site_meant") == _NEW
         if not is_meant:
             self.asks_which = True
             raise OperationRefusedError(_SAID["which"])
@@ -207,15 +206,23 @@ class SiteTools:
         return words
 
     def _named_in(self, words: str) -> list[dict[str, Any]]:
+        """Return the sites that the words name by ID, title, address or folder."""
         return [
             r
             for r in self.rows
-            if any(_named(words, str(r[key])) for key in ("id", "path", "title"))
+            if any(_named(words, str(r.get(key, ""))) for key in ("id", "title", "url"))
+            or _names_folder(words, str(r["path"]))
         ]
 
-    def _meant(self, action: str, named: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Return the site of the account that the words mean; `named` are those they name."""
+    def _told_in(self, words: str) -> list[dict[str, Any]]:
+        """Return those sites, and any whose folder is called like an ordinary word in the words."""
+        named = self._named_in(words)
+        return [r for r in self.rows if r in named or _named(words, str(r["path"]))]
+
+    def _meant(self, action: str, words: str) -> list[dict[str, Any]]:
+        """Return the site of the account that the words mean."""
         task = self.proof.task
+        named = self._named_in(words)
         meant = task.get("site_meant")
         if meant == _NEW and action != "build":
             return []
@@ -223,7 +230,7 @@ class SiteTools:
             return named
         # Where words only point, a name in them is an ordinary word, like that of a folder "site".
         pointed = self._pointed(action)
-        return pointed if named in ([], pointed) else []
+        return pointed if self._told_in(words) in ([], pointed) else []
 
     def _pointed(self, action: str) -> list[dict[str, Any]]:
         task = self.proof.task
@@ -280,6 +287,17 @@ class SiteTools:
         ):
             return {}
         return self.proposal
+
+
+def _names_folder(words: str, path: str) -> bool:
+    """Whether the words name a site by its folder.
+
+    One that is called like an ordinary word, as `site`, has to be written as a path: "take my
+    recipe site offline" is not about it.
+    """
+    if not path.isalpha():
+        return _named(words, path) or _named(words, f"/workspace/{path}")
+    return any(_named(words, name) for name in (f"/workspace/{path}", f"./{path}", f"{path}/"))
 
 
 def _named(words: str, name: str) -> bool:
