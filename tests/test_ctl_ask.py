@@ -47,7 +47,7 @@ def asks_elsewhere(side: Side) -> None:
     remote = f'[strata]\nmode = "remote"\nurl = "{url}"\nallow_plain_http = true\n'
     settings.write_text(rest + remote, encoding="utf-8")
     key = side.state / "strata-remote.json"
-    key.write_text(json.dumps({"key": KEY, "url": url}), encoding="utf-8")
+    key.write_text(json.dumps({"key": KEY, "url": f"{url}/v1"}), encoding="utf-8")
     key.chmod(0o600)
 
 
@@ -193,6 +193,7 @@ def serves_a_giant(side: Side) -> None:
 def test_a_request_leaves_what_python_leaves(asks: Asks, environment: Path, tmp_path: Path) -> None:
     python, rust = asks.both(tmp_path, environment)
 
+    assert bool(python.asked) == bool(asks.answers)  # else both may have refused before that
     assert not unlike(rust.all(), python.all())
 
 
