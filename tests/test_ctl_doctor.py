@@ -231,7 +231,8 @@ def test_it_names_the_repair_of_a_damaged_program_and_does_not_start_it(  # ruff
     (ctl.parent / hostprogram.SUMS).write_text(f"{'0' * 64}  {name}\n{sums}", encoding="ascii")
     keep_file(
         paths.config_file(),
-        f'[agent]\nengine = "python"\n[tools]\nprogram = "{ctl.with_name("jarvis-tools")}"\n'
+        '[agent]\nengine = "python"\n'
+        f'[tools]\ngate = "python"\nprogram = "{ctl.with_name("jarvis-tools")}"\n'
         f'[webchat]\nengine_program = "{ctl.with_name("jarvis-engine")}"\n',
     )
 
