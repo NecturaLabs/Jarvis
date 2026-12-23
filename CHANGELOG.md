@@ -1336,14 +1336,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- An update no longer loads the model when the model server was off. With the voice service on, `jarvisctl update
-  --apply` started the model server too, and waited for it. Now what ran before runs after, and what was off stays off,
-  also when an update is undone. A newer Strata waits until the model server runs, because its test loads the model.
-- A changed setting no longer loads the model when the model server was off. `jarvisctl tools`, `pc-audio`, `wake`,
-  `language` and `profile`, and a setting changed in the chat, restart the voice service, which started the model server
-  too. The voice service itself no longer starts a model server that nobody has started since login.
-- Asked something while the model server is off, Jarvis now says at once that it is off and how to turn it on. It used
-  to wait 30 seconds and say that its model wasn't answering.
+- `jarvisctl update --apply` starts again only what ran before it, also when the update is undone. A model server that
+  was off stays off, and a newer Strata waits until it runs, because Strata's test loads the model.
+- A model server or a voice service that ran before an update and does not come back is tried again. When it still
+  does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis.
+- `jarvisctl update` says that a newer Strata waits while the model server is off, and `jarvisctl doctor` gives a
+  command that leaves the model server alone when the speech process does not answer.
+- A changed setting leaves a model server that is off alone: `jarvisctl tools`, `pc-audio`, `wake`, `language` and
+  `profile`, and a setting changed in the chat, restart only the voice service. The voice service itself starts no model
+  server that nobody has started since login.
+- Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
+  Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
   before.
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a

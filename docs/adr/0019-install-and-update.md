@@ -33,9 +33,18 @@ keeps its model loaded when its settings stay the same.
 Amendment (2026-12-23): an update never starts what was stopped, the model above all. The voice unit
 wants the model server, so with the server off the voice service and its speech process are started
 together with `--job-mode=ignore-requirements`: systemd then keeps their order and leaves the server
-off. The update waits only for the services that ran before, and a rollback follows the same rule.
+off. The update waits only for the services that ran before, and a rollback follows the same rule. The speech
+process is the one exception: the voice service needs it, so it runs after an update of a running voice service
+also when it was off before.
 A restart of the voice service for a changed setting does the same (`services.voice_job`). `jarvisctl
 start` and `jarvisctl restart` do start the model server: that is what they are asked for.
+
+The opposite holds as well: what ran before runs again, or the update fails. What ran is noted once, before the
+first step that stops a service, because a model server that does not come back after Strata's own update looks
+like one the user turned off. The step for Jarvis tries it again on the new version, and with nothing new for
+Jarvis it is tried once more on its own. If it still does not answer, the update names it and exits 1, never 0 or
+the 75 of an update that was put off. A service that somebody stops or starts between the two steps stays as
+they left it, since getting the Rust programs ready can take an hour.
 
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
 and restores generated service files and prior running services. A failed sync of the old

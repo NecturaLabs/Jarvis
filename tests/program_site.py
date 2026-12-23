@@ -76,6 +76,7 @@ class Site:
         self.slow = ""  # the program that never ends
         self.broken: list[str] = []  # words of the next calls to fail, for the test's own launcher
         self.running: set[str] = set()  # the services that run
+        self.failed: set[str] = set()  # the services that crashed
         self.other: Callable[[tuple[str, ...]], int] | None = None  # runs what is not named here
 
     def publish(self, root: Path, **attested: str) -> Path:

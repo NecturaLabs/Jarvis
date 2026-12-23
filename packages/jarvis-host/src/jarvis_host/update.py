@@ -28,7 +28,7 @@ from jarvis_host import (
 
 if TYPE_CHECKING:
     from argparse import Namespace
-    from collections.abc import Callable, Generator, Mapping
+    from collections.abc import Callable, Collection, Generator, Mapping
 
     type BeforeApply = Callable[[config.Config, AuditLog], None]
 
@@ -322,6 +322,76 @@ def _unit_state(root: Path, unit: str) -> str:
     return state
 
 
+def _settled(root: Path, unit: str) -> str:
+    """Return the unit's state, "" while it starts or stops or when systemd does not say."""
+    try:
+        return _unit_state(root, unit)
+    except UpdateError:
+        return ""
+
+
+# The two services an update waits for: the updated Jarvis's name for each, and what a person reads.
+_WAITED_FOR = {
+    services.STRATA_UNIT: ("strata", "the model server"),
+    services.JARVIS_UNIT: ("voice", "the voice service"),
+}
+
+
+class Ran:
+    """The services that ran before the update, for each of its steps to bring back.
+
+    A model server that does not come back after Strata's own update looks like one the user turned
+    off. So what runs is noted before a step stops anything, and the next step goes by the note.
+    """
+
+    def __init__(self) -> None:
+        """Begin with nothing noted."""
+        super().__init__()
+        self._units: frozenset[str] = frozenset()
+        self.owed: frozenset[str] = frozenset()  # stopped by a step, and not seen to answer since
+
+    @property
+    def strata(self) -> bool:
+        """Whether the model server ran."""
+        return services.STRATA_UNIT in self._units
+
+    @property
+    def voice(self) -> bool:
+        """Whether the voice service ran."""
+        return services.JARVIS_UNIT in self._units
+
+    def note(self, root: Path) -> None:
+        """Note what runs, before a step stops it.
+
+        What an earlier step still owes ran, and so did what crashed since that step. A service
+        that was stopped since is off: hours can pass between two steps, and somebody stopped it.
+        """
+        states = {unit: _unit_state(root, unit) for unit in _WAITED_FOR}
+        self._units = frozenset(
+            unit
+            for unit, state in states.items()
+            if state == "active" or unit in self.owed or (state == "failed" and unit in self._units)
+        )
+
+    def owe_all(self) -> None:
+        """Owe every service that ran, from before a step stops the first of them."""
+        self.owed = self._units
+
+    def owe_nothing(self) -> None:
+        """Owe nothing: each one that ran answers, or it was said that one does not."""
+        self.owed = frozenset()
+
+    def missing(self, root: Path) -> str:
+        """Name those that ran and do not run now, "" for none."""
+        return _left_off([unit for unit in self._units if _settled(root, unit) != "active"])
+
+
+def _left_off(units: Collection[str]) -> str:
+    """Say of these units that they ran before and are not back, "" for none."""
+    names = [name for unit, (_phase, name) in _WAITED_FOR.items() if unit in units]
+    return f"{' and '.join(names)} ran before the update and did not come back" if names else ""
+
+
 def _uv() -> str:
     found = os.environ.get(UV_ENV) if os.environ.get(TIMER_ENV) == "1" else shutil.which("uv")
     if found is None:
@@ -410,10 +480,17 @@ def no_room_for_the_model() -> bool:
     return bool(why)
 
 
+def _start_strata(root: Path) -> None:
+    """Start the model server on the files it has now, also after it failed."""
+    if _settled(root, services.STRATA_UNIT) == "failed":
+        _systemctl(root, "reset-failed", services.STRATA_UNIT)
+    _systemctl(root, "restart", services.STRATA_UNIT)
+
+
 class Apply:
     """Keep enough state to restore the prior checkout, files and services on failure."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - what an update is made of
         self,
         checkout: Checkout,
         before: str,
@@ -421,10 +498,12 @@ class Apply:
         *,
         remote: bool = False,
         programs: str | None = None,
+        ran: Ran | None = None,
     ) -> None:
         """Capture the current revision, generated files, Rust programs and running services.
 
         `remote` is a client of a model server on another machine: it waits for none here.
+        `ran` is what a step before this one noted of the services.
         `programs` is the digest of the build that `target` runs, which is ready to be used.
         """
         super().__init__()
@@ -434,8 +513,9 @@ class Apply:
         self.target = target
         self.root = checkout.root
         self.uv = _uv()
-        self.voice = _unit_state(self.root, services.JARVIS_UNIT) == "active"
-        self.strata = _unit_state(self.root, services.STRATA_UNIT) == "active"
+        self.ran = ran or Ran()
+        self.ran.note(self.root)
+        self.voice, self.strata = self.ran.voice, self.ran.strata
         unit_dir = services.unit_dir()
         self.profile = SavedFile.read(services.strata_profile_file())
         self.strata_unit = SavedFile.read(unit_dir / services.STRATA_UNIT)
@@ -448,6 +528,7 @@ class Apply:
 
     def apply(self) -> None:
         """Install and validate the forward update, preserving which services were running."""
+        self.ran.owe_all()
         if self.voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
         _checked(
@@ -460,13 +541,19 @@ class Apply:
             programbuilds.use(self.root, self.programs, self.programs_before)
         _sync(self.root, self.uv)
         _worker(self.root, "health")
-        reload_strata = self.strata and self._strata_stale() and not no_room_for_the_model()
+        left_off = self.strata and _settled(self.root, services.STRATA_UNIT) != "active"
+        reload_strata = (
+            self.strata and not left_off and self._strata_stale() and not no_room_for_the_model()
+        )
         if self._units_changed() or reload_strata:
             _systemctl(self.root, "daemon-reload")
-        if reload_strata:
+        if left_off:  # Strata's own update did not bring it back
+            _start_strata(self.root)
+        elif reload_strata:
             _systemctl(self.root, "restart", services.STRATA_UNIT)
         self._start_voice()
         self._ensure_ready()
+        self.ran.owe_nothing()
 
     def _units_changed(self) -> bool:
         units = (self.strata_unit, self.voice_unit, self.speech_unit)
@@ -596,14 +683,13 @@ class Apply:
             saved.restore()
         if units_changed:
             _systemctl(self.root, "daemon-reload")
-        if self.strata:
-            state = _unit_state(self.root, services.STRATA_UNIT)
-            if state == "failed":
-                _systemctl(self.root, "reset-failed", services.STRATA_UNIT)
-            if strata_changed or state != "active":
-                _systemctl(self.root, "restart", services.STRATA_UNIT)
+        if self.strata and (
+            strata_changed or _settled(self.root, services.STRATA_UNIT) != "active"
+        ):
+            _start_strata(self.root)
         self._start_voice()
         self._ensure_ready()
+        self.ran.owe_nothing()
 
 
 def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the audit log
@@ -614,6 +700,7 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
     *,
     remote: bool = False,
     programs: str | None = None,
+    ran: Ran | None = None,
 ) -> int:
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
@@ -622,14 +709,17 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
         if Checkout.installed(checkout.branch) != checkout or checkout.clean_head() != before:
             msg = "the checkout changed while fetching; run the update check again"
             raise UpdateError(msg)
-        action = Apply(checkout, before, target, remote=remote, programs=programs)
+        action = Apply(checkout, before, target, remote=remote, programs=programs, ran=ran)
         try:
             action.apply()
         except (*_ERROR, KeyboardInterrupt) as exc:
             print(f"jarvis: update failed ({str(exc) or 'interrupted'})", file=sys.stderr)
             try:
                 action.restore()
-            except _ERROR as restore:
+            except _ERROR as exc:
+                missing = action.ran.missing(checkout.root)
+                restore = f"{missing}; {exc}" if missing else str(exc)
+                action.ran.owe_nothing()  # it was tried twice
                 print(
                     f"jarvis: rollback failed ({restore}); previous commit was {before}",
                     file=sys.stderr,
@@ -639,7 +729,7 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
                     result="rollback failed",
                     before=before,
                     target=target,
-                    error=str(restore)[:200],
+                    error=restore[:200],
                 )
             else:
                 print(f"jarvis: restored {before[:12]}", file=sys.stderr)
@@ -736,10 +826,13 @@ def _bring_programs(root: Path, ways: programbuilds.Ways) -> str:
     return left and f"{left} did not come from the sources of this checkout"
 
 
-def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> None:
+_UNTIL_IT_RUNS = "until the model server runs: its test loads the model"
+
+
+def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran) -> None:
     """Update Strata with `--apply`, else say whether it is behind (unless `--quiet`)."""
     if args.apply:
-        _update_strata(cfg, audit, quiet=args.quiet)
+        _update_strata(cfg, audit, ran, quiet=args.quiet)
     elif not args.quiet:
         _show_strata(cfg)
 
@@ -754,18 +847,20 @@ def _show_strata(cfg: config.Config) -> None:
         print(f"jarvis: Strata update check failed ({exc})", file=sys.stderr)
         return
     if versions.behind:
-        print(f"jarvis: Strata {versions.describe()} (jarvisctl update --apply installs it)")
+        off = _settled(Path.home(), services.STRATA_UNIT) in {"inactive", "failed"}
+        how = f"waits {_UNTIL_IT_RUNS}" if off else "jarvisctl update --apply installs it"
+        print(f"jarvis: Strata {versions.describe()} ({how})")
     else:
         print(f"jarvis: Strata up to date ({versions.describe()})")
 
 
-def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
+def _update_strata(cfg: config.Config, audit: AuditLog, ran: Ran, *, quiet: bool) -> None:
     """Bring the local Strata up to date and remove the versions it replaced (ADR 0032).
 
     The model server and the voice loop are stopped only while Strata installs a newer version,
     and only when no request is being handled; each comes back as it was. Old versions nothing
     runs from are removed at every apply. A failure is said and recorded, and the rest of the
-    update goes ahead.
+    update goes ahead. What ran and did not come back stays owed in `ran`.
 
     Raises:
         BusyError: a request is in flight, which holds the whole update off.
@@ -775,7 +870,7 @@ def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
     launch = _LAUNCH.get()
     try:
         versions = strataupdate.check(cfg, launch)
-        result = _install_strata(cfg, launch) if versions.behind else None
+        result = _install_strata(cfg, launch, ran) if versions.behind else None
         removed = strataupdate.remove_old(cfg, launch, result.unproven if result else frozenset())
         if removed:
             services.write_strata_profile(modes.effective(cfg, modes.current()))
@@ -808,7 +903,7 @@ def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
         audit.record("strata-update", result="removed", removed=removed)
 
 
-def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
+def _install_strata(cfg: config.Config, launch: Launch, ran: Ran) -> strataupdate.Result:
     """Run `strata update` with Jarvis's services stopped, then start the ones that ran.
 
     The served profile is written again first, so the server starts on the new version's files.
@@ -833,14 +928,13 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
         if not free or not idle:
             msg = "Jarvis is handling a request; try the update again when it is idle"
             raise BusyError(msg)
-        voice = _unit_state(root, services.JARVIS_UNIT) == "active"
-        strata = _unit_state(root, services.STRATA_UNIT) == "active"
-        if not strata:
-            msg = "until the model server runs: its test loads the model"
-            raise _ServerOffError(msg)
+        ran.note(root)
+        if not ran.strata:
+            raise _ServerOffError(_UNTIL_IT_RUNS)
         strataupdate.require_room(cfg, "strata update")
+        ran.owe_all()
         try:
-            if voice:
+            if ran.voice:
                 _systemctl(root, "stop", services.JARVIS_UNIT)
             _systemctl(root, "stop", services.STRATA_UNIT)
             strataupdate.require_room(cfg, "strata update test start")
@@ -848,11 +942,12 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
             if result.changed:
                 services.write_strata_profile(modes.effective(cfg, modes.current()))
         finally:
-            started = _start_again(root, strata=strata, voice=voice)
+            started = _start_again(root, strata=ran.strata, voice=ran.voice)
         if not started:
             msg = "a service that ran before the update did not start again"
             raise NotRunningError(msg)
-        _answers(checkout, strata=strata, voice=voice)
+        _answers(checkout, strata=ran.strata, voice=ran.voice)
+        ran.owe_nothing()
         return result
 
 
@@ -869,6 +964,8 @@ def _start_again(root: Path, *, strata: bool, voice: bool) -> bool:
         if not ran:
             continue
         try:
+            if _settled(root, unit) == "failed":
+                _systemctl(root, "reset-failed", unit)
             _systemctl(root, *start)
         except UpdateError as exc:
             print(f"jarvis: {unit} did not start again ({exc})", file=sys.stderr)
@@ -892,6 +989,38 @@ def _answers(checkout: Path, *, strata: bool, voice: bool) -> None:
     except UpdateError as exc:
         msg = "the model server or the voice service does not answer (jarvisctl doctor says why)"
         raise NotRunningError(msg) from exc
+
+
+def _bring_back(ran: Ran, why: str = "") -> None:
+    """Try what an earlier step still owes once more, and fail when it does not come back.
+
+    `why` is what else failed, which is said first.
+
+    Raises:
+        NotRunningError: a service that ran does not answer.
+    """
+    if not ran.owed:
+        return
+    checkout, strata = _root(), services.STRATA_UNIT in ran.owed
+    with modes.locked():
+        _start_again(Path.home(), strata=strata, voice=services.JARVIS_UNIT in ran.owed)
+    left = [unit for unit in _WAITED_FOR if unit in ran.owed and not _is_back(checkout, unit)]
+    if left:
+        msg = f"{why and why + '; '}{_left_off(left)} (jarvisctl doctor says why)"
+        raise NotRunningError(msg)
+    ran.owe_nothing()
+
+
+def _is_back(checkout: Path, unit: str) -> bool:
+    """Whether a unit that was just started runs and answers."""
+    if _settled(Path.home(), unit) in {"inactive", "failed"}:  # its memory check skipped it, say
+        return False
+    phase, _name = _WAITED_FOR[unit]
+    try:
+        _worker(checkout, "ready", phase)
+    except UpdateError:
+        return False
+    return True
 
 
 def _timer(cfg: config.Config, *, on: bool) -> None:
@@ -963,6 +1092,10 @@ def _logged(args: Namespace, before_apply: BeforeApply | None) -> int:
             print(f"jarvis: {exc}", file=sys.stderr)
         audit.record("update", result="busy")
         return BUSY
+    except NotRunningError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        audit.record("update", result="not running", error=str(exc)[:200])
+        return 1
     except _ERROR as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         audit.record("update", result="refused")
@@ -982,14 +1115,20 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         return 0
     if args.apply and before_apply is not None:
         before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
-    _strata_step(cfg, audit, args)
-    code = _jarvis_step(cfg, audit, args)
+    ran = Ran()
+    _strata_step(cfg, audit, args, ran)
+    try:
+        code = _jarvis_step(cfg, audit, args, ran)
+    except _ERROR as exc:
+        _bring_back(ran, str(exc))
+        raise
+    _bring_back(ran)
     if args.apply and not code:  # also with nothing to pull: after a pull by hand
         code = _programs_step(_root(), audit, quiet=args.quiet)
     return code
 
 
-def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> int:
+def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace, ran: Ran) -> int:
     """Update Jarvis itself with `--apply`, else say what an update would bring."""
     checkout = Checkout.installed(cfg.update.branch)
     before = checkout.clean_head()
@@ -1009,7 +1148,7 @@ def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> int:
     if args.apply:
         remote = cfg.strata.mode == "remote"
         programs = _ready_programs(checkout.root, target, audit, quiet=args.quiet)
-        return _apply(checkout, before, target, audit, remote=remote, programs=programs)
+        return _apply(checkout, before, target, audit, remote=remote, programs=programs, ran=ran)
     audit.record("update", result="available", before=before, target=target)
     return 0
 

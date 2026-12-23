@@ -112,7 +112,9 @@ def called(monkeypatch: pytest.MonkeyPatch, site: Site) -> list[tuple[str, ...]]
         return f"/usr/bin/{command}"
 
     def state(_folder: Path, unit: str) -> str:
-        return "active" if unit in site.running else "inactive"
+        if unit in site.running:
+            return "active"
+        return "failed" if unit in site.failed else "inactive"
 
     monkeypatch.setattr(update.shutil, "which", which)
     monkeypatch.setattr(update, "_unit_state", state)
@@ -285,7 +287,11 @@ def test_failure_restores_checkout_and_locked_environment(
 
 
 class _Systemd:
-    """Stands for systemd: starting the voice service brings up what its unit wants."""
+    """Stands for systemd: starting the voice service brings up what its unit wants.
+
+    A start that the unit's memory check skips exits 0 and starts nothing (`skips`), and what does
+    not run does not answer the update's `ready` check.
+    """
 
     def __init__(self, site: Site, *running: str) -> None:
         super().__init__()
@@ -294,6 +300,7 @@ class _Systemd:
         self.started: list[str] = []
         self.waited_for: list[str] = []
         self.fails = ""  # the phase of the update that fails, once
+        self.skips: dict[str, int] = {}  # how many starts of a unit are skipped
 
     def run(self, args: tuple[str, ...]) -> int:
         """Do what one program of the update does to the services, and return its exit code."""
@@ -301,6 +308,9 @@ class _Systemd:
             self._systemctl(args[2], [arg for arg in args[3:] if not arg.startswith("-")], args)
         if args[3:4] == ("ready",):
             self.waited_for = [*args[4:]]
+            units = {"strata": services.STRATA_UNIT, "voice": services.JARVIS_UNIT}
+            if any(units[name] not in self.running for name in self.waited_for):
+                return 1
         if self.fails and self.fails in args:
             self.fails = ""
             return 1
@@ -313,9 +323,15 @@ class _Systemd:
             return
         if services.JARVIS_UNIT in units and "--job-mode=ignore-requirements" not in args:
             speech = (services.unit_dir() / services.SPEECH_UNIT).is_file()
-            units = [*units, services.STRATA_UNIT, *([services.SPEECH_UNIT] if speech else [])]
-        self.started += [unit for unit in units if unit not in self.running]
-        self.running.update(units)
+            units = [services.STRATA_UNIT, *units, *([services.SPEECH_UNIT] if speech else [])]
+        for unit in units:
+            if unit in self.running:
+                continue
+            if self.skips.get(unit):
+                self.skips[unit] -= 1
+                continue
+            self.started.append(unit)
+            self.running.add(unit)
 
 
 _VOICE, _MODEL = services.JARVIS_UNIT, services.STRATA_UNIT
@@ -364,7 +380,22 @@ def test_the_voice_service_comes_back_with_its_speech_process_and_without_the_mo
     # In one call: alone, the speech process would stop at once, for nobody needs it yet.
     start = ("start", _VOICE, services.SPEECH_UNIT, "--job-mode=ignore-requirements")
     assert [args[2:] for args in called if "start" in args] == [start]
-    assert _MODEL not in systemd.running
+    # The voice service needs its speech process, so that one runs also when it was off before.
+    assert systemd.running == {_VOICE, services.SPEECH_UNIT}
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_the_speech_process_comes_with_the_voice_service_while_the_model_runs(
+    checkout: tuple[Path, Path, str], site: Site
+) -> None:
+    remote, _local, _previous = checkout
+    _commit(remote, "new upstream")
+    services.write_speech_unit()
+    systemd = _Systemd(site, _VOICE, _MODEL)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert systemd.running == {_VOICE, _MODEL, services.SPEECH_UNIT}
 
 
 @pytest.mark.parametrize("broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.worker"])
@@ -713,19 +744,210 @@ def test_a_strata_update_leaves_a_stopped_voice_service_alone(
     assert systemd.waited_for == ["strata"]
 
 
+# --- what ran before Strata's own update and does not come back after it ----------------------
+
+ALWAYS = 99
+
+
+@pytest.mark.usefixtures("checkout", "called")
+@pytest.mark.parametrize(
+    ("ran", "skips"),
+    [({_MODEL}, 1), ({_VOICE, _MODEL}, 1), ({_VOICE, _MODEL}, 2)],  # the voice's start is a try too
+)
+@pytest.mark.parametrize("new", [True, False])
+def test_a_model_server_that_strata_s_update_left_off_is_tried_again(  # ruff: ignore[too-many-positional-parameters] - fixtures and cases
+    checkout: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    site: Site,
+    tmp_path: Path,
+    ran: set[str],
+    skips: int,
+    *,
+    new: bool,
+) -> None:
+    """Whether Jarvis itself has something new or not."""
+    remote, local, _previous = checkout
+    if new:
+        _commit(remote, "new upstream")
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, *ran)
+    systemd.skips = {_MODEL: skips}
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert systemd.running == ran
+    assert _git(local, "rev-parse", "HEAD") == _git(remote, "rev-parse", "HEAD")
+
+
+@pytest.mark.usefixtures("checkout", "called")
+@pytest.mark.parametrize(
+    ("left", "names"),
+    [
+        ({_MODEL}, "the model server ran"),
+        ({_VOICE}, "the voice service ran"),
+        ({_VOICE, _MODEL}, "the model server and the voice service ran"),
+    ],
+)
+@pytest.mark.parametrize("new", [True, False])
+def test_an_update_fails_and_names_what_ran_and_does_not_come_back(  # ruff: ignore[too-many-positional-parameters] - fixtures and cases
+    checkout: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    site: Site,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    left: set[str],
+    names: str,
+    *,
+    new: bool,
+) -> None:
+    remote, local, previous = checkout
+    if new:
+        _commit(remote, "new upstream")
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    systemd.skips = dict.fromkeys(left, ALWAYS)
+
+    assert cli.main(["update", "--apply"]) == 1
+
+    said = capsys.readouterr()
+    assert f"{names} before the update and did not come back" in said.err
+    assert "updated" not in said.out
+    assert systemd.running == {_VOICE, _MODEL} - left
+    assert _git(local, "rev-parse", "HEAD") == previous
+    last = _events("update")[-1]
+    assert last["result"] == ("rollback failed" if new else "not running")
+    assert names in str(last["error"])
+
+
+@pytest.mark.usefixtures("checkout", "called")
+@pytest.mark.parametrize("skips", [2, ALWAYS])
+def test_a_model_server_left_off_by_an_update_that_strata_refuses_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch,
+    site: Site,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    skips: int,
+) -> None:
+    refusal = {"ok": False, "error": "test start of the new engine failed"}
+    _strata_behind(tmp_path, monkeypatch, installs=refusal)
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    systemd.skips = {_MODEL: skips}
+
+    code = cli.main(["update", "--apply"])
+
+    left = skips == ALWAYS
+    assert code == int(left)
+    assert ("the model server ran" in capsys.readouterr().err) is left
+    assert (_MODEL in systemd.running) is not left
+
+
+@pytest.mark.usefixtures("checkout", "called")
+@pytest.mark.parametrize("skips", [2, ALWAYS])
+@pytest.mark.parametrize(
+    ("refusal", "code"),
+    [(update.UpdateError("no"), 1), (update.BusyError("Jarvis is handling a request"), 75)],
+    ids=["refused", "busy"],
+)
+def test_a_refused_update_of_jarvis_still_brings_back_what_strata_s_left_off(  # ruff: ignore[too-many-positional-parameters] - fixtures and cases
+    checkout: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    site: Site,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    refusal: update.UpdateError,
+    code: int,
+    skips: int,
+) -> None:
+    """75 (busy) is no failure to the timer's unit, so it must not stand for a server left off."""
+    remote, _local, _previous = checkout
+    _commit(remote, "new upstream")
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    systemd.skips = {_MODEL: skips}
+
+    def refuse(*_args: object, **_more: object) -> int:
+        raise refusal
+
+    monkeypatch.setattr(update, "_apply", refuse)
+
+    left = skips == ALWAYS
+    assert cli.main(["update", "--apply"]) == (1 if left else code)
+
+    said = capsys.readouterr().err
+    assert str(refusal) in said
+    assert ("the model server ran" in said) is left
+    assert (_MODEL in systemd.running) is not left
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_what_the_user_switches_between_the_two_updates_stays_so(
+    checkout: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    site: Site,
+    tmp_path: Path,
+) -> None:
+    """Getting the Rust programs can take an hour, and nobody waits with a game for that."""
+    remote, _local, _previous = checkout
+    _commit(remote, "new upstream")
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _MODEL)
+
+    def programs(*_args: object, **_more: object) -> None:
+        assert systemd.running == {_MODEL}  # Strata's update brought it back
+        systemd.running.remove(_MODEL)
+        systemd.running.add(_VOICE)
+
+    monkeypatch.setattr(update, "_ready_programs", programs)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert systemd.running == {_VOICE}
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_a_model_server_that_crashed_between_the_two_updates_is_started_again(
+    checkout: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    site: Site,
+    tmp_path: Path,
+) -> None:
+    remote, _local, _previous = checkout
+    _commit(remote, "new upstream")
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _MODEL)
+
+    def programs(*_args: object, **_more: object) -> None:
+        systemd.running.remove(_MODEL)
+        site.failed.add(_MODEL)
+
+    monkeypatch.setattr(update, "_ready_programs", programs)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert systemd.running == {_MODEL}
+
+
 @pytest.mark.usefixtures("checkout")
+@pytest.mark.parametrize("runs", [True, False])
 def test_preview_says_strata_is_behind_and_changes_nothing(
     called: list[tuple[str, ...]],
     monkeypatch: pytest.MonkeyPatch,
+    site: Site,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    *,
+    runs: bool,
 ) -> None:
     strata_calls = _strata_behind(tmp_path, monkeypatch)
+    site.running = {_MODEL} if runs else set()
 
     assert cli.main(["update"]) == 0
 
     assert strata_calls == [("update", "--check", "--json")]
-    assert "Strata engine 0.1.66 → 0.1.69" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "Strata engine 0.1.66 → 0.1.69" in said
+    assert ("(jarvisctl update --apply installs it)" in said) is runs
+    assert ("waits until the model server runs" in said) is not runs
     assert not called
 
 
@@ -871,35 +1093,48 @@ def _answering(monkeypatch: pytest.MonkeyPatch, *, fail: tuple[str, ...]) -> Non
 def test_a_strata_that_fails_to_start_again_does_not_keep_the_voice_service_down(
     called: list[tuple[str, ...]],
     monkeypatch: pytest.MonkeyPatch,
+    site: Site,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _strata_behind(tmp_path, monkeypatch)
-    _answering(monkeypatch, fail=("start", "jarvis-strata.service"))
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    systemd.skips = {_MODEL: ALWAYS}
 
-    assert cli.main(["update", "--apply"]) == 0
+    assert cli.main(["update", "--apply"]) == 1
 
     assert ("systemctl", "--user", "start", "jarvis.service") in called
+    assert systemd.running == {_VOICE}
     assert "Strata updated" not in capsys.readouterr().out
     assert [row["result"] for row in _events("strata-update")] == ["not running"]
 
 
 @pytest.mark.usefixtures("checkout")
-def test_a_strata_update_is_reported_only_once_the_model_server_answers(
+@pytest.mark.parametrize(
+    ("fail", "code"),
+    [(("ready", "strata", "voice"), 0), (("ready", "strata"), 1)],
+    ids=["late", "never"],
+)
+def test_a_strata_update_is_reported_only_once_the_model_server_answers(  # ruff: ignore[too-many-positional-parameters] - fixtures and cases
     called: list[tuple[str, ...]],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    fail: tuple[str, ...],
+    code: int,
 ) -> None:
+    """A server that runs and does not answer is looked at once more, and then the update fails."""
     strata_calls = _strata_behind(tmp_path, monkeypatch)
-    _answering(monkeypatch, fail=("ready", "strata", "voice"))
+    _answering(monkeypatch, fail=fail)
 
-    assert cli.main(["update", "--apply"]) == 0
+    assert cli.main(["update", "--apply"]) == code
 
-    assert [a[3:] for a in called if "ready" in a] == [("ready", "strata", "voice")]
+    asked = [a[4:] for a in called if "ready" in a]
+    assert asked == [("strata", "voice"), *sorted([("strata",), ("voice",)])]
     captured = capsys.readouterr()
     assert "Strata updated" not in captured.out
     assert "does not answer" in captured.err
+    assert ("the model server ran before the update and did not come back" in captured.err) == code
     assert [row["result"] for row in _events("strata-update")] == ["not running"]
     assert all(call[:2] != ("components", "engines") for call in strata_calls)  # no cleanup yet
 

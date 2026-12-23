@@ -151,7 +151,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `update.py`
 
-**Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
+**Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
 **Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), or change anything before the new version's Rust programs are ready.
 

@@ -445,6 +445,23 @@ def test_a_failed_ready_check_puts_back_every_generated_file_and_the_services_th
     assert _results() == ["rolled back"]
 
 
+def test_a_model_server_that_starts_again_by_itself_does_not_keep_the_voice_service_down(
+    remote_and_local: tuple[Path, Path, str],
+    host: Host,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """systemd starts a server that crashed again, and is at it when the update goes back."""
+    remote, _local, _previous = remote_and_local
+    _commit(remote, "new release")
+    _running(host, VOICE, STRATA)
+    host.at_worker["health"] = lambda: host.units.update({STRATA: "activating"})
+    host.fail("worker health")
+
+    _update_fails(capsys)
+
+    assert host.units == {VOICE: "active", STRATA: "active"}
+
+
 def test_a_voice_service_that_was_off_stays_off_and_a_strata_that_was_off_stays_off(
     remote_and_local: tuple[Path, Path, str], host: Host, capsys: pytest.CaptureFixture[str]
 ) -> None:
