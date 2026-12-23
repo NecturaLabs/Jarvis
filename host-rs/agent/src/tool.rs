@@ -794,6 +794,11 @@ pub trait Group: Send + Sync {
     /// Goes on with the `memory` of the mode before.
     fn go_on(&mut self, _memory: Arc<dyn Any + Send + Sync>) {}
 
-    /// The conversation is over, or goes on in another mode: what works on for it ends.
+    /// The conversation goes on in another mode: what works on for it in this one ends.
     fn left(&self, _desk: &Desk) {}
+
+    /// The conversation is over: what works on for it ends, and what is kept for it goes.
+    fn over(&self, desk: &Desk) {
+        self.left(desk);
+    }
 }

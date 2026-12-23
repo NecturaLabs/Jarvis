@@ -54,6 +54,12 @@ pub(crate) fn said(name: &str) -> &'static str {
     SAID[name].as_str().unwrap_or_default()
 }
 
+/// The origins of a list of `contracts/gate.json`.
+pub(crate) fn origins(list: &str) -> Vec<&'static str> {
+    let list = ORIGINS[list].as_array().into_iter().flatten();
+    list.filter_map(Value::as_str).collect()
+}
+
 fn is_among(list: &str, origin: &str) -> bool {
     let list = ORIGINS[list].as_array();
     list.is_some_and(|list| list.iter().any(|one| one == origin))
@@ -365,7 +371,7 @@ impl Calls<'_> {
         self.deepens(turn, tool.filter(|_| done.is_ok), &wanted.args);
         let first = asked.is_some() && done.is_ok;
         let essentials = tool.filter(|_| first).map_or("", |tool| &*tool.first_note);
-        let is_new = !essentials.is_empty() && !turn.once.was_told(&format!("first {name}"));
+        let is_new = !essentials.is_empty() && turn.introduced.insert(name.into());
         let mut note = String::new();
         for words in [&*done.note, if is_new { essentials } else { "" }] {
             if !words.is_empty() {
@@ -373,7 +379,10 @@ impl Calls<'_> {
             }
         }
         if self.setup.sees && !done.looks.is_empty() {
-            self.looks_hard(turn, &mut done);
+            looks_hard(self.audit, turn, self.limits());
+            if let Some(now) = &turn.thinking {
+                done.effort = now.effort.into();
+            }
         }
         let (result, read, note) = self.told(turn, wanted, &done, note, group);
         let kept = format!("{}{note}", done.text);
@@ -428,34 +437,10 @@ impl Calls<'_> {
         {
             return Done::of(fill(said("thinks_so"), &[("effort", now.effort)]));
         }
-        self.thinks(turn, wanted, None);
+        raises(self.audit, turn, wanted, None);
         Done {
             effort: wanted.effort.into(),
             ..Done::of(fill(said("thinks_harder"), &[("effort", wanted.effort)]))
-        }
-    }
-
-    fn thinks(&self, turn: &mut Turn, level: &Thinking, why: Option<&str>) {
-        let mut line = json!({"effort": level.effort, "tokens": level.tokens});
-        if let Some(why) = why {
-            line["reason"] = why.into();
-        }
-        self.audit.record("thinking_raised", line);
-        turn.thinking = Some(level.clone());
-    }
-
-    /// Small text in a picture is easily misread by a model that thinks less.
-    fn looks_hard(&self, turn: &mut Turn, done: &mut Done) {
-        if let Some(top) = self.limits().raised.last()
-            && turn
-                .thinking
-                .as_ref()
-                .is_none_or(|now| rank(now) < rank(top))
-        {
-            self.thinks(turn, top, Some("picture"));
-        }
-        if let Some(now) = &turn.thinking {
-            done.effort = now.effort.into();
         }
     }
 
@@ -649,6 +634,25 @@ impl Calls<'_> {
     }
 }
 
+fn raises(audit: &Audit<'_>, turn: &mut Turn, level: &Thinking, why: Option<&str>) {
+    let mut line = json!({"effort": level.effort, "tokens": level.tokens});
+    if let Some(why) = why {
+        line["reason"] = why.into();
+    }
+    audit.record("thinking_raised", line);
+    turn.thinking = Some(level.clone());
+}
+
+/// Small text in a picture is easily misread by a model that thinks less.
+pub(crate) fn looks_hard(audit: &Audit<'_>, turn: &mut Turn, limits: &Limits) {
+    let now = turn.thinking.as_ref().map(rank);
+    if let Some(top) = limits.raised.last()
+        && now.is_none_or(|now| now < rank(top))
+    {
+        raises(audit, turn, top, Some("picture"));
+    }
+}
+
 fn rank(level: &Thinking) -> usize {
     let at = EFFORTS
         .iter()
@@ -672,7 +676,7 @@ fn wrapped(origin: &str, text: &str, most: usize) -> String {
 }
 
 /// The name of a picture for a note. It may be a file's, which anyone may have chosen.
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     let line = jarvis_tools_web::text::one_line(name);
     let kept = line
         .chars()

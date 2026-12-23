@@ -10,7 +10,7 @@ use jarvis_tools_memory::earlier;
 use jiff::civil::Date;
 use serde_json::{Map, Value, json};
 
-use crate::{notes, said::SAID, setup::Setup};
+use crate::{limits::Thinking, notes, said::SAID, setup::Setup};
 
 /// Nothing asks before an action (ADR 0041): the gate decides each one.
 const MODE: &str = "yolo";
@@ -57,6 +57,8 @@ pub struct Asked<'a> {
     pub is_heard: bool,
     /// What is left of the request's time.
     pub seconds: f64,
+    /// How hard the model thinks at first.
+    pub thinking: Option<&'a Thinking>,
 }
 
 /// The sessions of this program, and of its second profile, below the folder of the first.
@@ -212,7 +214,6 @@ impl Setup {
 
     /// The `start` of a request, in the form of `contracts/engine.json`.
     pub fn start(&self, before: &Before, asked: Asked<'_>) -> Value {
-        let thinking = self.limits.thinking.as_ref();
         let mut abilities = json!({
             "person": "the owner",
             "outside": "web",
@@ -241,7 +242,7 @@ impl Setup {
             "session": asked.session.unwrap_or("voice"),
             "tools": self.told_tools(),
             "mode": MODE,
-            "effort": thinking.map_or("none", |level| level.effort),
+            "effort": asked.thinking.map_or("none", |level| level.effort),
             "window": self.limits.context_tokens,
             "vision": self.sees,
             "abilities": abilities,

@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::MetadataExt as _,
     path::Path,
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use rustix::{
@@ -160,6 +160,42 @@ fn saved(path: &str) -> Option<Value> {
     let version = state.as_object()?.get("version");
     let known = version.is_none_or(|version| version.as_u64() == Some(VERSION));
     known.then_some(state)
+}
+
+/// Seconds since 1970.
+pub(crate) fn now() -> f64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap_or_default().as_secs_f64()
+}
+
+/// Whether coding mode went unused for longer than the settings leave it.
+pub fn is_idle(place: &Place, values: &Map<String, Value>) -> bool {
+    let after = values["coding"]["back_after_s"]
+        .as_f64()
+        .unwrap_or_default();
+    let state = saved(&format!("{}/mode.json", place.state));
+    let Some(state) = state.filter(|state| state["mode"] == "coding" && after > 0.0) else {
+        return false;
+    };
+    let used = state.get("used").and_then(Value::as_f64);
+    let used = used.filter(|used| used.is_finite()).unwrap_or_default();
+    now() - used > after
+}
+
+/// Notes that coding mode is used, so that its idle time begins again. It waits for a switch, which may
+/// be one that looks at that time.
+///
+/// # Errors
+///
+/// Another program keeps the lock, or a file cannot be written.
+pub fn mark_used(place: &Place) -> Result<(), NotHeld> {
+    let _held = lock(place)?;
+    let mut state = Saved::read(place);
+    if state.mode == Mode::Coding {
+        state.used = now();
+        state.write(place).map_err(NotHeld::File)?;
+    }
+    Ok(())
 }
 
 /// A lock that is held until this is dropped.

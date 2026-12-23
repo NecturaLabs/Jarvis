@@ -96,6 +96,15 @@ pub trait Hears: Sync {
     fn progress(&self, _now: &Progress) {}
     /// The reply as far as it was checked.
     fn draft(&self, _reply: &str) {}
+    /// A line of Jarvis's own while the request runs, such as that a change of the mode takes a while.
+    fn says(&self, _line: &str) {}
+    /// How the conversation was condensed after the reply.
+    fn condensed(&self, _line: &str) {}
+    /// Whether it is given each event of the audit log, without secrets.
+    fn records(&self) -> bool {
+        false
+    }
+    fn recorded(&self, _event: &Value) {}
 }
 
 /// Keeps the messages of a request in its transcript.

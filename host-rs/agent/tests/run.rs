@@ -193,6 +193,7 @@ impl Ask {
                 language: "",
                 is_heard: false,
                 seconds: turn.limit.as_secs_f64(),
+                thinking: setup.limits.thinking.as_ref(),
             },
         );
         let began = Instant::now();

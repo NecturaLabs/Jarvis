@@ -3,14 +3,14 @@
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use jarvis_gate::{Args, Request};
 use jarvis_logs::{Labels, LogFiles};
-use jarvis_operations::Front;
-use jarvis_program::log;
+use jarvis_operations::{Front, groups};
+use jarvis_program::{log, words::fill};
 use jarvis_records::{
     bytes, new_session,
     transcript::{OWN, Shown, Transcript},
@@ -25,17 +25,21 @@ use serde_json::{Map, Value, json};
 use crate::{
     audit::{Audit, rules},
     calls::Calls,
+    conversation::{Conversation, Exchange},
     endings,
+    fit::Fits,
     gate::Rules,
     groups::go_on,
+    limits::Limits,
     model::Model,
     notes,
-    room::for_memory,
-    run::{Hears, Keeps, Works},
-    setup::Setup,
+    room::fixed,
+    run::{Ended, Hears, Keeps, Works},
+    setup::{Setup, section},
     start::{Asked, Before},
+    talk::{Talk, Tools, as_said, given, kept, note, remembered, today},
     tool::{Desk, GATE, Group, Nobody},
-    turn::{Remembered, Turn},
+    turn::{Turn, saw},
 };
 
 const SEARCHES_MEMORY: &str = "memory_search";
@@ -50,12 +54,13 @@ const MOST_SAID: usize = 2000;
 pub trait Modes: Sync {
     fn current(&self) -> Mode;
 
-    /// Leaves coding mode when nobody used it for long. Before a request.
-    fn rest(&self) {}
+    /// Leaves coding mode when nobody used it for long. Before a request, whose `mark` it lets go for that.
+    fn rest(&self, _tell: &dyn Fn(&str), _mark: &Mark<'_>) {}
 
-    /// Puts Jarvis in a mode. The mark of the request that asks is let go meanwhile, and `held` takes it
-    /// again before another switch can begin. An error is what the user is told.
-    fn switch(&self, to: Mode, held: &dyn Fn()) -> Result<(), String>;
+    /// Puts Jarvis in a mode, and tells the user first when that takes long. The mark of the request that
+    /// asks is let go meanwhile. It is held again before another switch can begin. An error is what the
+    /// user is told.
+    fn switch(&self, to: Mode, tell: &dyn Fn(&str), mark: &Mark<'_>) -> Result<(), String>;
 
     /// Notes that the mode was used just now.
     fn used(&self) {}
@@ -90,12 +95,16 @@ pub struct Reply {
 }
 
 /// Keeps the messages of a request in its session.
-struct Session<'a> {
+struct Session {
     transcript: Option<Transcript>,
-    mode: &'a Mutex<Mode>,
+    mode: Mutex<Mode>,
 }
 
-impl Session<'_> {
+impl Session {
+    fn is_in(&self, mode: Mode) {
+        *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+    }
+
     /// A transcript never stops a request.
     fn keep(&self, write: impl FnOnce(&Transcript) -> anyhow::Result<()>) {
         if let Some(Err(error)) = self.transcript.as_ref().map(write) {
@@ -115,7 +124,7 @@ impl Session<'_> {
     }
 }
 
-impl Keeps for Session<'_> {
+impl Keeps for Session {
     fn answer(&self, message: &Value, step: u64, seconds: f64, is_overheard: bool) {
         let mode = *self.mode.lock().unwrap_or_else(PoisonError::into_inner);
         let took = Duration::try_from_secs_f64(seconds).unwrap_or_default();
@@ -163,212 +172,570 @@ impl Jarvis<'_> {
         )
     }
 
-    /// Answers the words that the user typed. `setup` is that of the mode Jarvis is in.
-    pub fn answer(
-        &self,
-        words: &str,
-        setup: Setup,
-        hears: &dyn Hears,
-        stop: &Stop,
-    ) -> Result<Reply, String> {
-        let request = random::<4>();
-        let is_kept = self.settings["privacy"]["transcripts"] == true;
-        let session = if is_kept {
-            new_session().unwrap_or_default()
-        } else {
-            String::new()
+    /// A conversation in the mode Jarvis is in. An error says what of the settings cannot be used.
+    pub fn talk(&self) -> Result<Talk, String> {
+        let mut talk = Talk::new(self.limits(self.settings).memory_idle_s);
+        self.follow(&mut talk)?;
+        Ok(talk)
+    }
+
+    /// The limits of this front in some settings.
+    fn limits(&self, values: &Map<String, Value>) -> Limits {
+        let empty = Map::new();
+        let section = values[section(self.front)].as_object();
+        Limits::of(section.unwrap_or(&empty), 0)
+    }
+
+    /// The answer to a request that comes after the user chose another profile: this program still has the
+    /// folders of the one it was started in, so the model is not asked and nothing is kept.
+    pub fn stale(&self, chosen: &str, running: &str) -> String {
+        let why = json!({"reason": "environment changed", "running": running, "chosen": chosen});
+        self.audit(String::new(), None)
+            .record("request_refused", why);
+        let with = [("chosen", chosen), ("running", running)];
+        fill(endings::said("stale"), &with)
+    }
+
+    /// Forgets a conversation, and with it all that its tools keep and run.
+    pub fn forget(&self, talk: &mut Talk) {
+        self.forgets(talk, &self.audit(String::new(), None));
+    }
+
+    fn forgets(&self, talk: &mut Talk, audit: &Audit<'_>) {
+        let session = &talk.conversation.session;
+        if self.keeps_transcripts() && !session.is_empty() {
+            let keeps = self.session(session);
+            keeps.keep(Transcript::cleared);
+        }
+        talk.conversation.clear();
+        self.reset(talk);
+        audit.record("memory_cleared", json!({}));
+    }
+
+    fn reset(&self, talk: &mut Talk) {
+        talk.introduced.clear();
+        for (mode, tools) in std::mem::take(&mut talk.tools) {
+            if let Some(setup) = talk.made.iter().find(|setup| setup.mode == mode) {
+                let desk = self.desk(setup, String::new(), Stop::default());
+                tools.iter().for_each(|group| group.over(&desk));
+            }
+        }
+    }
+
+    /// Puts a conversation into the mode that holds now. What runs on for it in the other one ends.
+    fn follow(&self, talk: &mut Talk) -> Result<Arc<Setup>, String> {
+        let mode = self.modes.current();
+        if let Some(now) = talk.now.as_ref().filter(|now| now.mode == mode) {
+            return Ok(now.clone());
+        }
+        let setup = match talk.made.iter().find(|setup| setup.mode == mode) {
+            Some(setup) => setup.clone(),
+            None => Arc::new(self.setup(mode)?),
         };
-        let log = self.files.map(|files| {
+        if let Some(before) = talk.now.replace(setup.clone()) {
+            let tools = talk.tools.iter().find(|(mode, _)| *mode == before.mode);
+            if let Some((_, tools)) = tools {
+                let desk = self.desk(&before, String::new(), Stop::default());
+                tools.iter().for_each(|group| group.left(&desk));
+            }
+        }
+        if !talk.made.iter().any(|made| made.mode == mode) {
+            talk.made.push(setup.clone());
+        }
+        Ok(setup)
+    }
+
+    fn desk(&self, setup: &Setup, request: String, stop: Stop) -> Desk {
+        Desk {
+            toolbox: self.toolbox.clone(),
+            place: self.place.clone(),
+            values: setup.values.clone(),
+            limits: setup.limits.clone(),
+            channel: self.front.channel(),
+            offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
+            version: self.version.into(),
+            request,
+            stop,
+        }
+    }
+
+    /// The tools of a mode, for a conversation in a session. They go on with what those of the other mode
+    /// know.
+    fn tools(&self, talk: &mut Talk, setup: &Setup) -> Tools {
+        let at = talk.tools.iter().position(|(mode, _)| *mode == setup.mode);
+        let mut tools = match at {
+            Some(at) => talk.tools.remove(at).1,
+            None => {
+                let session = &talk.conversation.session;
+                let name = if session.is_empty() {
+                    random::<8>()
+                } else {
+                    session.clone()
+                };
+                (self.groups)(&setup.values, self.place, &name)
+            }
+        };
+        if let Some((_, before)) = talk.tools.first() {
+            go_on(&mut tools, before);
+        }
+        tools
+    }
+
+    fn keeps_transcripts(&self) -> bool {
+        self.settings["privacy"]["transcripts"] == true
+    }
+
+    fn session(&self, session: &str) -> Session {
+        let is_kept = self.keeps_transcripts() && !session.is_empty();
+        let state = Path::new(&self.place.state);
+        Session {
+            transcript: is_kept
+                .then(|| Transcript::on_pc(state, session, self.front.name()).ok())
+                .flatten(),
+            mode: Mutex::new(Mode::Normal),
+        }
+    }
+
+    fn audit<'a>(&self, request: String, hears: Option<&'a (dyn Fn(&Value) + Sync)>) -> Audit<'a> {
+        let tags = json!({"via": self.front.name(), "session": self.part});
+        Audit {
+            state: Path::new(&self.place.state).into(),
+            rules: rules(&self.settings["privacy"]),
+            tags: tags.as_object().cloned().unwrap_or_default(),
+            request,
+            hears,
+        }
+    }
+
+    fn log(&self, request: &str, session: &str) -> Option<log::Place> {
+        self.files.map(|files| {
             files.place(Labels {
-                request: request.clone(),
-                session: session.clone(),
+                request: request.into(),
+                session: session.into(),
                 channel: self.front.name().into(),
                 source: "typed".into(),
                 ..Labels::default()
             })
-        });
-        log::write_to(log.clone());
-        let mark = || {
-            mode::answering(self.place, &|| stop.is_set())
-                .ok()
-                .flatten()
+        })
+    }
+
+    /// Answers the words that the user typed.
+    pub fn answer(
+        &self,
+        talk: &mut Talk,
+        words: &str,
+        hears: &dyn Hears,
+        stop: &Stop,
+    ) -> Result<Reply, String> {
+        let recorded = |event: &Value| hears.recorded(event);
+        let audit = self.audit(random::<4>(), hears.records().then_some(&recorded));
+        log::write_to(self.log(&audit.request, ""));
+        let mark = Mark {
+            place: self.place,
+            stop,
+            audit: &audit,
+            held: Mutex::default(),
         };
-        let held = Mutex::new(mark());
-        // It may have changed until the request had its turn. From here on it stays.
-        let mode = self.modes.current();
-        let mut setup = if setup.mode == mode {
-            setup
-        } else {
-            self.setup(mode)?
-        };
-        let now = Mutex::new(setup.mode);
-        let state = Path::new(&self.place.state);
-        let keeps = Session {
-            transcript: is_kept
-                .then(|| Transcript::on_pc(state, &session, self.front.name()).ok())
-                .flatten(),
-            mode: &now,
-        };
-        let tags = json!({"via": self.front.name(), "session": self.part});
-        let audit = Audit {
-            state: state.into(),
-            rules: rules(&self.settings["privacy"]),
-            tags: tags.as_object().cloned().unwrap_or_default(),
-            request,
-            hears: None,
-        };
-        let mut before: Option<Turn> = None;
-        let mut earlier: Vec<Box<dyn Group>> = Vec::new();
+        mark.hold();
+        self.modes.rest(&|line| hears.says(line), &mark);
+        let when = today();
+        let mut before: Option<(Turn, Session)> = None;
         loop {
+            let setup = self.follow(talk)?;
             audit.record("request", json!({"text": words, "origin": OWN}));
-            if before.is_none() {
-                keeps.keep(|it| it.request(words, &[]));
-            }
-            let has_switched = before.is_some();
-            let mut turn = Turn::new(
-                Request {
-                    words: vec![words.into()],
-                    keeps: kept_of_outside(),
-                    ..Request::default()
-                },
-                &setup.limits,
-                Remembered::default(),
-            );
-            if let Some(before) = before.take() {
-                turn.go_on_from(before);
-            }
-            let desk = Desk {
-                toolbox: self.toolbox.clone(),
-                place: self.place.clone(),
-                values: setup.values.clone(),
-                limits: setup.limits.clone(),
-                channel: self.front.channel(),
-                offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
-                version: self.version.into(),
-                request: audit.request.clone(),
-                stop: stop.within(),
+            let (before_it, keeps) = match before.take() {
+                Some((turn, keeps)) => (Some(turn), keeps),
+                None => (None, self.opened(talk, words, &audit, &setup)),
             };
-            let mut groups = (self.groups)(&setup.values, self.place, &session);
-            go_on(&mut groups, &earlier);
-            groups.iter().for_each(|group| group.heard(words));
-            let rules = Rules::of(&Value::Object(setup.values.clone()), self.place)
-                .map_err(|error| error.to_string())?;
-            let model = (self.models)(&setup, &audit.request)?;
-            let switch = |to: &str| {
-                let to = if to == "coding" {
-                    Mode::Coding
-                } else {
-                    Mode::Normal
-                };
-                let hold = |new| *held.lock().unwrap_or_else(PoisonError::into_inner) = new;
-                hold(None); // the request's own mark would refuse its switch
-                let done = self.modes.switch(to, &|| hold(mark()));
-                if held
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .is_none()
-                {
-                    hold(mark());
-                }
-                done
-            };
-            let works = Works {
-                calls: Calls {
-                    setup: &setup,
-                    groups: &groups,
-                    desk: &desk,
-                    rules: &rules,
-                    audit: &audit,
-                    switch: &switch,
-                    has_switched,
-                },
-                model: &*model,
+            keeps.is_in(setup.mode);
+            log::write_to(self.log(&audit.request, &talk.conversation.session));
+            let asked = Words { words, when };
+            let tools = self.tools(talk, &setup);
+            let round = Round {
+                jarvis: self,
+                setup: &setup,
+                tools: &tools,
+                audit: &audit,
+                keeps: &keeps,
                 hears,
-                keeps: Some(&keeps),
-                log: log.clone(),
+                stop,
+                mark: &mark,
             };
-            let start = self.start(&works, &mut turn, &session, words);
-            let ended = if stop.is_set() {
-                None
-            } else {
-                Some(works.run(&mut turn, start))
-            };
-            if let Some(to) = ended
-                .as_ref()
-                .map(|it| &*it.switched)
-                .filter(|to| !to.is_empty())
-            {
-                let to = if to == "coding" {
-                    Mode::Coding
-                } else {
-                    Mode::Normal
-                };
-                *now.lock().unwrap_or_else(PoisonError::into_inner) = to;
-                before = Some(turn);
-                earlier = groups;
-                setup = self.setup(to)?;
-                continue;
+            let done = round.answer(talk, &asked, before_it);
+            talk.tools.push((setup.mode, tools));
+            match done? {
+                Came::Over(reply, turn) => {
+                    if turn.forgets {
+                        self.forgets(talk, &audit);
+                    }
+                    self.modes.used();
+                    return Ok(reply);
+                }
+                Came::Switched(turn) => before = Some((*turn, keeps)),
             }
-            let text = ending(ended, &mut turn, &works, stop);
-            let took = turn.started.elapsed();
-            let seconds: f64 = format!("{:.2}", took.as_secs_f64())
-                .parse()
-                .unwrap_or_default();
-            let mut line = json!({"text": text, "seconds": seconds});
-            if turn.is_stopped {
-                line["stopped"] = true.into();
-            }
-            if turn.rate > 0.0 {
-                line["rate"] = format!("{:.1}", turn.rate)
-                    .parse::<f64>()
-                    .unwrap_or_default()
-                    .into();
-            }
-            audit.record("reply", line);
-            keeps.keep(|it| it.reply_of(&text, took, turn.is_stopped));
-            if turn.forgets {
-                // Nothing follows it here. What is kept says so all the same.
-                keeps.keep(Transcript::cleared);
-                audit.record("memory_cleared", json!({}));
-            }
-            self.modes.used();
-            return Ok(Reply {
-                text,
-                outcome: endings::outcome(&turn),
-            });
         }
     }
 
-    /// What the engine is given of it.
-    fn start(&self, works: &Works<'_>, turn: &mut Turn, session: &str, words: &str) -> Value {
-        let setup = works.calls.setup;
-        let today = jiff::ZonedDateTime::now().date();
-        let instructions =
-            setup.instructions(self.place, today) + &setup.earlier(self.place, session);
-        let persona = Path::new(&self.place.state).join("persona.json");
-        let language = notes::language(&persona);
-        let mut parts = vec![json!({"text": words, "origin": "user"})];
-        let found = recalled(works, turn, words, &language);
-        if !found.is_empty() {
-            parts.push(json!({"text": found, "origin": "own"}));
+    /// Brings a conversation up to date for a request, and keeps the request in its session.
+    fn opened(&self, talk: &mut Talk, words: &str, audit: &Audit<'_>, setup: &Setup) -> Session {
+        if talk.expire() {
+            self.reset(talk);
+            audit.record("memory_expired", json!({}));
         }
-        let budget = for_memory(&setup.limits, &instructions, &setup.tools, 1.0);
-        let before = Before {
-            budget,
-            ratio: 1.0,
-            ..Before::default()
+        let session = &mut talk.conversation.session;
+        if self.keeps_transcripts() && session.is_empty() {
+            *session = new_session().unwrap_or_default();
+        }
+        // It stays as it is while the conversation goes on, so that what the server read stays right.
+        let is_known = |known: &(String, String)| known.0 == *session;
+        if !talk.earlier.as_ref().is_some_and(is_known) {
+            talk.earlier = Some((session.clone(), setup.earlier(self.place, session)));
+        }
+        let keeps = self.session(session);
+        keeps.keep(|it| it.request(words, &[]));
+        keeps
+    }
+}
+
+/// What the user asks, and when they did.
+struct Words<'a> {
+    words: &'a str,
+    when: f64,
+}
+
+/// The mark that a request is being answered, which no change of the mode cuts.
+pub struct Mark<'a> {
+    place: &'a Place,
+    stop: &'a Stop,
+    /// Of the request.
+    pub(crate) audit: &'a Audit<'a>,
+    held: Mutex<Option<mode::Held>>,
+}
+
+impl Mark<'_> {
+    fn held(&self) -> MutexGuard<'_, Option<mode::Held>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn hold(&self) {
+        let mut held = self.held();
+        if held.is_none() {
+            let mark = mode::answering(self.place, &|| self.stop.is_set());
+            *held = mark.ok().flatten();
+        }
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stop.is_set()
+    }
+
+    /// For a change of the mode that the request itself asked for.
+    pub fn let_go(&self) {
+        *self.held() = None;
+    }
+}
+
+/// How the answer in one mode ended.
+enum Came {
+    Over(Reply, Box<Turn>),
+    /// It is to be answered in another mode.
+    Switched(Box<Turn>),
+}
+
+/// A request as one mode answers it.
+struct Round<'a> {
+    jarvis: &'a Jarvis<'a>,
+    setup: &'a Setup,
+    tools: &'a Tools,
+    audit: &'a Audit<'a>,
+    keeps: &'a Session,
+    hears: &'a dyn Hears,
+    stop: &'a Stop,
+    mark: &'a Mark<'a>,
+}
+
+impl Round<'_> {
+    fn answer(
+        &self,
+        talk: &mut Talk,
+        asked: &Words<'_>,
+        before: Option<Turn>,
+    ) -> Result<Came, String> {
+        let (jarvis, setup) = (self.jarvis, self.setup);
+        let desk = jarvis.desk(setup, self.audit.request.clone(), self.stop.within());
+        self.tools.iter().for_each(|group| group.heard(asked.words));
+        let rules = Rules::of(&Value::Object(setup.values.clone()), jarvis.place)
+            .map_err(|error| error.to_string())?;
+        let model = (jarvis.models)(setup, &self.audit.request)?;
+        let instructions = self.instructions(talk);
+        talk.fixed = fixed(&instructions, &setup.tools);
+        talk.makes_room(&setup.limits);
+        let seen = talk.conversation.fitted();
+        let has_switched = before.is_some();
+        let mut turn = self.begun(talk, asked, before, &seen, &rules);
+        let switch = |to: &str| {
+            let to = if to == "coding" {
+                Mode::Coding
+            } else {
+                Mode::Normal
+            };
+            self.mark.let_go();
+            let tell = |line: &str| self.hears.says(line);
+            let done = jarvis.modes.switch(to, &tell, self.mark);
+            self.mark.hold();
+            done
         };
+        let works = Works {
+            calls: Calls {
+                setup,
+                groups: self.tools,
+                desk: &desk,
+                rules: &rules,
+                audit: self.audit,
+                switch: &switch,
+                has_switched,
+            },
+            model: &*model,
+            hears: self.hears,
+            keeps: Some(self.keeps),
+            log: log::place(),
+        };
+        let start = self.start(&works, &mut turn, &seen, talk, asked, instructions);
+        let mut ended = if self.stop.is_set() {
+            None
+        } else {
+            Some(works.run(&mut turn, start))
+        };
+        talk.learns(&turn);
+        if ended.as_ref().is_some_and(|it| !it.switched.is_empty()) {
+            return Ok(Came::Switched(turn.into()));
+        }
+        if let Some(finish) = ended.as_mut().and_then(|it| it.finish.as_mut()) {
+            turn.work = match finish["turn"]["work"].take() {
+                Value::Array(work) => work,
+                _ => Vec::new(),
+            };
+            let chat = &finish["chat"]["data"];
+            if setup.limits.is_routed {
+                let loaded = chat["groups"].as_array().into_iter().flatten();
+                let loaded = loaded.filter_map(Value::as_str).map(str::to_owned);
+                turn.loaded = loaded.collect();
+            }
+            talk.folded(chat, &seen);
+        }
+        let text = self.ending(ended, &mut turn, talk, &seen);
+        self.close(talk, asked, &text, &mut turn);
+        if turn.has_answered {
+            let fits = Fits {
+                model: &*model,
+                limits: &setup.limits,
+                audit: self.audit,
+                stop: self.stop,
+            };
+            if let Some(line) = fits.fit(talk) {
+                self.hears.condensed(&line);
+            }
+        }
+        let outcome = endings::outcome(&turn);
+        Ok(Came::Over(Reply { text, outcome }, turn.into()))
+    }
+
+    /// The prompt with all that follows it.
+    fn instructions(&self, talk: &Talk) -> String {
+        let earlier = talk.earlier.as_ref().map_or("", |(_, earlier)| earlier);
+        let today = jiff::ZonedDateTime::now().date();
+        let place = self.jarvis.place;
+        self.setup.instructions(place, today) + earlier
+    }
+
+    /// The request as it begins, with what the conversation before it brings into it.
+    fn begun(
+        &self,
+        talk: &mut Talk,
+        asked: &Words<'_>,
+        before: Option<Turn>,
+        seen: &Conversation,
+        rules: &Rules,
+    ) -> Turn {
+        let limits = &self.setup.limits;
+        let messages = seen.messages();
+        let request = Request {
+            words: vec![asked.words.into()],
+            keeps: kept_of_outside(),
+            ..Request::default()
+        };
+        let mut turn = Turn::new(request, limits, remembered(&messages, rules));
+        turn.introduced = std::mem::take(&mut talk.introduced);
+        Arc::make_mut(&mut turn.given).remembered = given(&messages, self.tools);
+        if let Some(before) = before {
+            turn.go_on_from(before);
+        }
+        if !messages.is_empty() {
+            note(turn.request(), &talk.conversation);
+            if limits.is_routed {
+                let groups = groups(&self.setup.tools);
+                let is_there = |name: &&String| groups.iter().any(|group| group.name == **name);
+                turn.loaded = talk.loaded.iter().filter(is_there).cloned().collect();
+            }
+            if !turn.loaded.is_empty() {
+                self.audit
+                    .record("tools_kept", json!({"groups": turn.loaded}));
+            }
+        }
+        turn
+    }
+
+    /// What the engine is given of it.
+    fn start(
+        &self,
+        works: &Works<'_>,
+        turn: &mut Turn,
+        seen: &Conversation,
+        talk: &Talk,
+        asked: &Words<'_>,
+        instructions: String,
+    ) -> Value {
+        let persona = Path::new(&self.jarvis.place.state).join("persona.json");
+        let language = notes::language(&persona);
+        let mut parts = vec![json!({"text": asked.words, "origin": "user"})];
+        let beside = recalled(works, turn, asked.words, &language);
+        let beside = beside.trim_matches('\n');
+        if !beside.trim().is_empty() {
+            parts.push(json!({"text": beside, "origin": "own"}));
+        }
+        let before = Before {
+            turns: seen.turns.iter().map(Exchange::told).collect(),
+            summary: seen.summary.clone(),
+            is_summary_outside: seen.is_summary_outside,
+            is_summary_private: seen.is_summary_private,
+            budget: seen.budget,
+            cost: seen.cost(),
+            groups: turn.loaded.clone(),
+            ratio: talk.ratio,
+        };
+        let session = &talk.conversation.session;
+        let is_kept = self.jarvis.keeps_transcripts() && !session.is_empty();
         let asked = Asked {
-            request: &works.calls.audit.request,
-            session: (!session.is_empty()).then_some(session),
+            request: &self.audit.request,
+            session: is_kept.then_some(session),
             parts,
             pictures: Vec::new(),
             instructions,
             language: &language,
             is_heard: false,
             seconds: turn.left(),
+            thinking: turn.thinking.as_ref(),
         };
-        setup.start(&before, asked)
+        self.setup.start(&before, asked)
+    }
+
+    /// Remembers a request that ended, and keeps its reply. One that the model never answered is not
+    /// remembered.
+    fn close(&self, talk: &mut Talk, asked: &Words<'_>, text: &str, turn: &mut Turn) {
+        let took = turn.started.elapsed();
+        talk.introduced = std::mem::take(&mut turn.introduced);
+        turn.work = if self.setup.limits.keeps_work {
+            kept(std::mem::take(&mut turn.work))
+        } else {
+            Vec::new()
+        };
+        if turn.has_answered || !turn.has_failed {
+            talk.remember(
+                asked.words.into(),
+                as_said(text, turn.is_stopped),
+                turn,
+                asked.when,
+            );
+            talk.loaded.clone_from(&turn.loaded);
+        }
+        let digits = |value: f64, places: usize| -> Value {
+            let value: f64 = format!("{value:.places$}").parse().unwrap_or_default();
+            value.into()
+        };
+        let mut line = json!({"text": text, "seconds": digits(took.as_secs_f64(), 2)});
+        if turn.is_stopped {
+            line["stopped"] = true.into();
+        }
+        if turn.rate > 0.0 {
+            line["rate"] = digits(turn.rate, 1);
+        }
+        self.audit.record("reply", line);
+        self.keeps
+            .keep(|it| it.reply_of(text, took, turn.is_stopped));
+    }
+
+    /// The words that a request ends with (`_ended` and `_lost` of `engineagent.py`).
+    fn ending(
+        &self,
+        ended: Option<Ended>,
+        turn: &mut Turn,
+        talk: &mut Talk,
+        seen: &Conversation,
+    ) -> String {
+        let stopped = |turn: &mut Turn| {
+            turn.is_stopped = true;
+            if self.hears.drafts() {
+                endings::stopped(turn)
+            } else {
+                String::new()
+            }
+        };
+        let Some(ended) = ended else {
+            return stopped(turn);
+        };
+        let Some(finish) = ended.finish else {
+            log::Event::new(
+                log::Level::Error,
+                "engine.lost",
+                "The engine ended without an answer, or did not stop",
+            )
+            .write();
+            self.audit.record("engine_lost", json!({"started": true}));
+            return match () {
+                () if self.stop.is_set() => stopped(turn),
+                () if ended.is_late => endings::out_of_time(turn),
+                () => endings::lost(turn),
+            };
+        };
+        let text = |name: &str| finish[name].as_str().unwrap_or_default();
+        if text("outcome") == "completed" {
+            let reply = text("reply");
+            let clean = reply.replace(endings::mark(), "");
+            let reply = if clean.trim().is_empty() {
+                reply
+            } else {
+                clean.trim()
+            };
+            return match &ended.again {
+                Some(args) => repeated(args, reply),
+                None => reply.into(),
+            };
+        }
+        if self.stop.is_set()
+            || (!ended.is_late && [text("outcome"), text("code")].contains(&"stopped"))
+        {
+            // What was shown of the reply may repeat words from outside, too.
+            let kept = &finish["turn"];
+            let shown = kept["reply"].as_str().filter(|_| kept["spoken"] == true);
+            let shown = shown.unwrap_or_default();
+            turn.has_written |= !shown.is_empty();
+            let words = stopped(turn);
+            return if shown.is_empty() {
+                words
+            } else {
+                shown.into()
+            };
+        }
+        if ended.is_late {
+            return endings::out_of_time(turn);
+        }
+        let with = (&self.setup.limits, self.audit);
+        match &ended.failure {
+            Some(why) => endings::failed(turn, why, self.audit, |turn, counted| {
+                talk.overflowed(turn, counted, seen, with)
+            }),
+            None => endings::without_answer(turn, text("code"), self.audit),
+        }
     }
 }
 
@@ -396,11 +763,7 @@ fn recalled(works: &Works<'_>, turn: &mut Turn, words: &str, language: &str) -> 
         log::Event::new(log::Level::Warning, "agent.memory.unread", line).write();
         return String::new();
     };
-    let text = found["text"]
-        .as_str()
-        .unwrap_or_default()
-        .trim_matches('\n')
-        .to_owned();
+    let text = found["text"].as_str().unwrap_or_default().to_owned();
     if text.is_empty() {
         return text;
     }
@@ -412,72 +775,10 @@ fn recalled(works: &Works<'_>, turn: &mut Turn, words: &str, language: &str) -> 
         }
         let request = turn.request();
         request.private = true;
-        request.outside.insert(FROM_BEFORE.into());
-        request
-            .first_outside
-            .get_or_insert_with(|| FROM_BEFORE.into());
+        saw(request, FROM_BEFORE);
     }
     audit.record("memory_recall", line);
     text
-}
-
-/// The words that a request ends with (`_ended` and `_lost` of `engineagent.py`).
-fn ending(
-    ended: Option<crate::run::Ended>,
-    turn: &mut Turn,
-    works: &Works<'_>,
-    stop: &Stop,
-) -> String {
-    let stopped = |turn: &mut Turn| {
-        turn.is_stopped = true;
-        if works.hears.drafts() {
-            endings::stopped(turn)
-        } else {
-            String::new()
-        }
-    };
-    let Some(ended) = ended else {
-        return stopped(turn);
-    };
-    let audit = works.calls.audit;
-    let Some(finish) = ended.finish else {
-        log::Event::new(
-            log::Level::Error,
-            "engine.lost",
-            "The engine ended without an answer, or did not stop",
-        )
-        .write();
-        audit.record("engine_lost", json!({"started": true}));
-        return match () {
-            () if stop.is_set() => stopped(turn),
-            () if ended.is_late => endings::out_of_time(turn),
-            () => endings::lost(turn),
-        };
-    };
-    let text = |name: &str| finish[name].as_str().unwrap_or_default();
-    if text("outcome") == "completed" {
-        let reply = text("reply");
-        let clean = reply.replace(endings::mark(), "");
-        let reply = if clean.trim().is_empty() {
-            reply
-        } else {
-            clean.trim()
-        };
-        return match &ended.again {
-            Some(args) => repeated(args, reply),
-            None => reply.into(),
-        };
-    }
-    if stop.is_set() {
-        return stopped(turn);
-    }
-    if ended.is_late {
-        return endings::out_of_time(turn);
-    }
-    match &ended.failure {
-        Some(why) => endings::failed(turn, why, &works.calls.setup.limits, audit),
-        None => endings::without_answer(turn, text("code"), audit),
-    }
 }
 
 /// A reply as often as the user asked for it, or as often as fits.

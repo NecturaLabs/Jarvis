@@ -66,6 +66,13 @@ pub fn said(name: &str) -> &'static str {
     SAID[name].as_str().unwrap_or_default()
 }
 
+/// What the conversation of the voice and the chat says of how a turn was asked and answered.
+pub(crate) fn marks() -> impl Iterator<Item = &'static str> {
+    let marks = ["answered", "asked"].map(|marks| SAID[marks].as_object());
+    let marks = marks.into_iter().flatten().flat_map(Map::values);
+    marks.filter_map(Value::as_str)
+}
+
 fn inert(text: &str) -> String {
     text.replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -374,6 +381,15 @@ impl Conversation {
 
     pub fn cost(&self) -> u64 {
         self.messages().iter().map(cost).sum()
+    }
+
+    /// What of it fits, and it stays as it is.
+    pub fn fitted(&self) -> Self {
+        let mut fitted = self.clone();
+        if fitted.is_over() {
+            fitted.drop_to_fit(false);
+        }
+        fitted
     }
 
     pub fn is_over(&self) -> bool {

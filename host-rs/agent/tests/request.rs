@@ -13,10 +13,12 @@ use std::{
 use home::{Home, Nowhere};
 use jarvis_agent::{
     groups,
-    request::{Jarvis, Modes, Reply},
+    request::{Jarvis, Mark, Modes, Reply},
     run::Hears,
-    tool::{Done, Group},
+    talk::Talk,
+    tool::{Asked, Done, Failed, Group},
 };
+use jarvis_gate::{Args, OwnerOnly};
 use jarvis_model::fault::Kind;
 use jarvis_operations::Front;
 use jarvis_services::{Mode, Place, mode};
@@ -65,11 +67,11 @@ impl Modes for Changes<'_> {
         *self.1.lock().unwrap()
     }
 
-    fn switch(&self, to: Mode, held: &dyn Fn()) -> Result<(), String> {
+    fn switch(&self, to: Mode, _: &dyn Fn(&str), mark: &Mark<'_>) -> Result<(), String> {
         let nobody = mode::nobody_answering(self.0).unwrap();
         drop(nobody.expect("the request kept its mark"));
         *self.1.lock().unwrap() = to;
-        held();
+        mark.hold();
         assert!(mode::nobody_answering(self.0).unwrap().is_none());
         Ok(())
     }
@@ -140,8 +142,8 @@ fn ask_with(
         modes: &Changes(&home.place, Mutex::new(now)),
         files: None,
     };
-    let setup = jarvis.setup(Mode::Normal).unwrap();
-    let reply = jarvis.answer(words, setup, &Quiet, stop).unwrap();
+    let mut talk = jarvis.talk().unwrap();
+    let reply = jarvis.answer(&mut talk, words, &Quiet, stop).unwrap();
     // The mark is gone with the request.
     assert!(mode::nobody_answering(&home.place).unwrap().is_some());
     let state = Path::new(&home.place.state);
@@ -516,4 +518,212 @@ fn a_request_that_read_much_still_knows_what_no_page_named() {
         "{:?}",
         after.events()
     );
+}
+
+/// What a conversation looked up on the web goes with it, and not when it goes on in another mode. That of
+/// another conversation stays.
+#[test]
+fn the_web_forgets_a_conversation_that_is_over() {
+    let home = Home::new(SETTINGS);
+    let look = || calls(&[("weather", json!({"place": "Elsewhere"}))]);
+    let answers: Vec<Answers> = vec![
+        look(),
+        replies("No."),
+        look(),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        look(),
+        replies("Not here."),
+    ];
+    let model = Arc::new(Scripted {
+        answers: Mutex::new(answers.into()),
+        asked: Mutex::default(),
+        is_loaded: Some(true),
+    });
+    let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+    let toolbox = Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap());
+    let settings = home.place.settings().unwrap().values;
+    let jarvis = Jarvis {
+        front: Front::Voice,
+        place: &home.place,
+        settings: &settings,
+        version: "1",
+        part: "part".into(),
+        toolbox: toolbox.clone(),
+        groups: groups::all,
+        models: &move |_, _| Ok(Box::new(model.clone())),
+        modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
+        files: None,
+    };
+    let of_the_web = || {
+        let mut names = toolbox.remembers();
+        names.retain(|name| name.starts_with("web-"));
+        names
+    };
+    let [mut other, mut talk] = [(); 2].map(|()| jarvis.talk().unwrap());
+    let answer = |talk: &mut Talk| jarvis.answer(talk, "Mild?", &Quiet, &Stop::default());
+    answer(&mut other).unwrap();
+    let others = of_the_web();
+    assert_eq!(others.len(), 1);
+    answer(&mut talk).unwrap(); // it changes the mode on the way
+    assert_eq!(of_the_web().len(), 2);
+    jarvis.forget(&mut talk);
+    assert_eq!(of_the_web(), others);
+}
+
+/// Several requests of one conversation, and what the audit log then holds.
+fn chat(home: &Home, groups: Groups, requests: &[&str], answers: Vec<Answers>) -> Vec<Value> {
+    let model = Arc::new(Scripted {
+        answers: Mutex::new(answers.into()),
+        asked: Mutex::default(),
+        is_loaded: Some(true),
+    });
+    let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+    let settings = home.place.settings().unwrap().values;
+    let jarvis = Jarvis {
+        front: Front::Voice,
+        place: &home.place,
+        settings: &settings,
+        version: "1",
+        part: "part".into(),
+        toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
+        groups,
+        models: &move |_, _| Ok(Box::new(model.clone())),
+        modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
+        files: None,
+    };
+    let mut talk = jarvis.talk().unwrap();
+    for words in requests {
+        let stop = Stop::default();
+        jarvis.answer(&mut talk, words, &Quiet, &stop).unwrap();
+    }
+    lines(Path::new(&home.place.state)).unwrap()
+}
+
+/// Does what is only for the user's own request.
+struct Own;
+
+impl Group for Own {
+    fn has(&self, tool: &str) -> bool {
+        tool == "pc_shell"
+    }
+
+    fn prepare(&self, asked: &Asked<'_>) -> Result<Args, Failed> {
+        let rule = OwnerOnly {
+            action: "run a command".into(),
+            allow_delegated: false,
+            allow_scheduled: false,
+            allow_overlap: false,
+            allowed_outside: Some(Vec::new()),
+        };
+        asked.moment.allows(&rule)?;
+        Ok(asked.args.clone())
+    }
+
+    fn run(&self, _: &Asked<'_>) -> Result<Done, Failed> {
+        Ok(Done::of("Done."))
+    }
+}
+
+fn own(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box<dyn Group>> {
+    let mut all: Vec<Box<dyn Group>> = vec![Box::new(Own)];
+    all.extend(tools(values, place, session));
+    all
+}
+
+/// What an earlier request read counts for a later one until the conversation is forgotten: no command runs
+/// that the user did not give. Anything else does, also with a name that only that text had.
+#[test]
+fn a_later_request_is_held_to_what_an_earlier_one_read() {
+    let play = || {
+        calls(&[(
+            "spotify_play",
+            json!({"query": "the gloomy quince", "kind": "track"}),
+        )])
+    };
+    let runs = || calls(&[("pc_shell", json!({"command": "touch quince"}))]);
+    let ran = "tool_call tool_result";
+    let answers = |first: Vec<Answers>| {
+        let rest = [play(), runs(), replies("So.")];
+        first.into_iter().chain(rest).collect()
+    };
+    for (first, on_shell) in [
+        (vec![replies("I do not know.")], ran),
+        (
+            vec![calls(&[("weather", json!({}))]), replies("It is mild.")],
+            "tool_failed tool_call",
+        ),
+    ] {
+        let home = Home::new(&format!("{SETTINGS}[shell]\nenabled = true\n"));
+        let requests = [
+            "How is it out there?",
+            "Play what suits it, and do the rest.",
+        ];
+        let audit = chat(&home, own, &requests, answers(first));
+        let events = |op: &str| {
+            let of_it = audit.iter().filter(|line| line["op"] == op);
+            let events = of_it.map(|line| line["event"].as_str().unwrap());
+            events.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(
+            [events("spotify_play"), events("pc_shell")],
+            [ran, on_shell]
+        );
+    }
+}
+
+/// What the gate is told of outside text at each call of the weather.
+static MARKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn marks(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+    vec![Box::new(Script(Box::new(|asked| {
+        let request = &asked.moment.request;
+        if asked.tool.name == "weather" {
+            let marks: Vec<_> = request.outside.iter().map(String::as_str).collect();
+            let private = if request.private { " private" } else { "" };
+            MARKS.lock().unwrap().push(marks.join(" ") + private);
+            return Ok(Done::of("Mild."));
+        }
+        Ok(Done {
+            origin: "file".into(),
+            looks: vec![("b.png".into(), "data:image/png;base64,AA==".into())],
+            ..Done::of("A picture.")
+        })
+    })))]
+}
+
+/// The gate decides by these marks what a request may do.
+#[test]
+fn a_request_knows_what_it_and_the_conversation_read_from_outside() {
+    let weather = || calls(&[("weather", json!({}))]);
+    let file = || calls(&[("read_file", json!({"path": "~/b.png"}))]);
+    let sees = format!(
+        "{SETTINGS}[strata]\nmode = \"remote\"\nurl = \"http://127.0.0.1:1\"\nremote_pictures = true\n"
+    );
+    for (settings, told, later) in [
+        (
+            SETTINGS,
+            "file private",
+            "memory-own memory-private private",
+        ),
+        (
+            &*sees,
+            "file picture private",
+            "memory memory-private private",
+        ),
+    ] {
+        let home = Home::new(settings);
+        let answers = vec![
+            weather(),
+            replies("Mild."),
+            file(),
+            weather(),
+            replies("So."),
+            weather(),
+            replies("Ok."),
+        ];
+        let requests = ["What is it?", "Look.", "And now?"];
+        chat(&home, marks, &requests, answers);
+        let seen: Vec<_> = MARKS.lock().unwrap().drain(..).collect();
+        assert_eq!(seen, ["", told, later], "{settings}");
+    }
 }

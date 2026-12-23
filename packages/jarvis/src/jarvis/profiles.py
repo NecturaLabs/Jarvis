@@ -42,10 +42,7 @@ class BoundaryLike(Protocol):
 log = logging.getLogger(__name__)
 
 STRATA_KEY = "strata.env"  # the model server's key, which the sandbox needs to reach the server
-STALE = (
-    "Jarvis was switched to {chosen}, and this still runs in {running}. Ask again in a few "
-    "seconds, or open this window again."
-)
+STALE: str = contract.REPLIES["endings"]["stale"]
 
 
 def chosen() -> str:

@@ -7,6 +7,7 @@ use std::{
 };
 
 use jarvis_gate::{Args, Request};
+use serde_json::Value;
 
 use crate::{
     limits::{Limits, Thinking},
@@ -96,10 +97,17 @@ pub struct Turn {
     pub thought: String,
     /// How fast the model wrote last, in tokens a second. 0 where nobody looked.
     pub rate: f64,
+    /// Calls of the request before it went on in another mode, and whether one was to change something.
+    pub earlier: Vec<String>,
+    pub had_tried: bool,
+    /// The groups of tools that it asked for, or that the conversation used before.
+    pub loaded: Vec<String>,
+    /// The tools whose first note the conversation has had.
+    pub introduced: HashSet<String>,
     /// The conversation is to be forgotten once the request is over.
     pub forgets: bool,
-    /// Calls of the request before it went on in another mode.
-    pub earlier: Vec<String>,
+    /// The messages after the words of the request, as the model read them last.
+    pub work: Vec<Value>,
 }
 
 impl Turn {
@@ -151,8 +159,12 @@ impl Turn {
             has_failed: false,
             thought: String::new(),
             rate: 0.0,
-            forgets: false,
             earlier: Vec::new(),
+            had_tried: false,
+            loaded: Vec::new(),
+            introduced: HashSet::new(),
+            forgets: false,
+            work: Vec::new(),
         }
     }
 
@@ -162,9 +174,18 @@ impl Turn {
         self.request = before.request;
         self.outside = before.outside;
         self.looked = before.looked;
-        self.forgets = before.forgets;
         self.earlier = before.earlier;
         self.earlier.extend(before.actions);
+        self.had_tried = before.had_tried || before.has_tried;
+        self.introduced = before.introduced;
+        self.forgets = before.forgets;
+        // What it refused once, and what somebody gave it, counts for its messages to come.
+        (self.once, self.message, self.beside) = (before.once, before.message, before.beside);
+        let mut given = before.given;
+        Arc::make_mut(&mut given)
+            .remembered
+            .clone_from(&self.given.remembered);
+        self.given = given;
     }
 
     /// The request, to note something in it. Calls that run keep it as it was.
@@ -185,7 +206,7 @@ impl Turn {
             heard: self.heard.clone(),
             message: self.message,
             beside: self.beside,
-            has_acted: self.has_tried,
+            has_acted: self.had_tried || self.has_tried,
             until: self.started + self.limit,
             given: self.given.clone(),
             once: self.once.clone(),

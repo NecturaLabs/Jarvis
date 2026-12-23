@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::{groups::guides::library, limits::Limits, mode, prompt::Asks};
 
+#[derive(Clone)]
 pub struct Setup {
     pub front: Front,
     pub mode: Mode,
@@ -61,6 +62,14 @@ pub fn key(strata: &Strata, place: &Place) -> Result<String, String> {
             Err(said_of("no_api_key", &[path, command]))
         }
         Err(_) => Err(said_of("key_unread", &[path])),
+    }
+}
+
+/// The section of the settings with the limits of a front.
+pub(crate) fn section(front: Front) -> &'static str {
+    match front.channel() {
+        Channel::Voice => "agent",
+        Channel::Chat => "chat",
     }
 }
 
@@ -120,12 +129,8 @@ impl Setup {
             version,
         };
         let prompt = prompt.prompt();
-        let channel = match front.channel() {
-            Channel::Voice => "agent",
-            Channel::Chat => "chat",
-        };
         let empty = Map::new();
-        let section = values[channel].as_object().unwrap_or(&empty);
+        let section = values[section(front)].as_object().unwrap_or(&empty);
         Ok(Self {
             front,
             mode,

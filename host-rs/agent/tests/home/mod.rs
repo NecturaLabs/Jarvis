@@ -95,6 +95,7 @@ impl Home {
             language,
             is_heard: false,
             seconds: 0.2,
+            thinking: setup.limits.thinking.as_ref(),
         };
         setup.start(&before, asked)
     }

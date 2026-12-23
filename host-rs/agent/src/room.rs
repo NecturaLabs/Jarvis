@@ -66,11 +66,15 @@ pub fn window(limits: &Limits) -> u64 {
         .saturating_sub(MARGIN + limits.answer_tokens())
 }
 
-/// The tokens for the conversation beside these `instructions` and `tools`, when the server counts
-/// `ratio` for each that is counted here.
-pub fn for_memory(limits: &Limits, instructions: &str, tools: &[Operation], ratio: f64) -> u64 {
+/// The tokens of what each request of a conversation begins with.
+pub fn fixed(instructions: &str, tools: &[Operation]) -> u64 {
     let schemas: Value = tools.iter().map(Operation::schema).collect();
-    let fixed = tokens(instructions) + tokens(&dumps(&schemas));
+    tokens(instructions) + tokens(&dumps(&schemas))
+}
+
+/// The tokens for the conversation beside so many `fixed` ones, when the server counts `ratio` for each
+/// that is counted here.
+pub fn for_memory(limits: &Limits, fixed: u64, ratio: f64) -> u64 {
     let counted = |tokens: u64| (tokens as f64 / ratio) as u64;
     let room = counted(window(limits)).saturating_sub(fixed + RESULTS * of(limits.tool_text_chars));
     limits

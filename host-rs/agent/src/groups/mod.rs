@@ -46,7 +46,7 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(screen::Screen::default()),
         Box::new(sound::Sound),
         Box::new(documents::Documents::new(values, place)),
-        Box::new(spotify::Music::new(values, place, session)),
+        Box::new(spotify::Music::new(values, place)),
         Box::new(web::Web(links.clone())),
         Box::new(media::Videos::new(values, place, links.clone())),
         Box::new(browser::Browsing::new(values, place, links)),
