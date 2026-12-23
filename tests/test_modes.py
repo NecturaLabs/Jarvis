@@ -251,6 +251,18 @@ def test_a_mode_file_of_the_format_before_versions_still_loads() -> None:
     assert modes.read_state() == modes.State("coding", "model", 5.0, {"coding": 12.0})
 
 
+def _noting(note: Callable[[int], None]) -> Callable[[Path], int]:
+    """Return what opens a lock's file as `modes` does, and notes each one."""
+    opens = modes._open_lock
+
+    def open_lock(path: Path) -> int:
+        fd = opens(path)
+        note(fd)
+        return fd
+
+    return open_lock
+
+
 def test_a_mark_that_cannot_be_taken_leaves_no_file_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -258,11 +270,6 @@ def test_a_mark_that_cannot_be_taken_leaves_no_file_open(
     closed: list[int] = []
     opened: list[int] = []
     real_close = os.close
-    real_open = modes._open_lock
-
-    def open_lock(path: Path) -> int:
-        opened.append(real_open(path))
-        return opened[-1]
 
     def close(fd: int) -> None:
         closed.append(fd)
@@ -273,7 +280,7 @@ def test_a_mark_that_cannot_be_taken_leaves_no_file_open(
         raise OSError(msg)
 
     monkeypatch.setattr(os, "close", close)
-    monkeypatch.setattr(modes, "_open_lock", open_lock)
+    monkeypatch.setattr(modes, "_open_lock", _noting(opened.append))
     assert posixutil.fcntl is not None
     monkeypatch.setattr(posixutil.fcntl, "flock", refuse)
     mark = modes.Answering()
@@ -292,15 +299,8 @@ def test_a_lock_is_let_go_at_once_while_a_program_is_being_started(
 ) -> None:
     # Until it runs, a program that another thread starts has every open file of this process.
     copies: list[int] = []
-    opens = modes._open_lock  # the file, to copy as a fork does
-
-    def open_lock(path: Path) -> int:
-        fd = opens(path)
-        copies.append(os.dup(fd))
-        return fd
-
     with monkeypatch.context() as patch:
-        patch.setattr(modes, "_open_lock", open_lock)
+        patch.setattr(modes, "_open_lock", _noting(lambda fd: copies.append(os.dup(fd))))
         with holds():
             pass
     try:
