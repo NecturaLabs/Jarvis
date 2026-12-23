@@ -403,9 +403,10 @@ def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Auth
         parser.error(str(exc))
     if not key:
         parser.error(_SAID["no_key"])
-    sweep(args.state_dir)  # pictures left waiting while the service was down
-    old = forgetting(cfg.logging.keep_days)
-    start_sweeper(args.state_dir / "profiles", threading.Event(), old)
+    if not args.behind:  # else the program does
+        sweep(args.state_dir)  # pictures left waiting while the service was down
+        old = forgetting(cfg.logging.keep_days)
+        start_sweeper(args.state_dir / "profiles", threading.Event(), old)
     usage = _usage(args, cfg, store)
     site = Site(
         origin,

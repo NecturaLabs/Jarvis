@@ -30,6 +30,7 @@ use tokio::{
 use crate::{
     THREADS, hold,
     link::{Hello, Link},
+    sweep,
 };
 
 /// What is made is for this user alone.
@@ -67,6 +68,9 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
             return ExitCode::from(code);
         }
     };
+    if sweep::begin(site.profiles.clone(), site.logs.clone()).is_err() {
+        return jarvis_program::failed("no thread to tidy up with");
+    }
     let logs = site.logs.place(Labels::default());
     write_all_to(Arc::new(move |line| {
         logs(line);

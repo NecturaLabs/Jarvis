@@ -32,6 +32,7 @@ from waiting import wait_until
 from jarvis import logfiles
 from jarvis.model import ModelError
 from jarvis.pictures import Picture
+from jarvis.transcript import Transcript, freeze_transcript
 from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.queue import queue_file
 from jarvis_host.webchat.store import Chats
@@ -395,24 +396,20 @@ def test_what_runs_and_waits_is_the_same_on_both(chats: tuple[Side, Side], tmp_p
 
 
 def test_a_compressed_transcript_is_ready_once_its_chat_is_opened(
-    chats: tuple[Side, Side], monkeypatch: pytest.MonkeyPatch
+    chats: tuple[Side, Side],
 ) -> None:
-    asked: list[tuple[str, str]] = []
-    from jarvis_host.webchat import run_control  # ruff: ignore[import-outside-top-level]
-
-    monkeypatch.setattr(
-        run_control,
-        "thaw_transcript",
-        lambda file: asked.append((file.name, logfiles.current()["account"])),
-    )
     rust = chats[1]
     folder = rust.site.root / "profiles" / rust.kept["tester profile"] / "state/jarvis/transcripts"
-    name = f"20260101-10101{QUIET[-1]}-abcdef.jsonl"
-    (folder / f"{name}.zst").write_bytes(b"compressed")
+    session = f"20260101-10101{QUIET[-1]}-abcdef"
+    Transcript(folder, "web").reply(session, "herons", seconds=1.0)
+    path = folder / f"{session}.jsonl"
+    whole = path.read_bytes()
+    assert freeze_transcript(path)
     rust.send(get(CHAT + SHORT, "tester")(rust))
-    assert asked == []
+    assert not path.exists()
     rust.send(get(CHAT + QUIET, "tester")(rust))
-    assert asked == [(name, rust.kept["tester profile"])]
+    assert path.read_bytes() == whole
+    assert not path.with_name(f"{path.name}.zst").exists()
 
 
 def _chosen(theme: str) -> dict[str, object]:

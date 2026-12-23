@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import certifi
 
-from jarvis import contract, logfiles
+from jarvis import contract
 from jarvis.config import SAVE_LOCK_WAIT_S, PersonaConfig, SpotifyConfig
 from jarvis.logline import event
 from jarvis_host import hostprogram
@@ -42,7 +42,6 @@ from jarvis_host.webchat import (
     front_reader,
     front_reply,
     maintenance,
-    run_control,
     site_api,
     steps,
     turn_front,
@@ -194,14 +193,6 @@ def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
     return can
 
 
-def _thaw(site: Site, question: dict[str, object]) -> bool:
-    """Restore a chat's transcript, ready for its next request."""
-    profile, request = str(question["profile"]), str(question["request"])
-    with logfiles.request_labels(channel="web", source="http", request=request, account=profile):
-        run_control.thaw(site.root / "profiles" / profile, str(question["session"]))
-    return True
-
-
 def _model_words(site: Site, question: dict[str, object]) -> dict[str, object]:
     """Return the model's name, and its own word for a thinking effort."""
     # The computer's look-ups are judged by these words of its user (ADR 0079). A question of the
@@ -259,7 +250,6 @@ def _speech(site: Site) -> dict[str, object] | None:
 ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "status": lambda site, _question: public_status(site.chat, closed=maintenance.on(site.root)),
     "abilities": _abilities,
-    "thaw": _thaw,
     "model": _model_words,
     "workspaces": lambda site, _question: site.chat.sandbox is not None,
     "workspace": _workspace,

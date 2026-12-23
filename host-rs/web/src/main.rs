@@ -27,6 +27,7 @@ mod speech;
 mod start;
 mod store;
 mod streams;
+mod sweep;
 mod tls;
 mod told;
 mod words;

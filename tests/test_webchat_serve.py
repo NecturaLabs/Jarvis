@@ -563,6 +563,25 @@ def _children(pid: int) -> list[int]:
     return sorted({int(child) for task in tasks for child in task.read_text("ascii").split()})
 
 
+def _tidies(pid: int) -> list[str]:
+    """What the threads that tidy up after a while are called."""
+    tasks = Path(f"/proc/{pid}/task").glob("*/comm")
+    names = (task.read_text("utf-8").strip() for task in tasks)
+    return [name for name in names if name in {"jarvis-sweep", "jarvis-webchat-"}]
+
+
+@needs_web
+@pytest.mark.parametrize("first", ["python", "rust"], ids=["Python alone", "the program first"])
+def test_one_of_the_two_tidies_up(site: Path, first: str) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    port = _free()
+    command = _by_python if first == "python" else _by_itself
+    with _running(command(*_options(site, port=port)), f":{port}") as server:
+        started = [server.pid, *_children(server.pid)]
+        assert len(started) > 1 or first == "python"
+        assert [pid for pid in started if _tidies(pid)] == [server.pid]
+
+
 def _refused(*options: str) -> tuple[int, str]:
     """Return how `jarvis-web serve` ends that must not serve, and its one line."""
     done = subprocess.run(

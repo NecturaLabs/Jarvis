@@ -12,7 +12,7 @@ use std::{
     io::ErrorKind,
     net::{Ipv4Addr, TcpListener, UdpSocket},
     os::fd::OwnedFd,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use jarvis_line::{LINE, filled};
@@ -68,6 +68,8 @@ pub struct Site {
     pub sockets: Vec<OwnedFd>,
     /// What is said once it serves.
     pub listening: String,
+    /// The folder with a folder for each account.
+    pub profiles: PathBuf,
     /// Where what it does is logged, by the settings.
     pub logs: LogFiles,
 }
@@ -152,6 +154,7 @@ pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
         hello,
         sockets,
         listening: said("listening", &about),
+        profiles: options.state.join("profiles"),
         logs,
     })
 }

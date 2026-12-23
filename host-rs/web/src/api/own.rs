@@ -78,7 +78,7 @@ impl Api {
             me["assistant"] = can["assistant"].clone();
             me["usage"] = self.usage_of(&user.profile)?;
             if let Some(chat) = query.first("chat") {
-                let chat = self.chat_of(asked, user, chat, query.is("paged", "1"))?;
+                let chat = self.chat_of(user, chat, query.is("paged", "1"))?;
                 me["active"] = chat.unwrap_or_default();
             }
         }

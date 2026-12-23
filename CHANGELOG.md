@@ -9,8 +9,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - Jarvis Web can start with its Rust program instead of Python: set `start = "rust"` under `[webchat]`. The program then
-  reads the settings, makes the files of accounts and trusts the certificate authorities of your system. It is off by
-  default.
+  reads the settings, makes the files of accounts, trusts the certificate authorities of your system, deletes recordings
+  that nobody sent and compresses quiet chats. It is off by default.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.

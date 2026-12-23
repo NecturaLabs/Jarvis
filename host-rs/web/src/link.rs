@@ -51,7 +51,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 20;
+pub const PROTOCOL: u32 = 21;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -173,12 +173,6 @@ pub enum Question<'a> {
     Abilities {
         profile: Option<&'a str>,
         opens: bool,
-    },
-    /// Restores a chat's transcript for its next request, which the log tells of `request`.
-    Thaw {
-        request: &'a str,
-        profile: &'a str,
-        session: &'a str,
     },
     /// Whether accounts have workspaces. The model server is not asked for that.
     Workspaces,
