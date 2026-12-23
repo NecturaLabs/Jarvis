@@ -15,6 +15,8 @@ const SLOW_DOWN_SECONDS: i64 = limit("device_code", "slow_down_s");
 pub const ACCESS_SECONDS: i64 = limit("device_code", "token_s");
 const REFRESH_SECONDS: i64 = limit("computer", "refresh_s");
 const IDLE_SECONDS: i64 = limit("computer", "idle_s");
+/// A computer is noted as seen no more often than this.
+const SEEN_SECONDS: i64 = limit("session", "seen_s");
 const MOST_PENDING: i64 = limit("device_code", "waiting");
 const MOST_COMPUTERS: i64 = limit("computer", "per_account");
 const WRONG_CODES: i64 = limit("device_code", "wrong");
@@ -56,6 +58,13 @@ impl Computer {
             "seen": self.seen,
         })
     }
+}
+
+/// A signed-in computer and whose it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Holder {
+    pub id: String,
+    pub profile: String,
 }
 
 /// A sign-in that waits for its code to be allowed.
@@ -115,6 +124,38 @@ impl Devices {
             .map(|started| {
                 started.map(|()| (device, format!("{}-{}", &letters[..4], &letters[4..])))
             })
+    }
+
+    /// The computer an access token belongs to, seen now.
+    pub fn check(&self, access: &str) -> anyhow::Result<Option<Holder>> {
+        if access.is_empty() {
+            return Ok(None);
+        }
+        let (token, now) = (hashed(access), now());
+        let found = self.0.read(|db| {
+            db.prepare_cached(
+                "SELECT c.id, c.profile, c.seen FROM access a JOIN computer c ON c.id = a.computer \
+                 WHERE a.token = ? AND a.expires > ? AND c.seen > ? AND c.refresh_expires > ?",
+            )?
+            .query_row(params![token, now, now - IDLE_SECONDS, now], |row| {
+                let holder = Holder {
+                    id: row.get(0)?,
+                    profile: row.get(1)?,
+                };
+                Ok((holder, row.get::<_, i64>(2)?))
+            })
+            .optional()
+        })?;
+        let Some((holder, seen)) = found else {
+            return Ok(None);
+        };
+        if now - seen >= SEEN_SECONDS {
+            self.0.change(|db| {
+                let sql = "UPDATE computer SET seen = ? WHERE id = ?";
+                db.execute(sql, params![now, holder.id])
+            })?;
+        }
+        Ok(Some(holder))
     }
 
     /// Answers a computer that asks whether its code was allowed.

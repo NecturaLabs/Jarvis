@@ -9,7 +9,6 @@ request never changes from one to the other while it runs.
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import threading
@@ -19,17 +18,18 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import config, logfiles
 from jarvis.audit import AuditLog
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import json_line, obj, objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
-from jarvis_host import hostprogram, toolprogram
+from jarvis_host import enginelink, hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import toolhost
+from jarvis_host.webchat import filterswitch, toolhost
+from jarvis_host.webchat.attachments import UNREAD_PICTURES, attachment_note
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
@@ -55,18 +55,13 @@ from jarvis_host.webchat.sandbox import (
     write_within,
 )
 from jarvis_host.webchat.site_tools import INCOMPLETE
+from jarvis_host.webchat.taskcheck import site_complete
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.videos import TurnVideos
 from jarvis_host.webchat.web_state import clean_web_state
+from jarvis_host.webchat.webconfig import apply_limits, effort_limits, workspace_limits
+from jarvis_host.webchat.webfilter import Asks, Checks, Judge
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
-from jarvis_host.webchat.worker import (
-    UNREAD_PICTURES,
-    apply_limits,
-    attachment_note,
-    effort_limits,
-    site_complete,
-    workspace_limits,
-)
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -110,6 +105,14 @@ def earlier(profile: Path, session: str) -> str:
     return index_note(checked(profile, transcript_folder(profile)), session).for_web().text
 
 
+@dataclass(slots=True)
+class _Program:
+    """The engine's file as it was last looked at, and why it cannot be used, or ""."""
+
+    file: tuple[int, ...] = ()
+    why: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class EngineSandbox:
     """Answers with the engine or, by the settings, with the Python worker of `python`."""
@@ -120,6 +123,12 @@ class EngineSandbox:
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
     tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
+    filters: Asks | None = None  # what judges requests to the web; none: `jarvis-tools`
+    looked: _Program = field(init=False)  # `with_engine` looked at it just before
+
+    def __post_init__(self) -> None:
+        """Remember the file the engine is started from now."""
+        object.__setattr__(self, "looked", _Program(hostprogram.as_it_is(self.program)))
 
     @property
     def workspaces(self) -> Workspaces:
@@ -155,7 +164,7 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume):
+        if not self.takes(profile.name, web_turn, resume) or not self.usable():
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -189,6 +198,19 @@ class EngineSandbox:
             model_wait=model_wait,
         )
 
+    def checks(self, own: OwnCalls, request: Request, wake: Callable[[], None]) -> Checks:
+        """Return what judges what a request of anybody but the owner sends to the web."""
+        program = self.filters or toolprogram.shared(toolprogram.chosen(self.tools))
+        judge = Judge(
+            program,
+            own.model,
+            own.turn,
+            lambda: "\n".join((request.typed, *request.steered)),
+            filterswitch.off,
+            request.cancelled,
+        )
+        return Checks(judge, wake)
+
     def tool_program(self) -> Path | None:
         """Return the program for the web look-ups, or None when Python makes them.
 
@@ -211,6 +233,16 @@ class EngineSandbox:
         tools.names = named(said.get("tools"))
         tools.acting = named(said.get("tools"), acting=True)
         return said
+
+    def usable(self) -> bool:
+        """Whether the engine can be started. It is looked at again when its file has changed."""
+        if (file := hostprogram.as_it_is(self.program)) != self.looked.file or not file:
+            why = enginelink.problem(self.program)
+            if why and why != self.looked.why:
+                shown = hostprogram.nameless(why, self.program)
+                log.error("The Rust engine does not answer: %s. The Python worker does.", shown)
+            self.looked.file, self.looked.why = file, why
+        return not self.looked.why
 
     def takes(
         self, profile: str, web_turn: WebTurn | None, resume: Mapping[str, object] | None
@@ -394,14 +426,26 @@ class _Run:
         process = self.process
         if process is None or process.stdin is None:
             return
-        line = json.dumps(message, ensure_ascii=False).encode() + b"\n"
+        line = json_line(message)
         with self._writing, contextlib.suppress(OSError, ValueError):
             if not write_within(process.stdin.fileno(), line, WRITE_S):
                 process.kill()
 
+    def _owner(self) -> bool:
+        turn = self.events.web_turn
+        return turn is not None and turn.web_owner
+
     def answer(self, message: Mapping[str, object]) -> None:
         """Send one line of this request."""
         self.write({"request": self.id, **message})
+
+    def _asking(
+        self, model: StrataModel, request: Request, bell: _Wake, relay: Callable[[], TurnRelay]
+    ) -> tuple[OwnCalls, Checks | None]:
+        """Return who asks the model, and what judges requests to the web but the owner's own."""
+        exact = replace(model, pin_prefix=False, on_answer=None)
+        own = OwnCalls(ModelCalls(exact, relay, self.answer, wake=bell.ring))
+        return own, None if self._owner() else self.sandbox.checks(own, request, bell.ring)
 
     def reply(
         self,
@@ -423,11 +467,13 @@ class _Run:
         shut = Shut.of(settings_of(self.profile).files.deny, workspace)
         start["shut"] = shut.told()
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+        bell = _Wake(wake)
+        own, checks = self._asking(model, request, bell, lambda: relay)
         with (
-            contextlib.closing(_Wake(wake)) as bell,
+            contextlib.closing(bell),
             self._records() as kept,
             prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
-            CommandNetwork(ready.shared, request),
+            CommandNetwork(ready.shared, request, checks.judge if checks else None) as network,
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
         ):
@@ -435,23 +481,16 @@ class _Run:
                 raise WorkspaceError
             self.process = process
             os.set_blocking(process.stdin.fileno(), False)
-            calls = ModelCalls(
-                replace(model, pin_prefix=False, on_answer=None),
-                lambda: relay,
-                self.answer,
-                wake=bell.ring,
-            )
-            own = OwnCalls(calls)
             limits = RequestLimits(
                 workspace, self.session, self.id, request, self.history, own, kept.checks
             )
-            tools = self._tools(workspace, own, limits, start, bell)
-            relay = TurnRelay(turns, lambda _go: calls.begin(), waiting=model_wait)
+            tools = self._tools(workspace, own, limits, start, checks)
+            relay = TurnRelay(turns, lambda _go: own.calls.begin(), waiting=model_wait)
             self.events.relay = relay
             lines = EngineLines(
                 self.id,
                 self.events,
-                calls,
+                own.calls,
                 own,
                 limits,
                 tools,
@@ -465,18 +504,20 @@ class _Run:
                 chat=self.chat,
                 lookups=self.lookups,
                 commands=ready.commands,
+                runs=network.runs,
+                reworded=network.reworded,
+                checks=checks,
             )
             for mark in marks(self.chat):
                 request.saw(mark)
             if self.pictures:
                 request.saw(Origin.PICTURE.value)
             if self.resume is None:
-                origin = Origin.OWNER_SPEECH.value
-                kept.audit.record("request", text=self.words, origin=origin)
+                kept.audit.record("request", text=self.words, origin=Origin.OWNER_SPEECH.value)
                 kept.transcript.user(
                     self.session,
                     self.words,
-                    origin=origin,
+                    origin=Origin.OWNER_SPEECH.value,
                     words=self.words,
                     pictures=self.pictures,
                 )
@@ -493,13 +534,14 @@ class _Run:
                 finished = lines.outcome == "completed" and _made_good(lines.seen)
                 reply = lines.close(*self._told(lines, relay, reply, complete=finished))
             finally:
-                calls.close()
+                own.calls.close()
                 relay.close()
                 if self.events.videos is not None:
                     self.events.videos.end()
                 tools.close()
                 self._end(process)
                 limits.ended(complete=finished)
+                lines.lost()
             took = time.monotonic() - began
             kept.audit.record("reply", text=reply, seconds=round(took, 2))
             kept.transcript.reply(self.session, reply, seconds=took)
@@ -532,7 +574,7 @@ class _Run:
         own: OwnCalls,
         limits: RequestLimits,
         start: Mapping[str, object],
-        bell: _Wake,
+        checks: Checks | None,
     ) -> HostTools:
         """Return what runs the tools that need the network or the profile, not yet started."""
         python, turn = self.sandbox.python, self.events.web_turn
@@ -555,14 +597,16 @@ class _Run:
                 "effort": self.effort,
                 "run_id": self.id,
                 "web_state": turn.previous if turn is not None else "",
-                "web_owner": turn is not None and turn.web_owner,
+                "web_owner": self._owner(),
                 "sites": turn.sites if turn is not None else [],
                 "words": "\n".join((self.words, *self.steers)),
             },
             limits.scope,
             lambda reply: site_complete(own.model, own.turn, self.words, reply),
-            wake=bell.ring,
+            wake=own.calls.wake,
         )
+        if checks is not None:
+            tools.follow = checks.judge.links
         if python.videos is not None:
             self.events.videos = TurnVideos(
                 python.videos, workspace, tools.write_line, self.cancelled

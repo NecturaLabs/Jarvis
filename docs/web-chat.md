@@ -38,9 +38,11 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
-renames and deletes them. It lists, reads, changes and downloads the files of a workspace. Every other request
-goes to the Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the
-program, or you build it in the checkout:
+renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
+for the terminal client, whose model calls it passes to the model server. It keeps saved artifacts, who may
+see them, and the pages others see of them. Every other request goes to the
+Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -69,6 +71,21 @@ log says why. To have the worker answer always, set `engine = "python"` under `[
 single accounts, name them in `engine_accounts`. Chats go on with either, and a request that the restart cut is
 finished by the program that began it.
 
+Two uses of the web are refused to everyone but the owner: sexual content involving minors, and planning violence or terrorism
+([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)). The served model judges each search, address, download
+and site that a command contacts with the user's own words before anything leaves. The same holds for the look-ups of
+the terminal client. A refusal is one plain sentence; nothing is listed or counted. Without a judgment nothing is sent,
+and the user is told that it can be tried again. This needs `jarvis-tools`. While the Python worker answers, only the
+owner has the web.
+
+A refusal counts only when a second, closer look refuses too, so that one word with two meanings does not decide.
+Where a link, a redirect or a picture on a page leads is judged as well, before it is opened or shown. One request reaches at most
+20 new sites by commands, links and redirects.
+
+`jarvisctl webchat filter` lists the filters and says which are on. `jarvisctl webchat filter violence off` switches one
+off, and `on` switches it on again. The next look-up goes by it, without a restart. The filter about minors is always on.
+`jarvisctl doctor` says when one is off, and when `jarvis-tools` is missing.
+
 ### Discord sign-in
 
 To enable Discord sign-in, save the Discord app's `client_id` and `client_secret` as a JSON object in a mode
@@ -95,6 +112,7 @@ verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
+What the account shared, documents and sites, is offline until one of its sign-ins is approved again.
 An independent approval can still admit the user again.
 
 To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:
@@ -229,10 +247,12 @@ on every call that the account is still approved, has accepted the current terms
 The call waits in the model's line like a web chat request; a second call from the same account
 while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
 key, maps the client’s effort to the served model’s [effort levels](models.md),
-drops `strata_prefix` and `n`, and caps the reply at `[testers] reply_tokens`. The gateway
+passes on only the fields listed in `contracts/limits.json`, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
+The terminal client sends the same calls over one WebSocket, `/gateway/v1/chat/ws` ([ADR 0064](adr/0064-cli-model-websocket.md)).
+An account may have eight of these open; one closes after 90 seconds without a call and after 30 minutes in any case.
 `jarvisctl webchat tier --state-dir DIR T2 ACCOUNT` sets an account's tier once it has signed in.
 
 The same device credentials protect the following routes under `/gateway/v1/`.
@@ -258,7 +278,7 @@ arguments, but anything typed in chat is still part of the conversation.
 
 In **Files**, each sandboxed account has a permanent **Artifacts** folder backed by `artifacts/<category>/` in their workspace
 (`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
-Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
+Owners can create, preview (markdown, HTML in a frame, and code), edit inline, delete,
 and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google emails or Discord
 user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
 kept separate from `access.sqlite3` and Jarvis web chat approval.
@@ -277,6 +297,11 @@ the underlying category folders. Previews and edits in Artifacts support the ful
 doesn’t change access. Check the file name and path before confirming deletion.
 Shared Markdown pages display headings, flat lists, pipe tables and fenced code.
 The read-only viewer supports a smaller set of formats than the editor preview.
+An HTML artifact is shown in a frame, loaded from an address of its own (`/a/<id>/document`, in Files
+`/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
+Styles and pictures must be inside the document, and links to other sites open in a new tab when
+they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
+A page that needs scripts of its own is a hosted site.
 
 ### Hosted sites
 
@@ -340,7 +365,8 @@ worker still offers the same permitted tools. The prompt asks Jarvis to
 avoid network tools when the user rules out browsing and never guess
 current facts.
 
-The worker lists only skills whose tools the profile can use. Jarvis can
+The worker lists only skills whose tools the profile can use. The Rust engine is not
+offered the guide to files, which explains the worker's file tools. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a
 guide page, the worker allows one reread of that page. A guide can never
@@ -622,7 +648,9 @@ The next request reads it with a note that you stopped it there and what it had 
 with how it ended, and the calls and results up to the run's last checkpoint, as Jarvis read them. For later
 steps it reads what they were about and that their results were not kept. Text it had read from outside, or may have, stays marked as data. One stopped before any of that is
 not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
-ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
+ends. A request that failed after a step began is saved too, with what the page said of the failure as its reply and
+each step without a known end marked unconfirmed, so the next request knows what may have been done.
+`GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
 and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
 to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
 than 8 MiB behind is let go; the page follows again from the last number it read.
@@ -1121,8 +1149,8 @@ at the foot of the sidebar opens **Settings**, where **Account** has your sign-i
 and **Sign out**. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
-Back, Forward and reload restore the current destination. File and artifact paths appear
-in the URL fragment. A copied address includes that path and still requires access to
+Back, Forward and reload restore the current destination. A new chat has its address from its first
+message on. File and artifact paths appear in the URL fragment. A copied address includes that path and still requires access to
 the workspace. Memory searches and draft text stay out of the URL.
 
 Each chat keeps its unsent text and images while you switch conversations in the same
@@ -1257,6 +1285,7 @@ terms of use say so.
 The public root should return 200 and anonymous /api/chats requests should return 401.
 /auth/start and /auth/google/start should redirect to their configured providers with the public
 callback. After linking, both sign-in methods open the same conversations and workspace.
+If the linked sign-in had an account of its own, what that account shared goes offline.
 To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.

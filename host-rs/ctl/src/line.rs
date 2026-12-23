@@ -1,0 +1,223 @@
+//! What `jarvisctl` takes on its command line, from the file Python builds its parser from.
+
+use std::{collections::HashMap, sync::LazyLock};
+
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+/// `contracts/jarvisctl.json`.
+#[derive(Deserialize)]
+pub struct Line {
+    pub usage: String,
+    pub description: String,
+    pub arguments: Vec<Argument>,
+    /// The option every command has, for an answer in JSON.
+    pub agent: Argument,
+    /// How `status` says why there is no state of the model.
+    pub no_model: HashMap<String, String>,
+    pub overview: Overview,
+    pub shown: Shown,
+    /// What `pause`, `resume` and `hush` say.
+    pub control: HashMap<String, String>,
+    pub groups: Vec<Group>,
+    /// The last lines of the list of commands.
+    pub closing: Vec<String>,
+}
+
+/// What it says without a command.
+#[derive(Deserialize)]
+pub struct Overview {
+    /// How the states of a systemd unit are named.
+    pub units: HashMap<String, String>,
+    /// So many days before the login at Spotify ends, it is to be renewed.
+    pub renew_days: i64,
+    pub said: HashMap<String, String>,
+}
+
+/// What the settings commands say when they change nothing.
+#[derive(Deserialize)]
+pub struct Shown {
+    /// Where the models of the wake words lie in the data folder, and how their files end.
+    pub wake_folder: String,
+    pub wake_suffix: String,
+    pub said: HashMap<String, String>,
+}
+
+/// A sentence with each value in the place of its `{name}`. What a value holds is not looked at
+/// again.
+pub fn filled(sentence: &str, about: &[(&str, &str)]) -> String {
+    let mut parts = sentence.split('{');
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (name, after) = part.split_once('}').unwrap_or_default();
+        let value = about.iter().find(|(known, _)| *known == name);
+        whole += value.map_or("", |(_, value)| value);
+        whole += after;
+    }
+    whole
+}
+
+#[derive(Deserialize)]
+pub struct Group {
+    pub title: String,
+    #[serde(deserialize_with = "in_order")]
+    pub commands: Vec<(String, Command)>,
+}
+
+#[derive(Deserialize)]
+pub struct Command {
+    pub summary: String,
+    pub details: Option<String>,
+    pub usage: Option<String>,
+    #[serde(default)]
+    pub arguments: Vec<Argument>,
+    pub actions: Option<Actions>,
+}
+
+#[derive(Deserialize)]
+pub struct Actions {
+    pub shown: String,
+    pub help: String,
+    #[serde(deserialize_with = "in_order")]
+    pub of: Vec<(String, Command)>,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Argument {
+    /// How it is written; none when it is known by its place.
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub name: String,
+    /// The name of its value, when that is not its first option.
+    pub to: Option<String>,
+    pub takes: Option<Takes>,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// What the help calls its value.
+    pub shown: Option<String>,
+    #[serde(default)]
+    pub required: bool,
+    /// Of those with the same number only one can be given.
+    pub one_of: Option<u32>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub help: String,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Takes {
+    One,
+    Optional,
+    Any,
+}
+
+pub static LINE: LazyLock<Line> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "the file is part of the program, and tests read it"
+    )]
+    serde_json::from_str(include_str!("../../../contracts/jarvisctl.json"))
+        .expect("the command line")
+});
+
+fn in_order<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<(String, Command)>, D::Error> {
+    let named = Map::<String, Value>::deserialize(from)?;
+    let each = named.into_iter().map(|(name, command)| {
+        let command = serde_json::from_value(command).map_err(serde::de::Error::custom)?;
+        Ok((name, command))
+    });
+    each.collect()
+}
+
+fn named<'a>(name: &str, among: &'a [(String, Command)]) -> Option<&'a Command> {
+    among
+        .iter()
+        .find(|(one, _)| one == name)
+        .map(|(_, command)| command)
+}
+
+impl Line {
+    pub fn command(&self, name: &str) -> Option<&Command> {
+        self.groups
+            .iter()
+            .find_map(|group| named(name, &group.commands))
+    }
+}
+
+impl Command {
+    pub fn action(&self, name: &str) -> Option<&Command> {
+        named(name, &self.actions.as_ref()?.of)
+    }
+}
+
+/// A line that is written out in full: its command, and the options with their values.
+pub struct Asked<'a> {
+    pub command: &'a str,
+    /// Whether an agent asks, by the option for it.
+    pub agent: bool,
+    given: Vec<(&'a str, Option<&'a str>)>,
+}
+
+impl<'a> Asked<'a> {
+    /// `None` for a line that needs more than this: short or wrong options, words without one,
+    /// values that look like options. Python reads those, and says what is wrong.
+    pub fn read(words: &[&'a str]) -> Option<Self> {
+        let is_agent = |word: &str| LINE.agent.options.iter().any(|option| option == word);
+        let mut words = words.iter().copied().peekable();
+        let mut agent = false;
+        while words.next_if(|word| is_agent(word)).is_some() {
+            agent = true;
+        }
+        let name = words.next()?;
+        let command = LINE.command(name)?;
+        let mut given = Vec::new();
+        while let Some(word) = words.next() {
+            if is_agent(word) {
+                agent = true;
+                continue;
+            }
+            let (option, value) = match word.split_once('=') {
+                Some((option, value)) => (option, Some(value)),
+                None => (word, None),
+            };
+            let mut known = command.arguments.iter();
+            let known = known.find(|one| one.options.iter().any(|name| name == option))?;
+            let value = match (known.takes, value) {
+                (None, None) => None,
+                (Some(Takes::One), Some(value)) => Some(value),
+                (Some(Takes::One), None) => Some(words.next_if(|word| !word.starts_with('-'))?),
+                _ => return None,
+            };
+            let allowed = value.is_none_or(|value| {
+                known.choices.is_empty() || known.choices.iter().any(|choice| choice == value)
+            });
+            if !allowed {
+                return None;
+            }
+            given.push((option, value));
+        }
+        Some(Self {
+            command: name,
+            agent,
+            given,
+        })
+    }
+
+    pub fn has(&self, option: &str) -> bool {
+        self.given.iter().any(|(name, _)| *name == option)
+    }
+
+    /// The value of an option: the last one, as Python takes it.
+    pub fn value(&self, option: &str) -> Option<&'a str> {
+        let mut given = self.given.iter().rev();
+        given.find(|(name, _)| *name == option)?.1
+    }
+
+    /// Whether any option but the one for an agent is given.
+    pub fn is_bare(&self) -> bool {
+        self.given.is_empty()
+    }
+}

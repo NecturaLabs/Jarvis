@@ -40,7 +40,7 @@ _SQL = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE)\s.*\b(?:FROM|INTO|SET)\s"
 # Words of a name that say how a number is counted, not what it is about.
 UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default", "of", "per"}
 # Constants with the number and a word of a contract that are about something else, and what. Each
-# names its file below `jarvis_host/`.
+# names its file below `jarvis_host/`, or whole.
 OWN_NUMBERS = {
     "app.py:MAX_HINT_NAME_CHARS": "a playlist's name in the hints for speech to text",
     "audio/speaker.py:SPEECH_BOOST_DB": "decibels",
@@ -55,6 +55,7 @@ OWN_NUMBERS = {
     "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
+    "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
@@ -195,7 +196,8 @@ def test_only_sql_of_the_shared_stores_may_be_in_both() -> None:
 
 
 def test_no_sentence_of_the_contracts_is_typed_again() -> None:
-    texts = [str(text) for name in ("texts", "commands") for text in _leaves(_contract(name))]
+    files = ("texts", "commands", "serious")
+    texts = [str(text) for name in files for text in _leaves(_contract(name))]
     # A text with {names} in it is found by its longest part.
     parts = {_plain(max(re.split(r"\{\w+\}", text), key=len)): text for text in texts}
     parts = {part: text for part, text in parts.items() if part.count(" ") >= 2}
@@ -306,3 +308,15 @@ def test_only_the_tests_of_a_rust_file_are_left_out(tmp_path: Path) -> None:
     )
     assert list(_numbers(file)) == [("A", 1), ("B", 2), ("C", 3)]
     assert list(_option_lists(file)) == [frozenset({"a", "b"})]
+
+
+def _named_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    names = [name for name, _ in pairs]
+    assert len(set(names)) == len(names), sorted({name for name in names if names.count(name) > 1})
+    return dict(pairs)
+
+
+def test_no_contract_names_a_thing_twice() -> None:
+    """Two branches that add the same line leave it twice, and the last one counts unseen."""
+    for file in CONTRACTS.rglob("*.json"):
+        json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=_named_once)

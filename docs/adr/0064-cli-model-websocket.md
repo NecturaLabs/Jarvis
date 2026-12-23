@@ -41,7 +41,8 @@ Only an older gateway that does not have the socket route falls back to HTTP.
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md) covers the signed-in
   device and the gateway's usage rules.
 - `gateway_chat_socket.py` is the Python client; `cli-rs/gateway/src/chat_socket.rs` is the
-  Rust client; `gateway_socket.py` is the upgrade and frame handler on the host.
+  Rust client; `host-rs/web/src/api/gateway/chat.rs` and `socket.rs` answer it, and `gateway_socket.py` does without
+  that program (ADR 0070).
 
 ## Amendment (2026-12-20): Native Rust client, in-band cancel, and bounded zlib framing
 

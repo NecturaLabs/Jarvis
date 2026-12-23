@@ -10,8 +10,9 @@ terminal windows, or a web app's, and that Omarchy does not tag as a game. What 
 import functools
 import re
 import time
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
+from jarvis import contract
 from jarvis_host.pc.desktopapps import application_dirs, program_is_game
 
 if TYPE_CHECKING:
@@ -19,12 +20,10 @@ if TYPE_CHECKING:
 
 KEPT_S = 60.0  # how long what an installed program is stays known
 # A window Steam or its compositor made for a game, and a Windows program's.
-_GAME_CLASS = re.compile(r"steam_app_\w+|gamescope|.*\.exe", re.IGNORECASE)
+_GAME_CLASS: Final = re.compile(contract.DESKTOP["games"]["classes"], re.IGNORECASE)
 # Omarchy's own terminal windows, and a site a Chromium browser runs as an app: both without an
 # entry that names their class.
-_HARMLESS_CLASS = re.compile(
-    r"org\.omarchy\..+|(?:chrome|chromium|brave|msedge)-.+-(?:Default|Profile_\d+)"
-)
+_HARMLESS_CLASS: Final = re.compile(contract.DESKTOP["games"]["harmless"])
 
 
 class _Window(Protocol):

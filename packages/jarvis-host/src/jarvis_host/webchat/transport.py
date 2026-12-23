@@ -854,7 +854,7 @@ class H2Session:
                 self.reset(stream)
 
 
-async def _handle_h1_tls(
+async def serve_http1(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter, backend: Server
 ) -> None:
     """Serve HTTP/1.1 over TLS using the loopback handler."""
@@ -878,9 +878,11 @@ async def _handle_h1_tls(
             writer.write(chunk)
             await writer.drain()
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-        bridge_sock.close()
+        try:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        finally:  # the server may stop in the middle of this wait
+            bridge_sock.close()
 
 
 _LOUD = logfiles.Pace(20, 60.0)  # anybody can make a connection fail
@@ -996,7 +998,7 @@ class TlsHttp3Server:
                     if alpn == "h2":
                         await H2Session(writer, self._backend).run(reader)
                     else:
-                        await _handle_h1_tls(reader, writer, self._backend)
+                        await serve_http1(reader, writer, self._backend)
                 except OSError:
                     pass
                 finally:

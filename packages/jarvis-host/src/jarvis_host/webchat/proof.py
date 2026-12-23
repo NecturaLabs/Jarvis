@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.artifacts import MAX_ARTIFACT_BYTES
 from jarvis.files import write_atomic
 from jarvis.operations import (
@@ -43,6 +43,7 @@ from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steps import CATEGORIES
 from jarvis_host.webchat.verification import (
     CHANGES_SAVED,
+    KNOWN,
     NO_EDITS,
     UNCERTAIN,
     command_notes,
@@ -111,13 +112,7 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
 # nothing back, and never stands for a wish to publish (ADR 0067).
 UNFINISHED = "UNFINISHED"
 _CHANGES = frozenset({"CHANGE", "FILES", "SHELL", UNFINISHED})
-WRITERS = DOCUMENTS | {
-    "workspace_download",
-    "write_file",
-    "artifact_create",
-    "artifact_delete",
-    "artifact_update",
-}
+WRITERS: frozenset[str] = frozenset(contract.CHOICES["web_writers"])
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
 TRANSIENT = {"switch_model", "todo_write", "think_harder", "no_action", "browser_act"}
 INTERRUPTED = (
@@ -1189,7 +1184,7 @@ class Proof:
             before, after, include_names=result.origin is not Origin.TOOL_STATUS
         )
         if args.get("read_only"):
-            changes += " The workspace was read-only for this command."
+            changes += f" {KNOWN['read_only']}"
         elif project := args.get("project"):
             changes += f" Only {project} was writable, as the user asked."
         return replace(result, text=f"{result.text}\n{changes}")
@@ -1378,13 +1373,13 @@ class Proof:
         if rec.pending:
             notes.append(UNCERTAIN)
         if self._overflow_here:
-            notes.append("Some checks from this request remain unresolved. See Steps.")
+            notes.append(KNOWN["checks_unresolved"])
         if rec.write_refused:
             named = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
             unnamed = not rec.refused_targets or any(":" not in i for i in rec.refused_targets)
             notes.extend(edit_notes(named, unnamed=unnamed))
         if rec.reviews:
-            notes.append("Replacement review is pending. Commands have read-only workspace access.")
+            notes.append(KNOWN["review_pending"])
         return notes
 
     def notes(self) -> list[str]:
@@ -1412,7 +1407,7 @@ class Proof:
         if blocked:
             notes.append("Blocked checks: " + ", ".join(sorted(blocked)) + ".")
         if any(c.kind == "page" for c in current):
-            notes.append("An output manifest alone cannot verify a build from current sources.")
+            notes.append(KNOWN["manifest_alone"])
         measured = {
             c.expected for c in current if c.kind == "interaction" and c.state == "verified"
         }
@@ -1420,10 +1415,10 @@ class Proof:
             notes.append(
                 "Measured in the preview: "
                 + ", ".join(sorted(measured))
-                + ". Other behavior remains unverified."
+                + f". {KNOWN['other_unverified']}"
             )
         else:
-            notes.append("Rendered behavior remains unverified.")
+            notes.append(KNOWN["rendered_unverified"])
         if any(c.kind == "capture" for c in current):
-            notes.append("A screenshot records a capture only.")
+            notes.append(KNOWN["capture_only"])
         return notes

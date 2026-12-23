@@ -33,6 +33,13 @@ def jarvisctl() -> dict[str, Any]:
     return _read("jarvisctl")
 
 
+@functools.cache
+def filters() -> dict[str, dict[str, Any]]:
+    """What nobody but the owner may use web access for, by name (ADR 0079)."""
+    found = (_read(f"filters/{file.stem}") for file in sorted((_LINKS / "filters").iterdir()))
+    return {said["name"]: said for said in found}
+
+
 # How large and how long things may be, by what they are about.
 LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 # The values each option may have, in order, by the option's name; most with the label shown.
@@ -55,7 +62,15 @@ CALLERS: Final[dict[str, Any]] = _read("callers")
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
 # What a line of the logs holds, the same from every program (`jarvis.logline`).
 LOGS: Final[dict[str, Any]] = _read("logs")
+# Which shell commands are serious, the same in Python and in Rust.
+SERIOUS: Final[dict[str, Any]] = _read("serious")
 # What the video tools know and say, the same in Python and in Rust.
 MEDIA: Final[dict[str, Any]] = _read("media")
+# What the desktop tools know and say, the same in Python and in Rust.
+DESKTOP: Final[dict[str, Any]] = _read("desktop")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
+# What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
+SERVICES: Final[dict[str, Any]] = _read("services")
+# The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
+PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")

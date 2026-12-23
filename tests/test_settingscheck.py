@@ -26,7 +26,7 @@ def config_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Answer:
     """Let a made-up program answer; a text is printed as it is."""
-    built = tmp_path / "jarvisctl"
+    built = tmp_path / "jarvis-ctl"
     monkeypatch.setattr(settingscheck, "BUILT", built)
     monkeypatch.setattr(hostprogram, "problem", lambda *_: "")
 

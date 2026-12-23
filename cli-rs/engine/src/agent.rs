@@ -40,6 +40,9 @@ pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 use jarvis_contracts::TEXTS;
+#[cfg(test)]
+pub use notes::added;
+pub use notes::added_words;
 pub use notes::named;
 pub use notes::overheard;
 pub use receipts::display_outcome;
@@ -249,14 +252,28 @@ impl<H: Host> Runtime<H> {
             .settings()
             .memory_tokens
             .unwrap_or_else(|| self.context.saturating_sub(12000.min(self.context / 2)))
-            .min(self.context)
+            .min((self.context as f64 / self.token_ratio().unwrap_or(1.).min(1.)) as usize)
+    }
+    /// How many tokens the server counted in this chat for each one estimated here.
+    pub(crate) fn token_ratio(&self) -> Option<f64> {
+        let ratio = self.host.conversation().meta["token_ratio"].as_f64()?;
+        Some(ratio.clamp(0.65, 4.2))
+    }
+    /// How many earlier exchanges this chat has no room for.
+    fn left_out(&self) -> usize {
+        self.host.conversation().left_out(self.memory_budget() * 3)
+    }
+    /// What the window would hold with every earlier exchange in it.
+    fn whole_use(&self) -> usize {
+        let size =
+            |limit| crate::conversation::message_chars(&self.host.conversation().messages(limit));
+        let more = size(usize::MAX).saturating_sub(size(self.memory_budget() * 3));
+        self.context_estimate().used + more.div_ceil(3)
     }
     pub fn context_estimate(&self) -> ContextEstimate {
         let schemas = self.schemas(&[]);
         // The model server's own count, once known, so the figure does not jump when a task ends.
-        let ratio = self.host.conversation().meta["token_ratio"]
-            .as_f64()
-            .unwrap_or(1.);
+        let ratio = self.token_ratio().unwrap_or(1.);
         let counted = |estimate: usize| (estimate as f64 * ratio).ceil() as usize;
         let fixed = counted(
             (self.system_prompt().chars().count() + json!(schemas).to_string().chars().count())
@@ -556,23 +573,35 @@ impl<H: Host> Runtime<H> {
     /// Summarize older turns before or during a request. Either way the request goes on.
     fn compact_earlier(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<()> {
         ui.emit(json!({"type":"progress","phase":"compacting"}));
-        let before = self.context_estimate().used;
-        let text = match self.compact("", cancel) {
+        let before = self.whole_use();
+        let summary = self.compact("", cancel);
+        let left_out = self.left_out();
+        let text = match summary {
             Ok(true) => "Conversation compacted",
-            Ok(false) => return Ok(()),
-            Err(_) => {
+            Ok(false) if left_out == 0 => return Ok(()),
+            result => {
                 ensure!(
                     self.active() && !cancel.load(Ordering::Acquire),
                     Cancelled("Cancelled")
                 );
-                self.host.verify_revision()?;
-                "Could not summarize earlier turns. History unchanged."
+                if result.is_err() {
+                    self.host.verify_revision()?;
+                }
+                if left_out == 0 {
+                    "Could not summarize earlier turns. History unchanged."
+                } else {
+                    "Could not summarize earlier turns. The oldest are left out, but for short excerpts."
+                }
             }
         };
         let quiet = text == "Conversation compacted";
         if self.abilities.steps {
             let after = self.context_estimate().used;
-            ui.emit(json!({"type":"compacted","of":"chat","before":before,"after":after,"failed":!quiet}));
+            let trimmed = !quiet && left_out > 0;
+            ui.emit(
+                json!({"type":"compacted","of":"chat","before":before,"after":after,
+                "failed":!quiet && !trimmed,"trimmed":trimmed}),
+            );
         }
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {

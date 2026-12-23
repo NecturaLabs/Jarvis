@@ -1,31 +1,58 @@
-//! The program `jarvisctl`. So far it only checks settings for the Python one, which is still the
-//! command people run (`jarvis_host/settingscheck.py`).
+//! The program behind `jarvisctl`. It answers what it can and leaves the rest to Python (`door`).
+//! For Python it also reads the settings (`jarvis_host/settingscheck.py`).
+
+mod agent;
+mod control;
+mod door;
+mod help;
+mod journal;
+mod line;
+mod logs;
+mod overview;
+mod performance;
+mod private;
+mod shown;
+mod status;
+mod strata;
+mod wrap;
 
 use std::{
     env,
+    ffi::OsString,
     io::{self, Read as _},
+    path::Path,
     process::ExitCode,
 };
 
 use jarvis_settings::{folders::Folders, parse};
 use serde_json::{Value, json};
 
+const NAME: &str = "jarvis-ctl";
 /// Raised when what this program answers Python changes its form.
 const PROTOCOL: u32 = 1;
 
 fn main() -> ExitCode {
-    let args: Vec<_> = env::args().skip(1).collect();
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
-    if args != ["settings", "check"] {
-        let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));
-        if args == ["--version"] {
-            let done = jarvis_program::begin("jarvisctl", version, PROTOCOL, sources);
-            return done.unwrap_or_default();
-        }
-        eprintln!("jarvisctl takes `--version`, or `settings check` with a file on its input");
-        return ExitCode::from(2);
+    jarvis_program::quiet_panics(NAME);
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
+    if let [first, environment, words @ ..] = &args[..]
+        && first == "command"
+    {
+        return door::open(Path::new(environment), words);
     }
-    jarvis_program::quiet_panics("jarvisctl");
+    if args == ["settings", "check"] {
+        return check_settings();
+    }
+    if args == ["--version"] {
+        let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));
+        let done = jarvis_program::begin(NAME, version, PROTOCOL, sources);
+        return done.unwrap_or_default();
+    }
+    eprintln!("People run `jarvisctl`. {NAME} is a part of it, for Jarvis itself.");
+    ExitCode::from(2)
+}
+
+/// Reads a settings file from the standard input and says what it holds.
+fn check_settings() -> ExitCode {
     let mut text = String::new();
     if io::stdin().read_to_string(&mut text).is_err() {
         return jarvis_program::failed("the settings are not text");

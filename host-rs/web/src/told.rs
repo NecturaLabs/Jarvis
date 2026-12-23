@@ -134,7 +134,7 @@ impl Told {
             ))
             .request(id)
             .code("method", method)
-            .code("route", &wanted.path)
+            .code("route", route(&wanted.path))
             .took(self.began.elapsed());
         match came_as {
             Some(first) => line.code("came_as", first),
@@ -198,6 +198,14 @@ impl Drop for Told {
     }
 }
 
+/// An address as the log names it. What someone shared is known by its link, which stays out.
+fn route(path: &str) -> &str {
+    const SHARED: [(&str, &str); 3] = [("/a/", "/a/*"), ("/s/", "/s/*"), ("/sites/", "/sites/*")];
+    let mut shared = SHARED.iter();
+    let found = shared.find(|(begin, _)| path.starts_with(begin));
+    found.map_or(path, |(_, name)| name)
+}
+
 /// As `patterns.request` in the contract.
 fn is_id(said: &str) -> bool {
     (8..=32).contains(&said.len())
@@ -226,6 +234,23 @@ fn new_id() -> String {
         "{:016x}",
         KEYS.hash_one(COUNT.fetch_add(1, Ordering::Relaxed))
     )
+}
+
+/// A limit or a rule said no: `what` was asked for, and the code of the reason.
+pub fn refused(request: &str, account: Option<&String>, what: &str, why: &str) {
+    let line = Event::new(Level::Info, "web.refused", "Something was refused")
+        .request(request)
+        .code("what", what)
+        .code("reason", why)
+        .outcome(if why == "upstream" {
+            Outcome::Failed // it is the model server that did not answer
+        } else {
+            Outcome::Refused
+        });
+    match account {
+        Some(account) => line.code("account", account).write(),
+        None => line.write(),
+    }
 }
 
 /// What there may be so many of at once and no more.

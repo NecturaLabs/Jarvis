@@ -4,8 +4,9 @@
 (`strata update --check --json`). `jarvisctl update --apply` installs what is newer
 (`strata update --yes --json`), lets Strata test-start the new engine with Jarvis's own limits, and
 then removes the versions it replaced: old engines with `strata components remove`, which never
-deletes the one in use, and old Control folders nothing runs from. Nothing here runs for a model
-server on another machine, or when this PC has no Strata install.
+deletes the one in use, and old Control folders nothing runs from. A version with somebody's model
+in it stays. Nothing here runs for a model server on another machine, or when this PC has no Strata
+install.
 """
 
 import json
@@ -34,6 +35,9 @@ UNPROVEN_VERSION = 1  # strata-unproven.json: {"version", "engines"}
 # A test start that loaded the model and answered: Strata's own proof that the new engine works.
 # Without it (no model fitted in memory, say) Strata keeps the previous engine to fall back to.
 _PROVEN = "full"
+_MODELS = frozenset(
+    {".bin", ".ckpt", ".ggml", ".gguf", ".onnx", ".pt", ".pth", ".safetensors", ".tflite"}
+)
 _SILENT = {"PIPEWIRE_REMOTE": "/nonexistent", "PULSE_SERVER": "unix:/nonexistent"}
 
 
@@ -399,6 +403,40 @@ def _needed(cfg: Config, folder: Path) -> bool:
     return bool(stranded)
 
 
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def _model_in(folder: Path, current: Path | None) -> Path | None:
+    """Return a model file in `folder`, by its path in there, that did not come with Strata.
+
+    Control comes with a few small ones; those are also in `current`, the version in use.
+    An OSError says that a part of the folder cannot be read.
+    """
+    if not folder.is_dir():
+        return None
+    for at, _folders, files in folder.walk(on_error=_raise):
+        for name in sorted(files):
+            place = (at / name).relative_to(folder)
+            if place.suffix.lower() in _MODELS and not (current and (current / place).is_file()):
+                return place
+    return None
+
+
+def _holds_model(folder: Path, current: Path | None = None) -> bool:
+    """Whether somebody's model may lie in `folder`; it says so on stderr, and the folder stays."""
+    try:
+        model = _model_in(folder, current)
+    except OSError as exc:
+        why = f"it cannot be read: {exc.strerror or exc}"
+    else:
+        if model is None:
+            return False
+        why = f"it holds a model, {model}"
+    print(f"jarvis: kept {folder.parent.name} {folder.name}: {why}", file=sys.stderr)
+    return True
+
+
 def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) -> list[str]:
     """Remove the engines and Control versions that are not in use; return what went.
 
@@ -407,7 +445,8 @@ def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) 
     engine before it, which Strata falls back to if the new one fails its first start. `keep`
     names the ones this apply installed; earlier ones are remembered until they have run. A
     version a run config of either mode still names a file in, which the version in use lacks,
-    stays too. A `StrataUpdateError` says Strata could not list its engines.
+    stays too, and so does one with somebody's model in it, named or not. A `StrataUpdateError`
+    says Strata could not list its engines.
     """
     removed: list[str] = []
     engines = _engines(cfg, launch)
@@ -427,7 +466,7 @@ def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) 
         family = _text(engine.get("family"))
         # An engine made for one kind of model is in a folder of that kind.
         at = Path(_text(engine.get("path")) or root / "engine" / folder)
-        if family in cautious or _needed(cfg, at):
+        if family in cautious or _needed(cfg, at) or _holds_model(at):
             continue
         # Two families may have a folder of this name, and Strata takes the name of only some.
         named = () if ":" in family else ("--family", family)
@@ -440,8 +479,9 @@ def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) 
             print(f"jarvis: {exc}", file=sys.stderr)
             continue
         removed.append(f"engine {folder}")
+    in_use = root / "control" / services.control_folder(cfg)
     for folder in _old_controls(cfg):
-        if _needed(cfg, folder):
+        if _needed(cfg, folder) or _holds_model(folder, in_use):
             continue
         shutil.rmtree(folder)
         removed.append(f"Control {folder.name}")

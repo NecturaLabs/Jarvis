@@ -8,7 +8,7 @@ import {
   Download,
   Maximize2,
   Table2,
-} from "lucide-react";
+} from "@/lib/icons";
 import type { chart } from "@contracts/choices.json";
 import { downloadSvgAsPng, downloadSvgElement } from "@/lib/exportVisual";
 import { copyLabel, useCopy } from "@/lib/useCopy";

@@ -12,11 +12,11 @@ use std::{
 };
 
 use anyhow::{Context as _, ensure};
+use jarvis_program::pyjson;
 use rustix::fs::{FlockOperation, OFlags, flock};
 use serde_json::{Map, Value};
 
 use super::{hex, random};
-use crate::pyjson;
 
 const NAME: &str = "web-preferences.json";
 const VERSION: i64 = 1;

@@ -1,0 +1,95 @@
+//! What Python and Rust must agree on about files, from `contracts/files.json`.
+
+use std::{collections::HashMap, sync::LazyLock};
+
+use jarvis_tools_web::facts::fill;
+use serde::Deserialize;
+
+pub static FILES: LazyLock<Files> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/files.json"))
+        .expect("contracts/files.json holds every fact")
+});
+
+#[derive(Deserialize)]
+pub struct Files {
+    pub names: Names,
+    pub limits: Limits,
+    /// Folders that a search passes over, next to those of version control.
+    pub skipped: Vec<String>,
+    /// The ends of the names of picture files, without the dot.
+    pub pictures: Vec<String>,
+    /// Words by what they are about, then by name.
+    #[serde(flatten)]
+    said: HashMap<String, HashMap<String, String>>,
+}
+
+/// Seconds end in `_s`, sizes in `_bytes`. The rest are counts and characters.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Limits {
+    pub entries: usize,
+    pub scanned: usize,
+    pub read_bytes: u64,
+    pub least_room: i64,
+    pub search_files: usize,
+    pub search_file_bytes: u64,
+    pub search_bytes: u64,
+    pub search_s: f64,
+    pub search_depth: usize,
+    pub search_shown: usize,
+    pub search_most: usize,
+    pub match_width: usize,
+    pub snippet: usize,
+    pub open_repeats: usize,
+    pub wide_repeat: u64,
+}
+
+/// Patterns of names that hold something private.
+#[derive(Deserialize)]
+pub struct Names {
+    /// Names that nothing else uses.
+    pub credential: Vec<String>,
+    pub credential_data: Data,
+    /// Names that ordinary files of a project have too.
+    pub secret: Vec<String>,
+    /// Folders below the user's own.
+    pub secret_paths: Vec<String>,
+    pub version_control: Vec<String>,
+}
+
+/// Data files that hold logins by their usual names. A page or a script may well be called that.
+#[derive(Deserialize)]
+pub struct Data {
+    names: Vec<String>,
+    before: Vec<String>,
+    between: Vec<String>,
+    /// Those that also name a dialog or a translation, so only the name itself counts.
+    alone: Vec<String>,
+    endings: Vec<String>,
+    others: Vec<String>,
+}
+
+impl Data {
+    pub fn patterns(&self) -> Vec<String> {
+        let mut patterns = self.others.clone();
+        for ending in &self.endings {
+            patterns.extend(self.alone.iter().map(|name| format!("{name}.{ending}")));
+            for name in &self.names {
+                for before in &self.before {
+                    let named = |between: &String| format!("{before}{name}{between}{ending}");
+                    patterns.extend(self.between.iter().map(named));
+                }
+            }
+        }
+        patterns
+    }
+}
+
+/// One of the texts that Python says as well.
+pub fn say(about: &str, what: &str, with: &[(&str, &str)]) -> String {
+    fill(&FILES.said[about][what], with)
+}
+
+/// Why something about `path` is refused.
+pub fn refused(why: &str, path: &str) -> String {
+    say("refused", why, &[("path", path)])
+}

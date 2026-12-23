@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
@@ -13,7 +14,7 @@ from PIL import Image
 
 from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.config import ModelConfig
-from jarvis.model import ModelCancelledError, StrataModel
+from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.webchat import runs
 from jarvis_host.webchat.chat import (
     ChatBusyError,
@@ -29,12 +30,14 @@ from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.verification import with_notes
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
     from pathlib import Path
 
     from jarvis.pictures import Picture
+    from jarvis_host.webchat.web_state import WebTurn
 
 
 def _model() -> StrataModel:
@@ -226,6 +229,7 @@ class _Sandbox:
         self.gate = threading.Event()
         self.resumes: list[object] = []
         self.words: list[str] = []
+        self.owners: list[bool] = []  # whether each request was the owner's
         self.snapshot: dict[str, object] | None = None
 
     def reply(
@@ -240,10 +244,12 @@ class _Sandbox:
         todos: Callable[[list[dict[str, str]]], None],
         checkpoint: Callable[[dict[str, object]], None],
         model_wait: Callable[[int | None], None],
+        web_turn: WebTurn,
         resume: dict[str, object] | None = None,
         **_rest: object,
     ) -> str:
         self.words.append(words)
+        self.owners.append(web_turn.web_owner)
         self.resumes.append(resume)
         model_wait(2)  # it waited for the model's turn behind two requests
         model_wait(None)
@@ -596,6 +602,30 @@ def test_a_drained_restart_resumes_the_run_and_a_follow_replays_across_the_gap(
     assert [m["content"] for m in found[1]] == ["Do the long thing.", "Finished."]
 
 
+@pytest.mark.parametrize("still", [True, False])
+@pytest.mark.parametrize("began", [True, False])
+def test_a_run_goes_on_as_the_owners_only_while_the_account_is(
+    tmp_path: Path, began: bool, still: bool
+) -> None:
+    first, sandbox = _open()
+    sandbox.snapshot = _snapshot()
+    first.start_run(
+        _chats(tmp_path, "mine"), None, "Do the long thing.", request="a" * 32, web_owner=began
+    )
+    assert sandbox.started.wait(5)
+    assert first.drain(wait_s=10) == 1
+    (tmp_path / "profiles" / "mine").mkdir(parents=True, exist_ok=True)
+    second, sandbox2 = _open()
+    accounts = SimpleNamespace(
+        store=SimpleNamespace(is_owner={"mine": still}.__getitem__, prepare=lambda: None)
+    )
+    Server(0, Site("", tmp_path, second, cast("Any", accounts)), bind=False).server_close()
+    sandbox2.gate.set()
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
+    _until(lambda: second.run_of("mine") is None, "the resumed run ending")
+    assert (sandbox.owners, sandbox2.owners) == ([began], [began and still])
+
+
 def test_the_resumed_runs_events_continue_the_numbering_with_a_resumed_event(
     tmp_path: Path,
 ) -> None:
@@ -885,6 +915,78 @@ def test_a_stopped_request_keeps_steps_without_unchecked_words(
     assert told.endswith(STOPPED.replace("owner", "user"))
     kept = sandbox.histories[1][-1]["memory"]
     assert "Searching the web (unconfirmed)" in kept["actions"]
+
+
+def _breaks(how: Exception | str, *, acted: bool = True) -> Callable[..., str]:
+    def script(*, step: Callable[[dict[str, object]], None], **_kw: object) -> str:
+        if acted:
+            step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        if isinstance(how, str):
+            return how
+        raise how
+
+    return script
+
+
+@pytest.mark.parametrize(
+    ("how", "reply"),
+    [
+        (ModelError("The engine stopped."), MAINTENANCE),
+        (WorkspaceError(), "This profile's isolated workspace is unavailable."),
+        (" ", "The model returned an empty reply. Try sending again."),
+    ],
+)
+def test_a_request_that_fails_after_it_began_something_is_kept_and_told_to_the_next(
+    tmp_path: Path, how: Exception | str, reply: str
+) -> None:
+    sandbox = _Scripted(_breaks(how), _answers("Fine."))
+    service = ChatService(_model(), sandbox=cast("Any", sandbox))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Build it.", request="a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    done = _events(run)[-1]
+    assert (done["type"], done["text"], done["turn"]) == ("done", reply, 0)
+    found = chats.get(run.chat, with_images=True)
+    assert found is not None
+    asked, answer = found[1]
+    assert (asked["content"], answer["content"]) == ("Build it.", reply)
+    assert "stopped" not in answer
+    assert [s["status"] for s in answer.get("steps", [])] == ["unconfirmed"]
+    service.start_run(chats, run.chat, "Go on.", request="b" * 32)
+    _until(lambda: service.run_of("mine") is None and len(sandbox.words) == 2)
+    kept = sandbox.histories[1][-1]["memory"]
+    assert kept["actions"].startswith(
+        "failed before it finished, after: Running a workspace command (unc"
+    )
+    assert kept["unfinished"] == "failed"
+
+
+def test_a_request_that_fails_as_it_is_stopped_was_stopped(tmp_path: Path) -> None:
+    def script(*, step: Callable[..., None], cancelled: Callable[[], bool], **_kw: object) -> str:
+        step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        while not cancelled():
+            time.sleep(0.02)
+        raise ModelError
+
+    service = ChatService(_model(), sandbox=cast("Any", _Scripted(script)))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Build it.", request="a" * 32)
+    _until(lambda: any(e["type"] == "step" for e in _events(run)), "the step")
+    service.stop("mine", "a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    last = _events(run)[-1]
+    assert (last["type"], last.get("saved")) == ("stopped", True)
+
+
+def test_a_request_that_fails_before_it_began_anything_keeps_nothing(tmp_path: Path) -> None:
+    service = ChatService(
+        _model(), sandbox=cast("Any", _Scripted(_breaks(ModelError(), acted=False)))
+    )
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Build it.", request="a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    assert _events(run)[-1]["type"] == "error"
+    assert chats.get(run.chat, with_images=True) is None
 
 
 def test_a_resumed_run_stopped_at_once_keeps_what_its_checkpoint_held(tmp_path: Path) -> None:

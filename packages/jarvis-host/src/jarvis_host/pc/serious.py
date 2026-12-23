@@ -21,47 +21,62 @@ the boundary: `run_command` runs in a sandbox that can write only its project fo
 command says.
 """
 
+import itertools
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Final
+
+from jarvis import contract
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_LIMITS: Final[dict[str, int]] = contract.SERIOUS["limits"]
+_WHY: Final[dict[str, str]] = contract.SERIOUS["why"]
+
+
+def _names(kind: str) -> frozenset[str]:
+    return frozenset(contract.SERIOUS["names"][kind])
+
 
 # Words that start the real command after them; their own options and values are skipped.
-_WRAPPERS = frozenset({
-    "env", "command", "builtin", "exec", "nohup", "nice", "ionice", "time", "timeout", "xargs",
-    "stdbuf", "setsid", "chrt", "taskset", "flock", "watch", "unbuffer", "systemd-run",
-    "systemd-inhibit", "ssh", "busybox", "setpriv", "runuser", "nsenter", "chroot", "unshare",
-    "corepack", "script", "strace", "ltrace", "firejail", "bwrap", "parallel", "fakeroot", "sg",
-    "torsocks", "proxychains", "proxychains4", "valgrind", "catchsegv", "coproc", "trap",
-})  # fmt: skip
-_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "ash", "csh", "tcsh"})
-_RUNNERS = _SHELLS | {"python", "python3", "perl", "ruby", "node", "bun", "deno", "php"}
-# Interpreters, with the options that hand them code as text.
-_CODE_FLAGS: dict[str, frozenset[str]] = {
-    "python": frozenset({"-c"}),
-    "perl": frozenset({"-e", "-E"}),
-    "ruby": frozenset({"-e"}),
-    "node": frozenset({"-e", "--eval", "-p", "--print"}),
-    "bun": frozenset({"-e", "--eval", "-p", "--print"}),
-    "deno": frozenset({"eval"}),
-    "php": frozenset({"-r"}),
-    "lua": frozenset({"-e"}),
+_WRAPPERS = _names("wrappers")
+_SHELLS = _names("shells")
+_RUNNERS = _SHELLS | _names("interpreters")
+
+
+@dataclass(frozen=True, slots=True)
+class _Options:
+    """An interpreter's options, as its own help lists them."""
+
+    code: frozenset[str]  # they hand it code as text
+    valued: frozenset[str]  # with a value: the rest of the word, or the next word
+    joined: frozenset[str] = frozenset()  # with a value that is only ever the rest of the word
+    letter: frozenset[str] = frozenset()  # with a value that is the next letter of the word
+    runs: frozenset[str] = frozenset()  # they say what runs in place of a script
+
+
+_OPTIONS = {
+    name: _Options(**{kind: frozenset(words) for kind, words in kinds.items()})
+    for name, kinds in contract.SERIOUS["options"].items()
 }
-# Their options that take a value, so the value is not taken for a script.
-_VALUED_OPTIONS = frozenset({"-W", "-X", "-I", "-r", "--require", "--import", "--loader"})
-_ASKS_ABOUT = frozenset({"--version", "-V", "--help", "-h"})  # it answers and runs nothing
-_AWKS = frozenset({"awk", "gawk", "mawk", "nawk"})
+# What it runs may be an address, and one that starts with `data:` is the code itself, in any case
+# and after blanks. It is a word of its own, or the value of an option.
+_BY_ADDRESS = _names("runs_addresses")
+_CODE_ADDRESS = re.compile(r"(?:--?[^=]*=|-[A-Za-z])?[\x00-\x20]*[Dd][Aa][Tt][Aa]:")
+_LINE_BREAKS = str.maketrans("", "", "\t\r\n")  # an address is read without them
+_ASKS_ABOUT = _names("asks_about")  # it answers and runs nothing
+_AWKS = _names("awks")
 # Words that start a simple command after them, where a command starts: keywords and grouping.
-_KEYWORDS = frozenset({
-    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "{", "}", "!", "case",
-    "esac", "function",
-})  # fmt: skip
+_KEYWORDS = _names("keywords")
 _FETCH = re.compile(r"\b(?:curl|wget)\b")
 _INTO_RUNNER = re.compile(
     r"\|\s*(?:sudo\s+)?(?:env\s+)?(?:\S*/)?(?:" + "|".join(sorted(_RUNNERS)) + r")\b"
 )
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
-_SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")  # -c, -lc, -ec …
-_SHELL_STDIN = re.compile(r"^-[A-Za-z]*s[A-Za-z]*$")  # -s, -xs …
+_SHELL_LETTERS = re.compile(r"[-+][A-Za-z]+")  # -c, -lc, -euo, +x …
 _OPERATORS = (  # longest first, so `&&` is one operator, not two
     "<<<", "<<-", "&>>", ";;&", "&&", "||", ";;", ";&", "|&", ">>", "<<", ">&", "<&", "&>", ">|",
     "<>", ";", "&", "|", "(", ")", "<", ">",
@@ -69,100 +84,62 @@ _OPERATORS = (  # longest first, so `&&` is one operator, not two
 _REDIRECTS = frozenset({">>", ">&", "<&", "&>", "&>>", ">|", "<>", "<", ">"})
 _GLOB = frozenset("*?")
 
-_RIGHTS = frozenset({"sudo", "su", "doas", "pkexec", "run0"})
-_POWER = frozenset({"shutdown", "reboot", "poweroff", "halt", "init", "telinit"})
-_POWER_VERBS = frozenset({
-    "poweroff", "reboot", "suspend", "hibernate", "halt", "kexec", "hybrid-sleep",
-    "suspend-then-hibernate", "isolate", "soft-reboot", "rescue", "emergency",
-})  # fmt: skip
+_RIGHTS = _names("rights")
+_POWER = _names("power")
+_POWER_VERBS = _names("power_verbs")
 _POWER_WORDS = re.compile(
     r"(?:reboot|poweroff|halt|kexec|suspend|hibernate)(?:\.target)?$|^(?:Reboot|PowerOff|Halt|"
     r"Suspend|Hibernate)$"
 )
-_BUSES = frozenset({"busctl", "dbus-send", "gdbus", "qdbus"})
+_BUSES = _names("buses")
 _SESSION_VERBS = ("terminate", "kill", "lock")
-_DISKS = frozenset(
-    {"dd", "mkfs", "fdisk", "sfdisk", "parted", "wipefs", "shred", "mount", "umount"}
-)
-_ENDS = frozenset({"kill", "pkill", "killall"})
-_HYPR_ENDS = frozenset({"exit", "killactive", "forcekillactive", "killwindow", "closewindow"})
+_DISKS = _names("disks")
+_ENDS = _names("ends")
+_HYPR_ENDS = _names("hyprland_ends")
 # Omarchy's own commands that change the system: power, packages, resets.
 _OMARCHY_SYSTEM = re.compile(r"^omarchy-(?:system|remove|pkg-remove|reinstall|update|.*-reset)")
-_PUBLISHERS = frozenset({"npm", "bun", "pnpm", "yarn", "cargo", "uv", "poetry", "hatch", "flit"})
-_PUBLISH_VERBS = frozenset({"publish", "unpublish"})
-_PUSHERS = frozenset({"docker", "podman", "buildah", "gem", "twine"})
-_PUSH_VERBS = frozenset({"push", "upload"})
-_GIT_VALUED = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
-_GIT_CONFIG_READS = frozenset({
-    "--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get", "list",
-    "--get-color", "--get-colorbool",
-})  # fmt: skip
+_PUBLISHERS = _names("publishers")
+_PUBLISH_VERBS = _names("publish_verbs")
+_PUSHERS = _names("pushers")
+_PUSH_VERBS = _names("push_verbs")
+_GIT_VALUED = _names("git_valued")
+_GIT_CONFIG_READS = _names("git_config_reads")
 # git verbs whose arguments decide whether they are serious: after them an expanded word could be
 # any word (`git branch $x`); after `commit` or `log` it is only a message or a path.
-_GIT_BY_ARGUMENTS = frozenset({
-    "push", "clean", "reset", "checkout", "restore", "switch", "stash", "branch", "config", "init",
-    "clone",
-})  # fmt: skip
+_GIT_BY_ARGUMENTS = _names("git_by_arguments")
 # Jarvis's own command: these only report. Every other one reads or changes what Jarvis keeps
 # for the owner, starts a request of the owner's own, or changes a setting.
-_JARVIS = frozenset({"jarvis", "jarvisctl"})
-_JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
+_JARVIS = _names("jarvis")
+_JARVIS_DOOR = _names("jarvis_door")  # the program behind it: `jarvis-ctl command <folder> …`
+_JARVIS_FILES = _names("jarvis_files")  # what Python can run in its place
+_JARVIS_REPORTS = _names("jarvis_reports")
 # Its commands (`jarvisctl --help` lists them; a test keeps this the same list).
-JARVIS_COMMANDS = frozenset({
-    "acp", "archive", "migrate-paths", "webchat", "doctor", "forget", "help", "hush", "language",
-    "logs", "memory", "model", "pause", "pc-audio", "plugins", "profile", "restart",
-    "resume", "run", "say", "setup", "speech", "speech-test", "speed", "spotify-login", "start",
-    "status", "stop", "tools", "uninstall", "unload", "update", "voice", "wake",
-})  # fmt: skip
-_JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvisctl …`
+JARVIS_COMMANDS = _names("jarvis_commands")
+_JARVIS_CLIENT_COMMANDS = _names("jarvis_client_commands")  # the terminal client's
+_JARVIS_STARTERS = _names("jarvis_starters")  # `uv run jarvisctl …`
 # Package runners: the subcommands after which any command starts (`poetry run sudo reboot`), and
 # the programs whose first word is that command (`npx sudo reboot`). The Python ones also run as
 # `python -m poetry run …`. `uv` and `pipx` are read strictly: a word the shell changes anywhere
 # in them could be `run`; for the others only up to their subcommand, so `npm install ./*.tgz`
 # and `poetry add $pkg` stay what they are.
-_RUN_VERBS: dict[str, frozenset[str]] = {
-    "uv": frozenset({"run"}), "pipx": frozenset({"run"}), "poetry": frozenset({"run"}),
-    "pdm": frozenset({"run"}), "hatch": frozenset({"run"}), "conda": frozenset({"run"}),
-    "mamba": frozenset({"run"}), "micromamba": frozenset({"run"}), "pipenv": frozenset({"run"}),
-    "rye": frozenset({"run"}),
-    "npm": frozenset({"exec", "x"}), "pnpm": frozenset({"exec", "dlx"}),
-    "yarn": frozenset({"exec", "dlx"}), "bun": frozenset({"x", "run"}),
-    "volta": frozenset({"run"}), "fnm": frozenset({"exec"}), "asdf": frozenset({"exec"}),
-}  # fmt: skip
-_STRICT_RUNNERS = frozenset({"uv", "pipx"})
-_PYTHON_RUNNERS = frozenset(
-    {"uv", "pipx", "poetry", "pdm", "hatch", "conda", "mamba", "pipenv", "rye"}
-)
-_STARTS_COMMANDS = frozenset({"uvx", "npx", "pnpx", "bunx"})
-_PYTHON_M = re.compile(r"^-[A-Za-z]*m(.*)$")  # -m, -Im, -mmodule
+_RUN_VERBS = {name: frozenset(verbs) for name, verbs in contract.SERIOUS["run_verbs"].items()}
+_STRICT_RUNNERS = _names("strict_runners")
+_PYTHON_RUNNERS = _names("python_runners")
+_STARTS_COMMANDS = _names("starts_commands")
 # `hatch run test:pytest`: the environment, then the command
 _HATCH_ENV = re.compile(r"^[^\s/:]+:(?=.)")
 _CMD_LINE = " \t\n;|&"  # a word holding one is a whole command line, not one word
 # Options of the package runners with no value: the word after them is the command.
-_RUNNER_FLAGS = frozenset({
-    "--offline", "--no-sync", "--frozen", "--locked", "--isolated", "--no-project", "--active",
-    "--no-dev", "--all-extras", "--all-groups", "--no-cache", "--quiet", "-q", "--verbose", "-v",
-    "--no-config", "--native-tls", "--no-progress", "--exact", "--refresh", "--script", "-s",
-    "--gui-script", "--no-env-file", "--no-editable", "--no-install-project",
-    "--no-install-workspace", "--reinstall", "--upgrade", "-U", "--no-managed-python",
-    "--managed-python", "--compile-bytecode", "--preview", "--all-packages", "--module", "-m",
-    "-y", "--yes", "--no", "--no-install", "--ignore-existing", "--prefer-offline",
-    "--prefer-online", "--silent", "--bun", "--no-capture-output", "--live-stream",
-    "--no-interaction", "--no-ansi", "--ansi",
-})  # fmt: skip
-_FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
-_FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
+_RUNNER_FLAGS = _names("runner_flags")
+_SOURCES = _names("sources")
+_SHELL_CODE = _names("shell_code")  # beside `-c`; `-C` is fish's
+_SHELL_VALUED = _names("shell_valued")
+_FIND_RUNS = _names("find_runs")
+_FIND_WRITES = _names("find_writes")
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
 # could be any word, so with one the command cannot be read for certain.
-_BY_ARGUMENTS = (
-    _WRAPPERS
-    | _BUSES
-    | {
-        "eval", "source", ".", "systemctl", "loginctl", "uwsm", "hyprctl", "rm", "find", "chmod",
-        "chown", "fuser", "gh", _JARVIS,
-    }
-)  # fmt: skip
-_UNREADABLE = "it could not be read for certain"
+_BY_ARGUMENTS = _WRAPPERS | _BUSES | _names("by_arguments")
+_UNREADABLE = _WHY["unreadable"]
 _QUOTED = "\0"  # stands for a quoted or expanded part of a word where braces are looked for
 
 
@@ -189,8 +166,53 @@ class _Operator:
 type _Token = _Word | _Operator
 
 
+@dataclass(slots=True)
+class _Effort:
+    """How much of one command may still be judged, and how deep in one another its parts may lie.
+
+    Each word of a wrapper is judged as a command, so wrappers in a row double the work each time.
+    """
+
+    steps: int
+    depth: int
+
+    def spent(self) -> bool:
+        """Take one step deeper, or return True when no more is left."""
+        if not self.steps or not self.depth:
+            return True
+        self.steps, self.depth = self.steps - 1, self.depth - 1
+        return False
+
+
+_EFFORT: ContextVar[_Effort | None] = ContextVar("effort", default=None)
+
+
 def serious_command(command: str) -> str:
     """Return why `command` is serious, in a few words, or "" when it is not."""
+    token = _EFFORT.set(_Effort(_LIMITS["steps"], _LIMITS["depth"]))
+    try:
+        return _serious_line(command)
+    finally:
+        _EFFORT.reset(token)
+
+
+def _deeper(judge: Callable[[], str]) -> str:
+    """Return what `judge` says one level deeper; what nests too deep or too wide is not read."""
+    effort = _EFFORT.get()
+    if effort is None or effort.spent():
+        return _UNREADABLE
+    try:
+        return judge()
+    finally:
+        effort.depth += 1
+
+
+def _serious_line(command: str) -> str:
+    """Return why a whole command line is serious, or ""."""
+    return _deeper(lambda: _judged_line(command))
+
+
+def _judged_line(command: str) -> str:
     if why := _scripted(command):
         return why
     inner = _substitutions(command)
@@ -200,12 +222,12 @@ def serious_command(command: str) -> str:
         tokens = _lex(command)
     except _UnreadableError:
         return _UNREADABLE
-    judged = (
-        *(serious_command(part) for part in inner),
-        _git_files(tokens),
-        *(_serious_words(words) for words in _simple_commands(tokens)),
+    judged = itertools.chain(
+        (_serious_line(part) for part in inner),
+        (_git_files(tokens),),
+        (_serious_words(words) for words in _simple_commands(tokens)),
     )
-    return next((why for why in judged if why), "")
+    return next(filter(None, judged), "")
 
 
 def _scripted(command: str) -> str:
@@ -213,9 +235,9 @@ def _scripted(command: str) -> str:
     if _FETCH.search(command) and (
         _INTO_RUNNER.search(command) or "<(" in command or "$(" in command or "`" in command
     ):
-        return "it runs a download as a script"
+        return _WHY["download"]
     if "<<<" in command:
-        return "it feeds a shell text it cannot read for certain"
+        return _WHY["here_string"]
     return ""
 
 
@@ -346,7 +368,7 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
 
 def _interpreter(name: str) -> str:
     """Return a program's name without a version: `python3.14t` and `python3.14d` are `python`."""
-    return re.sub(r"[\d.]+[td]*$", "", name)
+    return re.sub(r"[0-9.]+[td]*$", "", name)
 
 
 def _braced(bare: str) -> bool:
@@ -366,7 +388,7 @@ def _braced(bare: str) -> bool:
 
 
 def _digits(text: list[str], in_word: bool) -> bool:  # ruff: ignore[boolean-annotated-positional-parameter] - a private helper
-    return in_word and "".join(text).isdigit()
+    return in_word and "".join(text).isascii() and "".join(text).isdigit()
 
 
 def _double_quoted(command: str, start: int, text: list[str]) -> tuple[int, bool]:
@@ -459,7 +481,7 @@ def _git_files(tokens: list[_Token]) -> str:
     """Return why a command touches git's own folder, where hooks and configuration live."""
     for token in tokens:
         if isinstance(token, _Word) and ".git" in PurePosixPath(token.text).parts:
-            return "it changes git's own files, which can run programs"
+            return _WHY["git_files"]
     return ""
 
 
@@ -469,6 +491,10 @@ def _serious_words(words: list[_Word], *, guessed: bool = False) -> str:
     `guessed` says the words are only where a command could start (after a wrapper), so the
     first may be an argument.
     """
+    return _deeper(lambda: _judged_words(words, guessed=guessed))
+
+
+def _judged_words(words: list[_Word], *, guessed: bool) -> str:
     while words and _ASSIGNMENT.match(words[0].text):
         words = words[1:]
     if not words:
@@ -480,10 +506,10 @@ def _serious_words(words: list[_Word], *, guessed: bool = False) -> str:
     texts = [word.text for word in rest]
     if (why := _launched(name, rest)) is not None:
         return why
-    if name in _SHELLS:
-        return _shell(texts)
+    if name in _SHELLS or head.text in _SOURCES:  # a path has no name in `.`
+        return _shell(texts) if name in _SHELLS else _script(texts)
     if name == "eval":
-        return serious_command(" ".join(texts))
+        return _serious_line(" ".join(texts))
     return (
         _code(name, texts)
         or (name == "find" and _find(rest))
@@ -527,16 +553,14 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
     """
     for index, word in enumerate(rest):
         line = any(char in word.text for char in _CMD_LINE)
-        if why := (line and serious_command(word.text)) or _serious_words(
-            rest[index:], guessed=True
-        ):
+        if why := (line and _serious_line(word.text)) or _serious_words(rest[index:], guessed=True):
             return why
     if name == "xargs":
         names = {_name(word.text) for word in rest}
         if names & (_RUNNERS | _AWKS | _PUBLISHERS | _PUSHERS | _BY_ARGUMENTS | {"git"}) - {
             "xargs"
         }:
-            return "it runs a command on words it reads from input"
+            return _WHY["xargs"]
     return ""
 
 
@@ -569,16 +593,66 @@ def _launched(name: str, rest: list[_Word]) -> str | None:
 
 
 def _python_module(rest: list[_Word]) -> str | None:
-    """Return why `python -m uv run …` (or another runner) starts is serious; None if not one."""
+    """Return why the module after `-m` is serious: a runner's command, or Jarvis's own.
+
+    None for any other module, and for one that stands after code or a script: those run, and the
+    module is only an argument of theirs.
+    """
+    kind, ended = "", False
     for index, word in enumerate(rest):
-        if (found := _PYTHON_M.match(word.text)) and not word.expanded:
-            attached, args = found.group(1), rest[index + 1 :]  # `-mmodule`, or `-m module`
+        if kind == "valued":  # its value, whatever it looks like
+            kind = ""
+            continue
+        kind, attached = _option(word.text, _OPTIONS["python"])
+        if word.expanded:
+            kind = ""
+        if kind == "runs":
+            args = rest[index + 1 :]  # of `-mmodule`, or `-m module`
             module = attached or (args.pop(0).text if args else "")
-            if module in _PYTHON_RUNNERS:
-                return _launched(module, args)
+            why = None
+            if module in _JARVIS:
+                why = _own([word.text for word in args])
+            elif module in _PYTHON_RUNNERS:
+                why = _launched(module, args)
+            if why is not None:
+                return why or (None if ended else "")
             if not attached:
                 return None  # the interpreter's own `-m`: what follows is the module's
+        ended |= not word.text.startswith("-") or word.text == "-" or kind == "code"
     return None
+
+
+def _option(word: str, options: _Options) -> tuple[str, str]:
+    """Return what an interpreter's option does, and the value attached to it.
+
+    `code` hands it code, `runs` says what runs in place of a script, and the value of `valued` is
+    the next word. Letters may be joined (`-Pc`, `-we`, `-0777ne`), up to the first with a value.
+    """
+    if word.startswith("--"):
+        flag, equals, value = word.partition("=")
+        flags = [(flag, value, bool(equals))]
+    else:
+        letters = word[1:] if word.startswith("-") else ""
+        flags = [
+            (f"-{letter}", letters[at:], at < len(letters)) for at, letter in enumerate(letters, 1)
+        ]
+    skip = False
+    for flag, value, attached in flags:
+        if skip:
+            skip = False
+            continue
+        if flag in options.code:
+            return "code", value
+        if flag in options.runs:
+            return "runs", value
+        if flag in options.valued:
+            return ("", value) if attached else ("valued", "")
+        if flag in options.letter:
+            skip = True
+            continue
+        if flag in options.joined or not (flag[1:].isascii() and flag[1:].isalnum()):
+            break
+    return "", ""
 
 
 def _mise(rest: list[_Word]) -> str:
@@ -595,10 +669,10 @@ def _mise(rest: list[_Word]) -> str:
     words = rest[at + 1 :]
     for index, word in enumerate(words):
         if word.text in {"-c", "--command"} and index + 1 < len(words):
-            if why := serious_command(words[index + 1].text):
+            if why := _serious_line(words[index + 1].text):
                 return why
         elif word.text.startswith("--command=") and (
-            why := serious_command(word.text.partition("=")[2])
+            why := _serious_line(word.text.partition("=")[2])
         ):
             return why
     dashes = next((i for i, word in enumerate(words) if word.text == "--"), None)
@@ -692,11 +766,11 @@ def _runner(rest: list[_Word]) -> tuple[str, int]:
             return _serious_words(rest[index + 1 :], guessed=True), index + 1
         if word.text.startswith("-") and not word.expanded:
             value = word.text.partition("=")[2]
-            if _is_line(value) and (why := serious_command(value)):
+            if _is_line(value) and (why := _serious_line(value)):
                 return why, index
             after_option = "=" not in word.text and word.text not in _RUNNER_FLAGS
             continue
-        if after_option and _is_line(word.text) and (why := serious_command(word.text)):
+        if after_option and _is_line(word.text) and (why := _serious_line(word.text)):
             return why, index
         if why := _serious_words(rest[index:], guessed=True):
             return why, index
@@ -712,47 +786,98 @@ def _is_line(text: str) -> bool:
 
 
 def _shell(texts: list[str]) -> str:
-    """Return why a shell run is serious: its `-c` text, or commands it reads from input."""
-    flag = next((i for i, word in enumerate(texts) if _SHELL_C.match(word)), None)
-    if flag is not None:
-        return serious_command(texts[flag + 1]) if flag + 1 < len(texts) else _UNREADABLE
-    skip = False
-    for word in texts:
-        if skip:
-            skip = False
-        elif word in {"-o", "+o", "-O", "+O"}:
-            skip = True
-        elif word == "-" or _SHELL_STDIN.match(word):
-            break
+    """Return why a shell run is serious: a command it is handed, its script, or its input."""
+    letters, start = _shell_options(texts)
+    lines = _shell_lines(texts)  # by where they stand, so none is judged twice
+    if "c" in letters:
+        lines[start] = texts[start] if start < len(texts) else None
+    for _, line in sorted(lines.items()):
+        if why := _UNREADABLE if line is None else _serious_line(line):
+            return why
+    for index in range(start):  # after zsh's `-opipefail` the next word is the script after all
+        if why := _script(texts[index:]):
+            return why
+    if "c" in letters:
+        return ""
+    return _WHY["shell_input"] if "s" in letters or start >= len(texts) else _script(texts[start:])
+
+
+def _shell_options(texts: list[str]) -> tuple[str, int]:
+    """Return the letters of a shell's own options, and where the first word after them stands.
+
+    Each `o` or `O` among joined letters takes a word of its own (`-euo pipefail`). The word found
+    is the command after a `-c` (`-ceuo pipefail '…'`), else the script; a lone `-` reads input.
+    A value that looks like options is read as both, for zsh takes one attached (`-opipefail -s`).
+    """
+    letters, values, named = "", 0, False
+    for index, word in enumerate(texts):
+        if named:  # the file of `--rcfile`, whatever its name looks like
+            named = False
+            continue
+        own = _letters(word)
+        if values:
+            values -= 1
+        elif word in {"-", "--"}:
+            return letters + ("s" if word == "-" else ""), index + 1
         elif not word.startswith(("-", "+")):
-            return ""  # a script file, and its own arguments after it
-    return "it runs commands a shell reads from input"
+            return letters, index
+        else:
+            values = own.count("o") + own.count("O")
+            named = word in _SHELL_VALUED
+        letters += own  # after a `+` as well: bash runs the command of `+c` too
+    return letters, len(texts)
+
+
+def _shell_lines(texts: list[str]) -> dict[int, str | None]:
+    """Return the command after each `-c`, wherever it stands: fish runs every one it is given."""
+    lines: dict[int, str | None] = {}
+    for index, word in enumerate(texts):
+        flag, _, value = word.partition("=")
+        after = texts[index + 1] if index + 1 < len(texts) else None
+        if "c" in _letters(word):
+            lines[index + 1] = after
+        elif flag in _SHELL_CODE and (value or after):
+            lines[index if value else index + 1] = value or after
+    return lines
+
+
+def _letters(word: str) -> str:
+    """Return the letters of a shell's joined options."""
+    return word[1:] if _SHELL_LETTERS.fullmatch(word) else ""
+
+
+def _script(texts: list[str]) -> str:
+    """Return why a script file and its arguments are serious: it is Jarvis's own command."""
+    return _own(texts[1:]) if texts and _name(texts[0]) in _JARVIS else ""
 
 
 def _code(name: str, texts: list[str]) -> str:
     """Return why an interpreter run is serious: it was handed code as text or from input."""
-    base = _interpreter(name)
     if name in _AWKS:
         program = next((word for word in texts if not word.startswith("-")), "")
-        if "-f" not in texts and ("system" in program or "|" in program):
-            return "it runs commands from awk"
+        shells_out = "-f" not in texts and ("system" in program or "|" in program)
+        return _WHY["awk"] if shells_out else ""
+    options = _OPTIONS.get(_interpreter(name))
+    if options is None:
         return ""
-    flags = _CODE_FLAGS.get(base)
-    if flags is None or _ASKS_ABOUT & set(texts):
-        return ""
-    if flags & set(texts):
-        return "it runs code it was handed as text"
-    skip = False
+    addresses = _interpreter(name) in _BY_ADDRESS and any(
+        _CODE_ADDRESS.match(word.translate(_LINE_BREAKS)) for word in texts
+    )
+    if addresses or options.code & set(texts):  # wherever it stands
+        return _WHY["code"]
+    kind = ""
     for word in texts:
-        if skip:
-            skip = False
-        elif word in _VALUED_OPTIONS:
-            skip = True
-        elif word == "-":
+        if kind == "valued":
+            kind = ""
+            continue
+        if word == "-":
             break
-        elif not word.startswith("-") or word == "-m":
-            return ""  # a script, a module or a subcommand
-    return "it runs code it reads from input"
+        kind, attached = _option(word, options) if word.startswith("-") else ("runs", "")
+        if kind == "code":
+            return _WHY["code"]
+        if kind == "runs" and not attached:  # a script, a module or a subcommand
+            return ""
+    return _WHY["code_input"] if not _ASKS_ABOUT & set(texts) else ""
 
 
 def _find(rest: list[_Word]) -> str:
@@ -782,21 +907,35 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     head word under that name, wherever its file is, or a word after a program that starts it (`uv
     run jarvisctl`, `python .venv/bin/jarvisctl`). There, and where the head is only `guessed` to
     start a command, the word may be an argument (`src/jarvis` is a folder), so a file counts in a
-    `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`).
+    `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`). What a shell
+    or `python -m` runs is no guess (`_script`, `_python_module`).
     """
+    if _name(head) in _JARVIS_DOOR:
+        return _own(rest[2:]) if rest[:1] == ["command"] else ""
     if _interpreter(_name(head)) in _JARVIS_STARTERS:
         at = next((i for i, word in enumerate(rest) if _runs_jarvis(word, rest[i + 1 :])), None)
         if at is None:
             return ""
         rest = rest[at + 1 :]
-    elif _name(head) not in _JARVIS or (guessed and not _runs_jarvis(head, rest)):
+    elif not _is_jarvis(head) or (guessed and not _runs_jarvis(head, rest)):
         return ""
+    return _own(rest)
+
+
+def _own(rest: list[str]) -> str:
+    """Return why Jarvis's own command is serious with the words `rest` after it."""
     verb = next((word for word in rest if not word.startswith("-")), "")
     if any(_is_request_flag(word) for word in rest):
-        return "it sends Jarvis a request"
+        return _WHY["request"]
     if not verb or verb in _JARVIS_REPORTS:
         return ""
-    return "it runs Jarvis's own command, which acts as the owner"
+    return _WHY["jarvis"]
+
+
+def _is_jarvis(word: str) -> bool:
+    """Whether a word names Jarvis's command, or a file that Python can run in its place."""
+    path = PurePosixPath(word)
+    return path.name in _JARVIS or any(path.match(file) for file in _JARVIS_FILES)
 
 
 def _runs_jarvis(word: str, after: list[str]) -> bool:
@@ -809,27 +948,12 @@ def _runs_jarvis(word: str, after: list[str]) -> bool:
     Jarvis (`timeout 60 ruff check src/jarvis tests`).
     """
     path = PurePosixPath(word)
-    if path.name not in _JARVIS:
+    if not _is_jarvis(word):
         return False
-    if len(path.parts) == 1 or path.parent.name in {"bin", ""}:
+    if path.name in _JARVIS and (len(path.parts) == 1 or path.parent.name in {"bin", ""}):
         return True
     verb = next((w for w in after if w != "--" and not _is_agent_flag(w)), "")
-    return (
-        verb in JARVIS_COMMANDS
-        or _is_request_flag(verb)
-        or verb
-        in {
-            "ask",
-            "chat",
-            "login",
-            "logout",
-            "trust",
-            "usage",
-            "server",
-            "spotify",
-            "listen",
-        }
-    )
+    return verb in JARVIS_COMMANDS or _is_request_flag(verb) or verb in _JARVIS_CLIENT_COMMANDS
 
 
 def _is_request_flag(word: str) -> bool:
@@ -846,16 +970,16 @@ def _is_agent_flag(word: str) -> bool:
 def _system(name: str, rest: list[str]) -> str:
     """Return why a command acts on the system itself: rights, power, sessions, disks."""
     checks = (
-        (name in _RIGHTS, "it asks for raised rights"),
-        (_powers(name, rest), "it powers off, restarts or suspends the PC, or logs out"),
+        (name in _RIGHTS, _WHY["rights"]),
+        (_powers(name, rest), _WHY["power"]),
         (
             (name == "loginctl" and any(word.startswith(_SESSION_VERBS) for word in rest))
             or (name == "uwsm" and "stop" in rest),
-            "it ends a login session",
+            _WHY["session"],
         ),
-        (name.startswith("mkfs") or name in _DISKS, "it writes to disks or mounts"),
-        (name in _ENDS or _ends(name, rest), "it ends other programs"),
-        (bool(_OMARCHY_SYSTEM.match(name)), "it changes the system"),
+        (name.startswith("mkfs") or name in _DISKS, _WHY["disks"]),
+        (name in _ENDS or _ends(name, rest), _WHY["ends"]),
+        (bool(_OMARCHY_SYSTEM.match(name)), _WHY["system"]),
     )
     return next((why for found, why in checks if found), "")
 
@@ -886,13 +1010,13 @@ def _files(name: str, rest: list[_Word]) -> str:
     """Return why a command deletes or changes files widely, or throws away git work."""
     texts = [word.text for word in rest]
     if name == "rm" and (_recursive(texts) or any(_everything(word) for word in rest)):
-        return "it deletes folders and what is in them"
+        return _WHY["folders"]
     if name == "find" and "-delete" in texts:
-        return "it deletes every file it finds"
+        return _WHY["found"]
     if name == "find" and _FIND_WRITES & set(texts):
-        return "it overwrites a file it names"
+        return _WHY["overwrites"]
     if name in {"chmod", "chown"} and _recursive(texts):
-        return "it changes permissions on whole folders"
+        return _WHY["permissions"]
     if name == "git":
         return _git(texts)
     return ""
@@ -906,11 +1030,11 @@ def _everything(word: _Word) -> bool:
 def _off_the_pc(name: str, rest: list[str]) -> str:
     """Return why a command acts off the PC: GitHub, or publishing a package or an image."""
     if name == "gh":
-        return "it acts on GitHub"
+        return _WHY["github"]
     if name in _PUBLISHERS and _PUBLISH_VERBS & set(rest):
-        return "it publishes a package"
+        return _WHY["package"]
     if name in _PUSHERS and _PUSH_VERBS & set(rest):
-        return "it publishes a package"
+        return _WHY["package"]
     return ""
 
 
@@ -921,9 +1045,9 @@ def _git(rest: list[str]) -> str:  # ruff: ignore[too-many-return-statements] - 
         index += 2 if rest[index] in _GIT_VALUED else 1
     verb, after = (rest[index], rest[index + 1 :]) if index < len(rest) else ("", list[str]())
     given = set(after)
-    lost = "it throws away uncommitted work"
+    lost = _WHY["lost"]
     if verb == "push":
-        return "it pushes to a remote"
+        return _WHY["push"]
     if verb == "clean" or (verb == "reset" and "--hard" in given):
         return lost
     if verb in {"checkout", "restore", "switch"} and {".", "-f", "--force"} & given:
@@ -931,8 +1055,8 @@ def _git(rest: list[str]) -> str:  # ruff: ignore[too-many-return-statements] - 
     if verb == "stash" and {"drop", "clear"} & given:
         return lost
     if verb == "branch" and _deletes_unmerged(after):
-        return "it deletes a branch with work not merged"
-    configures = "it changes git's own configuration, which can run programs"
+        return _WHY["branch"]
+    configures = _WHY["git_config"]
     if verb == "config" and not _GIT_CONFIG_READS & given:
         return configures
     if verb in {"init", "clone"} and any(

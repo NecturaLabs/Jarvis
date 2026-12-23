@@ -46,6 +46,7 @@
 /packages/jarvis-host/src/jarvis_host/agentmodes.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/personaprompt.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/cli/                   @Nectura
+/packages/jarvis-host/scripts/                               @Nectura
 /packages/jarvis-host/src/jarvis_host/choices.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/logsetup.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/schedule.py            @Nectura
@@ -72,8 +73,14 @@
 /packages/jarvis-host/src/jarvis_host/hostprogram.py         @Nectura
 /packages/jarvis-host/src/jarvis_host/programbuilds.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/update.py              @Nectura
+/packages/jarvis-host/src/jarvis_host/engineagent.py         @Nectura
+/packages/jarvis-host/src/jarvis_host/enginechoice.py        @Nectura
+/packages/jarvis-host/src/jarvis_host/enginecalls.py         @Nectura
+/packages/jarvis-host/src/jarvis_host/enginegiven.py         @Nectura
 /packages/jarvis-host/src/jarvis_host/enginelink.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/engineprogram.py       @Nectura
+/packages/jarvis-host/src/jarvis_host/enginerequest.py       @Nectura
+/packages/jarvis-host/src/jarvis_host/enginetold.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/childlog.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/stratalog.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura

@@ -36,12 +36,12 @@ def cmd_migrate_paths(args: argparse.Namespace) -> int:
 
 
 def cmd_webchat(args: argparse.Namespace) -> int:
-    """Dispatch `jarvisctl webchat {serve,allow,revoke,tier,usage,maintenance,reset-usage}`."""
+    """Do what `jarvisctl webchat` was asked for (`contracts/jarvisctl.json` lists it)."""
     from jarvis_host.webchat import __main__ as webchat_main  # ruff: ignore[import-outside-top-level] - webchat loads TLS/HTTP3 stack only when invoked
 
     action: str = args.webchat_action
-    if action == "maintenance":
-        return _maintenance(args)
+    if action in {"maintenance", "filter"}:
+        return _maintenance(args) if action == "maintenance" else _filter(args)
     argv: list[str] = ["--state-dir", str(args.state_dir)]
     if action == "serve":
         _serve_options(args, argv)
@@ -84,6 +84,25 @@ def _maintenance(args: argparse.Namespace) -> int:
     print(
         "Jarvis Web is under maintenance: only owners get in." if closed else "Jarvis Web is open."
     )
+    return 0
+
+
+def _filter(args: argparse.Namespace) -> int:
+    """Show the filters of what others may use the web for, or switch one (ADR 0079)."""
+    from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
+
+    if args.name and not args.switch:
+        print("jarvisctl webchat filter: say on or off after the name.", file=sys.stderr)
+        return 2
+    if args.name:
+        try:
+            filterswitch.switch(args.name, on=args.switch == "on")
+        except (ValueError, OSError) as exc:
+            print(f"jarvisctl webchat filter: {exc}.", file=sys.stderr)
+            return 2
+    for state in filterswitch.states():
+        said = "on" if state.on else "off"
+        print(f"{state.name}: {said if state.has_switch else 'always on'} ({state.about})")
     return 0
 
 

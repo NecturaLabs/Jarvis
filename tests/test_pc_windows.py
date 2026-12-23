@@ -14,6 +14,7 @@ from jarvis.operations import (
     OperationError,
     OperationNudgeError,
     OperationRefusedError,
+    OperationStoppedError,
     Registry,
     Result,
     current_request,
@@ -45,6 +46,7 @@ class FakeDesktop:
     obeys: bool = True
     ran: list[str] = field(default_factory=list[str])
     readable: bool = True
+    screens_readable: bool = True
 
     def windows(self) -> list[Win]:
         if not self.readable:
@@ -52,6 +54,8 @@ class FakeDesktop:
         return list(self.open)
 
     def monitors(self) -> list[Monitor]:
+        if not self.screens_readable:
+            raise OperationError("the screens could not be read.")
         return [Monitor(0, "DP-1", 0, 0, 2560, 1440, True, self.showing, "")]
 
     def run(self, lua: str) -> bool:
@@ -215,6 +219,49 @@ def test_the_owner_moves_a_fullscreen_window_in_one_call_and_it_stays_fullscreen
     assert ['action = "unset"' in r for r in desktop.ran] == [True, False, False]
     assert "window.move" in desktop.ran[1]
     assert 'action = "set"' in desktop.ran[2]
+
+
+def test_a_fullscreen_window_that_does_not_leave_it_yet_is_uncertain(desktop: FakeDesktop) -> None:
+    desktop.obeys = False  # Hyprland takes the command, and may still do it
+    ops = _ops(desktop)
+
+    with request_scope(foreign=False):
+        slow = _act(ops, program="a_game", action="move", workspace="3")
+        desktop.takes = False
+        refused = _act(ops, program="a_game", action="move", workspace="3")
+
+    assert slow.text.startswith("Uncertain: ")
+    assert (slow.ok, slow.acted) == (False, True)
+    assert refused.text.startswith("Failed: ")
+    assert (refused.ok, refused.acted) == (False, False)
+    assert len(desktop.ran) == 2
+
+
+@pytest.mark.parametrize("program", ["discord", "a_game"])
+def test_no_window_is_changed_for_a_request_that_ended(desktop: FakeDesktop, program: str) -> None:
+    ops = _ops(desktop)
+    ended = False
+
+    with request_scope(foreign=False, cancelled=lambda: ended):
+        bound = ops.bind({"program": program, "action": "move", "workspace": "3"})
+        ended = True
+        with pytest.raises(OperationStoppedError, match="before it began"):
+            ops.act(bound)
+
+    assert desktop.ran == []
+
+
+def test_no_window_is_closed_for_a_request_that_ended(desktop: FakeDesktop) -> None:
+    ops = _ops(desktop)
+    ended = False
+
+    with request_scope(foreign=False, cancelled=lambda: ended):
+        bound = ops.bind_close({"program": "discord"})
+        ended = True
+        with pytest.raises(OperationStoppedError, match="before it began"):
+            ops.close(bound)
+
+    assert desktop.ran == []
 
 
 def test_a_fullscreen_window_already_there_is_left_alone(desktop: FakeDesktop) -> None:
@@ -923,6 +970,26 @@ def test_a_listing_forgets_the_windows_a_call_opened_that_are_gone() -> None:
         seen(ops)
 
     assert not spawns.opened_window(gone)
+
+
+def test_a_window_a_call_opened_is_forgotten_though_the_screens_cannot_be_read() -> None:
+    spawns = _no_process_clock()
+    calls = replace(make_window("0xa1", "kitty", "2"), stable="")  # Hyprland gave it no stable id
+    spawns.add(calls.identity, since=0)
+    desktop = FakeDesktop(screens_readable=False)  # the call's window was closed
+    ops = _caller_ops(desktop, spawns)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="screens"):
+        ops.list_windows({})
+
+    assert not spawns.opened_window(calls.identity)
+    # The owner's own window at the same address, of the same program, is not the call's to close.
+    desktop.open, desktop.screens_readable = [calls], True
+    with request_scope(foreign=True, delegated=True):
+        seen(ops)
+        with pytest.raises(OperationRefusedError, match="opened from PC audio"):
+            ops.close(ops.bind_close({"window": 1}))
+    assert desktop.open == [calls]
 
 
 def test_act_refuses_a_call_a_window_it_did_not_open_even_with_the_args_already_bound() -> None:

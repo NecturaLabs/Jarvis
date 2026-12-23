@@ -19,13 +19,21 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/callgate.py"
+      - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
+      - "packages/jarvis-host/src/jarvis_host/pc/*.py"
+      - "packages/jarvis/src/jarvis/agent/**"
+      - "packages/jarvis/src/jarvis/memory.py"
+      - "packages/jarvis/src/jarvis/operations.py"
+      - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "contracts/filters/*.json"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -35,32 +43,55 @@ on:
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/spotify_*.json"
+      - "contracts/cases/pc_files.json"
+      - "contracts/cases/desktop.json"
       - "contracts/cases/media.json"
+      - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/lifecycle.json"
+      - "contracts/cases/services.json"
+      - "contracts/cases/systemctl.sh"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
+      - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/test_agent*.py"
+      - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_pc_*.py"
       - "tests/test_web*.py"
+      - "tests/test_workspace.py"
       - "tests/webchat_*.py"
+      - "tools/engine_tests.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/callgate.py"
+      - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
+      - "packages/jarvis-host/src/jarvis_host/pc/*.py"
+      - "packages/jarvis/src/jarvis/agent/**"
+      - "packages/jarvis/src/jarvis/memory.py"
+      - "packages/jarvis/src/jarvis/operations.py"
+      - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "contracts/filters/*.json"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -70,19 +101,31 @@ on:
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/spotify_*.json"
+      - "contracts/cases/pc_files.json"
+      - "contracts/cases/desktop.json"
       - "contracts/cases/media.json"
+      - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
+      - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/test_agent*.py"
+      - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_pc_*.py"
       - "tests/test_web*.py"
+      - "tests/test_workspace.py"
       - "tests/webchat_*.py"
+      - "tools/engine_tests.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -119,7 +162,7 @@ jobs:
           cargo test --locked
           cargo build --release --locked --bins --examples
           mkdir dist
-          cp target/release/jarvis-{engine,tools,web} target/release/jarvisctl dist/
+          cp target/release/jarvis-{ctl,engine,tools,web} dist/
           (cd dist && sha256sum jarvis* | tee sha256.txt)
           dist/jarvis-engine --version
 
@@ -137,12 +180,21 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
-            tests/test_webchat_front_accounts.py tests/test_webchat_front_chats.py \
-            tests/test_webchat_front_files.py tests/test_webchat_http3.py
+            tests/test_webchat_artifact_document.py \
+            tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
+            tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
+            tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
+            tests/test_webchat_front_shared.py tests/test_webchat_http3.py \
+            tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
           printf '%s\n' "${servers[@]}"
           uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
+
+      - name: jarvisctl's program beside Python's commands
+        env:
+          JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+        run: uv run --no-sync pytest -q tests/test_ctl_program.py
 
       - name: The web tools' tests, with the program at the network
         env:
@@ -172,6 +224,26 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q -p rust_media_plugin -m "not local" \
             tests/test_media_download.py tests/test_media_watch.py
+
+      - name: The file tools' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_pc_plugin -m "not local" \
+            tests/test_pc_files.py tests/test_workspace.py
+          uv run --no-sync pytest -q tests/test_rustfiles_program.py
+
+      - name: The desktop tools' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" \
+            tests/test_pc_windows.py tests/test_pc_screenshot.py
+          uv run --no-sync pytest -q -p rust_apps_plugin -m "not local" tests/test_pc_apps.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -212,7 +284,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the engine, and web requests on it and on the Python worker
+      - name: Test the engine, and requests on it and on Python
         run: |
           set -euo pipefail
           chown -R me: .
@@ -224,5 +296,6 @@ jobs:
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           uv sync --locked
-          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py
+          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py
+          uv run --no-sync python tools/engine_tests.py
           EOF

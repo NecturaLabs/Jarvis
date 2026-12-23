@@ -31,6 +31,7 @@ LEVELS: Final[tuple[str, ...]] = tuple(contract.LOGS["levels"])
 OUTCOMES: Final = frozenset(contract.LOGS["outcomes"])
 HEADER: Final[str] = contract.LOGS["header"]
 LINE_BYTES: Final[int] = contract.LOGS["line_bytes"]
+TRACEBACK: Final[str] = contract.LOGS["traceback"]
 REQUEST: Final = re.compile(contract.LOGS["patterns"]["request"])
 EVENT: Final = re.compile(contract.LOGS["patterns"]["event"])
 FIELD: Final = re.compile(contract.LOGS["patterns"]["field"])
@@ -98,7 +99,7 @@ def trace(exc_info: ExcInfo) -> str:
     exc = exc_info[1]
     while exc is not None and len(parts) < _CAUSES:
         frames = "".join(traceback.format_tb(exc.__traceback__))
-        parts.append(f"Traceback (most recent call last):\n{frames}{kind(exc)}")
+        parts.append(f"{TRACEBACK}\n{frames}{kind(exc)}")
         exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
     return "\n\nThe above exception led to this one:\n\n".join(reversed(parts))
 

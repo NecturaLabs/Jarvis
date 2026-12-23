@@ -9,7 +9,7 @@ import {
   Download,
   GitBranch,
   Maximize2,
-} from "lucide-react";
+} from "@/lib/icons";
 import { ChartCard, type ChartSpec } from "@/components/ChartCard";
 import { downloadSvgAsPng, downloadSvgElement } from "@/lib/exportVisual";
 import { copyLabel, useCopy } from "@/lib/useCopy";

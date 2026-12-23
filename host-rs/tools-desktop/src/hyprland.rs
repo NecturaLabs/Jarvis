@@ -1,0 +1,126 @@
+//! Hyprland's own socket, which `hyprctl` uses too: a request in one piece, and the whole answer.
+//!
+//! After `src/ipc/s1` of Hyprland 0.57.2. It reads what has arrived as the request, so a request is
+//! sent at once, and closes the connection after its answer.
+
+use std::{
+    fmt::Write as _,
+    io::{self, Read as _, Write as _},
+    os::unix::net::UnixStream,
+    path::Path,
+    time::Duration,
+};
+
+use jarvis_tools_web::text::is_printable;
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
+use serde_json::{Map, Value};
+
+use crate::facts::FACTS;
+
+pub type Object = Map<String, Value>;
+
+/// Asks for one `j/…` list. Nothing means that what is there is unknown, which is not an empty list.
+pub fn listing(socket: Option<&Path>, request: &str) -> Option<Vec<Object>> {
+    let answer = ask(socket?, request).ok()?;
+    let Ok(Value::Array(found)) = serde_json::from_slice(&answer) else {
+        return None;
+    };
+    let objects = found.into_iter().filter_map(|one| match one {
+        Value::Object(object) => Some(object),
+        _ => None,
+    });
+    Some(objects.collect())
+}
+
+/// What became of a command line that Hyprland was told to start.
+pub enum Start {
+    Taken,
+    /// Nothing was started: it refused, or was never told.
+    Not,
+    /// It was told, and did not say.
+    Unknown,
+}
+
+/// Has Hyprland start a command line. It takes one whose program cannot be started, too.
+pub fn start(socket: Option<&Path>, command: &str) -> Start {
+    let request = format!("eval hl.exec_cmd({})", quoted(command));
+    let time = FACTS.limits.start();
+    let Some(Ok(stream)) = socket.map(|socket| tell(socket, &request, time)) else {
+        return Start::Not;
+    };
+    match read(&stream).as_deref().map(<[u8]>::trim_ascii) {
+        Ok(b"ok") => Start::Taken,
+        Ok(b"") | Err(_) => Start::Unknown,
+        Ok(_) => Start::Not,
+    }
+}
+
+/// Has Hyprland run one Lua statement. False: it was not told, or refused. True is no proof: it says `ok`
+/// for a window that is gone, and may have done what it did not answer. Look at the windows afterwards.
+pub fn run(socket: Option<&Path>, lua: &str) -> bool {
+    let request = format!("eval {lua}");
+    let told = socket.map(|socket| tell(socket, &request, FACTS.limits.answer()));
+    let Some(Ok(stream)) = told else {
+        return false;
+    };
+    !read(&stream).is_ok_and(|answer| !matches!(answer.trim_ascii(), b"" | b"ok"))
+}
+
+/// A text as Lua reads it, with every byte escaped that could end or bend it.
+pub fn quoted(text: &str) -> String {
+    let mut quoted = String::from('"');
+    for c in text.chars() {
+        if is_printable(c) && !matches!(c, '\\' | '"' | '\'') {
+            quoted.push(c);
+        } else {
+            let mut bytes = [0; 4];
+            for byte in c.encode_utf8(&mut bytes).bytes() {
+                let _ = write!(quoted, "\\{byte:03}");
+            }
+        }
+    }
+    quoted + "\""
+}
+
+fn ask(socket: &Path, request: &str) -> io::Result<Vec<u8>> {
+    read(&tell(socket, request, FACTS.limits.answer())?)
+}
+
+/// Sends a request. `time`: how long its answer may take.
+fn tell(socket: &Path, request: &str, time: Duration) -> io::Result<UnixStream> {
+    let mut stream = reach(socket)?;
+    stream.set_read_timeout(Some(time))?;
+    stream.set_write_timeout(Some(FACTS.limits.answer()))?;
+    stream.write_all(request.as_bytes())?;
+    Ok(stream)
+}
+
+fn read(stream: &UnixStream) -> io::Result<Vec<u8>> {
+    let most = FACTS.limits.answer_bytes;
+    let mut answer = Vec::new();
+    stream.take(most + 1).read_to_end(&mut answer)?;
+    if answer.len() as u64 > most {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(answer)
+}
+
+/// Connects at once or not at all: a Hyprland that hangs has a full queue, and would keep the call.
+fn reach(socket: &Path) -> io::Result<UnixStream> {
+    let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
+    let made = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    connect(&made, &SocketAddrUnix::new(socket)?)?;
+    let stream = UnixStream::from(made);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
+/// Which workspace a window or monitor lists: "3", or "special:jarvis". Its `address` says that. Its
+/// `name` can be changed, and was both before Hyprland had the other.
+pub fn workspace(listed: &Object, key: &str) -> Option<String> {
+    let found = listed.get(key)?;
+    let text = |key: &str| found.get(key)?.as_str().map(ToOwned::to_owned);
+    text("address")
+        .filter(|address| !address.is_empty())
+        .or_else(|| text("name"))
+}

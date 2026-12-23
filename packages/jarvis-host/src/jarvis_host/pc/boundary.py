@@ -16,8 +16,9 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from jarvis import contract
 from jarvis.config import SYSTEM_FOLDER_NAMES, ConfigError, deny_pattern, workspace_refusal
 from jarvis.operations import OperationError, OperationRefusedError
 from jarvis.policy import Origin
@@ -28,100 +29,43 @@ if TYPE_CHECKING:
 
     from jarvis.config import FilesConfig
 
+_NAMES: dict[str, Any] = contract.FILES["names"]
+_WORKSPACE: dict[str, str] = contract.FILES["workspace"]
+_DATA: dict[str, list[str]] = _NAMES["credential_data"]
 # Files that hold a key, a token or a login, by names nothing else uses (shell-style, matched
 # case-blind). Never served to others, even from a workspace whose every name opens.
-CREDENTIAL_NAMES = (
-    ".ssh",
-    ".gnupg",
-    ".password-store",
-    ".aws",
-    ".azure",
-    ".kube",
-    ".docker",
-    ".netrc",
-    ".git-credentials",
-    ".pgpass",
-    ".npmrc",
-    ".pypirc",
-    ".vault-token",
-    ".pki",
-    ".mozilla",
-    ".thunderbird",
-    ".claude",
-    ".codex",
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*.kdbx",
-    "*.keystore",
-    "*.gpg",
-    "id_rsa*",
-    "id_dsa*",
-    "id_ecdsa*",
-    "id_ed25519*",
-    "credentials.json",
-    "client_secret*.json",
-    "*.token",
-    ".*history",
-    ".histfile",
-    "cookies.sqlite*",
-    "login data*",
-)
+CREDENTIAL_NAMES: tuple[str, ...] = tuple(_NAMES["credential"])
 # Data files that hold logins by their usual names. A page or a script may well be called that, so
 # only what is served to others is measured against these.
-_DATA = ("cfg", "conf", "csv", "db", "env", "ini", "json", "sqlite", "toml", "txt", "yaml", "yml")
 _CREDENTIAL_DATA = (
     # `secrets.yaml`, `app-secrets.json` and `secrets.local.yaml`, not `password-reset.json`.
     *(
         f"{before}{name}{between}{ending}"
-        for name in ("secrets", "passwords", "credentials", "service[-_]account", "serviceaccount")
-        for before in ("", "*[-_.]")
-        for between in (".", ".*.")
-        for ending in _DATA
+        for name in _DATA["names"]
+        for before in _DATA["before"]
+        for between in _DATA["between"]
+        for ending in _DATA["endings"]
     ),
     # One of them alone also names a dialog, a translation or an animation (`reset-password.json`).
-    *(f"{name}.{ending}" for name in ("secret", "password", "credential") for ending in _DATA),
-    "*client[-_]secret*.json",
-    "*.tfstate",
-    "*.tfstate.*",
+    *(f"{name}.{ending}" for name in _DATA["alone"] for ending in _DATA["endings"]),
+    *_DATA["others"],
 )
 # Names never read, listed or written, wherever they are. The patterns below also match ordinary
 # project files (`password-reset.tsx`), which open where `Boundary.opens_every_name` is set.
-SECRET_NAMES = (
-    *CREDENTIAL_NAMES,
-    "*credential*",
-    "*secret*",
-    "*password*",
-    "*_history",
-    "cookies",
-)
+SECRET_NAMES: tuple[str, ...] = (*CREDENTIAL_NAMES, *_NAMES["secret"])
 # Folders under the home folder that hold secrets: keyrings, logins and browser profiles.
-SECRET_PATHS = (
-    ".config/gh",
-    ".config/hub",
-    ".config/rclone",
-    ".config/Bitwarden*",
-    ".config/1Password",
-    ".config/keepassxc",
-    ".config/chromium",
-    ".config/google-chrome*",
-    ".config/BraveSoftware",
-    ".config/vivaldi*",
-    ".config/microsoft-edge*",
-    ".config/Signal",
-    ".config/discord",
-    ".local/share/keyrings",
-    ".local/share/kwalletd",
-    ".cargo/credentials*",
-)
+SECRET_PATHS: tuple[str, ...] = tuple(_NAMES["secret_paths"])
 
 
 SYSTEM_FOLDERS = tuple(Path(name) for name in SYSTEM_FOLDER_NAMES)
 # Folders whose contents run programs (hooks): never written, even in the workspace on the PC.
-VERSION_CONTROL = frozenset({".git", ".hg", ".svn"})
+VERSION_CONTROL = frozenset[str](_NAMES["version_control"])
+
+
+def _refused(why: str, shown: str = "") -> str:
+    """Return why a path is refused, in the words Rust uses as well."""
+    words: str = contract.FILES["refused"][why]
+    return words.format(path=shown)
 
 
 class FileRefusalError(OperationError):
@@ -252,10 +196,10 @@ class Boundary:
         """
         given = self.workspace_given
         if given is None:
-            return "is not in use"
+            return _WORKSPACE["unused"]
         problem = workspace_problem(given, create=False)
         if not problem and Path(os.path.realpath(given)) != self.workspace:
-            problem = "is not where it was when Jarvis started"
+            problem = _WORKSPACE["moved"]
         return problem
 
     def in_workspace(self, path: Path) -> bool:
@@ -284,13 +228,11 @@ class Boundary:
         """
         text = raw.strip()
         if not text or "\x00" in text:
-            msg = "That is not a path."
-            raise FileRefusalError(msg)
+            raise FileRefusalError(_refused("no_path"))
         if text == "~" or text.startswith("~/"):
             text = str(self.home) + text[1:]
         elif text.startswith("~"):
-            msg = f"{text} is outside the folders that may be used."
-            raise FileBoundaryError(msg)
+            raise FileBoundaryError(_refused("other_home", text))
         elif not text.startswith("/"):
             text = str(self._relative(text, write=write))
         return Path(os.path.realpath(text))
@@ -403,26 +345,16 @@ class Boundary:
         """
         if not folder and (persisted := self._tool_result_path(raw)) is not None:
             if self.secret(persisted):
-                msg = (
-                    f"{self.show(persisted)} is private (keys, tokens or logins), "
-                    "so it was not read."
-                )
-                raise FileBoundaryError(msg)
+                raise FileBoundaryError(_refused("read_private", self.show(persisted)))
             return persisted
         path = self._resolve(raw)
         if not inside_roots(path, self.read_roots):
-            msg = f"{self.show(path)} is outside the folders that may be read."
-            raise FileBoundaryError(msg)
+            raise FileBoundaryError(_refused("read_outside", self.show(path)))
         if self.secret(path):
-            msg = f"{self.show(path)} is private (keys, tokens or logins), so it was not read."
-            raise FileBoundaryError(msg)
+            raise FileBoundaryError(_refused("read_private", self.show(path)))
         if self.hidden_closed(path, folder=folder):
-            msg = (
-                f"{self.show(path)} is hidden, and hidden files under home stay shut, so it was "
-                "not read."
-            )
             raise FileBoundaryError(
-                msg, note="Tell the owner it is hidden; they can open it in the file settings."
+                _refused("read_hidden", self.show(path)), note=_refused("read_hidden_note")
             )
         return path
 
@@ -435,29 +367,19 @@ class Boundary:
         """
         path = self._resolve(raw, write=True)
         if path == self.workspace:
-            msg = f"{self.show(path)} is the workspace folder, not a file."
-            raise FileRefusalError(msg)
+            raise FileRefusalError(_refused("write_workspace", self.show(path)))
         if self.workspace is not None and path.is_relative_to(self.workspace / ".tmp"):
-            msg = f"{self.show(path)} is internal scratch storage, so it cannot be written."
-            raise FileBoundaryError(msg)
+            raise FileBoundaryError(_refused("write_scratch", self.show(path)))
         roots = [root for root in self.write_roots if path.is_relative_to(root) and path != root]
         if not roots:
-            msg = f"{self.show(path)} is outside the folders that may be written to."
-            raise FileBoundaryError(msg)
+            raise FileBoundaryError(_refused("write_outside", self.show(path)))
         root = max(roots, key=lambda root: len(root.parts))
         below = path.relative_to(root).parts
         if root == self.workspace:
             if not self.opens_every_name and _named(below, VERSION_CONTROL):
-                msg = (
-                    f"{self.show(path)} is inside a version-control folder, so it was not written."
-                )
-                raise FileBoundaryError(msg)
+                raise FileBoundaryError(_refused("write_version_control", self.show(path)))
         elif any(part.startswith(".") for part in below):
-            msg = f"{self.show(path)} is a hidden file or folder, so it was not written."
-            raise FileBoundaryError(msg)
+            raise FileBoundaryError(_refused("write_hidden", self.show(path)))
         if self.secret(path):
-            msg = (
-                f"{self.show(path)} looks private (keys, tokens or logins), so it was not written."
-            )
-            raise FileBoundaryError(msg)
+            raise FileBoundaryError(_refused("write_private", self.show(path)))
         return path

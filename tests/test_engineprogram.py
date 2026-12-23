@@ -153,7 +153,7 @@ def test_half_a_character_does_not_stop_a_request(tmp_path: Path) -> None:
 
     line.send({"type": "one", "text": "caf\udce9.txt"})
 
-    assert _next(line) == {"type": "one", "text": "caf?.txt"}
+    assert _next(line) == {"type": "one", "text": "caf\ufffd.txt"}
     program.close()
 
 

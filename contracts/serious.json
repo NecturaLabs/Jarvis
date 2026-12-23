@@ -1,0 +1,213 @@
+{
+  "limits": {
+    "steps": 20000,
+    "depth": 100
+  },
+  "names": {
+    "wrappers": [
+      "builtin", "busybox", "bwrap", "catchsegv", "chroot", "chrt", "command", "coproc", "corepack", "env",
+      "exec", "fakeroot", "firejail", "flock", "ionice", "ltrace", "nice", "nohup", "nsenter", "parallel",
+      "proxychains", "proxychains4", "runuser", "script", "setpriv", "setsid", "sg", "ssh", "stdbuf",
+      "strace", "systemd-inhibit", "systemd-run", "taskset", "time", "timeout", "torsocks", "trap",
+      "unbuffer", "unshare", "valgrind", "watch", "xargs"
+    ],
+    "shells": ["ash", "bash", "csh", "dash", "fish", "ksh", "mksh", "sh", "tcsh", "zsh"],
+    "interpreters": ["bun", "deno", "node", "perl", "php", "python", "python3", "ruby"],
+    "runs_addresses": ["bun", "deno", "node"],
+    "asks_about": ["--help", "--version", "-V", "-h"],
+    "awks": ["awk", "gawk", "mawk", "nawk"],
+    "keywords": [
+      "!", "case", "do", "done", "elif", "else", "esac", "fi", "function", "if", "then", "until", "while",
+      "{", "}"
+    ],
+    "rights": ["doas", "pkexec", "run0", "su", "sudo"],
+    "power": ["halt", "init", "poweroff", "reboot", "shutdown", "telinit"],
+    "power_verbs": [
+      "emergency", "halt", "hibernate", "hybrid-sleep", "isolate", "kexec", "poweroff", "reboot", "rescue",
+      "soft-reboot", "suspend", "suspend-then-hibernate"
+    ],
+    "buses": ["busctl", "dbus-send", "gdbus", "qdbus"],
+    "disks": ["dd", "fdisk", "mkfs", "mount", "parted", "sfdisk", "shred", "umount", "wipefs"],
+    "ends": ["kill", "killall", "pkill"],
+    "hyprland_ends": ["closewindow", "exit", "forcekillactive", "killactive", "killwindow"],
+    "publishers": ["bun", "cargo", "flit", "hatch", "npm", "pnpm", "poetry", "uv", "yarn"],
+    "publish_verbs": ["publish", "unpublish"],
+    "pushers": ["buildah", "docker", "gem", "podman", "twine"],
+    "push_verbs": ["push", "upload"],
+    "git_valued": ["--git-dir", "--namespace", "--work-tree", "-C", "-c"],
+    "git_config_reads": [
+      "--get", "--get-all", "--get-color", "--get-colorbool", "--get-regexp", "--get-urlmatch", "--list",
+      "-l", "get", "list"
+    ],
+    "git_by_arguments": [
+      "branch", "checkout", "clean", "clone", "config", "init", "push", "reset", "restore", "stash", "switch"
+    ],
+    "jarvis": ["jarvis", "jarvis_host.cli", "jarvis_host.cli.__main__", "jarvisctl"],
+    "jarvis_door": ["jarvis-ctl"],
+    "jarvis_files": ["jarvis_host/cli", "jarvis_host/cli/__main__.py"],
+    "jarvis_reports": ["doctor", "help", "status"],
+    "jarvis_commands": [
+      "acp", "archive", "doctor", "forget", "help", "hush", "language", "logs", "memory", "migrate-paths",
+      "model", "pause", "pc-audio", "plugins", "profile", "restart", "resume", "run", "say", "setup",
+      "speech", "speech-test", "speed", "spotify-login", "start", "status", "stop", "tools", "uninstall",
+      "unload", "update", "voice", "wake", "webchat"
+    ],
+    "jarvis_client_commands": [
+      "ask", "chat", "listen", "login", "logout", "server", "spotify", "trust", "usage"
+    ],
+    "jarvis_starters": ["pipx", "python", "uv", "uvx"],
+    "strict_runners": ["pipx", "uv"],
+    "python_runners": ["conda", "hatch", "mamba", "pdm", "pipenv", "pipx", "poetry", "rye", "uv"],
+    "starts_commands": ["bunx", "npx", "pnpx", "uvx"],
+    "runner_flags": [
+      "--active", "--all-extras", "--all-groups", "--all-packages", "--ansi", "--bun", "--compile-bytecode",
+      "--exact", "--frozen", "--gui-script", "--ignore-existing", "--isolated", "--live-stream", "--locked",
+      "--managed-python", "--module", "--native-tls", "--no", "--no-ansi", "--no-cache",
+      "--no-capture-output", "--no-config", "--no-dev", "--no-editable", "--no-env-file", "--no-install",
+      "--no-install-project", "--no-install-workspace", "--no-interaction", "--no-managed-python",
+      "--no-progress", "--no-project", "--no-sync", "--offline", "--prefer-offline", "--prefer-online",
+      "--preview", "--quiet", "--refresh", "--reinstall", "--script", "--silent", "--upgrade", "--verbose",
+      "--yes", "-U", "-m", "-q", "-s", "-v", "-y"
+    ],
+    "sources": [".", "source"],
+    "shell_code": ["--command", "--init-command", "-C"],
+    "shell_valued": ["--init-file", "--rcfile"],
+    "find_runs": ["-exec", "-execdir", "-ok", "-okdir"],
+    "find_writes": ["-fls", "-fprint", "-fprint0", "-fprintf"],
+    "by_arguments": [
+      ".", "chmod", "chown", "eval", "find", "fuser", "gh", "hyprctl", "jarvis", "jarvis-ctl",
+      "jarvis_host.cli", "jarvis_host.cli.__main__", "jarvisctl", "loginctl", "rm", "source", "systemctl",
+      "uwsm"
+    ]
+  },
+  "options": {
+    "python": {
+      "code": ["-c"],
+      "valued": ["--check-hash-based-pycs", "-W", "-X"],
+      "runs": ["-m"]
+    },
+    "perl": {
+      "code": ["-E", "-e"],
+      "valued": ["-I", "-M", "-m"],
+      "joined": ["-C", "-D", "-F", "-i", "-x"]
+    },
+    "ruby": {
+      "code": ["-e"],
+      "valued": [
+        "--backtrace-limit", "--crash-report", "--disable", "--dump", "--enable", "--encoding",
+        "--external-encoding", "--internal-encoding", "--parser", "-C", "-E", "-I", "-X", "-r"
+      ],
+      "joined": ["-F", "-i", "-x"],
+      "letter": ["-K"]
+    },
+    "node": {
+      "code": ["--eval", "--print", "-e", "-p"],
+      "valued": [
+        "--allow-fs-read", "--allow-fs-write", "--bench-isolation", "--bench-name-pattern",
+        "--bench-reporter", "--bench-reporter-destination", "--bench-samples", "--bench-warmup",
+        "--conditions", "--config-file", "--cpu-prof-dir", "--cpu-prof-interval", "--cpu-prof-name",
+        "--debug-port", "--diagnostic-dir", "--disable-proto", "--disable-warning", "--dns-result-order",
+        "--env-file", "--env-file-if-exists", "--experimental-loader", "--experimental-package-map",
+        "--experimental-test-isolation", "--experimental-test-tag-filter", "--heap-prof-dir",
+        "--heap-prof-interval", "--heap-prof-name",
+        "--heapsnapshot-near-heap-limit", "--heapsnapshot-signal", "--icu-data-dir", "--import",
+        "--input-type", "--inspect-port", "--inspect-publish-uid", "--loader", "--localstorage-file",
+        "--max-http-header-size", "--max-old-space-size-percentage",
+        "--network-family-autoselection-attempt-timeout", "--openssl-config", "--process-timeout",
+        "--redirect-warnings", "--report-dir", "--report-directory", "--report-filename", "--report-signal",
+        "--require",
+        "--secure-heap", "--secure-heap-min", "--snapshot-blob", "--test-concurrency",
+        "--test-coverage-branches", "--test-coverage-exclude", "--test-coverage-functions",
+        "--test-coverage-include", "--test-coverage-lines", "--test-global-setup", "--test-isolation",
+        "--test-name-pattern", "--test-random-seed", "--test-reporter", "--test-reporter-destination",
+        "--test-rerun-failures", "--test-shard", "--test-skip-pattern", "--test-timeout", "--title",
+        "--tls-cipher-list", "--tls-keylog", "--trace-event-categories", "--trace-event-file-pattern",
+        "--trace-require-module", "--unhandled-rejections", "--use-largepages", "--v8-pool-size",
+        "--vfs-load", "--watch-kill-signal", "--watch-path", "-C", "-r"
+      ],
+      "runs": [
+        "--build-sea", "--build-snapshot-config", "--experimental-sea-config", "--run", "--test"
+      ]
+    },
+    "bun": {
+      "code": ["--eval", "--print", "-e", "-p"],
+      "valued": [
+        "--aot-program-file", "--conditions", "--console-depth", "--cpu-prof-dir", "--cpu-prof-interval",
+        "--cpu-prof-name", "--cron-period", "--cron-title", "--cwd", "--define", "--disable-warning",
+        "--dns-result-order", "--drop", "--elide-lines", "--env-file", "--extension-order", "--feature",
+        "--fetch-preconnect", "--filter", "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name",
+        "--import", "--install", "--jsx-factory", "--jsx-fragment", "--jsx-import-source",
+        "--jsx-runtime", "--loader", "--main-fields", "--max-http-header-size", "--port", "--preload",
+        "--redirect-warnings", "--require", "--shell", "--title", "--tsconfig-override",
+        "--unhandled-rejections", "--user-agent", "--watch-kill-signal", "-F", "-d", "-l", "-r"
+      ],
+      "joined": ["-c"]
+    },
+    "deno": {
+      "code": ["--eval", "eval"],
+      "valued": []
+    },
+    "php": {
+      "code": [
+        "--process-begin", "--process-code", "--process-end", "--run", "-B", "-E", "-R", "-r"
+      ],
+      "valued": [
+        "--bindpath", "--define", "--docroot", "--php-ini", "--timing", "--zend-extension", "-T", "-b",
+        "-c", "-d", "-t", "-z"
+      ],
+      "joined": ["-F", "-S", "-f"]
+    },
+    "lua": {
+      "code": ["-e"],
+      "valued": ["-l"]
+    }
+  },
+  "run_verbs": {
+    "uv": ["run"],
+    "pipx": ["run"],
+    "poetry": ["run"],
+    "pdm": ["run"],
+    "hatch": ["run"],
+    "conda": ["run"],
+    "mamba": ["run"],
+    "micromamba": ["run"],
+    "pipenv": ["run"],
+    "rye": ["run"],
+    "npm": ["exec", "x"],
+    "pnpm": ["dlx", "exec"],
+    "yarn": ["dlx", "exec"],
+    "bun": ["run", "x"],
+    "volta": ["run"],
+    "fnm": ["exec"],
+    "asdf": ["exec"]
+  },
+  "why": {
+    "unreadable": "it could not be read for certain",
+    "download": "it runs a download as a script",
+    "here_string": "it feeds a shell text it cannot read for certain",
+    "git_files": "it changes git's own files, which can run programs",
+    "xargs": "it runs a command on words it reads from input",
+    "shell_input": "it runs commands a shell reads from input",
+    "awk": "it runs commands from awk",
+    "code": "it runs code it was handed as text",
+    "code_input": "it runs code it reads from input",
+    "request": "it sends Jarvis a request",
+    "jarvis": "it runs Jarvis's own command, which acts as the owner",
+    "rights": "it asks for raised rights",
+    "power": "it powers off, restarts or suspends the PC, or logs out",
+    "session": "it ends a login session",
+    "disks": "it writes to disks or mounts",
+    "ends": "it ends other programs",
+    "system": "it changes the system",
+    "folders": "it deletes folders and what is in them",
+    "found": "it deletes every file it finds",
+    "overwrites": "it overwrites a file it names",
+    "permissions": "it changes permissions on whole folders",
+    "github": "it acts on GitHub",
+    "package": "it publishes a package",
+    "push": "it pushes to a remote",
+    "lost": "it throws away uncommitted work",
+    "branch": "it deletes a branch with work not merged",
+    "git_config": "it changes git's own configuration, which can run programs"
+  }
+}

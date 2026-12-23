@@ -8,7 +8,8 @@ publish = false
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
 jarvis-engine = { path = "../engine" }
-jiff = "0.2"
+jarvis-secrets = { path = "../secrets" }
+jiff = "1.1.1"
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "windows"] }
 ignore = "0.4"
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -24,4 +25,4 @@ clipboard-win = "5"
 open = "5"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
-base64 = "0.22"
+base64 = "0.23"

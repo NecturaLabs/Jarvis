@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUp, ArrowUpDown, FolderOpen, LayoutGrid, ListFilter, Search } from "lucide-react";
+import { ArrowUp, ArrowUpDown, FolderOpen, LayoutGrid, ListFilter, Search } from "@/lib/icons";
 import { rowsOf } from "@/lib/shape";
 import { cn } from "@/lib/utils";
 import type { ActiveView } from "@/types";
@@ -125,12 +125,23 @@ export function DocumentSkeleton({ label }: { label: string }) {
       <div className="file-toolbar flex shrink-0 gap-1.5 border-b border-border px-2.5 pb-1.5">
         {["w-14", "w-16", "w-20"].map((w) => <Skeleton key={w} className={cn("h-8 rounded-lg pointer-coarse:h-11", w)} />)}
       </div>
-      <div className="px-5 py-6 md:px-8"><div className="mx-auto grid max-w-[46rem] gap-3.5">
-        <Skeleton className="mb-2 h-5 w-3/5" />
-        {["w-full", "w-11/12", "w-4/5", "w-full", "w-2/3"].map((w, i) => <Skeleton key={i} className={w} />)}
-      </div></div>
+      <div className="px-5 py-6 md:px-8"><TextLines /></div>
     </Loading>
   );
+}
+
+function TextLines() {
+  return (
+    <div className="mx-auto grid max-w-[46rem] gap-3.5">
+      <Skeleton className="mb-2 h-5 w-3/5" />
+      {["w-full", "w-11/12", "w-4/5", "w-full", "w-2/3"].map((w, i) => <Skeleton key={i} className={w} />)}
+    </div>
+  );
+}
+
+/** The text of a document alone, for one that loads below a toolbar that is there already. */
+export function DocumentTextSkeleton({ label }: { label: string }) {
+  return <Loading label={label}><TextLines /></Loading>;
 }
 
 export function SitesSkeleton() {

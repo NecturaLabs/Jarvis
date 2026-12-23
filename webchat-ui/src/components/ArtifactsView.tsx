@@ -7,13 +7,14 @@ import * as React from "react";
 import {
   ArrowLeft, ArrowUpDown, Check, Copy, ExternalLink, FileCode2, FileText, FolderOpen, Globe,
   ListFilter, PanelsTopLeft, Plus, Save, Search, Share2, SquarePen, Trash2, Users, X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { BidiText } from "@/components/BidiText";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { useCopyLink } from "@/lib/useCopyLink";
 import { ReplyContent } from "@/components/ReplyContent";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
+import { ArtifactFrame } from "@/components/ArtifactFrame";
 import { ActionsSkeleton, Bar, DocumentSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
 import { ArtifactArt, EmptyState } from "@/components/ui/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -838,15 +839,12 @@ export function ArtifactsView({
                     <ReplyContent content={selected.content} onExpandVisual={onExpandVisual} />
                   </div>
                 ) : selected.kind === "html" ? (
-                  <div className="flex grow flex-col gap-2">
-                    <p className="setting-about">Preview. Scripts are off.</p>
-                    <iframe
-                      title={selected.share.title || selected.name}
-                      sandbox=""
-                      srcDoc={selected.content}
-                      className="artifact-frame"
-                    />
-                  </div>
+                  <ArtifactFrame
+                    key={`${selected.path} ${selected.revision ?? ""}`}
+                    path={selected.path}
+                    revision={selected.revision}
+                    title={selected.share.title || selected.name}
+                  />
                 ) : (
                   <div>
                     <pre className="artifact-code has-line-nums">

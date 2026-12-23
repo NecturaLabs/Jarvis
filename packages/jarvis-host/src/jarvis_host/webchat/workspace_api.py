@@ -54,7 +54,7 @@ UNAVAILABLE = TEXTS["unavailable"]
 BUSY = TEXTS["busy"]
 NOT_MOUNTED = TEXTS["not_mounted"]
 LARGE_FILES = 1000  # a download of more, or over `MAX_DOWNLOAD_BYTES`, waits for its turn
-_TOO_LARGE_UPLOAD = f"This file is too large ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit)."
+_TOO_LARGE_UPLOAD = TEXTS["upload_large"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,12 +242,10 @@ _CREATE_ERRORS: dict[type[Exception], Answer] = {
 }
 _UPDATE_ERRORS: dict[type[Exception], Answer] = {
     **_CHANGE_ERRORS,
-    WorkspaceStaleError: Answer.error(
-        HTTPStatus.CONFLICT, "This file changed. Read it again before updating."
-    ),
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, TEXTS["update_stale"]),
     WorkspaceTooLargeError: Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD),
     ValueError: Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create_invalid"]),
-    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be updated."),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, TEXTS["update_failed"]),
 }
 _DELETE_ERRORS: dict[type[Exception], Answer] = {
     WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, TEXTS["delete_stale"]),
@@ -531,7 +529,7 @@ def delete(
     recursive = body.get("recursive", False)
     revision = body.get("revision")
     if (conditional or revision is not None) and not isinstance(revision, str):
-        return Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["revision_missing"])
     if not isinstance(rel, str) or not isinstance(recursive, bool):
         return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["delete"])
     return _change(

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal, get_args
 
 from jarvis import contract
 from jarvis.config_testers import TestersConfig, TierLimits
+from jarvis_host.webchat.waldb import write_ahead
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -154,7 +155,7 @@ class Window:
         return {"used": self.used, "limit": self.limit, "resets": self.resets}
 
 
-PAUSED = "The owner paused this account for now."
+PAUSED: str = contract.TEXTS["gateway"]["paused"]
 
 
 def in_words(seconds: float) -> str:
@@ -285,7 +286,7 @@ class UsageStore:
         try:
             with suppress(OSError):
                 self.file.chmod(0o600)
-            db.execute("PRAGMA journal_mode=WAL")
+            write_ahead(db)
             for statement in _SCHEMA:
                 db.execute(statement)
             columns = {row[1] for row in db.execute("PRAGMA table_info(account)").fetchall()}

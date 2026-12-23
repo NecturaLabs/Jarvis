@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import re
 import tarfile
 from typing import TYPE_CHECKING
 
@@ -130,13 +131,12 @@ def test_an_archive_without_the_runner_is_refused(
         unpack(_archive(tmp_path, {"./LICENSE": b"licence"}), tmp_path / "out")
 
 
-def _old_runner(folder: Path) -> dict[str, bytes]:
-    """Put an earlier install in `folder`; return what it holds."""
+def _old_runner(folder: Path, files: dict[str, bytes]) -> dict[str, bytes]:
+    """Put `files` in `folder`, where the runner goes; return them."""
     folder.mkdir(parents=True)
-    old = {soulx.BINARY: b"old runner", "libggml-old.so": b"old lib"}
-    for name, data in old.items():
+    for name, data in files.items():
         (folder / name).write_bytes(data)
-    return old
+    return files
 
 
 @pytest.mark.parametrize(
@@ -152,7 +152,7 @@ def test_an_archive_that_is_not_the_whole_pinned_bundle_leaves_the_old_runner_as
 ) -> None:
     _pin_release(monkeypatch)
     sing = tmp_path / "sing"
-    old = _old_runner(sing / "audiocpp")
+    old = _old_runner(sing / "audiocpp", {"LICENSE": b"licence"})
 
     with pytest.raises(DownloadError):
         unpack(_archive(tmp_path, members), sing / "audiocpp")
@@ -161,19 +161,54 @@ def test_an_archive_that_is_not_the_whole_pinned_bundle_leaves_the_old_runner_as
     assert [p.name for p in sing.iterdir()] == ["audiocpp"]  # no half-made folder is left
 
 
-def test_a_new_runner_takes_the_old_ones_place_whole(
+def test_a_runner_with_files_missing_is_made_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _pin_release(monkeypatch)
     sing = tmp_path / "sing"
-    _old_runner(sing / "audiocpp")
+    _old_runner(sing / "audiocpp", {"LICENSE": b"licence", soulx.BINARY: b"runner"})
 
     unpack(_archive(tmp_path, RELEASE), sing / "audiocpp")
 
     held = {p.name: p.read_bytes() for p in (sing / "audiocpp").iterdir()}
-    assert held == {n.removeprefix("./"): d for n, d in RELEASE.items()}  # nothing old is left
+    assert held == {n.removeprefix("./"): d for n, d in RELEASE.items()}
     assert [p.name for p in sing.iterdir()] == ["audiocpp"]
     assert get_singer.runner_in_place(sing / "audiocpp" / soulx.BINARY)
+
+
+@pytest.mark.parametrize("name", ["my-model.gguf", "libggml-old.so", soulx.BINARY])
+def test_a_folder_with_a_file_that_is_not_the_releases_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _pin_release(monkeypatch)
+    sing = tmp_path / "sing"
+    old = _old_runner(sing / "audiocpp", {"LICENSE": b"licence", name: b"somebody's"})
+
+    with pytest.raises(DownloadError, match=re.escape(str(sing / "audiocpp" / name))):
+        unpack(_archive(tmp_path, RELEASE), sing / "audiocpp")
+
+    assert {p.name: p.read_bytes() for p in (sing / "audiocpp").iterdir()} == old
+    assert [p.name for p in sing.iterdir()] == ["audiocpp"]
+
+
+def test_a_file_or_a_link_where_the_runner_goes_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pin_release(monkeypatch)
+    elsewhere = tmp_path / "elsewhere"
+    _old_runner(elsewhere, {"LICENSE": b"licence"})
+    linked, file = tmp_path / "sing" / "linked", tmp_path / "sing" / "file"
+    file.parent.mkdir()
+    linked.symlink_to(elsewhere)
+    file.write_bytes(b"somebody's")
+
+    for place in (linked, file):
+        with pytest.raises(DownloadError, match="is there already"):
+            unpack(_archive(tmp_path, RELEASE), place)
+
+    assert linked.is_symlink()
+    assert [p.name for p in elsewhere.iterdir()] == ["LICENSE"]
+    assert file.read_bytes() == b"somebody's"
 
 
 def _refusing() -> httpx.Client:
@@ -198,15 +233,40 @@ def test_a_file_already_in_place_with_the_right_sha256_is_not_downloaded_again(
 
 
 @pytest.mark.parametrize("held", [b"something else", BODY + b" and more"], ids=["digest", "size"])
-def test_a_file_in_place_that_is_not_the_pinned_release_is_replaced(
+def test_a_file_in_place_that_is_not_the_pinned_release_is_never_replaced(
     tmp_path: Path, held: bytes
 ) -> None:
     (tmp_path / "file").write_bytes(held)
 
-    with _client() as client:
-        path = fetch(_item(), tmp_path, client)
+    with _refusing() as client, pytest.raises(DownloadError, match="is there already"):
+        fetch(_item(), tmp_path, client)
 
-    assert path.read_bytes() == BODY
+    assert (tmp_path / "file").read_bytes() == held
+    assert [p.name for p in tmp_path.iterdir()] == ["file"]
+
+
+def test_a_link_to_a_drive_that_is_away_is_never_replaced(tmp_path: Path) -> None:
+    (tmp_path / "file").symlink_to(tmp_path / "away" / "file")
+
+    with _refusing() as client, pytest.raises(DownloadError, match="is there already"):
+        fetch(_item(), tmp_path, client)
+
+    assert (tmp_path / "file").is_symlink()
+
+
+def test_a_file_put_there_during_the_download_is_kept(tmp_path: Path) -> None:
+    def meanwhile(_request: httpx.Request) -> httpx.Response:
+        (tmp_path / "file").write_bytes(b"somebody's")
+        return httpx.Response(200, content=BODY)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(meanwhile)) as client,
+        pytest.raises(DownloadError, match="is there already"),
+    ):
+        fetch(_item(), tmp_path, client)
+
+    assert (tmp_path / "file").read_bytes() == b"somebody's"
+    assert [p.name for p in tmp_path.iterdir()] == ["file"]
 
 
 def test_an_interrupted_download_leaves_no_part_file(tmp_path: Path) -> None:
@@ -302,3 +362,37 @@ def test_an_install_with_everything_in_place_downloads_nothing(
     done = get_singer.install(tmp_path)
 
     assert "already" in done
+
+
+def test_an_install_leaves_what_lies_beside_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = soulx.files(tmp_path).model.parent
+    folder.mkdir(parents=True)
+    _pin_release(monkeypatch)
+    archive = _archive(tmp_path, RELEASE).read_bytes()
+    (folder / "audiocpp.tar.gz").write_bytes(archive)
+    (folder / "mine.gguf").write_bytes(b"somebody's")
+    monkeypatch.setattr(get_singer, "MODEL_FILES", ())
+    monkeypatch.setattr(
+        get_singer,
+        "RUNNER",
+        Download(
+            "https://example.invalid/a",
+            len(archive),
+            hashlib.sha256(archive).hexdigest(),
+            "audiocpp.tar.gz",
+        ),
+    )
+    monkeypatch.setattr(
+        get_singer.httpx,
+        "Client",
+        lambda **_options: REAL_CLIENT(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=archive))
+        ),
+    )
+
+    get_singer.install(tmp_path)
+
+    assert sorted(p.name for p in folder.iterdir()) == ["audiocpp", "audiocpp.tar.gz", "mine.gguf"]
+    assert (folder / "audiocpp.tar.gz").read_bytes() == archive
