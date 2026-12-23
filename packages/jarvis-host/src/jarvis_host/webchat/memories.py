@@ -142,24 +142,28 @@ def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, objec
     """
     gone: list[int] = []
     kept: list[int] = []
+    missing = False
     log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
     try:
         for item in items:
             try:
                 store.forget(item.id, stamp=item.stamp)
             except LookupError:
-                continue  # already gone: nothing to forget
+                missing = True  # already gone, maybe by a request that got no answer
             except ChangedError:
                 kept.append(item.id)
             except UnknownError:
                 log.record("memory_forget_unknown", source="web", ids=[item.id])
+                if left := store.drop_copy():
+                    LOG.warning("After a change that got no answer, %s.", left)
                 raise
             else:
                 gone.append(item.id)
     finally:  # also when a later one fails
         if gone:
             log.record("memory_forgotten", source="web", ids=gone)
-    if gone and (left := store.drop_copy()):  # not all of it is gone, and the page says so
+    # Not all of it is gone while a copy stays, and the page says so.
+    if (gone or missing) and (left := store.drop_copy()):
         raise StoreError(left)
     return {"forgotten": gone, "changed": kept, "count": store.count()}
 

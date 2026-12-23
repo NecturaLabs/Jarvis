@@ -407,13 +407,13 @@ def test_nothing_is_forgotten_when_the_memories_cannot_be_shown(
 def test_a_copy_that_stays_and_a_log_that_cannot_be_written_are_told(
     environment: Path, state: Path
 ) -> None:
-    (state / "memory.sqlite.backup").mkdir()
+    (state / "memory.sqlite.jarvis-before-first-change").mkdir()
     out, err, code = _rust(environment, ["forget", "1", "--yes"], "")
     assert "forgot [1]" in out
-    assert "memory.sqlite.backup" in err
+    assert "memory.sqlite.jarvis-before-first-change" in err
     assert code == 1
 
-    (state / "memory.sqlite.backup").rmdir()
+    (state / "memory.sqlite.jarvis-before-first-change").rmdir()
     (state / "audit.jsonl").unlink()
     (state / "audit.jsonl").mkdir()
     out, err, code = _rust(environment, ["forget", "2", "--yes", "--agent"], "")

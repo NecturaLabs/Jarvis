@@ -4,7 +4,7 @@ use jarvis_contracts::{Json, MEMORY, TEXTS};
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 use std::{
     fs::{self, Metadata},
-    io::{self, Write as _},
+    io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -17,7 +17,13 @@ const SCHEMA: i64 = MEMORY.at("version").whole() as i64;
 /// Nothing else reads it.
 const MARK: i64 = 0x4a4d_454d;
 /// How long the copy stays when no memory is forgotten or corrected.
-const BACKUP_KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
+const BACKUP_KEPT: Duration =
+    Duration::from_secs(MEMORY.at("backup_kept_days").whole() as u64 * DAY);
+const DAY: u64 = 24 * 3600;
+/// Marks the copy as one ("JMCP"), in the header where SQLite keeps the number of a program.
+const COPY_MARK: u32 = MEMORY.at("backup_mark").whole() as u32;
+const HEADER: usize = 100;
+const ID: std::ops::Range<usize> = 68..72;
 const TOKENIZER: &str = MEMORY.at("tokenizer").words();
 const TABLES: [&str; 8] = MEMORY.at("tables").list();
 
@@ -61,10 +67,46 @@ pub fn backup(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Why the copy could not be deleted.
+pub enum Left {
+    /// Another file has its name, which Jarvis did not make.
+    Foreign,
+    Failed(io::Error),
+}
+
+impl From<io::Error> for Left {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// The status of the copy, none when there is none. A file is only taken for the copy by the mark in
+/// it. An empty one is a copy that was cut off before its first byte.
+fn copied(path: &Path) -> Result<Option<Metadata>, Left> {
+    let copy = backup(path);
+    let found = match copy.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        found => found?,
+    };
+    if !found.is_file() {
+        return Err(Left::Foreign);
+    }
+    let mut start = [0; HEADER];
+    let is_ours = found.len() == 0
+        || fs::File::open(&copy)?.read_exact(&mut start).is_ok()
+            && start.starts_with(b"SQLite format 3\0")
+            && start[ID] == COPY_MARK.to_be_bytes();
+    if is_ours {
+        Ok(Some(found))
+    } else {
+        Err(Left::Foreign)
+    }
+}
+
 /// Delete the copy, which may hold words that are to be gone.
-pub fn drop_backup(path: &Path) -> io::Result<()> {
-    match fs::remove_file(backup(path)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+pub fn drop_backup(path: &Path) -> Result<(), Left> {
+    match copied(path)?.map(|_| fs::remove_file(backup(path))) {
+        Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
 }
@@ -212,11 +254,14 @@ pub fn open<T>(
     };
     #[cfg(test)]
     crate::tests::reached("checked");
+    // A copy dated in the future says nothing of its age, so it goes too.
     let old = |copy: Metadata| {
-        let age = SystemTime::now().duration_since(copy.modified().ok()?);
-        Some(age.ok()? > BACKUP_KEPT)
+        let (now, day) = (SystemTime::now(), Duration::from_secs(DAY));
+        copy.modified().is_ok_and(|made| {
+            made > now + day || now.duration_since(made).is_ok_and(|age| age > BACKUP_KEPT)
+        })
     };
-    if backup(path).symlink_metadata().ok().and_then(old) == Some(true) {
+    if copied(path).is_ok_and(|copy| copy.is_some_and(old)) {
         let _ = drop_backup(path); // tried again with the next use
     }
     // Without CREATE no file is made: at this name there may by now be a link to where none is yet.
@@ -264,6 +309,8 @@ pub fn open<T>(
         }
     }
     let done = work(&db)?;
+    #[cfg(test)]
+    crate::tests::reached("done");
     db.execute_batch("COMMIT")?;
     Ok(Some(done))
 }
@@ -273,17 +320,29 @@ pub fn open<T>(
 /// SQLite gives the bytes itself. Its backup would wait for ever for the lock that `db` holds, and
 /// with a second handle on the file that is closed again, the system would drop that lock.
 fn copy(db: &mut Connection, path: &Path) -> Result<(), Error> {
-    let bytes = db.serialize(MAIN_DB)?;
-    let made = drop_backup(path)
-        .and_then(|()| create(&backup(path)))
-        .and_then(|mut file| {
-            file.write_all(&bytes)?;
-            file.sync_all()
-        });
-    made.map_err(|error| {
+    match drop_backup(path) {
+        // Not Jarvis's to replace. The change is made without a copy, as after one was forgotten.
+        Err(Left::Foreign) => return Ok(()),
+        Err(Left::Failed(error)) => return Err(uncopied(path)(error)),
+        Ok(()) => {}
+    }
+    let mut bytes = db.serialize(MAIN_DB)?.to_vec();
+    bytes[ID].copy_from_slice(&COPY_MARK.to_be_bytes());
+    let made = create(&backup(path)).and_then(|mut file| {
+        file.write_all(&bytes)?;
+        #[cfg(test)]
+        crate::tests::cut()?;
+        file.sync_all()
+    });
+    made.map_err(uncopied(path))
+}
+
+/// Leaves no half of a copy.
+fn uncopied(path: &Path) -> impl Fn(io::Error) -> Error {
+    move |error| {
         let _ = drop_backup(path);
         failed("file could not be copied before its first change")(error)
-    })
+    }
 }
 
 /// Make the temporary tables that split a text into words exactly as the index does.

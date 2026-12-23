@@ -127,7 +127,8 @@
     "swapped": "the memory file changed while it was opened, so it is not used",
     "gone": "the memory file went away as it was made",
     "journal": "the memory file is in a journal mode Jarvis does not use ({mode})",
-    "copy": "a copy from before is still in {name}, which could not be deleted"
+    "copy": "a copy from before is still in {name}, which could not be deleted",
+    "foreign": "{name} is not a copy that Jarvis made, so it was left alone and may still hold this"
   },
   "memory": {
     "credential": "it holds a key, a token or a password in an address",

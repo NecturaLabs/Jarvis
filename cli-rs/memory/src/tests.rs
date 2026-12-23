@@ -8,6 +8,7 @@ use std::{
     path::PathBuf,
 };
 
+mod copies;
 mod kept;
 
 /// The tables as the Python store and the terminal client made them before this crate.
@@ -21,6 +22,15 @@ thread_local! {
     static READ: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     /// The steps SQLite took, also for rows that it read and did not give.
     static STEPS: Cell<usize> = const { Cell::new(0) };
+    static CUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Fails the writing of a copy, when a test says so.
+pub fn cut() -> std::io::Result<()> {
+    if CUT.get() {
+        return Err(std::io::ErrorKind::StorageFull.into());
+    }
+    Ok(())
 }
 
 /// Lets a test do something in the middle of a call.
@@ -596,7 +606,8 @@ fn a_file_put_in_the_place_of_the_checked_one_is_not_used() {
 #[test]
 fn a_link_at_the_file_or_beside_it_leads_nowhere() {
     use std::os::unix::fs::symlink;
-    for name in ["", ".backup", "-journal", "-wal", "-shm"] {
+    let copy = ".jarvis-before-first-change";
+    for name in ["", copy, "-journal", "-wal", "-shm"] {
         for way in 0..3 {
             let folder = tempfile::tempdir().unwrap();
             let path = ways(folder.path())[way].clone();
@@ -618,10 +629,10 @@ fn a_link_at_the_file_or_beside_it_leads_nowhere() {
             let all = format!("{name} {way}: {read:?} {saved:?}");
             assert_eq!(fs::read(&theirs).unwrap(), before, "{all}");
             assert!(!all.contains("Not to be read"), "{all}");
-            if name == ".backup" {
-                // The link itself goes, and the copy is a file of its own.
-                assert!(saved.is_ok() && link.symlink_metadata().unwrap().is_file());
-                assert_eq!(texts(&Store::new(&link).newest(8, 0).unwrap()).len(), 1);
+            if name == copy {
+                // It is no copy of ours, so it stays, and there is none.
+                assert!(saved.is_ok() && link.is_symlink());
+                assert!(store.drop_backup().is_err() && link.is_symlink());
             } else if name != "-shm" {
                 assert!(matches!(read, Err(Error::File(_))), "{all}");
                 assert!(matches!(saved, Err(Error::File(_))), "{all}");

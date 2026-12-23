@@ -317,12 +317,13 @@ class MemoryOps:
             msg = f"long-term memory is full ({MAX_ITEMS:,} memories). {hint}"
             raise OperationError(msg) from exc
         except LookupError:
-            return Result(line(NOT_RUN, f"there is no memory [{replaces}]"), ok=False)
+            return Result(line(NOT_RUN, self._gone(f"there is no memory [{replaces}]")), ok=False)
         except ChangedError:
             reason = f"memory [{replaces}] changed since this was asked. Nothing was changed"
             return Result(line(NOT_RUN, reason, "Search long-term memory again."), ok=False)
         except UnknownError:
-            return _uncertain("it may or may not have been kept")
+            why = "it may or may not have been kept"
+            return _uncertain(self._gone(why) if replaces else why)
         except (StoreError, ValueError) as exc:
             raise OperationError(
                 f"long-term memory could not keep it: {exc}. {TELL_OWNER}"
@@ -380,18 +381,23 @@ class MemoryOps:
         data, origin = self._shown(shown)
         return Result(f"{head}\n{data}", origin, note=note)
 
+    def _gone(self, reason: str) -> str:
+        """Return `reason` for a memory that may be gone, with the copy it is still in, if any."""
+        left = self._store.drop_copy()
+        return f"{reason}, and {left}" if left else reason
+
     def _forget(self, args: dict[str, Any]) -> Result:
         _owner("change long-term memory")
         number = int(args["id"])
         try:
             self._store.forget(number, revision=args.get(REVISION), stamp=args.get(STAMP))
         except LookupError:
-            return Result(line(NOT_RUN, f"there is no memory [{number}]"), ok=False)
+            return Result(line(NOT_RUN, self._gone(f"there is no memory [{number}]")), ok=False)
         except ChangedError:
             reason = f"memory [{number}] changed since this was asked. Nothing was forgotten"
             return Result(line(NOT_RUN, reason, "Search long-term memory again."), ok=False)
         except UnknownError:
-            return _uncertain(f"memory [{number}] may or may not be forgotten")
+            return _uncertain(self._gone(f"memory [{number}] may or may not be forgotten"))
         except StoreError as exc:
             raise OperationError(f"long-term memory could not be changed. {TELL_OWNER}") from exc
         return Result(f"Memory [{number}] is forgotten. {_say(self._store.drop_copy())}")

@@ -279,13 +279,17 @@ impl Store<'_> {
     }
 
     /// Delete the copy made before the first change: words that are gone here must not stay there.
-    /// Each change that takes words out has tried it already. The error is for the user, who must
-    /// hear it before that the change is done.
+    /// Each change that takes words out tries it before it is there for good, since this program may
+    /// end right after. The error is for the user, who must hear it before that the change is done.
     pub fn drop_backup(&self) -> Result<(), String> {
-        file::drop_backup(&self.path).map_err(|_| {
+        file::drop_backup(&self.path).map_err(|left| {
             let copy = backup(&self.path);
             let name = copy.file_name().unwrap_or_default().to_string_lossy();
-            file::FILE.at("copy").words().replace("{name}", &name)
+            let said = match left {
+                file::Left::Foreign => "foreign",
+                file::Left::Failed(_) => "copy",
+            };
+            file::FILE.at(said).words().replace("{name}", &name)
         })
     }
 
@@ -506,6 +510,7 @@ impl Store<'_> {
                         old.id
                     ],
                 )?;
+                let _ = self.drop_backup();
                 return Ok(Saved::Replaced(kept(old.id)?));
             }
             if !new.separate {
@@ -524,9 +529,6 @@ impl Store<'_> {
             )?;
             Ok(Saved::New(kept(db.last_insert_rowid())?))
         })?;
-        if matches!(saved, Some(Saved::Replaced(_))) {
-            let _ = self.drop_backup();
-        }
         // No file is made to change what is not there.
         saved.ok_or(Error::Missing(new.replaces.map_or(0, |(id, _)| id)))
     }
@@ -596,9 +598,9 @@ impl Store<'_> {
         let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
             let gone = held(db, id, read)?;
             db.execute("DELETE FROM memories WHERE id = ?1", [id])?;
+            let _ = self.drop_backup();
             Ok(gone)
         })?;
-        let _ = self.drop_backup();
         gone.ok_or(Error::Missing(id))
     }
 
@@ -607,9 +609,9 @@ impl Store<'_> {
         let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
             let count = count(db)?;
             db.execute("DELETE FROM memories", [])?;
+            let _ = self.drop_backup();
             Ok(count)
         })?;
-        let _ = self.drop_backup();
         Ok(gone.unwrap_or(0))
     }
 }
