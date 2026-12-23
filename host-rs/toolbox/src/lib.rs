@@ -370,6 +370,11 @@ impl Toolbox {
         Running { work, canceller }
     }
 
+    /// Where its calls run, for work of a caller that waits as they do.
+    pub fn tasks(&self) -> &Handle {
+        &self.tasks
+    }
+
     /// Lets go of what a conversation's web and Spotify calls remember. Its commands in the background go
     /// on until the call `stop_commands`.
     pub fn forget(&self, session: &str) {

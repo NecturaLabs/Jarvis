@@ -97,6 +97,8 @@ impl Home {
             place: self.place.clone(),
             values: setup.values,
             limits: setup.limits,
+            channel: Front::Ask.channel(),
+            offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
             request: "a".into(),
             stop: Stop::default(),
         }

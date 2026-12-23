@@ -9,18 +9,20 @@
 //! toolbox, place and settings make the same group one of another place.
 
 use std::{
+    any::Any,
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, mpsc::Receiver},
+    thread,
     time::{Duration, Instant},
 };
 
 use jarvis_gate::{Args, OwnerOnly, Request};
-use jarvis_operations::Operation;
-use jarvis_program::words::line;
+use jarvis_operations::{Channel, Operation};
+use jarvis_program::{log, words::line};
 use jarvis_services::Place;
 use jarvis_system::scope::Stop;
-use jarvis_toolbox::{Call, Toolbox, lookups};
+use jarvis_toolbox::{Call, Running, Toolbox, lookups};
 use jarvis_tools_media::Piece;
 use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::{page, wire::Later};
@@ -365,6 +367,9 @@ pub struct Desk {
     pub values: Map<String, Value>,
     /// Those of the channel, such as how much of a result the model reads.
     pub limits: Limits,
+    pub channel: Channel,
+    /// The names of the tools that the model is offered.
+    pub offered: Vec<String>,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.
@@ -399,7 +404,47 @@ impl Answer {
     }
 }
 
+/// Looks at a call for a moment, and gives it back when it still goes on.
+fn look(running: Running, until: Instant) -> Result<Answer, Running> {
+    match running.wait(LOOK) {
+        Ok(Ok(Value::Null)) => Ok(Answer::NotTaken),
+        Ok(Ok(Value::Object(said))) if said.is_empty() => Ok(Answer::Unknown),
+        Ok(Ok(said)) => Ok(Answer::Said(said)),
+        Ok(Err(_)) => Ok(Answer::Unknown),
+        Err(_) if Instant::now() > until => Ok(Answer::Unknown),
+        Err(goes_on) => Err(goes_on),
+    }
+}
+
+fn wait(mut running: Running, until: Instant) -> Answer {
+    loop {
+        match look(running, until) {
+            Ok(answer) => return answer,
+            Err(goes_on) => running = goes_on,
+        }
+    }
+}
+
 impl Desk {
+    fn begin(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        session: &str,
+        answers: impl Answers + 'static,
+    ) -> Running {
+        let call = Call {
+            request: self.request.clone(),
+            session: session.into(),
+            name: name.into(),
+            args,
+            setting,
+        };
+        self.toolbox
+            .begin(call, &self.stop, Arc::new(Back(answers)))
+    }
+
     /// Has the toolbox do a call and waits for it, `within` this time at most. `answers` has what
     /// is asked back. When the request ends the call is told to stop, and still answers.
     pub fn ask(
@@ -411,25 +456,50 @@ impl Desk {
         session: &str,
         answers: impl Answers + 'static,
     ) -> Answer {
-        let call = Call {
-            request: self.request.clone(),
-            session: session.into(),
-            name: name.into(),
-            args,
-            setting,
-        };
         let until = Instant::now() + within;
-        let mut running = self
-            .toolbox
-            .begin(call, &self.stop, Arc::new(Back(answers)));
+        wait(self.begin(name, args, setting, session, answers), until)
+    }
+
+    /// The same for a call that may go on after its answer. Its `answers` hand that to `first`, and `over`
+    /// is told how the call ended.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "those of `ask`, and what comes later"
+    )]
+    pub fn ask_first(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        within: Duration,
+        session: &str,
+        answers: impl Answers + 'static,
+        first: &Receiver<Value>,
+        over: impl FnOnce(Answer) + Send + 'static,
+    ) -> Answer {
+        let until = Instant::now() + within;
+        let mut running = self.begin(name, args, setting, session, answers);
         loop {
-            match running.wait(LOOK) {
-                Ok(Ok(Value::Null)) => return Answer::NotTaken,
-                Ok(Ok(Value::Object(said))) if said.is_empty() => return Answer::Unknown,
-                Ok(Ok(said)) => return Answer::Said(said),
-                Ok(Err(_)) => return Answer::Unknown,
-                Err(_) if Instant::now() > until => return Answer::Unknown,
+            match look(running, until) {
+                Ok(ended) => {
+                    let Ok(said) = first.try_recv() else {
+                        return ended;
+                    };
+                    over(ended);
+                    return Answer::Said(said);
+                }
                 Err(goes_on) => running = goes_on,
+            }
+            if let Ok(said) = first.try_recv() {
+                let place = log::place();
+                // Without a thread to be had it ends here.
+                let _ = thread::Builder::new()
+                    .name("jarvis-ahead".into())
+                    .spawn(move || {
+                        log::write_to(place);
+                        over(wait(running, until));
+                    });
+                return Answer::Said(said);
             }
         }
     }
@@ -604,6 +674,11 @@ pub trait Group: Send + Sync {
         text
     }
 
+    /// The arguments, as they are bound, of which the audit log keeps a digest. It is asked for each line.
+    fn withheld(&self, _tool: &str, _args: &Args) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Whether what a call brought stays true, so that a later request need not make it again.
     fn stays(&self, _tool: &str, _args: &Args) -> bool {
         false
@@ -619,4 +694,12 @@ pub trait Group: Send + Sync {
 
     /// Hears what files and commands gave the model: an address in it was not made up.
     fn gave(&self, _text: &str) {}
+
+    /// What the same tools of another mode must know, when the request or the conversation goes on there.
+    fn memory(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        None
+    }
+
+    /// Goes on with the `memory` of the mode before.
+    fn go_on(&mut self, _memory: Arc<dyn Any + Send + Sync>) {}
 }

@@ -19,3 +19,12 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(spotify::Music::new(values, place, session)),
     ]
 }
+
+/// Lets the groups of a mode go on with what those of the mode before remember.
+pub fn go_on(groups: &mut [Box<dyn Group>], before: &[Box<dyn Group>]) {
+    for (group, before) in groups.iter_mut().zip(before) {
+        if let Some(memory) = before.memory() {
+            group.go_on(memory);
+        }
+    }
+}

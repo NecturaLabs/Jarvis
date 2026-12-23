@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     audit::Audit,
-    gate::{Ready, Refused, Rules},
+    gate::{Ready, Refused, Rules, logged},
     limits::{Limits, Thinking},
     setup::Setup,
     tool::{Asked, Desk, Done, Group, Moment, Reference, is_trusted, prefix},
@@ -278,6 +278,7 @@ impl Calls<'_> {
                 .then_some(("tool_found_above", "found_above"))?
         };
         turn.reminded.insert(digest.into());
+        let args = logged(tool, group, args, Vec::new());
         self.audit
             .record(event, json!({"op": tool.name, "args": args}));
         Some(Done::not(said(words), ""))
