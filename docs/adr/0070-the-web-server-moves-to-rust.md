@@ -264,6 +264,23 @@ sending, following, stopping, steering, queueing and compacting are answered the
 
 `tests/test_webchat_changeover.py` runs each server after the other, for an update and for a crash.
 
+**What it costs,** as the median of 24 rounds on a busy PC, each server in turn. A round sends 40 short messages one after
+another, then follows one that makes 200 events. Model and engine answer at once, so only the servers are measured.
+
+| | Python, 1 page | Rust, 1 page | Python, 20 pages | Rust, 20 pages |
+|---|---|---|---|---|
+| Sent to the first event | 1.95 ms | 0.58 ms | 2.54 ms | 1.06 ms |
+| Sent to the end of the reply | 10.1 ms | 5.4 ms | 13.3 ms | 11.6 ms |
+| CPU time for a message, Python + Rust | 9.3 ms | 4.5 + 0.9 ms | 9.0 ms | 4.5 + 1.0 ms |
+| Following a run again, to the first event | 3.5 ms | 1.7 ms | 3.8 ms | 0.25 ms |
+| An event, from the work to a page | 0.11 ms | 0.17 ms | 0.89 ms | 0.59 ms |
+| CPU time for 200 events, Python + Rust | 21 ms | 13 + 10 ms | 150 ms | 14 + 55 ms |
+| Python's threads while pages follow | 5 | 6 | 24 | 6 |
+
+An event to a single page takes 0.06 ms longer than before: the work is in Python, so it crosses one socket more. All else is
+faster or the same. Before this step, when only the following was in Rust, an event took 0.18 ms to one page and 0.63 ms
+to 20, and the 200 events cost 15 ms of Python and 50 ms of Rust with 20 pages.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code
