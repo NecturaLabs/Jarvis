@@ -9,7 +9,6 @@
     "webchat": ["engine", "engine_accounts"]
   },
   "replaced_by_run_config": ["model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"],
-  "bluetts_voices": ["noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara", "adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel"],
   "private_suffixes": [".local", ".internal", ".lan", ".localhost", ".home.arpa"],
   "kinds": {
     "int_type": "Input should be a valid integer",

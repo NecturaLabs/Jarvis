@@ -70,6 +70,23 @@ fn print(command: &str, text: &str, notes: &[String], code: u8, agent: bool) -> 
     }
 }
 
+/// Sends a word to the running service and returns what it answers, or `None` when none runs. No
+/// answer in time, or none that can be read, is one that says so.
+pub fn send(command: &str, wait: Duration) -> Option<Map<String, Value>> {
+    let line = asked(status::service()?, command, wait);
+    let read = line.map(|line| serde_json::from_slice::<Value>(&line).ok());
+    let why = match read {
+        Ok(Some(Value::Object(answer))) => return Some(answer),
+        Ok(Some(_)) => return Some(Map::new()),
+        Ok(None) => "unreadable",
+        Err(_) => "no_answer",
+    };
+    Some(Map::from_iter([
+        ("ok".to_owned(), false.into()),
+        ("error".to_owned(), said(why).into()),
+    ]))
+}
+
 /// The line the service answers.
 fn asked(mut service: UnixStream, command: &str, wait: Duration) -> io::Result<Vec<u8>> {
     let end = Instant::now() + wait;

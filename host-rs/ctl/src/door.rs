@@ -23,7 +23,7 @@ use jarvis_program::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    agent, archive, control, forget, help, journal,
+    agent, archive, change, control, forget, help, journal,
     line::{Asked, LINE, is_agent},
     logs, memory, overview, profile, shown,
     status::{self, Settings},
@@ -117,6 +117,9 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
         "logs"
             | "status"
             | "speed"
+            | "voice"
+            | "language"
+            | "tools"
             | "pc-audio"
             | "wake"
             | "pause"
@@ -191,9 +194,13 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             let answer = control::unload(agent, &settings, place)?;
             Some(noted(settings.notes, answer, agent))
         }
-        "speed" | "pc-audio" | "wake" if asked.is_bare() => {
+        name @ ("speed" | "voice" | "language" | "tools" | "pc-audio" | "wake") => {
             let settings = status::settings(place)?;
-            let answer = Answer::Said(shown::answer(asked.command, agent, &settings, place)?, 0);
+            let only_shows = asked.is_bare() || asked.value("action") == Some("list");
+            let answer = match only_shows {
+                true => Answer::Said(shown::answer(name, agent, &settings, place)?, 0),
+                false => change::answer(asked, agent, &settings, place)?,
+            };
             Some(noted(settings.notes, answer, agent))
         }
         "archive" => archive::answer(asked, agent, state).map(|said| Answer::Said(said, 0)),

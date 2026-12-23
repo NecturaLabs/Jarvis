@@ -17,6 +17,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -35,17 +37,8 @@ class Language:
 
 # Kokoro's own languages besides English (its voice pack's e, f, h, i, j, p and z voices).
 LANGUAGES: dict[str, Language] = {
-    "es": Language("Spanish", "es", ("Spanish", "Castilian", "Español", "Castellano")),
-    "fr": Language("French", "fr", ("French", "Français")),
-    "hi": Language("Hindi", "hi", ("Hindi", "हिन्दी", "हिंदी")),
-    "it": Language("Italian", "it", ("Italian", "Italiano")),
-    "ja": Language("Japanese", "ja", ("Japanese", "日本語", "にほんご", "Nihongo")),
-    "pt-br": Language("Brazilian Portuguese", "pt-br", ("Portuguese", "Português")),
-    "zh": Language(
-        "Mandarin Chinese",
-        "cmn",
-        ("Mandarin", "Chinese", "中文", "汉语", "漢語", "普通话", "Putonghua"),
-    ),
+    code: Language(one["name"], one["espeak"], tuple(one["called"]))
+    for code, one in contract.LANGUAGES["spoken"].items()
 }
 
 # Jarvis's own sentence after a reply in another language when an action did not go through, as

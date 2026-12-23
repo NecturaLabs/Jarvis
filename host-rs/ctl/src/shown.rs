@@ -1,15 +1,22 @@
-//! The settings commands without a value: `speed`, `pc-audio` and `wake` say how it is set.
+//! The settings commands without a value: each says how it is set, and `voice` and `language` what
+//! there is to choose from.
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{collections::BTreeSet, fs, io, path::Path};
 
 use jarvis_program::pyjson;
 use jarvis_services::{Place, general};
-use jarvis_settings::definition::{DEFINITION, Kind};
+use jarvis_settings::{
+    definition::{DEFINITION, Kind},
+    languages::{self, Engine, name_of},
+    voices::{self, CATALOGUE, Voice},
+};
 use regex::Regex;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::{
     agent,
+    forget::marked,
+    journal::takes_colour,
     line::{LINE, filled},
     overview,
     status::Settings,
@@ -40,6 +47,18 @@ pub fn answer(
             vec![overview::said("pc_audio", &[("summary", &summary)])]
         }
         "wake" => wake(audio, Path::new(values["data_dir"].as_str()?))?,
+        "voice" if for_agent => {
+            return Some(agent::told(name, voice_fields(audio)?, notes, 0));
+        }
+        "voice" => voices(audio)?,
+        "language" => {
+            let engine = Engine::of(audio)?;
+            if for_agent {
+                let fields = language_fields(audio, &engine);
+                return Some(agent::told(name, fields, notes, 0));
+            }
+            languages(audio, &engine)
+        }
         _ => return None,
     };
     let lines = lines.join("\n");
@@ -49,12 +68,151 @@ pub fn answer(
     })
 }
 
-fn said(name: &str, about: &[(&str, &str)]) -> String {
+pub fn said(name: &str, about: &[(&str, &str)]) -> String {
     filled(&LINE.shown.said[name], about)
 }
 
+/// Every voice with what it sounds like, and a mark on the one in use.
+fn voices(audio: &Value) -> Option<Vec<String>> {
+    let current = audio["voice"].as_str()?;
+    let bare = |voice: &str| {
+        let kokoro = voices::Engine::Kokoro.prefix();
+        voice.strip_prefix(kokoro).unwrap_or(voice).to_owned()
+    };
+    let line = |line: &str, voice: &Voice| {
+        let about = [
+            ("mark", if voice.setting() == current { "*" } else { " " }),
+            ("name", &*voice.choice()),
+            ("accent", &*voice.accent),
+            ("gender", &*voice.gender),
+            ("grade", &*voice.grade),
+            ("about", &*voice.about),
+        ];
+        said(line, &about)
+    };
+    let mut lines = vec![said("voice", &[("name", &bare(current))])];
+    for mut voice in voices::kokoro() {
+        if voice.id == CATALOGUE.female {
+            voice.about += &said("voice_female", &[]);
+        } else if voice.id == CATALOGUE.male {
+            voice.about += &said("voice_male", &[]);
+        }
+        lines.push(line("voice_listed", &voice));
+    }
+    let engines = voices::of_engines(audio);
+    lines.extend(engines.iter().map(|voice| line("voice_of_engine", voice)));
+    for mut voice in voices::rvc(audio) {
+        let base = bare(audio["rvc"]["voices"][&voice.id]["base"].as_str()?);
+        let about = match &*voice.about {
+            "" => String::new(),
+            about => said("voice_rvc_about", &[("about", about)]),
+        };
+        voice.about = said("voice_converts", &[("about", &about), ("base", &base)]);
+        voice.accent = said("voice_rvc", &[]);
+        (voice.gender, voice.grade) = Default::default();
+        lines.push(line("voice_listed", &voice));
+    }
+    lines.push(said("voice_grades", &[]));
+    Some(lines)
+}
+
+/// The same for an agent.
+pub fn voice_fields(audio: &Value) -> Option<Map<String, Value>> {
+    let current = &audio["voice"];
+    let usual = DEFINITION.settings.at("audio.voice")?.default.clone()?;
+    let all = voices::all(audio);
+    let all = all.iter().map(|voice| {
+        json!({
+            "id": voice.choice(),
+            "name": voice.name(),
+            "accent": voice.accent,
+            "gender": voice.gender,
+            "grade": voice.grade,
+            "about": voice.about,
+            "current": *current == voice.setting(),
+            "default": usual == voice.setting(),
+        })
+    });
+    let fields = [("voice", current.clone()), ("voices", all.collect())];
+    Some(Map::from_iter(
+        fields.map(|(name, value)| (name.to_owned(), value)),
+    ))
+}
+
+/// The languages speech is heard in.
+pub fn heard(audio: &Value) -> Vec<String> {
+    let heard = audio["transcribe_languages"].as_array().into_iter();
+    let heard = heard.flatten().filter_map(Value::as_str);
+    heard.map(str::to_owned).collect()
+}
+
+/// The languages Jarvis hears, each held against the speech model, and those it speaks.
+fn languages(audio: &Value, engine: &Engine) -> Vec<String> {
+    let heard = heard(audio);
+    let mut lines = vec![said("heard", &[("engine", &engine.shown())])];
+    for code in &heard {
+        let mut line = said("heard_one", &[("code", code), ("name", name_of(code))]);
+        if engine.hears(code) == Some(false) {
+            line += &said("heard_not", &[("why", &engine.why)]);
+        }
+        lines.push(line);
+    }
+    match &engine.codes {
+        None => {
+            let mark = marked("note", "36", takes_colour(&io::stdout()));
+            let why = said("heard_unknown", &[("why", &engine.why)]);
+            lines.push(format!("{mark} {why}"));
+        }
+        Some(codes) => {
+            let more = codes
+                .iter()
+                .filter(|&&code| !heard.iter().any(|one| one == code));
+            let more = more.count();
+            if more > 0 {
+                lines.push(said("heard_more", &[("more", &more.to_string())]));
+            }
+        }
+    }
+    let spoken = languages::spoken(audio);
+    let names: Vec<_> = spoken.iter().map(|(_, name)| *name).collect();
+    lines.push(said("spoken", &[("names", &names.join(", "))]));
+    let more = if names.len() > 1 {
+        "spoken_asked"
+    } else {
+        "spoken_piper"
+    };
+    lines.push(said(more, &[]));
+    lines
+}
+
+/// The same for an agent.
+pub fn language_fields(audio: &Value, engine: &Engine) -> Map<String, Value> {
+    let heard = heard(audio);
+    let heard = heard.iter().map(
+        |code| json!({"code": code, "name": name_of(code), "engine_hears": engine.hears(code)}),
+    );
+    let spoken = languages::spoken(audio).into_iter();
+    let spoken = spoken.map(|(code, name)| json!({"code": code, "name": name}));
+    let codes = engine.codes.clone().map(|mut codes| {
+        codes.sort_unstable();
+        codes
+    });
+    let engine = json!({
+        "engine": engine.called(),
+        "model": engine.model,
+        "languages": codes,
+        "source": engine.why,
+    });
+    let fields = [
+        ("heard", heard.collect()),
+        ("spoken", spoken.collect()),
+        ("engine", engine),
+    ];
+    Map::from_iter(fields.map(|(name, value)| (name.to_owned(), value)))
+}
+
 /// Which engine hears the wake word, and each model: on or off, and one that is on without a file.
-fn wake(audio: &Value, data: &Path) -> Option<Vec<String>> {
+pub fn wake(audio: &Value, data: &Path) -> Option<Vec<String>> {
     let on: Vec<&str> = audio["wake_words"]
         .as_array()?
         .iter()

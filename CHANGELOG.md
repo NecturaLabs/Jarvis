@@ -271,6 +271,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl speed`, `voice`, `language`, `tools NAME on|off`, `pc-audio` and `wake` answer in a few milliseconds where they
+  took about a second. They leave the rest of your settings file as you wrote it, and languages added by
+  two commands at the same moment both stay.
 - The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
   `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
   numbers, and a sum that cannot be worked out says why in the same words.

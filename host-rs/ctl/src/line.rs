@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
+pub use jarvis_settings::words::filled;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -58,13 +59,15 @@ pub struct Overview {
     pub said: HashMap<String, String>,
 }
 
-/// What the settings commands say when they change nothing.
+/// What the settings commands say.
 #[derive(Deserialize)]
 pub struct Shown {
     /// Where the models of the wake words lie in the data folder, and how their files end.
     pub wake_folder: String,
     pub wake_suffix: String,
     pub said: HashMap<String, String>,
+    /// The tools there are whatever is set or installed, so that one can be switched by its name.
+    pub tools: Vec<String>,
 }
 
 /// What `archive` writes and says.
@@ -84,20 +87,6 @@ pub struct Memory {
     /// What is typed to forget.
     pub yes: Vec<String>,
     pub said: HashMap<String, String>,
-}
-
-/// A sentence with each value in the place of its `{name}`. What a value holds is not looked at
-/// again.
-pub fn filled(sentence: &str, about: &[(&str, &str)]) -> String {
-    let mut parts = sentence.split('{');
-    let mut whole = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let (name, after) = part.split_once('}').unwrap_or_default();
-        let value = about.iter().find(|(known, _)| *known == name);
-        whole += value.map_or("", |(_, value)| value);
-        whole += after;
-    }
-    whole
 }
 
 #[derive(Deserialize)]
@@ -189,6 +178,12 @@ fn named<'a>(name: &str, among: &'a [(String, Command)]) -> Option<&'a Command> 
 }
 
 impl Line {
+    /// A command's name, as the file has it.
+    pub fn command_name(&self, name: &str) -> Option<&str> {
+        let mut names = self.groups.iter().flat_map(|group| &group.commands);
+        names.find(|(one, _)| one == name).map(|(one, _)| &**one)
+    }
+
     pub fn command(&self, name: &str) -> Option<&Command> {
         self.groups
             .iter()
@@ -223,6 +218,10 @@ impl Command {
 pub struct Asked<'a> {
     pub command: &'a str,
     given: Vec<(&'a str, Option<&'a str>)>,
+}
+
+fn was(option: &str, given: &[(&str, Option<&str>)]) -> bool {
+    given.iter().any(|(name, _)| *name == option)
 }
 
 /// Whether a word asks for the answer for an agent.
@@ -263,6 +262,13 @@ impl<'a> Asked<'a> {
             if !value.is_none_or(|value| known.allows(value)) {
                 return None;
             }
+            let excludes = |one: &&Argument| {
+                known.one_of.is_some() && one.one_of == known.one_of && !std::ptr::eq(*one, known)
+            };
+            let mut others = command.arguments.iter().filter(excludes);
+            if others.any(|one| one.options.iter().any(|name| was(name, &given))) {
+                return None;
+            }
             given.push((option, value));
         }
         Some(Self {
@@ -272,7 +278,7 @@ impl<'a> Asked<'a> {
     }
 
     pub fn has(&self, option: &str) -> bool {
-        self.given.iter().any(|(name, _)| *name == option)
+        was(option, &self.given)
     }
 
     /// The value of an option: the last one, as Python takes it.
