@@ -203,6 +203,52 @@
     ]
   },
   {
+    "about": "nor a window in the session of a child, which ends with it",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1356, "session": 4244}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 5001, "title": "", "class": "editor", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a window in a session of its own counts for nothing",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1356, "session": 5001}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 5001, "title": "", "class": "editor", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
     "about": "a child's window was",
     "processes": [
       {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},

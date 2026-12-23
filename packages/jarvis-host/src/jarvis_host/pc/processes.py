@@ -67,7 +67,8 @@ STOP_WAIT_S = 3.0
 COMM_MAX = 15  # a command name is cut to this many characters
 PF_KTHREAD = 0x00200000
 KTHREADD = 2
-STAT_PPID, STAT_FLAGS, STAT_START = 1, 6, 19  # fields 4, 9 and 22, counted after the comm
+STAT_PPID, STAT_SESSION = 1, 3  # fields 4 and 6, counted after the comm
+STAT_FLAGS, STAT_START = 6, 19  # and 9 and 22
 STAT_UTIME, STAT_STIME = 11, 12  # fields 14 and 15
 MINUTE_S, HOUR_S, DAY_S = 60, 3600, 86400
 
@@ -173,6 +174,7 @@ class _Proc:
     kernel: bool
     state: str
     cpu_ticks: int
+    session: int  # the process that leads its session: a shell in a terminal, say
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,12 +424,13 @@ class ProcessOps:
             return None
         try:
             ppid, flags, start = (int(fields[i]) for i in (STAT_PPID, STAT_FLAGS, STAT_START))
+            session = int(fields[STAT_SESSION])
             cpu_ticks = int(fields[STAT_UTIME]) + int(fields[STAT_STIME])
         except ValueError:
             return None
         comm = head.partition("(")[2]
         kernel = bool(flags & PF_KTHREAD) or KTHREADD in {pid, ppid}
-        return _Proc(pid, ppid, uids, comm, start, kernel, fields[0], cpu_ticks)
+        return _Proc(pid, ppid, uids, comm, start, kernel, fields[0], cpu_ticks, session)
 
     def _table(self) -> dict[int, _Proc]:
         table: dict[int, _Proc] = {}
@@ -915,14 +918,17 @@ class ProcessOps:
             if pid in self._chain(child, table):
                 tree.add(child)
         if foreign:
-            self._spare_not_opened([w for w in windows if w.pid in tree or w.pid not in table])
+            # What a script started and left has another parent, and still ends with its terminal.
+            ends = tree | {other.pid for other in table.values() if other.session in tree}
+            self._spare_not_opened([w for w in windows if w.pid in ends or w.pid not in table])
         self._spare_fullscreen(program, windows, tree)
 
     def _spare_not_opened(self, windows: list[Window]) -> None:
         """Refuse to stop for PC audio what has a window that was not opened from PC audio.
 
         One process may show many windows, and all of them close with it. `windows` are those of
-        the process and its children, and those of which no process is known: they could be theirs.
+        the process, its children and their sessions, and those of which no process is known: they
+        could be theirs.
 
         Raises:
             OperationRefusedError: one of them was not opened from PC audio.

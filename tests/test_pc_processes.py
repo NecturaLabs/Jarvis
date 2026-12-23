@@ -115,11 +115,12 @@ class FakeProc:
         utime: int = 0,
         stime: int = 0,
         rss_kib: int = 0,
+        session: int = 0,
     ) -> None:
         folder = self.root / str(pid)
         folder.mkdir(exist_ok=True)
         # Fields 3 to 22 of /proc/<pid>/stat; the rest are zeros.
-        rest = [state, str(ppid), "0", "0", "0", "0", str(flags), *["0"] * 12, str(start)]
+        rest = [state, str(ppid), "0", str(session), "0", "0", str(flags), *["0"] * 12, str(start)]
         rest[11:13] = [str(utime), str(stime)]
         stat = f"{pid} ({comm}) {' '.join(rest)} {' '.join(['0'] * 30)}\n"
         (folder / "stat").write_text(stat, encoding="utf-8")
@@ -1913,8 +1914,14 @@ OPENED: Final[list[dict[str, Any]]] = json.loads(OPENED_CASES.read_text(encoding
 def _case_ops(case: dict[str, Any], proc: FakeProc, stopper: FakeStopper) -> ProcessOps:
     """Return the tools on the PC of a shared case; `case["windows"]` is read at each look."""
     for one in case["processes"]:
-        uids = tuple(one["users"]) if "users" in one else None
-        proc.add(one["pid"], one["command"], ppid=one["parent"], uids=uids, argv=one.get("args"))
+        proc.add(
+            one["pid"],
+            one["command"],
+            ppid=one["parent"],
+            uids=tuple(one["users"]) if "users" in one else None,
+            argv=one.get("args"),
+            session=one.get("session", 0),
+        )
     spawns = CallerSpawns(started=lambda _pid: 500_000, now=lambda: 0)
     for window in case["opened"]:
         spawns.add(WindowId(*window), since=0)
@@ -1974,9 +1981,11 @@ def test_the_owner_stops_a_program_with_any_windows(proc: FakeProc) -> None:
 
 def test_a_rust_program_that_stops_processes_is_held_to_the_same_cases() -> None:
     crate = Path("host-rs/tools-processes")
+    code = [path.read_text(encoding="utf-8") for path in crate.glob("src/**/*.rs")]
     tests = [path.read_text(encoding="utf-8") for path in crate.glob("tests/**/*.rs")]
 
-    assert not crate.exists() or any(OPENED_CASES.name in text for text in tests)
+    stops = any("stop_process" in text or "pidfd" in text for text in code)
+    assert not stops or any(OPENED_CASES.name in text for text in tests)
 
 
 @pytest.mark.parametrize(

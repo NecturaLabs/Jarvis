@@ -135,6 +135,6 @@ For the owner's own requests too, a window is moved only when it is the only one
 races stays: a window may be replaced between the last look and Hyprland's dispatch by address. The windows are now
 the last thing that is read before a command.
 
-A program is stopped for such a request only when all its windows are the call's, those of its children too, as they
-all close with it. A window whose process is not known counts as one of them. This is looked at when the stop is
+A program is stopped for such a request only when all its windows are the call's, those of its children and of
+their terminal sessions too, as they all close with it. A window whose process is not known counts as one of them. This is looked at when the stop is
 prepared and again just before the signal (`contracts/cases/stops_opened.json`).
