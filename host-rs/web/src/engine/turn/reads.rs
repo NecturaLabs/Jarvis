@@ -611,7 +611,8 @@ impl Reads {
         Ok(self.events.called(key, op, &args).await?)
     }
 
-    /// A call has ended, or never began. It counts once, however often that is told. What it printed is outside text if it is of a file or a program.
+    /// A call has ended, or never began. It counts once, however often that is told. What it printed is
+    /// outside text if it is of a file or a program.
     async fn ends(&mut self, key: &str, event: &Object) -> Result<(), Ends> {
         let Some(made) = self.made.ends(key) else {
             return Ok(());
@@ -848,7 +849,11 @@ impl Reads {
         }
         memory.remove("thought"); // It may repeat outside text as Jarvis's own.
         // What cannot be kept must not take its marks along.
-        Some(if chat::fits(&memory) { memory } else { marks })
+        Some(if chat::is_readable(&memory) {
+            memory
+        } else {
+            marks
+        })
     }
 }
 

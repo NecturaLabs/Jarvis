@@ -707,7 +707,9 @@ while read -r line; do
     printf '%s\n' "$line" >> "$TOLD"
     case "$line" in
         *'"describe"'*)
-            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" ;;
+            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" "$(tool site_manage true)" ;;
+        *'"finish"'*)
+            printf '{"finished": {"reply": "It is there."}}\n' ;;
         *'"call"'*)
             id=$(printf '%s' "$line" | grep -o '"id":"[^"]*"')
             printf '{"result": {%s, "ok": true, "text": "High at noon.", "origin": "web"}}\n' "$id" ;;
@@ -816,4 +818,34 @@ async fn a_tool_that_changes_something_runs_as_often_as_it_has_places() {
     let told = [("q1", ""), ("q2", "action_limit")];
     let told = told.map(|(id, why)| (id.to_owned(), why.to_owned()));
     assert_eq!(place.results(), told);
+}
+
+#[tokio::test]
+async fn work_that_may_have_gone_wrong_is_not_told_as_complete() {
+    for (seen, is_good) in [
+        (json!({}), true),
+        (json!({"uncertain": true}), false),
+        (json!({"failed": [{"op": "write_file"}]}), false),
+        (json!({"open_tasks": ["Test it"]}), false),
+    ] {
+        let mut proof = json!({"changed": ["a.md"], "built": true});
+        let seen = seen.as_object().cloned().unwrap();
+        proof.as_object_mut().unwrap().extend(seen);
+        let proof = format!(r#"At noon.", "proof": {proof}"#);
+        let engine = DONE.replace("At noon.\"", &proof);
+        let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
+        let (end, _) = place.ends(place.asked(), None).await;
+        let How::Reply(reply) = end else {
+            panic!("{end:?}");
+        };
+        assert!(reply.text.ends_with("It is there."), "{}", reply.text);
+        let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
+        let mut told = told
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let finish = told.find(|line| line.get("finish").is_some());
+        let finish = finish.unwrap();
+        assert_eq!(finish["complete"], is_good, "{proof}");
+        assert_eq!(finish["site"], true);
+    }
 }
