@@ -78,12 +78,10 @@ fn open(asked: &Asked<'_>) -> Result<Done, Failed> {
     may_open(asked)?;
     let args = json!(asked.args);
     let done = desktop::act(asked, OPENS, args, setting(asked), &not_opened(asked), OWN)?;
-    let since = done["since"].as_u64();
-    if let Some(since) = since.filter(|_| asked.moment.request.foreign) {
-        for window in done["opened"].as_array().into_iter().flatten() {
-            let started = spawned::process_of(window).and_then(|pid| started(asked, pid).ok()?);
-            spawned::add(window.clone(), started, since);
-        }
+    for window in of_others(&done, asked.moment.request.foreign) {
+        let started = spawned::process_of(window).and_then(|pid| started(asked, pid).ok()?);
+        let since = done["since"].as_u64().unwrap_or(u64::MAX);
+        spawned::add(window.clone(), started, since);
     }
     let is_ok = done["ok"] == true;
     let origin = if done["outside"] == true { ORIGIN } else { OWN };
@@ -95,6 +93,12 @@ fn open(asked: &Asked<'_>) -> Result<Done, Failed> {
         has_acted: !is_ok,
         ..Done::of(text(&done, "text"))
     })
+}
+
+/// The windows that somebody heard in PC audio had opened. What the user had opened stays theirs alone.
+fn of_others(done: &Value, is_foreign: bool) -> &[Value] {
+    let opened = done["opened"].as_array().filter(|_| is_foreign);
+    opened.map_or(&[], Vec::as_slice)
 }
 
 fn ask(asked: &Asked<'_>, name: &str, args: Value, within: Duration) -> Answer {
@@ -305,5 +309,19 @@ impl Group for Apps {
         if asked.tool.name == FINDS {
             self.listed.was_read(asked, read);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::of_others;
+
+    #[test]
+    fn what_the_user_had_opened_is_never_anothers_to_close() {
+        let done = json!({"opened": [["0x1", "1a", "kitty", 7]], "since": 3});
+        assert!(of_others(&done, false).is_empty());
+        assert_eq!(of_others(&done, true).len(), 1);
     }
 }
