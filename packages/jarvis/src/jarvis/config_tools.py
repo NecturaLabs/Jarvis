@@ -12,9 +12,9 @@ class ToolsConfig(BaseModel):
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
-    windows and installed programs, `memory` long-term memory, `commands` shell commands,
-    `processes` running programs, and `artifacts` what Jarvis saves under `artifacts/`. Empty
-    `program`: the one built in the checkout's `host-rs/`.
+    windows and installed programs, `memory` long-term memory and the search of earlier sessions,
+    `commands` shell commands, `processes` running programs, and `artifacts` what Jarvis saves
+    under `artifacts/`. Empty `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

@@ -90,6 +90,7 @@
 /packages/jarvis-host/src/jarvis_host/rustartifacts.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/memoryprogram.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/rustmemory.py          @Nectura
+/packages/jarvis-host/src/jarvis_host/rustsessions.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/settingscheck.py       @Nectura
 /deploy/                                       @Nectura
 /cli-rs/                                       @Nectura

@@ -25,6 +25,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
@@ -36,6 +37,7 @@ on:
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
+      - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
@@ -60,6 +62,7 @@ on:
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/lifecycle.json"
       - "contracts/cases/services.json"
@@ -83,6 +86,9 @@ on:
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
+      - "tests/session_search_cases.py"
+      - "tests/test_session_search*.py"
+      - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
@@ -101,6 +107,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
@@ -112,6 +119,7 @@ on:
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
+      - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
@@ -136,6 +144,7 @@ on:
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
@@ -156,6 +165,9 @@ on:
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
+      - "tests/session_search_cases.py"
+      - "tests/test_session_search*.py"
+      - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
@@ -318,6 +330,16 @@ jobs:
           uv run --no-sync pytest -q -p rust_memory_plugin -m "not local" tests/test_longterm_ops.py
           uv run --no-sync pytest -q tests/test_memory_program.py tests/test_memory_tools_program.py \
             tests/test_memory_ops_program.py
+
+      - name: The search of earlier sessions, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_sessions_plugin -m "not local" \
+            tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
+          uv run --no-sync pytest -q tests/test_session_search_program.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
