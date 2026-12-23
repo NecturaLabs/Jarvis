@@ -143,6 +143,8 @@ admitting another batch, so several calls in one message still respect the reque
 
 With `[tools] gate = "compare"` each decision is also told to `besidegate.py`, which asks `host-rs/gate` about the same call and logs a difference ([ADR 0086](../adr/0086-the-gate-moves-to-rust.md)).
 
+With `gate = "rust"` no rule here is asked: `weighed` only finds out why a call is serious, `gatewire.py` tells the whole call, and `rustgate.py` asks `host-rs/gate` in a `jarvis-tools` of its own, one call at a time. `gatewire.ruled` takes an answer only in the exact forms it knows. Each question ends with a number of its own that cannot be guessed, so an answer can only be to the whole of that question. Anything else, a late answer or a program that ended is the refusal `unanswered`, and that program is ended; the next call starts another. A request that is stopped is left at once. Still Python's: what a call is (`serious`, `withheld`, `unsteered`), what `Operation.prepare` and `run` refuse themselves once the gate lets a call through (the owner-only rule of `pc/ownerrequest.py` among them), the count of actions (`ActionRate`), and writing the audit log.
+
 **Must not.** Run an operation that policy refused, or ask anyone. It keeps nothing between calls. What the comparison says changes no decision.
 
 ### `failures.py`

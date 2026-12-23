@@ -382,7 +382,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   has a second name on disk (a hard link) is neither read nor changed.
 - `gate = "compare"` under `[tools]` asks a Rust version of the check that decides whether a tool call may run, beside
   Python's, and logs each call on which they differ, without a word of it. Python goes on deciding. It is off by default
-  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)).
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). With `gate = "rust"` that version decides by itself, by the
+  same rules: a call that it gives no answer about is refused, and Jarvis says that it could not decide.
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
