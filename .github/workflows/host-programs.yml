@@ -336,7 +336,7 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
           # Commands are offered only where their sandbox is.
-          command -v bwrap || { sudo apt-get update -q && sudo apt-get install -qy bubblewrap; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           cargo test --locked
           cargo build --release --locked --bins --examples
