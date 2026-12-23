@@ -532,6 +532,18 @@
       "after": "{\"style\": \"a pirate\", \"version\": 1}"
     },
     {
+      "about": "a damaged file goes aside though the change is refused",
+      "before": "{cut short",
+      "args": {
+        "language": "zh"
+      },
+      "words": "talk to me",
+      "said": {
+        "refused": "the words of this request do not name Mandarin Chinese, and the language changes only when they name one. Leave the language out."
+      },
+      "after": null
+    },
+    {
       "about": "one that was scheduled is refused",
       "before": "{\"style\": \"Short and dry.\", \"language\": \"fr\", \"version\": 1}",
       "args": {

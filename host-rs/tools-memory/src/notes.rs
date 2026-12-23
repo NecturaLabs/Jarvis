@@ -40,6 +40,17 @@ fn say(name: &str, with: &[(&str, &str)]) -> String {
     facts::notes().say(name, with)
 }
 
+fn read(state: Option<Map<String, Value>>) -> Vec<Note> {
+    let state = state.unwrap_or_default();
+    let notes = state.get("notes").and_then(Value::as_array);
+    let read = |entry: &Value| {
+        let text = one_line(entry.get("text")?.as_str()?);
+        let heard = entry.get("heard") == Some(&Value::Bool(true));
+        (!text.is_empty()).then_some(Note { text, heard })
+    };
+    notes.into_iter().flatten().filter_map(read).collect()
+}
+
 /// What a change takes away: the note removed, and those there is no room for any more.
 fn drops(mut notes: Vec<Note>, note: &str, remove: usize) -> Vec<String> {
     let mut gone = Vec::new();
@@ -92,7 +103,7 @@ impl<'a> Notes<'a> {
         if self.stop.is_set() {
             return Ok(Err(Failed::stopped()));
         }
-        let mut notes = self.kept();
+        let mut notes = read(self.state.begin()?);
         if bound.is_some_and(|bound| *bound != json!(drops(notes.clone(), note, remove))) {
             return Ok(told(Told::not_done(say("changed", &[]))));
         }
@@ -133,16 +144,9 @@ impl<'a> Notes<'a> {
         Ok(told(Told::done(say("done", &about))))
     }
 
-    /// The notes there are now: none when the file cannot be used. Only `keep` sets that one aside.
+    /// The notes there are now: none when the file cannot be used. Only `change` sets that one aside.
     fn kept(&self) -> Vec<Note> {
-        let state = self.state.look().unwrap_or_default();
-        let notes = state.get("notes").and_then(Value::as_array);
-        let read = |entry: &Value| {
-            let text = one_line(entry.get("text")?.as_str()?);
-            let heard = entry.get("heard") == Some(&Value::Bool(true));
-            (!text.is_empty()).then_some(Note { text, heard })
-        };
-        notes.into_iter().flatten().filter_map(read).collect()
+        read(self.state.look())
     }
 
     /// Keeps the newest of them. Without any there is no file.

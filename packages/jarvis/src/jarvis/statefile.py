@@ -187,6 +187,21 @@ class StateFile:
             )
         return None
 
+    def begin(self) -> dict[str, Any] | None:
+        """Return the object that a change starts from; the caller holds the lock.
+
+        One that cannot be used is looked at again, as a reading may fail for a moment, and then
+        set aside at once. So nothing that a change did not see is written over. An `OSError`
+        passes when it can be neither read nor set aside.
+        """
+        try:
+            text = self._text()
+            return None if text is None else self.parse(text)
+        except OSError, StateFileError, NewerStateError:
+            self._keep_unread()
+        text = self._text()
+        return None if text is None else self.parse(text)
+
     def read_strict(self) -> dict[str, Any] | None:
         """Return the file's object at the current version; None when missing or damaged.
 

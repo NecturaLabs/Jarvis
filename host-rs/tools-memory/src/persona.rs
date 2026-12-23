@@ -26,6 +26,18 @@ struct Kept {
     heard: bool,
 }
 
+impl Kept {
+    fn read(state: &Map<String, Value>) -> Self {
+        let style = strip(words(state, STYLE)).chars();
+        let language = Some(words(state, LANGUAGE)).filter(|code| languages::knows(code));
+        Self {
+            heard: state.get("heard") == Some(&Value::Bool(true)),
+            language: language.unwrap_or_default().to_owned(),
+            style: style.take(facts::persona().characters).collect(),
+        }
+    }
+}
+
 pub struct Persona<'a> {
     state: State<'a>,
     stop: &'a Stop,
@@ -73,7 +85,7 @@ impl<'a> Persona<'a> {
         if self.stop.is_set() {
             return Ok(Err(Failed::stopped()));
         }
-        let mut kept = self.kept();
+        let mut kept = Kept::read(&self.state.begin()?.unwrap_or_default());
         // What is left out stays as it is, and an empty one ends it.
         if args.contains_key(LANGUAGE) {
             let language = words(args, LANGUAGE);
@@ -91,18 +103,6 @@ impl<'a> Persona<'a> {
         }
         self.keep(&kept)?;
         Ok(told(Told::done(changed(args, &kept))))
-    }
-
-    /// What is kept now: nothing when the file cannot be used. Only `keep` sets that one aside.
-    fn kept(&self) -> Kept {
-        let state = self.state.look().unwrap_or_default();
-        let style = strip(words(&state, STYLE)).chars();
-        let language = Some(words(&state, LANGUAGE)).filter(|code| languages::knows(code));
-        Kept {
-            heard: state.get("heard") == Some(&Value::Bool(true)),
-            language: language.unwrap_or_default().to_owned(),
-            style: style.take(facts::persona().characters).collect(),
-        }
     }
 
     /// Without a style and a language there is no file.

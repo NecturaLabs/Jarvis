@@ -22,6 +22,8 @@ ANSWERED: list[str] = []
 _IN_PYTHON = {
     "test_two_changes_at_once_are_both_kept",
     "test_a_change_waits_for_another_program_and_gives_up_without_writing",
+    "test_a_change_loses_nothing_when_a_reading_fails_for_a_moment",
+    "test_a_change_that_the_settings_cannot_take_says_so_and_saves_nothing",
 }
 
 
@@ -29,7 +31,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Skip what only Python can be tested with."""
     for item in items:
         if item.name.partition("[")[0] in _IN_PYTHON:
-            reason = "sets Python's own store: test_persona_program.py has the program's"
+            reason = "sets what only Python has: the program has tests of its own"
             item.add_marker(pytest.mark.skip(reason=reason))
 
 

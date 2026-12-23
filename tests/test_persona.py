@@ -1,5 +1,6 @@
 """`set_persona`: the owner's passing style for Jarvis, kept privately until they reset it."""
 
+import errno
 import fcntl
 import json
 import operator
@@ -12,7 +13,7 @@ from typing import Any
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import contract
+from jarvis import contract, statefile
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import (
@@ -602,3 +603,22 @@ def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
     assert (said, after) == (case["said"], case["after"])
     if after is not None:
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_change_loses_nothing_when_a_reading_fails_for_a_moment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    store.save("Short and dry.", "fr")
+    read, errors = statefile.read_private, iter([OSError(errno.EMFILE, "too many")])
+
+    def fails(path: Path) -> str | None:
+        for error in errors:
+            raise error
+        return read(path)
+
+    monkeypatch.setattr(statefile, "read_private", fails)
+    with request_scope(foreign=False):
+        assert store.operation().run({"style": "a pirate"}).ok
+
+    assert (store.style(), store.language()) == ("a pirate", "fr")

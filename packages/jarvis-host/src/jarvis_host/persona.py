@@ -98,7 +98,11 @@ class PersonaStore:
 
     def kept(self) -> Style:
         """Return what is kept now, all of one change; nothing when the file cannot be read."""
-        kept = self._file.look() or {}
+        return self._style(self._file.look())
+
+    @staticmethod
+    def _style(state: dict[str, Any] | None) -> Style:
+        kept = state or {}
         style, language = kept.get("style"), kept.get("language")
         words = style.strip()[:MAX_STYLE] if isinstance(style, str) else ""
         known = isinstance(language, str) and language in LANGUAGES
@@ -169,7 +173,7 @@ class PersonaStore:
         Raises:
             OperationRefusedError: it names a language that the request's words do not.
         """
-        now = self.kept()
+        now = self._style(self._file.begin())
         if "language" in args:
             language = str(args["language"])
             if language not in {"", now.language} and not named_in(request.asked_words, language):
