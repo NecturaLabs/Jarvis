@@ -20,6 +20,8 @@ use crate::{
 
 const MAX_PATH: usize = LIMITS.at("file_path").at("characters").whole();
 const NO_CONTENT: &str = TEXTS.at("files").at("content").words();
+const NO_ARTIFACTS: &str = TEXTS.at("artifact_tools").at("none").words();
+const ONLY_SECTIONS: &str = TEXTS.at("artifact_tools").at("only_sections").words();
 const NO_PAGE: &str = TEXTS.at("artifacts").at("page").words();
 const MAX_DEPTH: usize = LIMITS.at("file_path").at("depth").whole();
 
@@ -96,7 +98,7 @@ fn fields(name: &str, args: &Value) -> Result<Value> {
     {
         return Err(Failure::new(
             "invalid",
-            "Give a report or plan its text in sections, not in content.",
+            ONLY_SECTIONS.replace("{kind}", "report or plan"),
         ));
     }
     if is_new && args["overwrite"] == true {
@@ -227,7 +229,7 @@ impl Gateway {
         let listing = if lines.is_empty() {
             if artifacts {
                 if path.is_empty() {
-                    "No saved artifacts.".into()
+                    NO_ARTIFACTS.into()
                 } else {
                     format!("No saved artifacts under {path}/.")
                 }
