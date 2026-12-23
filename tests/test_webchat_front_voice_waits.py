@@ -424,6 +424,7 @@ def test_no_more_texts_are_taken_at_once_than_requests(
                         statuses[dict(event.headers or ())[b":status"]] += 1
                     elif isinstance(event, DataReceived):
                         told += event.data
+        wait_until(lambda: len(asked) >= 3, 5)  # their answers and these come in any order
         taken = len(asked)
         slow.let_go.set()
     assert statuses == {b"503": 9}
