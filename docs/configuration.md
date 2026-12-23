@@ -1569,7 +1569,8 @@ it landed on another workspace, looks again a second later (some programs replac
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
 where it is. When two of its windows show, one may be yours, so none is moved. A request heard in PC audio opens
 a program only under your grant, and only what such a request opened may later be changed, moved, closed or stopped
-from PC audio. That is a window known to come from that start: not one of a program that was running already. `open_app` runs without a question.
+from PC audio. That is a window known to come from that start: not one of a program that was running already.
+A program is stopped from PC audio only while all its windows were opened that way. `open_app` runs without a question.
 
 ```toml
 [apps.programs.spotify]

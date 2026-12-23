@@ -698,6 +698,19 @@ def test_the_one_window_of_what_a_call_started_is_moved_and_is_the_calls(of: int
         assert spawns.opened_process(fake.pid(of), 10**15) is ours
 
 
+def test_what_the_owner_had_opened_is_not_the_calls() -> None:
+    clock = Clock()
+    spawns = CallerSpawns(started=lambda _pid: 10**15)
+    with _Meanwhile(clock=clock, shows=[(0, _shown("0xa", "1", JARVIS))]) as fake:
+        ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, spawns=spawns)
+        with request_scope(foreign=False):
+            ops.open_app({"app": "spotify", "where": "4"})
+
+        assert len(fake.moves) == 1  # it is known as the program's one window
+        assert spawns.opened() == []
+        assert not spawns.opened_process(fake.pid(JARVIS), 10**15)
+
+
 def test_each_start_for_pc_audio_has_a_mark_of_its_own() -> None:
     with _Meanwhile(shows=[(0, _shown("0xa", "1", JARVIS))]) as fake:
         for _ in range(2):

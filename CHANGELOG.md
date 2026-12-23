@@ -1398,6 +1398,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   fullscreen or floating.
 - When you open a second window of a program that Jarvis is just opening, yours is no longer moved along.
   Jarvis now knows which window came from its own start.
+- A program is stopped from PC audio only while all its windows were opened from there.
 - "Pause everything" stops when you cancel it, and Jarvis names the players that it paused when another one refuses.
 - When a fullscreen window closes while it is moved, Jarvis says that another window may have been changed instead. It
   said that none was.
