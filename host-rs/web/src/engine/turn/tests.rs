@@ -1161,3 +1161,55 @@ async fn an_address_that_a_file_gives_after_a_page_was_read_is_not_the_users() {
         assert_eq!(given > 0, count > 0, "{links}");
     }
 }
+
+#[tokio::test]
+async fn a_result_longer_than_any_tool_prints_is_not_read_to_its_end() {
+    let engine = python(
+        r#"
+say("model_call", id="m1", body={"stream": True, "messages": []})
+take()
+say("event", event={"type": "call", "id": "c1"})
+found = "\n".join(f"{n:06}.md:1: b" for n in range(200000))
+say("event", event={"type": "result", "id": "c1", "outcome": "ok", "text": found})
+say("checkpoint", id="s1", state={})
+take()
+say("finish", outcome="completed", reply="At noon.")
+"#,
+    );
+    let call =
+        json!({"index": 0, "id": "c1", "function": {"name": "search_files", "arguments": "{}"}});
+    let delta = json!({"tool_calls": [call]}).to_string();
+    let place = Place::with(&engine, SEARCHES, &delta).await;
+    let (end, told) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let named = told.iter().rev().find_map(|event| match event {
+        TurnEvent::Checkpoint(kept, _) => kept["heard"][0]["entries"].as_array().map(Vec::len),
+        _ => None,
+    });
+    let most = 1_000_000 / "000000.md:1: b\n".len() + 1;
+    assert!(
+        named.is_some_and(|named| (1000..=most).contains(&named)),
+        "{named:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_grows_as_it_is_cut_short_still_fits_the_chat() {
+    let engine = python(
+        r#"
+receipts = [{"op": f"{n:080}", "certain": False} for n in range(50)]
+say("finish", outcome="stopped", turn={"actions": "a" * 261000, "outside": "web"}, receipts=receipts)
+"#,
+    );
+    let place = Place::new(&engine).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Stopped {
+        memory: Some(memory),
+    } = end
+    else {
+        panic!("{end:?}");
+    };
+    assert_eq!(memory["outside"], "web");
+    let size = serde_json::to_string(&memory).unwrap().len();
+    assert!(size <= 256 * 1024, "{size}");
+}

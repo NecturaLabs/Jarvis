@@ -56,3 +56,16 @@ pub fn fits(checkpoint: &Object) -> bool {
     }
     serde_json::to_writer(Room(LARGEST), checkpoint).is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_checkpoint_fits_by_its_characters_and_not_its_bytes() {
+        let of = |text: String| Object::from_iter([("state".to_owned(), text.into())]);
+        let around = r#"{"state":""}"#.len();
+        assert!(fits(&of("\u{5d9}".repeat(LARGEST - around))));
+        assert!(!fits(&of("a".repeat(LARGEST - around + 1))));
+    }
+}
