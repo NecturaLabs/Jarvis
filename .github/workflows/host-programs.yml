@@ -144,6 +144,8 @@ concurrency:
 jobs:
   linux:
     name: x86_64-unknown-linux-gnu
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -276,6 +278,8 @@ jobs:
   # In Arch, the system Jarvis runs on: the engine's sandboxes show a command that system's own folders.
   engine:
     name: Engine in its sandboxes
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     container:
       image: archlinux@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36 # base-devel
