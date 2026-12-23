@@ -153,7 +153,7 @@ fn a_pipe_in_the_place_of_an_entry_is_passed_over() {
     let pipe = root.0.join("a.desktop");
     let made = std::process::Command::new("mkfifo").arg(pipe).status();
     assert!(made.unwrap().success());
-    assert!(installed(&[root.0.clone()], &[]).is_empty());
+    assert!(installed(std::slice::from_ref(&root.0), &[]).is_empty());
 }
 
 /// A file of exactly the size that is allowed is read, and one that is a byte larger is not.
@@ -177,7 +177,7 @@ fn files_that_are_too_large_are_passed_over() {
             ),
         ]);
         let root = Root::new(&files);
-        let found = installed(&[root.0.join("a")], &[root.0.clone()]);
+        let found = installed(&[root.0.join("a")], std::slice::from_ref(&root.0));
         assert_eq!(found.into_keys().collect::<Vec<_>>(), expected);
     }
 }
