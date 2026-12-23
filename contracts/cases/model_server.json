@@ -1,0 +1,652 @@
+{
+ "marks": [
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is Friday, 2 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "message": 0,
+    "chars": 6
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "R\u00e9gles \ud83d\ude00.\nToday is Friday, 2 January 2026.\nToday is Monday, 1 June 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "message": 0,
+    "chars": 9
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is a good day.\nToday is Friday, 2 Foo 2026.\nToday is Friday, 2 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "message": 0,
+    "chars": 56
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules without a date."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "messages": 1
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "\nToday is Friday, 2 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "messages": 1
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is Friday, 2 January 2026"
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "messages": 1
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is Friday, 200 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "messages": 1
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is friday, 2 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "messages": 1
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is Friday, \u0662 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "messages": 1
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": null
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": {
+    "messages": 1
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is Friday, 2 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [],
+   "mark": null
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "Rules.\nToday is Friday, 2 January 2026."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": null
+  },
+  {
+   "messages": [
+    {
+     "role": "user",
+     "content": "Rules.\nToday is Friday, 2 January 2026."
+    },
+    {
+     "role": "user",
+     "content": "Hi"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "no_action"
+     }
+    }
+   ],
+   "mark": null
+  }
+ ],
+ "openers": [
+  {
+   "vocabulary": null,
+   "bias": {}
+  },
+  {
+   "vocabulary": "",
+   "bias": {}
+  },
+  {
+   "vocabulary": "[1]",
+   "bias": {}
+  },
+  {
+   "vocabulary": "{\"Sure\": 1",
+   "bias": {}
+  },
+  {
+   "vocabulary": "{\"Sure\": 1} x",
+   "bias": {}
+  },
+  {
+   "vocabulary": "{\"Sure\": 5, \"\\u0120Sure\": 9, \"sure\": 3, \"Certainly\": true, \"\\u0120Certainly\": \"4\", \"Absolutely\": 1.0, \"\\u0120Definitely\": 0, \"Sure!\": 7}",
+   "bias": {
+    "5": -10.0,
+    "9": -10.0,
+    "0": -10.0
+   }
+  },
+  {
+   "vocabulary": "{\"\\u0053ure\": 1, \"Sure\": 2, \"Absolutely\": 2, \"x\": {\"Sure\": 8}}",
+   "bias": {
+    "2": -10.0
+   }
+  }
+ ],
+ "seen": [
+  {
+   "status": 200,
+   "said": "{\"data\": []}",
+   "seen": {
+    "is_there": true,
+    "state": "unloaded",
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": false
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": [{\"id\": \"a/b:c@1-2\", \"status\": {\"value\": \"loaded\"}, \"context_length\": 2048, \"vision\": true}]}",
+   "seen": {
+    "is_there": true,
+    "state": "loaded",
+    "name": "a/b:c@1-2",
+    "context": 2048,
+    "pictures": true
+   },
+   "is_loaded": true
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": [{\"id\": \"two words\", \"status\": {\"value\": \"unloaded\"}, \"context_length\": 2047, \"vision\": 1}]}",
+   "seen": {
+    "is_there": true,
+    "state": "unloaded",
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": false
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": [{\"id\": \"\", \"status\": {\"value\": \"odd\"}, \"context_length\": 262145}]}",
+   "seen": {
+    "is_there": true,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": false
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": [{\"id\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"status\": \"loaded\", \"context_length\": 262144}]}",
+   "seen": {
+    "is_there": true,
+    "state": null,
+    "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "context": 262144,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": [{\"id\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"status\": {\"value\": null}, \"context_length\": \"4096\"}]}",
+   "seen": {
+    "is_there": true,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": [5, {\"id\": \"second\"}]}",
+   "seen": {
+    "is_there": true,
+    "state": null,
+    "name": "second",
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": 5}",
+   "seen": {
+    "is_there": false,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 200,
+   "said": "{\"data\": [5]}",
+   "seen": {
+    "is_there": false,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 200,
+   "said": "[]",
+   "seen": {
+    "is_there": false,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 200,
+   "said": "no",
+   "seen": {
+    "is_there": false,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 200,
+   "said": "",
+   "seen": {
+    "is_there": false,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 500,
+   "said": "{\"data\": []}",
+   "seen": {
+    "is_there": false,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  },
+  {
+   "status": 404,
+   "said": "",
+   "seen": {
+    "is_there": false,
+    "state": null,
+    "name": null,
+    "context": null,
+    "pictures": null
+   },
+   "is_loaded": null
+  }
+ ],
+ "failures": [
+  {
+   "why": "a refusal",
+   "status": 401,
+   "said": "no",
+   "words": "My model isn't answering right now.",
+   "kept": "model server answered 401: no",
+   "passing": false
+  },
+  {
+   "why": "a long one",
+   "status": 500,
+   "said": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+   "words": "My model isn't answering right now.",
+   "kept": "model server answered 500: \u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+   "passing": true
+  },
+  {
+   "why": "too busy",
+   "status": 429,
+   "said": "",
+   "words": "My model isn't answering right now.",
+   "kept": "model server answered 429: ",
+   "passing": true
+  },
+  {
+   "why": "too long",
+   "status": 400,
+   "said": "{\"error\":{\"message\":\"prompt (9000 tokens) exceeds the context window (8192)\"}}",
+   "prompt_tokens": 9000,
+   "words": null,
+   "kept": "model server answered 400: {\"error\":{\"message\":\"prompt (9000 tokens) exceeds the context window (8192)\"}}",
+   "passing": null
+  },
+  {
+   "why": "too long, by how much is not said",
+   "status": 400,
+   "said": "it exceeds the context window",
+   "words": null,
+   "kept": "model server answered 400: it exceeds the context window",
+   "passing": null
+  },
+  {
+   "why": "no message",
+   "status": 200,
+   "said": "{\"choices\": []}",
+   "words": "My model isn't answering right now.",
+   "kept": "model server sent an answer without a message",
+   "passing": true
+  },
+  {
+   "why": "far, a refusal",
+   "status": 401,
+   "said": "secret words",
+   "remote": true,
+   "words": "The remote model server isn't answering. Check the backend and connection.",
+   "kept": "remote model server returned HTTP 401",
+   "passing": false
+  },
+  {
+   "why": "far, a fault",
+   "status": 503,
+   "said": "busy",
+   "remote": true,
+   "words": "The remote model server isn't answering. Check the backend and connection.",
+   "kept": "remote model server returned HTTP 503",
+   "passing": true
+  },
+  {
+   "why": "far, moved",
+   "status": 302,
+   "said": "",
+   "remote": true,
+   "words": "The remote model server isn't answering. Check the backend and connection.",
+   "kept": "remote model server returned HTTP 302",
+   "passing": true
+  },
+  {
+   "why": "far, too long",
+   "status": 400,
+   "said": "{\"error\":{\"message\":\"prompt (9000 tokens) exceeds the context window (8192)\"}}",
+   "remote": true,
+   "prompt_tokens": 9000,
+   "words": null,
+   "kept": "model server answered 400: {\"error\":{\"message\":\"prompt (9000 tokens) exceeds the context window (8192)\"}}",
+   "passing": null
+  },
+  {
+   "why": "far, no message",
+   "status": 200,
+   "said": "{\"choices\": []}",
+   "remote": true,
+   "words": "My model isn't answering right now.",
+   "kept": "model server sent an answer without a message",
+   "passing": true
+  },
+  {
+   "why": "far and down",
+   "remote": true,
+   "words": "The remote model server isn't answering. Check the backend and connection.",
+   "kept": "remote model server unreachable or timed out",
+   "passing": true
+  },
+  {
+   "why": "down, its file is gone",
+   "file": null,
+   "words": "My model's file is missing, so I can't answer. Is its drive mounted?",
+   "kept": "model server down and its model file is missing: FILE",
+   "passing": false
+  },
+  {
+   "why": "down, no room",
+   "file": 20,
+   "free": 10,
+   "words": "I can't load my model: there isn't enough free memory. Close something heavy, a game maybe, then ask again, or run jarvisctl start if the model server is stopped.",
+   "kept": "not enough free memory to load the model: it needs about 20.0 GiB, 10.0 GiB available, 4.0 GiB kept free",
+   "passing": false
+  },
+  {
+   "why": "down, no file and no room and off",
+   "file": null,
+   "free": 1,
+   "off": true,
+   "words": "My model's file is missing, so I can't answer. Is its drive mounted?",
+   "kept": "model server down and its model file is missing: FILE",
+   "passing": false
+  },
+  {
+   "why": "down, no room and off",
+   "file": 20,
+   "free": 10,
+   "off": true,
+   "words": "I can't load my model: there isn't enough free memory. Close something heavy, a game maybe, then ask again, or run jarvisctl start if the model server is stopped.",
+   "kept": "not enough free memory to load the model: it needs about 20.0 GiB, 10.0 GiB available, 4.0 GiB kept free",
+   "passing": false
+  },
+  {
+   "why": "down and off",
+   "file": 20,
+   "free": 30,
+   "off": true,
+   "words": "My model is turned off, so I can't answer. Run jarvisctl start to turn it on.",
+   "kept": "the model server is turned off",
+   "passing": false
+  },
+  {
+   "why": "there, but the model does not fit",
+   "file": 20,
+   "free": 10,
+   "loads": true,
+   "status": 200,
+   "said": "{\"choices\": []}",
+   "words": "I can't load my model: there isn't enough free memory. Close something heavy, a game maybe, then ask again, or run jarvisctl start if the model server is stopped.",
+   "kept": "not enough free memory to load the model: it needs about 20.0 GiB, 10.0 GiB available, 4.0 GiB kept free",
+   "passing": false
+  }
+ ]
+}

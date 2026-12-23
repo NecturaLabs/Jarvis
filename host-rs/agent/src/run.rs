@@ -23,7 +23,10 @@ use jarvis_engine_process::{
     messages::{Message, Start},
 };
 use jarvis_gate::Args;
-use jarvis_model::client::completion;
+use jarvis_model::{
+    client::completion,
+    fault::{Fault, Kind},
+};
 use jarvis_operations::INDEX;
 use jarvis_program::{log, pyjson::dumps};
 use jarvis_system::scope::Stop;
@@ -32,7 +35,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     calls::{Admitted, Calls, Wanted, unknown},
     gate::Ready,
-    model::{Model, NoAnswer, Patience, Piece},
+    model::{Model, Patience, Piece},
     room::{cost, tokens},
     tool::{Done, Moment},
     turn::Turn,
@@ -115,7 +118,7 @@ pub struct Ended {
     /// Its `finish`. None: it was lost.
     pub finish: Option<Value>,
     /// Why the model did not answer, the last time.
-    pub failure: Option<NoAnswer>,
+    pub failure: Option<Fault>,
     /// The engine let the time of the request pass.
     pub is_late: bool,
     /// The mode in which the request is to be answered again.
@@ -128,7 +131,7 @@ pub struct Ended {
 enum Said {
     Engine(Value),
     Finished(Option<Value>),
-    Answer(String, Result<Value, NoAnswer>),
+    Answer(String, Result<Value, Fault>),
     Ran(Box<Ran>),
 }
 
@@ -783,12 +786,18 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             let hear: Option<&mut (dyn FnMut(Piece<'_>) + Send)> =
                 if is_shown { Some(&mut hear) } else { None };
             let ask = || works.model.ask(&body, patience, &stop, hear);
-            let answer = catch_unwind(AssertUnwindSafe(ask)).unwrap_or(Err(NoAnswer::Lost));
+            let answer = catch_unwind(AssertUnwindSafe(ask)).unwrap_or_else(|_| {
+                Err(Fault {
+                    kind: Kind::Lost,
+                    is_remote: false,
+                    text: "a fault of Jarvis".into(),
+                })
+            });
             let _ = says.send(Said::Answer(id, answer));
         });
     }
 
-    fn answered(&mut self, id: &str, answer: Result<Value, NoAnswer>) {
+    fn answered(&mut self, id: &str, answer: Result<Value, Fault>) {
         let Some(question) = self.question.take_if(|question| question.id == id) else {
             return;
         };
@@ -803,13 +812,13 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             Ok(message) => message,
             Err(why) => {
                 let model = TEXTS.at("model");
-                let (text, code) = match why {
-                    NoAnswer::Stopped => ("Stopped.", "stopped"),
-                    NoAnswer::TooLong(_) => (model.at("too_long").words(), "context"),
+                let (text, code) = match why.kind {
+                    Kind::Stopped => ("Stopped.", "stopped"),
+                    Kind::TooLong(_) => (model.at("too_long").words(), "context"),
                     _ => (model.at("no_answer").words(), "model"),
                 };
                 let (text, code) = (text.into(), code.into());
-                if why != NoAnswer::Stopped {
+                if why.kind != Kind::Stopped {
                     self.ended.failure = Some(why);
                 }
                 let (passing, busy) = (false, false);

@@ -1487,6 +1487,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
   action did not finish cleanly.
+- A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
+  starts it again. Before, only a request in normal mode was.
+- An answer that holds a rare line separator (U+2028, U+2029 or U+0085) arrives whole.
+- A request whose connection drops right after the model's engine refused a token bias is tried again.
 - `jarvisctl plugins review` shows a plugin repository that waits when none was downloaded before. It said that Git was
   not installed.
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl

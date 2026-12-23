@@ -37,7 +37,6 @@ use std::{
 use arguments::{invalid_reason, validate};
 use begin::Begin;
 pub use begin::{Asked, Ran};
-pub use speech::partial_reply;
 pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
@@ -56,6 +55,7 @@ use replies::{
     joined, looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
 };
 use speech::Speech;
+pub use speech::partial_reply;
 use state::Turn;
 use steps::{Answered, Limits, More, Silence};
 use summary::{Heard, cut, has_calls};

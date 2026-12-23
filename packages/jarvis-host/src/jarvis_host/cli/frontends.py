@@ -9,7 +9,7 @@ import sys
 import threading
 from typing import TYPE_CHECKING, TextIO, cast
 
-from jarvis import __version__, config, paths
+from jarvis import __version__, config, contract, paths
 from jarvis.agent import Hooks
 from jarvis.audit import AuditLog
 from jarvis_host import acp, acpstore, control, modes, t3push
@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+_PRINT: dict[str, str] = contract.jarvisctl()["print"]
+
 
 def _read_prompt(prompt_arg: str) -> str:
     """Combine `-p` prompt text with piped stdin when stdin is not a TTY."""
@@ -46,7 +48,7 @@ def cmd_print(prompt_arg: str) -> int:
     """Answer one typed request directly against local Strata (`jarvisctl -p`)."""
     text = _read_prompt(prompt_arg)
     if not text:
-        print("jarvisctl: provide a prompt with -p TEXT or pipe input on stdin.", file=sys.stderr)
+        print(f"jarvisctl: {_PRINT['no_words']}", file=sys.stderr)
         return 2
     setup_logging("print", stderr="warnings")
     try:
@@ -65,7 +67,7 @@ def cmd_print(prompt_arg: str) -> int:
     )
     reply = jarvis.agent.handle(
         text,
-        Hooks(waking=lambda: print("(waking up)", file=sys.stderr), progress=progress),
+        Hooks(waking=lambda: print(_PRINT["waking"], file=sys.stderr), progress=progress),
     )
     print(reply)
     return 0

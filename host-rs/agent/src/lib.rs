@@ -4,6 +4,7 @@
 pub mod audit;
 pub mod calls;
 pub mod endings;
+pub mod expire;
 pub mod gate;
 pub mod groups;
 pub mod limits;
@@ -15,6 +16,7 @@ pub mod request;
 pub mod room;
 pub mod run;
 mod said;
+pub mod server;
 pub mod setup;
 pub mod start;
 pub mod tool;
