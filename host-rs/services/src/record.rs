@@ -97,21 +97,20 @@ fn names(held: &Map<String, Value>, key: &str, path: &str) -> Result<Vec<String>
     names.ok_or_else(|| refused("record_names", &[("path", path), ("key", key)]))
 }
 
-/// Adds what was made to the record. One that cannot be read is replaced, for it can no longer say
-/// what it held.
+/// Adds what was made to the record, if it is not there yet. One that cannot be read is replaced
+/// then, for it can no longer say what it held.
 ///
 /// # Errors
 ///
 /// It cannot be written.
 pub fn add(place: &Place, made: Record) -> io::Result<()> {
-    let known = read(place).ok().flatten();
-    let old = known.clone().unwrap_or_default();
+    let old = read(place).ok().flatten().unwrap_or_default();
     let new = Record {
-        units: joined(old.units, made.units),
-        venv: made.venv.or(old.venv),
-        link: made.link.or(old.link),
+        units: joined(old.units.clone(), made.units),
+        venv: made.venv.or_else(|| old.venv.clone()),
+        link: made.link.or_else(|| old.link.clone()),
     };
-    if known.is_none_or(|known| known != new) {
+    if new != old || !Path::new(&file(place)).exists() {
         write(place, &new)?;
     }
     Ok(())

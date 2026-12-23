@@ -10,7 +10,9 @@ use std::{
 };
 
 use jarvis_gate::{Args, Call, Place, Profile, Room, Settings, Switch, Tool, decide, digest, kept};
+use jarvis_operations::Operation;
 use jarvis_records::{actions::Actions, bytes};
+use jarvis_settings::folders::real;
 use jarvis_system::inside::Inside;
 use serde_json::{Value, json};
 
@@ -77,7 +79,7 @@ impl Rules {
     }
 
     /// Whether a call counts as the user's own, as all that it changes is the sandbox's.
-    pub fn contains(&self, tool: &jarvis_operations::Operation, moment: &Moment) -> bool {
+    pub fn contains(&self, tool: &Operation, moment: &Moment) -> bool {
         self.is_sandbox && tool.contained && moment.request.foreign
     }
 
@@ -90,8 +92,10 @@ impl Rules {
         audit: &Audit<'_>,
     ) -> Result<Ready, Refused> {
         let op = asked.tool;
-        let facts = group.facts(asked).unwrap_or_else(|_| Facts {
+        let facts = caught(|| group.facts(asked)).unwrap_or_else(|_| Facts {
             serious: UNCHECKED.into(),
+            // Nobody knows which of them the log may hold.
+            withheld: asked.args.keys().cloned().collect(),
             ..Facts::default()
         });
         let mut free = asked.args.clone();
@@ -175,7 +179,7 @@ impl Rules {
         let digest = self.digest(&op.name, &args);
         let mut line = json!({
             "op": op.name,
-            "args": kept(&call.tool, &args),
+            "args": logged(op, group, &args, call.tool.withheld),
             "action": digest,
             "verdict": first["verdict"],
             "reason": first["reason"],
@@ -293,22 +297,25 @@ impl Rules {
         };
         Some(Place {
             root: root.unwrap_or_default().into(),
-            at: real(&whole)?.to_str()?.into(),
+            at: real(&whole).to_str()?.into(),
         })
     }
 }
 
-/// `os.path.realpath`: links are followed as far as there is something, and the rest is kept.
-fn real(path: &Path) -> Option<PathBuf> {
-    let mut rest = Vec::new();
-    let mut there = path.to_owned();
-    loop {
-        if let Ok(found) = there.canonicalize() {
-            return Some(rest.iter().rev().fold(found, |path, name| path.join(name)));
-        }
-        rest.push(there.file_name()?.to_owned());
-        there.pop();
-    }
+/// The arguments of a call as the audit log keeps them. `withheld` are those that its group named before
+/// it was bound (`audit_args` in `jarvis/failures.py`).
+pub fn logged(tool: &Operation, group: &dyn Group, args: &Args, mut withheld: Vec<String>) -> Args {
+    let mut free = args.clone();
+    jarvis_secrets::typed::untyped(&tool.name, &mut free);
+    withheld.extend(group.withheld(&tool.name, args));
+    let tool = Tool {
+        name: tool.name.clone(),
+        hashed: tool.hashed.clone(),
+        withheld,
+        typed_words: jarvis_secrets::typed::types(&tool.name) && free == *args,
+        ..Tool::default()
+    };
+    kept(&tool, args)
 }
 
 /// A fault of a tool ends its call alone.

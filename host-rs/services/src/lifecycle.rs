@@ -22,8 +22,10 @@ use crate::{
     mode::{self, NotHeld},
     place::Place,
     profile::write_strata_profile,
+    python::trouble,
     strata::{Role, Strata, set},
     systemd::{Systemd, voice_job},
+    unfinished,
     units::{self, JARVIS, SPEECH, STRATA},
 };
 
@@ -223,6 +225,10 @@ impl<'a> Lifecycle<'a> {
     /// Stops the voice service, then the model server, which frees the model. Returns the exit
     /// code.
     pub fn stop(&mut self) -> i32 {
+        if let Err(why) = unfinished::turned_off(self.place) {
+            let why = trouble(&why, &unfinished::file(self.place));
+            self.talk.warn(&said("may_start_again", &[("why", why)]));
+        }
         if self.place.sandbox {
             let code = self.systemd.run(&["stop", JARVIS], self.talk);
             let state = self.systemd.state(JARVIS);
