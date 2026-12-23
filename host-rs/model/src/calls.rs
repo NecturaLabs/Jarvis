@@ -1,6 +1,5 @@
 //! The model calls of one request: the engine's and this server's own questions, one at a time, each
-//! inside the model's turn. `webchat/engine_model.py` in Rust, with `site_complete` of
-//! `webchat/taskcheck.py`.
+//! inside the model's turn.
 
 use std::{
     collections::HashMap,

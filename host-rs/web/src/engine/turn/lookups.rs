@@ -1,5 +1,4 @@
-//! How often a request may still look something up on the web (`[chat] max_lookups`): `Lookups` of
-//! `webchat/engine_scope.py` in Rust.
+//! How often a request may still look something up on the web (`[chat] max_lookups`).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

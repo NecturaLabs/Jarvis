@@ -1,5 +1,4 @@
 //! The way out of each command the engine runs: a proxy of its own, opened and closed here.
-//! `webchat/engine_network.py` in Rust.
 //!
 //! The engine's sandbox has no network. For every command it connects to a socket here, and this
 //! server starts a proxy for that one command. Which hosts stay shut follows from this server's own

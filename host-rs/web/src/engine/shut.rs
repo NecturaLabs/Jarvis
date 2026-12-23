@@ -1,5 +1,4 @@
-//! What a profile's `files.deny` keeps from the engine and its commands. `webchat/engine_shut.py`
-//! in Rust.
+//! What a profile's `files.deny` keeps from the engine and its commands.
 //!
 //! The engine's file tools get the setting as it is and judge every path by it. What is there when
 //! a request begins is also masked in the sandbox, for the commands and for an engine that would
@@ -363,7 +362,6 @@ mod tests {
         Ok(found)
     }
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same.
     #[test]
     fn what_the_user_shut_is_masked_as_in_python() -> anyhow::Result<()> {
         let cases: Value = serde_json::from_str(CASES)?;

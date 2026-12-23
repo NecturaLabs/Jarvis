@@ -1,4 +1,4 @@
-//! The videos a request watches: `TurnVideos` of `webchat/videos.py` in Rust. The tools ask for each,
+//! The videos a request watches. The tools ask for each,
 //! for their sandbox can open none.
 
 use std::{
