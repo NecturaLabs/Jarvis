@@ -310,6 +310,9 @@ mod tests {
         // Time is only stopped once the process runs: a clock that jumps must not outrun it.
         tokio::time::pause();
         tokio::time::advance(IDLE * 3).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await; // its watcher has its turn
+        }
         assert!(runs(&reader));
         drop(lease);
         tokio::time::advance(IDLE - Duration::from_secs(1)).await;
