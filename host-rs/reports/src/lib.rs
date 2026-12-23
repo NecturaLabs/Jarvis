@@ -11,7 +11,7 @@ mod icons;
 mod markdown;
 mod page;
 
-use jarvis_contracts::{CHOICES, Json, LIMITS, words};
+use jarvis_contracts::{CHOICES, Json, LIMITS, TEXTS, words};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -41,6 +41,11 @@ const NOT_BUILT: &str = "This page is not a report or plan as Jarvis built it.";
 impl Wrong {
     fn new(why: impl Into<String>) -> Self {
         Self(why.into())
+    }
+
+    /// Whether the page is one that somebody else wrote, or changed.
+    pub fn is_not_built(&self) -> bool {
+        self.0 == NOT_BUILT
     }
 }
 
@@ -260,15 +265,14 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
 fn within(fields: Value) -> Result<Value> {
     let most = LIMIT.at("all_bytes").whole();
     if fields.to_string().len() > most {
-        return Err(Wrong::new(format!(
-            "The report is longer than {most} bytes. Shorten it, or make two of it."
-        )));
+        let words = TEXTS.at("artifact_tools").at("report_size").words();
+        return Err(Wrong::new(words.replace("{limit}", &most.to_string())));
     }
     Ok(fields)
 }
 
 /// Its message names only fields: never what they hold. A list is no form, though serde takes one.
-fn form<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+pub fn form<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     let form = if value.is_object() {
         serde_json::from_value(value).ok()
     } else {

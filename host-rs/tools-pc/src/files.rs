@@ -19,11 +19,12 @@ use std::{
 use jarvis_system::{
     file::{Refusal, is_swapped, open_folder, open_regular},
     scope::Stop,
+    target::{itself, kind},
 };
 use jarvis_tools_web::text::cut_inert;
 use jiff::{Timestamp, tz::TimeZone};
 use rustix::{
-    fs::{AtFlags, Dir, FileType, Stat, statat},
+    fs::{AtFlags, Dir, FileType, statat},
     io::Errno,
 };
 use serde::Deserialize;
@@ -100,15 +101,6 @@ pub fn entries(folder: impl AsFd, most: usize) -> io::Result<(Vec<(OsString, Fil
         found.push((OsStr::from_bytes(name).to_owned(), entry.file_type()));
     }
     Ok((found, false))
-}
-
-/// What a name in an open folder is itself, even if it is a link.
-pub fn itself(folder: impl AsFd, name: &OsStr) -> Result<Stat, Errno> {
-    statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)
-}
-
-pub fn kind(found: &Stat) -> FileType {
-    FileType::from_raw_mode(found.st_mode)
 }
 
 /// Whether a name in an open folder is a folder, or a link to one.
