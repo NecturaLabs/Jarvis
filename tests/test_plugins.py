@@ -4,13 +4,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
@@ -25,14 +26,16 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import TRUSTED_ORIGINS, Origin
-from jarvis_host import app, cli, osskills, pluginheads, plugins, pluginsync, skills
+from jarvis_host import app, cli, osskills, plugingit, pluginheads, plugins, pluginsync, skills
 from jarvis_host.app import no_action_operation
 from jarvis_host.cli import entry as cli_entry
 from jarvis_host.pc.files import FileRefusalError
-from jarvis_host.update import UpdateError
+from jarvis_host.update import EndlessError, UpdateError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
+
+    from jarvis_host.update import Finished
 
 URL = "https://github.com/acme/market.git"
 ELSEWHERE = "https://github.com/acme/elsewhere.git"
@@ -763,10 +766,12 @@ class FakeGit:
         assert not show
         assert timeout > 0
         assert args[0] == "git"
+        if not cwd.is_dir():
+            raise FileNotFoundError(2, "No such file or directory", str(cwd))
         self.abort_when = abort_when
         self.calls.append((args, dict(env)))
-        words = args[1 + len(pluginsync.SAFE) :]
-        assert args[1 : 1 + len(pluginsync.SAFE)] == pluginsync.SAFE
+        words = args[1 + len(plugingit.SAFE) :]
+        assert args[1 : 1 + len(plugingit.SAFE)] == plugingit.SAFE
         return self._answer(args, words, cwd)
 
     def _answer(
@@ -835,6 +840,8 @@ class FakeGit:
             self.check_out(cwd, url, words[-2])
         elif words[0] == "diff":
             out = self.fake_diff(url, words)
+        elif words[0] == "ls-tree":
+            out = ".\n" * len(self.snapshots[url, words[-1]])
         else:
             raise AssertionError(words)
         return self.done(args, out, code)
@@ -848,6 +855,10 @@ class FakeGit:
                 shutil.rmtree(child)
             else:
                 child.unlink()
+        assert (
+            self.calls[-1][1]["GIT_ATTR_SOURCE"]
+            == contract.PLUGINS["git"]["empty_tree"][str(len(commit))]
+        )
         write(cwd, self.snapshots[url, commit])
         write(cwd, {".git/commit": commit})
 
@@ -878,7 +889,7 @@ class FakeGit:
         if url in self.fail or url not in self.repos:
             return self.done(args, "fatal: unable to access", 128)
         where = Path(destination)
-        write(where, self.repos[url])
+        assert "--no-checkout" in args  # files come with the commit that was chosen
         depth = args[args.index("--depth") + 1]
         write(
             where,
@@ -956,8 +967,8 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
         ("acme/market", "downloaded", "a" * 40)
     ]
     (clone, env) = git.calls[0]
-    words = clone[1 + len(pluginsync.SAFE) :]
-    assert words[:7] == (
+    words = clone[1 + len(plugingit.SAFE) :]
+    assert words[:8] == (
         "clone",
         "--depth",
         "1",
@@ -965,10 +976,11 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
         "--no-recurse-submodules",
         "--single-branch",
         "--no-tags",
+        "--no-checkout",
     )
     assert "--" in words
     assert words[-2] == URL
-    safe = " ".join(pluginsync.SAFE)
+    safe = " ".join(plugingit.SAFE)
     for flag in (
         "core.hooksPath=/dev/null",
         "protocol.allow=never",
@@ -980,10 +992,13 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
     assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
     assert env["GIT_ALLOW_PROTOCOL"] == "https"
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["HOME"] == "/dev/null"  # Git would send a login of `~/.netrc` to any host
     assert (
         not set(env)
-        - set(pluginsync.INHERITED)
+        - set(plugingit.INHERITED)
         - {
+            "HOME",
+            "GIT_CEILING_DIRECTORIES",
             "GIT_TERMINAL_PROMPT",
             "GIT_CONFIG_GLOBAL",
             "GIT_CONFIG_NOSYSTEM",
@@ -1164,7 +1179,7 @@ def test_update_all_audits_prints_and_respects_auto_update(
 
 @pytest.fixture
 def cli_git(git: FakeGit, monkeypatch: pytest.MonkeyPatch, data: Path) -> FakeGit:
-    monkeypatch.setattr(cli_entry, "launch_for_update", git)
+    monkeypatch.setattr(cli_entry, "launch_for_plugins", git)
     config.save(Config(data_dir=data))
     return git
 
@@ -1493,9 +1508,11 @@ def test_an_update_checks_the_new_copy_before_it_replaces_the_old(git: FakeGit, 
 
 
 def two_markets(git: FakeGit) -> None:
-    git.publish("https://github.com/acme/one.git", market_files(), "1" * 40)
-    git.repos["https://github.com/acme/one.git"][".claude-plugin/marketplace.json"] = market_json(
-        entry("other"), name="first-market"
+    first = market_json(entry("other"), name="first-market")
+    git.publish(
+        "https://github.com/acme/one.git",
+        {**market_files(), ".claude-plugin/marketplace.json": first},
+        "1" * 40,
     )
     git.publish(
         "https://github.com/acme/two.git",
@@ -1541,6 +1558,46 @@ def test_install_says_every_marketplace_it_had_to_download_to_find_a_name(
         "https://github.com/acme/two.git",
     ]
     assert "Downloaded marketplaces: acme/one, acme/two." in capsys.readouterr().out
+
+
+def test_install_puts_back_a_marketplace_lost_in_a_swap_and_does_not_download_it_again(
+    cli_git: FakeGit, data: Path
+) -> None:
+    config.save(Config(data_dir=data, plugins=settings(enabled=[])))
+    run_sync(cli_git, data, update=False, enabled=["tidy@market"])
+    folder(data).rename(folder(data).parent / f".{folder(data).name}.old")
+    cli_git.publish(URL, market_files(), "b" * 40)
+    cli_git.calls.clear()
+
+    assert cli.main(["plugins", "install", "tidy@market"]) == 0
+
+    assert not any("clone" in call for call, _ in cli_git.calls)
+    assert installed_commit(data) == "a" * 40
+
+
+def test_a_repository_with_folders_nested_without_end_is_refused_and_stops_nothing(
+    git: FakeGit, data: Path
+) -> None:
+    deep = "/".join(["d"] * 150) + "/file"
+    git.publish(URL, market_files((deep, "x")), "a" * 40)
+
+    (change,) = run_sync(git, data, update=False)
+
+    assert (change.action, "nests folders" in change.error) == ("failed", True)
+    assert list((data / "plugins" / "marketplaces").iterdir()) == []
+
+
+def test_what_git_repeats_of_a_server_cannot_steer_a_terminal(
+    git: FakeGit, data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(self: FakeGit, args: tuple[str, ...], *_: object) -> object:
+        return self.done(args, "fatal: remote error: \x9b2J" + chr(0x202E) + "no", 128)
+
+    monkeypatch.setattr(FakeGit, "fake_clone", refused)
+
+    (change,) = run_sync(git, data, update=False)
+
+    assert change.error == "git clone failed: fatal: remote error: ?2J?no"
 
 
 def test_install_from_a_marketplace_already_downloaded_fetches_nothing(
@@ -1628,14 +1685,13 @@ def test_what_is_downloaded_is_stripped_of_other_write_bits_on_open_descriptors(
     outside = tmp_path / "outside.txt"
     outside.write_text("x", encoding="utf-8")
     outside.chmod(0o666)
-    real = git.__class__.fake_clone
+    real = git.__class__.check_out
 
-    def with_link(self: FakeGit, args: tuple[str, ...], url: str, destination: str) -> object:
-        done = real(self, args, url, destination)
-        (Path(destination) / "skills" / "style" / "link").symlink_to(outside)
-        return done
+    def with_link(self: FakeGit, cwd: Path, url: str, commit: str) -> None:
+        real(self, cwd, url, commit)
+        (cwd / "skills" / "style" / "link").symlink_to(outside)
 
-    monkeypatch.setattr(git.__class__, "fake_clone", with_link)
+    monkeypatch.setattr(git.__class__, "check_out", with_link)
 
     (change,) = run_sync(git, data, update=False)
 
@@ -1725,6 +1781,30 @@ def test_the_cli_launcher_stops_a_program_the_watcher_calls_too_big(tmp_path: Pa
     assert (done.returncode, done.stdout.strip()) == (0, "ok")
 
 
+def test_the_cli_launcher_stops_a_watched_program_that_says_too_much(tmp_path: Path) -> None:
+    def launch(*args: str, timeout: float = 60) -> Finished:
+        return cli.launch_for_update(
+            args,
+            cwd=tmp_path,
+            timeout=timeout,
+            env={"PATH": os.environ["PATH"]},
+            show=False,
+            abort_when=lambda: False,
+        )
+
+    says = (sys.executable, "-IS", "-c")
+
+    with pytest.raises(EndlessError) as stopped:
+        launch(*says, "while True: print('y')")
+
+    assert stopped.value.said.startswith("y\ny\n")
+    assert len(stopped.value.said) < 17 * 2**20
+    with pytest.raises(UpdateError, match="ran past 1 s"):
+        launch("sleep", "30", timeout=1)
+    done = launch(*says, r"import sys; sys.stdout.buffer.write(b'a\r\nb\rc\n\xff')")
+    assert done.stdout == "a\nb\rc\n\ufffd"  # a review shows a `\r` that ends no line
+
+
 def test_a_crash_between_the_two_renames_of_a_swap_is_recovered_at_the_next_load(
     git: FakeGit, data: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1771,7 +1851,7 @@ def test_the_remote_is_asked_first_and_nothing_is_downloaded_when_it_has_not_mov
     (change,) = run_sync(git, data, update=True)
 
     assert change.action == "current"
-    words = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    words = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
     assert [w[0] for w in words] == ["log", "ls-remote"]
     assert words[1][-2:] == (URL, "HEAD")
     assert all(env["GIT_CONFIG_GLOBAL"] == "/dev/null" for _, env in git.calls)
@@ -2059,7 +2139,7 @@ def test_a_ready_commit_further_back_than_the_first_fetch_is_found_by_deepening(
     change = update(git, data, waiting)
 
     assert (change.action, change.after) == ("updated", B)
-    asked = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    asked = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
     assert any(w[:2] == ("fetch", "--deepen") for w in asked)
 
 
@@ -2116,6 +2196,7 @@ def test_a_commit_that_was_force_pushed_away_is_never_installed(
     dropped = audit_rows()[-2]
     assert (dropped["result"], dropped["after"]) == ("dropped", B)
     assert "pushed away" in str(dropped["error"])
+    assert [c for c, _ in pluginheads.load(data / "plugins").seen[URL]] == [C]  # tried once only
     waiting.days = 8 + WAIT
     assert (update(git, data, waiting).action, installed_commit(data)) == ("updated", C)
 
@@ -2388,7 +2469,7 @@ def test_the_review_shows_the_skill_text_that_changed_and_only_that(
     assert row["accepted"] is False
     assert installed_commit(data) == A  # nothing moved
     assert list(folder(data).parent.iterdir()) == [folder(data)]  # the comparison copy is gone
-    asked = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    asked = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
     shown = next(w for w in asked if w[0] == "diff" and "--name-only" not in w)
     assert shown[-2:] == ("--", plugins.SKILL_PATHSPEC)
     assert "--no-ext-diff" in shown
@@ -2701,7 +2782,7 @@ def test_a_source_the_marketplace_update_newly_names_is_held_for_its_own_wait(
     assert (market.action, far.action, far.name) == ("updated", "held", "far@market")
     assert far.line().startswith("far@market: first download of " + D[:12])
     assert not own_folder(data).exists()  # nothing of it was downloaded
-    assert not any(c[1 + len(pluginsync.SAFE)] == "clone" and ELSEWHERE in c for c, _ in git.calls)
+    assert not any(c[1 + len(plugingit.SAFE)] == "clone" and ELSEWHERE in c for c, _ in git.calls)
     assert {s.name for s in plugins.load(settings(enabled=BOTH), data).skills} == {"tidy:style"}
     row = audit_rows()[-1]
     assert (row["name"], row["result"], row["before"], row["after"]) == (
@@ -2732,6 +2813,23 @@ def test_the_review_shows_the_skill_text_of_a_source_that_is_not_downloaded_yet(
     assert (row["state"], row["installed"], row["waiting"]) == ("held", "", D)
     assert row["skill_files"] == ["skills/deep/SKILL.md"]
     assert "+Go deeper." in str(row["diff"])
+    assert not own_folder(data).exists()
+
+
+def test_the_first_source_ever_is_reviewed_before_anything_of_a_source_was_downloaded(
+    git: FakeGit, data: Path, clock: Clock
+) -> None:
+    """Regression: the review said that Git was not installed."""
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    git.publish(URL, repointed(), B)
+    run_sync(git, data, update=False, clock=clock)  # `far` is not enabled
+    cfg = Config(data_dir=data, plugins=settings(enabled=BOTH, cooldown_days=WAIT))
+
+    (row,) = pluginsync.review(
+        cfg, git, AuditLog(paths.audit_file()), only="far@market", clock=clock
+    )
+
+    assert (row["state"], row["installed"], row["waiting"]) == ("held", "", D)
     assert not own_folder(data).exists()
 
 

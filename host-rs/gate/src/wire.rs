@@ -42,12 +42,16 @@ pub fn said(decision: &Decision) -> Value {
     })
 }
 
-/// What Python compares with its own decision: whether the call runs, and what the model would read.
-pub fn beside(asked: Value) -> Value {
-    let decision = answer(asked, b"");
-    let text = decision
-        .refusal
-        .as_ref()
-        .map_or("", |refusal| &refusal.text);
-    json!({"runs": decision.runs(), "text": text})
+/// What Python is told, which writes the lines into its log. They come without the arguments and their
+/// digest: Python may bind more to a call, and it hides the words typed into a page in its own way.
+pub fn told(asked: Value) -> Value {
+    let mut decision = answer(asked, b"");
+    let lines = decision.lines.iter_mut().filter_map(Value::as_object_mut);
+    for line in lines {
+        line.remove("args");
+        line.remove("action");
+    }
+    let mut told = said(&decision);
+    told.as_object_mut().map(|told| told.remove("reason"));
+    told
 }

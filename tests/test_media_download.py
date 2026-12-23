@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, override
 
+import open_files
 import pytest
 
 from jarvis import paths
@@ -264,14 +265,14 @@ def test_what_a_sandbox_left_is_read_only_when_it_is_a_file(tmp_path: Path) -> N
     (tmp_path / "link").symlink_to(tmp_path / "file")
     (tmp_path / "folder").mkdir()
     os.mkfifo(tmp_path / "pipe")
-    before = len(list(Path("/proc/self/fd").iterdir()))
+    before = open_files.count()
 
     assert download.read_regular(tmp_path / "file", 5) == b"words"
     assert download.read_regular(tmp_path / "file", 4) is None
     for name in ("link", "folder", "pipe", "none"):
         assert download.read_regular(tmp_path / name, 5) is None
 
-    assert len(list(Path("/proc/self/fd").iterdir())) == before
+    assert open_files.count() == before
 
 
 @pytest.mark.parametrize("name", ["url.txt", "job.json"])

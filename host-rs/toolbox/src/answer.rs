@@ -68,8 +68,9 @@ impl Held {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if call.name == "gate" {
-            // Asked beside Python's gate, which decides and writes the audit log (ADR 0086).
-            let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::beside(call.args));
+            // It decides, or is asked beside Python's gate; the audit log is Python's (ADR 0086).
+            // An empty answer lets nothing run.
+            let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::told(call.args));
             return done.await.unwrap_or_else(|_| json!({}));
         }
         if jarvis_tools_memory::knows(&call.name) {

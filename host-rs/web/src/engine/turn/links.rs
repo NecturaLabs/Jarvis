@@ -109,7 +109,7 @@ fn rise<T>(rows: &[(u64, T)], last: u64) -> bool {
 
 impl Image {
     fn is_good(&self, last: u64) -> bool {
-        let number = self.id.strip_prefix("img_");
+        let number = self.id.strip_prefix('i');
         let number = number.filter(|it| is_made_of(it, 10, |c| c.is_ascii_digit()));
         let number = number.filter(|it| !it.starts_with('0'));
         let is_known = number
@@ -250,9 +250,16 @@ impl Links {
         rows.map(|(_, listed)| listed.clone()).collect()
     }
 
-    /// Remembers the addresses in what a file or a command gave, or in words that were added. Only
+    /// Remembers the addresses in what a file or a command gave. Only
     /// while the chat holds no text of the web: a page could have the model write one there and read it
-    /// back.
+    /// back. `has_web`: this request read such text itself.
+    pub fn read(&mut self, text: &str, has_web: bool) {
+        if !has_web {
+            self.gave(text);
+        }
+    }
+
+    /// The same for words that were added.
     pub fn gave(&mut self, text: &str) {
         if !self.before.web {
             self.given.read(text);
@@ -312,7 +319,7 @@ mod tests {
     #[test]
     fn a_state_that_no_tool_wrote_so_is_none() {
         let image = |with: Value| {
-            let mut image = json!({"id": "img_1", "title": "A pier", "image_url": PAGE});
+            let mut image = json!({"id": "i1", "title": "A pier", "image_url": PAGE});
             let with = with.as_object().cloned().unwrap();
             image.as_object_mut().unwrap().extend(with);
             json!({"images": [image]})
@@ -345,8 +352,8 @@ mod tests {
             json!({"post_heads": [["1abc", "A\ntide"]]}),
             json!({"given": ["xyz"]}),
             json!({"given": vec!["ab".repeat(16); MOST_GIVEN + 1]}),
-            image(json!({"id": "img_2"})),
-            image(json!({"id": "img_01"})),
+            image(json!({"id": "i2"})),
+            image(json!({"id": "i01"})),
             image(json!({"image_url": "file:///etc/passwd"})),
             image(json!({"width": MOST_PIXELS + 1})),
         ] {
