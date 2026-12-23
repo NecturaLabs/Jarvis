@@ -40,6 +40,8 @@ Holds Jarvis Web's address in front of the Python server
 | `socket.rs` | WebSocket frames: messages in, texts out |
 | `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
 | `api/sites.rs`, `store/sites.rs` | Hosted sites: what their owner sees and changes, and the pages everyone else gets |
+| `api/gateway/voice.rs` | The terminal client's voice: dictation, listening for the wake word, and speech. The models are asked over `link::Talk` |
+| `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
@@ -80,6 +82,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/find.rs`, `names.rs`, `heard.rs` | What a request names, and how alike two names are by spelling and by sound |
 | `tools-spotify/src/api.rs`, `net.rs` | Requests to Spotify: what is sent again and what never is, limits, the library |
 | `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
+| `tools-spotify/src/offered.rs` | Which operations there are and the check of their arguments, for the web server |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
@@ -98,6 +101,8 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
 | `tools-processes/src/stop.rs` | One process checked, told to end and waited for |
 | `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
+| `tools-memory/src/lib.rs`, `facts.rs` | `memory_save`, `memory_search`, `memory_forget` and a request's recall, and their words |
+| `tools-memory/src/request.rs` | Whose request may use them, and whose memories it may see |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
@@ -226,12 +231,15 @@ uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
 uv run pytest tests/test_rustfiles_program.py
 uv run pytest -p rust_commands_plugin tests/test_pc_shell.py
 uv run pytest -p rust_coding_plugin tests/test_pc_coding_shell.py
+uv run pytest -p rust_memory_plugin tests/test_longterm_ops.py
+uv run pytest tests/test_memory_program.py tests/test_memory_tools_program.py
 uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools, the file tools and the shell command with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
-moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
+the media tools, the file tools, the shell command and the memory tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
+request. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
 `contracts/cases/sources.json` holds the digest to one rule in both.

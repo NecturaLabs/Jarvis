@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use jarvis_memory::{Error, Memory, New, Read, Saved, Store};
+use jarvis_system::until::Until;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -42,6 +43,9 @@ enum What {
     Recall {
         words: String,
         outside: bool,
+        /// When the request goes on without it.
+        #[serde(default)]
+        until: Until,
     },
     Unused {
         days: u64,
@@ -83,7 +87,10 @@ impl Held {
 pub fn call(asked: &Asked) -> Value {
     let mut store = Store::new(&asked.path);
     store.language = &asked.language;
-    done(store, &asked.what).unwrap_or_else(|error| {
+    if let What::Recall { until, .. } = asked.what {
+        jarvis_tools_memory::in_time(&mut store, until);
+    }
+    done(&store, &asked.what).unwrap_or_else(|error| {
         let (kind, says) = match &error {
             Error::File(why) => ("file", why.as_str()),
             Error::Text(why) => ("text", why.as_str()),
@@ -91,12 +98,19 @@ pub fn call(asked: &Asked) -> Value {
             Error::Full => ("full", ""),
             Error::Missing(_) => ("missing", ""),
             Error::Changed(_) => ("changed", ""),
+            // Only a recall is stopped, once the request went on without it.
+            Error::Stopped => ("file", ""),
         };
-        json!({"error": kind, "says": says})
+        let mut said = json!({"error": kind, "says": says});
+        if matches!(error, Error::Missing(_)) {
+            // It may have gone without an answer, and still be in the copy.
+            said["left"] = left(&store).into();
+        }
+        said
     })
 }
 
-fn done(store: Store<'_>, what: &What) -> Result<Value, Error> {
+fn done(store: &Store<'_>, what: &What) -> Result<Value, Error> {
     Ok(match what {
         What::Count => json!({"count": store.count()?}),
         What::Get { id } => json!({"memory": store.get(*id)?.as_ref().map(row)}),
@@ -106,7 +120,7 @@ fn done(store: Store<'_>, what: &What) -> Result<Value, Error> {
             limit,
             offset,
         } => rows(&store.search(words, *limit, *offset)?),
-        What::Recall { words, outside } => rows(&store.recall(words, *outside)?),
+        What::Recall { words, outside, .. } => rows(&store.recall(words, *outside)?),
         What::Unused { days } => rows(&store.unused(*days)?),
         What::Save {
             text,
@@ -125,7 +139,7 @@ fn done(store: Store<'_>, what: &What) -> Result<Value, Error> {
             Saved::New(memory) => json!({"status": "saved", "memory": row(&memory)}),
             Saved::Known(memory) => json!({"status": "known", "memory": row(&memory)}),
             Saved::Replaced(memory) => {
-                json!({"status": "replaced", "memory": row(&memory)})
+                json!({"status": "replaced", "memory": row(&memory), "left": left(store)})
             }
             Saved::Similar(close) => {
                 let mut said = rows(&close);
@@ -134,10 +148,19 @@ fn done(store: Store<'_>, what: &What) -> Result<Value, Error> {
             }
         },
         What::Forget { id, held } => {
-            json!({"memory": row(&store.forget(*id, held.read())?)})
+            let gone = store.forget(*id, held.read())?;
+            json!({"memory": row(&gone), "left": left(store)})
         }
-        What::Clear => json!({"count": store.clear()?}),
+        What::Clear => {
+            let count = store.clear()?;
+            json!({"count": count, "left": left(store)})
+        }
     })
+}
+
+/// Why a copy that holds what is gone could not be deleted, empty when it could.
+fn left(store: &Store<'_>) -> String {
+    store.drop_backup().err().unwrap_or_default()
 }
 
 fn rows(memories: &[Memory]) -> Value {

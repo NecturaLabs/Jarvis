@@ -13,19 +13,22 @@ from jarvis.config_tools import ToolsConfig
 from jarvis_host import voices
 from jarvis_host.personaprompt import web_personality
 from jarvis_host.spotify.auth import TokenStore, authorize_callback, make_pkce
+from jarvis_host.spotify.errors import say
 from jarvis_host.spotify.rustspotify import save_callback
 from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
 from jarvis_host.webchat.profilefiles import checked, held
 
-NOT_DISCONNECTED = "Could not disconnect Spotify. Try again."
+NOT_DISCONNECTED = say("account", "not_disconnected")
 MAX_NAME = config.MAX_PERSONA_NAME
 MAX_PERSONALITY = config.MAX_PERSONALITY
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from jarvis.config import BlueTtsConfig, PocketTtsConfig
     from jarvis_host.webchat.auth import AuthStore
+    from jarvis_host.webchat.usage import UsageStore
 
 
 def settings_path(root: Path) -> Path:
@@ -143,8 +146,11 @@ class SpotifyLink:
     client_id: str
     store: AuthStore
     tools: ToolsConfig = field(default_factory=ToolsConfig)  # who reaches Spotify with these logins
+    stand_in: str = ""  # the address of a test's Spotify on loopback, for the Rust program
     # Until when (`time.monotonic`) Spotify takes no request of a profile, and if its quota is why.
     _limits: dict[Path, tuple[float, bool]] = field(default_factory=dict)
+    # How often each profile was disconnected. A sign-in from before the last time saves nothing.
+    _ended: dict[Path, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def held(self, root: Path) -> tuple[float, bool] | None:
@@ -169,9 +175,17 @@ class SpotifyLink:
         return authorize_callback(self.client_id, callback, challenge, state), state
 
     def finish(  # ruff: ignore[too-many-parameters] - bind a verified callback to the profile
-        self, root: Path, callback: str, session: str, *, browser: str, state: str, code: str
+        self,
+        root: Path,
+        callback: str,
+        session: str,
+        *,
+        browser: str,
+        state: str,
+        code: str,
+        may_link: Callable[[str], bool],
     ) -> None:
-        """Consume the callback once and save its access grant only to this profile.
+        """Consume the callback once and save its access grant only to this profile (`save`).
 
         Raises:
             AuthError: the callback is invalid or belongs to another session.
@@ -191,6 +205,22 @@ class SpotifyLink:
             key, hashlib.sha256(f"{session}:{root}".encode()).hexdigest()
         ):
             raise AuthError
+        self.save(root, callback, code, verifier, may_link)
+
+    def save(
+        self, root: Path, callback: str, code: str, verifier: str, may_link: Callable[[str], bool]
+    ) -> None:
+        """Trade the code of a verified callback for a login of this profile.
+
+        `may_link` says whether an account may have one. It is asked before anything is done, and
+        again right before the login is saved. After a `disconnect` meanwhile nothing is saved.
+
+        Raises:
+            AuthError: the account may not have a login.
+        """
+        ended = self._ended.get(root, 0)
+        if not may_link(root.name):
+            raise AuthError
         save_callback(
             self.tools,
             self.client_id,
@@ -198,7 +228,13 @@ class SpotifyLink:
             callback=callback,
             code=code,
             verifier=verifier,
+            may_save=lambda: self._ended.get(root, 0) == ended and may_link(root.name),
         )
+
+    def may_link(self, usage: UsageStore, profile: str) -> bool:
+        """Whether an account may get a login: it may use Jarvis, and is not paused."""
+        may_enter = self.store.approved(profile) or self.store.is_owner(profile)
+        return may_enter and not usage.paused(profile)
 
     def linked(self, root: Path) -> bool:
         """Say whether the profile has a grant without reading anyone else's token."""
@@ -208,5 +244,7 @@ class SpotifyLink:
             return False
 
     def disconnect(self, root: Path) -> None:
-        """Erase only this profile's stored Spotify grant."""
+        """Erase only this profile's stored Spotify grant, also one that is being saved."""
+        with self._lock:
+            self._ended[root] = self._ended.get(root, 0) + 1
         TokenStore(self.client_id, spotify_path(root)).forget()

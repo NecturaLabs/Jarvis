@@ -50,18 +50,23 @@ pub struct Exchange {
     discord_pictures: String,
 }
 
+/// The certificate authorities in a file.
+pub fn authorities(file: &Path) -> anyhow::Result<RootCertStore> {
+    let mut roots = RootCertStore::empty();
+    let read = CertificateDer::pem_file_iter(file);
+    for certificate in read.context("no certificate authorities")? {
+        roots.add(certificate?)?;
+    }
+    Ok(roots)
+}
+
 impl Exchange {
     pub fn new(
-        certificates: &Path,
+        roots: RootCertStore,
         user_agent: String,
         google: Google,
         discord_pictures: String,
     ) -> anyhow::Result<Self> {
-        let mut roots = RootCertStore::empty();
-        let read = CertificateDer::pem_file_iter(certificates);
-        for certificate in read.context("no certificate authorities")? {
-            roots.add(certificate?)?;
-        }
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?

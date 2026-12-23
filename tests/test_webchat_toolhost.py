@@ -33,6 +33,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.redact import typed
 from jarvis.web.page import Page, PageReader
+from jarvis_host.media import watch
 from jarvis_host.web import browserops
 from jarvis_host.web.browser import Browser, BrowserError
 from jarvis_host.web.found import Found
@@ -107,6 +108,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         workspace=str(root), read_roots=roots, write_roots=roots, hidden_allow=[]
     )
     monkeypatch.setattr(webconfig, "web_files", lambda _: files)
+    monkeypatch.setattr(watch, "RELAY", None)  # set for its whole process, which here is ours
     began: list[tuple[Host, threading.Thread]] = []
     ends: list[TextIO] = []
 
