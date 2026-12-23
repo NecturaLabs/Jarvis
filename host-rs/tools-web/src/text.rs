@@ -2,25 +2,11 @@
 
 use std::fmt::Write as _;
 
-use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
-
-/// `str.isspace`, which also counts the four separator controls.
-pub fn is_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
+pub use jarvis_outgoing::text::{is_printable, is_space};
 
 /// `text.strip()`.
 pub fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
-}
-
-/// `str.isprintable`, for one character.
-pub fn is_printable(c: char) -> bool {
-    c == ' '
-        || !matches!(
-            c.general_category_group(),
-            GeneralCategoryGroup::Other | GeneralCategoryGroup::Separator
-        )
 }
 
 /// How long a text is once its angle brackets are spelled out, as they are in what others wrote.

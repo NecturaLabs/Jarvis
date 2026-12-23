@@ -1,5 +1,6 @@
 use crate::{install::Install, update};
 use anyhow::{Context, Result, bail, ensure};
+use jarvis_contracts::folders::{FORGET_FIRST, Folders, NO_PURGE};
 use serde_json::json;
 use std::{env, ffi::OsString, path::Path, process::Command};
 
@@ -79,39 +80,19 @@ fn manage(site: &Install, action: &str, args: &[OsString]) -> Result<(String, se
         ("uninstall", []) => {
             let hint = "Run jarvis-rs uninstall --yes to remove the native installation and keep your profile and login.";
             Ok((
-                hint.into(),
-                json!({"instruction":"jarvis-rs uninstall --yes","purged":[]}),
+                format!("{hint}\n{FORGET_FIRST}"),
+                json!({"instruction":"jarvis-rs uninstall --yes"}),
             ))
-        }
-        ("uninstall", [first, second])
-            if (first == "--yes" && second == "--purge-state")
-                || (first == "--purge-state" && second == "--yes") =>
-        {
-            let mut purged = json!([]);
-            site.remove(Some(|program: &Path| {
-                let output = Command::new(program)
-                    .args(["--agent", "uninstall", "--yes", "--purge-state"])
-                    .stdin(std::process::Stdio::null())
-                    .output()?;
-                ensure!(
-                    output.status.success(),
-                    "could not clear shared sessions and VAD cache, installation kept"
-                );
-                let response: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-                ensure!(
-                    response["ok"] == true && response["purged"].is_array(),
-                    "invalid removal receipt"
-                );
-                purged = response["purged"].clone();
-                Ok(())
-            }))?;
-            Ok(("Removed native Jarvis, shared sessions and VAD cache. Your sign-in and Python installation were kept.".into(),json!({"instruction":"","purged":purged})))
         }
         ("uninstall", [yes]) if yes == "--yes" => {
             site.uninstall()?;
-            let message =
-                "Removed native Jarvis. Your profile, login and Python installation were kept.";
-            Ok((message.into(), json!({"instruction":"","purged":[]})))
+            let mut message = "Removed native Jarvis. The Python installation was kept.".to_owned();
+            let mut kept = json!([]);
+            if let Some(own) = Folders::here() {
+                message = format!("{message}\n{}", own.kept());
+                kept = json!([own.state, own.config, own.cache]);
+            }
+            Ok((message, json!({"instruction":"","kept":kept})))
         }
         _ => bail!(usage),
     }
@@ -121,9 +102,8 @@ fn manage(site: &Install, action: &str, args: &[OsString]) -> Result<(String, se
 /// when the selected CLI cannot start.
 pub fn launch() -> Result<i32> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let site = Install::configured()?;
     if args.first().is_some_and(|v| v == "--install") {
-        return bootstrap(&site, &args[1..]);
+        return bootstrap(&Install::configured()?, &args[1..]);
     }
     let filtered: Vec<_> = args.iter().filter(|v| *v != "--agent").cloned().collect();
     let agent = filtered.len() != args.len()
@@ -132,8 +112,7 @@ pub fn launch() -> Result<i32> {
             ON.contains(&v.trim().to_ascii_lowercase().as_str())
         });
     let mut command = filtered.as_slice();
-    // A lifecycle command with client flags must not fall through to a
-    // client-side uninstall that can erase the shared device sign-in.
+    // A lifecycle command with client flags must not fall through to the client.
     while let Some(flag) = command.first().and_then(|v| v.to_str()) {
         match flag {
             "--read-only" | "--yolo" | "--yolofr" | "--no-voice" | "--listen" | "-c"
@@ -146,12 +125,19 @@ pub fn launch() -> Result<i32> {
         }
     }
     let action = command.first().and_then(|v| v.to_str()).unwrap_or_default();
-    if matches!(action, "update" | "uninstall")
-        && command[1..].iter().any(|s| s == "--help" || s == "-h")
-    {
-        return run(&site, &args);
+    let help = command.iter().skip(1).any(|s| s == "--help" || s == "-h");
+    // Answered here: the selected client may be an older build that still deletes.
+    if action == "uninstall" && !help && command.iter().any(|s| s == "--purge-state") {
+        if agent {
+            let reply = json!({"error":NO_PURGE,"command":action,"ok":false,"exit":2});
+            println!("{reply}");
+        } else {
+            eprintln!("jarvis-rs: {NO_PURGE}");
+        }
+        return Ok(2);
     }
-    if action == "uninstall" && command.len() == 2 && command[1] == "--purge-state" {
+    let site = Install::configured()?;
+    if matches!(action, "update" | "uninstall") && help {
         return run(&site, &args);
     }
     if matches!(action, "update" | "rollback" | "uninstall" | "migrate") {

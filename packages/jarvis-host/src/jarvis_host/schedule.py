@@ -9,17 +9,19 @@ like any other: policy, the refusal of a serious call (ADR 0033), the cap on act
 
 A job whose time passed while the voice service was not running, the PC slept or Jarvis was
 paused is late: a one-off reminder is still said up to `LATE_REMINDER_S` late, and says when it
-was due; anything else later than `LATE_S` is not done, but audited as missed, and a repeating job
-moves on to its next time. A request is never run hours late: "pause the music at midnight" is
-wrong at breakfast.
+was due, and later than that Jarvis says once that it may have been missed; anything else later
+than `LATE_S` is not done, but audited as missed, and a repeating job moves on to its next time. A
+request is never run hours late: "pause the music at midnight" is wrong at breakfast.
 
 The file also keeps how each job's latest run went (`Ran`): due, missed, started, completed,
 stopped, failed or cancelled (declined, for a run from before ADR 0041), and when, so
 `schedule_list` can say whether it happened.
 "due" is written when a job is taken, before the voice serves it (it may hold it while the owner
 dictates); a job taken but not yet run can still be cancelled, and the voice then does not run it
-(`begin`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
-was stopped or crashed) says so; it is never run again for that time. A result is kept while its
+(`begin`). One that was still held when the service ended is given to the next. "started" is
+written before a job runs, so a job whose run Jarvis never finished (it was stopped or crashed)
+says so; it is never run again for that time, and the next service says once that it may not have
+been done. A result is kept while its
 job is listed, and for `RESULT_KEEP_S` after that; "due" is kept until the job is begun or
 cancelled, since without it the job would not be run.
 """
@@ -29,12 +31,14 @@ import fcntl
 import logging
 import os
 import re
+import sys
 import time
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, TypeIs, cast
 
 from jarvis import contract
+from jarvis.clock import boot_clock
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import (
     ArgumentError,
@@ -80,7 +84,7 @@ WAIT_S: Final[float] = _LIMITS["wait_s"]
 WAIT_DUE_S: Final[float] = _LIMITS["wait_due_s"]  # by the voice, which hears nothing meanwhile
 PAUSE_DUE_S: Final[float] = _LIMITS["pause_due_s"]  # before the voice tries again after that
 _LOOK_S = 0.01  # between two tries for the lock
-POLL_S = 1.0  # how often the voice service looks at the jobs file
+POLL_S: Final = float(_LIMITS["poll_s"])  # how often the voice service looks at the jobs file
 # A run's result is listed this long after its job is gone.
 RESULT_KEEP_S: Final = float(_LIMITS["result_keep_s"])
 MAX_RESULTS: Final[int] = _LIMITS["results"]
@@ -202,6 +206,14 @@ def _at(day: datetime, clock: str) -> datetime:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=None).astimezone()
 
 
+def same_job(one: Job, other: Job) -> bool:
+    """Whether both are one job, of which each may be another time.
+
+    Their number alone does not say so: a jobs file that was damaged or removed counts from 1 again.
+    """
+    return one == other or (one.repeat != "none" and replace(one, next=other.next) == other)
+
+
 def _clock_of(text: str) -> str:
     """Return a time of day as "HH:MM".
 
@@ -231,9 +243,15 @@ def following(job: Job, after: float) -> float | None:
     if job.repeat == "none":
         return None
     if job.repeat == "every":
+        return max(job.next, earliest(job, after))
+    return earliest(job, after)
+
+
+def earliest(job: Job, after: float) -> float:
+    """Return the first time of a repeating job after `after`, also when that is before `next`."""
+    if job.repeat == "every":
         step = job.every * 60.0
-        missed = max(0, int((after - job.next) // step) + 1)
-        return job.next + missed * step
+        return job.next + (int((after - job.next) // step) + 1) * step
     return _next_on(job.days, job.at, after)
 
 
@@ -399,35 +417,100 @@ def spoken_when(job: Job, now: float, *, twelve_hour: bool) -> str:
     return _on_day(moment, now, clock)
 
 
+class BusyError(OperationError):
+    """Another program holds the jobs file and does not let go of it."""
+
+
 class JobStore:
     """The jobs file: read and changed under a lock, so every Jarvis process sees one list."""
 
-    def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
-        """Keep the jobs in `path` (with a lock file beside it); `clock` is wall time (tests)."""
+    def __init__(
+        self,
+        path: Path,
+        clock: Callable[[], float] = time.time,
+        steady: Callable[[], float] = boot_clock,
+    ) -> None:
+        """Keep the jobs in `path` (with a lock file beside it).
+
+        `clock` is wall time, and `steady` a clock that nobody sets and that goes on while the PC
+        sleeps (both for tests).
+        """
         super().__init__()
         self._path = path
         self._file = StateFile(path, FILE_VERSION, "the saved reminders")
         self._clock = clock
-        self._seen: tuple[int, int, int] | None = None
+        self._steady = steady
+        self._seen: tuple[int, ...] | None = None
         self._soonest: float | None = None
         self._looked = float("-inf")
         self._busy_until = float("-inf")
-        self._unheard: float | None = None  # since when an answer with due jobs is missing
+        self._unheard = False  # whether an answer that may have had due jobs is missing
         self._hands_off: str | None = None  # why the file as read must never be written over
         self._results: list[Ran] = []  # as the file held them at the last read
+        self._damaged = 0  # how many entries of the file could not be used, at the last read
+        self._copied: tuple[int, ...] | None = None  # the file whose damaged entries have a copy
+        self._lost = False  # whether a damaged file was set aside, and the new one does not say so
+        # What was told of and not run, though the file could not be told so (`begin`). The next
+        # write notes it.
+        self._unnoted: list[Job] = []
+        self._first = True  # no due jobs were looked for yet
+        # What an earlier service began and never ended, until it was told of (`begin`).
+        self._left: dict[int, Job] = {}
+        # Up to when, by the steady clock, the times of each listed job were dealt with.
+        self._looked_at: dict[Job, float] = {}
+        self._apart: float | None = None  # the wall clock less the steady one, at the last look
+
+    def memory(self) -> dict[str, Any]:
+        """Return what this store knows besides the file, for a program that does its work.
+
+        The program keeps nothing itself, so that it can end at any time and either side goes on.
+        """
+        return {
+            "first": self._first,
+            "unheard": self._unheard,
+            "apart": self._apart,
+            "lost": self._lost,
+            "copied": self._copied,
+            "left": [asdict(job) for job in self._left.values()],
+            "unnoted": [asdict(job) for job in self._unnoted],
+            "looked_at": [[asdict(job), steady] for job, steady in self._looked_at.items()],
+        }
+
+    def remember(self, memory: dict[str, Any]) -> None:
+        """Take over what the program made of `memory`.
+
+        What is not one raises `LookupError`, `TypeError` or `ValueError`, and nothing is changed.
+        """
+        apart, copied = memory["apart"], memory["copied"]
+        left = {job.id: job for job in map(job_of, memory["left"])}
+        unnoted = [job_of(job) for job in memory["unnoted"]]
+        looked_at = {job_of(job): float(steady) for job, steady in memory["looked_at"]}
+        self._apart = None if apart is None else float(apart)
+        self._copied = None if copied is None else (int(copied[0]), int(copied[1]))
+        self._first, self._unheard = bool(memory["first"]), bool(memory["unheard"])
+        self._lost = bool(memory["lost"])
+        self._left, self._unnoted, self._looked_at = left, unnoted, looked_at
 
     @contextlib.contextmanager
     def _locked(self, within: float | None = None) -> Generator[tuple[int, list[Job]]]:
         """Hold the file's lock, and give the next free id and the jobs.
 
-        It is an `OperationError` when another program held it for `within` seconds, else `WAIT_S`.
+        It is a `BusyError` when another program held it for `within` seconds, else `WAIT_S`.
         """
         self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         lock = self._path.with_name(self._path.name + ".lock")
         fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         try:
             _lock(fd, WAIT_S if within is None else within)
-            yield self._read()
+            free, jobs = self._read()
+            if self._lost and self._hands_off is None:
+                # A reminder that is due now, so it is said once, whichever process found it.
+                words = _DUE["damaged"]
+                jobs.append(Job(free, "remind", words, "none", "", (), 0, self._clock()))
+                free += 1
+                self._write(free, jobs)
+                self._lost = False
+            yield free, jobs
         finally:
             os.close(fd)
 
@@ -440,8 +523,10 @@ class JobStore:
         """
         self._hands_off = None
         self._results = []
+        self._damaged = 0
+        was_there = os.path.lexists(self._path)
         try:
-            data = self._file.read_strict() or {}
+            data = self._file.read_strict()
         except OSError as exc:
             log.warning("the jobs file could not be read: %s", exc)
             self._hands_off = f"{_UNREAD['unreadable']}."
@@ -450,16 +535,42 @@ class JobStore:
             log.warning("the jobs file is from a newer Jarvis: %s", exc)
             self._hands_off = f"{_UNREAD['newer']}."
             return 1, []
-        jobs: list[Job] = []
-        for item in objs(data.get("jobs")):
-            with contextlib.suppress(KeyError, TypeError, ValueError):
-                jobs.append(job_of(item))
-        for item in objs(data.get("results")):
-            with contextlib.suppress(KeyError, TypeError, ValueError):
-                self._results.append(_ran(item))
+        if data is not None and not isinstance(data.get("jobs"), list):
+            log.warning("the jobs file holds no list of jobs")
+            if self._file.set_aside() is None:
+                self._hands_off = f"{_UNREAD['unreadable']}."
+                return 1, []
+            data = None
+        if data is None:
+            self._lost = self._lost or (was_there and not os.path.lexists(self._path))
+            return 1, []
+        jobs = self._entries(data.get("jobs"), job_of)
+        self._results = self._entries(data.get("results", []), _ran)
+        self._note_told()
         free = data.get("next_id")
         start = free if isinstance(free, int) else 1
         return max([start, *(job.id + 1 for job in jobs)]), jobs
+
+    def _entries[T](self, value: object, read: Callable[[dict[str, Any]], T]) -> list[T]:
+        """Return what `read` makes of each entry of a list in the file; count the damaged ones."""
+        entries: list[T] = []
+        for item in objs(value):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                entries.append(read(item))
+        # What is no list is one damaged entry.
+        listed = cast("list[object]", value) if isinstance(value, list) else [value]
+        self._damaged += len(listed) - len(entries)
+        return entries
+
+    def _note_told(self) -> None:
+        """Note the jobs that were told of and not run, where the file still says otherwise."""
+        latest = self._latest()
+        told: list[Job] = []
+        for job in self._unnoted:
+            ran = latest.get(job.id)
+            if ran is not None and ran.job == job and ran.outcome in {"due", "started"}:
+                told.append(job)
+        self._told(told, "stopped")
 
     @property
     def unread(self) -> str:
@@ -475,12 +586,26 @@ class JobStore:
         """
         if self._hands_off is not None:
             raise OperationError(self._hands_off)
-        data = {
+        file = (self._stamp() or ())[:2]
+        if (
+            self._damaged
+            and file != self._copied  # else the write after it failed
+            and (copy := self._file.keep_copy()) is not None
+        ):
+            self._copied = file
+            log.warning(
+                "%s of the saved reminders %s damaged and left out; the file was kept as %s",
+                "1 entry" if self._damaged == 1 else f"{self._damaged} entries",
+                "was" if self._damaged == 1 else "were",
+                copy.name,
+            )
+        data: dict[str, Any] = {
             "next_id": free,
             "jobs": [asdict(job) for job in jobs],
             "results": [_ran_entry(ran) for ran in self._kept_results(jobs)],
         }
         self._file.write(data, ensure_ascii=False, indent=1)
+        self._unnoted.clear()
         self._seen = None  # look again at once
 
     def _kept_results(self, jobs: list[Job]) -> list[Ran]:
@@ -518,9 +643,14 @@ class JobStore:
     def note(self, job: Job, outcome: Outcome) -> None:
         """Keep `outcome` as how `job`'s latest run went, as of now.
 
-        A file written by a newer version of Jarvis is left alone, as `_write` says.
+        Not when something is known of another job with its number, or of another time of it: that
+        may still have to run. A file written by a newer version of Jarvis is left alone, as
+        `_write` says.
         """
         with self._locked() as (free, jobs):
+            latest = self._latest().get(job.id)
+            if latest is not None and latest.job != job:
+                return
             self._told([job], outcome)
             self._write(free, jobs)
 
@@ -583,16 +713,37 @@ class JobStore:
         """Note a taken job as started and return True, or return False if it may not run.
 
         It may only while its latest result is `due`: it was not cancelled, and nobody began it,
-        whoever else holds it. None says that nothing is known of it any more, as when the file
-        was damaged or removed meanwhile. It may have run, so it is noted as missed.
+        whoever else holds it. Nor did it come due again since: it is run at its latest time.
+        None says that nobody knows whether it ran, so it is told of and never run: an earlier
+        service began it and never ended it, or the file was damaged or removed meanwhile. That is
+        noted here. Another job may have its number then, and what is known of that one stays.
+        A file that cannot be read or written now raises. The job is told of then, too, and the
+        next write notes it.
         All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
         """
+        left = self._left.pop(job.id, None) == job
+        self._seen = None  # look again: another time of it may be due, or a note may not be kept
+        try:
+            return self._begin(job, left=left)
+        except Exception:
+            self._unnoted.append(job)
+            raise
+
+    def _begin(self, job: Job, *, left: bool) -> bool | None:
         with self._locked() as (free, jobs):
             latest = self._latest().get(job.id)
-            if latest is not None and latest.outcome != "due":
+            if latest is not None and latest.job != job:
+                return False if same_job(latest.job, job) else None
+            if latest is not None and latest.outcome == "due":
+                self._told([job], "started")
+            elif latest is None:
+                self._told([job], "missed")
+            elif left and latest.outcome == "started":
+                latest = None
+                self._told([job], "stopped")  # a time that was missed may come again
+            else:
                 return False
-            self._told([job], "started" if latest else "missed")
             self._write(free, jobs)
         return True if latest else None
 
@@ -606,83 +757,129 @@ class JobStore:
     def may_be_due(self) -> bool:
         """Check whether taking due jobs could find work, without taking any."""
         now = self._clock()
-        # A clock set back looks at once.
-        if 0 <= now - self._looked < POLL_S or 0 < self._busy_until - now <= PAUSE_DUE_S:
+        if self._steady() < self._busy_until:
             return False
-        if self._changed() or (self._soonest is not None and now >= self._soonest):
+        if now < self._looked:  # the clock was set back, so times may be too far off
+            return True
+        if now - self._looked < POLL_S:
+            return False
+        if self._lost or self._changed() or (self._soonest is not None and now >= self._soonest):
+            return True
+        steady = self._steady()
+        if self._was_set(now - steady):
             return True
         self._looked = now
+        if self._hands_off is None:
+            for job in self._looked_at:
+                if job.id not in self._left:
+                    self._looked_at[job] = steady
         return False
 
     def take_due(self) -> list[Due]:
         """Return the jobs whose time came, moving each on to its next time or removing it.
 
-        It reads the file at most every `POLL_S` and only when it changed, so it is cheap to call
-        between every two frames of sound.
+        The first look also gives what an earlier service took and did not end. What it held is
+        still to be done. What it began is only to be told of, as `begin` says, and until then the
+        job is not given again.
+        A look at which somebody has just set the clock takes nothing: the clock may be wrong for
+        that one look, and the time since the look before cannot be laid onto it. The next goes by
+        it.
+        It reads the file at most every `POLL_S` and only when it changed or the clock was set, so
+        it is cheap to call between every two frames of sound.
 
-        While another program holds the file nothing is taken, which is an `OperationError`, and
-        for `PAUSE_DUE_S` nothing is due.
+        While another program holds the file nothing is taken, which is a `BusyError`, and for
+        `PAUSE_DUE_S` nothing is due.
 
         Raises:
+            BusyError: another program holds the file.
             UncertainOutcomeError: jobs may have been given out without a word of it. The next look
-                asks for them again.
+                gives them again.
         """
         if not self.may_be_due():
             return []
-        now = self._looked = self._clock()
-        self._busy_until = now + PAUSE_DUE_S
+        now, steady = self._clock(), self._steady()
+        self._looked = now
+        self._seen = None  # until this look is done, so that one that fails is made again
         try:
-            due = self.give_out(self._unheard)
-        except UncertainOutcomeError:
-            self._unheard = now if self._unheard is None else self._unheard
+            return self.look(now, steady)
+        except (BusyError, UncertainOutcomeError) as exc:
+            self._busy_until = steady + PAUSE_DUE_S
+            self._unheard = self._unheard or isinstance(exc, UncertainOutcomeError)
             raise
-        self._busy_until, self._unheard = float("-inf"), None
-        return due
 
-    def give_out(self, since: float | None) -> list[Due]:
-        """Take the jobs whose time came, for `take_due`.
-
-        `since` is when it was asked before and nothing was heard: what was given out from then on
-        and has not begun is given once more.
-        """
+    def look(self, now: float, steady: float) -> list[Due]:
+        """Take the jobs whose time came, for `take_due`, by the two clocks."""
+        was_set, self._apart = self._was_set(now - steady), now - steady
+        if was_set:
+            return []
         with self._locked(WAIT_DUE_S) as (free, jobs):
-            now = self._clock()
-            due = [job for job in jobs if job.next <= now]
-            kept: list[Job] = []
-            for job in jobs:
-                if job.next > now:
-                    kept.append(job)
-                elif (later := following(job, now)) is not None:
-                    kept.append(replace(job, next=later))
-            taken = {job.id for job in due}
-            lost = [
-                ran.job
-                for ran in self._latest().values()
-                if since is not None
-                and ran.at >= since
-                and ran.outcome == "due"
-                and ran.job.id not in taken
-            ]
+            latest = self._latest()
+            unended: list[Job] = []
+            if self._first:
+                self._left = {i: ran.job for i, ran in latest.items() if ran.outcome == "started"}
+                unended = [ran.job for ran in latest.values() if ran.outcome in {"due", "started"}]
+            elif self._unheard:
+                unended = [ran.job for ran in latest.values() if ran.outcome == "due"]
+            comes = {job: self._comes_at(job, now, steady, latest.get(job.id)) for job in jobs}
+            due: list[Job] = []
+            kept: dict[Job, float] = {}  # and when each comes next
+            for job, at in comes.items():
+                if at > now or job.id in self._left:
+                    kept[job] = at
+                    continue
+                due.append(replace(job, next=_latest_of(job, at, now)))
+                if (later := following(due[-1], now)) is not None:
+                    kept[replace(job, next=later)] = later
             if due:
-                # Each is noted as due in the write that takes it, so a one-off job Jarvis is
-                # stopped before saying still tells of itself in the list, and one held back
-                # until the owner stops dictating can still be cancelled.
+                # Each is noted as due in the write that takes it, so the next service still gives
+                # one that this one did not run, and one held back until the owner stops
+                # dictating can still be cancelled.
                 self._told(due, "due")
-                self._write(free, kept)
-            self.looked_at(min((job.next for job in kept), default=None), self._stamp())
-        given = [Due(job, now - job.next) for job in [*lost, *due]]
-        return sorted(given, key=lambda item: item.job.next)
+            self._keep(free, jobs, list(kept), taken=bool(due))
+            if self._hands_off is None:
+                self._first = self._unheard = False
+                since = self._looked_at
+                self._looked_at = {
+                    job: since.get(job, steady) if job.id in self._left else steady for job in kept
+                }
+            self._soonest = min(
+                (at for job, at in kept.items() if job.id not in self._left), default=None
+            )
+            self._seen = self._stamp()
+        again = {job.id for job in due}
+        due += [job for job in unended if job.id not in again]
+        return [Due(job, now - job.next) for job in sorted(due, key=lambda job: job.next)]
 
-    def looked_at(self, soonest: float | None, seen: tuple[int, int, int] | None) -> None:
-        """Keep when the next job is due, and which file that was read from."""
-        self._soonest, self._seen = soonest, seen
+    def _keep(self, free: int, jobs: list[Job], kept: list[Job], *, taken: bool) -> None:
+        """Write what a look leaves of `jobs`, if it changed anything or there is more to note.
 
-    def _stamp(self) -> tuple[int, int, int] | None:
+        A job can be taken and its next time stay the same, after a clock that was ahead.
+        """
+        to_note = self._hands_off is None and (self._unnoted or self._damaged)
+        if taken or kept != jobs or to_note:
+            self._write(free, kept)
+
+    def _comes_at(self, job: Job, now: float, steady: float, last: Ran | None) -> float:
+        """Return when a listed job is due: a time up to `now` that nobody dealt with, or the next.
+
+        A clock that was ahead may have set its next time too far off. So a time that came since the
+        last look that knew the job counts, too. How long ago that was, the PC's steady clock says,
+        whatever the other one said then. The file is not changed for it, as the clock of the
+        moment may be the wrong one.
+        """
+        return _next_of(job, now - (steady - self._looked_at.get(job, steady)), last)
+
+    def _was_set(self, apart: float) -> bool:
+        """Whether somebody set the wall clock since the last look."""
+        return self._apart is not None and abs(apart - self._apart) >= POLL_S
+
+    def _stamp(self) -> tuple[int, ...] | None:
         try:
             info = self._path.stat()
         except OSError:
             return None
-        return info.st_ino, info.st_mtime_ns, info.st_size
+        # The last changes with who may read the file, too.
+        return info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
 
     def _changed(self) -> bool:
         stamp = self._stamp()
@@ -692,11 +889,37 @@ class JobStore:
         return True
 
 
+def _latest_of(job: Job, at: float, now: float) -> float:
+    """Return the last time of a job up to `now`, of those from `at` on: it stands for them all."""
+    if job.repeat == "every":
+        step = job.every * 60.0
+        return at + (now - at) // step * step
+    while job.repeat != "none" and (later := earliest(job, at)) <= now:
+        at = later
+    return at
+
+
+def _next_of(job: Job, after: float, last: Ran | None) -> float:
+    """Return a job's first time after `after`: sooner than it says when a clock was ahead.
+
+    `last` is what is known of its number. A time that is done does not come again, but one that was
+    missed does, as it may have been missed by that clock. The first time of an `every` job may
+    rightly be far off, so its time changes only once it came.
+    """
+    ran = last if last is not None and same_job(last.job, job) else None
+    if job.repeat == "none" or (job.repeat == "every" and ran is None):
+        return job.next
+    first = earliest(job, after)
+    if ran is not None and ran.job.next == first and ran.outcome != "missed":
+        first = earliest(job, first)
+    return min(first, job.next)
+
+
 def _lock(fd: int, within: float) -> None:
     """Take the lock on `fd`.
 
     Raises:
-        OperationError: another program held it for `within` seconds.
+        BusyError: another program held it for `within` seconds.
     """
     until = time.monotonic() + within
     while True:
@@ -704,45 +927,69 @@ def _lock(fd: int, within: float) -> None:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             if time.monotonic() >= until:
-                raise OperationError(f"{_UNREAD['busy']}.") from exc
+                raise BusyError(f"{_UNREAD['busy']}.") from exc
             time.sleep(_LOOK_S)
         else:
             return
 
 
 def job_of(item: dict[str, Any]) -> Job:
-    """Return a job read back from the file.
+    """Return a job read back from the file. The program reads one in the same way (`job.rs`).
 
     An entry that is not one raises `KeyError`, `TypeError` or, as here, `ValueError`.
 
     Raises:
+        TypeError: its number is none.
         ValueError: an unknown action or repeat, or a repeat without its days or minutes.
     """
-    action, repeat = str(item["action"]), str(item["repeat"])
+    action, repeat = _text(item["action"]), _text(item["repeat"])
     if action not in ACTIONS or repeat not in REPEATS:
         raise ValueError(action)
+    listed = item.get("days")
     days = tuple(
-        int(day) for day in cast("list[int]", item.get("days") or []) if day in range(_WEEK)
+        day
+        for day in (cast("list[object]", listed) if isinstance(listed, list) else ())
+        if _is_whole(day) and day in range(_WEEK)
     )
-    every = int(item.get("every") or 0)
+    minutes = item.get("every")
+    every = minutes if _is_whole(minutes) else 0
     if (repeat == "every" and every < MIN_EVERY_MINUTES) or (
         repeat not in {"none", "every"} and not days
     ):
         raise ValueError(repeat)
-    at = _clock_of(str(item["at"])) if repeat not in {"none", "every"} else ""
+    at = _clock_of(_text(item["at"])) if repeat not in {"none", "every"} else ""
+    ident = item["id"]
+    if not _is_whole(ident):
+        raise TypeError(ident)
     return Job(
-        int(item["id"]),
+        ident,
         action,
-        str(item["text"])[:MAX_TEXT],
+        _text(item["text"])[:MAX_TEXT],
         repeat,
         at,
         days,
         every,
-        float(item["next"]),
+        _time_of(item["next"]),
         # A file from before jobs kept these reads as the owner's own request, as it ran then.
         foreign=item.get("foreign") is True,
         outside=_origins(item.get("outside")),
     )
+
+
+def _is_whole(value: object) -> TypeIs[int]:
+    """Whether a number of the file is a whole one, of those that the program can hold too."""
+    return isinstance(value, int) and not isinstance(value, bool) and -(2**63) <= value < 2**63
+
+
+def _text(value: object) -> str:
+    """Return words read back from the file.
+
+    Raises:
+        TypeError: it is something else.
+    """
+    if not isinstance(value, str):
+        raise TypeError(value)
+    return value
 
 
 def _ran(item: dict[str, Any]) -> Ran:
@@ -751,10 +998,24 @@ def _ran(item: dict[str, Any]) -> Ran:
     Raises:
         ValueError: an unknown outcome.
     """
-    outcome = str(item["outcome"])
+    outcome = _text(item["outcome"])
     if outcome not in OUTCOMES:
         raise ValueError(outcome)
-    return Ran(job_of(obj(item["job"])), outcome, float(item["at"]))
+    return Ran(job_of(obj(item["job"])), outcome, _time_of(item["at"]))
+
+
+def _time_of(value: object) -> float:
+    """Return a time read back from the file.
+
+    Raises:
+        TypeError: it is no number.
+        ValueError: it is none that a clock can show.
+    """
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise TypeError(value)
+    if not abs(value) <= sys.float_info.max:  # nor is it for no number at all
+        raise ValueError(value)
+    return float(value)
 
 
 def _ran_entry(ran: Ran) -> dict[str, object]:

@@ -9,13 +9,13 @@ use std::{
     time::Duration,
 };
 
-use bytes::{Bytes, BytesMut};
+use bytes::{Buf as _, Bytes, BytesMut};
 use http::StatusCode;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
-    time::{Instant, timeout},
+    time::{timeout, timeout_at},
 };
 
 use crate::{
@@ -25,6 +25,7 @@ use crate::{
     },
     door::{Answered, Door, Look, Reply},
     head::{Framing, LARGEST_HEAD, ReplyHead},
+    socket::Socket,
     streams::CUT,
     told::{self, Full, Told, Via},
 };
@@ -71,7 +72,7 @@ pub async fn next(listener: &TcpListener) -> TcpStream {
 /// Answers the one request of a connection, or lets the Python server answer it.
 pub async fn serve<S>(mut client: S, door: &Door) -> io::Result<()>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut read = BytesMut::with_capacity(4096);
     let wanted = loop {
@@ -88,17 +89,40 @@ where
             Err(_) => return Ok(()),
         }
     };
-    let _under_way = door.enter().await;
+    let under_way = door.enter().await;
     let mut told = Told::new(Via::Http1);
     let mut whole = Bytes::new();
+    if let Some(wanted) = &wanted
+        && let Some(call) = &wanted.call
+        && let Some(accept) = &call.upgrade
+    {
+        match door.open(wanted, &mut told).await {
+            Ok(opened) => {
+                drop(under_way); // each turn is, and not the time between them
+                read.advance(call.head);
+                opened
+                    .serve(Socket::new(client, read, accept), door.requests())
+                    .await;
+                told.ok();
+                return Ok(());
+            }
+            Err(Answered::Reply(reply)) => {
+                write_reply(&mut client, reply, false).await?;
+                told.ok();
+                return Ok(());
+            }
+            Err(_) => return pass_on(client, &read, door, &mut told).await,
+        }
+    }
     if let Some(wanted) = wanted {
         let (head, length) = wanted.body().unwrap_or_default();
-        let patience = api::patience(&wanted.path, length);
+        let mut patience = api::patience(&wanted.path, length);
         let mut unread = 0;
         let gathered = match door.takes(&wanted, length, &mut told).await {
             Ok(mut place) => {
                 let size = head + length;
-                let gathered = gather(&mut client, &mut read, size, &mut place, patience).await?;
+                let gathered =
+                    gather(&mut client, &mut read, size, &mut place, &mut patience).await?;
                 if matches!(gathered, Gathered::NoRoom) {
                     unread = size.saturating_sub(read.len());
                     read = BytesMut::new();
@@ -120,7 +144,7 @@ where
             Ok(Gathered::Whole) => {
                 let body = whole.slice(head..head + length);
                 let answer = door.answer(&wanted, body, &mut told);
-                if api::gateway::is_call(&wanted.path) {
+                if api::gateway::ends_with_its_computer(&wanted.path) {
                     tokio::select! {
                         answered = answer => answered,
                         () = left(&mut client) => return Ok(()),
@@ -135,13 +159,13 @@ where
         match answered {
             Answered::Reply(reply) => {
                 drop(whole); // its place is free while the answer is sent
-                let watches = api::gateway::is_call(&wanted.path);
+                let watches = api::gateway::ends_with_its_computer(&wanted.path);
                 if write_reply(&mut client, reply, watches).await? {
                     told.ok();
                 } else {
                     told.failed(CUT);
                 }
-                drain(&mut client, unread, patience).await;
+                drain(&mut client, unread, api::patience(&wanted.path, unread)).await;
                 return Ok(());
             }
             Answered::Failed => return client.shutdown().await,
@@ -161,11 +185,10 @@ async fn left(client: &mut (impl AsyncRead + Unpin)) {
 
 /// Reads and drops the `left` bytes of a body once its answer is sent. A client may send all of it
 /// before it reads the answer, which a connection that closes earlier would lose.
-async fn drain(client: &mut (impl AsyncRead + Unpin), mut left: usize, patience: Patience) {
-    let start = Instant::now();
+async fn drain(client: &mut (impl AsyncRead + Unpin), mut left: usize, mut patience: Patience) {
     let mut dropped = vec![0; if left > 0 { PIECE } else { 0 }];
     while left > 0
-        && let Ok(Ok(read @ 1..)) = timeout(patience.left(start), client.read(&mut dropped)).await
+        && let Ok(Ok(read @ 1..)) = timeout(patience.left(left), client.read(&mut dropped)).await
     {
         left = left.saturating_sub(read);
     }
@@ -187,11 +210,10 @@ async fn gather(
     read: &mut BytesMut,
     whole: usize,
     place: &mut Place,
-    patience: Patience,
+    patience: &mut Patience,
 ) -> io::Result<Gathered> {
-    let start = Instant::now();
     while read.len() < whole {
-        match timeout(patience.left(start), client.read_buf(read)).await {
+        match timeout(patience.left(whole - read.len()), client.read_buf(read)).await {
             Ok(Ok(0)) => return Ok(Gathered::Short),
             Ok(Ok(count)) if !place.grow(count) => return Ok(Gathered::NoRoom),
             Ok(Ok(_)) => {}
@@ -219,26 +241,44 @@ async fn write_reply(
     }
     head.push_str("\r\n");
     write(client, head.as_bytes()).await?;
-    let is_whole = match reply.body {
+    let until = match &reply.body {
+        Content::Pieces(pieces) => pieces.until,
+        Content::Whole(_) => None,
+    };
+    let sent = write_body(client, reply.body, watches);
+    let is_whole = match until {
+        Some(until) => timeout_at(until, sent).await??,
+        None => sent.await?,
+    };
+    client.shutdown().await?;
+    Ok(is_whole)
+}
+
+async fn write_body(
+    client: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    body: Content,
+    watches: bool,
+) -> io::Result<bool> {
+    Ok(match body {
         Content::Whole(body) => {
             write(client, &body).await?;
             true
         }
-        Content::Pieces { size, mut taken } => loop {
+        Content::Pieces(mut pieces) => loop {
             let piece = tokio::select! {
                 biased;
-                piece = taken.recv() => piece,
+                piece = pieces.taken.recv() => piece,
                 () = left(client), if watches => return Err(io::ErrorKind::ConnectionAborted.into()),
             };
             match piece {
                 None => break false,
                 Some(piece) if piece.is_empty() => {
-                    if size.is_none() {
+                    if pieces.size.is_none() {
                         write(client, LAST_CHUNK).await?;
                     }
                     break true;
                 }
-                Some(piece) if size.is_some() => write(client, &piece).await?,
+                Some(piece) if pieces.size.is_some() => write(client, &piece).await?,
                 Some(piece) => {
                     write(client, format!("{:x}\r\n", piece.len()).as_bytes()).await?;
                     write(client, &piece).await?;
@@ -246,9 +286,7 @@ async fn write_reply(
                 }
             }
         },
-    };
-    client.shutdown().await?;
-    Ok(is_whole)
+    })
 }
 
 /// Writes all of `bytes` to a client, as long as it goes on taking some.
@@ -392,6 +430,43 @@ impl Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Pieces;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_with_a_time_ends_with_it_though_the_client_goes_on_taking() {
+        let (pieces, taken) = tokio::sync::mpsc::channel(1);
+        let gives = tokio::spawn(async move {
+            while pieces.send(Bytes::from_static(&[0; 100])).await.is_ok() {}
+        });
+        let (mut server, mut client) = tokio::io::duplex(1);
+        let takes = tokio::spawn(async move {
+            let mut taken = 0;
+            while client.read(&mut [0]).await.is_ok_and(|read| read > 0) {
+                taken += 1;
+                tokio::time::sleep(STALL / 2).await;
+            }
+            taken
+        });
+        let began = tokio::time::Instant::now();
+        let reply = Reply {
+            status: StatusCode::OK,
+            headers: Vec::new(),
+            body: Content::Pieces(
+                Pieces {
+                    size: Some(1 << 20),
+                    taken,
+                    until: Some(began + STALL * 50),
+                }
+                .into(),
+            ),
+        };
+        let ended = write_reply(&mut server, reply, false).await;
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(began.elapsed().as_secs(), (STALL * 50).as_secs());
+        drop(server);
+        gives.await.unwrap(); // nothing is held for it any more
+        assert!(takes.await.unwrap() > 90, "it took some all the time");
+    }
 
     #[test]
     fn a_reply_that_is_not_whole_is_seen_however_it_is_cut_into_pieces() {

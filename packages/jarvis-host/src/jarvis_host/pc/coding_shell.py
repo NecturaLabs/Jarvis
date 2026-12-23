@@ -42,7 +42,7 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.operations import (
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
@@ -50,7 +50,9 @@ from jarvis.operations import (
     Operation,
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     current_request,
     cut_inert,
 )
@@ -63,9 +65,12 @@ from jarvis_host.pc.shell import (
     DESCRIPTION,
     HEADROOM,
     MAX_COMMAND,
+    PATH,
     SETPRIV,
+    STOPPED,
     SYSTEMD_RUN,
     OpenRunner,
+    cut_short,
     end_scope,
     run_in_scope,
     start_in_scope,
@@ -79,19 +84,19 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+_FACTS = contract.CODING
+_SAID: dict[str, str] = _FACTS["said"]
+_KEPT: dict[str, Any] = _FACTS["background"]  # commands that go on in the background
 BWRAP = "/usr/bin/bwrap"
-PATH = "/usr/local/bin:/usr/bin"
 # Inside the sandbox: an empty home on its own tmpfs, gone when the command ends; never the
 # PC's /tmp.
-SANDBOX_HOME = "/tmp/home"  # ruff: ignore[hardcoded-temp-file] - a path inside bwrap's own tmpfs
-GIT_EMAIL = "jarvis@localhost"
-RESOLVER = Path("/run/systemd/resolve")  # where /etc/resolv.conf points on systemd-resolved
-PYTHON = "/usr/bin/python3"
-NET_PORTS = (53, 80, 443)  # the TCP ports a command may connect to: DNS, HTTP and HTTPS
-LANDLOCK_ABI = 6  # network rules (4) and scoping of abstract sockets and signals (6)
-FENCED = 126  # the exit status when the fence could not be put up: nothing ran
-CHANGED = "the project folder changed after the command was checked. Nothing was run."
-NOT_STARTED = "the command could not be started."
+SANDBOX_HOME: str = _FACTS["home"]
+PYTHON: str = _FACTS["fence"]["python"]
+LANDLOCK_ABI: int = _FACTS["fence"]["landlock"]
+FENCED: int = _FACTS["fence"]["failed"]  # the exit status when nothing ran for want of a fence
+_ENDS: dict[str, str] = contract.SHELL["said"]
+CHANGED = _SAID["changed"]
+NOT_STARTED = _ENDS["not_started"]
 OUTSIDE_TEXT = "text from off this PC came into this request or the conversation it remembers"
 # Outside text that does not make a command serious: the PC's own (the owner's files, command
 # output, listings, skills), now or remembered (the owner's choice, 2026-12-02, ADR 0033).
@@ -99,37 +104,16 @@ OWN_TEXT = frozenset(
     {origin.value for origin in ON_THE_PC}
     | {REMEMBERED_OWN, REMEMBERED_LISTING, REMEMBERED_PRIVATE}
 )
-# What in a git folder can make git run a program: read-only inside the sandbox.
-GIT_FILES = ("config", "config.worktree")
-GIT_FOLDERS = ("hooks", "info")
-MOST_LINKS = 40  # on one path, as in Linux itself
-# Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command: a
-# Landlock domain that allows TCP connects only to `NET_PORTS` and keeps abstract Unix sockets
+# Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command. It waits
+# until the sandbox ends with its parent: its process 1 sees to that and then sleeps. Then it leaves
+# if that parent (the outer bwrap, which ends with Jarvis) is gone already. Then it puts up a
+# Landlock domain that allows TCP connects only to `ports` and keeps abstract Unix sockets
 # and signals inside, then the shell. Binding stays open, so a project's own server can listen.
-FENCE = """\
-import ctypes, os, struct, sys
-libc = ctypes.CDLL(None, use_errno=True)
-call = libc.syscall
-call.restype = ctypes.c_long
-need, ports, command = int(sys.argv[1]), sys.argv[2].split(","), sys.argv[3]
-abi = call(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
-if abi < need:
-    sys.stderr.write(f"run_command: this kernel's Landlock (ABI {abi}) cannot fence the network\\n")
-    sys.exit(126)
-attr = ctypes.create_string_buffer(struct.pack("QQQ", 0, 2, 3), 24)
-fd = call(444, attr, ctypes.c_size_t(24), ctypes.c_uint32(0))
-ok = fd >= 0
-for port in ports:
-    rule = ctypes.create_string_buffer(struct.pack("QQ", 2, int(port)), 16)
-    ok = ok and call(445, ctypes.c_int(fd), ctypes.c_int(2), rule, ctypes.c_uint32(0)) == 0
-ok = ok and libc.prctl(38, 1, 0, 0, 0) == 0
-ok = ok and call(446, ctypes.c_int(fd), ctypes.c_uint32(0)) == 0
-if not ok:
-    sys.stderr.write(f"run_command: the network fence failed: {os.strerror(ctypes.get_errno())}\\n")
-    sys.exit(126)
-os.close(fd)
-os.execv("/bin/sh", ["/bin/sh", "-c", command])
-"""
+FENCE = "".join(f"{line}\n" for line in _FACTS["fence"]["script"])
+# Starts bwrap with a pipe whose writing end the outer bwrap alone holds: it keeps its status file
+# to itself. The fence gets the reading end, its number as the last argument: it hangs up as soon as
+# the outer bwrap ends, which is before the sandbox could be killed for that.
+HELD: list[str] = _FACTS["fence"]["held"]
 
 
 class CodingShell:
@@ -180,19 +164,13 @@ class CodingShell:
             path = self._boundary.writable(raw)
         except FileRefusalError as exc:
             if self._a_write_root(raw):
-                msg = (
-                    "that is a folder projects go in, not a project: a command runs in a "
-                    "project's own folder inside it. Make that folder first (write_file a "
-                    "file into it), then run the command there."
-                )
-                raise OperationError(msg, note=exc.note) from exc
+                raise OperationError(_SAID["write_root"], note=exc.note) from exc
             error = (
                 OperationRefusedError if isinstance(exc, OperationRefusedError) else OperationError
             )
             raise error(str(exc), origin=exc.origin, note=exc.note) from exc
         if not path.is_dir():
-            msg = "that is not a folder. Make the project folder first."
-            raise OperationError(msg)
+            raise OperationError(_SAID["not_folder"])
         return path
 
     def _a_write_root(self, raw: str) -> bool:
@@ -263,7 +241,7 @@ class CodingShell:
                 at = at.parent
                 continue
             at /= name
-            if at.is_symlink() and not self._could_be_planted(at) and links < MOST_LINKS:
+            if at.is_symlink() and not self._could_be_planted(at) and links < _FACTS["most_links"]:
                 target = at.readlink()
                 at = Path("/") if target.is_absolute() else at.parent
                 names += reversed([part for part in target.parts if part != "/"])
@@ -303,17 +281,7 @@ class CodingShell:
             ),
         }
         mounts = [
-            *("--ro-bind", "/usr", "/usr"),
-            *("--symlink", "usr/bin", "/bin"),
-            *("--symlink", "usr/bin", "/sbin"),
-            *("--symlink", "usr/lib", "/lib"),
-            *("--symlink", "usr/lib", "/lib64"),
-            *("--ro-bind", "/etc", "/etc"),
-            *("--proc", "/proc"),
-            *("--dev", "/dev"),
-            *("--tmpfs", "/tmp"),  # ruff: ignore[hardcoded-temp-file] - bwrap mounts a new empty one
-            *("--tmpfs", "/run"),
-            *("--ro-bind-try", str(RESOLVER), str(RESOLVER)),
+            *(part for mount in _FACTS["system"] for part in mount),
             *(part for mount in tools.values() for part in mount),
             *("--dir", SANDBOX_HOME),
             *project,
@@ -322,14 +290,12 @@ class CodingShell:
         environment = {
             "PATH": ":".join([*(str(tool) for tool in tools), PATH]),
             "HOME": SANDBOX_HOME,
-            "LANG": "C.UTF-8",
-            "TERM": "dumb",
-            "CI": "1",  # tools run headless and ask nothing
+            **_FACTS["environment"],
             "GIT_AUTHOR_NAME": self._author,
-            "GIT_AUTHOR_EMAIL": GIT_EMAIL,
+            "GIT_AUTHOR_EMAIL": _FACTS["email"],
             "GIT_COMMITTER_NAME": self._author,
-            "GIT_COMMITTER_EMAIL": GIT_EMAIL,
-            **({"PORT": str(port), "HOST": "127.0.0.1"} if port is not None else {}),
+            "GIT_COMMITTER_EMAIL": _FACTS["email"],
+            **({"PORT": str(port), "HOST": _KEPT["host"]} if port is not None else {}),
         }
         return [
             SYSTEMD_RUN,
@@ -344,12 +310,9 @@ class CodingShell:
             "--",
             SETPRIV,
             "--no-new-privs",
+            *HELD,
             self._bwrap,
-            "--unshare-all",
-            "--share-net",
-            "--die-with-parent",
-            "--new-session",
-            "--clearenv",
+            *_FACTS["sandbox"],
             *[part for key, value in environment.items() for part in ("--setenv", key, value)],
             *mounts,
             "--",
@@ -359,7 +322,7 @@ class CodingShell:
             "-c",
             FENCE,
             str(LANDLOCK_ABI),
-            ",".join(str(port) for port in NET_PORTS),
+            ",".join(str(port) for port in _FACTS["fence"]["ports"]),
             command,
         ]
 
@@ -427,38 +390,23 @@ class CodingShell:
         output = ran.output
         kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM))
         if kept != output:
-            output = f"{kept}\n[output cut at {len(kept)} characters]"
+            output = f"{kept}\n{_ENDS['cut'].format(count=len(kept))}"
         if not ran.ended:
             log.warning("the command's scope %s could not be seen ended", unit)
-            head = wording.line(
-                wording.UNCERTAIN, "the command ran, but something it started may still be running"
-            )
-            said = "The command ran, but something it started may still be running."
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
+            return cut_short(wording.UNCERTAIN, _ENDS["left"], output)
         if ran.status is None:
-            seconds = f"{self._config.timeout_s:g} seconds"
-            head = wording.line(
-                wording.STOPPED,
-                f"the command ran out of time after {seconds}, and everything it started was ended",
-            )
-            said = f"The command ran out of time after {seconds} and was ended."
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
+            seconds = f"{self._config.timeout_s:g}"
+            late = _SAID["late"].format(seconds=seconds)
+            said = _ENDS["late"].format(seconds=seconds)
+            return cut_short(wording.STOPPED, late, output, said=said)
         if ran.status == FENCED and output.startswith("run_command:"):
-            head = wording.line(
-                wording.FAILED, "the command's sandbox could not be set up, so nothing ran"
-            )
-            return Result(
-                f"{head}\n{output}",
-                Origin.SHELL,
-                ok=False,
-                spoken="The command's sandbox could not be set up, so nothing ran.",
-            )
+            return cut_short(wording.FAILED, _SAID["fenced"], output, acted=False)
         if ran.status == 0:
-            return Result(f"Exit status 0.\n{output}", Origin.SHELL, acted=True)
+            return Result(f"{_ENDS['done']}\n{output}", Origin.SHELL, acted=True)
         if ran.status < 0:
-            why = f"the command was ended by signal {-ran.status}, perhaps by a limit"
+            why = _ENDS["signal"].format(signal=-ran.status)
         else:
-            why = f"the command ended with exit status {ran.status}"
+            why = _ENDS["status"].format(status=ran.status)
         head = wording.line(wording.FAILED, why)
         return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
 
@@ -467,6 +415,8 @@ class CodingShell:
 
         Raises:
             OperationError: the command could not be started.
+            OperationStoppedError: the request was stopped before that was known, and it with it.
+            UncertainOutcomeError: the same, but its scope was not seen to be gone.
         """
         running = self.background.running()
         if len(running) >= self._config.max_background:
@@ -474,39 +424,49 @@ class CodingShell:
             return Result(
                 wording.line(
                     wording.NOT_RUN,
-                    f"{len(running)} background commands already run: {listed}",
-                    "Stop one with stop_command first.",
+                    _KEPT["full"].format(count=len(running), running=listed),
+                    _KEPT["full_step"],
                 ),
                 ok=False,
             )
+        request = current_request()
+        cancelled = request.cancelled if request is not None else lambda: False
+        if cancelled():
+            raise OperationStoppedError(STOPPED)
         port = free_port()
         try:
             with self.command_line(command, folder, unit, port=port) as (argv, files):
-                process = self._starter(argv, files)
+                job = self.background.start(
+                    lambda: self._starter(argv, files), unit, command, folder, port
+                )
         except OSError as exc:
             log.warning("the background command could not be started: %s", exc)
             raise OperationError(NOT_STARTED) from exc
-        job = self.background.start(process, unit, command, folder, port)
-        self.background.settle(job)
+        self.background.settle(job, stopped=cancelled)
+        ports = self.background.ports(job)
+        # Last of all: nobody would be told that it goes on.
+        if cancelled() and self.background.stop(job.id) is not None:
+            if job.left:
+                raise UncertainOutcomeError(_ENDS["left"])
+            raise OperationStoppedError(STOPPED)
         output = cut_inert(self.background.output(job), self._max_chars // 2)
         if job.ended:
-            head = wording.line(wording.FAILED, f"the background command stopped: {job.ended}")
+            job.over.wait()  # the thread that watches it may be ending it now
+            if job.left:
+                left = wording.line(wording.UNCERTAIN, _ENDS["left"])
+                return Result(f"{left}\n{output}", Origin.SHELL, ok=False, acted=True)
+            head = wording.line(wording.FAILED, _KEPT["failed"].format(why=job.ended))
             return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
-        ports = self.background.ports(job)
         where = (
             ", ".join(f"http://127.0.0.1:{port}/" for port in ports)
             if ports
-            else f"nothing yet (it was given port {job.port} in $PORT)"
+            else _KEPT["silent"].format(port=job.port)
         )
-        return Result(
-            f"Started in the background as {job.id} (scope {job.unit}, process {job.pid}); it "
-            f"listens on {where}. It keeps running while you work, at most "
-            f"{self._config.background_max_s / 3600:g} hours, until stop_command {job.id}, the "
-            "conversation is cleared or coding mode ends. Give the owner the link to try it.\n"
-            f"{output}",
-            Origin.SHELL,
-            acted=True,
+        hours = f"{self._config.background_max_s / 3600:g}"
+        head = _KEPT["started"].format(
+            id=job.id, unit=job.unit, pid=job.pid, where=where, hours=hours
         )
+        return Result(f"{head}\n{output}", Origin.SHELL, acted=True)
 
     def stop(self, args: dict[str, Any]) -> Result:
         """Stop one background command by its id."""
@@ -515,11 +475,13 @@ class CodingShell:
             running = ", ".join(job.id for job in self.background.running()) or "none"
             return Result(
                 wording.line(
-                    wording.NOT_RUN, f"no background command {args['id']} runs (running: {running})"
+                    wording.NOT_RUN, _KEPT["unknown"].format(id=args["id"], running=running)
                 ),
                 ok=False,
             )
-        return Result(f"Stopped background command {job.id} ({job.command[:60]}).", acted=True)
+        if job.left:
+            return Result(wording.line(wording.UNCERTAIN, _ENDS["left"]), ok=False, acted=True)
+        return Result(_KEPT["stopped"].format(id=job.id, command=job.command[:60]), acted=True)
 
     def reset(self) -> None:
         """End every background command: the conversation they served is gone."""
@@ -659,11 +621,11 @@ def _git_guard(folder: Path, project: int, opened: _Opened) -> list[str]:
         return []  # none, or a worktree's `.git` file pointing outside the project
     mounts = opened.mount("--bind-fd", git, top)
     for path, gitdir in [(top, git), *_inner_git_dirs(top, git, opened)]:
-        for name in GIT_FILES:
+        for name in _FACTS["git"]["files"]:
             file = opened.inner(name, gitdir, kind=stat.S_ISREG)
             if file is not None:
                 mounts += opened.mount("--ro-bind-fd", file, path / name)
-        for name in GIT_FOLDERS:
+        for name in _FACTS["git"]["folders"]:
             inner = opened.inner(name, gitdir, kind=stat.S_ISDIR)
             if inner is not None:
                 mounts += opened.mount("--ro-bind-fd", inner, path / name)

@@ -8,10 +8,10 @@ import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from jarvis import logfiles, paths
-from jarvis.audit import GENERATIONS, AuditLog
+from jarvis import contract, logfiles, paths
+from jarvis.audit import AuditLog
 from jarvis.statefile import set_aside_copies
 from jarvis_host import acpstore
 from jarvis_host.session import Session
@@ -27,9 +27,9 @@ from jarvis.transcript import PICTURES, forget_all
 log = logging.getLogger(__name__)
 
 GROUP_AND_OTHERS = 0o077
-FORGET_PHRASE = (
-    "forget everything"  # what the owner types to confirm `jarvisctl forget --everything`
-)
+# What the owner types to confirm `jarvisctl forget --everything`.
+FORGET_PHRASE: Final[str] = contract.kept()["phrase"]
+SAID: Final[dict[str, str]] = contract.kept()["said"]
 
 
 def _mode(path: Path) -> int | None:
@@ -188,10 +188,6 @@ class Kept:
     places: tuple[Path, ...]
 
 
-def _with_lock(path: Path) -> tuple[Path, Path]:
-    return path, path.with_name(f"{path.name}.lock")
-
-
 def _with_copies(places: Iterable[Path]) -> tuple[Path, ...]:
     """Return `places`, each followed by the copies of it that were set aside."""
     return tuple(found for place in places for found in (place, *set_aside_copies(place)))
@@ -205,71 +201,19 @@ def kept() -> list[Kept]:
     Jarvis cannot work without, the workspace and files made for the owner, and any copy the
     owner exported (`jarvisctl archive`, the chat's export).
     """
-    audit = paths.audit_file()
-    items = [
+    kinds = contract.kept()["goes"]
+    return [
         Kept(
-            "the audit log",
-            (audit, *(audit.with_name(f"{audit.name}.{n}") for n in range(1, GENERATIONS + 1))),
-        ),
-        Kept(
-            "the conversation, shared by voice and chat",
-            (
-                *_with_lock(paths.conversation_file()),
-                paths.chat_conversation_file(),
-                paths.shared_turns_file(),
+            kind["what"],
+            _with_copies(
+                (paths.live_state_dir() if kind.get("of") == paths.LIVE else paths.state_dir())
+                / place
+                for place in kind["places"]
             ),
-        ),
-        Kept("the chat archive", (paths.chat_archive_dir(),)),
-        Kept("the session transcripts", (paths.transcripts_dir(),)),
-        *(
-            Kept("the sandbox's session transcripts", (folder,))
-            for where, folder in paths.transcript_folders()
-            if where == paths.SANDBOX and paths.profile() == paths.LIVE
-        ),
-        Kept("T3 Code sessions", (paths.acp_sessions_dir(),)),
-        Kept(
-            "what you typed in the chat, and the pictures it showed",
-            (paths.chat_history_file(), paths.chat_pictures_dir()),
-        ),
-        Kept("output recordings", (paths.recordings_dir(),)),
-        Kept("wake clips", (paths.wake_clips_dir(),)),
-        # Never expired by `keep_days` (`expire_kept`): a library is meant to last (ADR 0044).
-        Kept("the voice library", (paths.voice_library_dir(),)),
-        Kept(
-            "notes, reminders and the style you asked for",
-            (
-                *_with_lock(paths.notes_file()),
-                *_with_lock(paths.schedule_file()),
-                paths.persona_file(),
-            ),
-        ),
-        Kept(
-            "long-term memory",
-            # SQLite keeps a journal beside the file while a change is being written; the log
-            # and its index are another journal mode's, which the store does not use but a
-            # program that opened the file may have left.
-            (
-                paths.memory_file(),
-                *(
-                    paths.memory_file().with_name(f"{paths.memory_file().name}{end}")
-                    for end in ("-journal", "-wal", "-shm")
-                ),
-            ),
-        ),
-        Kept(
-            "lists of what Jarvis did",
-            (
-                paths.workspace_ledger_file(),
-                paths.actions_file(),
-                paths.audio_authority_file(),
-                paths.t3_pushed_file(),
-            ),
-        ),
-        Kept("your Spotify login", _with_lock(paths.spotify_token_file())),
-        Kept("the model server's log", (paths.strata_log_file(),)),
-        Kept("the diagnostic logs", (paths.logs_dir(),)),
+        )
+        for kind in kinds
+        if kind.get("in", paths.profile()) == paths.profile()
     ]
-    return [Kept(item.what, _with_copies(item.places)) for item in items]
 
 
 def present(items: Iterable[Kept] | None = None) -> list[Kept]:
@@ -337,7 +281,10 @@ def forget_logs(root: Path) -> int:
 
 
 def _delete(path: Path) -> None:
-    if path.is_symlink() or path.is_file():
+    folder = path.parent
+    if folder not in {paths.state_dir(), paths.live_state_dir()} and folder.is_symlink():
+        raise OSError(SAID["behind_link"].format(folder=folder))
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(str(path))  # an error names what it is given, a `Path` as code
+    else:
         path.unlink(missing_ok=True)
-    elif path.is_dir():
-        shutil.rmtree(path)

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis.operations import OperationError, UncertainOutcomeError
 from jarvis_host import toolprogram
 from jarvis_host.rustschedule import RustJobStore, RustScheduleOps
-from jarvis_host.schedule import Due, JobStore, ScheduleOps, job_of
+from jarvis_host.schedule import JobStore, ScheduleOps, job_of
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 FAST: Final = 300.0  # seconds of the jobs' clock in a real one
 BEGAN: Final = 1_800_000_000.0
 REPEATS: Final = 0.3  # of the jobs that are set
+LONGER_S: Final = 60.0
 CANCELS: Final = 0.5  # of the times that it could
 
 
@@ -48,12 +49,12 @@ class Crowd:
         self._store: JobStore
         self.link = ToolProgram(program) if side == "rust" else None
         if self.link is None:
-            self._store = JobStore(path, self._clock)
+            self._store = JobStore(path, self._clock, self._clock)
             self._ops = ScheduleOps(self._store, clock=self._clock)
         else:
-            self._store = RustJobStore(self.link, path, self._clock)
-            self._ops = RustScheduleOps(self.link, path, clock=self._clock)
-        self._since: float | None = None
+            self._store = RustJobStore(self.link, path, self._clock, self._clock)
+            self._ops = RustScheduleOps(self.link, path, clock=self._clock, steady=self._clock)
+        self.added = self.begun = 0
         self._read = 0  # how much of what was given to anyone it has seen
 
     def _clock(self) -> float:
@@ -65,7 +66,7 @@ class Crowd:
 
     def ask_again(self) -> None:
         """Take what was given out when the answer was lost, if one was."""
-        while self._since is not None:
+        while self._store.memory()["unheard"]:
             with contextlib.suppress(OperationError, UncertainOutcomeError):
                 self._take()
 
@@ -94,19 +95,21 @@ class Crowd:
         else:
             args["in_seconds"] = self._chance.randint(1, 900)
         self._tell(added=self._ops.add(args).text)
+        self.added += 1
 
     def _take(self) -> None:
-        asked = self._clock()
+        known, now = self._store.memory(), self._clock()
         try:
-            given: list[Due] = self._store.give_out(self._since)
+            given = self._store.look(now, now)
         except UncertainOutcomeError:
-            self._since = asked if self._since is None else self._since
+            self._store.remember({**known, "unheard": True})  # as `take_due` does
             raise
         with (self._folder / "given").open("a", encoding="utf-8") as shared:
             for due in given:
                 shared.write(json.dumps(asdict(due.job)) + "\n")
-                self._tell(given=[due.job.id, due.job.next], again=self._since is not None)
-        self._since = None
+                # Its first look also gives what others hold, as after a new start.
+                again = known["first"] or known["unheard"]
+                self._tell(given=[due.job.id, due.job.next], again=again)
 
     def _begin(self) -> None:
         """Begin what anyone was given, as if a second one held it as well."""
@@ -122,6 +125,7 @@ class Crowd:
                 job = job_of(json.loads(line))
                 begun = self._store.begin(job)
                 self._tell(begin=[job.id, job.next], begun=begun)
+                self.begun += begun is True
 
     def _cancel(self) -> None:
         jobs = self._store.jobs()
@@ -150,7 +154,10 @@ def _main(side: str, folder: str, seed: str, seconds: str, program: str, *more: 
                         os.kill(pid, signal.SIGKILL)
 
         threading.Thread(target=kill, daemon=True).start()
-    while time.monotonic() < until:
+    # On a busy PC one may need longer until it had a turn.
+    while (now := time.monotonic()) < until or (
+        now < until + LONGER_S and not (crowd.added and crowd.begun)
+    ):
         crowd.step()
     time.sleep(0.5)  # nobody is killed any more
     crowd.ask_again()

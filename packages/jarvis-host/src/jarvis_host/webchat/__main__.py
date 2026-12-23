@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from jarvis import config, logfiles
 from jarvis.logline import event, ms_since
-from jarvis_host import enginelink, hostprogram, services, stratalog
+from jarvis_host import enginelink, services, stratalog
 from jarvis_host.app import strata_model, switched_off
 from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.settingscheck import compare_in_background
@@ -287,6 +287,8 @@ def listener(
     port: int, site: Site, tls: tuple[Path, Path] | None, settings: WebchatConfig
 ) -> Listener:
     """Bind the address, for the server the settings choose."""
+    # Before anyone asks: HTML that comes to the artifacts from now on is no page (ADR 0085).
+    site.artifact_store().prepare()
     if settings.server == "rust":
         path = front.program(settings)
         try:
@@ -337,31 +339,14 @@ def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
         event(LOG, "web.runs.resumed", "Requests a restart cut go on", runs=resumed)
 
 
-def with_engine(
-    sandbox: Sandbox,
-    settings: WebchatConfig,
-    store: AuthStore,
-    tools: ToolsConfig,
-) -> Sandbox | EngineSandbox:
-    """Let the Rust engine answer whom `[webchat]` names; without a usable one, Python answers."""
-    others: set[str] = set()
-    for account in settings.engine_accounts:
-        try:
-            found = store.profiles_of(account)
-        except ValueError:
-            found = []
-        if not found:
-            LOG.warning("[webchat] engine_accounts names an account that has not signed in.")
-        others.update(found)
-    path = enginelink.program(settings.engine_program)
-    why = enginelink.problem(path)
-    if settings.engine == "python" and not others and why:
-        return sandbox  # with a usable engine, a request it began before a restart goes on
-    if why:
-        why = hostprogram.nameless(why, path)
-        LOG.error("The Rust engine does not answer: %s. The Python worker does.", why)
-        return sandbox
-    return EngineSandbox(sandbox, path, settings.engine, frozenset(others), tools=tools)
+def with_engine(sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig) -> EngineSandbox:
+    """Return what answers requests. Without a usable engine the server starts all the same.
+
+    The chat then says that it is under maintenance, until the program is there.
+    """
+    answers = EngineSandbox(sandbox, enginelink.program(settings.engine_program), tools=tools)
+    answers.usable()  # the log says at once why not
+    return answers
 
 
 def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired together here
@@ -390,7 +375,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
     spotify = cfg.spotify.client_id if args.spotify else ""
     if args.spotify and (not spotify or not (discord or google) or disks is None):
         parser.error("--spotify requires isolated profiles, sign-in and a configured Spotify app.")
-    sandbox = (
+    setup = (
         Sandbox(
             disks,
             spotify,
@@ -402,8 +387,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
         if disks
         else None
     )
-    if sandbox is not None:
-        sandbox = with_engine(sandbox, cfg.webchat, store, cfg.tools)
+    sandbox = with_engine(setup, cfg.webchat, cfg.tools) if setup is not None else None
     key = services.read_key(cfg)
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")
@@ -436,6 +420,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
             "" if "web_search" in switched_off(cfg) else cfg.research.searxng_url
         ),
         usage=usage,
+        tools=cfg.tools,
     )
     try:
         bound = listener(args.port, site, tls_pair, cfg.webchat)

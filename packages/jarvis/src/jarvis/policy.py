@@ -7,10 +7,14 @@ decision table is plain data (`decide`), so tests cover it row by row.
 """
 
 import hashlib
+import hmac
 import json
+import secrets
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
+
+from jarvis.redact import TYPING, named_plainly
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -51,6 +55,8 @@ TRUSTED_ORIGINS = frozenset({Origin.SYSTEM, Origin.OWNER_SPEECH, Origin.TOOL_STA
 ON_THE_PC = frozenset(
     {Origin.FILE, Origin.SHELL, Origin.PROCESS, Origin.OS_SKILL, Origin.PLUGIN_SKILL}
 )
+# What a file holds or a command printed: an address in it is given, as one in the owner's words is.
+GIVES_ADDRESSES = frozenset({Origin.FILE, Origin.SHELL})
 
 
 class Classified(Protocol):
@@ -78,8 +84,13 @@ class Decision:
     op_class: OpClass | None
 
 
+_SALT = secrets.token_bytes(32)
+
+
 def action_hash(op_name: str, args: Mapping[str, object]) -> str:
     """Return the identity of one exact action: the operation and its canonical arguments."""
+    if (key := TYPING.get(op_name, "")) in args:  # a digest of a password could be guessed from
+        args = {**args, key: hmac.digest(_SALT, str(args[key]).encode(), "sha256").hex()}
     canonical = json.dumps({"op": op_name, "args": args}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -93,7 +104,8 @@ def effective_class(op: Classified, overrides: Mapping[str, str]) -> OpClass:
 def decide(op: Classified | None, name: str, overrides: Mapping[str, str]) -> Decision:
     """Decide whether a validated tool call may run or is refused: off, or unknown."""
     if op is None:
-        return Decision(Verdict.DENY, f"unknown operation {name!r}", None)
+        named = f" {name!r}" if named_plainly(name) else ""  # it goes into the audit log
+        return Decision(Verdict.DENY, f"unknown operation{named}", None)
     cls = effective_class(op, overrides)
     verdict = Verdict.RUN if cls is OpClass.SAFE else Verdict.DENY
     return Decision(verdict, f"class {cls.value}", cls)

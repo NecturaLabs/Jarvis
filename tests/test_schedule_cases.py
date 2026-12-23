@@ -17,6 +17,7 @@ from jarvis.operations import ArgumentError
 from jarvis_host.schedule import (
     Due,
     Job,
+    earliest,
     following,
     missed_words,
     plan,
@@ -82,6 +83,13 @@ def test_a_job_is_due_again(case: dict[str, Any]) -> None:
     job = _job({**case["job"], "next": _epoch(case["job"]["next"])})
     expected = None if case["next"] is None else _epoch(case["next"])
     assert following(job, _epoch(case["after"])) == expected
+
+
+@pytest.mark.usefixtures("zone")
+@pytest.mark.parametrize("case", CASES["earliest"], ids=_named)
+def test_a_job_comes_sooner_than_a_wrong_clock_said(case: dict[str, Any]) -> None:
+    job = _job({**case["job"], "next": _epoch(case["job"]["next"])})
+    assert earliest(job, _epoch(case["after"])) == _epoch(case["next"])
 
 
 @pytest.mark.usefixtures("zone")

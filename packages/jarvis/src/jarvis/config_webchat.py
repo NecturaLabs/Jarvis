@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict
 
 
 def whole_path(value: str) -> str:
@@ -28,15 +28,11 @@ class WebchatConfig(BaseModel):
 
     Empty `program`: the one built in the checkout's `host-rs/`.
 
-    `engine` is what answers a request: the Rust engine or the Python worker. The accounts in
-    `engine_accounts` (a Google email or Discord ID, as for a tier) get the other one. Empty
-    `engine_program`: the one built in the checkout's `cli-rs/`.
+    `engine_program` answers the requests. Empty: the one built in the checkout's `cli-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     server: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
-    engine: Literal["python", "rust"] = "rust"
-    engine_accounts: list[str] = Field(default_factory=list)
     engine_program: Annotated[str, AfterValidator(whole_path)] = ""

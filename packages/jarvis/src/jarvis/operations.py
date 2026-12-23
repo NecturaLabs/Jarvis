@@ -2,22 +2,25 @@
 
 import json
 import math
+import os
 import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import starmap
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
-from jarvis.contract import LIMITS
+from jarvis.contract import LIMITS, TEXTS
 from jarvis.grounding import MAX_KEPT, plain, taken_from
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import Origin
+from jarvis.redact import named_plainly
 from jarvis.toolgroups import CORE, CORE_NAME, GROUPS, ToolGroup
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterable
+    from collections.abc import Callable, Collection, Generator, Iterable, Mapping
     from fractions import Fraction
 
     from jarvis.pictures import Picture
@@ -40,6 +43,7 @@ _PROGRESS_ARG = {
     "description": "Said aloud as it runs",
 }
 MAX_INTEGER = 2**31 - 1
+_SAID: Final = TEXTS["argument"]
 # The agent's `<data origin="…">` and `</data>` around outside text, at the longest origin's name.
 DATA_WRAP_CHARS = len('<data origin=""></data>') + max(len(origin.value) for origin in Origin)
 
@@ -47,6 +51,12 @@ DATA_WRAP_CHARS = len('<data origin=""></data>') + max(len(origin.value) for ori
 def inert(text: str) -> str:
     """Return outside text with its angle brackets spelled out, so it cannot close its wrapper."""
     return text.replace("<", "&lt;").replace(">", "&gt;")
+
+
+def reached(result: Result, body: str) -> bool:
+    """Return whether the model got all of a result: never when only its start is in `body`."""
+    data = inert(result.text)
+    return body == data or body.startswith(f'<data origin="{result.origin.value}">{data}</data>')
 
 
 def one_line(text: str) -> str:
@@ -151,11 +161,32 @@ class FileReference(NamedTuple):
     spelling: str = ""
 
 
+def _place(path: str, root: str) -> str:
+    """Return where a write to `path` lands, "" when that cannot be told.
+
+    As the file tools find it (`Boundary`): a path without a folder is in Jarvis's own, `root`, and
+    links are followed.
+    """
+    try:
+        named = Path(path.strip()).expanduser()
+        return os.path.realpath(Path(root, named)) if root or named.is_absolute() else ""
+    except OSError, RuntimeError, ValueError:  # another user's home, or no path at all
+        return ""
+
+
+def _project(place: str, root: str) -> tuple[str, ...]:
+    """Return the folder just inside `root` that holds `place`, or `root` itself; () outside it."""
+    path = Path(place)
+    if not root or not place or ".." in path.parts or not path.is_relative_to(root):
+        return ()
+    return (root, *path.relative_to(root).parts[:-1][:1])
+
+
 class Heard(NamedTuple):
     """Outside text a request read, kept to tell a target the owner named from one a page wrote.
 
-    `listing` is set for a listing of paths on the PC (`list_dir`, `search_files`): a `path`
-    argument one of them printed is not compared with that listing's own text.
+    `listing` is set for what prints paths on the PC (`list_dir`, `search_files`, the heading of a
+    file read): `entries` are the paths Jarvis printed itself, `prose` the text besides them.
     """
 
     origin: str
@@ -163,6 +194,24 @@ class Heard(NamedTuple):
     listing: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
+
+    def besides(self, path: str) -> str:
+        """Return the text a `path` that a listing printed is compared with.
+
+        Never the names in the listing, nothing of a file about itself, and nothing of the files of
+        a project in Jarvis's own folder about another of it: a command may change those as well.
+        """
+        if not self.listing:
+            return self.text
+        root = self.entries[0].namespace if self.entries else ""
+        place = _place(path, root)
+        itself = bool(self.entries) and all(
+            (place and place == ref.path) or (ref.source == "read_file" and path == ref.spelling)
+            for ref in self.entries
+        )
+        project = _project(place, root)
+        shared = project and all(_project(ref.path, root) == project for ref in self.entries)
+        return "" if itself or shared else self.prose
 
     def mentions_path(self, root: str, target: str, relative: str) -> bool:
         """Keep both representations of outside data, excluding only the target's own label."""
@@ -220,7 +269,7 @@ class Request:
     `told` holds what an operation already told the model in this request, so it can answer the
     same again without the work (`memory_search` of an empty store).
     `heard_text` is the outside text the request read, as the model read it, with the origin of
-    each (at most `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell
+    each (at most `keeps` characters, the newest), kept in memory for the gate to tell
     a target the owner named from one a page wrote (ADR 0042); never logged or saved, and left out
     of its repr. `printed` holds the paths the listings it read printed. `before` holds the calls
     (arguments as made) that ran before any outside text came into the request, by tool, so a call
@@ -241,6 +290,7 @@ class Request:
     noted: str = ""
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
+    tell: Callable[[str], None] = field(default=lambda _words: None)  # given what is `added`
     sandboxed: bool = False  # heard in PC audio, run as the owner's by a contained operation
     said: str = field(default="", repr=False)  # what a request heard in PC audio said (ADR 0043)
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
@@ -251,6 +301,7 @@ class Request:
     refused: dict[str, int] = field(default_factory=dict[str, int])
     told: set[str] = field(default_factory=set[str])
     lost_sources: set[str] = field(default_factory=set, repr=False)
+    keeps: int = MAX_KEPT
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
     inspections: dict[str, tuple[str, int, int]] = field(default_factory=dict, repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)
@@ -387,12 +438,12 @@ class Request:
             self.first_outside.append(origin)
         if text:
             self.heard_text.append(
-                Heard(origin, text[:MAX_KEPT], printed is not None, entries, prose[:MAX_KEPT])
+                Heard(origin, text[: self.keeps], printed is not None, entries, prose[: self.keeps])
             )
             kept = sum(len(heard.text) for heard in self.heard_text)
-            if len(text) > MAX_KEPT:
+            if len(text) > self.keeps:
                 self.lost_sources.add(origin)
-            while kept > MAX_KEPT and len(self.heard_text) > 1:
+            while kept > self.keeps and len(self.heard_text) > 1:
                 removed = self.heard_text.pop(0)
                 self.lost_sources.add(removed.origin)
                 kept -= len(removed.text)
@@ -408,6 +459,7 @@ class Request:
         """Note words the owner typed into the request while it ran, as their own."""
         self.steered.append(words)
         self.sources.give(words)
+        self.tell(words)
 
     def take_over(self, heard: str, *, pc_overlap: bool) -> None:
         """Make a request PC audio began the owner's: the owner spoke over it (ADR 0008).
@@ -500,8 +552,13 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
     delegated: bool = False,
     pc_overlap: bool = False,
     said: str = "",
+    tell: Callable[[str], None] = lambda _words: None,
+    keeps: int = MAX_KEPT,
 ) -> Generator[Request]:
-    """Mark everything run inside as part of one new request; `words` are the owner's own."""
+    """Mark everything run inside as part of one new request; `words` are the owner's own.
+
+    `tell` is given those the owner adds while it runs. `keeps` is how much outside text it keeps.
+    """
     request = Request(
         foreign,
         typed=words,
@@ -514,6 +571,8 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
         noted=noted,
         delegated=delegated,
         pc_overlap=pc_overlap,
+        tell=tell,
+        keeps=keeps,
     )
     with handling(request):
         yield request
@@ -590,7 +649,7 @@ class Result:
     groups: tuple[str, ...] = ()
     look: Picture | None = None
     looks: tuple[Picture, ...] = ()
-    delivered: Callable[[str], None] | None = None
+    delivered: Callable[[str], object] | None = None
     note: str = ""
     uncertain: bool = False
     entries: tuple[FileReference, ...] = ()
@@ -619,10 +678,11 @@ class Operation:
     current" binds the exact target the audit log records.
     `shortcuts` are the phrasings that mean this operation without the model's help.
     `hashed` names the arguments the audit log keeps only as a SHA-256 and a length, never as
-    text. `verbatim` names the string arguments kept exactly as written, not trimmed: file text,
-    whose leading spaces and line breaks matter. With `audit_text=False` the audit log keeps a
-    result's text only as a SHA-256 and a length (a shell command's output can hold anything the
-    owner's user can read).
+    text. `withheld` names more of them for one call: an address with a secret in it. `kept_text`
+    returns a result's text as the log may hold it. `verbatim` names the string arguments kept
+    exactly as written, not trimmed: file text, whose leading spaces and line breaks matter. With
+    `audit_text=False` the audit log keeps a result's text only as a SHA-256 and a length (a shell
+    command's output can hold anything the owner's user can read).
     `clamped` names the number arguments that are amounts: a value past either end of its range
     is brought to that end instead of refused (a volume of 200 is the most, 100). Never a number
     that picks something (an id, a PID, a listed number): the nearest one is another thing.
@@ -663,7 +723,8 @@ class Operation:
     name, a text to keep): once outside text is in the request, a call is refused when one of
     them was taken from that text and is not the owner's own (`grounding.taken_from`, ADR 0042).
     None, the default, is every string argument that is not a choice from a fixed list (`enum`)
-    or the work itself (`verbatim`, file text); `()` names none.
+    or the work itself (`verbatim`, file text); `()` names none. `unsteered` says that this call
+    acts where outside text may name them, as in a preview of what the owner builds.
     """
 
     name: str
@@ -675,6 +736,8 @@ class Operation:
     prepare: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     shortcuts: tuple[Shortcut, ...] = ()
     hashed: frozenset[str] = frozenset()
+    withheld: Callable[[Mapping[str, Any]], Collection[str]] | None = None
+    kept_text: Callable[[str], str] | None = None
     verbatim: frozenset[str] = frozenset()
     clamped: frozenset[str] = frozenset()
     audit_text: bool = True
@@ -699,6 +762,7 @@ class Operation:
     # request is not run and the model is pointed to them (`FOUND_ABOVE`); a second time, it runs.
     looks_for: Callable[[dict[str, Any]], str] | None = None
     targets: tuple[str, ...] | None = None
+    unsteered: Callable[[dict[str, Any]], bool] | None = None
     refresh: Callable[[dict[str, Any]], bool] | None = None
 
     @property
@@ -767,7 +831,7 @@ _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: bool = False) -> str:
     if not isinstance(value, str):
-        raise ArgumentError(f"{name} must be a string")
+        raise ArgumentError(_SAID["text"].format(name=name))
     if _LONE_SURROGATE.search(value):  # half a UTF-16 pair: it cannot be written, sent or shown
         raise ArgumentError(
             f"{name} holds a broken character: write an emoji whole, or leave it out"
@@ -775,13 +839,13 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
     text = value if verbatim else value.strip()
     least = spec.get("minLength", 0)
     if not text.strip() and least > 0:
-        raise ArgumentError(f"{name} must not be empty")
+        raise ArgumentError(_SAID["empty"].format(name=name))
     if len(text) < least:
-        raise ArgumentError(f"{name} must be at least {least} characters")
+        raise ArgumentError(_SAID["short"].format(name=name, least=least))
     if len(text) > (most := spec.get("maxLength", MAX_STRING)):
-        raise ArgumentError(f"{name} is too long: at most {most} characters")
+        raise ArgumentError(_SAID["long"].format(name=name, most=most))
     if "enum" in spec and text not in spec["enum"]:
-        raise ArgumentError(f"{name} must be one of {spec['enum']}")
+        raise ArgumentError(_SAID["one_of"].format(name=name, values=spec["enum"]))
     if "pattern" in spec and not re.fullmatch(spec["pattern"], text):
         raise ArgumentError(f"{name} must match the pattern {spec['pattern']}")
     return text
@@ -789,9 +853,9 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
 
 def _check_integer(name: str, spec: dict[str, Any], value: object, *, clamp: bool = False) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ArgumentError(f"{name} must be an integer")
+        raise ArgumentError(_SAID["whole"].format(name=name))
     if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
-        raise ArgumentError(f"{name} must be an integer")
+        raise ArgumentError(_SAID["whole"].format(name=name))
     number = int(value)
     low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
     if clamp:
@@ -863,7 +927,7 @@ def _check_value(name: str, spec: dict[str, Any], value: object) -> object:
         return _check_number(name, spec, value)
     if kind == "boolean":
         if not isinstance(value, bool):
-            raise ArgumentError(f"{name} must be true or false")
+            raise ArgumentError(_SAID["yes_no"].format(name=name))
         return value
     if kind == "array":
         return _check_array(name, spec, value)
@@ -883,7 +947,7 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
             a value of the wrong type or range (a `clamped` number out of range is brought in).
     """
     if not isinstance(args, dict):
-        raise ArgumentError("arguments must be a JSON object")
+        raise ArgumentError(_SAID["no_object"])
     props: dict[str, dict[str, Any]] = op.parameters.get("properties", {})
     required: list[str] = op.parameters.get("required", [])
     cleaned: dict[str, Any] = {}
@@ -893,7 +957,8 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
         if key not in props:
             # Naming what it takes lets the model fix the call at once, not guess again.
             offered = ", ".join(repr(name) for name in props) or "none"
-            raise ArgumentError(f"unknown argument {key!r} (its arguments: {offered})")
+            named = f" {key!r}" if named_plainly(str(key)) else ""  # not an address, for the log
+            raise ArgumentError(_SAID["unknown"].format(name=named, offered=offered))
         kind = props[key].get("type")
         if key in op.verbatim and kind == "string":
             cleaned[key] = _check_string(key, props[key], value, verbatim=True)
@@ -905,7 +970,7 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
             cleaned[key] = _check_value(key, props[key], value)
     missing = [key for key in required if key not in cleaned]
     if missing:
-        raise ArgumentError(f"missing argument(s): {', '.join(missing)}")
+        raise ArgumentError(_SAID["missing"].format(names=", ".join(missing)))
     for key, spec in props.items():
         if key not in cleaned and "default" in spec:
             cleaned[key] = spec["default"]
@@ -915,22 +980,27 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
 class Registry:
     """The operations offered to the model; anything else is refused."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - what is told to them, by keyword
         self,
         ops: Iterable[Operation],
         *,
         resets: Iterable[Callable[[], None]] = (),
         leaves: Iterable[Callable[[], None]] = (),
+        heard: Iterable[Callable[[str], None]] = (),
+        gave: Iterable[Callable[[str], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
-        `leaves` end what they keep running once Jarvis leaves the mode they belong to.
+        `leaves` end what they keep running once Jarvis leaves the mode they belong to. `heard` are
+        told the owner's own words of each request, and `gave` what files and commands gave.
         """
         super().__init__()
         self.web_root = ""
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
+        self._heard = tuple(heard)
+        self._gave = tuple(gave)
         self._index(ops, groups)
 
     def _index(self, ops: Iterable[Operation], groups: tuple[ToolGroup, ...]) -> None:
@@ -947,6 +1017,16 @@ class Registry:
         """Make the operations forget what they keep from the conversation (search results)."""
         for reset in self._resets:
             reset()
+
+    def heard(self, words: str) -> None:
+        """Tell the operations words the owner said or typed, also when none of them is called."""
+        for hears in self._heard:
+            hears(words)
+
+    def gave(self, text: str) -> None:
+        """Tell the operations what a file or a command gave."""
+        for hears in self._gave:
+            hears(text)
 
     def leave(self) -> None:
         """End what the operations keep running: Jarvis left their mode (a dev server)."""
@@ -968,7 +1048,14 @@ class Registry:
         return self._copy(kept)
 
     def _copy(self, ops: Iterable[Operation], web_root: str = "") -> Registry:
-        copied = Registry(ops, resets=self._resets, leaves=self._leaves, groups=self._groups)
+        copied = Registry(
+            ops,
+            resets=self._resets,
+            leaves=self._leaves,
+            heard=self._heard,
+            gave=self._gave,
+            groups=self._groups,
+        )
         copied.web_root = web_root or self.web_root
         return copied
 

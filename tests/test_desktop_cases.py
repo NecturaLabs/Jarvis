@@ -3,6 +3,7 @@
 
 import contextlib
 import json
+import re
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, override
@@ -20,7 +21,7 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc import crashrisk, hyprland
+from jarvis_host.pc import apps, crashrisk, hyprland
 from jarvis_host.pc.apps import AppOps, PageOps
 from jarvis_host.pc.crashrisk import may_be_game
 from jarvis_host.pc.desktopapps import installed_apps, program_is_game
@@ -250,6 +251,13 @@ def test_programs_are_opened_as_the_cases_say(
 ) -> None:
     ops, spawns = _apps(group, tmp_path, monkeypatch, installed=case["installed"])
     ran = _by_turns(case, monkeypatch)
+    marks: list[str] = []
+
+    def carries(pid: int, mark: str) -> bool:
+        marks.append(mark)
+        return pid == case.get("ours")
+
+    monkeypatch.setattr(apps, "carries", carries)
     args = {"app": case["app"]} | ({} if case["where"] is None else {"where": case["where"]})
     foreign = case["foreign"]
 
@@ -269,7 +277,8 @@ def test_programs_are_opened_as_the_cases_say(
             }
 
     assert answer == case["answer"]
-    assert ran == case["ran"]
+    assert [re.sub(r"(JARVIS_OPENED=)[0-9a-f]{32} ", r"\1MARK ", lua) for lua in ran] == case["ran"]
+    assert all(f"JARVIS_OPENED={mark} " in ran[0] for mark in marks)
 
 
 @pytest.mark.parametrize(("url", "why"), CASES["urls"])

@@ -39,6 +39,7 @@ from jarvis.agent.turn import (
     kept_work,
 )
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args
+from jarvis.grounding import MAX_HEARD, MAX_KEPT
 from jarvis.jsonutil import objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import NOTED, STEERED, Turn
@@ -66,9 +67,12 @@ def _carried(turn: TurnState, before: TurnState | None, web_cap: int) -> None:
     puts the actions after it behind a yes. The words typed into it come along; they were
     audited and counted as the owner's own the first time. What it called and looked up is
     remembered with the request, though the new mode's model starts its own calls afresh.
+    A request that PC audio began and the owner took over stays the owner's.
     """
     if before is None:
         return
+    turn.foreign = turn.foreign and before.foreign
+    turn.pc_words += before.pc_words[1:]  # the first are the request's own, which it has
     if web_cap:
         _carry_files(turn, before, web_cap)
     turn.earlier = [*before.earlier, *before.actions]
@@ -243,7 +247,9 @@ class Agent(AgentSteps):
                 noted=noted,
                 hushed=hooks.hushed,
                 making_sound=hooks.making_sound,
+                tell=self._told,
                 pc_overlap=bool(hooks.pc_overlap) and not foreign,
+                keeps=MAX_KEPT if self._registry.web_root else MAX_HEARD,
             ) as request,
             self._audit.watching(hooks.recorded),
         ):

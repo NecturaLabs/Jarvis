@@ -256,14 +256,15 @@ def is_one_word(url: str) -> bool:
     return url.isprintable() and not any(char.isspace() for char in url)
 
 
-def canonical(url: str) -> str:
+def canonical(url: str, *, fragment: bool = False) -> str:
     """Return `url` with the spellings that name one resource written one way.
 
     Only what cannot change which page is asked for or carry anything to it: the scheme and
     host in lower case, a default port left out, no fragment (never sent), a trailing slash
     after a path left out, and percent-escapes in capitals with those of plain characters
     undone. The query stays as it is, and an address with a user name or password stays whole,
-    so it only equals itself.
+    so it only equals itself. With `fragment` that is kept too: it is not sent, but the page's
+    scripts read it.
     """
     try:
         parts = urlsplit(url)
@@ -278,19 +279,30 @@ def canonical(url: str) -> str:
         netloc += f":{port}"
     path = _spelled(parts.path).rstrip("/") or "/"
     query = f"?{_spelled(parts.query)}" if parts.query else ""
-    return f"{scheme}://{netloc}{path}{query}"
+    kept = f"#{_spelled(parts.fragment)}" if fragment and parts.fragment else ""
+    return f"{scheme}://{netloc}{path}{query}{kept}"
+
+
+_WRITTEN_HOST = re.compile(
+    r"https?://([a-z0-9._-]+)(?::[0-9]*)?(?:[/?#].*)?", re.IGNORECASE | re.DOTALL | re.ASCII
+)
 
 
 def site_of(url: str) -> str:
     """Return the host `url` reaches, as one spelling of its site, or "" when it has none.
 
     IDNA-decoded as the request itself sends it, so `xn--` and Unicode names and the ideographic
-    and fullwidth dots are one site, in lower case and without a fully qualified name's dot.
+    and fullwidth dots are one site, in lower case and without a fully qualified name's dot. A
+    browser opens names that cannot be decoded (`xn--n3h`), which stay as it writes them: "" would
+    make one site of them all. "" is no site, so it is never the same as another.
     """
     try:
         return httpx.URL(url).host.rstrip(".")
-    except httpx.InvalidURL, ValueError, TypeError:
+    except TypeError:
         return ""
+    except httpx.InvalidURL, ValueError:
+        written = _WRITTEN_HOST.fullmatch(url)
+        return written[1].lower().rstrip(".") if written else ""
 
 
 def check_url(url: str) -> str:
@@ -886,19 +898,29 @@ class PageReader:
         return Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code
 
 
-def public_download(url: str, limit: int, *, cancelled: Callable[[], bool]) -> bytes:
+def public_download(
+    url: str,
+    limit: int,
+    *,
+    cancelled: Callable[[], bool],
+    refuse: Callable[[str], bool] = lambda _url: False,
+) -> bytes:
     """Download a public resource with checked redirects and no cookies.
+
+    A redirect to an address `refuse` is true for is not followed. What it raises comes through.
 
     Raises:
         PageError: interrupted, too large or unavailable.
     """
     try:
-        return _public_file(url, limit, cancelled)
+        return _public_file(url, limit, cancelled, refuse)
     except httpx.HTTPError, ValueError:
         raise PageError("Download unavailable.") from None
 
 
-def _public_file(url: str, limit: int, cancelled: Callable[[], bool]) -> bytes:
+def _public_file(
+    url: str, limit: int, cancelled: Callable[[], bool], refuse: Callable[[str], bool]
+) -> bytes:
     with guard.public_client() as client:
         for _ in range(MAX_REDIRECTS + 1):
             if cancelled():
@@ -906,7 +928,9 @@ def _public_file(url: str, limit: int, cancelled: Callable[[], bool]) -> bytes:
             client.cookies.clear()
             with client.stream("GET", check_url(url)) as response:
                 if response.is_redirect and "location" in response.headers:
-                    url = urljoin(url, response.headers["location"])
+                    url = check_url(urljoin(url, response.headers["location"]))
+                    if refuse(url):
+                        raise PageError(REFUSED_EARLIER)
                     continue
                 response.raise_for_status()
                 return guard.read_capped(response, limit)

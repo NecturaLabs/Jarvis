@@ -6,15 +6,17 @@
 use std::{
     collections::HashMap,
     fs::{self, Permissions},
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{MetadataExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use jarvis_schedule::tools::call;
 use jarvis_system::{folder::Private, until::Until};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
+
+const ZONE: &str = "Europe/London";
 
 fn epoch(moment: &Value) -> f64 {
     let moment: Timestamp = moment.as_str().unwrap().parse().unwrap();
@@ -26,28 +28,43 @@ fn owner() -> Value {
     json!({"foreign": false, "scheduled": false, "overlap": false, "outside": []})
 }
 
+/// What the voice service knows besides the file when it starts.
+fn nothing_known() -> Value {
+    json!({
+        "first": true, "unheard": false, "apart": null, "lost": false, "copied": null,
+        "left": [], "unnoted": [], "looked_at": [],
+    })
+}
+
 struct Story {
     file: PathBuf,
-    given: HashMap<i64, Value>,
+    /// Python has it and sends it with each call, as the program keeps nothing.
+    memory: Value,
+    /// Each job as it was given out, every time.
+    given: HashMap<i64, Vec<Value>>,
 }
 
 impl Story {
     /// Does one call, with the answer or why there is none.
-    fn ask(&self, name: &str, args: Value, step: &Value) -> Result<Value, Value> {
+    fn ask(&mut self, name: &str, args: Value, step: &Value) -> Result<Value, Value> {
         let mut caller = owner();
         for (what, value) in step["by"].as_object().into_iter().flatten() {
             caller[what] = value.clone();
         }
+        let now = epoch(&step["at"]);
         let setting = json!({
             "file": self.file,
             "until": Until::after(Duration::from_secs(5)),
-            "now": epoch(&step["at"]),
+            "now": now,
+            "steady": now - step["ahead"].as_f64().unwrap_or(0.0),
             "twelve_hour": true,
             "voice": step.get("voice").is_none_or(|voice| voice == true),
             "caller": caller,
+            "memory": self.memory,
         });
-        let zone = TimeZone::get("Europe/London").unwrap();
+        let zone = TimeZone::get(ZONE).unwrap();
         let mut answer = call(name, args, setting, &zone).unwrap();
+        self.memory = answer["memory"].take();
         match answer.get_mut("failed") {
             Some(why) => Err(why.take()),
             None => Ok(answer["done"].take()),
@@ -56,7 +73,11 @@ impl Story {
 
     fn step(&mut self, step: &Value) -> Result<Value, Value> {
         let id = json!({"id": step["id"]});
-        let job = || self.given[&step["job"].as_i64().unwrap()].clone();
+        let job = |given: &HashMap<i64, Vec<Value>>| {
+            let back = if step["earlier"] == true { 1 } else { 0 };
+            let given = &given[&step["job"].as_i64().unwrap()];
+            given[given.len() - 1 - back].clone()
+        };
         let tool = |mut said: Value| {
             let is_models = said["is_models"] == true;
             json!({
@@ -67,6 +88,10 @@ impl Story {
             })
         };
         match step["do"].as_str().unwrap() {
+            "start" => {
+                self.memory = nothing_known();
+                Ok(Value::Null)
+            }
             "add" => self
                 .ask("schedule_add", step["args"].clone(), step)
                 .map(tool),
@@ -79,49 +104,54 @@ impl Story {
                 .ask("schedule_cancel_summary", id, step)
                 .map(|said| said["text"].clone()),
             "take" => {
-                let since = step.get("since").map(epoch);
-                let taken = self.ask("schedule_take", json!({"since": since}), step)?;
+                if step["unheard"] == true {
+                    self.memory["unheard"] = json!(true);
+                }
+                let taken = self.ask("schedule_take", json!({}), step)?;
                 let due = taken["due"].as_array().unwrap().iter();
                 let due = due.map(|due| {
                     let id = due["job"]["id"].as_i64().unwrap();
-                    self.given.insert(id, due["job"].clone());
+                    self.given.entry(id).or_default().push(due["job"].clone());
                     json!(format!("{id} {}", due["late_s"].as_f64().unwrap()))
                 });
                 Ok(due.collect())
             }
-            "begin" => self
-                .ask("schedule_begin", json!({"job": job()}), step)
-                .map(|said| said["begun"].clone()),
+            "begin" => {
+                let args = json!({"job": job(&self.given)});
+                self.ask("schedule_begin", args, step)
+                    .map(|said| said["begun"].clone())
+            }
             _ => {
-                let args = json!({"job": job(), "outcome": step["outcome"]});
+                let args = json!({"job": job(&self.given), "outcome": step["outcome"]});
                 self.ask("schedule_note", args, step).map(|_| Value::Null)
             }
         }
     }
+}
 
-    /// The numbers of the jobs in the file, and what became of each, as the stories write it.
-    fn kept(&self) -> String {
-        let kept: Value = serde_json::from_str(&fs::read_to_string(&self.file).unwrap()).unwrap();
-        let mut jobs = kept["jobs"].as_array().unwrap().clone();
-        jobs.sort_by(|one, other| {
-            let next = |job: &Value| job["next"].as_f64().unwrap();
-            next(one).total_cmp(&next(other))
-        });
-        let jobs: Vec<_> = jobs.iter().map(|job| job["id"].to_string()).collect();
-        let ran = kept["results"].as_array().unwrap().iter();
-        let ran =
-            ran.map(|ran| format!("{} {}", ran["job"]["id"], ran["outcome"].as_str().unwrap()));
-        format!(
-            "{} | {}",
-            jobs.join(", "),
-            ran.collect::<Vec<_>>().join(", ")
-        )
-    }
+/// Each job in the file and when it comes, and what became of each, as the stories write it.
+fn kept(file: &[u8]) -> String {
+    let kept: Value = serde_json::from_slice(file).unwrap();
+    let zone = TimeZone::get(ZONE).unwrap();
+    let jobs = kept["jobs"].as_array().unwrap().iter().map(|job| {
+        let next = SignedDuration::from_secs_f64(job["next"].as_f64().unwrap());
+        let next = Timestamp::from_duration(next).unwrap();
+        let next = next
+            .to_zoned_datetime(zone.clone())
+            .strftime("%m-%d %H:%M:%S");
+        format!("{} {next}", job["id"])
+    });
+    let ran = kept["results"].as_array().unwrap().iter();
+    let ran = ran.map(|ran| format!("{} {}", ran["job"]["id"], ran["outcome"].as_str().unwrap()));
+    let (jobs, ran): (Vec<_>, Vec<_>) = (jobs.collect(), ran.collect());
+    format!("{} | {}", jobs.join(", "), ran.join(", "))
 }
 
 fn put(file: &Path, step: &Value) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, step["file"].as_str().unwrap()).unwrap();
+    if let Some(text) = step["file"].as_str() {
+        fs::write(file, text).unwrap();
+    }
     let mode = step["mode"].as_str().unwrap_or("600");
     let mode = u32::from_str_radix(mode, 8).unwrap();
     fs::set_permissions(file, Permissions::from_mode(mode)).unwrap();
@@ -135,26 +165,28 @@ fn a_story_goes_as_told() {
         let folder = Private::new(&std::env::temp_dir(), "jarvis-schedule-").unwrap();
         let mut story = Story {
             file: folder.path().join("state/schedule.json"),
+            memory: nothing_known(),
             given: HashMap::new(),
         };
-        let mut is_ours = false;
         for step in case["steps"].as_array().unwrap() {
             let told = format!("{}: {} {}", case["about"], step["do"], step["at"]);
-            if step.get("file").is_some() {
+            if step.get("file").or(step.get("mode")).is_some() {
                 put(&story.file, step);
             }
-            let before = fs::read(&story.file).ok();
+            let read = |file: &Path| fs::read(file).unwrap_or_default();
+            let before = read(&story.file);
             match story.step(step) {
                 Ok(done) => assert_eq!(done, step["done"], "{told}"),
-                Err(why) => assert_eq!(why, step["failed"], "{told}"),
+                // Python's own words for a file that it cannot write are only for the log.
+                Err(why) => assert!(
+                    step.get("failed")
+                        .is_some_and(|said| said.is_null() || *said == why),
+                    "{told}: {why}"
+                ),
             }
-            let after = fs::read(&story.file).ok();
-            is_ours |= before != after;
-            if step["kept"].is_null() {
-                assert_eq!(before, after, "{told}");
-            } else if is_ours && after.is_some() {
-                assert_eq!(story.kept(), step["kept"], "{told}");
-            }
+            let after = read(&story.file);
+            let line = (before != after).then(|| kept(&after));
+            assert_eq!(json!(line), step["kept"], "{told}");
         }
     }
 }
@@ -166,6 +198,7 @@ fn setting(file: &Path, seconds: u64) -> Value {
         "until": Until::after(Duration::from_secs(seconds)),
         "now": 1_800_000_000.0,
         "caller": owner(),
+        "memory": nothing_known(),
     })
 }
 
@@ -221,4 +254,54 @@ fn nothing_is_changed_once_it_is_too_late_or_where_there_is_no_room() {
     let full = fs::read(&file).unwrap();
     assert!(refused(args, setting(&file, 5)));
     assert_eq!(fs::read(&file).unwrap(), full);
+}
+
+#[test]
+fn a_damaged_file_is_told_of_once_a_new_one_can_be_written() {
+    let folder = Private::new(&std::env::temp_dir(), "jarvis-schedule-").unwrap();
+    let file = folder.path().join("schedule.json");
+    put(&file, &json!({"file": "not json"}));
+    let mut late = setting(&file, 0);
+    for _ in 0..2 {
+        let said = call("schedule_take", json!({}), late.clone(), &TimeZone::UTC).unwrap();
+        assert_eq!(said["is_busy"], true, "{said}");
+        assert_eq!(said["memory"]["lost"], true, "{said}");
+        assert_eq!(said["memory"]["first"], true, "{said}");
+        late["memory"] = said["memory"].clone();
+    }
+    let mut now = setting(&file, 5);
+    now["memory"] = late["memory"].take();
+    let said = call("schedule_take", json!({}), now.clone(), &TimeZone::UTC).unwrap();
+    let text = said["done"]["due"][0]["job"]["text"].as_str().unwrap();
+    assert!(text.contains("were damaged"), "{said}");
+    now["memory"] = said["memory"].clone();
+    let said = call("schedule_take", json!({}), now, &TimeZone::UTC).unwrap();
+    assert_eq!(said["done"]["due"], json!([]));
+}
+
+#[test]
+fn a_file_with_a_damaged_entry_is_copied_once() {
+    let folder = Private::new(&std::env::temp_dir(), "jarvis-schedule-").unwrap();
+    let file = folder.path().join("schedule.json");
+    let copies = || {
+        let entries = fs::read_dir(folder.path()).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| name.contains(".bad-")).count()
+    };
+    let mut now = setting(&file, 5);
+    // The write after the copy failed, so the entry is still there at the next look.
+    for (is_copied, count) in [(true, 0), (false, 1)] {
+        put(&file, &json!({"file": r#"{"jobs": [5], "results": []}"#}));
+        let found = fs::metadata(&file).unwrap();
+        let written = found.mtime() * 1_000_000_000 + found.mtime_nsec();
+        let copied = json!([found.ino(), written]);
+        now["memory"]["copied"] = if is_copied {
+            copied.clone()
+        } else {
+            Value::Null
+        };
+        let said = call("schedule_take", json!({}), now.clone(), &TimeZone::UTC).unwrap();
+        assert_eq!(said["memory"]["copied"], copied);
+        assert_eq!(copies(), count);
+    }
 }

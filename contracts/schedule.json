@@ -1,6 +1,6 @@
 {
   "about": "Reminders and scheduled requests: what `jarvis_host/schedule.py` and `host-rs/schedule` share. `{…}` is filled in.",
-  "limits": {"jobs": 50, "text": 200, "in_minutes": 10080, "in_seconds": 3600, "seconds_under": 120, "every_minutes_min": 5, "every_minutes_max": 1440, "late_s": 600, "late_reminder_s": 21600, "says_late_s": 120, "minutes_under": 90, "result_keep_s": 86400, "results": 100, "origin": 32, "wait_s": 5, "wait_due_s": 0.5, "pause_due_s": 10},
+  "limits": {"jobs": 50, "text": 200, "in_minutes": 10080, "in_seconds": 3600, "seconds_under": 120, "every_minutes_min": 5, "every_minutes_max": 1440, "late_s": 600, "late_reminder_s": 21600, "says_late_s": 120, "minutes_under": 90, "result_keep_s": 86400, "results": 100, "origin": 32, "wait_s": 5, "wait_due_s": 0.5, "pause_due_s": 10, "poll_s": 1},
   "actions": ["remind", "do"],
   "repeats": ["none", "daily", "weekdays", "weekends", "weekly", "every"],
   "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
@@ -69,6 +69,7 @@
     "hour": "an hour",
     "hours": "{count} hours",
     "missed": "A scheduled request came too late to run, so it was not done: {text}",
+    "damaged": "The saved reminders and scheduled requests were damaged, so none of them will come. Set the ones you still need again.",
     "unsure_remind": "This reminder may have been missed: {text}",
     "unsure_do": "This scheduled request may not have been done: {text}",
     "request": "(A request you scheduled earlier, due now. The owner may not be there: do it, or say plainly why not; don't ask a question.) {text}"

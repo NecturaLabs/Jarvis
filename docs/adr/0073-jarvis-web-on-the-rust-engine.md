@@ -1,6 +1,6 @@
-# ADR: Answer Jarvis Web with the Rust engine, one account at a time
+# ADR: Answer Jarvis Web with the Rust engine
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-22
 **Amends:** [ADR 0048](0048-webchat-transport-and-egress.md)
 
@@ -23,13 +23,14 @@ then speak the engine's protocol and check every line of it, because the engine 
 Chosen option: 1. The engine can then reach only the workspace and a private folder of its own. Option 2 gives a
 process that reads hostile text the key and the network. Option 3 gives it the server's files.
 
-- `[webchat] engine` is `rust` or `python`. The default was `python` until the engine had done the same tasks as well
-  on the served model (2026-12-22). `engine_accounts` lists the accounts
-  answered by the one `engine` does not name. The server reads both when it starts, and without a usable program the Python worker answers.
-- `webchat/engine.py` decides for each request. A request cut by a restart continues with the program
-  that began it: the engine's checkpoint has its own version, and one is saved before the engine starts. This also
-  holds after switching back to `python`, if the engine's program is still there and matches the checkout.
-  Otherwise the request is reported as interrupted.
+- The engine answers every account since 2026-12-23. Until then a setting chose between it and the Python worker, for
+  everyone or for single accounts, and the engine became the default once it had done the same tasks as well on the
+  served model (2026-12-22).
+- Without a usable program the server starts all the same and tells people that it is under maintenance. It looks
+  again when the program's file changes.
+- A request cut by a restart continues only from a checkpoint of the engine, which has its own version and is saved
+  before the engine starts. Any other is reported as interrupted: nobody can say what it had done, and nothing is to be
+  done twice.
 - The server takes only the messages, tools and limits of a model call. The server alone sets the model,
   the key, the sampling and the request's place in the queue. Before each model call, tool and action it checks the sign-in and the stop again.
 - For each command the server opens a proxy and closes it when the command is over. It keeps the record of
@@ -57,19 +58,20 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 ## Consequences
 
 - **Good:** the key and the network are out of the sandbox, and going back is one setting.
-- **Bad:** while both exist, a change to how requests run has to be made twice or wait for the switch.
+- **Bad:** without a usable engine nobody is answered. An update that cannot get one refuses itself.
 - **Bad:** a request that uses a tool the engine cannot run still starts Python, once.
+- **Bad:** the engine changes a file that only a page or another file named. The worker's file tool refuses that for the
+  rest of a request, but its commands never did: the workspace is the limit
+  ([ADR 0067](0067-the-workspace-is-the-limit.md)). What the user rules out holds for both.
 - The engine's file tools have other names and texts than the Python worker's. On 13 tasks with the served model
   (2026-12-22) that did no harm: all were solved, in 167 seconds against 234 with the worker and 203 in the terminal
   client. In one of four runs of one task the reply was wrong about a file that had never been there.
 
-### What goes with the Python worker
+### The Python worker is gone (2026-12-23)
 
-It stays until the engine has run for a while without trouble. Then these go: `answer` and what only it uses in
-`worker.py`, `Sandbox.reply`, the worker's file and command checks in `proof.py`, `edits.py` and `shell.py`, and the
-settings `engine` and `engine_accounts`. The engine's side still needs from `worker.py` the settings and limits of a request
-(`web_config`), the question about what the user ruled out (`task_check`), `site_complete` and the log and heartbeat of
-`toolhost.py`. It also needs the documents, instructions and sites of `proof.py`.
+With it went the way back to Python: the settings `engine` and `engine_accounts`, which now give a warning in an old
+configuration, and the worker's own file tools and commands. Undoing what a command did to a file went too. The engine
+undoes only its own edits, and tells the model so. `Proof` stays for what the user ruled out and for the tools beside the engine.
 
 ## Related
 

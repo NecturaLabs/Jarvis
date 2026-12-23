@@ -6,12 +6,14 @@ use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 use jarvis_system::until::Until;
 use jarvis_tools_web::text::{one_line, strip};
 use jiff::tz::TimeZone;
+use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    facts::{FACTS, said},
+    facts::{FACTS, said, unread},
     job::{Action, Job},
+    memory::Memory,
     store::{No, Outcome, Ran, Store},
     times::{Asked, plan},
     words::Now,
@@ -44,6 +46,10 @@ struct Setting {
     caller: Option<Caller>,
     /// Seconds since 1970, in a test.
     now: Option<f64>,
+    /// The seconds of the clock that nobody sets, in a test.
+    steady: Option<f64>,
+    /// What Python knows of the jobs besides the file. It gets it back as it is then.
+    memory: Memory,
 }
 
 /// Whose request it is (`jarvis.operations.Request`).
@@ -66,18 +72,13 @@ struct Cancel {
 }
 
 #[derive(Deserialize)]
-struct Take {
-    since: Option<f64>,
-}
-
-#[derive(Deserialize)]
 struct Begin {
-    job: Value,
+    job: Job,
 }
 
 #[derive(Deserialize)]
 struct Note {
-    job: Value,
+    job: Job,
     outcome: Outcome,
 }
 
@@ -109,58 +110,70 @@ pub fn knows(name: &str) -> bool {
 pub fn call(name: &str, args: Value, setting: Value, zone: &TimeZone) -> Option<Value> {
     let setting: Setting = read(setting)?;
     let clock = || setting.now.unwrap_or_else(now);
-    let store = Store {
+    let mut store = Store {
         path: &setting.file,
         until: setting.until,
         clock: &clock,
+        steady: setting.steady.unwrap_or_else(steady),
+        memory: setting.memory.clone(),
     };
     let words = || Now {
         epoch: clock(),
         zone,
         twelve_hour: setting.twelve_hour,
     };
-    match name {
-        "schedule_add" => answer(add(&read(args)?, &setting, &store, &words())),
-        "schedule_list" => answer(list(&store, &words())),
-        "schedule_cancel" => answer(cancel(&read(args)?, &store)),
+    let mut said = match name {
+        "schedule_add" => answer(add(&read(args)?, &setting, &mut store, &words())),
+        "schedule_list" => answer(list(&mut store, &words())),
+        "schedule_cancel" => answer(cancel(&read(args)?, &mut store)),
         "schedule_add_summary" => {
             let is_users = !is_serious(&args, setting.caller.as_ref());
             answer(Ok(json!({"text": add_summary(&args, is_users, &words())})))
         }
-        "schedule_cancel_summary" => {
-            answer(Ok(json!({"text": cancel_summary(&read(args)?, &store)})))
-        }
-        "schedule_take" => {
-            let Take { since } = read(args)?;
-            answer(store.take(zone, since))
-        }
+        "schedule_cancel_summary" => answer(Ok(
+            json!({"text": cancel_summary(&read(args)?, &mut store)}),
+        )),
+        "schedule_take" => answer(store.take(zone)),
         "schedule_begin" => {
             let Begin { job } = read(args)?;
-            let begun = store.begin(&Job::read(&job)?);
-            answer(begun.map(|begun| json!({"begun": begun})))
+            answer(store.begin(&job).map(|begun| json!({"begun": begun})))
         }
         "schedule_note" => {
             let Note { job, outcome } = read(args)?;
-            answer(store.note(&Job::read(&job)?, outcome).map(|()| json!({})))
+            answer(store.note(&job, outcome).map(|()| json!({})))
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    // Also after a failure: what the store learned of the file is true all the same.
+    said["memory"] = json!(store.memory);
+    Some(said)
 }
 
 fn read<T: DeserializeOwned>(value: Value) -> Option<T> {
     serde_json::from_value(value).ok()
 }
 
-fn answer(done: Result<impl Serialize, No>) -> Option<Value> {
-    Some(match done {
+fn answer(done: Result<impl Serialize, No>) -> Value {
+    match done {
         Ok(done) => json!({"done": done}),
-        Err(No(text)) => json!({"failed": text}),
-    })
+        Err(No::Busy) => json!({"failed": format!("{}.", unread("busy")), "is_busy": true}),
+        Err(No::Said(text)) => json!({"failed": text}),
+    }
 }
 
 fn now() -> f64 {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     now.unwrap_or_default().as_secs_f64()
+}
+
+/// The seconds of the clock that also runs while the PC sleeps.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "seconds since the start of the PC"
+)]
+fn steady() -> f64 {
+    let now = clock_gettime(ClockId::Boottime);
+    now.tv_sec as f64 + now.tv_nsec as f64 / 1e9
 }
 
 /// Whether it sets a request that acts later on its own, beside words that are not the user's.
@@ -192,13 +205,14 @@ fn is_models<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
     jobs.any(|job| job.foreign || !job.outside.is_empty())
 }
 
-fn add(args: &Value, setting: &Setting, store: &Store<'_>, now: &Now<'_>) -> Result<Said, No> {
+fn add(args: &Value, setting: &Setting, store: &mut Store<'_>, now: &Now<'_>) -> Result<Said, No> {
     let caller = setting.caller.as_ref();
     let is_users = caller.is_some_and(|by| !(by.foreign || by.overlap || by.scheduled));
     if is_serious(args, caller) && !is_users {
-        return Err(No(format!("{}.", said("not_now", &[]))));
+        return Err(No::Said(format!("{}.", said("not_now", &[]))));
     }
-    let asked = Asked::deserialize(args).map_err(|_| No(said("again", &[("why", "text")])))?;
+    let asked =
+        Asked::deserialize(args).map_err(|_| No::Said(said("again", &[("why", "text")])))?;
     let (foreign, outside) = caller.map_or((false, &[][..]), |by| (by.foreign, &by.outside));
     let job = store.add(&asked, now.zone, foreign, outside)?;
     let when = now.due(&job);
@@ -223,7 +237,7 @@ fn add(args: &Value, setting: &Setting, store: &Store<'_>, now: &Now<'_>) -> Res
     })
 }
 
-fn list(store: &Store<'_>, now: &Now<'_>) -> Result<Said, No> {
+fn list(store: &mut Store<'_>, now: &Now<'_>) -> Result<Said, No> {
     let (jobs, results) = store.listing()?;
     if jobs.is_empty() && results.is_empty() {
         return Ok(Said {
@@ -279,8 +293,8 @@ fn which(id: &str) -> Option<Which> {
     is_number.then(|| id.parse().map_or(Which::None, Which::One))
 }
 
-fn cancel(asked: &Cancel, store: &Store<'_>) -> Result<Said, No> {
-    let which = which(&asked.id).ok_or_else(|| No(said("id", &[])))?;
+fn cancel(asked: &Cancel, store: &mut Store<'_>) -> Result<Said, No> {
+    let which = which(&asked.id).ok_or_else(|| No::Said(said("id", &[])))?;
     let gone = store.cancel(match which {
         Which::All => None,
         Which::One(id) => Some(id),
@@ -327,7 +341,7 @@ fn add_summary(args: &Value, is_users: bool, now: &Now<'_>) -> String {
     said(name, &[("when", &when), ("text", &text), ("whose", whose)])
 }
 
-fn cancel_summary(asked: &Cancel, store: &Store<'_>) -> String {
+fn cancel_summary(asked: &Cancel, store: &mut Store<'_>) -> String {
     let id = strip(&asked.id).to_lowercase();
     if id == "all" {
         return said("will_cancel_all", &[]);

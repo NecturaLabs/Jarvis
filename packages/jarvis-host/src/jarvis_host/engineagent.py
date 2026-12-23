@@ -3,7 +3,7 @@
 The engine asks the model, decides the next step and checks what an answer claims. All that touches
 the PC or the owner stays here: each tool runs in this process, let through by `CallGate` as ever,
 with its audit events, and the conversation, the transcripts and long-term memory are kept as the
-Python agent keeps them. A request heard in PC audio is still answered by the Python agent.
+Python agent keeps them.
 """
 
 from __future__ import annotations
@@ -20,7 +20,10 @@ from jarvis.agent.claims import partial_reply
 from jarvis.agent.constants import (
     CALL_TOO_LONG,
     COLD_LOAD_S,
+    LOST,
+    LOST_AFTER,
     NO_ACTION,
+    NO_ENGINE,
     PRIME_S,
     STOPPED,
     TOO_LONG_ALONE,
@@ -39,7 +42,7 @@ from jarvis.operations import ArgumentError, validate_args
 from jarvis.policy import Origin
 from jarvis_host import enginelink
 from jarvis_host.enginegiven import Work
-from jarvis_host.engineprogram import EngineLostError, EngineProgram
+from jarvis_host.engineprogram import EngineLostError, EngineProgram, NoEngineError
 from jarvis_host.enginerequest import LOOK_S, EngineRequest, Side
 from jarvis_host.enginetold import EngineTold
 
@@ -55,9 +58,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-LOST: Final = "I lost track of that request, so ask me again."
 LATE_S: Final = 5.0  # past a request's time, for the engine to end it by itself
-LOST_AFTER: Final = "Then I lost track of the rest."  # after an action: asking again repeats it
 
 
 class EngineAgent(EngineTold):
@@ -66,6 +67,7 @@ class EngineAgent(EngineTold):
     engine: EngineProgram
     _busy: threading.Lock  # one request at a time is all an engine takes
     _read: Sequence[dict[str, Any]] = ()  # the tools the model last read in a request
+    _left: TurnState | None = None  # the last request whose engine was lost
 
     def use_engine(self, path: Path) -> None:
         """Have the engine at `path` answer from now on. It starts at once and stays."""
@@ -78,8 +80,6 @@ class EngineAgent(EngineTold):
 
     @override
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
-        if turn.foreign or turn.pc_words:  # the engine knows no words of another than the owner
-            return super()._converse(hooks, turn)
         if hooks.cancelled():
             turn.stopped = True
             return stopped_words(turn, hooks)
@@ -90,14 +90,19 @@ class EngineAgent(EngineTold):
             turn.cues.start()
         if not self._free(hooks, turn):
             return stopped_words(turn, hooks) if turn.stopped else out_of_time(turn)
-        work = Work(turn, hooks, self._conversation())
+        call = bool(turn.pc_words)
+        work = Work(turn, hooks, self._conversation(call=call), call)
         request = EngineRequest(self.engine.line, self._side(work), hooks, cold=turn.cold)
         try:
             finish = request.run(self._start(work))
-        except EngineLostError:
-            log.error("the engine was lost during a request")  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
-            self._audit.record("engine_lost")
-            return self._lost(turn, hooks, late=request.late)
+        except EngineLostError as lost:
+            started = not isinstance(lost, NoEngineError)
+            what = "the engine was lost during a request" if started else "no engine for a request"
+            log.error(what)  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
+            self._audit.record("engine_lost", started=started)
+            if not request.late:
+                self._left = turn
+            return self._lost(turn, hooks, late=request.late, started=started)
         finally:
             self._busy.release()
             turn.cues.settle()
@@ -108,8 +113,11 @@ class EngineAgent(EngineTold):
         return self._lost(turn, hooks, late=True) if request.late else reply
 
     @staticmethod
-    def _lost(turn: TurnState, hooks: Hooks, *, late: bool) -> str:
-        """Say what became of a request that the engine did not end, or not in time."""
+    def _lost(turn: TurnState, hooks: Hooks, *, late: bool, started: bool = True) -> str:
+        """Say what became of a request that the engine did not end, or not in time.
+
+        One that never `started` is told as that: asking again would change nothing.
+        """
         if turn.switch:
             return ""  # it is answered again in the mode it asked for
         if hooks.cancelled():
@@ -119,6 +127,8 @@ class EngineAgent(EngineTold):
             turn.stopped = False
             return out_of_time(turn)
         turn.failed = True
+        if not started:
+            return NO_ENGINE
         return after_acting(turn, LOST_AFTER if turn.succeeded or turn.uncertain else LOST)
 
     def _free(self, hooks: Hooks, turn: TurnState) -> bool:
@@ -133,8 +143,11 @@ class EngineAgent(EngineTold):
 
     @override
     def _steered_over(self, reply: str, hooks: Hooks, turn: TurnState) -> bool:
-        # The engine asked whether its answer was heard (`_heard_out`) before it ended.
-        return not turn.said and super()._steered_over(reply, hooks, turn)
+        # The engine asked whether its answer was heard (`_heard_out`) before it ended. Words said
+        # over a request whose engine was lost are the next request: this one, begun again, might
+        # find no engine for ever, and would do again what it had done.
+        over = not turn.said and super()._steered_over(reply, hooks, turn)
+        return over and turn is not self._left
 
     # Reading ahead
 
@@ -377,7 +390,8 @@ class EngineAgent(EngineTold):
         chat = obj(obj(finish.get("chat")).get("data"))
         if self._routed:
             turn.loaded = tuple(str(name) for name in chat.get("groups") or ())
-        self._fold(chat, work.sent)
+        if not work.call:  # the owner's conversation takes nothing from a call's
+            self._fold(chat, work.sent)
         if outcome == "completed":
             turn.said = True
             reply = str(finish.get("reply") or "")
@@ -388,6 +402,7 @@ class EngineAgent(EngineTold):
         if outcome == "stopped" or finish.get("code") == "stopped" or hooks.cancelled():
             turn.stopped = True
             heard = str(kept.get("reply") or "") if kept.get("spoken") else ""
+            turn.wrote = turn.wrote or bool(heard)  # those words may repeat outside text too
             return heard or stopped_words(turn, hooks)
         return self._without_answer(finish, work)
 

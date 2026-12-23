@@ -98,7 +98,12 @@ fn serve(listener: TcpListener, route: &str, body: Value, response: Value) {
     reader.read_exact(&mut raw).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), body);
     let text = response.to_string();
-    write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
+    let status = if response["error"].is_null() {
+        "200 OK"
+    } else {
+        "403 Forbidden"
+    };
+    write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
 }
 
 fn exchange(name: &str, args: &Value, route: &str, body: Value, response: Value) -> Value {
@@ -119,11 +124,14 @@ fn search(name: &str, route: &str, args: Value, ok: bool, text: &str) {
         args.clone(),
         json!({"ok":ok,"text":text}),
     );
-    assert_eq!(
-        result,
-        json!({"ok":ok,"text":text,"origin":"web","acted":false,
-        "dispatched":true,"reason":if ok {""} else {"failed"}})
-    );
+    let mut expected = json!({"ok":ok,"text":text,"origin":"web","acted":false,
+        "dispatched":true,"reason":if ok {""} else {"failed"}});
+    if ok {
+        // Without the line that repeats the words of the search.
+        let (_, hits) = text.split_once(":\n").unwrap();
+        expected["gives"] = json!([hits]);
+    }
+    assert_eq!(result, expected);
 }
 
 #[test]
@@ -143,7 +151,7 @@ fn web_search_preserves_only_returned_sources_and_refusal() {
         route,
         json!({"query":"snow & ice","count":8}),
         true,
-        "1. Snow\n   https://example.org/snow\n   Flakes\n2. Ice\n   https://example.org/ice\n   Crystals",
+        "Results for 'snow & ice':\n1. Snow\n   https://example.org/snow\n   Flakes\n2. Ice\n   https://example.org/ice\n   Crystals",
     );
     search(
         "web_search",
@@ -337,6 +345,115 @@ fn playlists_and_playback_detail_are_read_only() {
         "A by B\nDevice: Desk\nQueue: C\nVolume: 35%",
         false,
     );
+}
+
+#[test]
+fn a_request_of_callers_says_so_and_what_is_not_theirs_is_never_sent() {
+    let (_state, mut gateway, listener) = fixture();
+    gateway.serve_callers();
+    for (name, args) in [
+        ("spotify_like", json!({})),
+        ("spotify_set_volume", json!({"percent":100})),
+        ("spotify_play", json!({"kind":"liked"})),
+        ("spotify_now_playing", json!({"more":true})),
+        ("spotify_resume", json!({"device":"Kitchen"})),
+        ("artifact_list", json!({})),
+        ("workspace_read", json!({"path":"notes.md"})),
+        ("site_list", json!({})),
+    ] {
+        let result = gateway.execute(name, &args, &RUN);
+        assert_eq!(result["reason"], "tool_disabled", "{name}");
+        assert_eq!(result["dispatched"], false, "{name}");
+    }
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    let args = json!({"kind":"artist","query":"A"});
+    let body = json!({"op":"spotify_play","args":args,"callers":true});
+    let reply = json!({"ok":true,"text":"Playing A.","origin":"spotify"});
+    let result = thread::scope(|scope| {
+        scope.spawn(|| serve(listener, "/gateway/v1/spotify/action", body, reply));
+        gateway.execute("spotify_play", &args, &RUN)
+    });
+    assert_eq!(result["acted"], true);
+}
+
+#[test]
+fn each_look_up_of_callers_says_so() {
+    let url = "https://example.com/a";
+    for (name, args, route) in [
+        (
+            "web_search",
+            json!({"query":"news"}),
+            "/gateway/v1/web/search",
+        ),
+        ("web_read", json!({"url":url}), "/gateway/v1/web/read"),
+        (
+            "reddit_search",
+            json!({"query":"news"}),
+            "/gateway/v1/reddit/search",
+        ),
+        (
+            "reddit_read",
+            json!({"post_id":"abc"}),
+            "/gateway/v1/reddit/read",
+        ),
+        // A page that a search opens by itself.
+        ("", json!({"url":url,"find":"news"}), "/gateway/v1/web/read"),
+    ] {
+        for for_callers in [false, true] {
+            let (_state, mut gateway, listener) = fixture();
+            let mut body = args.clone();
+            if for_callers {
+                gateway.serve_callers();
+                body["callers"] = json!(true);
+            }
+            let found = json!({"ok":true,"text":"Something."});
+            thread::scope(|scope| {
+                let peer = scope.spawn(|| serve(listener, route, body, found));
+                if name.is_empty() {
+                    let listed = format!("1. News\n   {url}\n   Words.");
+                    let pages = gateway.read_results(&listed, "news", 1, &RUN);
+                    assert_eq!(pages.len(), 1);
+                } else {
+                    assert_eq!(gateway.execute(name, &args, &RUN)["ok"], true, "{name}");
+                }
+                peer.join().unwrap();
+            });
+        }
+    }
+}
+
+#[test]
+fn how_the_account_stands_is_told_to_the_user_and_not_to_callers() {
+    let words = "This account is paused.";
+    for for_callers in [false, true] {
+        for (name, args, route) in [
+            (
+                "web_search",
+                json!({"query":"news"}),
+                "/gateway/v1/web/search",
+            ),
+            ("spotify_playlists", json!({}), "/gateway/v1/spotify/action"),
+        ] {
+            let (_state, mut gateway, listener) = fixture();
+            let mut body = args.clone();
+            if name.starts_with("spotify_") {
+                body = json!({"op":name,"args":args});
+            }
+            if for_callers {
+                body["callers"] = json!(true);
+                gateway.serve_callers();
+            }
+            let refusal = json!({"error":{"code":"paused","message":words}});
+            let result = thread::scope(|scope| {
+                scope.spawn(|| serve(listener, route, body, refusal));
+                gateway.execute(name, &args, &RUN)
+            });
+            assert_eq!(result["ok"], false, "{name}");
+            let text = result["text"].as_str().unwrap();
+            assert_eq!(text == words, !for_callers, "{name}: {text}");
+            assert!(text == words || text.starts_with("That did not work right now."));
+        }
+    }
 }
 
 fn status(name: &str, args: Value, ok: bool, text: &str) {

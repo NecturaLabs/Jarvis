@@ -12,7 +12,7 @@ from jarvis.config import ToolsConfig
 from jarvis.operations import OperationError, UncertainOutcomeError, request_scope
 from jarvis.policy import Origin
 from jarvis_host.rustschedule import RustJobStore, RustScheduleOps, job_store, schedule_ops
-from jarvis_host.schedule import PAUSE_DUE_S, JobStore, ScheduleOps
+from jarvis_host.schedule import PAUSE_DUE_S, BusyError, JobStore, ScheduleOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,9 +34,10 @@ class Link:
         self.calls: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
 
     def call(self, name: str, args: dict[str, Any], **more: Any) -> dict[str, Any] | None:  # ruff: ignore[any-type] - as `ToolProgram.call`
-        """Say what this call came to."""
+        """Say what this call came to, with nothing new to know unless `answer` says so."""
         self.calls.append((name, args, more["setting"]))
-        return self._answer(name, args)
+        said = self._answer(name, args)
+        return {"memory": more["setting"]["memory"], **said} if said else said
 
     @property
     def program(self) -> ToolProgram:
@@ -89,8 +90,8 @@ def test_a_change_whose_answer_is_lost_is_not_made_by_python(path: Path, answer:
 def test_python_does_what_the_program_does_not_take(path: Path) -> None:
     clock = _Clock()
     link = Link(lambda _name, _args: None)
-    ops = RustScheduleOps(link.program, path, clock=clock)
-    store = RustJobStore(link.program, path, clock)
+    ops = RustScheduleOps(link.program, path, clock=clock, steady=clock)
+    store = RustJobStore(link.program, path, clock, clock)
 
     assert ops.add({"text": "tea", "in_minutes": 5}).ok
     clock.now += 300
@@ -134,6 +135,8 @@ def test_the_program_is_told_whose_request_it_is_and_how_long_it_has(path: Path)
     assert setting == {
         "file": str(path),
         "now": None,
+        "steady": None,
+        "memory": JobStore(path).memory(),
         "twelve_hour": False,
         "voice": False,
         "caller": {
@@ -148,38 +151,91 @@ def test_the_program_is_told_whose_request_it_is_and_how_long_it_has(path: Path)
 @pytest.mark.parametrize("lost", LOST)
 def test_jobs_given_out_without_a_word_are_given_once_more(path: Path, lost: Answer) -> None:
     clock = _Clock()
-    python = JobStore(path, clock)
-    python.add({"text": "tea", "in_minutes": 5})
-    python.add({"text": "stretch", "repeat": "every", "every_minutes": 5})
-    before = python.add({"text": "before", "in_minutes": 4})
-    clock.now += 240
-    python.take_due()  # by a voice service that ended before it said it
-    clock.now += 60
+    JobStore(path, clock).add({"text": "tea", "in_minutes": 5})
+    JobStore(path, clock).add({"text": "stretch", "repeat": "every", "every_minutes": 5})
     answers: list[Answer] = []
 
     def answer(name: str, args: dict[str, Any]) -> dict[str, Any] | None:
         """Give the jobs out as the program does, with an answer that arrives or not."""
-        given = JobStore(path, clock).give_out(args["since"])
+        program = JobStore(path, clock, clock)
+        program.remember(link.calls[-1][2]["memory"])
+        given = program.look(clock.now, clock.now)
         if answers:
             return answers.pop()(name, args)
         due = [{"job": asdict(one.job), "late_s": one.late_s} for one in given]
-        return {"done": {"due": due, "soonest": None, "stamp": None}}
+        done = {"due": due, "looked": True, "unread": None, "soonest": None, "stamp": None}
+        return {"done": done, "memory": program.memory()}
 
     link = Link(answer)
-    store = RustJobStore(link.program, path, clock)
+    store = RustJobStore(link.program, path, clock, clock)
+    assert store.take_due() == []
+    clock.now += 300
     answers.append(lost)
-    asked = clock.now
     with pytest.raises(UncertainOutcomeError):
         store.take_due()
     clock.now += PAUSE_DUE_S
     again = store.take_due()
 
-    assert [args["since"] for _name, args, _setting in link.calls] == [None, asked]
+    unheard = [setting["memory"]["unheard"] for _name, _args, setting in link.calls]
+    assert unheard == [False, False, True]
     assert sorted(due.job.text for due in again) == ["stretch", "tea"]
     assert {due.late_s for due in again} == {PAUSE_DUE_S}
     clock.now += PAUSE_DUE_S
-    assert [due.job.text for due in store.take_due()] == []
-    assert before.text not in [due.job.text for due in again]
+    assert store.take_due() == []
+
+
+def test_what_the_program_knows_is_kept_also_when_it_refuses(path: Path) -> None:
+    known = {**JobStore(path).memory(), "lost": True, "copied": [5, 7]}
+    link = Link(lambda _name, _args: {"failed": "Not now.", "memory": known})
+    store = RustJobStore(link.program, path)
+
+    for _ in range(2):
+        with pytest.raises(OperationError):
+            store.look(0.0, 0.0)
+
+    assert link.calls[-1][2]["memory"] == {**known, "copied": (5, 7)}
+
+
+@pytest.mark.parametrize("wrong", [None, {}, {"left": [{"id": 1}]}, {"looked_at": [5]}])
+def test_an_answer_without_what_is_known_is_none(path: Path, wrong: dict[str, Any] | None) -> None:
+    known = JobStore(path).memory()
+    memory = {**known, **wrong} if wrong else wrong
+    link = Link(lambda _name, _args: {"done": SAID, "memory": memory})
+
+    with pytest.raises(UncertainOutcomeError):
+        RustScheduleOps(link.program, path).add({"text": "tea", "in_minutes": 5})
+
+
+@pytest.mark.parametrize("lost", LOST)
+def test_a_job_whose_beginning_nobody_heard_of_is_noted_later(path: Path, lost: Answer) -> None:
+    clock = _Clock()
+    python = JobStore(path, clock, clock)
+    job = python.add({"text": "pay", "action": "do", "in_minutes": 5})
+    clock.now += 300
+    python.take_due()
+    store = RustJobStore(Link(lost).program, path, clock, clock)
+
+    with pytest.raises(UncertainOutcomeError):
+        store.begin(job)
+
+    assert store.memory()["unnoted"] == [asdict(job)]
+
+
+def test_the_voice_waits_for_a_busy_file_once_and_then_leaves_it(path: Path) -> None:
+    clock = _Clock()
+    link = Link(lambda _name, _args: {"failed": "It is busy.", "is_busy": True})
+    store = RustJobStore(link.program, path, clock, clock)
+    JobStore(path, clock).add({"text": "tea", "in_minutes": 5})
+
+    with pytest.raises(BusyError):
+        store.take_due()
+    clock.now += PAUSE_DUE_S - 1
+    assert store.take_due() == []
+    assert len(link.calls) == 1
+    clock.now += 1
+    with pytest.raises(BusyError):
+        store.take_due()
+    assert store.memory()["unheard"] is False
 
 
 def test_the_setting_chooses_the_side(path: Path) -> None:

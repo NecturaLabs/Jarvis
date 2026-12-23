@@ -32,14 +32,17 @@ from uuid import uuid4
 import certifi
 
 from jarvis import contract, logfiles
-from jarvis.addresses import loopback
+from jarvis.config import SpotifyConfig
 from jarvis.logline import event
-from jarvis_host import hostprogram
-from jarvis_host.hostprogram import END_S, START_S, end
+from jarvis.model import REMOTE_CONNECT_S
+from jarvis_host import espeak, hostprogram
+from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.webchat import (
     devices,
+    front_speech,
     maintenance,
     run_control,
+    site_api,
     steps,
     verification,
     webprefs,
@@ -70,11 +73,12 @@ if TYPE_CHECKING:
     from jarvis.config_webchat import WebchatConfig
     from jarvis.model import StrataModel
     from jarvis_host.webchat.auth import OAuthProvider
+    from jarvis_host.webchat.profile import SpotifyLink
     from jarvis_host.webchat.server import Site
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 7
+PROTOCOL: Final = 13
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -83,6 +87,10 @@ BACKLOG: Final = 128  # connections that may wait while the program is started a
 CRASHES: int = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
 CRASH_WINDOW_S = 60.0
 HEAD_S = 10.0  # as `Server` gives a connection it accepted
+# Blocks of this many bytes and more go back to the system once they are freed. Without it glibc
+# raises the limit to the size of the largest call so far, up to 32 MiB (mallopt(3)). Each thread
+# may then hold smaller blocks for good.
+MEMORY: Final = {"MALLOC_MMAP_THRESHOLD_": str(1024 * 1024)}
 
 
 class FrontError(Exception):
@@ -200,6 +208,20 @@ def _stop_profiles(site: Site, question: dict[str, object]) -> bool:
     return True
 
 
+def _stop_profile(site: Site, question: dict[str, object]) -> bool:
+    site.chat.stop_profile(str(question["profile"]))
+    return True
+
+
+def _sounds(_site: Site, question: dict[str, object]) -> list[str]:
+    """Return how names sound; none when that cannot be told, and spelling alone counts then."""
+    try:
+        return [espeak.sounds(name) for name in cast("list[str]", question["names"])]
+    except Exception:
+        LOG.exception("could not work out how names sound")
+        return []
+
+
 def _chats(site: Site, question: dict[str, object]) -> dict[str, object]:
     return run_control.unsaved_chats(site.chat, _root(site, question))
 
@@ -270,6 +292,8 @@ def _model_turn(site: Site, question: dict[str, object], held: socket.socket) ->
     def gone(_place: int = 0) -> bool:  # it says nothing on `held`, so whatever is there is its end
         return bool(select.select([held], [], [], 0)[0])
 
+    # Its look-ups are judged by these words (ADR 0079).
+    site.research.filter.recent.said(str(question["computer"]), str(question["words"]))
     line_key = f"{question['profile']}:cli"
     with held, contextlib.suppress(OSError, ChatStoppedError):  # the computer or program is gone
         if site.chat.holds(line_key):
@@ -299,12 +323,16 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "abilities": _abilities,
     "end_session": _end_session,
     "stop_profiles": _stop_profiles,
+    "stop_profile": _stop_profile,
+    "sounds": _sounds,
     "chats": _chats,
     "chat": _chat,
     "workspaces": lambda site, _question: site.chat.sandbox is not None,
     "workspace": _workspace,
     "holds": lambda site, question: site.chat.holds(str(question["profile"])),
     "drop_queues": _drop_queues,
+    "wake_info": front_speech.wake_info,
+    "voice": front_speech.voice,
 }
 
 # What it may ask with a socket: something kept for it until that closes.
@@ -312,6 +340,10 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "workspace_change": _lend,
     "large_download": _large_download,
     "model_turn": _model_turn,
+    "dictation": front_speech.dictation,
+    "wake_ear": front_speech.wake_ear,
+    "vad_model": front_speech.vad_model,
+    "speak": front_speech.speak,
 }
 
 
@@ -334,19 +366,28 @@ def provider(auth: OAuthProvider | None, user_url: str = "") -> dict[str, object
 
 
 def _model(model: StrataModel) -> dict[str, object] | None:
-    """Return the model server for computers' calls, None when only this process may ask it.
+    """Return the model server for computers' calls, None for a test's stand-in in this process."""
+    if model.transport or model.resolve:
+        return None
+    patience = model.config.request_timeout_s
+    return {
+        "address": model.config.base_url,
+        "key": model.api_key,
+        "patience_s": patience,
+        "connect_s": min(patience, REMOTE_CONNECT_S) if model.remote else patience,
+        "is_remote": model.remote,
+        "certificates": certifi.where() if model.tls_ca is None else str(model.tls_ca),
+    }
 
-    That is one on another machine, whose address and certificate are checked here for each call,
-    and a test's stand-in.
-    """
-    address = model.config.base_url
-    host = urlsplit(address).hostname or ""
-    if model.remote or model.transport or not address.startswith("http://") or not loopback(host):
+
+def _spotify(link: SpotifyLink | None) -> dict[str, object] | None:
+    """Return the app accounts link at Spotify, and how the operations behave for them."""
+    if link is None:
         return None
     return {
-        "address": address,
-        "key": model.api_key,
-        "patience_s": model.config.request_timeout_s,
+        "client_id": link.client_id,
+        "setting": SpotifyConfig().model_dump(),
+        "stand_in": link.stand_in or None,
     }
 
 
@@ -356,14 +397,16 @@ def prepare(site: Site) -> bool:
     Not without accounts, as in the local preview, nor with a clock of a test's own.
     """
     store, computers, usage = site.auth_store, site.computers(), site.usage_store()
+    artifacts = site.artifact_store()
     if (
         store is None
+        or artifacts.clock is not time.time
         or computers.clock is not devices.now
         or usage.clock is not time.time
         or usage.owner != store.is_owner
     ):
         return False
-    for made in (store, computers, usage, site.terms()):
+    for made in (store, computers, usage, artifacts, site.terms(), site.site_store()):
         made.prepare()
     return True
 
@@ -383,6 +426,13 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "consent": str(site.terms().file.absolute()),
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
+        "artifacts": str(site.artifact_store().file.absolute()),
+        "sites": {
+            "file": str(site.site_store().db_path.absolute()),
+            "origin": site.origin.rstrip("/"),
+            "policy": site_api.policy(site, "{site}"),
+            "releases": site_api.releases(),
+        },
         "shown": {
             "private": steps.private_values(),
             "receipt_label": verification.LABEL,
@@ -401,6 +451,8 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "google_pictures": GOOGLE_AVATAR_ORIGIN,
         "user_agent": USER_AGENT,
         "model": _model(site.chat.model),
+        "spotify": _spotify(site.spotify),
+        "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
     }
 
 
@@ -483,7 +535,7 @@ class FrontServer:
             raise FrontError(msg) from None
         with theirs:
             try:
-                process = hostprogram.start(self._path, theirs)
+                process = hostprogram.start(self._path, theirs, also=MEMORY)
             except OSError as exc:
                 link.close()
                 msg = f"it did not start: {exc.strerror}"
@@ -546,7 +598,7 @@ class FrontServer:
             else:  # no descriptor was left for its socket: the client's connection ends
                 LOG.error("A web request came without its socket: too many files are open.")
         link.close()
-        code = end(self._process)
+        code = end(self._process, LAST_S)
         with self._lock:
             if self._stopping:
                 return False
@@ -628,7 +680,7 @@ class FrontServer:
         """Stop, and free the address."""
         self.shutdown()
         self._link.close()
-        end(self._process)
+        end(self._process, LAST_S)
         for listener in self._listeners:
             listener.close()
         if isinstance(self._alone, TlsHttp3Server):

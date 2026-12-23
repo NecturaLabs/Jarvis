@@ -2,6 +2,7 @@
 //!
 //! See the crate README for the turn, permission and result contracts.
 mod args;
+pub mod auditlog;
 mod calc;
 mod checks;
 #[cfg(target_os = "linux")]
@@ -9,6 +10,7 @@ pub mod confined;
 mod encoding;
 mod files;
 mod find;
+mod folders;
 mod instructions;
 #[cfg(target_os = "linux")]
 pub mod isolated;
@@ -23,27 +25,25 @@ mod trust;
 
 pub use args::TOOLS;
 pub use calc::Sources as Numbers;
-pub use jarvis_secrets::credential_input;
+pub use folders::Folders;
+pub use jarvis_secrets::{credential_input, is_secret_field};
 pub use notes::{note_block, outside_note};
 pub use provenance::{from_outside, owned, owns_effect, repeats};
 pub use trust::{
     canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,
 };
 
+use auditlog::AuditLog;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use shut::Shut;
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Write};
+use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use storage::Dir as ProfileDir;
 use storage::{Dir, Identity};
-
-// Serialize the foreground and supervisor within this process. Another
-// process holding the lock still causes a prompt, fail-closed refusal.
-static AUDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const LIMIT: usize = 256 * 1024;
 /// The longest file that is changed where nobody has to look the change over.
@@ -248,6 +248,8 @@ pub struct Local {
     pub reach: confined::Reach,
     /// Another program decides on each command, by what the user asked for and the hosts it reaches.
     pub commands_checked: bool,
+    /// What the user's settings say of the audit log.
+    pub audit_rules: auditlog::Rules,
     /// Works as in Jarvis Web, where nobody sees a change before it is made: reading a part of a
     /// file is enough to change that part. Replacing a whole file takes having read all of it, and
     /// is questioned once.
@@ -289,6 +291,7 @@ impl Local {
             #[cfg(target_os = "linux")]
             reach: confined::Reach::default(),
             commands_checked: false,
+            audit_rules: auditlog::Rules::default(),
             hosted: false,
             shut: shut::Shut::default(),
             zone: jiff::tz::TimeZone::system(),
@@ -367,6 +370,21 @@ impl Local {
     /// Resolving a key does not authorize reading or changing the file.
     pub fn revision_key(&self, path: &str) -> Option<String> {
         self.resolve(path).ok().map(|p| digest(self.label(&p)))
+    }
+    /// Whether a file that was read here now holds something else. Its pages may be read again.
+    pub fn reads_anew(&mut self, path: &str) -> bool {
+        let Ok(path) = self.resolve(path) else {
+            return false;
+        };
+        let Some(read) = self.turn.inspections.get(&self.label(&path)) else {
+            return false;
+        };
+        let changed =
+            storage::read(&path, SCAN).is_ok_and(|(_, now)| now.revision != read.revision);
+        if changed {
+            self.forget_pages(&path);
+        }
+        changed
     }
     /// Revoke a read baseline if the caller dropped or further shortened this page.
     pub fn discard_read(&mut self, path: &str) {
@@ -629,7 +647,7 @@ impl Local {
                 self.turn.outside.insert(text.clone());
             }
         }
-        let log = Self::audit_file(&self.state);
+        let log = self.audit().ready();
         let mut out = if log.is_err() && matches!(name, "run_command" | "write_file") {
             Error::blocked(
                 "audit_unavailable",
@@ -721,7 +739,10 @@ impl Local {
             model.push_str(note);
         }
         out["model_text"] = json!(model);
-        out["audit_saved"] = json!(log.and_then(|file| Self::audit(file, &receipt)).is_ok());
+        out["audit_saved"] = json!(
+            log.and_then(|()| self.audit().record_action(&receipt))
+                .is_ok()
+        );
         out["tool_outcome"] = receipt;
         out
     }
@@ -780,27 +801,11 @@ impl Local {
         }
     }
 
-    fn audit_file(state: &std::path::Path) -> io::Result<std::fs::File> {
-        let _guard = AUDIT.lock().map_err(|_| storage::invalid())?;
-        let file = Dir::open(state, true)?.lock_file("audit.jsonl")?;
-        file.unlock()?;
-        Ok(file)
-    }
-
-    fn audit(file: std::fs::File, receipt: &Value) -> io::Result<()> {
-        let _guard = AUDIT.lock().map_err(|_| storage::invalid())?;
-        storage::claim(&file)?;
-        let mut lease = storage::Lease(file);
-        let file = &mut lease.0;
-        if !storage::inspect(file)?.single {
-            return Err(storage::invalid());
+    fn audit(&self) -> AuditLog<'_> {
+        AuditLog {
+            state: &self.state,
+            rules: self.audit_rules,
         }
-        let mut record = receipt.clone();
-        record["at"] = json!(now());
-        let mut bytes = serde_json::to_vec(&record)?;
-        bytes.push(b'\n');
-        file.write_all(&bytes)?;
-        file.sync_data()
     }
 }
 
@@ -859,19 +864,4 @@ impl Local {
             .finish(if ok { "ok" } else { "uncertain" }, &[path.to_owned()], !ok)
             .map_err(|e| e.text)
     }
-}
-
-#[cfg(all(test, unix))]
-#[test]
-fn audit_releases_its_lock_before_inherited_descriptors_close() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = Dir::open(temp.path(), false).unwrap();
-    let file = dir.lock_file("audit.jsonl").unwrap();
-    file.unlock().unwrap();
-    // A concurrent spawn can keep the open file description until exec.
-    let inherited = file.try_clone().unwrap();
-    Local::audit(file, &json!({"event":"fixture"})).unwrap();
-    let next = dir.lock_file("audit.jsonl").unwrap();
-    next.unlock().unwrap();
-    drop(inherited);
 }

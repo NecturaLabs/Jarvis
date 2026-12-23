@@ -5,20 +5,22 @@
 //! refresh that began goes on to its end even when nobody waits for it any more.
 
 use std::{
-    fs::{File, OpenOptions, Permissions},
-    io::{self, Read as _, Write as _},
-    os::unix::fs::{
-        DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
-    },
+    fs::{File, OpenOptions, Permissions, TryLockError},
+    io::{self, Write as _},
+    os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use jarvis_tools_web::{client::Client, service, text};
-use rustix::{fs::OFlags, io::Errno, process};
+use jarvis_system::{file::read_private, until::Until};
+use jarvis_tools_web::{client::Client, service, text, wire::Later};
+use rustix::fs::OFlags;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex, RwLock};
+use tokio::{
+    sync::{Mutex, RwLock},
+    time::{Duration, sleep},
+};
 
 use crate::{
     facts::{FACTS, say},
@@ -27,6 +29,9 @@ use crate::{
     net::{self, Letter, Said},
     world::World,
 };
+
+/// How often someone who waits for a login's lock tries again.
+const AGAIN: Duration = Duration::from_millis(20);
 
 /// Whose login it is: the developer app and the file it is saved in.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -92,11 +97,6 @@ impl Tokens {
         }
     }
 
-    /// Whether a login is saved, also one that is damaged or cannot be read.
-    pub fn has_login(&self) -> bool {
-        !matches!(read_private(&self.login.file), Ok(None))
-    }
-
     /// The scopes the login was granted, or `None` when that is not known.
     pub fn granted(&self) -> Option<Vec<String>> {
         let scope = load(&self.login.file).ok()?.scope;
@@ -119,6 +119,8 @@ impl Tokens {
                 return Ok(record.access_token);
             }
         }
+        // Whoever stops waiting here leaves the line. What has begun after it goes on to its end.
+        let held = hold(&self.login.file).await?;
         let this = self.clone();
         let under_way = self.refreshing.clone().read_owned().await;
         let refresh = tokio::spawn(async move {
@@ -126,14 +128,14 @@ impl Tokens {
             if let Ok(token) = &token {
                 *last = Some(token.clone());
             }
-            drop(under_way);
+            drop((held, under_way));
             token
         });
         refresh.await.unwrap_or_else(|_| Err(down()))
     }
 
+    /// Renews the login for the holder of its lock.
     async fn refresh(&self, force: bool, last: Option<&str>) -> Done<String> {
-        let _held = hold(&self.login.file).await?;
         let record = load(&self.login.file)?;
         let replaced = last.is_some_and(|last| last != record.access_token);
         let usable = if force {
@@ -145,11 +147,14 @@ impl Tokens {
             return Ok(record.access_token);
         }
         let grant = self
-            .grant(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", &record.refresh_token),
-                ("client_id", &self.login.client_id),
-            ])
+            .grant(
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", &record.refresh_token),
+                    ("client_id", &self.login.client_id),
+                ],
+                None,
+            )
             .await?;
         let renewed = Record {
             access_token: grant.access_token,
@@ -167,28 +172,28 @@ impl Tokens {
     }
 
     /// Exchanges the code a login came back with, and saves what it grants over any older login.
-    pub async fn exchange(&self, code: &str, callback: &str, verifier: &str) -> Done<()> {
-        let this = self.clone();
-        let form = [code, callback, verifier].map(str::to_owned);
-        let under_way = self.refreshing.clone().read_owned().await;
-        let exchange = tokio::spawn(async move {
-            let done = this.exchanged(&form).await;
-            drop(under_way);
-            done
-        });
-        exchange.await.unwrap_or_else(|_| Err(down()))
-    }
-
-    async fn exchanged(&self, [code, callback, verifier]: &[String; 3]) -> Done<()> {
-        let grant = self
-            .grant(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("redirect_uri", callback),
-                ("client_id", &self.login.client_id),
-                ("code_verifier", verifier),
-            ])
-            .await?;
+    /// After `until` the code is not sent.
+    ///
+    /// The login's lock is held from before the exchange until after the save, so one that is taken
+    /// away meanwhile is taken away after it. `may_save` is asked right before the save. A folder
+    /// that was deleted meanwhile is not made again.
+    pub async fn exchange(
+        &self,
+        [code, callback, verifier]: [&str; 3],
+        until: Until,
+        may_save: Later<'_, bool>,
+    ) -> Done<()> {
+        let _last = self.last.lock().await;
+        let held = hold(&self.login.file).await?;
+        let _under_way = self.refreshing.clone().read_owned().await;
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", callback),
+            ("client_id", &self.login.client_id),
+            ("code_verifier", verifier),
+        ];
+        let grant = self.grant(&form, Some(until)).await?;
         let Some(refresh_token) = grant.refresh_token else {
             return Err(Failed::new(Kind::Auth, say("login", "no_refresh", &[])));
         };
@@ -200,18 +205,20 @@ impl Tokens {
             scope: grant.scope,
             authorized_at: Some(now),
         };
-        let _last = self.last.lock().await;
-        let _held = hold(&self.login.file).await?;
+        if !may_save.await || !is_at(&held, &lock_of(&self.login.file)) {
+            return Err(auth("missing"));
+        }
         save(&self.login.file, &record).map_err(|_| auth("unreadable"))
     }
 
-    async fn grant(&self, form: &[(&str, &str)]) -> Done<Grant> {
+    async fn grant(&self, form: &[(&str, &str)], until: Option<Until>) -> Done<Grant> {
         let pairs: Vec<(&str, String)> = form.iter().map(|(k, v)| (*k, (*v).to_owned())).collect();
         let letter = Letter {
             method: http::Method::POST,
             url: &FACTS.token,
             body: Some(("application/x-www-form-urlencoded", text::query(&pairs))),
             token: None,
+            until,
         };
         let said = net::send(&self.client, letter, FACTS.limits.token_s, false)
             .await
@@ -267,6 +274,20 @@ fn is_fresh(record: &Record, now: f64) -> bool {
     record.expires_at - FACTS.limits.expiry_margin_s > now
 }
 
+/// Whether a login is saved, also one that is damaged or cannot be read.
+pub fn has_login(file: &Path) -> bool {
+    !matches!(read_private(file), Ok(None))
+}
+
+/// Deletes a saved login, once no refresh of it is under way.
+pub async fn forget(file: &Path) -> Done<()> {
+    let _held = hold(file).await?;
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(auth("unreadable")),
+        _ => Ok(()),
+    }
+}
+
 fn load(file: &Path) -> Done<Record> {
     let text = match read_private(file) {
         Err(_) => return Err(auth("unreadable")),
@@ -287,27 +308,6 @@ fn record(text: &str) -> Option<Record> {
         scope: of("scope").unwrap_or_default().to_owned(),
         authorized_at: data.get("authorized_at").and_then(Value::as_f64),
     })
-}
-
-/// Reads a file that only this user can: opened once, and checked through what was opened.
-fn read_private(path: &Path) -> io::Result<Option<String>> {
-    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let opened = OpenOptions::new()
-        .read(true)
-        .custom_flags(flags.bits().cast_signed())
-        .open(path);
-    let mut file = match opened {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        opened => opened?,
-    };
-    let found = file.metadata()?;
-    let mine = found.is_file() && found.uid() == process::getuid().as_raw();
-    if !mine || found.mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(Some(text))
 }
 
 /// Replaces the file whole, so a reader finds the old login or the new one and nothing between.
@@ -348,15 +348,25 @@ fn place(path: &Path) -> io::Result<(&Path, String)> {
     Ok((folder, name.to_string_lossy().into_owned()))
 }
 
-/// Waits for the lock Python takes as well. It is let go when the file is closed.
+/// The file whose lock guards the login.
+fn lock_of(path: &Path) -> PathBuf {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    lock.into()
+}
+
+/// Whether `held` is still what is at `path`, and not of a folder that was deleted.
+fn is_at(held: &File, path: &Path) -> bool {
+    let place = |found: std::fs::Metadata| (found.dev(), found.ino());
+    let there = path.symlink_metadata().map(place);
+    matches!((held.metadata().map(place), there), (Ok(held), Ok(there)) if held == there)
+}
+
+/// Waits for the lock Python takes as well. It is let go when the file is closed. Whoever stops
+/// waiting leaves nothing behind, and no folder is made for it.
 async fn hold(path: &Path) -> Done<File> {
-    let path = path.to_owned();
-    let held = tokio::task::spawn_blocking(move || -> io::Result<File> {
-        let (folder, name) = place(&path)?;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)?;
+    let lock = lock_of(path);
+    let opened = tokio::task::spawn_blocking(move || -> io::Result<File> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -364,17 +374,19 @@ async fn hold(path: &Path) -> Done<File> {
             .truncate(false)
             .mode(0o600)
             .custom_flags(OFlags::NOFOLLOW.bits().cast_signed())
-            .open(folder.join(format!("{name}.lock")))?;
+            .open(lock)?;
         file.set_permissions(Permissions::from_mode(0o600))?;
-        loop {
-            match file.lock() {
-                Err(error) if Errno::from_io_error(&error) == Some(Errno::INTR) => {}
-                locked => return locked.map(|()| file),
-            }
-        }
+        Ok(file)
     });
-    match held.await {
-        Ok(Ok(file)) => Ok(file),
-        _ => Err(auth("unreadable")),
+    let Ok(Ok(file)) = opened.await else {
+        return Err(auth("unreadable"));
+    };
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) => sleep(AGAIN).await,
+            Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(TryLockError::Error(_)) => return Err(auth("unreadable")),
+        }
     }
 }

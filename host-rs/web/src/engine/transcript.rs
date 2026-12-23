@@ -1,0 +1,566 @@
+//! What is kept of each request in its chat's transcript, as it happens (ADR 0036): the request,
+//! each answer of the model, each result of a tool, and the reply. The part of
+//! `jarvis/transcript.py` that writes.
+//!
+//! A transcript is a file of JSON lines, each naming the one before it. The Python server writes in
+//! the same files, and compresses one that was quiet for long: that one is restored first.
+
+use std::{
+    fs::{File, TryLockError},
+    io::{self, Read as _, Write as _},
+    os::unix::fs::FileExt as _,
+    path::Path,
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
+
+use anyhow::{Context as _, bail, ensure};
+use jarvis_contracts::TEXTS;
+use jarvis_secrets::{masked, masked_value};
+use jiff::Timestamp;
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat};
+use ruzstd::decoding::StreamingDecoder;
+use serde_json::{Map, Value, json};
+
+use crate::store::{
+    chats::{COLD, TRANSCRIPT, TRANSCRIPTS, is_session},
+    hex,
+    inside::Inside,
+    random, sha256, token,
+};
+
+type Object = Map<String, Value>;
+
+/// Letters of one text. A longer one is cut and says so.
+const LONGEST: usize = 1_000_000;
+const CUT: &str = TEXTS.at("transcript").at("cut").words();
+/// Bytes of a compressed transcript, and of what comes out of it. One with more is not ours.
+const MOST_RESTORED: u64 = 256 * 1024 * 1024;
+/// How much is read at once, back from the end, to find the last line.
+const PART: u64 = 64 * 1024;
+/// How long another writer may hold the file.
+const PATIENCE: Duration = Duration::from_secs(2);
+const PICTURES: &str = "pictures";
+const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
+/// Whose words a request is: in this chat always the user's own.
+pub const OWN: &str = "owner_speech";
+/// What wrote a line.
+const CHANNEL: &str = "web";
+
+/// A picture sent with a request.
+pub struct Picture {
+    pub name: String,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+pub struct Transcript {
+    folder: Inside,
+    session: String,
+}
+
+/// The folder with the transcripts of a profile, made when it is missing. No part of it is a link.
+pub fn folder(profile: &Path) -> io::Result<Inside> {
+    let names = TRANSCRIPTS.split('/');
+    names.fold(Inside::root(profile), |folder, name| folder?.folder(name))
+}
+
+impl Transcript {
+    pub fn of(profile: &Path, session: &str) -> anyhow::Result<Self> {
+        ensure!(is_session(session), "no name of a transcript");
+        Ok(Self {
+            folder: folder(profile)?,
+            session: session.to_owned(),
+        })
+    }
+
+    /// Keeps the words of a request with its pictures.
+    pub fn request(&self, words: &str, pictures: &[Picture]) -> anyhow::Result<()> {
+        let text = json!({"type": "text", "text": cut(words)});
+        let pictures = pictures.iter().map(|it| self.picture(it));
+        let content: Vec<_> = std::iter::once(text).chain(pictures).collect();
+        self.write(json!({
+            "type": "user",
+            "origin": OWN,
+            // By these a chat is named in the list of earlier ones.
+            "words": cut(words),
+            "message": {"role": "user", "content": content},
+        }))
+    }
+
+    /// Keeps words that were added while the request ran.
+    pub fn added(&self, words: &str) -> anyhow::Result<()> {
+        self.write(json!({
+            "type": "user",
+            "origin": OWN,
+            "words": "",
+            "message": {"role": "user", "content": [{"type": "text", "text": cut(words)}]},
+            "steering": true,
+        }))
+    }
+
+    /// Keeps an answer of the model whole: what it thought, its words and the tools it called.
+    pub fn answer(&self, answer: &Value, step: u64, took: Duration) -> anyhow::Result<()> {
+        let why = answer["finish_reason"].as_str().unwrap_or_default();
+        self.write(json!({
+            "type": "assistant",
+            "mode": "normal",
+            "step": step,
+            "seconds": seconds(took),
+            "message": {
+                "role": "assistant",
+                "content": blocks(answer),
+                "stop_reason": why,
+                "usage": {
+                    "input_tokens": answer["usage"]["prompt_tokens"],
+                    "output_tokens": answer["usage"]["completion_tokens"],
+                    "cache_read_input_tokens": answer["timings"]["cache_n"],
+                },
+            },
+        }))
+    }
+
+    /// Keeps what a tool gave back, and from where that came.
+    pub fn result(&self, key: &str, result: &Shown<'_>) -> anyhow::Result<()> {
+        let Shown {
+            name,
+            text,
+            ok,
+            origin,
+        } = *result;
+        self.write(json!({
+            "type": "user",
+            "toolUseResult": {"name": name, "ok": ok, "origin": origin},
+            "message": {
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": key,
+                    "content": cut(text),
+                    "is_error": !ok,
+                }],
+            },
+        }))
+    }
+
+    /// Keeps what the user was given.
+    pub fn reply(&self, text: &str, took: Duration) -> anyhow::Result<()> {
+        self.write(json!({
+            "type": "system",
+            "subtype": "reply",
+            "content": cut(text),
+            "seconds": seconds(took),
+        }))
+    }
+
+    /// Keeps a picture, and says where. One that cannot be kept is named all the same.
+    fn picture(&self, picture: &Picture) -> Value {
+        let ending = match picture.mime.as_str() {
+            "image/png" => ".png",
+            "image/jpeg" => ".jpg",
+            "image/webp" => ".webp",
+            "image/gif" => ".gif",
+            _ => ".bin",
+        };
+        // By what it shows, so that the same one is kept once.
+        let name = format!("{}{ending}", hex(&sha256(&picture.data)));
+        let _ = self.keep(&name, &picture.data);
+        json!({
+            "type": "image",
+            "name": picture.name,
+            "source": {
+                "type": "file",
+                "media_type": picture.mime,
+                "path": format!("{PICTURES}/{name}"),
+            },
+        })
+    }
+
+    fn keep(&self, name: &str, mut data: &[u8]) -> anyhow::Result<()> {
+        let folder = self.folder.folder(PICTURES)?;
+        if folder.has_file(name) {
+            // As new as the chat that names it now.
+            let file = folder.file(name, OFlags::RDONLY)?;
+            file.set_modified(SystemTime::now())?;
+        } else {
+            put(&folder, name, &mut data)?;
+        }
+        Ok(())
+    }
+
+    fn write(&self, record: Value) -> anyhow::Result<()> {
+        let Value::Object(record) = masked_value(&record, &|text| masked(text)) else {
+            bail!("a line that is no object");
+        };
+        let session = &self.session;
+        let access = OFlags::RDWR | OFlags::CREATE;
+        // The first lock is for the moment a file takes the place of another, the second as ever.
+        let lock = format!(".{session}.lock");
+        let lock = self.folder.file_with(&lock, access, PRIVATE)?;
+        hold(&lock)?;
+        self.restore()?;
+        let name = format!("{session}.{TRANSCRIPT}");
+        let access = access | OFlags::APPEND;
+        let mut file = self.folder.file_with(&name, access, PRIVATE)?;
+        let kind = FileType::from_raw_mode(fstat(&file)?.st_mode);
+        ensure!(kind == FileType::RegularFile, "no transcript at its name");
+        hold(&file)?;
+        let last = last_line(&file)?;
+        let mut line = Object::new();
+        line.insert("parentUuid".into(), last.uuid.into());
+        line.extend(record);
+        line.insert("uuid".into(), uuid()?.into());
+        line.insert("timestamp".into(), now().into());
+        line.insert("sessionId".into(), session.as_str().into());
+        line.insert("channel".into(), CHANNEL.into());
+        // A line that a crash cut short is ended first, so that it does not swallow this one.
+        let mut whole = if last.is_ended {
+            Vec::new()
+        } else {
+            vec![b'\n']
+        };
+        serde_json::to_writer(&mut whole, &line)?;
+        whole.push(b'\n');
+        Ok(file.write_all(&whole)?)
+    }
+
+    /// Puts a compressed transcript back as it was.
+    fn restore(&self) -> anyhow::Result<()> {
+        let name = format!("{}.{TRANSCRIPT}", self.session);
+        let cold = format!("{}.{COLD}", self.session);
+        if self.folder.has(&name) || !self.folder.has_file(&cold) {
+            return Ok(());
+        }
+        let packed = self.folder.file(&cold, OFlags::RDONLY)?;
+        ensure!(packed.metadata()?.len() <= MOST_RESTORED, "too long");
+        let whole = StreamingDecoder::new(packed).map_err(|error| anyhow::anyhow!("{error}"))?;
+        let mut whole = whole.take(MOST_RESTORED + 1);
+        let new = put(&self.folder, &name, &mut whole)?;
+        ensure!(new <= MOST_RESTORED, "too long");
+        self.folder.remove(&cold)?;
+        Ok(())
+    }
+}
+
+/// A tool's result, and what kind of text it is.
+pub struct Shown<'a> {
+    pub name: &'a str,
+    pub text: &'a str,
+    pub ok: bool,
+    pub origin: &'a str,
+}
+
+/// Writes a file whole before it gets its name. Says how long it is; one that is too long for a
+/// transcript gets no name.
+fn put(folder: &Inside, name: &str, from: &mut impl io::Read) -> anyhow::Result<u64> {
+    let new = format!(".{}.new", token()?);
+    let access = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
+    let mut file = folder.file_with(&new, access, PRIVATE)?;
+    let done = io::copy(from, &mut file).and_then(|size| {
+        if size <= MOST_RESTORED {
+            file.sync_all()?;
+            folder.rename(&new, name)?;
+        }
+        Ok(size)
+    });
+    if !matches!(done, Ok(..=MOST_RESTORED)) {
+        folder.remove_with(new.as_str(), AtFlags::empty())?;
+    }
+    Ok(done?)
+}
+
+fn hold(file: &File) -> anyhow::Result<()> {
+    let until = Instant::now() + PATIENCE;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error).context("the transcript is in use"),
+        }
+    }
+}
+
+struct Last {
+    uuid: Option<String>,
+    is_ended: bool,
+}
+
+fn last_line(file: &File) -> io::Result<Last> {
+    let size = file.metadata()?.len();
+    let mut end = *b"\n";
+    if let Some(at) = size.checked_sub(1) {
+        file.read_exact_at(&mut end, at)?;
+    }
+    let is_ended = end == *b"\n";
+    let mut at = if is_ended {
+        size.saturating_sub(1)
+    } else {
+        size
+    };
+    let mut line = Vec::new();
+    while at > 0 {
+        let start = at.saturating_sub(PART);
+        let mut part = vec![0; usize::try_from(at - start).unwrap_or_default()];
+        file.read_exact_at(&mut part, start)?;
+        let begins = part.iter().rposition(|byte| *byte == b'\n');
+        part.drain(..begins.map_or(0, |at| at + 1));
+        part.append(&mut line);
+        line = part;
+        at = if begins.is_some() { 0 } else { start };
+    }
+    let read = serde_json::from_slice::<Value>(&line).ok();
+    let uuid = read.and_then(|line| line["uuid"].as_str().map(str::to_owned));
+    Ok(Last { uuid, is_ended })
+}
+
+fn blocks(answer: &Value) -> Vec<Value> {
+    let said = |name: &str| answer[name].as_str().filter(|text| !text.is_empty());
+    let thought = said("reasoning_content")
+        .map(|thought| json!({"type": "thinking", "thinking": cut(thought)}));
+    let text = said("content").map(|text| json!({"type": "text", "text": cut(text)}));
+    let calls = answer["tool_calls"].as_array().into_iter().flatten();
+    let calls = calls.filter(|call| call.is_object()).map(|call| {
+        let function = &call["function"];
+        let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        json!({
+            "type": "tool_use",
+            "id": word(&call["id"]),
+            "name": word(&function["name"]),
+            "input": match &function["arguments"] {
+                // As text when it is no JSON.
+                Value::String(given) => {
+                    serde_json::from_str(given).unwrap_or_else(|_| cut(given).into())
+                }
+                other => other.clone(),
+            },
+        })
+    });
+    thought.into_iter().chain(text).chain(calls).collect()
+}
+
+fn cut(text: &str) -> String {
+    text.char_indices().nth(LONGEST).map_or_else(
+        || text.to_owned(),
+        |(end, _)| format!("{} {CUT}", &text[..end]),
+    )
+}
+
+/// To the thousandth, as Python rounds.
+fn seconds(took: Duration) -> f64 {
+    let rounded = format!("{:.3}", took.as_secs_f64());
+    rounded.parse().unwrap_or_default()
+}
+
+fn now() -> String {
+    format!("{:.3}", Timestamp::now())
+}
+
+/// A name for a line that no other has: UUID version 4.
+fn uuid() -> anyhow::Result<String> {
+    let mut bytes = random::<16>()?;
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let all = hex(&bytes);
+    let parts = [0..8, 8..12, 12..16, 16..20, 20..32];
+    Ok(parts.map(|part| &all[part]).join("-"))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::{fs, os::unix::fs::symlink};
+
+    use jarvis_system::folder::Private;
+    use serde::Deserialize;
+
+    use super::*;
+
+    const CASES: &str = include_str!("../../../../contracts/cases/web_engine.json");
+    const SESSION: &str = "20260102-030405-0a1b2c";
+
+    #[derive(Deserialize)]
+    struct Case {
+        before: String,
+        cold: String,
+        writes: Vec<(String, Value)>,
+        after: String,
+    }
+
+    struct Place {
+        profile: Private,
+    }
+
+    impl Place {
+        fn new() -> io::Result<Self> {
+            let profile = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
+            fs::create_dir_all(profile.path().join(TRANSCRIPTS))?;
+            Ok(Self { profile })
+        }
+
+        fn file(&self, ending: &str) -> std::path::PathBuf {
+            let folder = self.profile.path().join(TRANSCRIPTS);
+            folder.join(format!("{SESSION}.{ending}"))
+        }
+
+        fn transcript(&self) -> anyhow::Result<Transcript> {
+            Transcript::of(self.profile.path(), SESSION)
+        }
+    }
+
+    pub fn unhex(hex: &str) -> anyhow::Result<Vec<u8>> {
+        let pairs = (0..hex.len()).step_by(2);
+        Ok(pairs
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16))
+            .collect::<Result<_, _>>()?)
+    }
+
+    fn write(to: &Transcript, how: &str, what: &Value) -> anyhow::Result<()> {
+        let word = |name: &str| what[name].as_str().unwrap_or_default();
+        let took = Duration::from_secs_f64(what["seconds"].as_f64().unwrap_or_default());
+        match how {
+            "request" => {
+                let pictures = what["pictures"].as_array().into_iter().flatten();
+                let pictures = pictures.map(|it| {
+                    let word = |name: &str| it[name].as_str().unwrap_or_default().to_owned();
+                    let data = unhex(&word("data"))?;
+                    Ok(Picture {
+                        name: word("name"),
+                        mime: word("mime"),
+                        data,
+                    })
+                });
+                let pictures = pictures.collect::<anyhow::Result<Vec<_>>>()?;
+                to.request(word("words"), &pictures)
+            }
+            "added" => to.added(word("words")),
+            "answer" => to.answer(&what["answer"], what["step"].as_u64().unwrap_or(1), took),
+            "result" => {
+                let shown = Shown {
+                    name: word("name"),
+                    text: word("text"),
+                    ok: what["ok"].as_bool().unwrap_or_default(),
+                    origin: word("origin"),
+                };
+                to.result(word("key"), &shown)
+            }
+            "reply" => to.reply(word("text"), took),
+            _ => bail!("no such write"),
+        }
+    }
+
+    /// The lines with a number in place of each name and a word in place of each time.
+    fn plain(text: &str) -> String {
+        let mut plain = text.to_owned();
+        for (number, line) in text.lines().enumerate() {
+            let Ok(line) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            for (name, new) in [
+                ("uuid", format!("<{number}>")),
+                ("timestamp", "<time>".into()),
+            ] {
+                if let Some(old) = line[name].as_str() {
+                    plain = plain.replace(old, &new);
+                }
+            }
+        }
+        plain
+    }
+
+    /// `tests/test_webchat_engine_cases.py` holds Python to the same.
+    #[test]
+    fn a_request_is_kept_as_in_python() -> anyhow::Result<()> {
+        let cases: Value = serde_json::from_str(CASES)?;
+        let cases: Vec<Case> = serde_json::from_value(cases["transcripts"].clone())?;
+        assert!(!cases.is_empty());
+        for case in cases {
+            let place = Place::new()?;
+            if !case.before.is_empty() {
+                fs::write(place.file(TRANSCRIPT), &case.before)?;
+            }
+            if !case.cold.is_empty() {
+                fs::write(place.file(COLD), unhex(&case.cold)?)?;
+            }
+            for (how, what) in &case.writes {
+                write(&place.transcript()?, how, what)?;
+            }
+            let kept = fs::read_to_string(place.file(TRANSCRIPT))?;
+            assert_eq!(plain(&kept), case.after);
+            assert!(!place.file(COLD).exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_picture_is_kept_once_and_a_link_is_never_written_through() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        let picture = || Picture {
+            name: "a.png".into(),
+            mime: "image/png".into(),
+            data: b"a picture".to_vec(),
+        };
+        let transcript = place.transcript()?;
+        transcript.request("look", &[picture(), picture()])?;
+        transcript.request("again", &[picture()])?;
+        let folder = place.profile.path().join(TRANSCRIPTS);
+        assert_eq!(fs::read_dir(folder.join(PICTURES))?.count(), 1);
+        let away = place.profile.path().join("away");
+        fs::write(&away, "kept")?;
+        fs::remove_file(place.file(TRANSCRIPT))?;
+        symlink(&away, place.file(TRANSCRIPT))?;
+        assert!(transcript.reply("words", Duration::ZERO).is_err());
+        assert_eq!(fs::read_to_string(&away)?, "kept");
+        fs::remove_dir_all(&folder)?;
+        symlink(place.profile.path(), &folder)?;
+        assert!(place.transcript().is_err());
+        assert!(Transcript::of(place.profile.path(), "../away").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_line_is_found_and_a_long_text_cut() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        let transcript = place.transcript()?;
+        let long = "é".repeat(LONGEST + 1);
+        transcript.reply(&long, Duration::ZERO)?;
+        transcript.reply("short", Duration::ZERO)?;
+        let kept = fs::read_to_string(place.file(TRANSCRIPT))?;
+        let lines = kept.lines().map(serde_json::from_str::<Value>);
+        let [first, second] = &lines.collect::<Result<Vec<_>, _>>()?[..] else {
+            bail!("not two lines");
+        };
+        assert_eq!(second["parentUuid"], first["uuid"]);
+        let text = first["content"].as_str().unwrap_or_default();
+        assert_eq!(text.chars().count(), LONGEST + 1 + CUT.len());
+        assert_eq!(first["uuid"].as_str().map(str::len), Some(36));
+        Ok(())
+    }
+
+    #[test]
+    fn who_writes_waits_for_who_does_already() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        thread::scope(|scope| {
+            let writers = [0; 4].map(|_| {
+                scope.spawn(|| {
+                    let transcript = place.transcript()?;
+                    (0..20).try_for_each(|_| transcript.reply("words", Duration::ZERO))
+                })
+            });
+            for writer in writers {
+                writer.join().map_err(|_| anyhow::anyhow!("panicked"))??;
+            }
+            anyhow::Ok(())
+        })?;
+        let kept = fs::read_to_string(place.file(TRANSCRIPT))?;
+        let mut before = Value::Null;
+        let lines = kept.lines().map(|line| {
+            let line: Value = serde_json::from_str(line)?;
+            assert_eq!(line["parentUuid"], before);
+            before = line["uuid"].clone();
+            anyhow::Ok(())
+        });
+        assert_eq!(lines.collect::<Result<Vec<_>, _>>()?.len(), 80);
+        Ok(())
+    }
+}

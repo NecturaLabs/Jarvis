@@ -34,6 +34,7 @@ from jarvis.agent.constants import MAYBE_FIRST as MAYBE_FIRST
 from jarvis.agent.constants import MEMORY_IDLE_S as MEMORY_IDLE_S
 from jarvis.agent.constants import MODEL_DOWN as MODEL_DOWN
 from jarvis.agent.constants import MODEL_MISSING as MODEL_MISSING
+from jarvis.agent.constants import MODEL_OFF as MODEL_OFF
 from jarvis.agent.constants import NO_ACTION as NO_ACTION
 from jarvis.agent.constants import NO_ACTION_REMINDER as NO_ACTION_REMINDER
 from jarvis.agent.constants import NO_ANSWER as NO_ANSWER

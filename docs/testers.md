@@ -73,7 +73,7 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
 | `jarvis update` | Check for and install a newer client build. |
 | `jarvis uninstall` | Print removal instructions. |
-| `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
+| `jarvis uninstall --yes` | Remove the installed client. Your chats, settings and sign-in stay, and it says where they are. |
 
 Use [`jarvis acp`](#editor-sessions) in your editor’s local stdio agent settings.
 Use `jarvis spotify login` to connect Spotify through the
@@ -82,10 +82,23 @@ disconnects it for both clients. Spotify credentials stay on the server.
 
 Press Ctrl+G to start dictating and again to insert the transcript. With `/wake on` enabled, the client sends speech bursts to the host
 for wake detection, even before a match. Stop with `/wake off`. Use `--no-voice` for a text-only session.
-PC audio and desktop controls stay on the host.
+Desktop controls stay on the host.
 
 The trust list and audit log mask token-shaped secrets and credentials such as `token=…` in folder
 names. The approval prompt shows the exact folder so you can check what you are authorizing.
+
+## Letting the people in a call talk to Jarvis
+
+On Linux with PipeWire, `jarvis --pc-audio` lets the people in a call ask Jarvis instead of you. It is off until you set
+`enabled = true` and the apps to hear, such as `apps = ["discord"]`, under `[pc_audio]` in the client's `config.toml`.
+
+- **Tell the people in the call first.** While it runs, what they say goes to the gateway you are signed in to, which looks
+  for the wake word and writes down the requests. Speech without it is dropped there.
+- They can chat, look things up and control what your Spotify plays. They cannot reach your files, run commands or
+  change your playlists. The requests count against your own limits.
+- Share your whole screen with its sound, so that they hear the answers. They hear everything your computer plays.
+
+[The client's README](../cli-rs/README.md#let-the-people-in-a-call-talk-to-jarvis) has the details.
 
 ## Local permissions
 
@@ -269,12 +282,17 @@ counters or one window. See [usage resets and server commands](web-chat.md#usage
 ## Workspace artifacts and sharing
 
 Jarvis provides four typed chat tools (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`)
-that save research, plans, code, HTML and notes sorted under `artifacts/<category>/` in the user's workspace.
+that save reports, plans, code and notes sorted under `artifacts/<category>/` in the user's workspace. For a report
+or plan the model gives facts, sections and sources, and `jarvis-tools` builds the page
+([ADR 0085](adr/0085-artifacts-are-filled-templates.md)). When that program does not run, nothing is saved and Jarvis
+says so. Any other web page is a Site: HTML that reaches `artifacts/` another way is shown as its text.
+The terminal client sends the same parts, and your server builds the page. A client from before is told to run
+`jarvis update` when it tries to save a page of its own. Markdown, code and notes still work with it.
 Jarvis checks artifact titles and paths against outside text before writing. The model can use a path
 from the artifact list, but a page cannot choose a document to replace. The list shows only filenames
 the artifact tools accept.
 In chat, Jarvis writes research and plans as artifacts by default. Every account can preview markdown, sandboxed
-HTML (`sandbox=""` iframe) and code artifacts, edit them inline, and manage sharing in **Files → Artifacts**
+HTML and code artifacts, edit them inline, and manage sharing in **Files → Artifacts**
 in Jarvis Web:
 
 - **Private** (default): only the owner can view or edit the artifact.

@@ -13,6 +13,7 @@ mod library;
 pub mod log;
 pub mod names;
 mod net;
+pub mod offered;
 mod ops;
 mod play;
 mod player;
@@ -25,6 +26,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use jarvis_system::until::Until;
 use jarvis_tools_web::{
     client::{Client, Kept},
     wire::{Later, Wire},
@@ -49,6 +51,9 @@ pub struct Given {
     pub login: Login,
     #[serde(flatten)]
     pub setting: Setting,
+    /// Until when a command may be sent for this call. Without it, it is too late.
+    #[serde(default)]
+    pub until: Until,
     /// What the caller knows of earlier calls, also from before this program started.
     #[serde(default)]
     pub before: Memory,
@@ -62,6 +67,8 @@ pub trait Caller: Send + Sync {
     /// Takes what holds later requests back. When it is done the caller has it, even if this program
     /// ends at once.
     fn keep(&self, memory: &Memory) -> Later<'_, ()>;
+    /// Whether a new login may still be saved: asked once it is there, which can take a while.
+    fn may_save(&self) -> Later<'_, bool>;
 }
 
 /// What holds requests back, in seconds from now.
@@ -171,8 +178,9 @@ impl Spotify {
         let given = Given::deserialize(given).map_err(|_| Unknown)?;
         let account = self.account(session, &given.login);
         account.recall(&given.before).await;
+        let api = account.api.until(given.until);
         let call = Call {
-            api: &account.api,
+            api: &api,
             setting: &given.setting,
             caller,
             kept: &account.kept,
@@ -190,7 +198,7 @@ impl Spotify {
             tokio::select! {
                 biased;
                 ended = &mut work => break ended.unwrap_or_else(Ended::Failed),
-                () = account.api.changed.notified() => call.keep().await,
+                () = api.changed.notified() => call.keep().await,
             }
         };
         let mut said = serde_json::to_value(ended).map_err(|_| Unknown)?;
@@ -200,7 +208,7 @@ impl Spotify {
 }
 
 const REFRESH: &str = "spotify_refresh";
-const SIGN_IN: &str = "spotify_sign_in";
+pub const SIGN_IN: &str = "spotify_sign_in";
 const NAMES: [&str; 17] = [
     REFRESH,
     SIGN_IN,
@@ -297,9 +305,8 @@ impl Call<'_> {
 
     /// Saves the login that a finished consent page grants, over any older one.
     async fn sign_in(&self, args: &Item) -> Done<Answer> {
-        let [code, callback, verifier] =
-            ["code", "callback", "verifier"].map(|key| text(args, key));
-        self.api.tokens.exchange(code, callback, verifier).await?;
+        let form = ["code", "callback", "verifier"].map(|key| text(args, key));
+        self.api.sign_in(form, self.caller.may_save()).await?;
         Ok(Answer::new(""))
     }
 

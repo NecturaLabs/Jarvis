@@ -1,7 +1,5 @@
 """Words typed while a web chat reply runs join it, and each request can start at its own effort."""
 
-import contextlib
-import io
 import json
 import threading
 from dataclasses import replace
@@ -9,14 +7,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from webchat_answer import answer
 
 from jarvis.config import ChatConfig, ModelConfig
-from jarvis.memory import STEERED
 from jarvis.model import StrataModel
-from jarvis_host import childlog
-from jarvis_host.media import watch
-from jarvis_host.webchat import worker
-from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import ChatBusyError, ChatService
 from jarvis_host.webchat.sandbox import WorkerEvents
 from jarvis_host.webchat.server import Server, Site
@@ -25,22 +20,8 @@ from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
     from pathlib import Path
-
-
-pytestmark = pytest.mark.usefixtures("model_turns_granted")
-
-
-@pytest.fixture
-def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Grant each model call its turn at once, as the server does with nobody else waiting."""
-
-    @contextlib.contextmanager
-    def granted(_turns: object) -> Generator[None]:
-        yield
-
-    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 def _model(payloads: list[dict[str, Any]] | None = None) -> StrataModel:
@@ -81,58 +62,6 @@ def test_steering_holds_a_bounded_number_of_words() -> None:
     assert not steering.add("one more")
 
 
-def test_the_worker_inbox_reads_steer_lines_and_reports_the_total_taken() -> None:
-    totals: list[int] = []
-    lines = io.StringIO(
-        json.dumps({"steer": "Make it shorter."})
-        + "\n"
-        + json.dumps({"steer": "In French."})
-        + "\n"
-    )
-    inbox = worker.SteerInbox(None, totals.append)
-    inbox.read(lines)  # the reader thread's loop, run here
-    assert inbox.waiting()
-    assert inbox.take() == ["Make it shorter.", "In French."]
-    assert not inbox.waiting()
-    assert inbox.take() == []
-    inbox.put("Also cite it.")
-    assert inbox.take() == ["Also cite it."]
-    assert totals == [2, 3]
-
-
-def test_the_worker_inbox_stops_reading_at_a_line_that_is_not_a_steer() -> None:
-    inbox = worker.SteerInbox()
-    inbox.read(io.StringIO('{"other": 1}\n' + json.dumps({"steer": "ignored"}) + "\n"))
-    assert inbox.take() == []
-
-
-def test_build_hooks_hands_steers_to_the_agent() -> None:
-    inbox = worker.SteerInbox()
-    hooks = worker.build_hooks(lambda _t: None, None, None, inbox)
-    assert not hooks.steering()
-    inbox.put("Use metric units.")
-    assert hooks.steering()
-    assert list(hooks.steer()) == ["Use metric units."]
-    plain = worker.build_hooks(lambda _t: None, None, None)
-    assert not plain.steering()
-    assert list(plain.steer()) == []
-
-
-def test_typed_steers_never_cut_an_answer_already_on_the_page() -> None:
-    hooks = worker.build_hooks(lambda _t: None, None, None, worker.SteerInbox())
-    assert hooks.steer_cuts_answer is False  # a voice's words do; typed ones wait
-
-
-def test_steered_words_reach_the_model_as_the_owners_added_words() -> None:
-    payloads: list[dict[str, Any]] = []
-    inbox = worker.SteerInbox()
-    inbox.put("Answer in one word.")
-    worker.answer(_model(payloads), [], "How is the weather?", lambda _t: None, steers=inbox)
-    assert f"{STEERED.replace('owner', 'user')} Answer in one word." in json.dumps(
-        payloads[0]["messages"]
-    )
-
-
 @pytest.mark.parametrize(
     ("effort", "thinking", "ceiling"),
     [("", None, None), ("none", "none", "high"), ("low", "low", "high"), ("high", "high", "high")],
@@ -140,62 +69,25 @@ def test_steered_words_reach_the_model_as_the_owners_added_words() -> None:
 def test_effort_limits_start_at_the_chosen_effort_and_keep_a_higher_ceiling(
     effort: str, thinking: str | None, ceiling: str | None
 ) -> None:
-    limits = worker.effort_limits(ChatConfig(), effort)
+    limits = webconfig.effort_limits(ChatConfig(), effort)
     assert limits.get("thinking") == thinking
     assert limits.get("thinking_max") == ceiling
 
 
 def test_effort_limits_raise_a_lower_ceiling_to_the_chosen_effort() -> None:
     chat = ChatConfig(thinking="none", thinking_max="low")
-    assert worker.effort_limits(chat, "high") == {"thinking": "high", "thinking_max": "high"}
-    assert worker.effort_limits(chat, "extreme") == {}
+    assert webconfig.effort_limits(chat, "high") == {"thinking": "high", "thinking_max": "high"}
+    assert webconfig.effort_limits(chat, "extreme") == {}
 
 
 def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
     payloads: list[dict[str, Any]] = []
     model = _model(payloads)
-    worker.answer(model, [], "Plan a trip.", lambda _t: None, effort="high")
-    worker.answer(model, [], "Plan a trip.", lambda _t: None, effort="")
-    worker.answer(model, [], "Write a program.", lambda _t: None, mode="coding", effort="low")
-    worker.answer(model, [], "Write a program.", lambda _t: None, mode="coding", effort="none")
-    worker.answer(model, [], "Write a program.", lambda _t: None, mode="coding", effort="high")
-    chosen, default, coding_floor, coding_off, coding_high = payloads
-    assert chosen["reasoning_effort"] == "high"
-    assert chosen["reasoning_budget_tokens"] == 4096
-    assert default["reasoning_effort"] == "high"
-    assert coding_floor["reasoning_effort"] == "low"
-    assert coding_off["reasoning_effort"] == "none"
-    assert coding_high["reasoning_effort"] == "high"
-    assert coding_high["reasoning_budget_tokens"] == 4096
-
-
-def test_the_worker_reads_its_request_line_then_steers(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seen: dict[str, object] = {}
-
-    def fake_answer(*_args: object, effort: str, steers: worker.SteerInbox, **_kw: object) -> str:
-        seen["effort"] = effort
-        for _ in range(200):  # the reader thread delivers the line soon after start
-            if steers.waiting():
-                break
-            threading.Event().wait(0.01)
-        seen["steers"] = steers.take()
-        return "Done."
-
-    request: dict[str, object] = {"model": ModelConfig().model_dump(mode="json"), "key": "k"}
-    request |= {"history": [], "words": "hi", "shell": False, "effort": "medium"}
-    stdin = json.dumps(request) + "\n" + json.dumps({"steer": "Be brief."}) + "\n"
-    monkeypatch.setattr(worker, "answer", fake_answer)
-    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
-
-    monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
-    worker.main()
-
-    assert seen == {"effort": "medium", "steers": ["Be brief."]}
-    out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert {"steered": 1} in out
-    assert out[-1] == {"done": "Done."}
+    for effort in ("high", "", "low", "none"):
+        answer(model, [], "Plan a trip.", effort=effort)
+    asked = [payload["reasoning_effort"] for payload in payloads]
+    assert asked == ["high", "high", "low", "none"]
+    assert payloads[0]["reasoning_budget_tokens"] == 4096
 
 
 def test_worker_events_accept_only_steered_counts_that_were_sent() -> None:
@@ -428,33 +320,6 @@ def test_the_next_request_sent_as_a_reply_ends_waits_for_its_turn(tmp_path: Path
     assert outcome == ["claimed"]
 
 
-@pytest.mark.parametrize(("window", "planned"), [(65536, 65536), (None, 49152), (10**9, 49152)])
-def test_a_web_request_plans_with_the_window_the_model_server_serves(
-    window: int | None, planned: int
-) -> None:
-    stats: dict[str, object] = {}
-    worker.answer(_model(), [], "Hello.", lambda _t: None, stats=stats, window=window)
-    assert cast("dict[str, int]", stats["context"])["window"] == planned
-
-
-def test_the_worker_takes_the_served_window_from_its_request_line(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seen: dict[str, object] = {}
-
-    def fake_answer(*_args: object, window: int | None, **_kw: object) -> str:
-        seen["window"] = window
-        return "Done."
-
-    request: dict[str, object] = {"model": ModelConfig().model_dump(mode="json"), "key": "k"}
-    request |= {"history": [], "words": "hi", "shell": False, "window": 65536}
-    monkeypatch.setattr(worker, "answer", fake_answer)
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
-    monkeypatch.setattr(watch, "RELAY", None)
-    worker.main()
-    assert seen == {"window": 65536}
-
-
 def test_the_server_sends_the_window_its_model_server_serves(tmp_path: Path) -> None:
     class _Recording:
         def __init__(self) -> None:
@@ -483,14 +348,3 @@ def test_the_server_sends_the_window_its_model_server_serves(tmp_path: Path) -> 
     finally:
         server.shutdown()
         server.server_close()
-
-
-def test_the_worker_logs_to_the_server_that_started_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Its standard error went nowhere: nine browser failures left no trace (2026-12-09).
-    spoke: list[str] = []
-    monkeypatch.setattr(childlog, "speak", spoke.append)
-    monkeypatch.setattr(childlog, "log_crashes", lambda: spoke.append("crashes, too"))
-    monkeypatch.setattr(worker, "main", lambda: None)
-    monkeypatch.setattr(watch, "RELAY", None)
-    worker.run()
-    assert spoke == ["web-worker", "crashes, too"]

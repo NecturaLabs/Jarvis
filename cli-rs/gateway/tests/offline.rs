@@ -861,6 +861,34 @@ fn bad_or_partial_reads_and_old_servers_never_allow_deletion() {
 }
 
 #[test]
+fn a_page_among_the_artifacts_is_no_plain_file() {
+    let (server, worker) = serve(1, |_, r, s| {
+        assert_eq!(r.body["path"], "site/garden.html");
+        reply(s, json!({"path":"site/garden.html","size":4}));
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    for path in [
+        "artifacts/plans/garden.html",
+        "artifacts/plans/more/garden.HTM",
+    ] {
+        for overwrite in [false, true] {
+            let args = json!({"path":path,"content":"<p>x","overwrite":overwrite});
+            let said = g.execute("workspace_write", &args, &RUN);
+            assert_eq!(said["reason"], "blocked", "{said}");
+            assert_eq!(said["dispatched"], false);
+            let text = said["text"].as_str().unwrap();
+            assert!(
+                text.contains("artifact_update") && !text.contains("too old"),
+                "{text}"
+            );
+        }
+    }
+    let args = json!({"path":"site/garden.html","content":"<p>x"});
+    assert_eq!(g.execute("workspace_write", &args, &RUN)["ok"], true);
+    worker.join().unwrap();
+}
+
+#[test]
 fn conflict_consumes_the_read_and_bad_receipt_is_uncertain() {
     let (server, worker) = serve(3, |i, _, s| match i {
         0 => reply(
@@ -1217,6 +1245,72 @@ fn a_read_only_login_or_link_never_starts_a_refresh() {
     assert!(Gateway::new(state.path().into()).is_err());
 }
 
+/// The client counts the addresses in `gives` as given (ADR 0009).
+#[test]
+fn a_look_up_tells_which_of_its_words_are_not_the_models_own() {
+    let hits = "1. A (site.example)\n   https://site.example/news/a\n   Words.\n2. B (b.example)\n   https://b.example/\n   Words.";
+    let ours = "1. A (site.example)\n   https://site.example/news/a\n   Words.";
+    let listed = |head: &str| json!({"ok":true,"text":format!("{head}:\n{hits}")});
+    let no_text = json!({"ok":false,"text":"This page has no readable text. Try another source."});
+    let page = "Page A (site.example):\nSee https://c.example/";
+    let query = json!({"query":"https://own.example/"});
+    let at = |url: &str| json!({"url":url});
+    let reddit = "https://www.reddit.com/r/birds/";
+    for (name, args, answers, gives) in [
+        (
+            "web_search",
+            query.clone(),
+            vec![listed("Results for 'https://own.example/'")],
+            json!([hits]),
+        ),
+        (
+            "reddit_search",
+            query.clone(),
+            vec![listed("Reddit threads for 'https://own.example/'")],
+            json!([hits]),
+        ),
+        (
+            "web_search",
+            query.clone(),
+            vec![json!({"ok":true,"text":"The search found nothing."})],
+            Value::Null,
+        ),
+        (
+            "web_search",
+            query,
+            vec![json!({"ok":false,"text":"No search for https://own.example/."})],
+            Value::Null,
+        ),
+        (
+            "web_read",
+            at("https://site.example/"),
+            vec![json!({"ok":true,"text":page})],
+            json!([page]),
+        ),
+        (
+            "web_read",
+            at("https://site.example/news"),
+            vec![
+                no_text.clone(),
+                listed("Results for 'site:site.example/news'"),
+            ],
+            json!([ours]),
+        ),
+        (
+            "web_read",
+            at(reddit),
+            vec![no_text, listed("Results for 'site:reddit.com/r/birds'")],
+            json!([hits]),
+        ),
+    ] {
+        let (server, worker) = serve(answers.len(), move |i, _, s| reply(s, answers[i].clone()));
+        let (_state, mut g) = fixture(&server, FRESH);
+        let result = g.execute(name, &args, &RUN);
+        assert_eq!(result["gives"], gives, "{name} {args}: {result}");
+        worker.join().unwrap();
+    }
+}
+
 #[test]
 fn search_fallback_avoids_private_paths_and_respects_denials_and_quotas() {
     let (server, worker) = serve(6, |i, r, s| {
@@ -1292,6 +1386,19 @@ fn complete_decoded_preview_can_have_a_different_on_disk_size() {
         true
     );
     worker.join().unwrap();
+}
+
+#[cfg(feature = "voice")]
+#[test]
+fn a_server_that_never_answers_holds_up_a_follow_up_only_briefly() {
+    // It takes the connection and says nothing. The caller's sound waits, and has room for 8.2 s.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", silent.local_addr().unwrap());
+    let (_state, gateway) = fixture(&server, FRESH);
+    let began = Instant::now();
+    let opened = gateway.voice_socket("/gateway/v1/listen?request=1", &RUN);
+    assert!(opened.is_err());
+    assert!(began.elapsed() < Duration::from_secs(4));
 }
 
 #[cfg(feature = "voice")]
@@ -1683,6 +1790,7 @@ fn sites_are_found_by_title_and_changed_at_their_current_revision() {
         shared["text"],
         "Show (folder show/dist, ID s1): public, online\n  https://jarvis.example/sites/s1/"
     );
+    assert_eq!(shared["gives"], json!(["https://jarvis.example/sites/s1/"]));
     let stale = change(json!({"action":"update","site":"show/dist"}));
     assert_eq!(stale["reason"], "stale");
     assert_eq!(stale["text"], "This site changed. Refresh before updating.");
@@ -1698,5 +1806,108 @@ fn sites_are_found_by_title_and_changed_at_their_current_revision() {
     // An older server has no such route.
     let old = g.execute("site_list", &json!({}), &RUN);
     assert!(old["text"].as_str().unwrap().contains("Jarvis Web"));
+    worker.join().unwrap();
+}
+
+/// The texts are those of `contracts/texts.json`, as `tests/test_webchat_workspace_cli.py` has a
+/// server from before say them and `tests/test_webchat_front_gateway.py` one of today.
+#[test]
+fn a_report_that_a_server_refuses_says_what_to_do() {
+    use jarvis_contracts::TEXTS;
+    for (said, shown) in [
+        (
+            TEXTS.at("files").at("content"),
+            "server is too old to build reports",
+        ),
+        (TEXTS.at("artifacts").at("old_client"), "run jarvis update"),
+    ] {
+        let (server, worker) = serve(1, move |_, _, s| {
+            let body = json!({"error": said.words()}).to_string();
+            respond(s, 400, "Content-Type: application/json\r\n", body);
+        });
+        let (_state, mut g) = fixture(&server, FRESH);
+        let sections = json!([{"name":"Goal","icon":"goal","content":"A pond."}]);
+        let create = json!({"title":"Garden","category":"plans","kind":"plan","sections":sections});
+        let refused = g.execute("artifact_create", &create, &RUN);
+        assert_eq!(refused["ok"], false);
+        assert!(
+            refused["text"].as_str().unwrap().contains(shown),
+            "{refused}"
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn a_report_is_sent_and_shown_as_what_it_is_made_from() {
+    let path = "artifacts/plans/garden.html";
+    let sections = json!([{"name":"Goal","icon":"goal","content":"> A <b>pond</b>."}]);
+    let report = json!({"kind":"plan","title":"Garden","sections":sections});
+    let (sent, shown) = (report.clone(), report.to_string());
+    let (server, worker) = serve(3, move |i, r, s| match i {
+        0 => {
+            assert!(r.route.ends_with("/create"));
+            assert_eq!(r.body, json!({"path":path,"report":sent,"overwrite":false}));
+            reply(s, json!({"path":path,"size":27_000}))
+        }
+        1 => reply(
+            s,
+            json!({"path":path,"content":"<!doctype html>","report":sent,"revision":"a".repeat(64),
+                "truncated":true,"complete":false,"binary":false,"conditional_delete":true}),
+        ),
+        _ => {
+            assert!(r.route.ends_with("/update"));
+            assert_eq!(
+                r.body,
+                json!({"path":path,"revision":"a".repeat(64),"report":{"status":"Begun"}})
+            );
+            reply(s, json!({"path":path,"size":27_010}))
+        }
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let create = json!({"title":"Garden","category":"plans","kind":"plan","sections":sections});
+    assert_eq!(artifact_path(&create).unwrap(), path);
+    let made = g.execute("artifact_create", &create, &RUN);
+    assert_eq!(
+        made["text"],
+        format!("Saved artifact {path} (27000 bytes).")
+    );
+    let update = json!({"path":path,"status":"Begun"});
+    assert_eq!(g.execute("artifact_update", &update, &RUN)["ok"], false); // not read yet
+    let read = g.execute("workspace_read", &json!({"path":path}), &RUN);
+    assert_eq!(
+        (&read["text"], &read["truncated"]),
+        (&json!(shown), &json!(false))
+    );
+    assert_eq!(read["origin"], "file"); // text from outside, though our code wrote the page
+    assert_eq!(g.execute("artifact_update", &update, &RUN)["ok"], true);
+
+    // None of these leaves this computer.
+    for (name, args) in [
+        (
+            "artifact_create",
+            json!({"title":"x","category":"plans","kind":"plan","content":"<p>x"}),
+        ),
+        (
+            "artifact_create",
+            json!({"title":"x","category":"plans","kind":"plan"}),
+        ),
+        (
+            "artifact_create",
+            json!({"title":"x","category":"notes","kind":"markdown","content":"x","status":"y"}),
+        ),
+        (
+            "artifact_create",
+            json!({"title":"Garden","category":"plans","kind":"plan","sections":sections,"overwrite":true}),
+        ),
+        ("artifact_update", json!({"path":path,"content":"<p>x"})),
+        ("artifact_update", json!({"path":path})),
+        (
+            "artifact_update",
+            json!({"path":"artifacts/notes/a.md","content":"x","sections":[]}),
+        ),
+    ] {
+        assert_eq!(g.execute(name, &args, &RUN)["ok"], false, "{args}");
+    }
     worker.join().unwrap();
 }

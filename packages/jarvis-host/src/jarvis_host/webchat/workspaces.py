@@ -14,6 +14,7 @@ import time
 import unicodedata
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 from uuid import uuid4
 
@@ -23,7 +24,6 @@ from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
     from collections.abc import Buffer, Callable, Generator, Iterator
-    from pathlib import Path
 
 WORKSPACE_BYTES = 10_000_000_000
 MAX_LIST_ENTRIES = 200
@@ -64,6 +64,9 @@ class WorkspaceStaleError(Exception):
 
 class WorkspaceTooLargeError(Exception):
     """A workspace download exceeded the size or file count limit."""
+
+
+_ANYWHERE = Path("/workspace")  # the parts of a path are the same below any folder
 
 
 def _clean_parts(root: Path, rel: str) -> list[str]:
@@ -116,18 +119,6 @@ def _open_dir(root: Path, parts: list[str]) -> int:
         os.close(fd)
         raise
     return fd
-
-
-def project_fd(root: Path, rel: str) -> int:
-    """Open a named, non-hidden project directory. The caller closes the descriptor.
-
-    Raises:
-        ValueError: the requested directory is hidden or not below the root.
-    """
-    parts = _clean_parts(root, rel)
-    if not parts or any(part.startswith(".") for part in parts):
-        raise ValueError
-    return _open_dir(root, parts)
 
 
 def list_dir(root: Path, rel: str = "") -> dict[str, object]:
@@ -357,6 +348,21 @@ def _rename_link(parent_fd: int, source: str, name: str, revision: str) -> None:
         raise
 
 
+def renamed_path(rel: str, raw_name: str) -> str:
+    """Return the path that a file at `rel` gets with a new name.
+
+    Raises:
+        ValueError: the path or name is invalid.
+    """
+    parts = _clean_parts(_ANYWHERE, rel)
+    target = "/".join([*parts[:-1], _rename_name(raw_name)])
+    if target == ARTIFACTS_DIR:
+        raise ValueError("The Artifacts folder is reserved.")
+    if not parts or parts[0] in _SYSTEM_DIRS or len(target) > MAX_REL_PATH:
+        raise ValueError
+    return target
+
+
 def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
     """Rename one regular file in its own workspace directory and return its new path.
 
@@ -364,20 +370,12 @@ def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
         ValueError: the path or name is invalid.
     """
     parts = _clean_parts(root, rel)
-    name = _rename_name(raw_name)
-    target = "/".join([*parts[:-1], name])
-    if target == ARTIFACTS_DIR:
-        raise ValueError("The Artifacts folder is reserved.")
-    if (
-        not parts
-        or parts[0] in _SYSTEM_DIRS
-        or len(target) > MAX_REL_PATH
-        or not re.fullmatch(r"[0-9a-f]{64}", revision)
-    ):
+    target = renamed_path(rel, raw_name)
+    if not re.fullmatch(r"[0-9a-f]{64}", revision):
         raise ValueError
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        _rename_link(parent_fd, parts[-1], name, revision)
+        _rename_link(parent_fd, parts[-1], target.rpartition("/")[2], revision)
     finally:
         os.close(parent_fd)
     return target
@@ -460,6 +458,14 @@ def _clean_write_parts(root: Path, rel: str) -> list[str]:
     if not parts or parts[0] in _SYSTEM_DIRS or len("/".join(parts)) > MAX_REL_PATH:
         raise ValueError
     return parts
+
+
+def saved_path(rel: str) -> str:
+    """Return where a file written to `rel` is kept, which alone says what it is.
+
+    A path where no file can be kept is a `ValueError`.
+    """
+    return "/".join(_clean_write_parts(_ANYWHERE, rel))
 
 
 def _ensure_dir(root: Path, parts: list[str]) -> int:
@@ -705,6 +711,20 @@ class Download:
     size: int
     files: int
     pieces: Callable[[], Iterator[bytes]]
+
+
+def changed_at(root: Path, rel: str) -> float:
+    """Give when a regular file inside `root` last changed in any way, which nobody can set.
+
+    Raises:
+        ValueError: `rel` is empty or invalid.
+    """
+    parts = _clean_parts(root, rel)
+    if not parts:
+        raise ValueError
+    fd, info = _open_regular(root, parts)
+    os.close(fd)
+    return info.st_ctime
 
 
 def open_download(root: Path, rel: str) -> Download:

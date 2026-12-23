@@ -15,6 +15,7 @@ from jarvis.agent import NO_ACTION, SWITCH_MODEL, THINK_HARDER, Agent, Hooks, Li
 from jarvis.audit import AuditLog
 from jarvis.config import (
     CHAT_MEMORY_FLOOR,
+    AgentConfig,
     AudioConfig,
     BoundariesConfig,
     ChatConfig,
@@ -83,6 +84,8 @@ from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import VoiceControl
+
+PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:
@@ -1084,7 +1087,7 @@ def test_a_fixed_coding_request_holds_the_answering_mark_and_refreshes_coding_id
     modes.state_file().parent.mkdir(parents=True, exist_ok=True)
     modes.state_file().write_text('{"mode":"coding","used":1}', encoding="utf-8")
     modes.state_file().chmod(0o600)  # as Jarvis writes it
-    config = Config(coding=CodingConfig(back_after_s=60))
+    config = Config(agent=PYTHON, coding=CodingConfig(back_after_s=60))
     run = tmp_path / "coding.json"
     config = config.model_copy(
         update={"strata": config.strata.model_copy(update={"coding_run_config": run})}
@@ -1216,6 +1219,7 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
         spotify=SpotifyConfig(client_id="id"),
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
         boundaries=BoundariesConfig(),
+        agent=PYTHON,
     )
     agent = build(cfg).agent
 
@@ -1248,6 +1252,7 @@ def test_a_voice_owner_grants_and_revokes_audio_authority_without_a_question(
 
     monkeypatch.setattr(app_module, "_agent_model", test_model)
     cfg = Config(
+        agent=PYTHON,
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=["discord"]),
         boundaries=BoundariesConfig(),
     )
@@ -1319,7 +1324,9 @@ def test_the_running_voice_agent_follows_the_pc_audio_switch_between_requests(
     monkeypatch.setattr(app_module, "strata_model", lambda _cfg, _key: model)
     enabled = False
     listening = Listening(PcHearing(10, paused=lambda: False), lambda _frames: "")
-    jarvis = build(Config(), listening=listening, pc_enabled=lambda: enabled, via=VOICE_VIA)
+    jarvis = build(
+        Config(agent=PYTHON), listening=listening, pc_enabled=lambda: enabled, via=VOICE_VIA
+    )
     agent = jarvis.agent
     memory = agent.memory
 
@@ -1377,7 +1384,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     # Review of the notes: nothing showed `build` wiring the notes into the prompt.
     ensure_api_key(strata_key_file())
     NotesStore(paths.notes_file()).save(["The owner's name is Sam."])
-    config = Config()
+    config = Config(agent=PYTHON)
     jarvis = build(config, via=via)
     model = ScriptedModel([say("Hi, Sam.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
@@ -1395,7 +1402,7 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
     ensure_api_key(strata_key_file())
-    jarvis = build(Config(), via=via)
+    jarvis = build(Config(agent=PYTHON), via=via)
     fact = "The owner's dentist is Dr. Okafor."
     model = ScriptedModel(
         [call("memory_save", {"text": fact}), say("Kept."), call("memory_search"), say("One.")]
@@ -1418,7 +1425,7 @@ def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     ensure_api_key(strata_key_file())
     fact = "The owner's dentist is Dr. Okafor."
     MemoryStore(paths.memory_file()).save(fact)
-    jarvis = build(Config(), via=via)
+    jarvis = build(Config(agent=PYTHON), via=via)
     model = ScriptedModel([say("Dr. Okafor.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 
@@ -1434,7 +1441,9 @@ def test_with_memory_search_switched_off_the_built_agent_recalls_nothing(
 ) -> None:
     ensure_api_key(strata_key_file())
     MemoryStore(paths.memory_file()).save("The owner's dentist is Dr. Okafor.")
-    config = Config.model_validate({"boundaries": {"classes": {"memory_search": "deny"}}})
+    config = Config.model_validate(
+        {"agent": PYTHON, "boundaries": {"classes": {"memory_search": "deny"}}}
+    )
     jarvis = build(config)
     model = ScriptedModel([say("I don't know.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
@@ -1605,7 +1614,7 @@ def test_the_web_prompt_names_no_model_and_no_software_behind_jarvis() -> None:
 
 
 def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
-    from jarvis_host.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.webconfig import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
 
     # Web chat never sings, and a rule there about not singing made the model tell people asking
     # for a song's lyrics that it can't sing.
@@ -1716,7 +1725,7 @@ def test_the_tools_whose_skills_the_model_rarely_reads_introduce_themselves_in_a
 
 @pytest.mark.parametrize(
     ("channel", "prompt_chars", "schema_chars"),
-    [("voice", 12_000, 30_200), ("chat", 11_000, 33_400)],
+    [("voice", 12_000, 30_200), ("chat", 11_000, 34_250)],
 )
 def test_the_default_prompt_and_tools_stay_within_their_size(
     channel: Channel, prompt_chars: int, schema_chars: int, monkeypatch: pytest.MonkeyPatch
@@ -1742,6 +1751,8 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # command a second model call. Measured 30,156 and 31,379.
     # The chat grew by 2,000 for workspace artifacts (2026-12-13, PR #174: `artifact_create`,
     # `artifact_update`, `artifact_list`, `artifact_delete`), measured 33,277; voice unchanged.
+    # The chat grew by 850 for the facts, sections and sources of a report or plan (2026-12-23, ADR
+    # 0085), measured 34,186: the model no longer writes the page, about 10,000 tokens each time.
     # The Omarchy skills installed on the machine running the test are left out: they are the
     # OS's, capped by their own catalog, and made this test pass or fail by machine.
     monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: ())
@@ -1809,7 +1820,7 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     Transcript(paths.transcripts_dir(), "chat").user(
         earlier, "x", origin="owner_speech", words="plan the garden beds"
     )
-    jarvis = build(Config(), via="acp")
+    jarvis = build(Config(agent=PYTHON), via="acp")
     model = ScriptedModel([say("Done.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 

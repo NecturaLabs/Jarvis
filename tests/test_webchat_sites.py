@@ -8,17 +8,16 @@ import threading
 import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, cast, override
 
 import httpx
 import pytest
 
 from jarvis import config_testers
-from jarvis.artifacts import ARTIFACT_TEMPLATES, MAX_ARTIFACT_BYTES, load_artifact_template
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
-from jarvis.operations import OperationRefusedError
+from jarvis_host import enginelink
 from jarvis_host.webchat import site_api
 from jarvis_host.webchat.artifact_store import ArtifactStore
 from jarvis_host.webchat.auth import (
@@ -30,13 +29,13 @@ from jarvis_host.webchat.auth import (
     Identity,
 )
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.preview import persona_prompt
 from jarvis_host.webchat.run_control import chat_detail
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import SITE_ID, SiteError, SiteStore
-from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -137,7 +136,7 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
     store = AuthStore(tmp_path / "auth.sqlite3")
     usage = UsageStore(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
     artifacts = ArtifactStore(tmp_path / "artifacts.sqlite3")
-    chat = ChatService(model, sandbox=Sandbox(workspaces))
+    chat = ChatService(model, sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT))
     site = Site(
         "",
         tmp_path,
@@ -924,13 +923,14 @@ def test_site_expiration_defaults_limits_and_resume_routes(
         assert "online again" in pub_expired.json()["error"]
 
         monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-        assert (
-            owner.post(
+        # A server reads it as it starts.
+        with _running(tmp_path) as off, off.page(off.owner_cookie) as held:
+            refused = held.post(
                 "/api/sites/update",
                 json={"id": row["id"], "revision": listed["revision"], "action": "resume"},
-            ).status_code
-            == 400
-        )
+            )
+            assert refused.status_code == 400
+            assert refused.json()["error"] == "New releases are disabled."
         monkeypatch.delenv("JARVIS_DISABLE_SITE_RELEASES")
         assert (
             owner.post(
@@ -1064,31 +1064,3 @@ def test_site_store_migrates_legacy_db_without_expires_column(tmp_path: Path) ->
         profile="p1", rel="fresh", title="Fresh", visibility="private", ttl_hours=6
     )
     assert 5.9 * 3600 <= created.expires - created.created <= 6.1 * 3600
-
-
-def test_artifact_templates_load_and_site_manage_serves_them() -> None:
-    """Shipped report and plan templates are CSP-safe and offered via site_manage."""
-    for kind in ARTIFACT_TEMPLATES:
-        html = load_artifact_template(kind)
-        assert html.lstrip().lower().startswith("<!doctype html>")
-        assert len(html.encode("utf-8")) < MAX_ARTIFACT_BYTES
-        assert "localStorage" not in html
-        assert "sessionStorage" not in html
-        assert "https://" not in html
-        assert "http://" not in html
-        assert "#0f1012" in html
-        assert "#151619" in html
-        assert "<nav" in html
-        assert "aria-label" in html
-    with pytest.raises(ValueError, match="Template must be"):
-        load_artifact_template("unknown")
-
-    tools = SiteTools(cast("Any", object()), [])
-    op = tools.operation()
-    assert "template" in op.parameters["properties"]["action"]["enum"]
-    for kind in ARTIFACT_TEMPLATES:
-        res = tools.run({"action": "template", "template": kind})
-        assert res.ok
-        assert res.text.lstrip().lower().startswith("<!doctype html>")
-    with pytest.raises(OperationRefusedError, match="Choose template"):
-        tools.run({"action": "template", "template": "bogus"})

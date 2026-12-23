@@ -13,12 +13,17 @@ workspace = true
 [dependencies]
 anyhow = "=1.0.105"
 jarvis-filter = { path = "../filter" }
+jarvis-memory = { path = "../../cli-rs/memory" }
 jarvis-program = { path = "../program" }
+jarvis-reports = { path = "../reports" }
 jarvis-schedule = { path = "../schedule" }
 jarvis-system = { path = "../system" }
+jarvis-tools-artifacts = { path = "../tools-artifacts" }
 jarvis-tools-desktop = { path = "../tools-desktop" }
 jarvis-tools-media = { path = "../tools-media" }
+jarvis-tools-memory = { path = "../tools-memory" }
 jarvis-tools-pc = { path = "../tools-pc" }
+jarvis-tools-processes = { path = "../tools-processes" }
 jarvis-tools-spotify = { path = "../tools-spotify" }
 jarvis-tools-web = { path = "../tools-web" }
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }

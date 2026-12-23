@@ -15,7 +15,7 @@ use std::{
 };
 
 use jiff::Timestamp;
-use rustix::fs::{CWD, Mode, OFlags, openat};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, openat};
 use serde::Serialize;
 use serde_json::{Map, Value, ser::PrettyFormatter};
 
@@ -151,7 +151,9 @@ impl State<'_> {
         }
         let mut text = String::new();
         file.take(LARGEST).read_to_string(&mut text)?;
-        let state: Map<String, Value> = serde_json::from_str(&text).map_err(|_| Wrong::Damaged)?;
+        let state: Map<String, Value> = serde_json::from_str(&text)
+            .or_else(|_| serde_json::from_str(&without_names(&text)))
+            .map_err(|_| Wrong::Damaged)?;
         match state.get("version").map_or(Some(1), Value::as_u64) {
             Some(version) if version > self.version => Err(Wrong::Unread(Unread::Newer)),
             Some(version) if version == self.version => Ok(Some(state)),
@@ -159,19 +161,33 @@ impl State<'_> {
         }
     }
 
-    fn set_aside(&self) -> io::Result<()> {
+    /// Gives the file another name, `<name>.bad-<time>`, so that a new one can be made.
+    pub fn set_aside(&self) -> io::Result<()> {
         if fs::symlink_metadata(self.path)?.is_dir() {
             return Err(io::ErrorKind::IsADirectory.into());
         }
-        let now = Timestamp::now();
-        let (second, part) = (now.strftime("%Y%m%dT%H%M%SZ"), now.subsec_nanosecond());
-        let aside = self.beside(&format!("{MARK}{second}-{part:09}"));
+        let aside = self.aside();
         fs::rename(self.path, &aside)?;
         if fs::symlink_metadata(&aside)?.is_file() {
             let _ = fs::set_permissions(&aside, Permissions::from_mode(PRIVATE));
         }
         self.prune();
         Ok(())
+    }
+
+    /// Keeps the file as it is now under such a name too, for a write that leaves something of it out.
+    pub fn keep_copy(&self) -> io::Result<PathBuf> {
+        let aside = self.aside();
+        linkat(CWD, self.path, CWD, &aside, AtFlags::empty())?;
+        self.prune();
+        Ok(aside)
+    }
+
+    /// A name of its own: the second, and then its nanoseconds.
+    fn aside(&self) -> PathBuf {
+        let now = Timestamp::now();
+        let (second, part) = (now.strftime("%Y%m%dT%H%M%SZ"), now.subsec_nanosecond());
+        self.beside(&format!("{MARK}{second}-{part:09}"))
     }
 
     /// Deletes all but the newest of the files that were set aside.
@@ -189,6 +205,33 @@ impl State<'_> {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+/// The text with nothing in the place of `NaN` and `Infinity`, which Python reads as numbers. So one such entry
+/// is damaged, and not the whole file.
+fn without_names(text: &str) -> String {
+    let mut parts = Vec::new();
+    let (mut start, mut is_string, mut is_escaped) = (0, false, false);
+    for (at, byte) in text.bytes().enumerate() {
+        if is_escaped {
+            is_escaped = false;
+        } else if is_string && byte == b'\\' {
+            is_escaped = true;
+        } else if byte == b'"' {
+            parts.push((is_string, &text[start..at]));
+            (start, is_string) = (at, !is_string);
+        }
+    }
+    parts.push((is_string, &text[start..]));
+    let clean = |(is_string, part): (bool, &str)| {
+        if is_string {
+            return part.to_owned();
+        }
+        ["-Infinity", "Infinity", "NaN"]
+            .iter()
+            .fold(part.to_owned(), |part, name| part.replace(name, "null"))
+    };
+    parts.into_iter().map(clean).collect()
 }
 
 #[cfg(test)]
@@ -238,6 +281,16 @@ mod tests {
         assert_eq!(aside.len(), KEPT, "{aside:?}");
         let newest = fs::read_to_string(folder.path().join(&aside[2])).unwrap();
         assert_eq!(newest, r#"{"version": true}"#);
+    }
+
+    #[test]
+    fn a_number_that_only_python_has_is_nothing_and_the_rest_stays() {
+        let text = r#"{"a": [NaN, -Infinity], "b\\": Infinity, "NaN \" Infinity": 1}"#;
+        let state: Value = serde_json::from_str(&without_names(text)).unwrap();
+        assert_eq!(
+            state,
+            json!({"a": [null, null], "b\\": null, "NaN \" Infinity": 1})
+        );
     }
 
     #[test]

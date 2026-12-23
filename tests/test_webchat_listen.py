@@ -45,7 +45,7 @@ from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.wake_listen import VAD_SETTINGS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -875,17 +875,18 @@ def test_voice_gateway_speaks_only_valid_requests(
     monkeypatch.setattr(Speech, "can_speak", lambda _self: True)
     calls: list[str] = []
 
-    def say(_self: Speech, _root: Path, _session: str, text: str) -> bytes:
+    @contextlib.contextmanager
+    def spoken(_self: Speech, _root: Path, text: str, _worker: object) -> Generator[bytes]:
         calls.append(text)
-        return b"wave"
+        yield b"wave"
 
-    monkeypatch.setattr(Speech, "say", say)
+    monkeypatch.setattr(Speech, "spoken", spoken)
     with computer.http() as client:
         for invalid in ([], {}, {"text": " "}):
             assert client.post("/gateway/v1/speech", json=invalid).status_code == 400
-        spoken = client.post("/gateway/v1/speech", json={"text": " hello ", "format": "wav"})
-    assert spoken.status_code == 200
-    assert spoken.content == b"wave"
+        reply = client.post("/gateway/v1/speech", json={"text": " hello ", "format": "wav"})
+    assert reply.status_code == 200
+    assert reply.content == b"wave"
     assert calls == ["hello"]
 
 
@@ -1000,7 +1001,7 @@ def test_unavailable_voice_endpoints_refuse_a_computer(
     monkeypatch.setattr(Speech, "can_speak", lambda _self: True)
     with computer.http() as client:
         for error, status in [(SpeechBusyError, 429), (SpeechError, 503)]:
-            monkeypatch.setattr(Speech, "say", Mock(side_effect=error))
+            monkeypatch.setattr(Speech, "spoken", Mock(side_effect=error))
             answer = client.post("/gateway/v1/speech", json={"text": "ok"})
             assert answer.status_code == status
 

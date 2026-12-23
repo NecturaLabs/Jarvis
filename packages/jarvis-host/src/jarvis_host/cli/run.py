@@ -5,7 +5,6 @@ import logging
 import os
 import re
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -30,11 +29,9 @@ from jarvis_host.cli.common import (
 )
 from jarvis_host.cli.units import (
     RESTART_FAILED,
-    SYSTEMCTL_QUERY_S,
+    KeptUnit,
     StrataUnits,
-    reset_failed,
     restart_if_running,
-    systemctl,
 )
 from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.media import rustmedia
@@ -817,6 +814,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
             cfg,
             via=VOICE_VIA,
             units=StrataUnits(),
+            model_off=StrataUnits.turned_off,
             listening=listening,
             pc_enabled=lambda: pc_mute.enabled,
             recording=recording,
@@ -1039,7 +1037,7 @@ def _back_when_idle(  # ruff: ignore[too-many-parameters] - the voice service's 
     """
     keeper = (
         strataguard.Keeper(
-            _KeptUnit(STRATA_UNIT),
+            KeptUnit(STRATA_UNIT),
             tell=notices.put,
             audit=AuditLog(paths.audit_file(), tags={"via": VOICE_VIA}),
             lock=modes.locked_if_free,
@@ -1057,47 +1055,6 @@ def _back_when_idle(  # ruff: ignore[too-many-parameters] - the voice service's 
             _check_mode_idle(switcher)
             if keeper is not None:
                 _keep_server(keeper)
-
-
-class _KeptUnit:
-    """The model server's unit as `strataguard.Keeper` reads and starts it."""
-
-    def __init__(self, unit: str) -> None:
-        """Watch and start `unit`."""
-        super().__init__()
-        self._unit = unit
-
-    def state(self) -> strataguard.UnitState | None:
-        """Return the unit's state from `systemctl --user show`, None when it cannot be read."""
-        try:
-            done = subprocess.run(
-                [
-                    "systemctl",
-                    "--user",
-                    "show",
-                    "--property=LoadState,ActiveState,Result,ConditionResult",
-                    self._unit,
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=SYSTEMCTL_QUERY_S,
-            )
-        except OSError, subprocess.TimeoutExpired:
-            return None
-        values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
-        if done.returncode or "ActiveState" not in values or values.get("LoadState") != "loaded":
-            return None  # no unit (a remote client, or before `jarvisctl setup`): nothing to keep
-        return strataguard.UnitState(
-            values["ActiveState"],
-            values.get("Result", ""),
-            condition=values.get("ConditionResult", "yes") != "no",
-        )
-
-    def start(self) -> bool:
-        """Clear a failed state (and its start limit), then start the unit without waiting."""
-        reset_failed(self._unit)
-        return systemctl("start", "--no-block", self._unit) == 0
 
 
 def _keep_server(keeper: strataguard.Keeper) -> None:

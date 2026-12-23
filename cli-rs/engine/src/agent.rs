@@ -4,7 +4,7 @@ mod begin;
 mod checkpoint;
 mod dispatch;
 mod intent;
-mod notes;
+pub(crate) mod notes;
 mod prompt;
 mod receipts;
 mod record;
@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -40,8 +41,11 @@ pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 use jarvis_contracts::TEXTS;
+#[cfg(test)]
+pub use notes::added;
+pub use notes::added_words;
 pub use notes::named;
-pub use notes::overheard;
+pub use notes::{heard_at, overheard};
 pub use receipts::display_outcome;
 use receipts::{
     denial, local_receipt, masked, public_receipt, steered_first, tool_event, tool_receipt,
@@ -53,7 +57,7 @@ use replies::{
 use speech::Speech;
 use state::Turn;
 use steps::{Answered, Limits, More, Silence};
-use summary::{cut, has_calls};
+use summary::{Heard, cut, has_calls};
 use window::Window;
 
 pub struct ContextEstimate {
@@ -157,6 +161,8 @@ pub struct Runtime<H> {
     pub proof: Value,
     pub context: usize,
     pub selected: Option<String>,
+    /// Where the request holds words that were heard in what the computer plays (`heard_at`).
+    pub heard_parts: Vec<Range<usize>>,
     /// When this process took the request up.
     started: Instant,
     /// When the last answer of the model was asked for.
@@ -190,6 +196,7 @@ impl<H: Host> Runtime<H> {
             proof: Value::Null,
             context: 49152,
             selected: None,
+            heard_parts: vec![],
             started: Instant::now(),
             step_began: Instant::now(),
             before: Duration::ZERO,

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use jarvis_schedule::{
     job::{Action, Due, Job, Repeat, missed, request, unsure},
-    times::{following, plan},
+    times::{earliest, following, plan},
     words::Now,
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -22,6 +22,7 @@ static CASES: LazyLock<Cases> = LazyLock::new(|| {
 struct Cases {
     planned: Vec<Planned>,
     following: Vec<Following>,
+    earliest: Vec<Following>,
     said: Vec<Said>,
     late: Vec<Late>,
     words: Words,
@@ -167,6 +168,19 @@ fn a_job_is_planned_as_asked() {
 fn a_job_is_due_again() {
     for case in &CASES.following {
         let next = following(&case.job.job(), epoch(&case.after), &zone(&case.zone));
+        assert_eq!(
+            next,
+            case.next.as_ref().map(epoch),
+            "after {:?}",
+            case.after
+        );
+    }
+}
+
+#[test]
+fn a_job_comes_sooner_than_a_wrong_clock_said() {
+    for case in &CASES.earliest {
+        let next = earliest(&case.job.job(), epoch(&case.after), &zone(&case.zone));
         assert_eq!(
             next,
             case.next.as_ref().map(epoch),

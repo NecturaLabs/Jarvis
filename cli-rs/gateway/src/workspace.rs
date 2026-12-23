@@ -1,6 +1,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jarvis_contracts::{CHOICES, Json, LIMITS};
+use jarvis_contracts::{
+    LIMITS, TEXTS,
+    artifacts::{
+        CATEGORIES, LARGEST as MAX_CONTENT, LONGEST_TITLE, extension, is_path as is_artifact, kind,
+        slug,
+    },
+};
 use reqwest::Url;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -12,14 +18,11 @@ use crate::{
     tools::{answer, invalid_args, required},
 };
 
-const CATEGORIES: [&str; 5] = CHOICES.at("artifact_category").names();
-const KINDS: Json = CHOICES.at("kind_extension");
-const CODE: [(&str, &str); 33] = CHOICES.at("code_extension").pairs();
-const ARTIFACT: Json = LIMITS.at("artifact");
-const MAX_CONTENT: usize = ARTIFACT.at("bytes").whole();
-const MAX_NAME: usize = ARTIFACT.at("name_characters").whole();
-const MAX_SLUG: usize = ARTIFACT.at("slug_characters").whole();
 const MAX_PATH: usize = LIMITS.at("file_path").at("characters").whole();
+const NO_CONTENT: &str = TEXTS.at("files").at("content").words();
+const NO_ARTIFACTS: &str = TEXTS.at("artifact_tools").at("none").words();
+const ONLY_SECTIONS: &str = TEXTS.at("artifact_tools").at("only_sections").words();
+const NO_PAGE: &str = TEXTS.at("artifacts").at("page").words();
 const MAX_DEPTH: usize = LIMITS.at("file_path").at("depth").whole();
 
 pub(crate) struct Revision {
@@ -45,81 +48,20 @@ fn composed(path: &str) -> String {
     path.nfc().collect()
 }
 
-fn valid_artifact(path: &str) -> bool {
-    let mut parts = path.split('/');
-    let (Some("artifacts"), Some(category), Some(file), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    CATEGORIES.contains(&category)
-        && !file.contains("..")
-        && file.len() <= MAX_NAME
-        && file
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && file
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-}
-
-fn extension(kind: &str, language: &str) -> Result<&'static str> {
-    Ok(match kind {
-        "markdown" => KINDS.at("markdown").list::<2>()[0],
-        "html" => KINDS.at("html").list::<2>()[0],
-        "code" => {
-            let language = language.trim().to_ascii_lowercase();
-            CODE.iter()
-                .find(|(name, _)| *name == language)
-                .map_or("txt", |(_, extension)| extension)
-        }
-        _ => return Err(invalid_args()),
-    })
-}
-
 /// Resolve the exact path for an artifact_create approval before dispatch.
 pub fn artifact_path(args: &Value) -> std::result::Result<String, String> {
     let title = required(args, "title")?;
     let category = required(args, "category")?;
-    if title.chars().count() > 120 || !CATEGORIES.contains(&category) {
+    if title.chars().count() > LONGEST_TITLE || !CATEGORIES.contains(&category) {
         return Err(invalid_args().into());
     }
-    let mut slug = String::new();
-    for c in title.nfkd().filter(char::is_ascii) {
-        if slug.len() == MAX_SLUG {
-            break;
-        }
-        if c.is_ascii_alphanumeric() {
-            slug.push(c.to_ascii_lowercase())
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-')
-        }
-    }
-    let slug = if slug.is_empty() {
-        "untitled"
-    } else {
-        slug.trim_end_matches('-')
-    };
+    let slug = slug(title.nfkd());
     let ext = extension(
         required(args, "kind")?,
         args["language"].as_str().unwrap_or(""),
-    )?;
+    )
+    .ok_or_else(invalid_args)?;
     Ok(format!("artifacts/{category}/{slug}.{ext}"))
-}
-
-fn kind(path: &str) -> &'static str {
-    const MARKDOWN: [&str; 2] = KINDS.at("markdown").list();
-    const HTML: [&str; 2] = KINDS.at("html").list();
-    let (_, end) = path.rsplit_once('.').unwrap_or_default();
-    let end = end.to_ascii_lowercase();
-    if MARKDOWN.contains(&end.as_str()) {
-        "markdown"
-    } else if HTML.contains(&end.as_str()) {
-        "html"
-    } else {
-        "code"
-    }
 }
 
 // Reserve the space the agent needs to escape the untrusted file text.
@@ -132,6 +74,40 @@ fn prefix(text: &str, mut budget: usize) -> &str {
         budget -= cost;
     }
     text
+}
+
+/// What a report or plan is made from, beside its title and kind.
+const REPORT: [&str; 4] = ["status", "facts", "sections", "sources"];
+
+/// What the server builds the page of a report from, or changes in it.
+fn fields(name: &str, args: &Value) -> Result<Value> {
+    let is_new = name == "artifact_create";
+    let named = if is_new {
+        &["kind", "title"][..]
+    } else {
+        &["title"]
+    };
+    let fields: serde_json::Map<_, _> = named
+        .iter()
+        .chain(&REPORT)
+        .filter_map(|field| Some(((*field).to_owned(), args.get(field)?.clone())))
+        .collect();
+    if args.get("content").is_some()
+        || fields.is_empty()
+        || is_new && fields.get("sections").is_none()
+    {
+        return Err(Failure::new(
+            "invalid",
+            ONLY_SECTIONS.replace("{kind}", "report or plan"),
+        ));
+    }
+    if is_new && args["overwrite"] == true {
+        return Err(Failure::new(
+            "invalid",
+            "Read the report with workspace_read and change it with artifact_update.",
+        ));
+    }
+    Ok(fields.into())
 }
 
 impl Gateway {
@@ -159,7 +135,12 @@ impl Gateway {
             )
             .sent());
         }
-        let content = data["content"].as_str().ok_or_else(Failure::invalid)?;
+        // The page of a report is shown as what it was made from: that is what can be changed.
+        let report = data["report"]
+            .is_object()
+            .then(|| data["report"].to_string());
+        let page = data["content"].as_str().ok_or_else(Failure::invalid)?;
+        let content = report.as_deref().unwrap_or(page);
         let shown = prefix(content, self.text_budget.saturating_sub(200));
         let revision = data["revision"].as_str().filter(|s| {
             data["path"] == path
@@ -170,9 +151,10 @@ impl Gateway {
         // The host reports the original file size even after decoding a BOM or UTF-16.
         // Check the preview's completeness here and UTF-8 byte counts on write receipts.
         let partial = shown != content
-            || data["truncated"] != false
-            || data.get("binary").is_some_and(|v| v != false)
-            || data.get("complete").is_some_and(|v| v != true);
+            || report.is_none()
+                && (data["truncated"] != false
+                    || data.get("binary").is_some_and(|v| v != false)
+                    || data.get("complete").is_some_and(|v| v != true));
         if !partial && let Some(hash) = revision {
             self.observed.insert(
                 composed(path),
@@ -225,7 +207,7 @@ impl Gateway {
                 let item = entry["kind"].as_str().ok_or_else(Failure::invalid)?;
                 if artifacts
                     && (item != "file"
-                        || !valid_artifact(file)
+                        || !is_artifact(file)
                         || file.rsplit_once('/').map(|(p, _)| p) != Some(folder.as_str()))
                 {
                     continue;
@@ -247,7 +229,7 @@ impl Gateway {
         let listing = if lines.is_empty() {
             if artifacts {
                 if path.is_empty() {
-                    "No saved artifacts.".into()
+                    NO_ARTIFACTS.into()
                 } else {
                     format!("No saved artifacts under {path}/.")
                 }
@@ -378,18 +360,35 @@ impl Gateway {
             None => false,
             Some(v) => v.as_bool().ok_or_else(invalid_args)?,
         };
-        let content = if deleting {
+        if !artifact && !deleting && path.starts_with("artifacts/") && kind(path) == "html" {
+            return Err(Failure::new("blocked", NO_PAGE));
+        }
+        let report = if artifact && !deleting && kind(path) == "html" {
+            Some(fields(name, args)?)
+        } else if REPORT.iter().any(|field| args.get(field).is_some()) {
+            return Err(Failure::new(
+                "invalid",
+                "Give this file its text in content.",
+            ));
+        } else {
+            None
+        };
+        let content = if deleting || report.is_some() {
             ""
         } else {
             args["content"].as_str().ok_or_else(invalid_args)?
         };
         if content.contains('\0')
             || content.chars().count() > MAX_CONTENT
-            || (artifact && !deleting && (content.is_empty() || content.len() > MAX_CONTENT))
+            || (artifact
+                && !deleting
+                && report.is_none()
+                && (content.is_empty() || content.len() > MAX_CONTENT))
         {
             return Err(invalid_args());
         }
-        let (endpoint, body) = if deleting {
+        let built = report.is_some();
+        let (endpoint, mut body) = if deleting {
             (
                 "delete-if-current",
                 json!({"path":path,"revision":self.consume(path,true)?}),
@@ -413,18 +412,29 @@ impl Gateway {
                 json!({"path":path,"content":content,"overwrite":false}),
             )
         };
+        if let (Some(report), Some(body)) = (report, body.as_object_mut()) {
+            body.remove("content");
+            body.insert("report".to_owned(), report);
+        }
         let receipt = self.session.json(
             "POST",
             &format!("/gateway/v1/workspace/{endpoint}"),
             &body,
             cancel,
-        )?;
+        ).map_err(|mut refused| {
+            // A server that builds no pages misses the content.
+            if built && refused.message == NO_CONTENT {
+                refused.message = "This Jarvis server is too old to build reports and plans, so nothing was saved. Offer Markdown instead.".into();
+            }
+            refused
+        })?;
         if receipt["ok"] == false
             || receipt.get("error").is_some()
             || if deleting {
                 receipt["deleted"] != path
             } else {
-                receipt["path"] != path || receipt["size"].as_u64() != Some(content.len() as u64)
+                receipt["path"] != path
+                    || !built && receipt["size"].as_u64() != Some(content.len() as u64)
             }
         {
             return Err(Failure::invalid());
@@ -438,7 +448,8 @@ impl Gateway {
             } else {
                 "Saved"
             };
-            format!("{verb} {noun} {path} ({} bytes).", content.len())
+            let size = receipt["size"].as_u64().unwrap_or_default();
+            format!("{verb} {noun} {path} ({size} bytes).")
         };
         let mut result = answer(true, text, "tool_status");
         result["path"] = json!(path);
@@ -480,7 +491,7 @@ impl Gateway {
         } else {
             required(args, "path")?
         };
-        if !valid_path(path) || (name.starts_with("artifact_") && !valid_artifact(path)) {
+        if !valid_path(path) || (name.starts_with("artifact_") && !is_artifact(path)) {
             return Err(invalid_args());
         }
         if name == "workspace_read" {

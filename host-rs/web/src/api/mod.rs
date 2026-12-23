@@ -3,15 +3,21 @@
 //! A request is checked in the order the Python server checks it. Until something is changed, a
 //! request that cannot be answered here is handed on, and the Python server answers it instead.
 
+mod artifacts;
 mod chats;
+mod document;
 mod files;
 pub mod gateway;
 mod known;
 mod oauth;
 mod own;
 mod owner;
+mod places;
 pub mod room;
+mod shared;
 mod sign_in;
+pub mod sites;
+pub mod spotify;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +36,7 @@ use tokio::{
     runtime::Handle,
     sync::{Semaphore, mpsc},
     task::spawn_blocking,
+    time::Instant,
 };
 
 use crate::{
@@ -39,6 +46,7 @@ use crate::{
     store::{
         Db,
         access::{Access, Identity},
+        artifacts::Artifacts,
         chats::Files,
         consent::Consent,
         devices::Devices,
@@ -70,6 +78,8 @@ const LARGEST_FILE: usize = 4 * jarvis_contracts::LIMITS
     .div_ceil(3)
     + 4096;
 const SESSION_COOKIE: &str = "jarvis-chat";
+/// The header of what a page may load. An answer without its own gets the site's.
+pub const POLICY: &str = "Content-Security-Policy";
 const SIGN_IN_FIRST: &str = "Sign in to Jarvis first.";
 const TERMS_FIRST: &str = jarvis_contracts::TEXTS
     .at("service")
@@ -84,12 +94,17 @@ const MAINTENANCE: &str = jarvis_contracts::TEXTS
 #[derive(Debug)]
 pub enum Content {
     Whole(Bytes),
-    /// It is made while it is sent. An empty piece says that nothing is missing: without one the
-    /// reply ends as a broken one.
-    Pieces {
-        size: Option<u64>,
-        taken: mpsc::Receiver<Bytes>,
-    },
+    /// It is made while it is sent.
+    Pieces(Box<Pieces>),
+}
+
+#[derive(Debug)]
+pub struct Pieces {
+    pub size: Option<u64>,
+    /// An empty one says that nothing is missing: without it the reply ends as a broken one.
+    pub taken: mpsc::Receiver<Bytes>,
+    /// When it ends as a broken one, however much is missing.
+    pub until: Option<Instant>,
 }
 
 impl<T: Into<Bytes>> From<T> for Content {
@@ -263,6 +278,10 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "/auth/google/callback") => {
             Anyone(|api, asked| api.finish(asked, api.google.as_ref()))
         }
+        (false, "/spotify/start") => Anyone(Api::spotify_start),
+        (false, "/spotify/cli") => Anyone(Api::spotify_for_computer),
+        (false, "/spotify/callback") => Anyone(Api::spotify_back),
+        (true, "/spotify/disconnect") => Member(Api::spotify_leave),
         (true, "/auth/logout") => Anyone(Api::sign_out),
         (true, "/auth/link") => Member(Api::link),
         (true, "/device/start") => Anyone(Api::device_start),
@@ -287,6 +306,23 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/files/delete") => {
             Member(|api, asked, user| api.delete_file(asked, &user.profile))
         }
+        (false, "/api/artifacts") => Member(Api::artifacts),
+        (false, "/api/artifact") => Member(Api::artifact),
+        (false, "/api/artifact/preview") => Member(Api::preview),
+        (true, "/api/artifacts/create") => Member(Api::create_artifact),
+        (true, "/api/artifacts/save") => Member(Api::save_artifact),
+        (true, "/api/artifacts/delete") => Member(Api::delete_artifact),
+        (true, "/api/artifacts/share") => Member(Api::share_artifact),
+        (false, "/api/shared/artifact") => Anyone(Api::shared_artifact),
+        (false, "/artifact-auth/google/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.google.as_ref()))
+        }
+        (false, "/artifact-auth/discord/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.discord.as_ref()))
+        }
+        (true, shared::SIGN_OUT) => Anyone(Api::view_end),
+        (false, path) if shared::is_page(path) => Anyone(Api::shared_page),
+        (false, path) if document::is_document(path) => Anyone(Api::shared_document),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -300,6 +336,14 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/devices/allow") => Member(|api, asked, user| api.decide(asked, user, true)),
         (true, "/api/devices/deny") => Member(|api, asked, user| api.decide(asked, user, false)),
         (true, "/api/devices/revoke") => Member(Api::revoke_device),
+        (false, "/api/sites") => Member(|api, asked, user| api.sites(asked, &user.profile)),
+        (true, "/api/sites/update") => {
+            Member(|api, asked, user| api.change_site(asked, &user.profile))
+        }
+        (true, "/api/sites/delete") => {
+            Member(|api, asked, user| api.delete_site(asked, &user.profile))
+        }
+        (false, path) if path.starts_with(sites::PREFIX) => Anyone(Api::hosted),
         (false, "/api/access") => Member(Api::access),
         (true, "/api/access/allow") => Member(Api::allow),
         (true, "/api/access/revoke") => Member(Api::revoke),
@@ -326,17 +370,19 @@ pub fn patience(path: &str, length: usize) -> Patience {
     if gateway::is_of_it(path) {
         gateway::patience(path, length)
     } else {
-        Patience {
-            whole: Duration::from_secs(10),
-            pause: Duration::from_secs(5),
-        }
+        Patience::new(Duration::from_secs(10), Duration::from_secs(5))
     }
+}
+
+/// Whether a page's own form sends `path`: with a query, and with nothing in its body.
+pub fn is_form(path: &str) -> bool {
+    path == shared::SIGN_OUT
 }
 
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
 pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     route(is_post, path).map(|_| match path {
-        "/api/files/save" => LARGEST_EDIT,
+        "/api/files/save" | "/api/artifacts/create" | "/api/artifacts/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
         _ if gateway::is_of_it(path) => gateway::largest_body(path),
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
@@ -364,6 +410,8 @@ pub struct Api {
     usage: Usage,
     settings: Choices,
     chats: Files,
+    artifacts: Artifacts,
+    hosting: sites::Hosting,
     shown: Shown,
     /// Is there while the site serves its owners alone.
     maintenance: PathBuf,
@@ -372,11 +420,18 @@ pub struct Api {
     exchange: Exchange,
     /// The origin of the page when it is hosted apart, else "".
     page: String,
+    /// What the site's own pages may load.
+    policy: String,
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
+    /// Spotify for the accounts that link it, when the site offers that.
+    music: Option<spotify::Music>,
+    music_in_python: bool,
     under_way: Semaphore,
+    places: places::Places,
     room: Rooms,
+    chats_open: Arc<gateway::chat::Open>,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
@@ -388,10 +443,12 @@ impl Api {
     pub fn new(
         accounts: Accounts,
         page: String,
+        policy: String,
         most: usize,
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
         let db = |file, seconds| Db::new(file, Duration::from_secs(seconds));
+        let roots = oauth::authorities(&accounts.certificates)?;
         Ok(Self {
             access: Access {
                 db: db(accounts.access, 5),
@@ -408,10 +465,12 @@ impl Api {
             },
             settings: accounts.settings,
             chats: Files::new(accounts.profiles),
+            artifacts: Artifacts(db(accounts.artifacts, 10)),
+            hosting: sites::Hosting::new(accounts.sites),
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(
-                &accounts.certificates,
+                roots.clone(),
                 accounts.user_agent,
                 Google {
                     issuers: accounts.google_issuers,
@@ -422,14 +481,29 @@ impl Api {
             discord: accounts.discord,
             google: accounts.google,
             page,
+            policy,
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
+            music_in_python: accounts.spotify_in_python,
+            music: accounts
+                .spotify
+                .map(|told| spotify::Music::new(told, roots))
+                .transpose()?,
             under_way: Semaphore::new(most),
+            places: places::Places::default(),
+            chats_open: Arc::default(),
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
         })
+    }
+
+    /// Waits until nothing is under way that a restart would lose.
+    pub async fn settle(&self) {
+        if let Some(music) = &self.music {
+            music.finish().await;
+        }
     }
 
     /// Room for a body this large, or any of a computer: only for someone who may use the site now.
@@ -466,7 +540,7 @@ impl Api {
             let place = if is_small {
                 Some(Place::default())
             } else {
-                room.enter(account.clone())
+                room.enter(account.clone(), api.access.is_owner(&account).ok()?)
             };
             Some((place, account))
         });
@@ -489,6 +563,9 @@ impl Api {
     ) -> (Answer, String) {
         if gateway::is_call(&wanted.path) {
             return self.call(wanted, body, request).await;
+        }
+        if wanted.path == gateway::voice::SPEECH {
+            return self.speech(wanted, &body, request).await;
         }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
@@ -517,12 +594,13 @@ impl Api {
         let call = wanted.call.as_ref().ok_or(Halt::HandOn)?;
         let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
         let body = match call.length {
+            Some(0) => Map::new(),
             // What is not a plain object is for the Python server to refuse.
             Some(_) if body.len() <= LARGEST_BODY => {
                 serde_json::from_slice(body).map_err(|_| Halt::HandOn)?
             }
             // As values many small ones would take many times their bytes, in Python as well.
-            Some(_) => match Known::read(body, &files::FIELDS).and_then(Known::plain) {
+            Some(_) => match Known::read(body, &files::FIELDS).and_then(gateway::with_report) {
                 Ok(body) => body,
                 Err(_) => return Ok(unreadable(&wanted.path)),
             },
@@ -577,6 +655,11 @@ impl Api {
             return Ok(Some(Said::json(StatusCode::FORBIDDEN, &terms)));
         }
         Ok(self.turns_away(&user.profile)?.then(closed))
+    }
+
+    /// Whether one of an account's sign-ins may still use the site.
+    fn may_enter(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.access.approved(profile)? || self.access.is_owner(profile)?)
     }
 
     /// Whether an account is refused because the site is closed for maintenance.

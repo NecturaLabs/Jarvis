@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, SIGN_IN_FIRST, Said,
-    gateway::Standing,
+    gateway::Standing, shared::MARK,
 };
 use crate::{
     link::Provider,
@@ -22,37 +22,40 @@ use crate::{
     words::TEXTS,
 };
 
-/// What marks a sign-in only to see something shared, which the Python server finishes.
-const VIEWER: &str = "viewer:";
 const LONGEST_CODE: usize = 2048;
-const MOST_FIELDS: usize = 8;
-const GONE: &str = "Page not found.";
+pub(super) const MOST_FIELDS: usize = 8;
+pub(super) const GONE: &str = "Page not found.";
 
-fn redirect(to: String, cookies: Vec<(&'static str, String)>) -> Said {
+pub(super) fn redirect(to: String, cookies: Vec<(&'static str, String)>) -> Said {
     let mut extra = vec![("Location", to)];
     extra.extend(cookies);
     Said::empty(StatusCode::SEE_OTHER, extra)
 }
 
-/// The only value of a field in a query.
-fn only(query: &str, name: &str) -> Option<String> {
-    let fields = Query::read(query, MOST_FIELDS)?;
+/// The only value of a field in a query of `most` fields.
+pub(super) fn only(query: &str, name: &str, most: usize) -> Option<String> {
+    let fields = Query::read(query, most)?;
     fields.only(name).map(str::to_owned)
+}
+
+/// Whether a code of a provider is as long as one may be.
+pub(super) fn is_code(code: &str) -> bool {
+    code.chars().count() <= LONGEST_CODE
 }
 
 impl Api {
     /// The provider's page to send a browser to, and the cookie that binds the way back to it.
-    /// `session` is the one to add the provider to, or "".
-    fn begin(
+    /// `mark` is the session to add the provider to, what `shared::MARK` begins, or "".
+    pub(super) fn begin(
         &self,
         asked: &Asked<'_>,
         provider: &Provider,
-        session: &str,
+        mark: &str,
     ) -> anyhow::Result<(String, (&'static str, String))> {
         let (state, verifier) = (token()?, base64url(&random::<48>()?));
         let back = format!("{}{}", asked.call.origin, provider.callback);
         let key = flow_key(provider, &back, &state);
-        self.access.begin(&key, &format!("{verifier}:{session}"))?;
+        self.access.begin(&key, &format!("{verifier}:{mark}"))?;
         let mut query = Serializer::new(String::new());
         query
             .append_pair("client_id", &provider.client_id)
@@ -122,20 +125,22 @@ impl Api {
             )
         };
         let query = &asked.call.query;
-        let (Some(code), Some(state)) = (only(query, "code"), only(query, "state")) else {
+        let (Some(code), Some(state)) = (
+            only(query, "code", MOST_FIELDS),
+            only(query, "state", MOST_FIELDS),
+        ) else {
             return Ok(failed());
         };
         // `cookie` gives nothing but a token, so the state is one too.
-        if code.chars().count() > LONGEST_CODE || state != asked.cookie(&provider.cookie) {
+        if !is_code(&code) || state != asked.cookie(&provider.cookie) {
             return Ok(failed());
         }
         let back = format!("{}{}", asked.call.origin, provider.callback);
         let key = flow_key(provider, &back, &state);
-        let Some(waiting) = self.access.peek(&key)? else {
+        if self.access.peek(&key)?.is_none() {
             return Ok(failed());
-        };
-        let is_viewer = |marker: &str| marker.starts_with(VIEWER);
-        if !provider.exchange || waiting.split_once(':').is_some_and(|(_, m)| is_viewer(m)) {
+        }
+        if !provider.exchange {
             return Err(Halt::HandOn);
         }
         let Some(exchange) = self.access.take(&key)? else {
@@ -147,7 +152,8 @@ impl Api {
         } else {
             String::new()
         };
-        if !marker.is_empty() && marker != session {
+        let artifact = marker.strip_prefix(MARK);
+        if artifact.is_none() && !marker.is_empty() && marker != session {
             return Ok(failed());
         }
         let Some(user) =
@@ -156,6 +162,9 @@ impl Api {
         else {
             return Ok(failed());
         };
+        if let Some(artifact) = artifact {
+            return self.view(asked, &user, artifact, expired);
+        }
         if !marker.is_empty() {
             let linked = self.access.link(&session, &user).after_change()?;
             let (result, outcome) = if linked {
@@ -307,10 +316,10 @@ mod tests {
 
     #[test]
     fn a_field_said_twice_or_among_too_many_is_none() {
-        assert_eq!(only("a=b%20c+d&x=1", "a").unwrap(), "b c d");
-        assert_eq!(only("a=&a=b", "a").unwrap(), "b");
+        assert_eq!(only("a=b%20c+d&x=1", "a", MOST_FIELDS).unwrap(), "b c d");
+        assert_eq!(only("a=&a=b", "a", MOST_FIELDS).unwrap(), "b");
         for query in ["", "a", "a=", "a=1&a=2", "b=1", "a=1&b&c&d&e&f&g&h&i"] {
-            assert_eq!(only(query, "a"), None, "{query}");
+            assert_eq!(only(query, "a", MOST_FIELDS), None, "{query}");
         }
     }
 }

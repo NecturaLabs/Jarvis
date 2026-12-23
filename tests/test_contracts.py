@@ -14,9 +14,11 @@ from typing import Any, get_args
 import messages
 import numpy as np
 import pytest
+from rust_reports import MadeReports
 
 import jarvis
 from jarvis import config, config_migrate, contract, model, todos
+from jarvis.artifacts import ArtifactOps
 from jarvis_host import activity
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
@@ -134,8 +136,11 @@ def test_the_client_catalog_agrees_with_the_shared_limits() -> None:
     assert tools["todo_write"]["todos"]["maxItems"] == limits["todo"]["items"]
     status = tools["todo_write"]["todos"]["items"]["properties"]["status"]
     assert status["enum"] == list(choices["todo_status"])
-    assert tools["artifact_create"]["category"]["enum"] == list(choices["artifact_category"])
-    assert tools["artifact_create"]["kind"]["enum"] == list(choices["artifact_kind"])
+    # The same as Jarvis Web's own tools: what a report is made from, and no HTML of the model's.
+    ours = {op.name: op for op in ArtifactOps.operations_for(Path("/none"), MadeReports())}
+    for name in ("artifact_create", "artifact_update"):
+        assert tools[name] == ours[name].parameters["properties"]
+    assert tools["artifact_create"]["kind"]["enum"] == list(choices["artifact_made"])
     assert tools["workspace_write"]["content"]["maxLength"] == limits["artifact"]["bytes"]
     hours = tools["site_change"]["ttl_hours"]
     assert (hours["minimum"], hours["maximum"]) == (
@@ -198,6 +203,33 @@ def test_the_server_runs_every_spotify_tool_the_client_offers(tmp_path: Path) ->
     offered = {name for name in offered if name.startswith("spotify_")}
     assert offered
     assert offered <= served
+
+
+def test_the_contract_has_every_spotify_operation_as_python_offers_it(tmp_path: Path) -> None:
+    """The Rust web server checks a call by the contract: a new argument must be in both."""
+    api = SpotifyApi(TokenStore("id", tmp_path / "token.json"))
+    here: dict[str, dict[str, Any]] = {}
+    for operation in SpotifyOps(api, config.SpotifyConfig()).operations():
+        fields = operation.parameters["properties"]
+        amounts = {name for name, field in fields.items() if field["type"] == "integer"}
+        assert operation.clamped == amounts  # Rust brings each number into its range
+        assert not operation.verbatim | operation.agent_args()
+        here[operation.name] = {
+            "arguments": {
+                name: {key: value for key, value in field.items() if key != "description"}
+                for name, field in fields.items()
+            },
+            "required": operation.parameters.get("required", []),
+            "prepares": operation.prepare is not None,
+            "reads": not operation.side_effect,
+        }
+
+    there = contract.SPOTIFY["operations"]
+
+    unsaid = {"required": [], "prepares": False, "reads": False}
+    assert {name: unsaid | one for name, one in there.items()} == here
+    for name, one in there.items():  # an unknown argument is told in their order
+        assert list(one["arguments"]) == list(here[name]["arguments"])
 
 
 @pytest.mark.parametrize(

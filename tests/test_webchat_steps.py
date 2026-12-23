@@ -32,7 +32,7 @@ def test_a_call_shows_its_arguments_masked_and_its_safe_target() -> None:
         rows.append(activity.event({"event": "tool_call", "op": op, "action": op, "args": args}))
     assert all(rows)
     assert [(row["name"], row["call"]) for row in rows if row is not None] == [
-        ("Fetch", "user:[redacted]@docs.example.org/page"),
+        ("Fetch", "[redacted]@docs.example.org/page"),
         ("Fetch", "search result #4"),
         ("Read", "/workspace/app/README.md"),
         ("Read", ".env"),
@@ -361,16 +361,6 @@ def test_the_service_own_values_are_read_but_never_the_workspace() -> None:
     assert all(len(value) >= 6 for value in values)
 
 
-def test_a_model_that_cannot_answer_reads_as_maintenance_on_the_web() -> None:
-    from jarvis.agent.constants import MAINTENANCE, MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.worker import web_reply  # ruff: ignore[import-outside-top-level]
-
-    for reply in (MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM):
-        assert web_reply(reply) == MAINTENANCE
-        assert web_reply(f"Note saved. {reply}") == f"Note saved. {MAINTENANCE}"  # after an action
-    assert web_reply("Hello.") == "Hello."
-
-
 def test_a_watched_video_shows_its_masked_link_and_its_site() -> None:
     activity = OperationSteps()
     args = {"source": "https://user:password@video.example/watch?v=1"}
@@ -382,7 +372,7 @@ def test_a_watched_video_shows_its_masked_link_and_its_site() -> None:
 
     assert row is not None
     assert row["name"] == "Watch"
-    assert row["call"] == "user:[redacted]@video.example/watch?v=1"
+    assert row["call"] == "[redacted]@video.example/watch?v=1"
     assert row.get("detail") == "video.example"
     assert "password" not in json.dumps(row)
 
@@ -605,3 +595,35 @@ def test_compaction_and_restart_notes_survive_a_reload() -> None:
     trace.observe({"type": "resumed"})
     assert [item["action"] for item in read_trace(trace.saved())] == ["note", "note"]
     assert not trace.acted()
+
+
+def test_a_coloured_key_in_a_command_s_output_is_masked() -> None:
+    assert steps.mask("\x1b[32msk-abc123def456\x1b[0m ok") == "[redacted] ok"
+
+
+def test_an_argument_named_as_a_secret_is_masked_whatever_it_is() -> None:
+    activity = OperationSteps()
+    args = {"command": "login", "password": "hunter2", "with": {"api_key": "b1", "tries": 2}}
+    assert activity.call(CallShown("host_plugin", args, "host_plugin")) is None
+    row = activity.event(
+        {"event": "tool_call", "op": "host_plugin", "action": "host_plugin", "args": args}
+    )
+
+    assert row is not None
+    assert row["input"] == (
+        'command: login\npassword: [redacted]\nwith: {"api_key": "[redacted]", "tries": 2}'
+    )
+    assert args["password"] == "hunter2"
+
+
+def test_no_half_of_a_key_with_a_colour_in_it_is_shown() -> None:
+    activity = OperationSteps()
+    args = {"command": "echo sk-abcdefghij\x1b[1mREST1234567890"}
+    assert activity.call(CallShown("run_command", args, "run_command")) is None
+    row = activity.event(
+        {"event": "tool_call", "op": "run_command", "action": "run_command", "args": args}
+    )
+
+    assert row is not None
+    assert row["input"] == "command: echo [redacted]"
+    assert "REST" not in str(row)

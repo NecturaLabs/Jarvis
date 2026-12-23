@@ -149,23 +149,25 @@ impl Program {
     }
     /// The same. An error is the result of a call that the other side never got.
     fn send(&self, call: &Call<'_>) -> Result<Value, Value> {
-        self.pose(call).map(|id| self.answer(&id))
+        let ask = self.question(call, 0)?;
+        self.pose(ask).map(|id| self.answer(&id))
     }
-    /// Only begin it.
-    fn pose(&self, call: &Call<'_>) -> Result<String, Value> {
-        let stopped = || {
-            json!({"ok":false,"started":false,"reason":"cancelled",
-                "text":"Stopped before it began."})
-        };
+    /// The question that a call is, or why it is not asked. `following` is how many more calls the
+    /// other side gets before it may begin with any of them.
+    fn question(&self, call: &Call<'_>, following: usize) -> Result<Value, Value> {
         if self.link.cancel.load(Ordering::Acquire) {
             return Err(stopped());
         }
         let ask = json!({"call":self.link.call(),"approved":self.link.approved(),"name":call.name,"args":call.args,
-            "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic});
+            "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic,"following":following});
         if !Link::fits("tool_call", &ask) {
             return Err(json!({"ok":false,"started":false,"reason":"too_large",
                 "text":"Not done: this call is too long."}));
         }
+        Ok(ask)
+    }
+    /// Only begin it.
+    fn pose(&self, ask: Value) -> Result<String, Value> {
         self.link.pose("tool_call", ask).ok_or_else(stopped)
     }
     fn answer(&self, id: &str) -> Value {
@@ -217,6 +219,10 @@ impl Program {
         let name = if known { name } else { "unknown" };
         self.link.log.tool(name, receipt, self.link.cut_off());
     }
+}
+
+fn stopped() -> Value {
+    json!({"ok":false,"started":false,"reason":"cancelled","text":"Stopped before it began."})
 }
 
 /// Whether the other side lets this edit or command begin here. An error is its result instead.
@@ -487,15 +493,27 @@ impl Tools for Program {
     }
     fn ahead(&mut self, calls: &[Call<'_>]) {
         self.begun.clear();
+        let mut asks = vec![];
         for call in calls {
             let (new, outside) = self.untold(call.outside);
-            let posed = self.pose(&Call {
+            let call = Call {
                 outside: &outside,
                 ..*call
-            });
-            if posed.is_ok() {
+            };
+            let ask = self.question(&call, calls.len());
+            if ask.is_ok() {
                 self.told.extend(new);
             }
+            asks.push(ask);
+        }
+        // Only those that are sent, or the other side would wait for one that never comes.
+        let mut following = asks.iter().filter(|ask| ask.is_ok()).count();
+        for ask in asks {
+            let posed = ask.and_then(|mut ask| {
+                following -= 1;
+                ask["following"] = json!(following);
+                self.pose(ask)
+            });
             self.begun.push_back(posed);
         }
     }
@@ -731,6 +749,11 @@ impl Workspace for Program {
             Some(local) => local.revision_key(path),
             None => Some(path.to_owned()),
         }
+    }
+    fn reads_anew(&mut self, path: &str) -> bool {
+        self.local
+            .as_mut()
+            .is_some_and(|local| local.reads_anew(path))
     }
     fn shown_args(&self, args: &Value) -> Value {
         self.local

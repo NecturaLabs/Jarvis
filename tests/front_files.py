@@ -5,7 +5,10 @@ import hashlib
 import io
 import os
 import re
+import sqlite3
+import time
 import zipfile
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -15,7 +18,8 @@ from front_sides import Side, Step, alike
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.artifact_store import ArtifactStore
+    from jarvis_host.webchat.engine import EngineSandbox
 
 
 STAMP = 1_766_000_001
@@ -54,7 +58,7 @@ class Box:
 def lend(side: Side, folder: Path) -> Workspaces:
     """Give a server workspaces in `folder`."""
     workspaces = Workspaces(folder)
-    side.site.chat.sandbox = cast("Sandbox", Box(workspaces))
+    side.site.chat.sandbox = cast("EngineSandbox", Box(workspaces))
     return workspaces
 
 
@@ -62,6 +66,13 @@ def files_of(side: Side, who: str = "tester") -> Path:
     """Return the workspace of an account."""
     assert side.site.chat.sandbox is not None
     return side.site.chat.sandbox.workspaces.mount(side.kept[f"{who} profile"])
+
+
+def count_as_older(store: ArtifactStore, *, older: bool = True) -> None:
+    """Make every artifact so far one from before reports were built, or none of them."""
+    store.prepare()
+    with closing(sqlite3.connect(store.file)) as db, db:
+        db.execute("UPDATE built_since SET at = ?", (time.time() + 3600 if older else 0,))
 
 
 WIDE = "Grüße, 世界\n".encode("utf-16")
@@ -132,6 +143,8 @@ def seed(folder: Path) -> None:
     odd.mkdir()
     (odd / "plain.txt").write_text("plain")
     (Path(os.fsdecode(os.fsencode(odd) + b"/\xff.txt"))).write_bytes(b"odd")
+    for file in odd.iterdir():
+        os.utime(file, (STAMP, STAMP))  # a zip would tell in which two seconds it was made
     for path, _, _ in os.walk(folder, topdown=False):
         os.utime(path, (STAMP, STAMP))
 
@@ -208,7 +221,7 @@ def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on:
     """Take a step on both servers, check that they answer alike and who answered, and return it."""
     before = len(sides[1].handed_on)
     python, rust = (words(side, step) for side in sides)
-    assert rust == python, name
+    assert (name, rust) == (name, python)  # so that a failure shows where they differ
     assert python.startswith("HTTP/1.1 "), name
     assert (len(sides[1].handed_on) > before) == handed_on, name
     return python

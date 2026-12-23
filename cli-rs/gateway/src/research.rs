@@ -19,6 +19,7 @@ use crate::{
 /// What the server says when a look-up failed. It decides what to try next.
 const FAILURE: Json = TEXTS.at("web_failure");
 const SEARCH: &str = "/gateway/v1/web/search";
+const REDDIT_SEARCH: &str = "/gateway/v1/reddit/search";
 static REDDIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"^/r/([a-zA-Z0-9_]{2,21})(?:/(?:new|hot|top|rising|",
@@ -93,7 +94,12 @@ impl Gateway {
     }
 
     fn research_request(&self, route: &str, args: &Value, cancel: &AtomicBool) -> Result<Value> {
-        let data = self.session.json("POST", route, args, cancel)?;
+        let mut body = args.clone();
+        if self.for_callers {
+            // The server checks their look-ups on every account (ADR 0078).
+            body["callers"] = json!(true);
+        }
+        let data = self.session.json("POST", route, &body, cancel)?;
         let text = data["text"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -105,6 +111,16 @@ impl Gateway {
                 .sent()
             })?;
         let mut result = answer(data["ok"] == true, text, "web");
+        if result["ok"] == true {
+            // A search begins with a line that repeats the words it was asked for.
+            let shown = match route {
+                SEARCH | REDDIT_SEARCH => text.split_once('\n').map(|(_, found)| found),
+                _ => Some(text),
+            };
+            if let Some(shown) = shown {
+                result["gives"] = json!([shown]);
+            }
+        }
         if data["ok"] == false && data["reason"] == "challenge" {
             result["reason"] = json!("challenge");
         }
@@ -156,7 +172,7 @@ impl Gateway {
     ) -> Result<Value> {
         let route = match name {
             "web_search" => SEARCH,
-            "reddit_search" => "/gateway/v1/reddit/search",
+            "reddit_search" => REDDIT_SEARCH,
             "reddit_read" => "/gateway/v1/reddit/read",
             _ => "/gateway/v1/web/read",
         };
@@ -210,7 +226,11 @@ impl Gateway {
             } else {
                 format!("{text} Search fallback failed: {snippets}")
             };
-            return Ok(answer(false, text, "web"));
+            let mut result = answer(false, text, "web");
+            if found["ok"] == true {
+                result["gives"] = found["gives"].clone();
+            }
+            return Ok(result);
         }
         if text != FAILURE.at("no_text").words()
             || reddit(&host)
@@ -288,6 +308,7 @@ impl Gateway {
             "web",
         );
         result["snippets_only"] = json!(true);
+        result["gives"] = json!([matches]);
         Ok(result)
     }
 }

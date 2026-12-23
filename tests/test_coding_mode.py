@@ -11,7 +11,7 @@ from strata_fixture import engine_run_config, install_engine, touch
 from test_web_ops import Net
 
 from jarvis import config, operations, paths
-from jarvis.agent import Agent, Hooks, Limits, Setup
+from jarvis.agent import Agent, Hooks, Limits, Setup, Steer
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
 from jarvis.model import TODAY
@@ -493,6 +493,48 @@ def test_a_request_heard_in_pc_audio_never_switches_the_model() -> None:
 
     assert kept.switched == []
     assert kept.mode == "normal"
+
+
+def test_a_request_the_owner_took_over_from_pc_audio_stays_theirs_in_the_new_mode() -> None:
+    later = [Steer("and the river", Origin.PC_AUDIO), Steer("yes, code it and note it")]
+    over: list[Steer] = []
+
+    def finds(_args: dict[str, Any]) -> Result:
+        over.extend(later)  # said while it runs, so before the model is asked again
+        return Result("Two notes.")
+
+    def steer() -> list[Steer]:
+        taken, over[:] = over[:], []
+        return taken
+
+    nothing = {"type": "object", "properties": {}, "additionalProperties": False}
+    look = Operation("find_notes", "Find notes.", nothing, finds, side_effect=False)
+    model = _Model(
+        [
+            _call("find_notes", {}),
+            _call("switch_model", {"mode": "coding"}),
+            _call("write_note", {}),
+            _reply("Noted."),
+        ]
+    )
+    write = Operation(
+        "write_note",
+        "Write a note.",
+        nothing,
+        lambda _args: over.append(Steer("and the sea", Origin.PC_AUDIO)) or Result("Written."),
+        spoken_summary=lambda _args: "write a note",
+    )
+    agent, kept = _agent(model, [look, write])
+
+    assert agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO) == "Noted."
+
+    assert kept.switched == ["coding"]
+    assert _tool_results(model.seen[-1])[-1].startswith("Written.")  # the owner asked for it
+    asked = json.dumps(model.seen[-1])
+    assert "and the sea" not in asked  # nobody else's words steer it any more
+    for heard in ("the harbour?", "and the river"):
+        assert asked.count(heard) == asked.count(f"<heard>{heard}</heard>") == 1
+    assert asked.count("yes, code it and note it") == 1
 
 
 def test_an_agent_follows_a_mode_switched_elsewhere_at_its_next_request() -> None:
@@ -1010,10 +1052,12 @@ def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
-    built = build(cfg, via="acp", units=_Unit())
+    built = build(cfg, via="acp", units=_Unit(), model_off=lambda: True)
 
     assert built.modes is not None
     assert built.switcher is not None
+    assert built.model.server_off is not None
+    assert built.model.server_off()  # a request can say that the model server is off
 
 
 def test_a_whole_switch_call_in_a_reply_the_length_limit_ended_is_not_made() -> None:

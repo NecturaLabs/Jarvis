@@ -28,6 +28,7 @@ but at least one request failed.
 
     uv run tools/first_audio.py
     uv run tools/first_audio.py --runs 5 --prompt "Explain how tides work in four sentences."
+    uv run tools/first_audio.py --engine host-rs/target/release/jarvis-engine
 """
 
 import argparse
@@ -36,10 +37,12 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis import config
 from jarvis.agent import CUT_SHORT, TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
+from jarvis.agent.constants import LOST, LOST_AFTER, NO_ENGINE
 from jarvis.audit import AuditLog
 from jarvis.model import ChatModel
 from jarvis.operations import Registry
@@ -56,6 +59,7 @@ DEFAULT_RUNS = 3
 P90 = 0.9
 EXIT_REFUSED = 2
 EXIT_FAILED = 3
+ENGINES_TOO_MANY = "That needed more steps than one request may take"  # `agent/steps.rs`
 
 if TYPE_CHECKING:
     import httpx
@@ -78,7 +82,7 @@ class Sample:
     failed: str | None = None  # why the model failed; what was spoken was an apology, not a reply
 
 
-def _failure(reply: str, audit: AuditLog) -> str | None:
+def failure(reply: str, audit: AuditLog) -> str | None:
     """Return why the request failed, or None when the model answered it.
 
     The agent speaks a fixed apology when the model fails, and the audit log is the only place
@@ -87,9 +91,11 @@ def _failure(reply: str, audit: AuditLog) -> str | None:
     events = {str(event["event"]) for event in audit.events}
     if "model_error" in events:
         return "the model did not answer"
+    if "engine_lost" in events or any(said in reply for said in (LOST, LOST_AFTER, NO_ENGINE)):
+        return "the engine did not answer"
     if reply == TOO_LONG:
         return "ran out of time"
-    if reply == TOO_MANY_STEPS:
+    if reply == TOO_MANY_STEPS or reply.startswith(ENGINES_TOO_MANY):
         return "ran out of steps"
     if CUT_SHORT in reply:  # a reply the cap ended goes on: this one stayed cut
         return "reply cut at the token limit"
@@ -109,7 +115,7 @@ def time_request(agent: Agent, text: str, clock: Callable[[], float], audit: Aud
 
     reply = agent.handle(text, Hooks(speak=speak))
     return Sample(
-        text, handed[0] if handed else None, clock() - started, len(handed), _failure(reply, audit)
+        text, handed[0] if handed else None, clock() - started, len(handed), failure(reply, audit)
     )
 
 
@@ -199,14 +205,39 @@ def connect(cfg: config.Config, transport: httpx.BaseTransport | None = None) ->
     return model
 
 
-def measure(
+def _agent(
+    model: ChatModel,
+    cfg: config.Config,
+    audit: AuditLog,
+    clock: Callable[[], float],
+    engine: Path | None,
+) -> Agent:
+    """Return an agent with only `no_action`, on the engine where one is named."""
+    made_of = (model, Registry([app.no_action_operation()]), app.system_prompt(cfg), audit, {})
+    names = (cfg.persona.name,)
+    if engine is None:
+        return Agent(*made_of, clock=clock, names=names)
+    from jarvis_host.engineagent import EngineAgent  # ruff: ignore[import-outside-top-level] - starts programs, which this tool does only then
+
+    agent = EngineAgent(*made_of, clock=clock, names=names)
+    agent.use_engine(engine)
+    agent.engine.line()
+    return agent
+
+
+def measure(  # ruff: ignore[too-many-parameters] - what is measured, and on what
     model: ChatModel,
     cfg: config.Config,
     prompts: Sequence[str],
     runs: int,
     clock: Callable[[], float] = time.monotonic,
+    *,
+    engine: Path | None = None,
 ) -> list[Sample]:
     """Return one sample per prompt and run, each from a fresh agent with only `no_action`.
+
+    With `engine` that program works the requests out. It runs before the clock starts, as it does
+    in the voice service.
 
     Raises:
         UnavailableError: the model is no longer loaded before a sample (nothing is sent then,
@@ -219,15 +250,7 @@ def measure(
                 msg = "the model is no longer loaded (or the server stopped answering); run stopped"
                 raise UnavailableError(msg)
             audit = AuditLog(None)
-            agent = Agent(
-                model,
-                Registry([app.no_action_operation()]),
-                app.system_prompt(cfg),
-                audit,
-                {},
-                clock=clock,
-                names=(cfg.persona.name,),
-            )
+            agent = _agent(model, cfg, audit, clock, engine)
             samples.append(time_request(agent, prompt, clock, audit))
     return samples
 
@@ -254,6 +277,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TEXT",
         help="a request to send (repeatable; default: three general-knowledge questions)",
     )
+    parser.add_argument(
+        "--engine",
+        type=Path,
+        help="a `jarvis-engine` program: have it work the requests out instead of Python",
+    )
     return parser
 
 
@@ -266,13 +294,20 @@ def main(
     """Run the measurement and return the exit status: 0 measured, 2 refused, 3 a request failed."""
     args = build_parser().parse_args(argv)
     prompts = args.prompt or list(DEFAULT_PROMPTS)
+    if args.engine is not None:
+        from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as in `measure`
+
+        if why := enginelink.problem(args.engine):
+            print(f"first_audio: {args.engine}: {why}", file=sys.stderr)
+            return EXIT_REFUSED
     try:
         cfg = config.load()
         model = connector(cfg)
-        samples = measure(model, cfg, prompts, args.runs, clock)
+        samples = measure(model, cfg, prompts, args.runs, clock, engine=args.engine)
     except (config.ConfigError, UnavailableError) as exc:
         print(f"first_audio: {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    print(f"Worked out by {'Python' if args.engine is None else 'the Rust engine'}.")
     print(report(samples))
     return EXIT_FAILED if any(s.failed is not None for s in samples) else 0
 

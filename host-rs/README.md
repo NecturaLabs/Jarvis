@@ -8,8 +8,8 @@ Python uses a program of its checkout only while the checkout has the same sourc
 ([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), so
 build again after every change. A new crate or program goes on the list in `contracts/programs.json`, and a new
 crate also under `paths` in `.github/workflows/publish-host-programs.yml` when it lies outside `host-rs/`. That workflow
-publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-builds-of-the-rust-programs.md)). The programs share `program/`: their build scripts use `host-rs/program/src/build.rs`, and
-`host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
+publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-builds-of-the-rust-programs.md)). The programs share `program/`: their build scripts use `host-rs/program/src/build.rs`,
+`host-rs/program/src/address.rs` knows the owner's own networks, and `host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
 
 ## `web`: `jarvis-web`
 
@@ -32,12 +32,20 @@ Holds Jarvis Web's address in front of the Python server
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
+| `api/artifacts.rs` | The saved artifacts in a workspace: their owner lists, reads, makes, edits, deletes and shares them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/known.rs` | JSON of which only known fields are read |
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
+| `socket.rs` | WebSocket frames: messages in, texts out |
+| `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
+| `api/sites.rs`, `store/sites.rs` | Hosted sites: what their owner sees and changes, and the pages everyone else gets |
+| `api/gateway/voice.rs` | The terminal client's voice: dictation, listening for the wake word, and speech. The models are asked over `link::Talk` |
+| `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
+| `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
+| `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
@@ -74,7 +82,10 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/find.rs`, `names.rs`, `heard.rs` | What a request names, and how alike two names are by spelling and by sound |
 | `tools-spotify/src/api.rs`, `net.rs` | Requests to Spotify: what is sent again and what never is, limits, the library |
 | `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
+| `tools-spotify/src/offered.rs` | Which operations there are and the check of their arguments, for the web server |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+| `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
+| `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
 | `tools-desktop/src/hyprland.rs`, `windows.rs` | Hyprland's socket, and the list of open windows |
 | `tools-desktop/src/screenshot.rs`, `picture.rs` | What is taken, saved and copied, and pixels scaled as Pillow does |
@@ -85,6 +96,13 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-desktop/src/caller.rs`, `failed.rs` | Whose request may act, and why a call did not do it |
 | `tools-desktop/src/going.rs` | Whether a call may still begin something |
 | `tools-desktop/src/entries.rs`, `steam.rs`, `game.rs` | Installed programs, Steam's games, and which window may be a game's |
+| `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
+| `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
+| `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
+| `tools-processes/src/stop.rs` | One process checked, told to end and waited for |
+| `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
+| `tools-memory/src/lib.rs`, `facts.rs` | `memory_save`, `memory_search`, `memory_forget` and a request's recall, and their words |
+| `tools-memory/src/request.rs` | Whose request may use them, and whose memories it may see |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
@@ -95,20 +113,32 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/boundary.rs`, `names.rs`, `path.rs` | Which paths are open, shell-style patterns, and where a path leads |
 | `tools-pc/src/serious.rs`, `words.rs` | Why a shell command is serious, and how a shell splits it |
 | `tools-pc/src/files.rs`, `search.rs`, `write.rs` | Listing, reading, searching and writing files |
+| `tools-pc/src/commands.rs`, `shell.rs` | Running commands and ending them, and the user's own shell command |
+| `tools-pc/src/coding.rs`, `sandbox.rs`, `limits.rs` | A command in a project folder, what its sandbox shows, and what every command may use |
+| `tools-pc/src/background.rs` | Commands that go on in the background, and how each ends |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `schedule/src/tools.rs` | Setting, listing and cancelling reminders and scheduled requests, and what the voice service asks of them |
-| `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once. Before a second program holds jobs, `begin` must be told which time of a repeating job is meant, not only its number, and a store that cannot say must not let two holders both run a job |
+| `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once, and begins once (ADR 0011) |
+| `schedule/src/memory.rs` | What the voice service knows of the jobs besides the file. Python keeps it and sends it with each call, so either side can go on from the other, and a program that is started again beside the voice service takes no job for one that was left |
 | `schedule/src/times.rs`, `job.rs`, `words.rs` | When a job is due, whether it came too late, and how that is said |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
-| `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
+| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
+| `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
+| `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
+| `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
+| `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
+| `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/until.rs` | Until when a call may still change something |
 | `system/src/state.rs` | A private JSON file with a version, its lock, and what happens to one that cannot be used |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
-raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
-`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `desktop.json` and `schedule.json`. The `tools-` libraries and
+raise `PROTOCOL` in both when a message changes. A line that the program cannot read is answered under its call's number
+and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
+than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
+`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
+`desktop.json`, `processes.json` and `schedule.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
@@ -116,12 +146,17 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 ## `ctl`: `jarvisctl`
 
-The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that way yet.
+The program `jarvis-ctl`, behind the command `jarvisctl`. The script
+[`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
+that name, starts it, and starts Python where it cannot run. `update`, `doctor` and `restart` always go to Python there, so
+that a broken program never keeps an install from being mended.
+It starts the program only when that says its version within two seconds, and only in the `.venv` of a checkout: the
+checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
-  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
-  journal and the log files, and `status` while the voice service runs. For every other line, for a log line or setting that Python may read otherwise, and
-  when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `archive`, `forget`, `memory` and `unload`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
+  that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
   ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
@@ -130,15 +165,26 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
 | `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
-| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` of a running service |
+| `ctl/src/profile.rs` | Whether it runs in live or in the sandbox, and whose folders it uses |
+| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
+| `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
+| `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |
+| `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
+| `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
+| `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |
+| `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
+| `ctl/src/shown.rs` | `speed`, `pc-audio` and `wake` when they only show the setting |
+| `ctl/src/private.rs` | The user's own private files, read only when no one else can |
+| `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
 | `settings/src/migrate.rs` | Files of older releases |
+| `settings/src/older.rs` | What TOML 1.1 allows and Python, which reads 1.0, refuses |
 | `settings/src/write.rs` | A change to a file that leaves the rest of it alone |
 | `settings/src/folders.rs`, `words.rs` | Folders, paths and text as Python reads them |
 
-Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
+Raise `PROTOCOL` in `ctl/src/main.rs`, `settingscheck.py` and the script `jarvisctl` when the answer changes its form. A new setting goes
 into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
 
 ## `services`: the units, and what starts and stops them
@@ -186,13 +232,26 @@ uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
 uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
 uv run pytest tests/test_rustfiles_program.py
+uv run pytest -p rust_commands_plugin tests/test_pc_shell.py
+uv run pytest -p rust_coding_plugin tests/test_pc_coding_shell.py
+uv run pytest -p rust_memory_plugin tests/test_longterm_ops.py
+uv run pytest tests/test_memory_program.py tests/test_memory_tools_program.py
+uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools and the file tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
-moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
+the media tools, the file tools, the shell command and the memory tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
+request. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
-`contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow
+`contracts/cases/sources.json` holds the digest to one rule in both.
+
+`tools/engine_tests.py` runs every test of the Python agent with `jarvis-engine` working out the requests
+(`tests/on_engine.py`), in four parts side by side. `tests/on_engine_differs.json` names the tests where the engine is
+meant to do something else, with the reason and the tests that cover what it does. Those have to fail here, so take a
+test off the list once it passes.
+
+The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.

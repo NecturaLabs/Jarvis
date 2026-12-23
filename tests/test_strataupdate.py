@@ -279,6 +279,16 @@ def test_doctor_says_when_the_last_update_waited_for_memory(cfg: config.Config) 
     assert "waited for free memory" in note
 
 
+def test_doctor_says_when_the_last_update_waited_for_the_model_server(cfg: config.Config) -> None:
+    AuditLog(paths.audit_file()).record("strata-update", result="server off")
+    behind = FakeStrata({"update --check": _check(engine="available")})
+
+    (note,) = strataupdate.doctor_notes(cfg, behind)
+
+    assert "waited because the model server was off" in note
+    assert "memory" not in note
+
+
 def _served(cfg: config.Config, tmp_path: Path, *names: str, coding: bool = False) -> config.Config:
     """Return `cfg` serving a run config that names `names` as `--control-vector-scaled` files."""
     run = tmp_path / ("coding.json" if coding else "normal.json")
@@ -335,6 +345,58 @@ def test_an_old_control_goes_when_the_one_in_use_has_what_the_run_config_names(
     removed = strataupdate.remove_old(cfg, FakeStrata({"components engines": {"ok": True}}))
 
     assert removed == ["Control 0.1.66"]
+
+
+@pytest.mark.parametrize("name", ["models/mine.gguf", "data/Mine.SafeTensors", "pytorch_model.bin"])
+def test_an_old_control_with_a_model_in_it_is_not_removed(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    control = services.strata_components(cfg) / "control"
+    model = control / "0.1.66" / name
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_bytes(b"somebody's")
+    (control / "0.1.65" / "data").mkdir(parents=True)
+
+    removed = strataupdate.remove_old(cfg, FakeStrata({"components engines": {"ok": True}}))
+
+    assert removed == ["Control 0.1.65"]
+    assert model.read_bytes() == b"somebody's"
+    assert f"kept control 0.1.66: it holds a model, {name}" in capsys.readouterr().err
+
+
+def test_an_old_engine_with_a_model_in_it_is_not_removed(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = services.strata_components(cfg)
+    model = root / "engine" / OLD_ENGINE / "mine.gguf"
+    model.parent.mkdir(parents=True)
+    model.touch()
+    (root / "engine" / ENGINE).mkdir(exist_ok=True)
+    (root / "engine" / ENGINE / "mine.gguf").touch()  # an engine never comes with a model
+    engines = {
+        "ok": True,
+        "families": [{"engines": [_engine_row(ENGINE, newest=True), _engine_row(OLD_ENGINE)]}],
+    }
+    fake = FakeStrata({"components engines": engines})
+
+    assert strataupdate.remove_old(cfg, fake) == []
+    assert all(call[:2] != ("components", "remove") for call in fake.calls)
+    assert f"kept engine {OLD_ENGINE}: it holds a model, mine.gguf" in capsys.readouterr().err
+
+
+def test_an_old_version_that_cannot_be_looked_through_is_not_removed(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shut = services.strata_components(cfg) / "control" / "0.1.66" / "shut"
+    shut.mkdir(parents=True)
+    shut.chmod(0)
+    try:
+        removed = strataupdate.remove_old(cfg, FakeStrata({"components engines": {"ok": True}}))
+    finally:
+        shut.chmod(0o700)
+
+    assert removed == []
+    assert "kept control 0.1.66: it cannot be read" in capsys.readouterr().err
 
 
 def test_an_old_engine_that_a_run_config_still_names_is_not_removed(

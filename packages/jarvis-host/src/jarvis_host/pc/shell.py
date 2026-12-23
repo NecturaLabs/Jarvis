@@ -30,6 +30,7 @@ from jarvis.operations import (
     OperationError,
     OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     current_request,
     cut_inert,
 )
@@ -47,15 +48,21 @@ log = logging.getLogger(__name__)
 MAX_COMMAND = 1000
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
-SETPRIV = "/usr/bin/setpriv"
-ENV = "/usr/bin/env"
-SH = "/bin/sh"
-PATH = "/usr/local/bin:/usr/bin"
+SETPRIV: str = contract.SHELL["programs"]["setpriv"]
+ENV: str = contract.SHELL["programs"]["env"]
+SH: str = contract.SHELL["programs"]["sh"]
+PATH: str = contract.SHELL["path"]
+# Runs where the command will, once that is tied to Jarvis: the command starts only if Jarvis, whose
+# process ID is the first argument, has not ended before the tie was made.
+STILL_THERE = '[ "$PPID" = "$1" ] || exit 1; shift; exec "$@"'
 STOP_WAIT_S = 10.0
 CHECK_S = 0.25  # how often a running command checks whether its request was stopped
 # The longest status line, the note that output was cut and the agent's wrapper around a result.
-HEADROOM = 250
-DESCRIPTION = "Jarvis shell command"  # never the command line, which the journal would keep
+HEADROOM: int = contract.SHELL["headroom"]
+# Never the command line, which the journal would keep.
+DESCRIPTION: str = contract.SHELL["description"]
+_SAID: dict[str, str] = contract.SHELL["said"]
+STOPPED: str = contract.MEDIA["said"]["watch"]["stopped"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,11 +123,12 @@ def run_in_scope(
 
     Raises:
         OperationStoppedError: the request was stopped while the command ran.
+        UncertainOutcomeError: the same, but its scope was not seen to be gone.
     """
     import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
 
     process = subprocess.Popen(
-        argv,
+        tied(argv),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -150,15 +158,19 @@ def run_in_scope(
                     status = None
                     break
     finally:
-        ended = _end_scope(unit)
+        # First, for it may still wait for its scope: that would be made later, and the command
+        # would go on in it.
         if process.poll() is None:
             process.kill()
         process.wait()
+        ended = _end_scope(unit)
         reader.join(STOP_WAIT_S)
         if not reader.is_alive() and process.stdout is not None:
             process.stdout.close()
+    if stopped and not ended:
+        raise UncertainOutcomeError(_SAID["left"])
     if stopped:
-        raise OperationStoppedError(contract.MEDIA["said"]["watch"]["stopped"])
+        raise OperationStoppedError(STOPPED)
     return Ran(status, bytes(kept).decode(errors="replace"), ended)
 
 
@@ -172,17 +184,27 @@ def _drain(stream: IO[bytes] | None, kept: bytearray, keep: int) -> None:
             kept.extend(chunk[:room])
 
 
+def tied(argv: list[str]) -> list[str]:
+    """`argv`, killed with the thread that starts it, and so with Jarvis, from its first moment.
+
+    That thread has to stay for as long as the command may run.
+    """
+    still_there = [SH, "-c", STILL_THERE, "jarvis", str(os.getpid())]
+    return [SETPRIV, "--pdeathsig", "KILL", "--", *still_there, *argv]
+
+
 def start_in_scope(argv: list[str], pass_fds: tuple[int, ...]) -> subprocess.Popen[bytes]:
     """Start a background command's scope, its output and errors together on one pipe.
 
     It is given the open files `pass_fds`, by number.
 
-    The caller keeps it and ends its scope (`end_scope`); nothing here waits for it.
+    The caller keeps it and ends its scope (`end_scope`); nothing here waits for it. It ends with
+    the thread that calls this (`tied`).
     """
     import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
 
     return subprocess.Popen(
-        argv,
+        tied(argv),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -225,6 +247,7 @@ def end_scope(unit: str) -> bool:
 def _end_scope(unit: str) -> bool:
     """Kill every process in the scope, then wait until the user manager no longer has it.
 
+    It is stopped as well: one whose launcher was killed as it was made stays, with nothing in it.
     True once the manager answers that the scope is gone; False if it never does in time or
     cannot be asked, so the caller can say so.
     """
@@ -234,14 +257,15 @@ def _end_scope(unit: str) -> bool:
     deadline = time.monotonic() + STOP_WAIT_S
     env = launcher_environment()
     try:
-        subprocess.run(
-            [SYSTEMCTL, "--user", "kill", "--signal=SIGKILL", scope],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=STOP_WAIT_S,
-            check=False,
-            env=env,
-        )
+        for end in (["kill", "--signal=SIGKILL"], ["stop", "--no-block"]):
+            subprocess.run(
+                [SYSTEMCTL, "--user", *end, scope],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=STOP_WAIT_S,
+                check=False,
+                env=env,
+            )
         while time.monotonic() < deadline:
             shown = subprocess.run(
                 [SYSTEMCTL, "--user", "show", "--property=ActiveState", "--value", scope],
@@ -260,6 +284,16 @@ def _end_scope(unit: str) -> bool:
         return False
     log.warning("the shell command's scope %s was still there after %s s", scope, STOP_WAIT_S)
     return False
+
+
+def cut_short(prefix: str, why: str, output: str, *, said: str = "", acted: bool = True) -> Result:
+    """Return the result of a command that did not end by itself, for the owner in words too.
+
+    Those are `why`, unless `said` is something else.
+    """
+    text = f"{wording.line(prefix, why)}\n{output}"
+    said = said or why
+    return Result(text, Origin.SHELL, ok=False, spoken=f"{said[0].upper()}{said[1:]}.", acted=acted)
 
 
 class ShellOps:
@@ -383,44 +417,30 @@ class ShellOps:
         command = str(args["command"])
         start = Path(str(args["start"])) if args.get("start") else self._where()
         if start != self._where():
-            msg = (
-                "the folder the command would start in changed after it was bound, so "
-                "nothing was run."
-            )
-            raise OperationError(msg)
+            raise OperationError(_SAID["moved"])
         unit = f"jarvis-shell-{secrets.token_hex(6)}"
         try:
             argv = self.command_line(command, unit, start)
             ran = self._runner(argv, unit, self._config.timeout_s, self._max_chars * 4)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # a zero character cannot be in a command line
             log.warning("the shell command could not be started: %s", exc)
-            msg = "the command could not be started."
-            raise OperationError(msg) from exc
+            raise OperationError(_SAID["not_started"]) from exc
         output = ran.output
         kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM))
         if kept != output:
-            output = f"{kept}\n[output cut at {len(kept)} characters]"
+            output = f"{kept}\n{_SAID['cut'].format(count=len(kept))}"
         if not ran.ended:
             log.warning("the shell command's scope %s could not be seen ended", unit)
-            head = wording.line(
-                wording.UNCERTAIN,
-                "the command ran, but something it started may still be running",
-            )
-            said = "The command ran, but something it started may still be running."
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
+            return cut_short(wording.UNCERTAIN, _SAID["left"], output)
         if ran.status is None:
-            seconds = f"{self._config.timeout_s:g} seconds"
-            head = wording.line(
-                wording.STOPPED, f"the command ran out of time after {seconds} and was ended"
-            )
-            said = f"The command ran out of time after {seconds} and was ended."
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
+            late = _SAID["late"].format(seconds=f"{self._config.timeout_s:g}")
+            return cut_short(wording.STOPPED, late, output)
         if ran.status == 0:
-            return Result(f"Exit status 0.\n{output}", Origin.SHELL)
+            return Result(f"{_SAID['done']}\n{output}", Origin.SHELL)
         if ran.status < 0:  # a memory limit ends a command with SIGKILL
-            why = f"the command was ended by signal {-ran.status}, perhaps by a limit"
+            why = _SAID["signal"].format(signal=-ran.status)
         else:
-            why = f"the command ended with exit status {ran.status}"
+            why = _SAID["status"].format(status=ran.status)
         head = wording.line(wording.FAILED, why)
         return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
 

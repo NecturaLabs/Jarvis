@@ -49,7 +49,7 @@ SCOPES: Final[tuple[str, ...]] = tuple(contract.SPOTIFY["scopes"])
 PLAYLIST_CHANGE_SCOPES: Final[tuple[str, ...]] = tuple(contract.SPOTIFY["playlist_scopes"])
 _EXPIRY_MARGIN_S = LIMITS["expiry_margin_s"]
 _TOKEN_S = LIMITS["token_s"]
-GRANT_LIFETIME_DAYS = 183
+GRANT_LIFETIME_DAYS = LIMITS["login_days"]
 _DAY_S = 86400.0
 _CALLBACK_IDLE_S = 5
 _SERVER_ERROR = 500
@@ -230,29 +230,21 @@ def save_callback(  # ruff: ignore[too-many-parameters] - one authorization code
     *,
     http: httpx.Client | None = None,
     clock: Callable[[], float] = time.time,
+    may_save: Callable[[], bool] = lambda: True,
 ) -> None:
     """Exchange a verified Spotify callback and safely save the profile's grant.
 
-    Raises:
-        SpotifyAuthError: the authorization did not return a usable grant.
+    `may_save` is asked right before the save. Without a usable grant, or when it may not be saved,
+    it fails with a `SpotifyAuthError`.
     """
-    grant = _token_request(
-        http,
-        {
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": callback,
-            "client_id": client_id,
-            "code_verifier": verifier,
-        },
-    )
-    if grant.refresh_token is None:
-        msg = say("login", "no_refresh")
-        raise SpotifyAuthError(msg)
-    now = clock()
-    TokenStore(client_id, token_path, http, clock=clock).store_login(
-        _Record(grant.access_token, grant.refresh_token, now + grant.expires_in, grant.scope, now)
-    )
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": callback,
+        "client_id": client_id,
+        "code_verifier": verifier,
+    }
+    TokenStore(client_id, token_path, http, clock=clock).log_in(form, may_save)
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +353,14 @@ def _parse_record(text: str) -> _Record:
     )
 
 
+def _is_at(fd: int, path: Path) -> bool:
+    """Whether an open file is what is at `path`."""
+    try:
+        return os.path.samestat(os.fstat(fd), path.lstat())
+    except OSError:
+        return False
+
+
 class TokenStore:
     """Hands out a valid access token, refreshing it when it is about to expire."""
 
@@ -391,13 +391,27 @@ class TokenStore:
         except OSError, ValueError:
             return True
 
-    def store_login(self, record: _Record) -> None:
-        """Replace the stored login with a fresh grant, under the locks a refresh holds.
+    def log_in(self, form: dict[str, str], may_save: Callable[[], bool]) -> None:
+        """Exchange a code and replace the stored login, under the locks a refresh holds.
 
-        A refresh that was running on the old grant has finished before this writes, so it cannot
-        overwrite the new login afterwards.
+        A refresh that was running on the old grant has finished before this begins, so it cannot
+        overwrite the new login afterwards. Whoever takes the login away meanwhile (`forget`) does
+        it after this. A folder that was deleted meanwhile is not made again.
+
+        Raises:
+            SpotifyAuthError: there is no usable grant, or it may not be saved any more.
         """
-        with self._lock, self._file_lock():
+        with self._lock, self._file_lock() as is_there:
+            grant = _token_request(self._http, form)
+            if grant.refresh_token is None:
+                msg = say("login", "no_refresh")
+                raise SpotifyAuthError(msg)
+            now = self._clock()
+            ends = now + grant.expires_in
+            record = _Record(grant.access_token, grant.refresh_token, ends, grant.scope, now)
+            if not may_save() or not is_there():
+                msg = say("login", "missing", step=LOGIN_AGAIN)
+                raise SpotifyAuthError(msg)
             self._save(record)
 
     def forget(self) -> None:
@@ -491,14 +505,17 @@ class TokenStore:
         write_private_json(self._path, record.as_json())
 
     @contextlib.contextmanager
-    def _file_lock(self) -> Generator[None]:
-        """Hold an exclusive lock on `<token file>.lock` (mode 0600) across read, refresh, write."""
+    def _file_lock(self) -> Generator[Callable[[], bool]]:
+        """Hold an exclusive lock on `<token file>.lock` (mode 0600) across read, refresh, write.
+
+        What it gives says whether that file is still the one there, and not of a deleted folder.
+        """
         lock_path = self._path.with_name(f"{self._path.name}.lock")
         lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
         try:
             os.fchmod(fd, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
+            yield lambda: _is_at(fd, lock_path)
         finally:
             os.close(fd)

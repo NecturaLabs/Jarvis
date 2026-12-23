@@ -58,8 +58,6 @@ SUBPROCESS_FILES = {
     "jarvis_host/webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope "
     "and bwrap with only its profile mounted (ADR 0046), and `cat` in a scope that wants "
     "the speech process's unit while the server runs (ADR 0069)",
-    "jarvis_host/webchat/shell.py": "the browser profile's typed `run_command`, in a network "
-    "namespace with checked public proxy egress (ADR 0048)",
     "jarvis_host/webchat/usrview.py": "ldd over the allowed programs, to show browser chat's "
     "sandboxes only the libraries those load",
     "jarvis_host/webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's "
@@ -72,12 +70,10 @@ SUBPROCESS_FILES = {
     "`jarvisctl update` and `jarvisctl plugins` start (git, uv, systemctl, the updated Jarvis)",
     "jarvis_host/cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, "
     "and `systemctl --user show` for when a unit started",
-    "jarvis_host/cli/run.py": "`systemctl --user show` of the model server's unit, read by the "
-    "keeper that starts it again when it stopped",
     "jarvis_host/cli/setup.py": "`systemctl --user` to enable and start the units `jarvisctl "
     "setup` wrote, and `xdg-open` for the Spotify login link",
-    "jarvis_host/cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the "
-    "start, stop, restart and `reset-failed` the commands ask for",
+    "jarvis_host/cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, "
+    "`show`, and the start, stop, restart and `reset-failed` the commands ask for",
     "jarvis_host/audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and "
     "`playerctl` with the fixed arguments of `pc_volume` and `pc_media`",
     "jarvis_host/audio/mic.py": "pw-record, for the microphone and for each app stream `AppAudio` "

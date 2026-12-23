@@ -12,6 +12,7 @@ Spotify's and the songs queued lately, is told to Python as it changes, so it ho
 from __future__ import annotations
 
 import dataclasses
+import functools
 import itertools
 import logging
 import time
@@ -110,11 +111,18 @@ class RustSpotifyOps(SpotifyOps):
             self._refuse_playlist_change()
 
     def _ask(
-        self, name: str, step: str, args: dict[str, Any], *, reads: bool
+        self,
+        name: str,
+        step: str,
+        args: dict[str, Any],
+        *,
+        reads: bool,
+        may_save: Callable[[], bool] = lambda: False,
     ) -> dict[str, Any] | None:
         """Return what the program did, or None when Python must do it.
 
-        What the program says went wrong is raised as Python raises it (`_fail`).
+        What the program says went wrong is raised as Python raises it (`_fail`). `may_save` is for
+        a new login, which it asks before it saves one.
 
         Raises:
             SpotifyError: a read took too long and ended without an answer.
@@ -128,7 +136,7 @@ class RustSpotifyOps(SpotifyOps):
                 session=self._session,
                 within=WITHIN_S,
                 setting=self._given(),
-                back=self._back,
+                back=functools.partial(self._back, may_save),
             )
         except TimeoutError:
             said = {}
@@ -158,6 +166,9 @@ class RustSpotifyOps(SpotifyOps):
             "search_pages": settings.search_pages,
             "library_refresh_s": settings.library_refresh_s,
             "playlist_changes": settings.playlist_changes,
+            # The program sends no command after this, long before nobody waits for its answer any
+            # more. The clock is the one that runs on while the program is stopped.
+            "until": time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2,
             "before": {
                 "blocked": self.api.held(),
                 "queued": [
@@ -166,8 +177,10 @@ class RustSpotifyOps(SpotifyOps):
             },
         }
 
-    def _back(self, said: dict[str, Any]) -> dict[str, Any] | None:
+    def _back(self, may_save: Callable[[], bool], said: dict[str, Any]) -> dict[str, Any] | None:
         """Answer what the program asks, or note what it tells, while it works."""
+        if said["type"] == "save":
+            return {"go": may_save()}
         if said["type"] == "sounds":
             try:
                 return {"sounds": [espeak.sounds(name)[:SOUND_CHARS] for name in said["names"]]}
@@ -186,18 +199,23 @@ class RustSpotifyOps(SpotifyOps):
         now = self._clock()
         self._recent = {song: (now - age, length) for song, age, length in kept["queued"]}
 
-    def sign_in(self, callback: str, code: str, verifier: str) -> bool:
+    def sign_in(
+        self, callback: str, code: str, verifier: str, may_save: Callable[[], bool]
+    ) -> bool:
         """Save the login a finished consent page grants; False when Python must do it.
 
+        `may_save` is asked right before the save.
+
         Raises:
-            SpotifyAuthError: there is no usable grant, or the program ended on the way: the code
-                works once, so it is not sent again.
+            SpotifyAuthError: there is no usable grant or it may not be saved, or the program ended
+                on the way: the code works once, so it is not sent again.
         """
         args = {"callback": callback, "code": code, "verifier": verifier}
         try:
-            return self._ask("spotify_sign_in", "run", args, reads=False) is not None
+            said = self._ask("spotify_sign_in", "run", args, reads=False, may_save=may_save)
         except UncertainOutcomeError as exc:
             raise SpotifyAuthError(say("login", "down", step=wording.NO_RETRY)) from exc
+        return said is not None
 
     @override
     def _load_artists(self) -> list[str] | None:
@@ -251,12 +269,20 @@ def spotify_ops(
 
 
 def save_callback(  # ruff: ignore[too-many-parameters] - one authorization code exchange
-    tools: ToolsConfig, client_id: str, token_file: Path, *, callback: str, code: str, verifier: str
+    tools: ToolsConfig,
+    client_id: str,
+    token_file: Path,
+    *,
+    callback: str,
+    code: str,
+    verifier: str,
+    may_save: Callable[[], bool],
 ) -> None:
     """Exchange a verified callback and save the login, as `auth.save_callback` does.
 
-    Without a usable grant it fails with a `SpotifyAuthError`.
+    `may_save` is asked right before the save. Without a usable grant, or when it may not be saved,
+    it fails with a `SpotifyAuthError`.
     """
     ops = spotify_ops(client_id, token_file, SpotifyConfig(), tools)
-    if not isinstance(ops, RustSpotifyOps) or not ops.sign_in(callback, code, verifier):
-        auth.save_callback(client_id, token_file, callback, code, verifier)
+    if not isinstance(ops, RustSpotifyOps) or not ops.sign_in(callback, code, verifier, may_save):
+        auth.save_callback(client_id, token_file, callback, code, verifier, may_save=may_save)

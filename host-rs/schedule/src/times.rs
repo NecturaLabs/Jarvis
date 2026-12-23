@@ -108,16 +108,61 @@ fn next_on(days: &[u8], at: Time, now: f64, zone: &TimeZone) -> Option<f64> {
 
 /// When a job is due after `now`, or nothing for one that does not repeat.
 pub fn following(job: &Job, now: f64, zone: &TimeZone) -> Option<f64> {
+    let next = earliest(job, now, zone)?;
+    Some(match job.repeat {
+        // Its first time may be far off.
+        Repeat::Every => next.max(job.next),
+        _ => next,
+    })
+}
+
+/// The first time of a repeating job after `now`, also when that is before `next`: a clock that was ahead
+/// may have set that too far off.
+pub fn earliest(job: &Job, now: f64, zone: &TimeZone) -> Option<f64> {
     match job.repeat {
         Repeat::None => None,
         Repeat::Every => {
             #[expect(clippy::cast_precision_loss, reason = "at most a day of minutes")]
             let step = job.every as f64 * MINUTE;
-            let passed = (steps(now - job.next, step) + 1.0).max(0.0);
-            Some(job.next + passed * step)
+            Some(job.next + (steps(now - job.next, step) + 1.0) * step)
         }
         _ => next_on(&job.days, clock(&job.at)?, now, zone),
     }
+}
+
+/// The last time of a job up to `now`, of those from `at` on. It stands for them all.
+pub fn latest(job: &Job, mut at: f64, now: f64, zone: &TimeZone) -> f64 {
+    #[expect(clippy::cast_precision_loss, reason = "at most a day of minutes")]
+    let step = job.every as f64 * MINUTE;
+    match job.repeat {
+        Repeat::None => {}
+        Repeat::Every => at += steps(now - at, step) * step,
+        _ => {
+            while let Some(later) = earliest(job, at, zone).filter(|&later| later <= now) {
+                at = later;
+            }
+        }
+    }
+    at
+}
+
+/// A job's first time after `after`, sooner than it says when a clock was ahead. `last`: what is known of
+/// its number, the job of then and whether that time was missed. A time that is done does not come again,
+/// but one that was missed does, as it may have been missed by that clock. The first time of
+/// [`Repeat::Every`] may rightly be far off, so it changes only once it came.
+pub fn next(job: &Job, after: f64, last: Option<(&Job, bool)>, zone: &TimeZone) -> f64 {
+    let ran = last.filter(|(ran, _)| ran.is_same(job));
+    if job.repeat == Repeat::Every && ran.is_none() {
+        return job.next;
+    }
+    let Some(mut first) = earliest(job, after, zone) else {
+        return job.next;
+    };
+    #[expect(clippy::float_cmp, reason = "it is the very same time or another one")]
+    if ran.is_some_and(|(ran, is_missed)| ran.next == first && !is_missed) {
+        first = earliest(job, first, zone).unwrap_or(first);
+    }
+    first.min(job.next)
 }
 
 /// How many whole steps fit, rounded down, also where a division would round up to the next.

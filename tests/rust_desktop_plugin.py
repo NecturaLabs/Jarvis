@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 EDITOR = "[Desktop Entry]\nType=Application\nName=An Editor\n"
 
 
-class _Nowhere:
+class Nowhere:
     """No network: the desktop tools ask for none."""
 
     @staticmethod
@@ -218,7 +218,7 @@ class Programs:
 @pytest.fixture(scope="session")
 def desktop_program(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ToolProgram]:
     """Give the one program of the run: it keeps nothing between two calls."""
-    relay = Relay(_Nowhere(), tmp_path_factory.mktemp("relay"))
+    relay = Relay(Nowhere(), tmp_path_factory.mktemp("relay"))
     yield relay.program
     relay.close()
 

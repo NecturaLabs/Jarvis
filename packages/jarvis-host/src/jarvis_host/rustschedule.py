@@ -2,7 +2,9 @@
 
 The program reads and changes the same jobs file under the same lock as `schedule.py`, so a job that
 came due is given out once, whichever side asks. Python keeps what each operation is, when the voice
-service looks for due jobs, and all of it for when there is no program.
+service looks for due jobs, and all of it for when there is no program. It also keeps what a store
+knows besides the file (`JobStore.memory`) and sends it with each call: the program keeps nothing,
+so it can end at any time, and what one side decided the other never decides again.
 """
 
 from __future__ import annotations
@@ -13,9 +15,18 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Final, cast, override
 
 from jarvis import contract
+from jarvis.clock import boot_clock
 from jarvis.operations import OperationError, Result, UncertainOutcomeError, current_request
 from jarvis.policy import Origin
-from jarvis_host.schedule import WAIT_DUE_S, WAIT_S, Due, JobStore, ScheduleOps, job_of
+from jarvis_host.schedule import (
+    WAIT_DUE_S,
+    WAIT_S,
+    BusyError,
+    Due,
+    JobStore,
+    ScheduleOps,
+    job_of,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,17 +45,23 @@ LOST: Final[str] = contract.SCHEDULE["unread"]["lost"]
 
 def _until(seconds: float) -> float:
     """Return when that is, by the clock that also runs while the PC sleeps."""
-    return time.clock_gettime(time.CLOCK_BOOTTIME) + seconds
+    return boot_clock() + seconds
 
 
 class _Jobs:
-    """The program's side of one jobs file."""
+    """The program's side of one jobs file, for the store that goes on without it."""
 
     def __init__(
-        self, program: ToolProgram, path: Path, clock: Callable[[], float] | None = None
+        self,
+        program: ToolProgram,
+        path: Path,
+        store: JobStore,
+        clock: Callable[[], float] | None,
+        steady: Callable[[], float] | None,
     ) -> None:
         super().__init__()
-        self._program, self._path, self._clock = program, path, clock
+        self._program, self._path, self._store = program, path, store
+        self._clock, self._steady = clock, steady
 
     def ask(
         self,
@@ -57,20 +74,32 @@ class _Jobs:
     ) -> dict[str, Any] | None:
         """Return what the program did, or None when it did not take the call.
 
+        When it did nothing and says why, that is an `OperationError`, and a `BusyError` when
+        another program holds the file.
+
         Raises:
-            OperationError: it did nothing, and says why.
             UncertainOutcomeError: it had the call and gave no answer that can be read.
         """
-        now = None if self._clock is None else self._clock()
-        where = {"file": str(self._path), "until": _until(wait), "now": now, **setting}
+        where = {
+            "file": str(self._path),
+            "until": _until(wait),
+            "now": None if self._clock is None else self._clock(),
+            "steady": None if self._steady is None else self._steady(),
+            "memory": self._store.memory(),
+            **setting,
+        }
         try:
             said = self._program.call(name, args, session=SESSION, within=within, setting=where)
         except TimeoutError as exc:
             raise UncertainOutcomeError(LOST) from exc
         if said is None:
             return None
+        try:
+            self._store.remember(said["memory"])
+        except (LookupError, TypeError, ValueError) as exc:
+            raise UncertainOutcomeError(LOST) from exc
         if isinstance(why := said.get("failed"), str):
-            raise OperationError(why)
+            raise BusyError(why) if said.get("is_busy") else OperationError(why)
         if not isinstance(done := said.get("done"), dict):
             raise UncertainOutcomeError(LOST)
         return cast("dict[str, Any]", done)
@@ -93,31 +122,44 @@ class RustJobStore(JobStore):
     """The jobs as the voice service asks for them. The program gives them out."""
 
     def __init__(
-        self, program: ToolProgram, path: Path, clock: Callable[[], float] | None = None
+        self,
+        program: ToolProgram,
+        path: Path,
+        clock: Callable[[], float] | None = None,
+        steady: Callable[[], float] | None = None,
     ) -> None:
-        """Use `program`; the jobs are in `path`. Without a `clock` (tests) it reads its own."""
-        super().__init__(path, clock or time.time)
-        self._jobs = _Jobs(program, path, clock)
+        """Use `program`; the jobs are in `path`. Without clocks (tests) it reads its own."""
+        super().__init__(path, clock or time.time, steady or boot_clock)
+        self._jobs = _Jobs(program, path, self, clock, steady)
 
     @override
-    def give_out(self, since: float | None) -> list[Due]:
-        done = self._jobs.ask(
-            "schedule_take", {"since": since}, wait=WAIT_DUE_S, within=WITHIN_DUE_S
-        )
+    def look(self, now: float, steady: float) -> list[Due]:
+        done = self._jobs.ask("schedule_take", {}, wait=WAIT_DUE_S, within=WITHIN_DUE_S)
         if done is None:
-            return super().give_out(since)
+            return super().look(now, steady)
         try:
             due = [Due(job_of(item["job"]), float(item["late_s"])) for item in done["due"]]
-            soonest, stamp = done["soonest"], done["stamp"]
-            seen = None if stamp is None else (int(stamp[0]), int(stamp[1]), int(stamp[2]))
+            soonest, stamp, looked = done["soonest"], done["stamp"], done["looked"]
+            unread = done["unread"]
+            seen = None if stamp is None else tuple(int(part) for part in stamp)
+            comes = None if soonest is None else float(soonest)
         except (LookupError, TypeError, ValueError) as exc:
             raise UncertainOutcomeError(LOST) from exc
-        self.looked_at(None if soonest is None else float(soonest), seen)
+        if looked:
+            self._soonest, self._seen = comes, seen
+            self._hands_off = None if unread is None else str(unread)
         return due
 
     @override
     def begin(self, job: Job) -> bool | None:
-        done = self._jobs.ask("schedule_begin", {"job": asdict(job)})
+        self._seen = None  # look again, as `JobStore.begin` says
+        try:
+            done = self._jobs.ask("schedule_begin", {"job": asdict(job)})
+        except UncertainOutcomeError:
+            # It may have begun, and is told of all the same. The next write notes that.
+            self._left.pop(job.id, None)
+            self._unnoted.append(job)
+            raise
         return super().begin(job) if done is None else cast("bool | None", done.get("begun"))
 
     @override
@@ -129,21 +171,21 @@ class RustJobStore(JobStore):
 class RustScheduleOps(ScheduleOps):
     """The three tools, which the program does."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - as `ScheduleOps`, and the program
         self,
         program: ToolProgram,
         path: Path,
         *,
         twelve_hour: bool = True,
         clock: Callable[[], float] | None = None,
+        steady: Callable[[], float] | None = None,
         voice_running: Callable[[], bool] = lambda: True,
     ) -> None:
         """Use `program`; the rest is as for `ScheduleOps`."""
         wall = clock or time.time
-        super().__init__(
-            JobStore(path, wall), twelve_hour=twelve_hour, clock=wall, voice_running=voice_running
-        )
-        self._jobs = _Jobs(program, path, clock)
+        store = JobStore(path, wall, steady or boot_clock)
+        super().__init__(store, twelve_hour=twelve_hour, clock=wall, voice_running=voice_running)
+        self._jobs = _Jobs(program, path, store, clock, steady)
         self._says: dict[str, Any] = {"twelve_hour": twelve_hour}
 
     def _done(self, name: str, args: dict[str, Any], **setting: object) -> Result | None:

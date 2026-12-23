@@ -37,6 +37,8 @@ pub struct Limits {
     pub result_keep_s: f64,
     pub results: usize,
     pub origin: usize,
+    /// How often the voice service looks, and by how much a clock is off that somebody has set.
+    pub poll_s: f64,
 }
 
 pub fn wrong(name: &str, with: &[(&str, &str)]) -> String {

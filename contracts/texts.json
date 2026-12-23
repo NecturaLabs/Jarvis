@@ -1,5 +1,12 @@
 {
+  "prompt": {
+    "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
+  },
+  "transcript": {
+    "cut": "[... cut: the rest was longer than a transcript keeps]"
+  },
   "service": {
+    "interrupted": "This run was interrupted. I couldn't reconcile the last action with its checkpoint. I stopped without repeating it. Inspect the workspace before continuing.",
     "maintenance": "Jarvis is temporarily under maintenance. Please try again later.",
     "terms_first": "Accept the terms of use first."
   },
@@ -11,6 +18,26 @@
     "choose": "Choose the chats to delete.",
     "busy": "Wait for the reply to finish first.",
     "no_image": "This image could not be found."
+  },
+  "sites": {
+    "id": "An id is required.",
+    "missing": "Site not found.",
+    "no_file": "File not found.",
+    "title": "Title cannot be blank.",
+    "visibility": "Visibility must be one of ['private', 'public'].",
+    "expired": "Put the site online again before you make it public.",
+    "unreleased": "Public sharing requires an enabled, verified release.",
+    "action": "Unknown action.",
+    "changed": "This site changed. Refresh before updating.",
+    "changed_stop": "This site changed. Refresh before stopping.",
+    "apart": "Change visibility or title separately.",
+    "hours": "Serving duration must be between {least} and {most} hours (3 days max).",
+    "disabled": "New releases are disabled.",
+    "nothing_to_resume": "This site has no verified release to resume.",
+    "no_earlier": "There is no earlier release.",
+    "unverified": "Release verification failed.",
+    "transfer": "This page exceeds the remaining hourly transfer allowance.",
+    "not_shown": "The hosted page failed verification."
   },
   "files": {
     "unavailable": "Workspace files are unavailable here.",
@@ -35,6 +62,7 @@
     "delete_stale": "This file changed. Read it again before deleting.",
     "delete_invalid": "Use a valid workspace path to delete.",
     "delete_failed": "This path could not be deleted.",
+    "revision_missing": "Provide a file revision.",
     "rename": "Choose a file and enter its new name.",
     "rename_stale": "This file changed. Refresh its preview before renaming.",
     "rename_exists": "An entry with that name already exists.",
@@ -47,7 +75,6 @@
     "download_elsewhere": "Start this download from Jarvis.",
     "update_stale": "This file changed. Read it again before updating.",
     "update_failed": "This file could not be updated.",
-    "revision_missing": "Provide a file revision.",
     "upload_large": "This file is too large (50 MB limit)."
   },
   "gateway": {
@@ -56,11 +83,77 @@
     "terms": "Accept the terms of use in the web chat first, then try again.",
     "paused": "The owner paused this account for now.",
     "no_call": "Send a chat completion.",
+    "no_words": "Send non-empty text of at most {most} chars.",
+    "no_socket": "No chat socket is available.",
+    "unspoken": "Jarvis could not speak that reply.",
+    "speech_silent": "Jarvis's speech is not answering. Try again shortly.",
     "running": "Another call from this account is still running.",
     "busy": "The server is busy. Try again shortly.",
     "model_unreached": "Could not connect to the model server.",
     "model_silent": "The model server is not answering.",
     "model_failed": "The model server could not answer."
+  },
+  "artifact_tools": {
+    "visible": "Use a visible artifact filename.",
+    "root_link": "Workspace root cannot be a symlink.",
+    "folder_link": "Refused to follow a symbolic link inside artifacts/.",
+    "link": "Refused to overwrite a symbolic link.",
+    "exists": "{path} already exists. Use artifact_update to replace it, or call artifact_create with overwrite=true.",
+    "folder": "{path} is a folder, not an artifact file.",
+    "missing": "{path} was not found. Call artifact_list to see saved artifacts.",
+    "gone": "{path} was not found.",
+    "large": "{path} is too large to change.",
+    "not_text": "{path} is not text.",
+    "disk": "The disk refused it: {why}.",
+    "linked": "{path} has another name on disk (a hard link), so it was not used.",
+    "unopened": "{path} could not be opened.",
+    "late": "{path} was not changed: it came too late.",
+    "nulls": "Artifact content cannot hold null bytes.",
+    "size": "Artifact exceeds the {limit} KB size limit.",
+    "only_content": "Give {kind} its text in content, and nothing of a report.",
+    "only_sections": "Give a {kind} its text in sections, not in content.",
+    "whole": "Send a report or plan whole. Add more sections later with artifact_update.",
+    "file_content": "Give this file its whole new text in content, and nothing of a report.",
+    "changes": "Give what changes in title, status, facts, sections or sources, not in content.",
+    "report_size": "The report is longer than {limit} bytes. Shorten it, or make two of it.",
+    "unseen": "Not changed. Show what it holds with artifact_list and its path first, then change it.",
+    "unseen_section": "Not changed. Show the whole section with artifact_list and section first, then change it.",
+    "changed": "The artifact changed meanwhile. Show it again with artifact_list before changing it.",
+    "no_section": "It has no such section.",
+    "parts": "That has {count} parts.",
+    "part": "Part {part} of {count}.",
+    "too_long": "Too long to show whole: show each section you need with section and part.",
+    "saved": "Saved artifact {path} ({size} bytes).",
+    "updated": "Updated artifact {path} ({size} bytes).",
+    "deleted": "Deleted artifact {path}.",
+    "none": "No saved artifacts.",
+    "none_in": "No saved artifacts under artifacts/{category}/.",
+    "row": "- {path} ({kind}, {size} bytes)"
+  },
+  "artifacts": {
+    "none": "This artifact could not be found.",
+    "create": "Give a title, a category, the content, and the kind markdown or code.",
+    "page": "A web page among the artifacts can only be a report or plan: artifact_create builds one, and artifact_update changes it. Write any other page outside artifacts/ and host it as a Site.",
+    "old_client": "This jarvis client is too old for reports and plans, so nothing was saved. Tell the user to run jarvis update and ask again. Do not save the page in another way or under another name.",
+    "not_built": "This page is not a report or plan as Jarvis built it, so it cannot be changed here. Make a report or plan with artifact_create, or host the page as a Site.",
+    "save": "Choose an artifact to save.",
+    "delete": "Choose an artifact to delete.",
+    "path": "Choose a valid artifact path.",
+    "path_shape": "Use an artifact path under artifacts/<category>/<filename>.",
+    "changed": "The artifact changed. Reopen it and review the saved version.",
+    "gone": "Artifact unavailable.",
+    "share": "Choose an artifact and mode.",
+    "mode": "Choose private, public, or whitelist.",
+    "list": "Provide a list of accounts.",
+    "entry": "Each entry needs a provider and target.",
+    "many": "At most {most} people may be listed per artifact.",
+    "google": "Use a valid Google email address.",
+    "discord": "Use a numeric Discord user ID.",
+    "provider": "Use google or discord as the share provider.",
+    "not_found": "Artifact not found.",
+    "no_text": "This artifact cannot be previewed.",
+    "unbuilt": "This page cannot be shown right now. Try again later.",
+    "sign_in": "Sign in to view this artifact."
   },
   "run": {
     "none": "No run is going on in this chat."
@@ -77,6 +170,12 @@
     "reddit": "Reddit archive is unavailable. Use indexed results and note any missing comments.",
     "reddit_thread": "Reddit thread is not archived yet. Check indexed results for this post."
   },
+  "filter": {
+    "unchecked": "This web request could not be checked, so nothing was sent. It can be tried again.",
+    "no_web": "The web cannot be used right now, so nothing was sent. Tell the user so in one sentence.",
+    "too_long": "This is too long to be checked, so nothing was sent. Send it in shorter parts.",
+    "too_many": "This request has already contacted as many new sites as it may, so nothing was sent. Go on with what is there, or ask the user to go on in a new message."
+  },
   "web_note": {
     "unknown_url": "Note: that URL was not in the search results. Open a returned URL from web_search with web_read instead of guessing links.",
     "same_results": "Note: this search returned the same results as before. Open an unread URL from the search results with web_read instead of repeating web_search."
@@ -90,15 +189,30 @@
   "edit": {
     "repeats_file": "Content repeats the surrounding file. Send only the replacement for find."
   },
+  "private_file": {
+    "link": "{path} must not be a symbolic link",
+    "kind": "{path} must be a regular file of your own",
+    "open": "{path} must be private (chmod 600)",
+    "text": "{path} is not text"
+  },
   "memory_file": {
     "folder": "the memory folder is not a folder of the owner's own",
     "link": "the memory file is a link, which Jarvis does not follow",
     "owner": "the memory file is not a file of the owner's own",
     "private": "the memory file is not private (others can read it)",
-    "newer": "the memory file was written by a newer Jarvis"
+    "newer": "the memory file was written by a newer Jarvis",
+    "swapped": "the memory file changed while it was opened, so it is not used",
+    "gone": "the memory file went away as it was made",
+    "journal": "the memory file is in a journal mode Jarvis does not use ({mode})",
+    "copy": "a copy from before is still in {name}, which could not be deleted",
+    "foreign": "{name} is not a copy that Jarvis made, so it was left alone and may still hold this"
   },
   "memory": {
-    "credential": "it holds a key, a token or a password in an address"
+    "credential": "it holds a key, a token or a password in an address",
+    "long_key": "it holds a long key or code",
+    "card": "it holds a card number",
+    "too_long": "a memory takes at most {characters} characters",
+    "no_words": "a memory needs some words"
   },
   "settings": {
     "newer": "schema_version {version} was written by a newer Jarvis (this one reads up to {newest}); update Jarvis or restore the backup kept beside the file"
@@ -155,5 +269,59 @@
     "revoked": "This account no longer has access. Ask the owner.",
     "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
     "paused": "The owner paused this account. Ask the owner."
+  },
+  "argument": {
+    "no_object": "arguments must be a JSON object",
+    "unknown": "unknown argument{name} (its arguments: {offered})",
+    "missing": "missing argument(s): {names}",
+    "text": "{name} must be a string",
+    "empty": "{name} must not be empty",
+    "short": "{name} must be at least {least} characters",
+    "long": "{name} is too long: at most {most} characters",
+    "one_of": "{name} must be one of {values}",
+    "whole": "{name} must be an integer",
+    "yes_no": "{name} must be true or false"
+  },
+  "receipt": {
+    "label": "**Verification** ",
+    "known": {
+      "no_edits": "No file edits were recorded for this request.",
+      "edit_failed": "A file edit failed. Check Steps for details.",
+      "command_refused_before": "A command did not start. See Steps for the reason.",
+      "command_failed_before": "A command failed or stopped. See Steps for details.",
+      "operation_failed_alone": "A file change was refused; the operation failed only on its own.",
+      "capture_only": "A screenshot records a capture only.",
+      "manifest_alone": "An output manifest alone cannot verify a build from current sources.",
+      "ask_explicitly": "Ask for the command or workspace change explicitly if you want it run.",
+      "changes_saved": "Changes saved. Behavior remains unverified.",
+      "checks_dropped": "Earlier checks remain unresolved because their details exceeded the record limit.",
+      "commands_recorded": "Earlier unresolved commands are still recorded.",
+      "check_unfinished": "Jarvis could not finish checking the request. Try the request again.",
+      "name_the_command": "Name what you want Bash to do in your next message.",
+      "other_unverified": "Other behavior remains unverified.",
+      "rendered_unverified": "Rendered behavior remains unverified.",
+      "review_pending": "Replacement review is pending. Commands have read-only workspace access.",
+      "checks_unresolved": "Some checks from this request remain unresolved. See Steps.",
+      "exited_well": "The command exited successfully.",
+      "uncertain": "The last action has an uncertain outcome. Inspect it before continuing.",
+      "unverified": "The result remains unverified.",
+      "read_only": "The workspace was read-only for this command."
+    },
+    "edits_not_run": "An edit did not run ({why}).",
+    "edit_refused": "A file change was refused. Check Steps for the reason.",
+    "command_failed": "A command failed or stopped.",
+    "exit_status": "Exit status {code}.",
+    "timed_out": "Command timed out.",
+    "command_refused": "A command did not start.",
+    "no_commands": "You asked for no commands.",
+    "nothing_more": "No further result was available."
+  },
+  "client_uninstall": {
+    "no_purge": "There is no --purge-state any more: uninstalling never deletes your chats, settings or models, so delete them by hand. Nothing was removed.",
+    "forget_first": "To delete your chats, history and audit records too, run jarvis-rs forget --everything first.",
+    "kept": "Uninstalling never deletes these. Delete them by hand when you no longer want them:",
+    "state": "chats, history and sign-in",
+    "config": "settings",
+    "cache": "the voice detection model"
   }
 }

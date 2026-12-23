@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__, contract, logfiles
-from jarvis.config import ConfigError, TestersConfig
+from jarvis.config import ConfigError, TestersConfig, ToolsConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
+from jarvis_host.spotify.errors import say
 from jarvis_host.webchat import (
     accounts,
     admin,
@@ -36,6 +37,7 @@ from jarvis_host.webchat import (
     webprefs,
     workspace_api,
 )
+from jarvis_host.webchat.artifact_document import is_framed
 from jarvis_host.webchat.artifact_store import VIEWER_AGE, VIEWER_COOKIE, ArtifactStore
 from jarvis_host.webchat.auth import (
     FLOW_AGE,
@@ -141,6 +143,7 @@ class Site:
     testers: TestersConfig = field(default_factory=TestersConfig)
     research: ResearchGateway = field(default_factory=ResearchGateway)
     services: ServiceMonitor = field(default_factory=ServiceMonitor)
+    tools: ToolsConfig = field(default_factory=ToolsConfig.without_program)
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -176,6 +179,12 @@ class Site:
         return self.sites or SiteStore(self.root / "sites.sqlite3")
 
 
+def _spotify_page(name: str) -> bytes:
+    """Return the page for the browser that a computer sent to Spotify."""
+    title = "<!doctype html><meta charset=utf-8><title>Jarvis Spotify</title>"
+    return f"{title}<p>{say('account', name)}</p>".encode()
+
+
 def assistant_name(root: Path) -> str:
     """Return the name the profile gave its assistant, or "" when its settings can't be read."""
     try:
@@ -191,6 +200,8 @@ class Server(BoundedServer):
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
         site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
+        if (accounts := site.auth_store) is not None:
+            site.chat.still_owner = accounts.is_owner
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
         super().__init__(("127.0.0.1", port), Handler, MAX_CONNECTIONS, bind=bind)
@@ -305,6 +316,7 @@ class Handler(HttpHandler):
         }
         | accounts.READS
         | artifact_api.OWNER_READS
+        | {artifact_api.PREVIEW}
         | site_api.OWNER_READS
     )
 
@@ -475,9 +487,14 @@ class Handler(HttpHandler):
                 )
             ),
             "/api/reply-image": lambda: self._reply_image(history, query),
-            "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
+            "/api/memories": lambda: self._answer(
+                list_reply(history.file.parent, query, self._site.tools)
+            ),
             "/api/access": lambda: self._json(
                 *admin.read_access(self._site.auth_store, user, self._providers())
+            ),
+            artifact_api.PREVIEW: lambda: self._send_public_artifact(
+                artifact_api.preview(self._site, account, query, framed=is_framed(self.headers))
             ),
             "/api/wake": lambda: self._json(self._wake_info()),
             "/api/vad/model": self._vad_model,
@@ -489,9 +506,7 @@ class Handler(HttpHandler):
                 artifact_api.OWNER_READS,
                 lambda: self._workspace(artifact_api.owner_read(self._site, account, path, query)),
             )
-        )
-        simple.update(
-            dict.fromkeys(
+            | dict.fromkeys(
                 site_api.OWNER_READS,
                 lambda: self._workspace(site_api.owner_read(self._site, account, path)),
             )
@@ -576,10 +591,7 @@ class Handler(HttpHandler):
             ticket = ""
         started = gateway_spotify.start_cli_oauth(link, ticket, callback)
         if started is None:
-            self._error(
-                HTTPStatus.BAD_REQUEST,
-                "This Spotify connect link has expired. Run `jarvis spotify login` again.",
-            )
+            self._error(HTTPStatus.BAD_REQUEST, say("account", "expired"))
             return
         location, state = started
         self._redirect(location, self._set_cookie(SPOTIFY_COOKIE, state, FLOW_AGE))
@@ -600,13 +612,10 @@ class Handler(HttpHandler):
                 browser_state=self._cookie(SPOTIFY_COOKIE),
                 state=state,
                 code=code,
+                may_link=partial(link.may_link, self._site.usage_store()),
             )
         except AuthError, SpotifyAuthError, OSError, ValueError:
-            body = (
-                b"<!doctype html><meta charset=utf-8><title>Jarvis Spotify</title>"
-                b"<p>Spotify connection failed. Run "
-                b"<code>jarvis spotify login</code> again.</p>"
-            )
+            body = _spotify_page("failed")
             self._headers(
                 HTTPStatus.BAD_REQUEST,
                 "text/html; charset=utf-8",
@@ -617,10 +626,7 @@ class Handler(HttpHandler):
             self.wfile.flush()
             return True
         if cli_done:
-            body = (
-                b"<!doctype html><meta charset=utf-8><title>Jarvis Spotify</title>"
-                b"<p>Spotify connected. You can close this tab and return to Jarvis CLI.</p>"
-            )
+            body = _spotify_page("connected")
             self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(body), cookies=(expired,))
             write_in_pieces(self.wfile, body)
             self.wfile.flush()
@@ -630,7 +636,7 @@ class Handler(HttpHandler):
     def _spotify(self, path: str, query: str) -> None:
         link = self._site.spotify
         if link is None:
-            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to connect Spotify.")
+            self._error(HTTPStatus.UNAUTHORIZED, say("account", "sign_in"))
             return
         callback = self._origin() + "/spotify/callback"
         if path == gateway_spotify.CLI_START_ROUTE:
@@ -640,7 +646,7 @@ class Handler(HttpHandler):
             return
         user = self._identity()
         if user is None or not user.principal:
-            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to connect Spotify.")
+            self._error(HTTPStatus.UNAUTHORIZED, say("account", "sign_in"))
             return
         if not self._consented(user):
             if path == "/spotify/callback":
@@ -669,6 +675,7 @@ class Handler(HttpHandler):
                 browser=self._cookie(SPOTIFY_COOKIE),
                 state=state,
                 code=code,
+                may_link=partial(link.may_link, self._site.usage_store()),
             )
         except AuthError, SpotifyAuthError, OSError, ValueError:
             self._redirect(self._back("/?spotify=failed"), expired)
@@ -843,8 +850,12 @@ class Handler(HttpHandler):
             self._site,
             path,
             query,
-            web_user=self._identity(),
-            viewer_cookie=self._cookie(VIEWER_COOKIE),
+            artifact_api.Visit(
+                web_user=self._identity(),
+                viewer_cookie=self._cookie(VIEWER_COOKIE),
+                origin=self._origin(),
+                framed=is_framed(self.headers),
+            ),
         )
         if reply is None:
             return False
@@ -889,7 +900,9 @@ class Handler(HttpHandler):
     def _gateway_socket(self, query: str) -> None:
         self.close_connection = True
         site = self._site
-        model = gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers)
+        model = gateway.Gateway(
+            site.computers(), site.usage_store(), site.chat, site.testers, research=site.research
+        )
         if refused := gateway_socket.serve(
             self.connection, self.headers, query, model, self.standing
         ):
@@ -1063,7 +1076,7 @@ class Handler(HttpHandler):
             ),
             "/api/memories/forget": lambda: (
                 self._note_activity(user, "Updated memory"),
-                self._answer(forget_reply(self._history(profile).file.parent, body)),
+                self._answer(forget_reply(self._history(profile).file.parent, body, site.tools)),
             )[1],
             "/api/notes/forget": lambda: (
                 self._note_activity(user, "Updated memory"),

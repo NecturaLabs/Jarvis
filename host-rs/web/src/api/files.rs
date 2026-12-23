@@ -24,6 +24,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said, gateway};
 use crate::{
+    door::Call,
     link::{Held, Question},
     query::Query,
     store::{clock, inside::Inside, usage::Way},
@@ -33,21 +34,27 @@ use crate::{
     },
 };
 
-/// What a change to a file may say.
-pub const FIELDS: [&str; 8] = [
+/// What a change to a file or an artifact may say. Of a `report` more than its shape is read.
+pub const FIELDS: [&str; 14] = [
     "path",
     "name",
     "content",
+    "report",
     "encoding",
     "revision",
     "version",
+    "complete",
     "overwrite",
     "recursive",
+    "title",
+    "category",
+    "kind",
+    "language",
 ];
 const EDITED: &str = "Edited workspace";
 const MOST_FIELDS: usize = 4;
-/// A download of more files, bytes or names than this waits for its turn: whoever reads slowly keeps its
-/// connection for as long.
+/// A download of more files, bytes or names than this waits for its turn: whoever reads slowly
+/// keeps its connection for as long.
 const LARGE_FILES: usize = 1000;
 const LARGE_BYTES: i64 = 50 * 1024 * 1024;
 /// The names of its files are held in memory until it is sent.
@@ -60,19 +67,23 @@ const fn text(name: &str) -> &'static str {
     jarvis_contracts::TEXTS.at("files").at(name).words()
 }
 
-const UNAVAILABLE: (u16, &str) = (404, text("unavailable"));
+pub(super) const UNAVAILABLE: (u16, &str) = (404, text("unavailable"));
+pub(super) const REVISION_MISSING: (u16, &str) = (400, text("revision_missing"));
 const NOT_MOUNTED: (u16, &str) = (503, text("not_mounted"));
 const BUSY: (u16, &str) = (409, text("busy"));
-const UNREADABLE: (u16, &str) = (404, text("unreadable"));
+pub(super) const UNREADABLE: (u16, &str) = (404, text("unreadable"));
 const NO_SUCH_CONTENT: (u16, &str) = (400, text("content"));
 
+/// What a file is that was read or changed, or why it was not.
+pub(super) type Changed = Result<Result<Map<String, Value>, Said>, Halt>;
+
 /// Files that another process or request may change now are the caller's alone while this lives.
-enum Access {
+pub(super) enum Access {
     Folder(Inside, Option<Held>),
     Refused((u16, &'static str)),
 }
 
-fn no((status, words): (u16, &str)) -> Said {
+pub(super) fn no((status, words): (u16, &str)) -> Said {
     Said::error(code(status), words)
 }
 
@@ -91,12 +102,12 @@ fn incomplete() -> Said {
 
 /// What a change says of each kind of error: a file that changed, one in the way, a request that
 /// cannot be, a file that is too large, and any other.
-struct Words {
-    stale: (u16, &'static str),
+pub(super) struct Words {
+    pub(super) stale: (u16, &'static str),
     exists: (u16, &'static str),
     value: (u16, &'static str),
     large: (u16, &'static str),
-    other: (u16, &'static str),
+    pub(super) other: (u16, &'static str),
 }
 
 const NEVER: (u16, &str) = (500, "");
@@ -125,14 +136,18 @@ const SAVING: Words = Words {
     large: (413, "This file is too large to edit here (128 KB limit)."),
     other: (404, text("save_failed")),
 };
-const CREATING: Words = Words {
+pub(super) const SAVING_ARTIFACT: Words = Words {
+    large: (413, "This file is too large to edit here (256 KB limit)."),
+    ..SAVING
+};
+pub(super) const CREATING: Words = Words {
     stale: (409, text("create_stale")),
     exists: (409, text("create_exists")),
     value: (400, text("create_invalid")),
     large: NEVER,
     other: (400, text("create_failed")),
 };
-const UPDATING: Words = Words {
+pub(super) const UPDATING: Words = Words {
     stale: (409, text("update_stale")),
     exists: (404, text("update_failed")),
     value: (400, text("create_invalid")),
@@ -162,7 +177,7 @@ const DOWNLOADING: Words = Words {
 };
 
 /// Which version of the requests the page speaks. The second must say which file it read.
-fn contract(body: &Map<String, Value>, creates: bool) -> Result<bool, Said> {
+pub(super) fn contract(body: &Map<String, Value>, creates: bool) -> Result<bool, Said> {
     let version = match body.get("version") {
         None => 1,
         Some(version) => version.as_i64().unwrap_or_default(),
@@ -199,7 +214,7 @@ fn contract(body: &Map<String, Value>, creates: bool) -> Result<bool, Said> {
 }
 
 /// Whether Python takes a value for true.
-fn is_true(value: &Value) -> bool {
+pub(super) fn is_true(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(is) => *is,
@@ -243,7 +258,7 @@ fn field<'a>(query: &'a Query, name: &str) -> Option<&'a str> {
 
 impl Api {
     /// Whether accounts have workspaces here.
-    fn has_workspaces(&self) -> anyhow::Result<bool> {
+    pub(super) fn has_workspaces(&self) -> anyhow::Result<bool> {
         if self.has_workspaces.load(Ordering::Relaxed) {
             return Ok(true);
         }
@@ -253,7 +268,7 @@ impl Api {
     }
 
     /// The account's workspace to read, and the bytes in use there when that `counts`.
-    fn workspace(&self, profile: &str, counts: bool) -> anyhow::Result<(Access, Value)> {
+    pub(super) fn workspace(&self, profile: &str, counts: bool) -> anyhow::Result<(Access, Value)> {
         let mut told = self.ask(Question::Workspace { profile, counts })?;
         Ok((access(&told, None)?, told["used"].take()))
     }
@@ -273,7 +288,7 @@ impl Api {
     }
 
     /// Counts what is read or written, and the answer when that is too much for this hour.
-    fn meter(
+    pub(super) fn meter(
         &self,
         asked: &Asked<'_>,
         profile: &str,
@@ -298,8 +313,7 @@ impl Api {
             let mut extra = Vec::new();
             if let Some(resets) = resets {
                 body["resets_at"] = resets.into();
-                let wait = (resets - clock()).ceil().max(1.0);
-                extra.push(("Retry-After", format!("{wait}")));
+                extra.push(retry_after(resets));
             }
             Said {
                 extra,
@@ -335,67 +349,105 @@ impl Api {
                 list.insert("size".to_owned(), WORKSPACE.into());
                 list
             }),
-            (false, _) => workspace::preview(&root, path, LARGEST_PREVIEW),
+            (false, _) => {
+                let read = self.read_from(asked, profile, &root, path, LARGEST_PREVIEW)?;
+                return Ok(changed(asked, read));
+            }
         };
         let mut read = match read {
             Ok(read) => read,
             Err(Wrong::Unsure) => return Err(Halt::HandOn),
             Err(_) => return Ok(shown(asked, no(UNREADABLE))),
         };
-        if !lists {
-            let bytes = read["content"].as_str().map_or(0, str::len);
-            let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
-            let is_whole = read["truncated"] == json!(false) && read["binary"] == json!(false);
-            read.insert("complete".to_owned(), is_whole.into());
-            if let Some(refused) = self.meter(asked, profile, Way::Down, bytes, true)? {
-                return Ok(shown(asked, refused));
-            }
+        read.insert("versions".to_owned(), json!([1, 2]));
+        Ok(Said::json(StatusCode::OK, &read.into()))
+    }
+
+    /// At most `limit` bytes of a file, once they are counted.
+    pub(super) fn read_file(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        path: &str,
+        limit: usize,
+    ) -> Changed {
+        match self.workspace(profile, false)?.0 {
+            Access::Folder(root, _) => self.read_from(asked, profile, &root, path, limit),
+            Access::Refused(why) => Ok(Err(no(why))),
+        }
+    }
+
+    fn read_from(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        root: &Inside,
+        path: &str,
+        limit: usize,
+    ) -> Changed {
+        let mut read = match workspace::preview(root, path, limit) {
+            Ok(read) => read,
+            Err(Wrong::Unsure) => return Err(Halt::HandOn),
+            Err(_) => return Ok(Err(no(UNREADABLE))),
+        };
+        let bytes = read["content"].as_str().map_or(0, str::len);
+        let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+        let is_whole = read["truncated"] == json!(false) && read["binary"] == json!(false);
+        read.insert("complete".to_owned(), is_whole.into());
+        if let Some(refused) = self.meter(asked, profile, Way::Down, bytes, true)? {
+            return Ok(Err(refused));
         }
         read.insert("versions".to_owned(), json!([1, 2]));
         if asked.is_from_computer() && read.contains_key("revision") {
             read.insert("conditional_delete".to_owned(), true.into());
         }
-        Ok(Said::json(StatusCode::OK, &read.into()))
+        Ok(Ok(read))
     }
 
     /// Makes one change to the account's workspace. The words `bytes` counts are its upload.
-    fn change_files(
+    pub(super) fn change_files(
         &self,
         asked: &Asked<'_>,
         profile: &str,
         bytes: usize,
         words: &Words,
-        must_be_whole: Option<&str>,
+        must_be_whole: Option<(&str, usize)>,
         change: impl FnOnce(&Inside) -> workspace::Done<Map<String, Value>>,
-    ) -> Answer {
+    ) -> Changed {
         let access = self.hold(profile)?;
         let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
         if let Some(refused) = self.meter(asked, profile, Way::Up, bytes, true)? {
-            return Ok(refused);
+            return Ok(Err(refused));
         }
         let (root, _held) = match access {
             Access::Folder(root, held) => (root, held),
-            Access::Refused(why) => return Ok(no(why)),
+            Access::Refused(why) => return Ok(Err(no(why))),
         };
-        if let Some(path) = must_be_whole {
-            match workspace::preview(&root, path, LARGEST_PREVIEW) {
+        if let Some((path, limit)) = must_be_whole {
+            match workspace::preview(&root, path, limit) {
                 Ok(read) if read["binary"] == json!(true) || read["truncated"] == json!(true) => {
-                    return Ok(incomplete());
+                    return Ok(Err(incomplete()));
                 }
                 Ok(_) => {}
-                Err(wrong) => return words.of(&wrong),
+                Err(wrong) => return words.of(&wrong).map(Err),
             }
         }
         match change(&root) {
-            Ok(done) => Ok(Said::json(StatusCode::OK, &done.into())),
-            Err(wrong) => words.of(&wrong),
+            Ok(done) => Ok(Ok(done)),
+            Err(wrong) => words.of(&wrong).map(Err),
         }
     }
 
-    pub(super) fn save_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        self.edited(asked, profile)?;
+    /// Keeps edited text of at most `limit` bytes.
+    pub(super) fn save_text(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        words: &Words,
+        limit: usize,
+    ) -> Changed {
         if let Err(said) = contract(&asked.body, false) {
-            return Ok(shown(asked, said));
+            return Ok(Err(said));
         }
         let has_workspaces = self.has_workspaces()?;
         let fields = (|| {
@@ -405,16 +457,67 @@ impl Api {
                 asked.words("revision")?,
             ))
         })();
-        let said = match fields {
-            _ if !has_workspaces => no(UNAVAILABLE),
-            None => no((400, text("save"))),
-            Some((path, words, revision)) => {
-                self.change_files(asked, profile, words.len(), &SAVING, Some(path), |root| {
-                    change::save(root, path, words, revision, LARGEST_PREVIEW)
-                })?
-            }
+        match fields {
+            _ if !has_workspaces => Ok(Err(no(UNAVAILABLE))),
+            None => Ok(Err(no((400, text("save"))))),
+            Some((path, text, revision)) => self.change_files(
+                asked,
+                profile,
+                text.len(),
+                words,
+                Some((path, limit)),
+                |root| change::save(root, path, text, revision, limit),
+            ),
+        }
+    }
+
+    /// Deletes a file, or a folder with all in it when that is `recursive`. `None` says that the
+    /// request does not tell.
+    pub(super) fn delete_path(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        recursive: Option<bool>,
+    ) -> Changed {
+        if !self.has_workspaces()? {
+            return Ok(Err(no(UNAVAILABLE)));
+        }
+        let is_second = match contract(&asked.body, false) {
+            Ok(is_second) => is_second,
+            Err(said) => return Ok(Err(said)),
         };
-        Ok(shown(asked, said))
+        let revision = asked.words("revision");
+        if asked.wanted.path == gateway::DELETE_IF_CURRENT && revision.is_none() {
+            return Ok(Err(no((400, text("revision_missing")))));
+        }
+        let (Some(path), Some(recursive)) = (asked.words("path"), recursive) else {
+            return Ok(Err(no((400, text("delete")))));
+        };
+        let whole: String = path.nfc().collect();
+        let whole = is_second.then_some((whole.as_str(), LARGEST_PREVIEW));
+        self.change_files(asked, profile, 0, &DELETING, whole, |root| {
+            change::delete(root, path, recursive, revision)
+        })
+    }
+
+    pub(super) fn save_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
+        self.edited(asked, profile)?;
+        let done = self.save_text(asked, profile, &SAVING, LARGEST_PREVIEW)?;
+        Ok(changed(asked, done))
+    }
+
+    /// Why a change is refused whatever it brings, `None` when that is still to be seen. For content
+    /// that takes work to make: `create_file` and `update_file` look at it all again.
+    pub(super) fn refused_early(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        creates: bool,
+    ) -> anyhow::Result<Option<Said>> {
+        match contract(&asked.body, creates) {
+            Ok(_) => self.meter(asked, profile, Way::Up, 1, false),
+            Err(said) => Ok(Some(said)),
+        }
     }
 
     pub(super) fn create_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
@@ -438,10 +541,10 @@ impl Api {
         if content.len() > LARGEST_UPLOAD {
             return Ok(shown(asked, no(TOO_LARGE)));
         }
-        let said = self.change_files(asked, profile, content.len(), &CREATING, None, |root| {
+        let done = self.change_files(asked, profile, content.len(), &CREATING, None, |root| {
             change::create(root, path, &content, overwrite)
         })?;
-        Ok(shown(asked, said))
+        Ok(changed(asked, done))
     }
 
     /// Puts new content in place of a file, as computers do it.
@@ -460,40 +563,18 @@ impl Api {
             return Ok(shown(asked, no(TOO_LARGE)));
         }
         let whole: String = path.nfc().collect();
-        let whole = is_second.then_some(whole.as_str());
+        let whole = is_second.then_some((whole.as_str(), LARGEST_PREVIEW));
         let bytes = content.len();
-        let said = self.change_files(asked, profile, bytes, &UPDATING, whole, |root| {
+        let done = self.change_files(asked, profile, bytes, &UPDATING, whole, |root| {
             change::update(root, path, &content, asked.words("revision"))
         })?;
-        Ok(shown(asked, said))
+        Ok(changed(asked, done))
     }
 
     pub(super) fn delete_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
         self.edited(asked, profile)?;
-        if !self.has_workspaces()? {
-            return Ok(shown(asked, no(UNAVAILABLE)));
-        }
-        let is_second = match contract(&asked.body, false) {
-            Ok(is_second) => is_second,
-            Err(said) => return Ok(shown(asked, said)),
-        };
-        let revision = asked.words("revision");
-        if asked.wanted.path == gateway::DELETE_IF_CURRENT && revision.is_none() {
-            return Ok(shown(asked, no((400, text("revision_missing")))));
-        }
-        let fields = asked
-            .words("path")
-            .and_then(|path| Some((path, flag(&asked.body, "recursive")?)));
-        let Some((path, recursive)) = fields else {
-            let words = text("delete");
-            return Ok(shown(asked, no((400, words))));
-        };
-        let whole: String = path.nfc().collect();
-        let whole = is_second.then_some(whole.as_str());
-        let said = self.change_files(asked, profile, 0, &DELETING, whole, |root| {
-            change::delete(root, path, recursive, revision)
-        })?;
-        Ok(shown(asked, said))
+        let done = self.delete_path(asked, profile, flag(&asked.body, "recursive"))?;
+        Ok(changed(asked, done))
     }
 
     pub(super) fn rename_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
@@ -506,9 +587,9 @@ impl Api {
                 asked.words("revision")?,
             ))
         })();
-        let said = match fields {
-            _ if !has_workspaces => no(UNAVAILABLE),
-            None => no((400, text("rename"))),
+        let done = match fields {
+            _ if !has_workspaces => Err(no(UNAVAILABLE)),
+            None => Err(no((400, text("rename")))),
             Some((path, name, revision)) => {
                 self.change_files(asked, profile, 0, &RENAMING, None, |root| {
                     let path = change::rename(root, path, name, revision)?;
@@ -516,7 +597,7 @@ impl Api {
                 })?
             }
         };
-        Ok(shown(asked, said))
+        Ok(changed(asked, done))
     }
 
     /// One file, or a folder as a zip. What is read for it is counted before the first byte, so
@@ -583,6 +664,12 @@ impl Api {
     }
 }
 
+/// When to ask again for a transfer that is too much for the hour that ends at `resets`.
+pub(super) fn retry_after(resets: f64) -> (&'static str, String) {
+    let wait = (resets - clock()).ceil().max(1.0);
+    ("Retry-After", format!("{wait}"))
+}
+
 /// Where a workspace is, as the Python server says it.
 fn access(told: &Value, held: Option<Held>) -> anyhow::Result<Access> {
     Ok(match (told["folder"].as_str(), told["why"].as_str()) {
@@ -594,14 +681,43 @@ fn access(told: &Value, held: Option<Held>) -> anyhow::Result<Access> {
     })
 }
 
+pub(super) fn changed(asked: &Asked<'_>, done: Result<Map<String, Value>, Said>) -> Said {
+    match done {
+        Ok(done) => Said::json(StatusCode::OK, &done.into()),
+        Err(refused) => shown(asked, refused),
+    }
+}
+
 /// What a browser gets that asked for a page of its own: a refusal must not take the place of the
 /// page, and with it what is being written there.
 pub(super) fn shown(asked: &Asked<'_>, said: Said) -> Said {
-    if asked.call.navigates && said.status != StatusCode::OK {
+    shown_to(asked.call, said)
+}
+
+pub(super) fn shown_to(call: &Call, said: Said) -> Said {
+    if call.navigates && said.status != StatusCode::OK {
         Said::empty(StatusCode::NO_CONTENT, Vec::new())
     } else {
         said
     }
+}
+
+/// The header that names a file to save, whatever script its name is in.
+pub(super) fn attachment(name: &str) -> (&'static str, String) {
+    let plain: String = name
+        .chars()
+        .map(|letter| if letter.is_ascii() { letter } else { '_' })
+        .collect();
+    let mut quoted = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii() {
+            quoted.push(char::from(byte));
+        } else {
+            quoted.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let both = format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}");
+    ("Content-Disposition", both)
 }
 
 /// Begins to send a download, read on a thread of its own as fast as the client takes it.
@@ -615,18 +731,6 @@ fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePerm
         "" => "file",
         name => name,
     };
-    let plain: String = name
-        .chars()
-        .map(|letter| if letter.is_ascii() { letter } else { '_' })
-        .collect();
-    let mut quoted = String::new();
-    for byte in name.bytes() {
-        if byte.is_ascii() {
-            quoted.push(char::from(byte));
-        } else {
-            quoted.push_str(&format!("%{byte:02X}"));
-        }
-    }
     let size = (!is_zip).then(|| found.size.try_into().unwrap_or_default());
     let (pieces, taken) = mpsc::channel(1);
     spawn_blocking(move || {
@@ -648,11 +752,15 @@ fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePerm
             "application/octet-stream"
         }
         .to_owned(),
-        body: Content::Pieces { size, taken },
-        extra: vec![(
-            "Content-Disposition",
-            format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}"),
-        )],
+        body: Content::Pieces(
+            super::Pieces {
+                size,
+                taken,
+                until: None,
+            }
+            .into(),
+        ),
+        extra: vec![attachment(name)],
         sign_in: None,
     }
 }

@@ -1,7 +1,7 @@
 //! One reminder or scheduled request.
 
 use jarvis_tools_web::text::{cut, strip};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
@@ -68,7 +68,27 @@ pub struct Job {
     pub outside: Vec<String>,
 }
 
+impl<'de> Deserialize<'de> for Job {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::read(&Value::deserialize(from)?).ok_or_else(|| D::Error::custom("no job"))
+    }
+}
+
 impl Job {
+    /// Whether both are one job, of which each may be another time. Its number alone does not say so: a
+    /// file that was damaged or removed counts from 1 again.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let one = Self {
+            next: if self.repeat == Repeat::None {
+                self.next
+            } else {
+                other.next
+            },
+            ..self.clone()
+        };
+        one == *other
+    }
+
     /// A job as the file holds it, or nothing for what is none.
     pub fn read(entry: &Value) -> Option<Self> {
         let repeat = Repeat::deserialize(&entry["repeat"]).ok()?;
