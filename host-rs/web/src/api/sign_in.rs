@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, SIGN_IN_FIRST, Said,
-    gateway::Standing,
+    gateway::Standing, shared::MARK,
 };
 use crate::{
     link::Provider,
@@ -22,11 +22,9 @@ use crate::{
     words::TEXTS,
 };
 
-/// What marks a sign-in only to see something shared, which the Python server finishes.
-const VIEWER: &str = "viewer:";
 const LONGEST_CODE: usize = 2048;
 pub(super) const MOST_FIELDS: usize = 8;
-const GONE: &str = "Page not found.";
+pub(super) const GONE: &str = "Page not found.";
 
 pub(super) fn redirect(to: String, cookies: Vec<(&'static str, String)>) -> Said {
     let mut extra = vec![("Location", to)];
@@ -47,17 +45,17 @@ pub(super) fn is_code(code: &str) -> bool {
 
 impl Api {
     /// The provider's page to send a browser to, and the cookie that binds the way back to it.
-    /// `session` is the one to add the provider to, or "".
-    fn begin(
+    /// `mark` is the session to add the provider to, what `shared::MARK` begins, or "".
+    pub(super) fn begin(
         &self,
         asked: &Asked<'_>,
         provider: &Provider,
-        session: &str,
+        mark: &str,
     ) -> anyhow::Result<(String, (&'static str, String))> {
         let (state, verifier) = (token()?, base64url(&random::<48>()?));
         let back = format!("{}{}", asked.call.origin, provider.callback);
         let key = flow_key(provider, &back, &state);
-        self.access.begin(&key, &format!("{verifier}:{session}"))?;
+        self.access.begin(&key, &format!("{verifier}:{mark}"))?;
         let mut query = Serializer::new(String::new());
         query
             .append_pair("client_id", &provider.client_id)
@@ -139,11 +137,10 @@ impl Api {
         }
         let back = format!("{}{}", asked.call.origin, provider.callback);
         let key = flow_key(provider, &back, &state);
-        let Some(waiting) = self.access.peek(&key)? else {
+        if self.access.peek(&key)?.is_none() {
             return Ok(failed());
-        };
-        let is_viewer = |marker: &str| marker.starts_with(VIEWER);
-        if !provider.exchange || waiting.split_once(':').is_some_and(|(_, m)| is_viewer(m)) {
+        }
+        if !provider.exchange {
             return Err(Halt::HandOn);
         }
         let Some(exchange) = self.access.take(&key)? else {
@@ -155,7 +152,8 @@ impl Api {
         } else {
             String::new()
         };
-        if !marker.is_empty() && marker != session {
+        let artifact = marker.strip_prefix(MARK);
+        if artifact.is_none() && !marker.is_empty() && marker != session {
             return Ok(failed());
         }
         let Some(user) =
@@ -164,6 +162,9 @@ impl Api {
         else {
             return Ok(failed());
         };
+        if let Some(artifact) = artifact {
+            return self.view(asked, &user, artifact, expired);
+        }
         if !marker.is_empty() {
             let linked = self.access.link(&session, &user).after_change()?;
             let (result, outcome) = if linked {

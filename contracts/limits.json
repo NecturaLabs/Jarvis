@@ -42,7 +42,21 @@
   "artifact": {
     "bytes": 262144,
     "slug_characters": 80,
-    "name_characters": 100
+    "name_characters": 100,
+    "title_characters": 120,
+    "people": 100
+  },
+  "report": {
+    "title_characters": 120,
+    "status_characters": 60,
+    "facts": 6,
+    "fact_characters": 200,
+    "sections": 24,
+    "heading_characters": 80,
+    "section_characters": 40000,
+    "sources": 60,
+    "source_characters": 600,
+    "all_bytes": 98304
   },
   "site": {
     "hours_default": 12,
@@ -133,6 +147,12 @@
     "idle_s": 180,
     "alive_s": 30,
     "frame_samples": 1280
+  },
+  "memory": {
+    "characters": 300,
+    "topics": 6,
+    "topic_characters": 40,
+    "kept": 100000
   },
   "model_call": {
     "bytes": 25165824,

@@ -20,6 +20,7 @@ pub trait Supervisor: Send + Sync {
 pub struct Check {
     root: PathBuf,
     state: PathBuf,
+    audit_rules: crate::auditlog::Rules,
     protected: Vec<PathBuf>,
     identity: crate::storage::Identity,
     pub deadline: Instant,
@@ -58,6 +59,7 @@ impl Check {
             root: local.root.clone(),
             state: local.state.clone(),
             identity: local.identity,
+            audit_rules: local.audit_rules,
             protected: local.protected.clone(),
             deadline: Instant::now() + local.timeout,
             scratch: local.scratch_dir()?.to_owned(),
@@ -66,7 +68,11 @@ impl Check {
         })
     }
     pub fn record(&self, receipt: &Value) -> io::Result<()> {
-        Local::audit(Local::audit_file(&self.state)?, receipt)
+        crate::auditlog::AuditLog {
+            state: &self.state,
+            rules: self.audit_rules,
+        }
+        .record_action(receipt)
     }
 
     pub fn authorized(&self) -> bool {

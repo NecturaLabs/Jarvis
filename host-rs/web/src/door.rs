@@ -59,6 +59,8 @@ pub struct Call {
     pub is_from_elsewhere: bool,
     /// Whether the browser would show the answer in place of the page.
     pub navigates: bool,
+    /// Whether the browser asks for what a frame shows. One that does not say so asks for a page.
+    pub is_framed: bool,
     /// How long the head of the request is.
     pub head: usize,
     /// How long its body is, when it sends one.
@@ -121,7 +123,8 @@ impl Door {
         let api = accounts
             .map(|accounts| {
                 let (page, most) = (hello.page.clone(), hello.connections);
-                Api::new(accounts, page, most, Arc::clone(&link)).map(Arc::new)
+                let policy = hello.content_security_policy.clone();
+                Api::new(accounts, page, policy, most, Arc::clone(&link)).map(Arc::new)
             })
             .transpose()?;
         Ok(Self {
@@ -297,12 +300,11 @@ impl Door {
             headers.push(("Transfer-Encoding", "chunked".to_owned()));
             headers.push(("X-Accel-Buffering", "no".to_owned()));
         }
+        headers.push(("X-Content-Type-Options", "nosniff".to_owned()));
+        if !said.extra.iter().any(|(name, _)| *name == api::POLICY) {
+            headers.push((api::POLICY, hello.content_security_policy.clone()));
+        }
         headers.extend([
-            ("X-Content-Type-Options", "nosniff".to_owned()),
-            (
-                "Content-Security-Policy",
-                hello.content_security_policy.clone(),
-            ),
             ("Referrer-Policy", "no-referrer".to_owned()),
             ("Permissions-Policy", hello.permissions_policy.clone()),
             ("Connection", "close".to_owned()),
@@ -380,9 +382,9 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let largest = api::largest_body(is_post, path).filter(|_| has_api);
     let is_file = !is_post && (path == STATUS || files.has(path));
     // Whoever changes something is told what a query means by the Python server.
-    if (largest.is_none() && !is_file)
-        || ((is_post || gateway::is_bare(path) || path == gateway::CHAT) && path != target)
-    {
+    let is_form = is_post && api::is_form(path);
+    let is_bare = (is_post && !is_form) || gateway::is_bare(path) || path == gateway::CHAT;
+    if (largest.is_none() && !is_file) || (is_bare && path != target) {
         return Look::HandOn;
     }
     let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");
@@ -434,7 +436,12 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let mut length = None;
     if is_post {
         let is_ours = from_page || all("origin") == [origin.as_bytes()];
-        length = largest.and_then(|largest| body_length(&all, largest));
+        length = if is_form {
+            let is_empty = all("content-length") == [b"0"] && all("transfer-encoding").is_empty();
+            is_empty.then_some(0)
+        } else {
+            largest.and_then(|largest| body_length(&all, largest))
+        };
         if length.is_none() || (!is_ours && !api::is_for_computers(path)) {
             return Look::HandOn;
         }
@@ -467,6 +474,7 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             request: first(jarvis_contracts::LOGS.at("header").words()).unwrap_or_default(),
             is_from_elsewhere: first("sec-fetch-site").as_deref() == Some("cross-site"),
             navigates: first("sec-fetch-mode").as_deref() == Some("navigate"),
+            is_framed: first("sec-fetch-dest").as_deref() == Some("iframe"),
             head,
             length,
             upgrade,

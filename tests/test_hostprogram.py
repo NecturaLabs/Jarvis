@@ -32,6 +32,7 @@ def checkout(tmp_path: Path) -> Path:
         "tools-web/a",
         "engine/a",
         "filter/a",
+        "reports/a",
         "web/a",
     ):
         _write(folder / "host-rs" / name, name)
@@ -42,6 +43,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/local/a",
         "cli-rs/log/src/lib.rs",
         "cli-rs/process/a",
+        "cli-rs/memory/a",
         "cli-rs/secrets/a",
         "contracts/a.json",
     ):

@@ -543,7 +543,7 @@ impl Link {
                 if !steer.joins(&mut open.overheard) {
                     drop(open);
                     // Never confirmed, so the other side knows that nobody read them.
-                    let event = json!({"event":"steer_refused","origin":origin});
+                    let event = json!({"event":"steer_refused","origin":origin,"id":id});
                     self.tell("audit", json!({"event":event}));
                     return Ok(None);
                 }

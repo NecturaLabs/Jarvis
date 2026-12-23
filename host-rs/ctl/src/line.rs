@@ -1,6 +1,6 @@
 //! What `jarvisctl` takes on its command line, from the file Python builds its parser from.
 
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -13,9 +13,70 @@ pub struct Line {
     pub arguments: Vec<Argument>,
     /// The option every command has, for an answer in JSON.
     pub agent: Argument,
+    /// How `status` says why there is no state of the model.
+    pub no_model: HashMap<String, String>,
+    pub overview: Overview,
+    pub shown: Shown,
+    /// What `pause`, `resume` and `hush` say.
+    pub control: HashMap<String, String>,
+    pub archive: Archive,
+    pub memory: Memory,
+    pub unload: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
+}
+
+/// What it says without a command.
+#[derive(Deserialize)]
+pub struct Overview {
+    /// How the states of a systemd unit are named.
+    pub units: HashMap<String, String>,
+    /// So many days before the login at Spotify ends, it is to be renewed.
+    pub renew_days: i64,
+    pub said: HashMap<String, String>,
+}
+
+/// What the settings commands say when they change nothing.
+#[derive(Deserialize)]
+pub struct Shown {
+    /// Where the models of the wake words lie in the data folder, and how their files end.
+    pub wake_folder: String,
+    pub wake_suffix: String,
+    pub said: HashMap<String, String>,
+}
+
+/// What `archive` writes and says.
+#[derive(Deserialize)]
+pub struct Archive {
+    /// The events of the voice service that end a spoken conversation.
+    pub voice_ends: Vec<String>,
+    pub readme: Vec<String>,
+    pub said: HashMap<String, String>,
+}
+
+/// What `memory` says.
+#[derive(Deserialize)]
+pub struct Memory {
+    /// So many memories are shown of a longer list.
+    pub newest: usize,
+    /// What is typed to forget.
+    pub yes: Vec<String>,
+    pub said: HashMap<String, String>,
+}
+
+/// A sentence with each value in the place of its `{name}`. What a value holds is not looked at
+/// again.
+pub fn filled(sentence: &str, about: &[(&str, &str)]) -> String {
+    let mut parts = sentence.split('{');
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (name, after) = part.split_once('}').unwrap_or_default();
+        let value = about.iter().find(|(known, _)| *known == name);
+        whole += value.map_or("", |(_, value)| value);
+        whole += after;
+    }
+    whole
 }
 
 #[derive(Deserialize)]
@@ -67,6 +128,12 @@ pub struct Argument {
     pub help: String,
 }
 
+impl Argument {
+    fn allows(&self, value: &str) -> bool {
+        self.choices.is_empty() || self.choices.iter().any(|choice| choice == value)
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Takes {
@@ -112,6 +179,23 @@ impl Command {
     pub fn action(&self, name: &str) -> Option<&Command> {
         named(name, &self.actions.as_ref()?.of)
     }
+
+    /// The argument that a word belongs to by its place, after what was given before it.
+    ///
+    /// Words for places that need not be filled stand together, before any option: which place one
+    /// gets elsewhere is for Python to say.
+    fn placed<'a>(
+        &self,
+        word: &'a str,
+        given: &[(&str, Option<&str>)],
+    ) -> Option<(&Argument, &'a str)> {
+        let filled = |one: &Argument| given.iter().any(|(name, _)| *name == one.name);
+        let mut places = self.arguments.iter().filter(|one| one.options.is_empty());
+        let next = places.find(|one| one.takes == Some(Takes::Any) || !filled(one))?;
+        let needed = next.takes == Some(Takes::One);
+        let after_option = given.iter().any(|(name, _)| name.starts_with('-'));
+        ((needed || !after_option) && next.allows(word)).then_some((next, word))
+    }
 }
 
 /// A line that is written out in full: its command, and the options with their values.
@@ -123,8 +207,8 @@ pub struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    /// `None` for a line that needs more than this: short or wrong options, words without one,
-    /// values that look like options. Python reads those, and says what is wrong.
+    /// `None` for a line that needs more than this: short or wrong options, more words than it
+    /// takes, values that look like options. Python reads those, and says what is wrong.
     pub fn read(words: &[&'a str]) -> Option<Self> {
         let is_agent = |word: &str| LINE.agent.options.iter().any(|option| option == word);
         let mut words = words.iter().copied().peekable();
@@ -140,6 +224,11 @@ impl<'a> Asked<'a> {
                 agent = true;
                 continue;
             }
+            if !word.starts_with('-') {
+                let (next, value) = command.placed(word, &given)?;
+                given.push((&*next.name, Some(value)));
+                continue;
+            }
             let (option, value) = match word.split_once('=') {
                 Some((option, value)) => (option, Some(value)),
                 None => (word, None),
@@ -152,10 +241,7 @@ impl<'a> Asked<'a> {
                 (Some(Takes::One), None) => Some(words.next_if(|word| !word.starts_with('-'))?),
                 _ => return None,
             };
-            let allowed = value.is_none_or(|value| {
-                known.choices.is_empty() || known.choices.iter().any(|choice| choice == value)
-            });
-            if !allowed {
+            if !value.is_none_or(|value| known.allows(value)) {
                 return None;
             }
             given.push((option, value));
@@ -175,6 +261,12 @@ impl<'a> Asked<'a> {
     pub fn value(&self, option: &str) -> Option<&'a str> {
         let mut given = self.given.iter().rev();
         given.find(|(name, _)| *name == option)?.1
+    }
+
+    /// All the values of an option, or the words in a place that takes several.
+    pub fn values(&self, option: &str) -> Vec<&'a str> {
+        let given = self.given.iter().filter(|(name, _)| *name == option);
+        given.filter_map(|(_, value)| *value).collect()
     }
 
     /// Whether any option but the one for an agent is given.

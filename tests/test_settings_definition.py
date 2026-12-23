@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFINITION: dict[str, Any] = json.loads(
     (ROOT / "contracts" / "settings.json").read_text(encoding="utf-8")
 )
-CASES: dict[str, list[dict[str, Any]]] = json.loads(
+CASES: dict[str, list[Any]] = json.loads(
     (ROOT / "contracts" / "cases" / "settings.json").read_text(encoding="utf-8")
 )
 SETTINGS: dict[str, Any] = DEFINITION["settings"]
@@ -119,6 +119,16 @@ def test_the_old_reader_answers_the_shared_cases(case: dict[str, Any], tmp_path:
         case.get("found", config.SCHEMA_VERSION),
         case.get("notes", []),
     )
+
+
+@pytest.mark.parametrize("file", CASES["newer_toml"], ids=_numbered("newer_toml"))
+def test_the_old_reader_refuses_a_newer_toml(file: str, tmp_path: Path) -> None:
+    """Once Python reads TOML 1.1, this fails: then the Rust reader need not refuse it either."""
+    path = tmp_path / "config.toml"
+    path.write_text(file, encoding="utf-8")
+
+    with pytest.raises(config.ConfigError):
+        config.load(path)
 
 
 @pytest.mark.parametrize("case", CASES["write"], ids=_numbered("write"))

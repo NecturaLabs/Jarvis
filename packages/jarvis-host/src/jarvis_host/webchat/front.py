@@ -287,6 +287,8 @@ def _model_turn(site: Site, question: dict[str, object], held: socket.socket) ->
     def gone(_place: int = 0) -> bool:  # it says nothing on `held`, so whatever is there is its end
         return bool(select.select([held], [], [], 0)[0])
 
+    # Its look-ups are judged by these words (ADR 0079).
+    site.research.filter.recent.said(str(question["computer"]), str(question["words"]))
     line_key = f"{question['profile']}:cli"
     with held, contextlib.suppress(OSError, ChatStoppedError):  # the computer or program is gone
         if site.chat.holds(line_key):
@@ -390,14 +392,16 @@ def prepare(site: Site) -> bool:
     Not without accounts, as in the local preview, nor with a clock of a test's own.
     """
     store, computers, usage = site.auth_store, site.computers(), site.usage_store()
+    artifacts = site.artifact_store()
     if (
         store is None
+        or artifacts.clock is not time.time
         or computers.clock is not devices.now
         or usage.clock is not time.time
         or usage.owner != store.is_owner
     ):
         return False
-    for made in (store, computers, usage, site.terms()):
+    for made in (store, computers, usage, artifacts, site.terms()):
         made.prepare()
     return True
 
@@ -417,6 +421,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "consent": str(site.terms().file.absolute()),
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
+        "artifacts": str(site.artifact_store().file.absolute()),
         "shown": {
             "private": steps.private_values(),
             "receipt_label": verification.LABEL,

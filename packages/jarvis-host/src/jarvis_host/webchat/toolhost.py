@@ -5,10 +5,10 @@ asked of the server, which checks the call and hands it to this program, in a se
 same user. Nothing here talks to a model or decides what to do next.
 
 One JSON object per line. The server sends the set-up first, then `{"call": {...}}`,
-`{"words": ...}` for what the user added, the answers `watched`, `scoped` and `verified`,
+`{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
-for all. This program writes `ready`, `result`, `finished`, the questions `scope` and `verify`, and
-the worker's own lines `alive`, `watch` and `shown_image`.
+for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
+`leaves`, and the worker's own lines `alive`, `watch` and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -36,12 +36,18 @@ from jarvis.agent.longrun import heard_again, take_in
 from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    Request,
+    Result,
+    request_scope,
+    validate_args,
+)
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
-from jarvis_host.webchat import download, shell, worker
+from jarvis_host.webchat import childio, download, shell, webconfig
 from jarvis_host.webchat.engine_scope import STOPPED
 from jarvis_host.webchat.engine_tools import failed
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
@@ -50,9 +56,10 @@ from jarvis_host.webchat.sandbox import TOOL_PROGRAM
 from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
+from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from jarvis.model import Thinking
     from jarvis.operations import Operation, Registry
@@ -69,6 +76,10 @@ ENGINES = FILE_TOOLS | {
     "todo_write",
     "use_tools",
 }
+# Its tools of the same name do what a guide asks of these. `files` also needs the other two: it
+# explains the arguments of the tools here, so the engine is never sent to it.
+GUIDED = ("read_file", "write_file")
+FILES_GUIDE = "files"
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS = ("calculate", "run_command")
 # The engine's own tools by the operation whose setting holds for them too.
@@ -143,6 +154,14 @@ def definition(op: Operation) -> dict[str, object]:
         description=_OTHER_NAMES.sub(lambda m: RENAMED[m[0]], op.description),
     )
     return {**enginelink.definition(said, origin_of(op), group), "concurrent": op.concurrent}
+
+
+def _guides(op: Operation) -> Operation:
+    """Return `read_skill` without the guide to the file tools the engine does not have."""
+    names = op.parameters["properties"]["name"]
+    kept = [name for name in names["enum"] if name != FILES_GUIDE]
+    properties = {**op.parameters["properties"], "name": {**names, "enum": kept}}
+    return replace(op, parameters={**op.parameters, "properties": properties})
 
 
 @dataclass(slots=True)
@@ -289,6 +308,7 @@ class Inbox:
     videos: VideoRelay
     calls: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
     answers: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
+    _asking: threading.Lock = field(default_factory=threading.Lock)
 
     def ask(self, question: dict[str, object]) -> dict[str, Any]:
         """Ask the server, and wait for its answer: one question at a time.
@@ -296,9 +316,11 @@ class Inbox:
         Raises:
             ModelCancelledError: the request ended first.
         """
-        worker.emit(question)
-        answer = self.answers.get()
+        with self._asking:
+            childio.emit(question)
+            answer = self.answers.get()
         if answer is None:
+            self.answers.put(None)  # for whoever asks next
             raise ModelCancelledError
         return answer
 
@@ -317,7 +339,7 @@ class Inbox:
                     self.clock.stopped.set()
                 elif "cancel" in message:
                     self.clock.withdrawn.add(str(message["cancel"]))
-                elif "scoped" in message or "verified" in message:
+                elif not message.keys().isdisjoint({"scoped", "verified", "left"}):
                     self.answers.put(message)
                 else:
                     self.calls.put(message)
@@ -326,6 +348,14 @@ class Inbox:
             self.videos.answer(None)
             self.answers.put(None)
             self.calls.put(None)
+
+
+def leaves(inbox: Inbox, addresses: Sequence[str]) -> list[str]:
+    """Ask the server which of these addresses may not be reached, and why ("" for one that may)."""
+    whys = inbox.ask({"leaves": list(addresses)}).get("left")
+    if isinstance(whys, list) and len(whys) == len(addresses):
+        return [why if isinstance(why, str) else NO_WEB for why in whys]
+    return [NO_WEB] * len(addresses)
 
 
 def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
@@ -356,13 +386,13 @@ def program() -> config.ToolsConfig | None:
 
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     """Build the profile's operations for one request, as the Python worker does."""
-    cfg = worker.web_config(
+    cfg = webconfig.web_config(
         spotify=str(first.get("spotify", "")),
         search_url=str(first.get("search_url", "")),
         vision=first.get("vision") is True,
         videos=first.get("videos") is True,
         limits=first.get("limits"),
-        window=worker.served_window(first.get("window")),
+        window=webconfig.served_window(first.get("window")),
         effort=str(first.get("effort", "")),
         tools=program(),
     )
@@ -380,6 +410,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     proof.began = began if type(began) is int else None
     sites = SiteTools(proof, objs(first.get("sites")))
     found = restore_web_state(first.get("web_state", ""))
+    found.leaves = lambda addresses: leaves(inbox, addresses)
     # It is never asked: the engine speaks with the model, through the server.
     model = StrataModel(config.ModelConfig(), "", pin_prefix=False)
     kept: list[Registry] = []
@@ -387,6 +418,8 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     def guarded(registry: Registry) -> Registry:
         """Keep every operation to run here, and leave out of the instructions what is not."""
         whole = proof.registry(registry)
+        if read := whole.get("read_skill"):
+            whole = whole.with_replaced([_guides(read)])
         kept.append(whole)
         return whole.without(FILE_TOOLS)
 
@@ -405,6 +438,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         ),
         web_owner=first.get("web_owner") is True,
         web_workspace_shell=True,
+        web_elsewhere=[name for name in GUIDED if cfg.boundaries.classes.get(name) != "deny"],
         mode="normal",
     )
     return ToolHost(
@@ -495,10 +529,10 @@ def _marked(request: Request, marks: Mapping[str, object]) -> None:
     request.lost_sources.update(lost)
 
 
-def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
+def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
     """Take the set-up and then calls, until the server's input ends."""
     first = json.loads(sys.stdin.readline())
-    worker.log_at(first.get("log_level"))
+    childio.log_at(first.get("log_level"))
     clock = Clock()
     videos = VideoRelay()
     watch.RELAY = videos.watch
@@ -534,8 +568,8 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
 
 def main() -> None:
     """Serve one request's tools, with a heartbeat, and log as the worker does."""
-    worker.log_to_server("web-tools")
-    beating = worker.start_heartbeat()
+    childio.log_to_server("web-tools")
+    beating = childio.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):
         try:
             serve()

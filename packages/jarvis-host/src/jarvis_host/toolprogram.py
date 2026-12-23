@@ -2,8 +2,8 @@
 
 It is started on the first call and shared by the whole process. The two talk over a private pair of
 sockets, one JSON object to a line, and the program ends when this end closes. Every call may come
-back without an answer: the program is missing, was built from another version or crashed. The
-caller then answers by itself, as it did before there was a program.
+back without an answer: the program is missing, was built from another version, crashed or could not
+read the call. The caller then answers by itself, as it did before there was a program.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import logging
 import queue
 import socket
 import struct
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -43,8 +44,32 @@ SEND_S = 5.0  # for the program to take a line
 CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
-# As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
+# As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which reads no longer one.
 LONGEST_LINE = 256 * 1024
+# How many lists and objects of a line may lie in each other, the line itself among them. The
+# program reads no more, and its tests hold it to this number.
+DEEPEST: Final = 127
+
+
+class UnsendableError(ValueError):
+    """The program could not read this, so it is not sent.
+
+    The message is Jarvis's own and repeats none of it. `why` is a code for the logs.
+    """
+
+    def __init__(self, why: str, message: str) -> None:
+        """Say `message`, and `why` in the logs."""
+        super().__init__(message)
+        self.why = why
+
+
+def check(args: dict[str, Any]) -> None:
+    """Refuse arguments that `ToolProgram.call` would not send, with an `UnsendableError`.
+
+    `call` returns None for these, as it does without a program. This is for a caller that has
+    something else to say of them.
+    """
+    _line(args=args)
 
 
 def problem(path: Path) -> str:
@@ -58,8 +83,9 @@ def chosen(settings: ToolsConfig) -> Path:
 
 
 @functools.cache
-def shared(path: Path) -> ToolProgram:
-    """Return this process's one program at `path`. It starts with its first call."""
+def shared(path: Path, use: str = "") -> ToolProgram:
+    """Return this process's one program at `path` for this `use`. It starts with its first call."""
+    del use  # only what keeps two of them apart
     return ToolProgram(path)
 
 
@@ -73,8 +99,15 @@ class _Running:
     ended: bool = False
 
     def hand_over(self, said: dict[str, Any]) -> None:
-        """Give a line to the call it belongs to, unless that call has been given up."""
+        """Give a line to the call it belongs to, unless that call has been given up.
+
+        Raises:
+            LookupError: it lacks what every line has.
+        """
         ended = said["type"] == "tool_result"
+        if ended and "result" not in said:
+            msg = "an answer without its result"
+            raise LookupError(msg)
         answers = self.waiting.pop(said["id"], None) if ended else self.waiting.get(said["id"])
         if answers is not None:
             answers.put(said)
@@ -145,11 +178,14 @@ class ToolProgram:
     ) -> dict[str, Any] | None:
         """Return the result of one call, None when the program does not take it, or an empty one.
 
-        An empty one says that the program had the call and ended: it may have asked the network.
+        None also says that the program could not read the call, which `check` tells beforehand. An
+        empty one says that the program had the call and ended, or was not told what it asked back:
+        it may have asked the network.
         `redirect` is asked before the program follows a redirect to an address; without it none is
         followed. `back` is given what else the program says while the call runs, and returns the
         fields to answer with, or None for something that needs no answer. Once `stopped` turns
-        true the program is asked to end what the call started, and to answer then.
+        true the program is asked to end what the call started, and to answer then. One that is
+        true from the start is said with the call, so that nothing begins.
 
         Raises:
             TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
@@ -167,10 +203,10 @@ class ToolProgram:
                 args=args,
                 session=session,
                 setting=setting or {},
+                stopped=stopped is not None and stopped(),
             )
-        except UnicodeEncodeError:  # half a character, which JSON between the two cannot carry
-            return None
-        if len(line) > LONGEST_LINE:
+        except UnsendableError as exc:
+            _not_sent(name, exc)
             return None
         running = self._send(line, ident, answers)
         if running is None:
@@ -180,9 +216,10 @@ class ToolProgram:
         stop = functools.partial(self._tell, running, type="stop", id=ident)
         try:
             while (said := waiting.next(stop)) is not None and said["type"] != "tool_result":
-                if (answer := _reply(said, redirect, back)) is not None:
-                    self._tell(running, type=said["type"], id=ident, **answer)
-            return {} if said is None else said["result"]
+                answer = _reply(said, redirect, back)
+                if answer is not None and not self._answered(running, name, said, answer):
+                    return {}  # and the call is cancelled below
+            return _result(name, said)
         except TimeoutError:
             hung = True
             raise
@@ -191,6 +228,17 @@ class ToolProgram:
                 self._tell(running, type="cancel", id=ident)
             if hung:
                 self._replace(running)
+
+    def _answered(
+        self, running: _Running, name: str, asked: dict[str, Any], answer: dict[str, Any]
+    ) -> bool:
+        """Tell the program what it asked back, unless it could not read that."""
+        try:
+            self._tell(running, type=asked["type"], id=asked["id"], **answer)
+        except UnsendableError as exc:
+            _not_sent(name, exc)
+            return False
+        return True
 
     def _replace(self, running: _Running) -> None:
         """Hang up on a program that hangs. `_listen` does the rest, as after a crash."""
@@ -346,5 +394,49 @@ def _reply(
     return back(said) if back is not None else None
 
 
+def _not_sent(tool: str, exc: UnsendableError) -> None:
+    text = "A line to the tool program was not sent"
+    event(LOG, "tools.line.unread", text, level=logging.WARNING, tool=tool, error=exc.why)
+
+
+def _result(tool: str, said: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return what the program said of a call, an empty one when it ended without a word."""
+    if said is None:
+        return {}
+    if (error := said.get("error")) is not None:
+        text = "The tool program could not read a call"
+        event(LOG, "tools.line.unread", text, level=logging.WARNING, tool=tool, error=error)
+    result: dict[str, Any] | None = said["result"]
+    return result
+
+
 def _line(**said: object) -> bytes:
-    return json.dumps(said, ensure_ascii=False).encode() + b"\n"
+    """Return a line with these fields.
+
+    Raises:
+        UnsendableError: JSON has no such number or character, or the program reads no line that
+            nests as deep or is as long.
+    """
+    values: list[Any] = [said]
+    for _ in range(DEEPEST):
+        within = (one.values() if isinstance(one, dict) else one for one in values)
+        values = [value for some in within for value in some]
+        # Not a number is not within any limit either.
+        if any(isinstance(n, int | float) and not abs(n) <= sys.float_info.max for n in values):
+            why = "number"
+            raise UnsendableError(why, "It holds a number that is none, or is too large.")
+        values = [value for value in values if isinstance(value, dict | list | tuple)]
+        if not values:
+            break
+    else:
+        why = "nesting"
+        raise UnsendableError(why, "Its lists and objects are nested too deep.")
+    try:
+        line = json.dumps(said, ensure_ascii=False, allow_nan=False).encode() + b"\n"
+    except UnicodeEncodeError as exc:
+        why = "character"
+        raise UnsendableError(why, "It holds half a character.") from exc
+    if len(line) > LONGEST_LINE:
+        why = "length"
+        raise UnsendableError(why, "It is too long.")
+    return line

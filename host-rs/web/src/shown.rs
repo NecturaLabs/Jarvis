@@ -11,9 +11,6 @@ use serde_json::{Map, Value, json};
 
 use crate::words::strip;
 
-const MARK: &str = "[redacted]";
-/// A token this long or longer keeps its ends, so that one can tell which it was.
-const KEEPS_ITS_ENDS: usize = 18;
 /// What `cut` adds may stand past a limit in words that were cut before they were kept.
 const ROOM_FOR_A_NOTE: usize = 64;
 
@@ -53,17 +50,7 @@ pub struct Told {
 
 #[derive(Deserialize)]
 struct Masks {
-    secrets: Secrets,
     set_up: SetUp,
-    control: String,
-}
-
-#[derive(Deserialize)]
-struct Secrets {
-    key_block: String,
-    token: String,
-    bearer: String,
-    url_password: String,
 }
 
 #[derive(Deserialize)]
@@ -74,15 +61,10 @@ struct SetUp {
 }
 
 pub struct Shown {
-    key_block: Regex,
-    token: Regex,
-    bearer: Regex,
-    url_password: Regex,
     private: Vec<String>,
     home: Regex,
     mount: Regex,
     address: Regex,
-    control: Regex,
     file: Regex,
     host: Regex,
     receipt_label: String,
@@ -93,15 +75,10 @@ impl Shown {
     pub fn new(told: Told) -> anyhow::Result<Self> {
         let masks: Masks = serde_json::from_str(jarvis_contracts::MASKS)?;
         Ok(Self {
-            key_block: as_python(&masks.secrets.key_block)?,
-            token: as_python(&masks.secrets.token)?,
-            bearer: as_python(&masks.secrets.bearer)?,
-            url_password: as_python(&masks.secrets.url_password)?,
             private: told.private,
             home: as_python(&masks.set_up.home)?,
             mount: as_python(&masks.set_up.mount)?,
             address: as_python(&masks.set_up.address)?,
-            control: as_python(&masks.control)?,
             file: as_python(r"\A[\w][\w .-]*\z")?,
             host: as_python(
                 r"\A(?:[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*|Search result #[1-9][0-9]{0,3})\z",
@@ -111,26 +88,12 @@ impl Shown {
         })
     }
 
-    /// `text` with every secret in it masked that has the shape of one.
-    pub fn without_secrets(&self, text: &str) -> anyhow::Result<String> {
-        if jarvis_secrets::credential_input(text) {
-            return Ok(MARK.to_owned());
-        }
-        let text = replace(&self.key_block, text, |_| format!("{MARK} private key"))?;
-        let text = replace(&self.token, &text, |found| ends_of(&found[0]))?;
-        let text = replace(&self.bearer, &text, |found| {
-            format!("{}{}", &found[1], ends_of(&found[2]))
-        })?;
-        replace(&self.url_password, &text, |found| {
-            format!("{}{MARK}{}", &found[1], &found[3])
-        })
-    }
-
-    /// `text` without secrets, and without what tells how this service is set up.
+    /// `text` without control characters, without secrets, and without what tells how this service is
+    /// set up. In this order: a character that is not shown must not hide what is.
     fn masked(&self, text: &str) -> anyhow::Result<String> {
         const PATH: &str = "[jarvis]";
         const ADDRESS: &str = "[internal address]";
-        let mut text = self.without_secrets(text)?;
+        let mut text = jarvis_secrets::masked(&jarvis_secrets::visible(text));
         for value in &self.private {
             if text.contains(value) {
                 text = text.replace(
@@ -148,10 +111,9 @@ impl Shown {
         replace(&self.address, &text, |_| ADDRESS.to_owned())
     }
 
-    /// `text` masked, without control characters, and cut to `most` characters with a note.
+    /// `text` masked and cut to `most` characters with a note.
     pub fn cut(&self, text: &str, most: usize) -> anyhow::Result<String> {
-        let text = self.masked(text)?.replace("\r\n", "\n").replace('\r', "\n");
-        let clean = replace(&self.control, &text, |_| String::new())?;
+        let clean = self.masked(&text.replace("\r\n", "\n").replace('\r', "\n"))?;
         let Some((end, _)) = clean.char_indices().nth(most) else {
             return Ok(clean);
         };
@@ -163,7 +125,6 @@ impl Shown {
     /// The words under `name`, masked, or "" when they are none or longer than they may be.
     fn bounded(&self, entry: &Value, name: &str, most: usize) -> anyhow::Result<String> {
         let clean = self.masked(entry[name].as_str().unwrap_or_default())?;
-        let clean = replace(&self.control, &clean, |_| String::new())?;
         let fits = clean.chars().count() <= most + ROOM_FOR_A_NOTE;
         Ok(if fits { clean } else { String::new() })
     }
@@ -277,7 +238,7 @@ impl Shown {
         };
         Ok(words.chars().count() <= LONGEST_TARGET
             && shape.is_match(words)?
-            && !self.without_secrets(words)?.contains(MARK))
+            && !jarvis_secrets::masked(words).contains(jarvis_secrets::MARK))
     }
 
     /// A kept todo list. One that is damaged or too long is empty.
@@ -308,6 +269,16 @@ impl Shown {
 
     /// A reply without the receipts the model wrote itself. The server's own is the first line.
     pub fn reply(&self, reply: &str) -> anyhow::Result<String> {
+        self.without_receipts(reply, true)
+    }
+
+    /// The same for words that are the model's alone, their first line too.
+    #[cfg(test)] // the engine's end uses it, once a request runs here
+    pub fn without_echoes(&self, reply: &str) -> anyhow::Result<String> {
+        self.without_receipts(reply, false)
+    }
+
+    fn without_receipts(&self, reply: &str, keeps_first: bool) -> anyhow::Result<String> {
         if !reply.contains(&self.receipt_label) {
             return Ok(reply.to_owned());
         }
@@ -320,7 +291,7 @@ impl Shown {
                 } else if marker.starts_with(fence) && strip(rest).is_empty() {
                     fence = "";
                 }
-            } else if fence.is_empty() && at > 0 {
+            } else if fence.is_empty() && !(keeps_first && at == 0) {
                 cleaned.push_str(self.without_receipt(line)?);
                 continue;
             }
@@ -391,18 +362,6 @@ fn replace(
     with: impl Fn(&Captures<'_, str>) -> String,
 ) -> anyhow::Result<String> {
     Ok(pattern.try_replacen(text, 0, with)?.into_owned())
-}
-
-/// A masked token: the ends of a long one stay.
-fn ends_of(token: &str) -> String {
-    // Counted in letters: the patterns also take some that are longer than a byte.
-    let letters = token.chars().count();
-    if letters < KEEPS_ITS_ENDS {
-        return MARK.to_owned();
-    }
-    let first: String = token.chars().take(6).collect();
-    let last: String = token.chars().skip(letters - 4).collect();
-    format!("{first}{MARK}{last}")
 }
 
 fn step_number(entry: &Value) -> Option<u64> {

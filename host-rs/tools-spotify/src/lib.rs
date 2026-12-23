@@ -26,6 +26,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use jarvis_system::until::Until;
 use jarvis_tools_web::{
     client::{Client, Kept},
     wire::{Later, Wire},
@@ -50,6 +51,9 @@ pub struct Given {
     pub login: Login,
     #[serde(flatten)]
     pub setting: Setting,
+    /// Until when a command may be sent for this call. Without it, it is too late.
+    #[serde(default)]
+    pub until: Until,
     /// What the caller knows of earlier calls, also from before this program started.
     #[serde(default)]
     pub before: Memory,
@@ -172,8 +176,9 @@ impl Spotify {
         let given = Given::deserialize(given).map_err(|_| Unknown)?;
         let account = self.account(session, &given.login);
         account.recall(&given.before).await;
+        let api = account.api.until(given.until);
         let call = Call {
-            api: &account.api,
+            api: &api,
             setting: &given.setting,
             caller,
             kept: &account.kept,
@@ -191,7 +196,7 @@ impl Spotify {
             tokio::select! {
                 biased;
                 ended = &mut work => break ended.unwrap_or_else(Ended::Failed),
-                () = account.api.changed.notified() => call.keep().await,
+                () = api.changed.notified() => call.keep().await,
             }
         };
         let mut said = serde_json::to_value(ended).map_err(|_| Unknown)?;
@@ -300,7 +305,7 @@ impl Call<'_> {
     async fn sign_in(&self, args: &Item) -> Done<Answer> {
         let [code, callback, verifier] =
             ["code", "callback", "verifier"].map(|key| text(args, key));
-        self.api.tokens.exchange(code, callback, verifier).await?;
+        self.api.sign_in(code, callback, verifier).await?;
         Ok(Answer::new(""))
     }
 

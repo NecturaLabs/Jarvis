@@ -6,9 +6,12 @@
 
 mod api;
 mod door;
+#[cfg(test)] // until a request runs here
+mod engine;
 mod files;
 mod head;
 mod link;
+mod pages;
 mod plain;
 mod query;
 mod quic;

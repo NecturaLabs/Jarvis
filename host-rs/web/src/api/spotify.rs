@@ -17,6 +17,7 @@ use anyhow::ensure;
 use form_urlencoded::Serializer;
 use http::StatusCode;
 use jarvis_program::{pyjson::quoted, request};
+use jarvis_system::until::Until;
 use jarvis_tools_spotify::{
     Caller, Memory, SIGN_IN, Session, Spotify, Step,
     api::is_true,
@@ -51,6 +52,8 @@ const TICKET: &str = "cli-spotify-ticket:";
 const FLOW: &str = "cli-spotify-flow:";
 /// The largest call of an operation.
 pub const LARGEST_BODY: usize = 32_768;
+/// Until when a call may send a command. The client waits longer for its answer.
+const LONGEST_COMMAND: Duration = Duration::from_secs(90);
 /// Names the Python server is asked to say at once, and characters of each: it reads no more.
 const NAMES_AT_ONCE: usize = 50;
 const LONGEST_NAME: usize = 200;
@@ -181,6 +184,7 @@ impl Music {
         given.insert("file".into(), json!(file));
         let blocked = self.held(account.profile);
         given.insert("before".into(), json!({"blocked": blocked, "queued": []}));
+        given.insert("until".into(), json!(Until::after(LONGEST_COMMAND)));
         let given = given.into();
         let said = self
             .spotify

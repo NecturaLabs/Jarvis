@@ -9,6 +9,7 @@ mod messages;
 pub mod model;
 mod trust;
 pub mod voice;
+mod words;
 
 use std::{
     sync::{Arc, atomic::AtomicBool},

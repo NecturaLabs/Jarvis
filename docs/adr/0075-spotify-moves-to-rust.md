@@ -35,6 +35,10 @@ operation would cross between the processes.
 - **A command is never sent twice.** One the program had when it crashed or hung may have run: the model is told so, and
   Python does not try it. A search or another read starts over in Python if the program had it for at most five
   seconds, and has failed otherwise. Without a program Python does all of it.
+- **A command is never sent late** (2026-12-23). Python waits 180 seconds and then says that the command may have run. It
+  sends with each call the time after which the program must send none, 90 seconds on, by a clock that also runs while the
+  program is stopped. The program looks at it right before a command or a login's code leaves. A renewal is not
+  bound by it, because its new token would be lost.
 - **What holds requests back holds after a crash.** The program tells Python at once when Spotify sets a limit, and
   before it sends a song to the queue. Python passes both on to the next program and goes by them itself.
 - Each account has a session of its own with its login, connections and memory. Nothing is shared between two.

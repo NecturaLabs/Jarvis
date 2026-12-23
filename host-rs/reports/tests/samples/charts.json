@@ -1,0 +1,22 @@
+{
+ "kind": "report",
+ "title": "Every kind of chart",
+ "status": "High",
+ "sections": [
+  {
+   "name": "Columns",
+   "icon": "comparison",
+   "content": "```chart\n{\"type\": \"bar\", \"title\": \"Rain in a year\", \"subtitle\": \"Two towns\", \"unit\": \"mm\", \"labels\": [\"January\", \"February\", \"March\", \"April\"], \"series\": [{\"name\": \"North\", \"values\": [82, 61, 40.5, null]}, {\"name\": \"South\", \"values\": [20, 31, 12, -4]}]}\n```\n\n```chart\n{\"type\": \"bar\", \"title\": \"One series\", \"unit\": \"$\", \"labels\": [\"2023\", \"2024\", \"2025\"], \"series\": [{\"name\": \"Sales\", \"values\": [12500, 18200, 31000]}]}\n```\n\n```chart\n{\"type\": \"hbar\", \"title\": \"Time to first word\", \"unit\": \"s\", \"labels\": [\"Small model on this computer\", \"Large model\", \"Middle\"], \"series\": [{\"name\": \"Seconds\", \"values\": [0.4, 2.75, 1.1]}]}\n```"
+  },
+  {
+   "name": "Courses",
+   "icon": "findings",
+   "content": "```chart\n{\"type\": \"line\", \"title\": \"Visitors\", \"yLabel\": \"Visitors a day\", \"xLabel\": \"Week\", \"labels\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"11\", \"12\", \"13\", \"14\", \"15\", \"16\", \"17\", \"18\", \"19\", \"20\", \"21\", \"22\", \"23\", \"24\"], \"series\": [{\"name\": \"Site\", \"values\": [100, 103, 112, 127, 148, 175, 111, 150, 195, 149, 109, 172, 144, 122, 106, 193, 189, 191, 102, 116, 136, 162, 194, 135]}, {\"name\": \"App\", \"values\": [60, 64, 68, 72, 76, 80, 84, 88, 92, null, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 148, 152]}]}\n```\n\n```chart\n{\"type\": \"area\", \"title\": \"Disk used\", \"unit\": \"GB\", \"labels\": [\"Mon\", \"Tue\", \"Wed\", \"Thu\", \"Fri\"], \"series\": [{\"name\": \"Used\", \"values\": [120, 140, 190, 180, 260]}]}\n```"
+  },
+  {
+   "name": "Shares and pairs",
+   "icon": "summary",
+   "content": "```chart\n{\"type\": \"donut\", \"title\": \"Where the time goes\", \"unit\": \"min\", \"labels\": [\"Reading\", \"Writing\", \"Waiting\", \"Tests\"], \"series\": [{\"name\": \"Minutes\", \"values\": [42, 25, 18, 7]}]}\n```\n\n```chart\n{\"type\": \"scatter\", \"title\": \"Size and speed\", \"xLabel\": \"Size (GB)\", \"yLabel\": \"Tokens a second\", \"series\": [{\"name\": \"Dense\", \"points\": [{\"x\": 4, \"y\": 90, \"label\": \"A\"}, {\"x\": 8, \"y\": 61}, {\"x\": 20, \"y\": 22}]}, {\"name\": \"Sparse\", \"points\": [{\"x\": 12, \"y\": 110}, {\"x\": 21, \"y\": 84}]}]}\n```"
+  }
+ ]
+}

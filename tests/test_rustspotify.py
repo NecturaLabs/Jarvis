@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -132,6 +133,8 @@ def test_what_the_program_is_told(tmp_path: Path, program: Make) -> None:
     config = SpotifyConfig()
     assert call["name"] == "spotify_seek"
     assert call["args"] == {"step": "prepare", "args": {"to_s": 5}}
+    left = call["setting"].pop("until") - time.clock_gettime(time.CLOCK_BOOTTIME)
+    assert 0 < left <= rustspotify.WITHIN_S / 2  # it sends no command after that
     assert call["setting"] == {
         "client_id": "client",
         "file": str(tmp_path / "token.json"),

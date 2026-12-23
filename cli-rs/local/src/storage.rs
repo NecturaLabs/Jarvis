@@ -1,8 +1,9 @@
 //! Handle-relative filesystem operations shared by edits and private state.
 use crate::{digest, random_id};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use rustix::fs::{self as at, AtFlags, Mode, OFlags};
@@ -35,6 +36,7 @@ pub struct Info {
     pub dir: bool,
     pub regular: bool,
     pub link: bool,
+    /// It has no second name. An open file that was deleted meanwhile has none at all.
     pub single: bool,
 }
 
@@ -58,7 +60,7 @@ fn info(s: at::Stat) -> Info {
         dir: kind == at::FileType::Directory,
         regular: kind == at::FileType::RegularFile,
         link: kind == at::FileType::Symlink,
-        single: s.st_nlink == 1,
+        single: s.st_nlink <= 1,
     }
 }
 
@@ -103,7 +105,7 @@ pub fn inspect(file: &File) -> io::Result<Info> {
         dir: meta.is_dir(),
         link: false,
         regular: meta.is_file(),
-        single: s.nNumberOfLinks == 1,
+        single: s.nNumberOfLinks <= 1,
     })
 }
 
@@ -282,21 +284,56 @@ impl Dir {
         Ok(())
     }
 
+    /// Open a file to read it, never through a link.
+    fn reading(&self, name: &str) -> io::Result<File> {
+        #[cfg(unix)]
+        {
+            let flags = OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::RDONLY;
+            Ok(at::openat(&self.file, name, flags, Mode::empty())?.into())
+        }
+        #[cfg(windows)]
+        {
+            windows_open(&self.path.join(name), false)
+        }
+    }
+
+    /// A regular file with one name, open to read it.
+    pub(crate) fn regular(&self, name: &str) -> io::Result<File> {
+        let file = self.reading(name)?;
+        let info = inspect(&file)?;
+        if !info.regular || !info.single {
+            return Err(invalid());
+        }
+        Ok(file)
+    }
+
+    /// The first bytes of a file that others may be writing to.
+    pub(crate) fn head(&self, name: &str, most: usize) -> io::Result<Vec<u8>> {
+        let mut data = Vec::new();
+        self.regular(name)?
+            .take(most as u64)
+            .read_to_end(&mut data)?;
+        Ok(data)
+    }
+
+    /// Give a file another name in this folder, in place of what has it.
+    pub(crate) fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            Ok(at::renameat(&self.file, from, &self.file, to)?)
+        }
+        #[cfg(windows)]
+        {
+            std::fs::rename(self.path.join(from), self.path.join(to))
+        }
+    }
+
     pub fn read(&self, name: &str, limit: usize) -> io::Result<(Vec<u8>, Info)> {
         let before = self.metadata(name)?;
         if !before.regular || !before.single || before.size > limit as u64 {
             return Err(invalid());
         }
-        #[cfg(unix)]
-        let file: File = at::openat(
-            &self.file,
-            name,
-            OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::RDONLY,
-            Mode::empty(),
-        )?
-        .into();
-        #[cfg(windows)]
-        let file = windows_open(&self.path.join(name), false)?;
+        let file = self.reading(name)?;
         if inspect(&file)? != before {
             return Err(invalid());
         }
@@ -315,7 +352,13 @@ impl Dir {
         self.lock_file(name).map(Lease)
     }
 
+    /// Open and lock a private file, made when there is none. `WouldBlock` when someone else holds
+    /// it for longer than an instant.
     pub fn lock_file(&self, name: &str) -> io::Result<File> {
+        self.lock_until(name, Instant::now() + Duration::from_millis(500))
+    }
+
+    pub(crate) fn lock_until(&self, name: &str, until: Instant) -> io::Result<File> {
         #[cfg(unix)]
         let file: File = {
             let flags = OFlags::NOFOLLOW
@@ -349,7 +392,7 @@ impl Dir {
         if !meta.regular || !meta.single {
             return Err(invalid());
         }
-        claim(&file)?;
+        claim_until(&file, until)?;
         #[cfg(unix)]
         if meta.mode != 0o600 {
             at::fchmod(&file, Mode::from_raw_mode(0o600))?;
@@ -368,15 +411,11 @@ impl Dir {
         }
     }
 
-    pub fn stage(
-        &self,
-        data: &[u8],
-        mode: u32,
-        mut check: impl FnMut() -> io::Result<()>,
-    ) -> io::Result<Staged<'_>> {
+    /// A new private file that takes the place of another once it is written.
+    fn staging(&self) -> io::Result<(File, Staged<'_>)> {
         let name = format!(".jarvis-{}", random_id()?);
         #[cfg(unix)]
-        let mut file: File = at::openat(
+        let file: File = at::openat(
             &self.file,
             &*name,
             OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
@@ -384,16 +423,41 @@ impl Dir {
         )?
         .into();
         #[cfg(windows)]
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(self.path.join(&name))?;
-        let mut staged = Staged {
+        let staged = Staged {
             dir: self,
             name,
             info: inspect(&file)?,
             published: false,
         };
+        Ok((file, staged))
+    }
+
+    /// The same, holding what `write` puts in it.
+    pub(crate) fn stage_by(
+        &self,
+        write: impl FnOnce(&mut BufWriter<&File>) -> io::Result<()>,
+    ) -> io::Result<Staged<'_>> {
+        let (file, mut staged) = self.staging()?;
+        let mut out = BufWriter::new(&file);
+        write(&mut out)?;
+        out.flush()?;
+        drop(out);
+        file.sync_all()?;
+        staged.info = inspect(&file)?;
+        Ok(staged)
+    }
+
+    pub fn stage(
+        &self,
+        data: &[u8],
+        mode: u32,
+        mut check: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<Staged<'_>> {
+        let (mut file, mut staged) = self.staging()?;
         let mut remaining = data;
         while !remaining.is_empty() {
             check()?;
@@ -464,13 +528,14 @@ impl Dir {
 /// Lock a file, or say `WouldBlock` when someone else holds it. A command being started shares
 /// every open file until it runs, so a lock just released can look held for an instant.
 pub(crate) fn claim(file: &File) -> io::Result<()> {
-    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    claim_until(file, Instant::now() + Duration::from_millis(500))
+}
+
+fn claim_until(file: &File, until: Instant) -> io::Result<()> {
     loop {
         match file.try_lock().map_err(io::Error::from) {
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < until =>
-            {
-                std::thread::sleep(std::time::Duration::from_millis(3));
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(3));
             }
             result => return result,
         }

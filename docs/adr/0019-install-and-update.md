@@ -1,6 +1,6 @@
 # ADR: How Jarvis installs and updates from a release branch
 
-**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded; amended 2026-12-22 (below): updates follow `dev`; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings checked builds of the Rust programs
+**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded; amended 2026-12-22 (below): updates follow `dev`, and uninstall deletes no settings, data or models; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings checked builds of the Rust programs
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -100,3 +100,24 @@ Releases are cut from `dev`, and `main` is not used (the owner's decision), so `
 installer default to `dev`. A config file that sets `update.branch` keeps its value. An install that chose
 `main` saved no value, since it was the default then, so it has to name it again. A checkout on another
 branch is refused as before: `jarvisctl update` says which branch is configured and leaves the switch to you.
+
+## Amendment (2026-12-22): uninstall deletes no settings, data or models
+
+The owner decided that no command of Jarvis may delete their settings, data or models. The options
+`--remove-config`, `--remove-data` and `--remove-models` are gone, with the code behind them. `jarvisctl
+uninstall` removes the units, the environment and the command link, and its last lines say where the
+settings, the data and the models are, for a person to delete by hand. Somebody who still gives one of the
+options is told so in a sentence, with exit 2, and nothing is removed: a script written for an earlier release
+must not half succeed.
+
+The terminal client follows the same rule: `jarvis uninstall` has no `--purge-state` any more. The launcher
+refuses it itself, since the client it starts may be an older build that still deletes.
+
+Alternative: deleting only files that Jarvis downloaded or wrote, by name. A list of names can be wrong or old,
+and what it deletes cannot be had back.
+
+The environment is no exception (2026-12-23). It was deleted as a folder, with any file of the user's in it. Now
+uninstall looks through all of it first. A file is Jarvis's when a package lists it in its `RECORD`, when Python compiled
+it (`.pyc`) or when it is one of the few that `uv` makes itself. With any other file or link, or with something that cannot
+be read, the environment stays and so does the install record, for a second run. Only the files that were
+recognised are deleted, one by one, and then the folders that are empty.
