@@ -156,7 +156,7 @@ mod tests {
             for (name, text) in case["files"].as_object().context("no files")? {
                 let text = text.as_str().context("no text")?;
                 let bytes = match text.strip_prefix("hex:") {
-                    Some(hex) => super::super::transcript::tests::unhex(hex)?,
+                    Some(hex) => jarvis_records::bytes::unhex(hex)?,
                     None => text.into(),
                 };
                 fs::write(folder.join(name), bytes)?;

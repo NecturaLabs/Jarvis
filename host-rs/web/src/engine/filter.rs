@@ -14,11 +14,9 @@ use std::{
 
 use jarvis_contracts::{Json, TEXTS};
 use jarvis_filter::{Filters, Verdict};
+pub use jarvis_model::asks::{Asks, NoAnswer};
 use jarvis_program::pyjson::dumps_letters;
-use jarvis_tools_web::{
-    address::{Target, host},
-    wire::Later,
-};
+use jarvis_tools_web::address::{Target, host};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -92,20 +90,6 @@ impl Refusal {
             Self::Stopped => "cancelled",
         }
     }
-}
-
-/// No answer of the model came.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum NoAnswer {
-    Stopped,
-    Failed,
-}
-
-/// The model, with its next free turn for this request.
-pub trait Asks: Send + Sync {
-    /// Puts a question of `jarvis_filter` to it, which holds the messages, the only tool and how
-    /// long the answer may be, and gives the message it answers with.
-    fn ask(&self, question: Value) -> Later<'_, Result<Value, NoAnswer>>;
 }
 
 /// Which tools reach the web, and what of their arguments stays here.
@@ -403,6 +387,7 @@ impl Checks {
 #[cfg(test)]
 pub mod tests {
     use anyhow::Context as _;
+    use jarvis_tools_web::wire::Later;
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;

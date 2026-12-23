@@ -6,11 +6,9 @@
 mod calls;
 pub mod chat;
 mod messages;
-pub mod model;
 mod recent;
 mod reports;
 pub mod research;
-mod trust;
 pub mod voice;
 mod words;
 

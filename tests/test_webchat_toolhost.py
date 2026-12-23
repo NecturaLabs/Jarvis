@@ -20,7 +20,7 @@ from PIL import Image
 from test_web_browser import FakeAgentBrowser, FakeProxy, Timers
 from test_web_browser import Page as ShownPage
 
-from jarvis import artifacts, config, paths
+from jarvis import artifacts, config, contract, paths
 from jarvis.audit import AuditLog
 from jarvis.operations import (
     Operation,
@@ -41,6 +41,7 @@ from jarvis_host.web.found import Found
 from jarvis_host.web.searxng import Hit, ImageHit, Searched, Searxng
 from jarvis_host.webchat import childio, download, toolhost, webconfig, webfilter
 from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.verification import CHANGES_SAVED, UNCERTAIN
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 from jarvis_host.webchat.webfilter import NO_WEB
 
@@ -917,3 +918,23 @@ def test_videos_are_offered_only_where_the_server_watches_them(
     said = serve(describe=True, videos=watched).next("ready")
     names = {tool["schema"]["function"]["name"] for tool in said["tools"]}
     assert ("watch_video" in names) is watched
+
+
+def test_a_download_of_the_server_counts_as_one_of_a_tool_here(serve: Callable[..., Host]) -> None:
+    def notes(*fetched: tuple[str, str]) -> list[str]:
+        for path, how in fetched:
+            host.send(fetched={"path": path, "how": how})
+        host.send(finish="Saved.", complete=True)
+        return host.next("finished")["notes"]
+
+    host = serve()
+    host.next("ready")
+    assert not notes()
+    refused = notes(("a.csv", "unsaved"))
+    assert len(refused) == 1
+    assert notes(("a.csv", "saved")) == [CHANGES_SAVED]
+    assert notes(("b.csv", "unsaved"), ("a.csv", "saved")) != [CHANGES_SAVED]
+    assert UNCERTAIN in notes(("a.csv", "unsure"))
+    args = {"title": "Tides", "kind": "markdown", "category": "notes", "content": "# Tides"}
+    ended = host.call("artifact_create", **args)
+    assert contract.GATE["web"]["refused"]["unsure"] in ended["text"]

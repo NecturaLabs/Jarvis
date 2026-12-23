@@ -6,14 +6,15 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use jarvis_contracts::LIMITS;
+pub use jarvis_records::{COLD, TRANSCRIPT, TRANSCRIPTS, is_session, new_session};
 use rusqlite::{OptionalExtension as _, Row, Transaction, params, types::ValueRef};
 use serde_json::{Map, Value, json};
 
-use super::{Db, hex, inside::Inside, limit, nanos, random};
+use super::{Db, inside::Inside, limit, nanos};
 use crate::shown::Shown;
 
 /// The most chats listed, and the most deleted at once.
@@ -24,10 +25,6 @@ const WITH_STEPS: usize = 8;
 /// How many accounts keep their file open.
 const MOST_OPEN: usize = 32;
 const CHECKS: &str = "state/jarvis/checks";
-pub const TRANSCRIPTS: &str = "state/jarvis/transcripts";
-pub const TRANSCRIPT: &str = "jsonl";
-/// A transcript that was compressed while its chat was quiet.
-pub const COLD: &str = "jsonl.zst";
 
 /// The files of the accounts, the ones used last kept open.
 pub struct Files {
@@ -327,28 +324,6 @@ impl Chats {
         }
         Ok(deleted.into_iter().map(|(key, _)| key).collect())
     }
-}
-
-/// The name of a new transcript: when it began, in UTC, and six hex digits.
-pub fn new_session() -> anyhow::Result<String> {
-    let at = jarvis_program::log::stamp(SystemTime::now());
-    let digits: String = at.chars().filter(char::is_ascii_digit).take(14).collect();
-    let (day, time) = digits.split_at(8);
-    Ok(format!("{day}-{time}-{}", hex(&random::<3>()?)))
-}
-
-/// Whether `name` is the name of a transcript: a day, a time and six hex digits.
-pub fn is_session(name: &str) -> bool {
-    let mut parts = name.split('-');
-    let mut next = |length: usize, fits: fn(&u8) -> bool| {
-        parts
-            .next()
-            .is_some_and(|part| part.len() == length && part.bytes().all(|byte| fits(&byte)))
-    };
-    let is_name = next(8, u8::is_ascii_digit)
-        && next(6, u8::is_ascii_digit)
-        && next(6, |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    is_name && parts.next().is_none()
 }
 
 /// Moves the transcript of a deleted chat to `deleted/`. The chat is gone already, so what cannot
