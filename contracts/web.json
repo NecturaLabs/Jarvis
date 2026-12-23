@@ -38,6 +38,10 @@
     "place_choices": 10
   },
   "outgoing": {
+    "phone_digits": {"least": 9, "most": 16},
+    "local_names": ["local", "lan", "internal", "home.arpa"],
+    "detail": {"characters": 4, "words": 4},
+    "quote_characters": 20,
     "long_code": 32,
     "mixed_code": 24,
     "parts": 9,
@@ -46,6 +50,13 @@
     "said": {
       "secret": "it holds what looks like a key, a token, a password or a card number",
       "long": "it is too long to be checked",
+      "email": "it holds an e-mail address",
+      "address": "it holds an address on this PC or a private network",
+      "phone": "it holds a phone number",
+      "detail": "it holds the owner's own details",
+      "quote": "it quotes a kept memory",
+      "place": "the place was not looked up, because {why} and it would go to a public weather service. Use the name of a place alone",
+      "search": "the search was not sent, because {why} and it would go to the public search engines. Search again without it",
       "opened": "the address was not opened, because {why} and nothing in this conversation gave it exactly so"
     },
     "unseen": [

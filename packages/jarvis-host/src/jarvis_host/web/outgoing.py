@@ -53,12 +53,21 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
     from jarvis_host.web.found import Found
 
-MIN_PHONE_DIGITS = 9
+_RULES: Final = contract.WEB["outgoing"]  # `cli-rs/outgoing` holds a look-up to the same ones
+_SAID: Final[dict[str, str]] = _RULES["said"]
+_KEY_LIKE = _SAID["secret"]
+_TOO_LONG = _SAID["long"]
+_PHONE: Final[dict[str, int]] = _RULES["phone_digits"]
+_LOCAL_NAMES: Final[list[str]] = _RULES["local_names"]
 MIN_COLONS = 2  # of an IPv6 address
-MIN_QUOTE = 20  # characters of a kept memory a query may not repeat, in plain form
+MIN_QUOTE: Final[int] = _RULES["quote_characters"]  # of a kept memory, in plain form
+# Characters of the longest text that is looked at, as `_shown` has it.
+MAX_SHOWN: Final[int] = _RULES["shown_characters"]
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Digits with at most two spaces, dots, dashes or brackets between two of them, nine or more.
-_DIGITS = re.compile(r"(?<![\w.])\+?\(?\d(?:[ .()-]{0,2}\d){8,15}(?![\w])")
+_DIGITS = re.compile(
+    rf"(?<![\w.])\+?\(?\d(?:[ .()-]{{0,2}}\d){{{_PHONE['least'] - 1},{_PHONE['most'] - 1}}}(?![\w])"
+)
 _IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
 _IPV6_RUN = re.compile(r"[\w:.]+")
 _IPV6_ENDS = re.compile(r"[:._]|$")
@@ -66,13 +75,10 @@ _IPV6_LONGEST = 45  # characters, with an IPv4 address at its end
 # Where addresses are given out. One in them is read whole; elsewhere its first group may be a word.
 _IPV6_USED = tuple(map(ipaddress.IPv6Network, ("2000::/3", "64:ff9b::/96", "::ffff:0:0/96")))
 _LOCAL_NAME = re.compile(
-    r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\.(?:local|lan|internal|home\.arpa))(?![\w-])",
+    r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\."
+    rf"(?:{'|'.join(map(re.escape, _LOCAL_NAMES))}))(?![\w-])",
     re.IGNORECASE,
 )
-_RULES: Final = contract.WEB["outgoing"]  # `cli-rs/outgoing` holds an address to the same ones
-_SAID: Final[dict[str, str]] = _RULES["said"]
-_KEY_LIKE = _SAID["secret"]
-_TOO_LONG = _SAID["long"]
 
 
 def _spans(spans: Iterable[str]) -> frozenset[str]:
@@ -111,6 +117,21 @@ def _shown(text: str) -> tuple[str, ...]:
         elif spaced[-1] != " ":
             spaced.append(" ")
     return tuple(dict.fromkeys(("".join(dropped), "".join(spaced))))
+
+
+def _forms(text: str) -> tuple[str, ...]:
+    """Return each form of `_shown`, and those behind its percent signs.
+
+    A reader undoes them, so a key written as `%67hp…` is one.
+    """
+    found: dict[str, None] = {}
+    left = [text]
+    while left:
+        for form in _shown(left.pop()):
+            if form not in found:
+                found[form] = None
+                left.append(_decoded(form))
+    return tuple(found)
 
 
 def _local_address(text: str) -> bool:
@@ -177,7 +198,7 @@ def _phone(text: str) -> bool:
     alone and not starting with 0 are years, sizes and counts ("2024 2025 2026").
     """
     for found in _DIGITS.findall(text):
-        if len(re.sub(r"\D", "", found)) < MIN_PHONE_DIGITS:
+        if len(re.sub(r"\D", "", found)) < _PHONE["least"]:
             continue
         if found.startswith(("+", "(", "0")) or any(c in found for c in ".-()") or " " not in found:
             return True
@@ -226,21 +247,30 @@ def refusal(
     request or the conversation it remembers; `kept` are long-term memories, and `said` the owner's
     own words of the request (`quotes`). The reason names the kind of text, never the text.
     """
-    forms = _shown(query)
-    if any(map(looks_secret, forms)):
+    if len(query) > MAX_SHOWN:
+        return _TOO_LONG
+    forms = _forms(query)
+    if any(len(form) > MAX_SHOWN for form in forms):
+        return _TOO_LONG
+    if any(looks_secret(form) or _holds_address(form) for form in forms):
         return _KEY_LIKE
     if not outside:
         return ""
     mine, kept = [value for value in mine if value], list(kept)
     checks: tuple[tuple[Callable[[str], object], str], ...] = (
-        (_EMAIL.search, "it holds an e-mail address"),
+        (_EMAIL.search, _SAID["email"]),
         # Before phone numbers: an IP address's digits look like one.
-        (_local_address, "it holds an address on this PC or a private network"),
-        (_phone, "it holds a phone number"),
-        (lambda form: any(_carries(form, v) for v in mine), "it holds the owner's own details"),
-        (lambda form: any(quotes(form, k, said) for k in kept), "it quotes a kept memory"),
+        (_local_address, _SAID["address"]),
+        (_phone, _SAID["phone"]),
+        (lambda form: any(_carries(form, v) for v in mine), _SAID["detail"]),
+        (lambda form: any(quotes(form, k, said) for k in kept), _SAID["quote"]),
     )
     return next((why for found, why in checks if any(map(found, forms))), "")
+
+
+def search_refused(why: str) -> str:
+    """Return what the model is told of a search that was not sent."""
+    return _SAID["search"].format(why=why)
 
 
 def after_outside() -> bool:
@@ -261,11 +291,7 @@ def check_place(place: str) -> None:
             phone number or a private address.
     """
     if why := refusal(place, mine=(), outside=after_outside()):
-        msg = (
-            f"the place was not looked up, because {why} and it would go to a public weather "
-            "service. Use the name of a place alone"
-        )
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(_SAID["place"].format(why=why))
 
 
 # --- addresses ------------------------------------------------------------------------------
@@ -274,8 +300,6 @@ def check_place(place: str) -> None:
 NO_DETAILS = "Never write the {person}'s details into an address."
 # Characters of the longest address that is remembered as given.
 MAX_ADDRESS: Final[int] = _RULES["given"]["characters"]
-# Characters of the longest one nobody gave that is looked at, as `_shown` has it.
-MAX_SHOWN: Final[int] = _RULES["shown_characters"]
 _GIVEN: Final[int] = _RULES["given"]["kept"]  # addresses remembered as given, the newest
 _READ: Final[int] = _RULES["given"]["text"]  # characters of a text whose addresses are given
 _STRIPPED = 4  # characters of punctuation behind an address that may not be its own
@@ -296,7 +320,7 @@ _WORD = re.compile(r"[0-9A-Za-z]+")
 # A part of a path that is a commit or a checksum, and nothing else.
 _CHECKSUM = re.compile(r"(?i)(?<=[^/]/)(?:[0-9a-f]{40}|[0-9a-f]{64})(?=/|$)")
 _CHANGE = re.compile(r"(?<=[A-Za-z])[0-9]|(?<=[0-9])[A-Za-z]")
-_UUID = re.compile(r"(?i)(?<![0-9a-z])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-z])")
+_UUID = re.compile(r"(?ai)(?<![0-9a-z])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-z])")
 # Letters and digits in one run: a key, as in `looks_secret`.
 _LONG_CODE: Final[int] = _RULES["long_code"]
 # ... and in words that go from one to the other more than once, together.
@@ -308,8 +332,11 @@ _RUN = re.compile(rf"[0-9A-Za-z+/_=-]{{{_LONG_CODE},}}")
 _TURN = re.compile(rf"{_CHANGE.pattern}|(?<=[a-z])[A-Z]")
 _DENSE = 4
 _CUT_OVER: Final[int] = _RULES["parts"]  # parts of an address that may hold one key together
-_CARD_RUN = re.compile(r"[0-9]+(?:[^0-9A-Za-z]{1,3}[0-9]+)*")
-_CARD_GROUP = 4  # digits in each part of a card's number but the last; coordinates have fewer
+_CARD_RUN = re.compile(r"[0-9]+(?:[^0-9]{1,8}[0-9]+)*")
+_NUMBER = re.compile(r"[0-9]+")
+# Digits in each part of a card's number but the last, unless each has as many as the first. The
+# parts of coordinates and dates are neither.
+_CARD_GROUP = 4
 _CARD_BEGINS = re.compile(r"[3-6]|2(?:2[2-9]|[3-6]|7[01]|720)")
 _CARD_DIGITS = range(13, 20)
 # The arguments of each tool that are an address or may hold one, for the audit log. A click's are
@@ -472,7 +499,7 @@ def _carried(address: str) -> list[_Carried]:
         site, path, query, fragment = parts.netloc, parts.path, parts.query, parts.fragment
     except ValueError:
         site, path, query, fragment = "", "", address, ""
-    asked = [one.partition("=") for one in query.replace("+", " ").split("&")]
+    asked = [one.partition("=") for one in re.split(r"[&;]", query.replace("+", " "))]
     values = [site, path, *(value or name for name, _, value in asked), fragment]
     forms = {
         shown: None
@@ -499,8 +526,9 @@ def _code(text: str) -> bool:
 
 def _card(text: str) -> bool:
     """Whether numbers that follow each other are a card's, one or several of them joined."""
+    text = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text)
     for run in _CARD_RUN.findall(text):
-        groups = _WORD.findall(run)
+        groups = _NUMBER.findall(run)
         for start in range(len(groups)):
             number = ""
             for group in groups[start:]:
@@ -509,7 +537,8 @@ def _card(text: str) -> bool:
                     break
                 if len(number) in _CARD_DIGITS and _CARD_BEGINS.match(number) and luhn(number):
                     return True
-                if len(group) < _CARD_GROUP:
+                first = len(groups[start])
+                if len(group) != first and min(len(group), first) < _CARD_GROUP:
                     break
     return False
 
@@ -535,6 +564,11 @@ def _long(carried: _Carried) -> bool:
 
 def _exposes(address: str) -> bool:
     return any(_long(one) or _secret(one) for one in _carried(address))
+
+
+def _holds_address(text: str) -> bool:
+    """Whether an address in `text` holds a secret, also one cut over several of its parts."""
+    return any(_exposes(found[0]) for found in _WRITTEN.finditer(text))
 
 
 def masked(text: str) -> str:
@@ -636,6 +670,4 @@ def _hides(text: str, *, whole: bool) -> bool:
     """
     if whole:
         return _exposes(text)
-    return any(looks_secret(form) for way in (text, _decoded(text)) for form in _shown(way)) or any(
-        _exposes(found[0]) for found in _WRITTEN.finditer(text)
-    )
+    return any(map(looks_secret, _forms(text))) or _holds_address(text)

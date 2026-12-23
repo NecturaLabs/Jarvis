@@ -27,12 +27,12 @@ const STRIPPED: usize = 4;
 const BEHIND: [char; 14] = [
     '.', ',', ';', ':', '!', '?', ')', ']', '}', '*', '_', '|', '~', '\\',
 ];
-/// The digits of a card's number, and the fewest in each part of it but the last; coordinates have
-/// fewer.
+/// The digits of a card's number, and the fewest in each part of it but the last, unless each has as
+/// many as the first. The parts of coordinates and dates are neither.
 const CARD_DIGITS: std::ops::RangeInclusive<usize> = 13..=19;
 const CARD_GROUP: usize = 4;
 /// The most characters between two parts of it.
-const CARD_GAP: usize = 3;
+const CARD_GAP: usize = 8;
 
 static CARD_BEGINS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^(?:[3-6]|2(?:2[2-9]|[3-6]|7[01]|720))").unwrap());
@@ -72,28 +72,22 @@ pub fn refusal(address: &str, given: &Given) -> Option<String> {
     Some(const { SAID.at("opened").words() }.replace("{why}", why))
 }
 
+/// Whether an address holds a secret, or is too long to be checked for one.
+fn exposes(address: &str) -> bool {
+    let address = address.replace(['\t', '\r', '\n'], "");
+    let mut carried = carried(&address).into_iter();
+    carried.any(|one| one.whole.chars().count() > SHOWN || is_secret(&one))
+}
+
+/// Whether an address in `text` holds a secret, also one cut over several of its parts.
+pub(crate) fn holds_address(text: &str) -> bool {
+    found(text).iter().any(|(address, _)| exposes(address))
+}
+
 /// Each address in `text`, as the ways it may be meant: whole, without the punctuation a sentence
 /// puts behind it, and with a scheme where it has none.
 pub(crate) fn written(text: &str) -> Vec<Vec<String>> {
-    let mut found = vec![];
-    let (mut at, mut before) = (0, None);
-    while let Some(c) = text[at..].chars().next() {
-        let rest = &text[at..];
-        let Some((begin, has_scheme)) = beginning(rest, before) else {
-            before = Some(c);
-            at += c.len_utf8();
-            continue;
-        };
-        let ends = |c: char| is_space(c) || matches!(c, '<' | '>' | '"' | '\'' | '`');
-        let end = rest[begin..].find(ends).map_or(rest.len(), |n| begin + n);
-        if end == begin {
-            before = Some(c);
-            at += c.len_utf8();
-            continue;
-        }
-        let whole = &rest[..end];
-        before = whole.chars().next_back();
-        at += end;
+    let ways = |(whole, has_scheme): (&str, bool)| {
         // Markdown whose words are the address too.
         let mut way = whole.split_once("](").map_or(whole, |(address, _)| address);
         let mut ways = vec![way];
@@ -103,12 +97,30 @@ pub(crate) fn written(text: &str) -> Vec<Vec<String>> {
             way = shorter;
             ways.push(way);
         }
-        found.push(if has_scheme {
-            ways.into_iter().map(str::to_owned).collect()
-        } else {
-            let with = |way| ["https://", "http://"].map(|scheme| format!("{scheme}{way}"));
-            ways.into_iter().flat_map(with).collect()
+        if has_scheme {
+            return ways.into_iter().map(str::to_owned).collect();
+        }
+        let with = |way| ["https://", "http://"].map(|scheme| format!("{scheme}{way}"));
+        ways.into_iter().flat_map(with).collect()
+    };
+    found(text).into_iter().map(ways).collect()
+}
+
+/// Each address in `text`, as it stands there, and whether it has its scheme.
+fn found(text: &str) -> Vec<(&str, bool)> {
+    let mut found = vec![];
+    let (mut at, mut before) = (0, None);
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let ends = |c: char| is_space(c) || matches!(c, '<' | '>' | '"' | '\'' | '`');
+        let whole = beginning(rest, before).and_then(|(begin, has_scheme)| {
+            let end = rest[begin..].find(ends).map_or(rest.len(), |n| begin + n);
+            (end > begin).then_some((&rest[..end], has_scheme))
         });
+        let taken = whole.map_or(&rest[..c.len_utf8()], |(whole, _)| whole);
+        before = taken.chars().next_back();
+        at += taken.len();
+        found.extend(whole);
     }
     found
 }
@@ -195,11 +207,13 @@ fn carried(address: &str) -> Vec<Carried> {
         ),
     };
     let query = query.replace('+', " ");
-    let values = query.split('&').map(|one| match one.split_once('=') {
-        Some((name, "")) => name,
-        Some((_, value)) => value,
-        None => one,
-    });
+    let values = query
+        .split(['&', ';'])
+        .map(|one| match one.split_once('=') {
+            Some((name, "")) => name,
+            Some((_, value)) => value,
+            None => one,
+        });
     let pieces: Vec<&str> = [address, &site, &path]
         .into_iter()
         .chain(values)
@@ -226,7 +240,7 @@ fn carried(address: &str) -> Vec<Carried> {
 }
 
 /// `text` with its percent-escapes undone until none is left.
-fn decoded(text: &str) -> String {
+pub(crate) fn decoded(text: &str) -> String {
     let mut text = text.to_owned();
     loop {
         let plainer = unquoted(&text);
@@ -321,11 +335,12 @@ fn is_turn(before: u8, after: u8) -> bool {
 
 /// Whether numbers that follow each other are a card's, one or several of them joined.
 fn has_card(text: &str) -> bool {
+    let text = with_plain_digits(text);
     let mut groups: Vec<&str> = vec![];
-    let (mut rest, mut runs) = (text, vec![]);
+    let (mut rest, mut runs) = (text.as_str(), vec![]);
     while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
         let gap = &rest[..start];
-        if gap.chars().count() > CARD_GAP || gap.contains(|c: char| c.is_ascii_alphanumeric()) {
+        if gap.chars().count() > CARD_GAP {
             runs.push(std::mem::take(&mut groups));
         }
         let number = &rest[start..];
@@ -349,13 +364,33 @@ fn has_card(text: &str) -> bool {
                 {
                     return true;
                 }
-                if group.len() < CARD_GROUP {
+                let first = run[start].len();
+                if group.len() != first && group.len().min(first) < CARD_GROUP {
                     break;
                 }
             }
             false
         })
     })
+}
+
+/// `text` with the digits of every script as the plain ones.
+fn with_plain_digits(text: &str) -> String {
+    let plain = |c: char| {
+        // Unicode has the ten of a script in a row, and no script ends within ten.
+        let before = (0..u32::from(c)).rev().map(char::from_u32);
+        let before = before.take_while(|c| c.is_some_and(is_digit)).count();
+        char::from_digit((before % 10) as u32, 10).unwrap_or(c)
+    };
+    text.chars()
+        .map(|c| {
+            if !c.is_ascii() && is_digit(c) {
+                plain(c)
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Whether the last digit of `number` is the one the others ask for (Luhn).

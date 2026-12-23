@@ -3,6 +3,9 @@
 //! `packages/jarvis/src/jarvis/redact.py` holds the same rule for the Python programs, and
 //! `contracts/cases/masks.json` holds both to the same answers.
 #![forbid(unsafe_code)]
+mod shapes;
+pub use shapes::{Held, held};
+
 use regex::{Captures, Regex};
 use serde_json::Value;
 use std::{borrow::Cow, sync::LazyLock};

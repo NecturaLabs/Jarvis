@@ -1,17 +1,21 @@
-//! Which web addresses may leave this PC (ADR 0009).
+//! What a look-up may carry off this PC (ADR 0009): a search, a place, and a web address.
 //!
 //! The model writes them, so text from a page could have it put a secret into one. An address that
 //! the conversation gave tells a site only what it knows, so it is opened as it is, and so is one on
-//! this PC. `contracts/cases/addresses.json` holds this and `web/outgoing.py` to the same answers.
+//! this PC. `contracts/cases/addresses.json` and `outgoing.json` hold this and `web/outgoing.py` to
+//! the same answers.
 #![forbid(unsafe_code)]
 
 mod address;
 mod given;
+pub mod public;
+mod search;
 pub mod text;
 pub mod url;
 
 pub use address::refusal;
 pub use given::{Given, spelled};
+pub use search::{Known, place_refusal, search_refusal, why};
 
 use std::sync::LazyLock;
 

@@ -901,6 +901,7 @@ dependencies = [
  "jarvis-secrets",
  "regex",
  "sha2",
+ "unicase",
  "unicode-normalization",
  "unicode-properties",
 ]

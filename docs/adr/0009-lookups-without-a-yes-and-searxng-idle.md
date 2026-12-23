@@ -112,13 +112,18 @@ Characters that never show (control and format characters, blank letters, variat
 `contracts/web.json`) hide nothing. The text is checked twice: with them dropped, and with one space in the place of
 each run of them. Marks on a letter or a digit are dropped, and in the second form a tab, a line break or several blanks are one space.
 
+Percent signs are undone, however often, and an address in a query is looked at part by part, as below. A query or a place of
+more than 4,000 characters, counted as a reader sees it, is refused as too long to be checked.
+
 ## Amendment (2026-12-23): the addresses of pages
 
 A site sees the address that is asked of it. An address is checked in `WebOps.admit`, which `web_read`,
 `see_pictures`, `browser_open`, `open_url` and `watch_video` go through.
 
 - **An address the model put together is refused when it holds a secret:** a key, a token, a password or a card
-  number, also spelled with percent signs, cut over several parts of the address, or before the site's name.
+  number, also spelled with percent signs, cut over several parts of the address, or before the site's name. A card number
+  counts in the digits of any script, with up to eight characters between its parts. Each part but the last has four digits or
+  more, or all have as many as the first: the parts of coordinates and dates do not.
 - **An address that was given opens, whatever it holds.** It was given when it stood, letter for letter, in the user's own
   words, in a search's results or in a page. In a preview, a file that was read or what a command printed it counts only while
   no text of the web is in the conversation (`Given.from_work`): a page could have the model write an address into a file and
@@ -176,3 +181,24 @@ text from outside counts as one with text of the web.
 - A command the client runs is not looked into: it follows the rules for commands.
 
 `contracts/cases/addresses.json` holds the cases, `outgoing` in `contracts/web.json` the limits and words, for both languages.
+
+## Amendment (2026-12-23): one rule in Rust
+
+`cli-rs/outgoing` holds the whole rule in Rust: searches and places beside the addresses, and which IP addresses are
+public. The terminal client and `jarvis-tools` both use it, so there is no second copy.
+
+- **The terminal client** checks `web_search`, `reddit_search` (query and subreddit) and the place of `weather` on the computer,
+  before anything is sent. Text from outside is what this request read, what the chat remembers, and all that people in a
+  call ask for. The client does not know the user's details or long-term memories, so it compares a query with
+  neither. The server checks each search again.
+- **`jarvis-tools`** sends no search or place with a secret in it. Python tells it whether text from outside was read
+  (`setting.outside`), for the places; a caller that does not say so counts as having read some. The
+  user's details and memories stay in Python.
+- **Python keeps its own check, and it goes first.** Everything that asks for a search on the host is still Python. Were the
+  program asked instead, one that is missing, old or wrong could let a query through. The check moves when its callers do.
+- **What has no rule of its own here:** a download starts only at an address in the user's own words or a search result's
+  number. A site that a command contacts has to be public and pass the web filter (ADR 0033), and what the command sends it is
+  not looked into.
+
+`contracts/cases/outgoing.json` holds the cases for both languages, `outgoing` in `contracts/web.json` the numbers and words, and
+`contracts/masks.json` the shapes of a secret. There `pwd=`, `passwd=` and `pw=` name a password as `password=` does.

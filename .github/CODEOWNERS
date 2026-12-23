@@ -41,6 +41,7 @@
 /packages/jarvis/src/jarvis/longterm/          @Nectura
 /cli-rs/memory/                                @Nectura
 /cli-rs/outgoing/                              @Nectura
+/cli-rs/secrets/                               @Nectura
 /packages/jarvis/src/jarvis/transcript.py      @Nectura
 /packages/jarvis/src/jarvis/statefile.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/toolswitch.py          @Nectura
