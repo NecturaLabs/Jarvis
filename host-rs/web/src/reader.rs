@@ -16,13 +16,15 @@ use std::{
 };
 
 use anyhow::Context as _;
-use jarvis_program::log::{Event, Level};
+use jarvis_logs::of_child;
+use jarvis_program::log::{Event, Level, Place, place_of_all};
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::{
+    io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader},
     net::UnixStream,
-    process::{Child, Command},
+    process::{Child, ChildStderr, Command},
     sync::Notify,
     time::{Instant, sleep_until, timeout},
 };
@@ -36,6 +38,9 @@ const LAST: Duration = Duration::from_secs(30);
 /// So many times within `CRASH_WINDOW` it may end by itself. Then nobody gets it for as long.
 const CRASHES: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
+
+/// The most that is read of one line of its log.
+const LONGEST_LINE: u64 = 64 * 1024;
 
 /// How it is started. The Python server says so while there is one.
 #[derive(Deserialize)]
@@ -64,6 +69,9 @@ pub enum Question<'a> {
 
 pub struct Reader {
     told: Told,
+    /// Where its log lines go. Without a place the Python server reads them on the standard error it
+    /// gave this program.
+    lines: Option<Place>,
     state: Arc<Mutex<State>>,
 }
 
@@ -121,6 +129,7 @@ impl Reader {
     pub fn new(told: Told) -> Self {
         Self {
             told,
+            lines: place_of_all(),
             state: Arc::default(),
         }
     }
@@ -181,16 +190,23 @@ impl Reader {
             .ok_or(io::ErrorKind::NotFound)?;
         // It is the first packet, so there is room for it.
         (&ours).write_all(&serde_json::to_vec(&self.told.first)?)?;
-        let started = Command::new(program)
+        let said = match self.lines {
+            Some(_) => Stdio::piped(),
+            None => Stdio::inherit(),
+        };
+        let mut started = Command::new(program)
             .args(args)
             .env_clear()
             .envs(&self.told.environment)
             .current_dir("/")
             .stdin(theirs)
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit()) // the Python server reads the log lines of both there
+            .stderr(said)
             .kill_on_drop(true)
             .spawn()?;
+        if let (Some(place), Some(said)) = (&self.lines, started.stderr.take()) {
+            tokio::spawn(pass_on(said, Arc::clone(place)));
+        }
         let running = Running {
             socket: UnixStream::from_std(ours)?,
             used: Mutex::new(Used {
@@ -200,6 +216,25 @@ impl Reader {
             left: Notify::new(),
         };
         Ok((started, Arc::new(running)))
+    }
+}
+
+/// Gives each line of its log to `place`, until it has ended.
+async fn pass_on(said: ChildStderr, place: Place) {
+    let mut said = BufReader::new(said);
+    let mut line = Vec::new();
+    while matches!(
+        (&mut said)
+            .take(LONGEST_LINE)
+            .read_until(b'\n', &mut line)
+            .await,
+        Ok(1..)
+    ) {
+        let text = String::from_utf8_lossy(&line);
+        if !text.trim().is_empty() {
+            place(&of_child(text.trim_end()));
+        }
+        line.clear();
     }
 }
 
@@ -288,6 +323,25 @@ pub mod tests {
         let (_talk, three) = reader.ask(&question(&args)).await.unwrap();
         assert!(!Arc::ptr_eq(&one.0, &three.0));
         assert_eq!(lock(&reader.state).crashes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn its_log_lines_are_this_programs_when_nobody_else_reads_them() {
+        let line = r#"{"msg": "It broke off", "process": "jarvis-reader", "pid": 7}"#;
+        let mut reader = reader(&format!("echo '{line}' >&2; echo; echo 'no line' >&2; cat"));
+        let (says, mut said) = tokio::sync::mpsc::unbounded_channel();
+        reader.lines = Some(Arc::new(move |line| {
+            says.send(line.to_owned()).unwrap();
+        }));
+        let args = Map::new();
+        let (_talk, _lease) = reader.ask(&question(&args)).await.unwrap();
+        for (process, msg) in [("jarvis-reader", "It broke off"), ("", "no line")] {
+            let line: Value = serde_json::from_str(&said.recv().await.unwrap()).unwrap();
+            assert_eq!(
+                (&line["process"], &line["msg"]),
+                (&process.into(), &msg.into())
+            );
+        }
     }
 
     #[tokio::test]

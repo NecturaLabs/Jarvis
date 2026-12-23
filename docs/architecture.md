@@ -1,6 +1,6 @@
 # Architecture
 
-[Plan](plan.md) and [ADRs](adr/). Policy gates typed operations.
+[Plan](plan.md), [ADRs](adr/). Policy gates typed operations.
 
 ```text
  jarvis.service (jarvisctl run)                          jarvis-strata.service
@@ -23,9 +23,9 @@
  └──────────────────────────────────────────┘
 ```
 
-Remote clients run all but the model. They send Strata a key,
+Remote clients run all but the model and send Strata a key,
 inputs, tool results and images.
-See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
+See [0020](adr/0020-model-on-another-machine.md) and [privacy](privacy.md).
 
 ## Modules
 
@@ -233,7 +233,7 @@ See [PC operations](reference/pc-tools.md).
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_reply.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `turn_front.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
-| `webchat/`: `engine.py`, `toolhost.py`, `webfilter.py` | ADR 0073 | |
+| `webchat/`: `engine.py`, `toolhost.py`, `webfilter.py`, `behind.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `download.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |

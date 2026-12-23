@@ -64,6 +64,10 @@ under maintenance. The log and `jarvisctl doctor` name the cause, the doctor als
 once the program runs again. `server = "python"` under
 `[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) has the same effect, and the doctor fails on it.
 
+With `start = "rust"` there, `jarvis-web` starts first and the Python server behind it. When one of the two ends, so does the
+other, and whatever keeps the server running starts both again. Without a usable program Jarvis Web then does not
+start, and says what to do.
+
 ### The Rust engine
 
 The Rust engine, the agent of the terminal client, answers the requests

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 LOGGED = "logged"  # a note on an exception that the server need not log again
 # Only the browser's own microphone, asked for by this page; nothing else it could reach.
-PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+PERMISSIONS: str = contract.page()["permissions"]
 
 
 class Handed(socket.socket):

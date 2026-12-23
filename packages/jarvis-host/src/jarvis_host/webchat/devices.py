@@ -175,34 +175,8 @@ class DeviceStore:
             if not ready:
                 with db:
                     write_ahead(db)
-                    db.executescript("""
-                        CREATE TABLE IF NOT EXISTS pending (
-                            code TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE,
-                            name TEXT NOT NULL, system TEXT NOT NULL, version TEXT NOT NULL,
-                            expires INTEGER NOT NULL, interval INTEGER NOT NULL,
-                            polled INTEGER NOT NULL DEFAULT 0,
-                            state TEXT NOT NULL DEFAULT 'pending', profile TEXT NOT NULL DEFAULT ''
-                        );
-                        CREATE TABLE IF NOT EXISTS computer (
-                            id TEXT PRIMARY KEY, profile TEXT NOT NULL,
-                            name TEXT NOT NULL, system TEXT NOT NULL, version TEXT NOT NULL,
-                            created INTEGER NOT NULL, seen INTEGER NOT NULL,
-                            refresh TEXT NOT NULL UNIQUE, previous TEXT NOT NULL DEFAULT '',
-                            refresh_expires INTEGER NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS computer_profile ON computer(profile);
-                        CREATE INDEX IF NOT EXISTS computer_previous ON computer(previous);
-                        CREATE TABLE IF NOT EXISTS access (
-                            token TEXT PRIMARY KEY,
-                            computer TEXT NOT NULL REFERENCES computer(id) ON DELETE CASCADE,
-                            expires INTEGER NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS access_computer ON access(computer);
-                        CREATE TABLE IF NOT EXISTS miss (
-                            session TEXT NOT NULL, at INTEGER NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS miss_session ON miss(session);
-                        """)
+                    for statement in contract.accounts()["devices"]["tables"]:
+                        db.execute(statement)
                 info = resolved.stat()
                 with _READY_LOCK:
                     _READY.add((resolved, info.st_dev, info.st_ino))

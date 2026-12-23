@@ -27,7 +27,8 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
     .unwrap();
     let mut python = UnixStream::from(theirs);
     let file = |name: &str| folder.join(name).display().to_string();
-    std::fs::write(file("authorities"), "").unwrap();
+    let authority = include_str!("../../../tools-web/tests/authority.crt");
+    std::fs::write(file("authorities"), authority).unwrap();
     let tier = json!({"five_hours": null, "week": null});
     let hello = json!({
         "protocol": crate::link::PROTOCOL,

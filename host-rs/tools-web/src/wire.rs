@@ -14,7 +14,10 @@ use std::{
 use rustls::{
     ClientConfig, RootCertStore,
     client::Resumption,
-    pki_types::{CertificateDer, ServerName, pem::PemObject as _},
+    pki_types::{
+        CertificateDer, ServerName,
+        pem::{self, PemObject as _},
+    },
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -60,16 +63,29 @@ pub struct System {
     http1: TlsConnector,
 }
 
+/// The certificates in a PEM file, without those that cannot be read.
+///
+/// # Errors
+///
+/// The file itself cannot be read to its end.
+pub fn certificates(file: &Path) -> Result<Vec<CertificateDer<'static>>, pem::Error> {
+    let read = CertificateDer::pem_file_iter(file)?;
+    read.filter(|found| matches!(found, Ok(_) | Err(pem::Error::Io(_))))
+        .collect()
+}
+
 /// The certificate authorities in a PEM file. What is wrong with it is said without its name.
+///
+/// The system's file is made of what many put there: one that is of no use is left out, and trusts
+/// nobody.
+///
+/// # Errors
+///
+/// None of them can be used.
 pub fn authorities(file: &Path) -> Result<RootCertStore, &'static str> {
     let mut roots = RootCertStore::empty();
-    for certificate in
-        CertificateDer::pem_file_iter(file).map_err(|_| "no certificate authorities")?
-    {
-        roots
-            .add(certificate.map_err(|_| "an unreadable certificate authority")?)
-            .map_err(|_| "an unusable certificate authority")?;
-    }
+    let found = certificates(file).map_err(|_| "no certificate authorities")?;
+    roots.add_parsable_certificates(found);
     if roots.is_empty() {
         return Err("no certificate authorities");
     }

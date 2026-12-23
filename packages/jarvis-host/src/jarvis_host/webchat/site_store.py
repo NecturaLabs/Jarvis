@@ -39,39 +39,7 @@ _SELECT = """SELECT site.*, coalesce(head.version,0) AS version,
     coalesce(head.previous,0) AS previous, coalesce(head.revision,0) AS revision,
     coalesce(head.updated,0) AS updated
     FROM site LEFT JOIN head USING(site_id)"""
-_SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS site_turn(
-        profile TEXT NOT NULL, run TEXT NOT NULL, started REAL NOT NULL,
-        snapshot TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(profile,run)
-    )""",
-    """CREATE TABLE IF NOT EXISTS head (
-        site_id TEXT PRIMARY KEY REFERENCES site(site_id) ON DELETE CASCADE,
-        version INTEGER NOT NULL, previous INTEGER NOT NULL, revision INTEGER NOT NULL,
-        updated REAL NOT NULL
-    )""",
-    """CREATE TABLE IF NOT EXISTS asset (
-        site_id TEXT REFERENCES site(site_id) ON DELETE CASCADE,
-        version INTEGER NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL,
-        PRIMARY KEY(site_id, version, path)
-    )""",
-    """CREATE TABLE IF NOT EXISTS site (
-        site_id    TEXT PRIMARY KEY,
-        profile    TEXT NOT NULL,
-        rel        TEXT NOT NULL,
-        title      TEXT NOT NULL,
-        visibility TEXT NOT NULL,
-        created    REAL NOT NULL,
-        expires    REAL NOT NULL DEFAULT 0,
-        UNIQUE(profile, rel)
-    )""",
-    "CREATE INDEX IF NOT EXISTS site_owner ON site(profile)",
-    """CREATE TABLE IF NOT EXISTS site_view (
-        site_id TEXT NOT NULL REFERENCES site(site_id) ON DELETE CASCADE,
-        day     INTEGER NOT NULL,
-        views   INTEGER NOT NULL
-    )""",
-    "CREATE UNIQUE INDEX IF NOT EXISTS site_view_day ON site_view(site_id, day)",
-)
+_SCHEMA: tuple[str, ...] = tuple(contract.accounts()["sites"]["tables"])
 
 
 class SiteError(ValueError):

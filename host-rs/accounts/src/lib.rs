@@ -18,7 +18,7 @@ use std::{
     os::unix::fs::{
         DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -51,6 +51,10 @@ pub(crate) struct Tables {
 pub(crate) struct Made {
     pub access: Tables,
     pub usage: Tables,
+    consent: Tables,
+    devices: Tables,
+    artifacts: Tables,
+    sites: Tables,
 }
 
 pub(crate) static MADE: LazyLock<Made> = LazyLock::new(|| {
@@ -60,6 +64,44 @@ pub(crate) static MADE: LazyLock<Made> = LazyLock::new(|| {
     )]
     serde_json::from_str(include_str!("../../../contracts/accounts.json")).expect("the tables")
 });
+
+/// How long to wait for a lock while the tables are made.
+const PREPARE_WAIT: Duration = Duration::from_secs(10);
+
+/// Makes the files of all that a site keeps about its accounts in `folder`, and the tables they
+/// lack.
+///
+/// # Errors
+///
+/// One of them cannot be made or read: its name, and why. Those before it are made.
+pub fn prepare(folder: &Path) -> Result<(), (PathBuf, anyhow::Error)> {
+    let all = [
+        ("access", &MADE.access),
+        ("devices", &MADE.devices),
+        ("usage", &MADE.usage),
+        ("artifacts", &MADE.artifacts),
+        ("consent", &MADE.consent),
+        ("sites", &MADE.sites),
+    ];
+    for (name, tables) in all {
+        let file = folder.join(format!("{name}.sqlite3"));
+        let db = Db::new(file.clone(), PREPARE_WAIT);
+        let made = db.prepare(tables).and_then(|()| {
+            db.narrow();
+            match name {
+                // HTML that comes to the artifacts from now on is no page (ADR 0085).
+                "artifacts" => db.change(|db| {
+                    let none = "SELECT ? WHERE NOT EXISTS (SELECT 1 FROM built_since)";
+                    db.execute(&format!("INSERT INTO built_since {none}"), [clock()])?;
+                    Ok(())
+                }),
+                _ => Ok(()),
+            }
+        });
+        made.map_err(|why| (file, why))?;
+    }
+    Ok(())
+}
 
 /// One SQLite file, with a few open connections to it.
 pub struct Db {

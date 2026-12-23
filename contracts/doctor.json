@@ -168,6 +168,7 @@
     "program_gate": "the Rust program that decides about tool calls",
     "program_absent": "note {what}: {why}, so Python does this",
     "program_wrong": "{what}: {why}, so Python does this",
+    "program_starts": "{what}: {why}, so Jarvis Web does not start",
     "program_needed": "{what}: {why}, so Jarvis answers none of them",
     "program_web_needed": "{what}: {why}, so Jarvis Web answers no message",
     "program_web_python": "`[webchat] server` is \"python\", so Jarvis Web answers no message",

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jarvis import contract
 from jarvis_host.webchat.waldb import write_ahead
 
 if TYPE_CHECKING:
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 
 # The version of the terms in ui/terms.html: their date, with a number when they change twice in a
 # day. A new version asks every profile to accept them again.
-TERMS_VERSION = "2026-12-22"
+TERMS_VERSION: str = contract.page()["terms"]
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
 
@@ -44,11 +45,8 @@ class Consent:
             if not ready:
                 with db:
                     write_ahead(db)
-                    db.execute(
-                        "CREATE TABLE IF NOT EXISTS consent ("
-                        "profile TEXT NOT NULL, version TEXT NOT NULL, accepted INTEGER NOT NULL, "
-                        "PRIMARY KEY (profile, version))"
-                    )
+                    for statement in contract.accounts()["consent"]["tables"]:
+                        db.execute(statement)
                 info = resolved.stat()
                 with _READY_LOCK:
                     _READY.add((resolved, info.st_dev, info.st_ino))

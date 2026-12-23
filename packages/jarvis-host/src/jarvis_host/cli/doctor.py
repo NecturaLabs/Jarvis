@@ -737,8 +737,8 @@ def web_program_check(cfg: config.Config) -> _Checks:
     from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
 
     path = front.program(cfg.webchat)
-    what, why = _say("program_web"), front.problem(path)
-    return _program_check(what, path, why, needed="program_web_needed")
+    needed = "program_starts" if cfg.webchat.start == "rust" else "program_web_needed"
+    return _program_check(_say("program_web"), path, front.problem(path), needed=needed)
 
 
 def engine_program_check(cfg: config.Config) -> _Checks:

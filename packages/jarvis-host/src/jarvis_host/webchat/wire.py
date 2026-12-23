@@ -130,7 +130,7 @@ def _heard(raw: object) -> list[dict[str, object]]:
 
 
 def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
-    """Keep a snapshot of a request the Rust engine works on (`engine_turn`).
+    """Keep a snapshot of a request the Rust engine works on.
 
     `state` is the engine's own and goes back only to it, which checks it again. `finished` holds
     the results this server gave after it. A `state` of None is a request that had not begun.
