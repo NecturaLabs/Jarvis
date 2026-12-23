@@ -1,4 +1,5 @@
 {
+  "offered": {"only_to": ["web"], "when": ["documents"]},
   "operations": {
     "create_document": {
       "description": "Create PDF text fields, DOCX table or XLSX Sheet1 (title then A/B pairs) in Files.",
@@ -110,6 +111,7 @@
     },
     "redact_pdf": {
       "description": "Flatten a text PDF without images. New Files copy loses links, text layer and metadata.",
+      "offered": {"only_to": ["web"], "when": ["documents", "pdf"]},
       "parameters": {
         "type": "object",
         "properties": {

@@ -1,19 +1,94 @@
 {
   "groups": [
-    "core",
-    "music",
-    "sound",
-    "screen",
-    "apps",
-    "system",
-    "files",
-    "artifacts",
-    "everyday",
-    "web",
-    "browser",
-    "schedule",
-    "guides",
-    "jarvis",
-    "documents"
+    "core", "music", "sound", "screen", "apps", "system", "files", "artifacts", "everyday",
+    "web", "browser", "schedule", "guides", "jarvis", "documents"
+  ],
+  "fronts": {
+    "voice": "voice",
+    "ask": "voice",
+    "speech-test": "voice",
+    "acp": "chat",
+    "web": "chat"
+  },
+  "flags": {
+    "acts": "A page can be clicked in: on the web only while browser_preview is on",
+    "authority": "The voice service can be told that PC audio may ask",
+    "browser": "The channel has the browser, and its program is installed",
+    "coding_shell": "Coding mode, with its shell on and bwrap installed",
+    "documents": "Files may be read and written, so documents may be made",
+    "keeps": "A command may stay running in the background",
+    "listen_to_pc": "PC audio is heard",
+    "os_guides": "Omarchy has a guide for the channel",
+    "own_files": "One of Jarvis's own files may be read",
+    "pdf": "What reads a PDF is installed, and commands may be run",
+    "preview": "What is built may be looked at: in coding mode and on the web",
+    "programs": "There are programs that may be opened",
+    "raises": "The model may think harder than it begins",
+    "recording": "The voice service can record what the PC plays",
+    "routed": "Tools are offered by group (`tools = \"routed\"`)",
+    "shell": "The desktop's shell is on",
+    "skills": "There is a guide to read for the tools that are offered",
+    "spotify": "A Spotify app is set up",
+    "switches": "The model may change the mode itself",
+    "transcripts": "Transcripts are kept",
+    "voice_control": "The voice service speaks, so its voice can be changed",
+    "watching": "The voice service can watch the screen",
+    "workspace": "There is a workspace to keep files in"
+  },
+  "answer": {
+    "token_characters": 3,
+    "token_characters_most": 8,
+    "write_file_characters": 20000
+  },
+  "agent_arguments": {
+    "depth": {"type": "string", "enum": ["quick", "thorough"]},
+    "progress": {
+      "type": "string",
+      "maxLength": "{limits.progress_line.characters}",
+      "description": "Said aloud as it runs"
+    }
+  },
+  "web": {
+    "engine_has": [
+      "calculate", "list_dir", "no_action", "read_file", "run_command", "search_files", "todo_write", "use_tools",
+      "write_file"
+    ],
+    "engine_calls": {
+      "calculate": "calculate",
+      "list_dir": "list_files",
+      "read_file": "read_file",
+      "run_command": "run_command",
+      "search_files": "search_files",
+      "write_file": "write_file"
+    },
+    "takes_words_of": ["calculate", "run_command"],
+    "renamed": {"remember": "keep_instruction"},
+    "without_guides": ["files"],
+    "origins": {
+      "spotify": "spotify",
+      "memory_search": "transcript",
+      "search_transcripts": "transcript",
+      "see_pictures": "picture"
+    }
+  },
+  "order": [
+    "spotify_play", "spotify_pause", "spotify_resume", "spotify_seek", "spotify_next",
+    "spotify_previous", "spotify_set_volume", "spotify_change_volume", "spotify_shuffle",
+    "spotify_repeat", "spotify_queue", "spotify_like", "spotify_library", "spotify_playlists",
+    "spotify_now_playing", "create_document", "edit_document", "redact_xlsx", "redact_docx",
+    "redact_pdf", "site_manage", "workspace_download", "run_command@web", "time_now", "weather",
+    "web_search", "web_read", "reddit_search", "reddit_read", "see_pictures", "image_search",
+    "show_image", "browser_open", "browser_preview", "browser_act", "browser_screenshot",
+    "pc_stats", "pc_volume", "pc_media", "list_dir", "read_file", "search_files", "write_file",
+    "find_processes", "stop_process", "pc_windows", "pc_window", "pc_window_close",
+    "pc_screenshot", "pc_watch", "pc_watches", "pc_watch_stop", "open_app", "open_url",
+    "pc_power", "pc_shell", "calculate", "about_jarvis", "read_jarvis_file", "switch_profile",
+    "media_download", "watch_video", "schedule_add", "schedule_list", "schedule_cancel",
+    "read_skill", "os_skill", "pc_audio_listen", "pc_audio_authority", "stay_quiet",
+    "voice_record", "set_voice", "set_persona", "remember", "memory_save", "memory_search",
+    "memory_forget", "set_owner_details", "forget_conversation", "search_transcripts",
+    "todo_write", "artifact_create", "artifact_update", "artifact_list", "artifact_delete",
+    "sing", "run_command", "stop_command", "think_harder", "switch_model", "use_tools",
+    "no_action"
   ]
 }

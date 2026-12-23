@@ -27,9 +27,9 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Final, Self
 
-from jarvis import config
+from jarvis import config, operationdata
 from jarvis.agent.calls import think_harder
 from jarvis.agent.constants import MAX_SIDE_BY_SIDE, THINK_HARDER
 from jarvis.agent.limits import Limits
@@ -70,45 +70,27 @@ if TYPE_CHECKING:
     from jarvis_host.app import Jarvis
     from jarvis_host.web.found import Found
 
+_WEB: Final[dict[str, Any]] = operationdata.INDEX["web"]
 # The engine has file tools of its own, with other names and arguments than these.
 FILE_TOOLS = frozenset({"list_dir", "read_file", "search_files", "write_file"})
 # The engine runs these beside its own files and commands, or answers them itself.
-ENGINES = FILE_TOOLS | {
-    "calculate",
-    "no_action",
-    "run_command",
-    "todo_write",
-    "use_tools",
-}
+ENGINES = frozenset[str](_WEB["engine_has"])
 # Its tools of the same name do what a guide asks of these. `files` also needs the other two: it
 # explains the arguments of the tools here, so the engine is never sent to it.
 GUIDED = ("read_file", "write_file")
-FILES_GUIDE = "files"
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
-SAME_ARGUMENTS = ("calculate", "run_command")
+SAME_ARGUMENTS: Final[list[str]] = _WEB["takes_words_of"]
 # The groups of `[tools]` that the Rust program may do in this sandbox.
 GROUPS = ("web", "artifacts", "documents")
 GATE = "gate"  # and what says that it is asked beside the gate here
 # The engine's own tools by the operation whose setting holds for them too.
-THEIRS = {
-    "calculate": "calculate",
-    "list_dir": "list_files",
-    "read_file": "read_file",
-    "run_command": "run_command",
-    "search_files": "search_files",
-    "write_file": "write_file",
-}
+THEIRS: Final[dict[str, str]] = _WEB["engine_calls"]
 # What the engine calls a tool whose own name it keeps for itself.
-RENAMED = {"remember": "keep_instruction"}
+RENAMED: Final[dict[str, str]] = _WEB["renamed"]
 NAMES = {given: name for name, given in RENAMED.items()}
 _OTHER_NAMES = re.compile(r"\bremember\b(?= for )")  # where a description sends the model to it
 # Where a tool's results come from, if the engine is not told with the result itself.
-ORIGINS = {
-    "spotify": Origin.SPOTIFY,
-    "memory_search": Origin.TRANSCRIPT,
-    "search_transcripts": Origin.TRANSCRIPT,
-    "see_pictures": Origin.PICTURE,
-}
+ORIGINS = {name: Origin(origin) for name, origin in _WEB["origins"].items()}
 # Why a call never ran that may be made as it is once the file was read, or read again.
 _READ_FIRST = frozenset({"incomplete", "stale"})
 NO_LIMIT_S = 86_400.0
@@ -168,7 +150,7 @@ def definition(op: Operation) -> dict[str, object]:
 def _guides(op: Operation) -> Operation:
     """Return `read_skill` without the guide to the file tools the engine does not have."""
     names = op.parameters["properties"]["name"]
-    kept = [name for name in names["enum"] if name != FILES_GUIDE]
+    kept = [name for name in names["enum"] if name not in _WEB["without_guides"]]
     properties = {**op.parameters["properties"], "name": {**names, "enum": kept}}
     return replace(op, parameters={**op.parameters, "properties": properties})
 

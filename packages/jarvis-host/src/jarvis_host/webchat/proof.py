@@ -120,7 +120,7 @@ CHECKS: frozenset[str] = frozenset(contract.CHOICES["web_checks"])
 TRANSIENT: frozenset[str] = frozenset(contract.CHOICES["web_transient"])
 INTERRUPTED: str = contract.TEXTS["service"]["interrupted"]
 MAX_SEARCH_FAILURES = 3
-MAX_PARTS = 64
+MAX_PARTS: Final[int] = contract.LIMITS["artifact"]["parts"]
 MAX_CHECKS = 32
 MAX_RECEIPTS = 256
 MAX_RECORD = 65536
@@ -187,27 +187,34 @@ def _web_help(op: Operation) -> Operation:
     """Describe a tool as the contract words it for the web, whose catalogue is sent whole."""
     params, web = op.parameters, operationdata.for_web(op.name)
     if "properties" in params:
-        props = {}
-        for key, spec in params["properties"].items():
+        props = dict(params["properties"])
+        for key, change in web.get("properties", {}).items():
+            if change is None:
+                props.pop(key, None)
+            else:
+                props[key] = {**props.get(key, {}), **change}
+        for key, spec in props.items():
             prop = dict(spec)
             if hint := web.get("arguments", {}).get(key):
                 prop["description"] = hint
             elif web.get("brief"):
                 prop.pop("description", None)
             elif "description" in prop:
-                prop["description"] = (
-                    prop["description"]
-                    .replace("the owner", "the user")
-                    .replace("The owner", "The user")
-                )
+                prop["description"] = _of_user(prop["description"])
             props[key] = prop
         params = {**params, "properties": props}
-    description = (
-        web.get("description", op.description)
-        .replace("the owner", "the user")
-        .replace("The owner", "The user")
+    return replace(
+        op,
+        description=_of_user(web.get("description", op.description) + web.get("more", "")),
+        parameters=params,
+        verbatim=op.verbatim.union(web.get("verbatim", ())),
+        hashed=op.hashed.union(web.get("hashed", ())),
     )
-    return replace(op, description=description, parameters=params)
+
+
+def _of_user(text: str) -> str:
+    """Return a tool's words for a chat whose user need not be the owner."""
+    return text.replace("the owner", "the user").replace("The owner", "The user")
 
 
 class _ExtraArtifactError(OperationRefusedError):
@@ -326,7 +333,7 @@ class Proof:
         """Return the operations with this request's guards around them."""
         return registry.with_replaced(
             (
-                _web_help(self._operation(op))
+                self._operation(_web_help(op))
                 for name in registry.names()
                 if (op := registry.get(name)) is not None
             ),
@@ -389,30 +396,6 @@ class Proof:
     def _guard(self, op: Operation) -> Operation:
         if op.name not in WRITERS | CHECKS and (not op.side_effect or op.name in TRANSIENT):
             return op
-        if op.name in {"artifact_update", "artifact_create"}:
-            props = dict(op.parameters["properties"])
-            desc = op.description
-            if op.name == "artifact_create":
-                props.pop("overwrite", None)
-                desc += " Only on request: a description or idea belongs in chat."
-            else:
-                props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
-                desc += (
-                    " Show it first (artifact_list). For a file, inspect removals and return the "
-                    "review code."
-                )
-            props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
-            props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
-            props["more"] = {"type": "boolean"}
-            desc += " Content may come in parts: part=1 first, more=true until last."
-            op = replace(
-                op,
-                parameters={**op.parameters, "properties": props},
-                description=desc,
-                targets=op.target_args,
-                verbatim=op.verbatim | {"content"},
-                hashed=op.hashed | {"content"},
-            )
         return replace(op, run=partial(self._call, op), concurrent=False)
 
     def _continued_project(self) -> str:

@@ -44,15 +44,17 @@ if TYPE_CHECKING:
 
 MIN_KEY = 32  # characters of a usable key
 KEY_LOCK_MODE = 0o600
-MAX_WORDS = 500  # characters of an announcement passed on
+_ACP: Final[dict[str, Any]] = contract.ACP
+MAX_WORDS: int = _ACP["limits"]["pushed_characters"]  # characters of an announcement passed on
 _KNOWS: Final[dict[str, Any]] = contract.doctor()
 MAX_SETTINGS_BYTES: Final[int] = _KNOWS["t3"]["settings_bytes"]
 # The arguments T3 Code runs Jarvis with: the regular provider, and the coding one.
 ACP_ARGS: Final[list[list[str]]] = _KNOWS["t3"]["arguments"]
-TIMEOUT_S = 20.0
+TIMEOUT_S: float = _ACP["waits"]["push_s"]
 log = logging.getLogger(__name__)
-KEPT_TAGS = 200  # pushed announcements remembered, so two Jarvis processes send one
-MARK = "⟲ Jarvis: "
+# Pushed announcements remembered, so two Jarvis processes send one.
+KEPT_TAGS: int = _ACP["limits"]["pushed_tags"]
+MARK: str = _ACP["said"]["mark"]
 _TAG = re.compile(r"\n\[announcement ([0-9]{1,18})-([0-9]{1,18})-([0-9a-f]{16})\]\Z")
 _THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # a thread id as `t3` prints it
 
@@ -92,7 +94,7 @@ def run_t3(args: list[str], words: str) -> Ran:
 
 def clean(text: str) -> str:
     """Return `text` as one plain line of at most `MAX_WORDS` characters."""
-    return announce.plain(text)[:MAX_WORDS]
+    return announce.plain(text)[:MAX_WORDS].rstrip()  # the cut may leave a space
 
 
 def _key_file() -> Path:
