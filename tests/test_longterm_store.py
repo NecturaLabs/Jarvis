@@ -1,14 +1,17 @@
 """The long-term memory store: what is kept, found, refused and forgotten (ADR 0040)."""
 
+import contextlib
 import os
 import sqlite3
 import stat
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
 
+from jarvis import contract
 from jarvis.longterm import store as store_module
 from jarvis.longterm.store import (
     HISTORY,
@@ -1175,3 +1178,99 @@ def test_a_memory_held_by_two_forms_of_a_word_is_counted_once(tmp_path: Path) ->
     assert _texts(store.recall("what colour is the bike")) == [
         "The owner's bike and bikes are red."
     ]
+
+
+# --- the copy made before the first change by the store in Rust -----------------------------------
+
+NAME = "memory.sqlite.jarvis-before-first-change"
+
+
+def _correct(store: MemoryStore) -> None:
+    assert store.save("The owner's bike is blue.", replaces=1).status == "replaced"
+
+
+CHANGES = {"correct": _correct, "forget": lambda store: store.forget(1), "clear": MemoryStore.clear}
+
+
+def _dated(file: Path, days: int) -> None:
+    when = time.time() + days * DAY
+    os.utime(file, (when, when))
+
+
+def _with_copy(tmp_path: Path) -> tuple[MemoryStore, Path]:
+    """A store of one memory, with the copy that the store in Rust leaves of it."""
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    copy = tmp_path / "state" / NAME
+    copy.write_bytes((tmp_path / "state" / "memory.sqlite").read_bytes())
+    with contextlib.closing(sqlite3.connect(copy)) as db:
+        db.execute(f"PRAGMA application_id = {contract.MEMORY['backup_mark']}")
+    return store, copy
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_the_copy_is_gone_before_the_words_are(
+    tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Jarvis may end right after the change is there for good."""
+    store, copy = _with_copy(tmp_path)
+    seen: list[tuple[list[str], bool]] = []
+    drop = MemoryStore.drop_copy
+
+    def dropped(self: MemoryStore) -> str:
+        left = drop(self)
+        seen.append((_texts(_store(tmp_path).newest()), copy.exists()))
+        return left
+
+    monkeypatch.setattr(MemoryStore, "drop_copy", dropped)
+    CHANGES[change](store)
+    assert seen == [(["The owner's bike is red."], False)]
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("kind", ["database", "words", "short", "folder", "link"])
+def test_a_file_that_is_no_copy_of_ours_stays_and_is_told(
+    tmp_path: Path, change: str, kind: str
+) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    data = (tmp_path / "state" / "memory.sqlite").read_bytes()
+    own, copy = tmp_path / "own", tmp_path / "state" / NAME
+    own.write_bytes({"words": b"My own copy.", "short": data[:90]}.get(kind, data))
+    if kind == "folder":
+        copy.mkdir()
+    elif kind == "link":  # to a copy of another store
+        with contextlib.closing(sqlite3.connect(own)) as db:
+            db.execute(f"PRAGMA application_id = {contract.MEMORY['backup_mark']}")
+        copy.symlink_to(own)
+    else:
+        copy.write_bytes(own.read_bytes())
+    before = own.read_bytes()
+    if kind != "link":
+        _dated(copy, -31)
+
+    assert store.count() == 1
+    store.save("The owner's sister is called Ann.")
+    CHANGES[change](store)
+    said = store.drop_copy()
+    assert (
+        said == f"{NAME} is not a copy that Jarvis made, so it was left alone and may still "
+        "hold this"
+    )
+    assert copy.is_symlink() == (kind == "link")
+    assert copy.is_dir() if kind == "folder" else copy.read_bytes() == before
+
+
+@pytest.mark.parametrize(("days", "stays"), [(-29, True), (-31, False), (2, False)])
+def test_an_old_copy_goes_by_itself(tmp_path: Path, days: int, *, stays: bool) -> None:
+    store, copy = _with_copy(tmp_path)
+    _dated(copy, days)
+    assert store.count() == 1
+    assert copy.exists() == stays
+
+
+def test_an_empty_copy_was_cut_off_and_goes(tmp_path: Path) -> None:
+    store, copy = _with_copy(tmp_path)
+    copy.write_bytes(b"")
+    assert not store.drop_copy()
+    assert not copy.exists()

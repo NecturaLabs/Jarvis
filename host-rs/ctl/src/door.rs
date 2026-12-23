@@ -6,12 +6,12 @@
 
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Write as _},
     os::unix::process::CommandExt as _,
     panic,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, ExitCode},
 };
 
@@ -20,18 +20,19 @@ use jarvis_program::{
     build::{HOST, digest},
     pyjson,
 };
-use jarvis_settings::folders::Folders;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
-    control, help, journal,
-    line::{Asked, LINE},
-    logs, overview, shown,
+    agent, archive, control, forget, help, journal,
+    line::{Asked, LINE, is_agent},
+    logs, memory, overview, profile, shown,
     status::{self, Settings},
 };
 
 /// Python in its environment.
 const PYTHON: &str = "bin/python";
+/// The exit code of a command that is refused.
+const REFUSED: u8 = 2;
 
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
@@ -82,28 +83,60 @@ impl Answer {
 fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
     let words: Option<Vec<_>> = words.iter().map(|word| word.to_str()).collect();
     let words = words?;
-    let wanted = env::var_os("JARVIS_AGENT_FORMAT").is_some_and(|wanted| !wanted.is_empty());
-    let said = match page(environment, &words) {
-        Some(_) if wanted => return None, // Python writes this one as JSON
-        Some(page) => page,
-        None if words.is_empty() => {
-            let says = !wanted && current(environment);
-            return says.then(|| {
-                let Settings { values, notes } = status::settings()?;
-                let answer = overview::answer(&values, &state()?, &environment.join(PYTHON))?;
-                Some(after(notes, answer))
-            })?;
-        }
-        None => {
-            let asked = Asked::read(&words)?;
-            let knows = matches!(
-                asked.command,
-                "logs" | "status" | "speed" | "pc-audio" | "wake" | "pause" | "resume" | "hush"
-            ) && current(environment);
-            return knows.then(|| command(&asked, wanted, &environment.join(PYTHON)))?;
-        }
+    let agent = words.iter().any(|word| is_agent(word))
+        || env::var_os("JARVIS_AGENT_FORMAT").map_or(Some(false), |wanted| says_yes(&wanted))?;
+    let own: Vec<_> = words
+        .iter()
+        .copied()
+        .filter(|word| !is_agent(word))
+        .collect();
+    // An action has no option for an agent. Python says what one before its `--help` means there.
+    let is_the_actions = own.len() == 3
+        && words
+            .windows(2)
+            .any(|two| is_agent(two[0]) && two[1] == own[2]);
+    let page = page(environment, &own).filter(|_| !is_the_actions);
+    if let Some(page) = page {
+        let name = own.iter().find(|word| LINE.command(word).is_some());
+        let name = name.map_or(Value::Null, |name| (*name).into());
+        let said = match agent {
+            true => agent::lines(name, &page, &[], 0),
+            false => page,
+        };
+        return current(environment).then_some(Answer::Said(said, 0));
+    }
+    let python = &environment.join(PYTHON);
+    // An agent that names no command asks for the status.
+    let asked = match (&*own, agent) {
+        ([], false) => return current(environment).then(|| all(python))?,
+        ([], true) => Asked::read(&["status"])?,
+        _ => Asked::read(&words)?,
     };
-    current(environment).then_some(Answer::Said(said, 0))
+    let knows = matches!(
+        asked.command,
+        "logs"
+            | "status"
+            | "speed"
+            | "pc-audio"
+            | "wake"
+            | "pause"
+            | "resume"
+            | "hush"
+            | "archive"
+            | "forget"
+            | "memory"
+            | "unload"
+    ) || LINE.live_only.has(asked.command)
+        || (agent && LINE.interactive.has(asked.command));
+    (knows && current(environment)).then(|| command(&asked, agent, python))?
+}
+
+/// The overview, which is the answer without a command.
+fn all(python: &Path) -> Option<Answer> {
+    let place = &profile::place(python)?;
+    let Settings { values, notes } = status::settings(place)?;
+    let answer = overview::answer(&values, place)?;
+    Some(noted(notes, answer, false))
 }
 
 /// A help page or the version.
@@ -129,76 +162,88 @@ fn page(environment: &Path, words: &[&str]) -> Option<String> {
     }
 }
 
-/// Where Jarvis keeps what it knows. `None` for the sandbox: it has folders of its own, which are
-/// checked before a command uses them.
-fn state() -> Option<PathBuf> {
-    let state = Folders::of_user()?.state.join("jarvis-host");
-    let profile = fs::read_to_string(state.join("profile"));
-    let sandbox = profile.is_ok_and(|chosen| chosen.trim() != "live");
-    (!sandbox).then_some(state)
-}
-
-/// What a command that only reads answers.
-fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
-    let agent = asked.agent || (wanted && says_yes(&env::var("JARVIS_AGENT_FORMAT").ok()?)?);
-    let state = state()?;
+/// What a command answers.
+fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
+    let place = &profile::place(python)?;
+    let state = Path::new(&place.state);
+    let reads_records = asked.command == "logs" && !asked.is_bare() && !asked.has("--follow");
     match asked.command {
-        // For an agent, these two have no end and so no answer.
-        "logs" if asked.is_bare() && !agent => {
-            let Settings { values, notes } = status::settings()?;
-            Some(after(notes, Answer::Goes(journal::follow(&values)?)))
+        name if agent && LINE.interactive.has(name) && !reads_records => {
+            let said = LINE.interactive.said(name);
+            let said = agent::told(name, Map::new(), &[said], REFUSED);
+            asked.is_plain().then_some(Answer::Said(said, REFUSED))
         }
-        "logs" if asked.has("--follow") && !agent => {
-            Some(Answer::Goes(logs::follow(state.join("logs"), asked)?))
+        name if place.sandbox && LINE.live_only.has(name) => {
+            Some(live_only(LINE.live_only.said(name), name, agent))
         }
-        "logs" if !asked.is_bare() && !asked.has("--follow") => {
-            let records = logs::read(&state.join("logs"), asked)?;
-            let said = if agent {
-                let count = records.len();
-                let records: Vec<_> = records.into_iter().map(Value::Object).collect();
-                let whole = json!({"command": "logs", "count": count, "records": records,
-                    "ok": true, "exit": 0});
-                pyjson::dumps_letters(&whole) + "\n"
-            } else if records.is_empty() {
-                "no log records match\n".into()
-            } else {
-                records
-                    .iter()
-                    .map(|record| logs::shown(record) + "\n")
-                    .collect()
-            };
-            Some(Answer::Said(said, 0))
+        "logs" if reads_records => records(asked, agent, state),
+        "logs" if asked.is_bare() => {
+            let Settings { values, notes } = status::settings(place)?;
+            let answer = Answer::Goes(journal::follow(&values)?);
+            Some(noted(notes, answer, agent))
         }
+        "logs" => Some(Answer::Goes(logs::follow(state.join("logs"), asked)?)),
         "pause" | "resume" | "hush" if asked.is_bare() => {
             Some(control::answer(asked.command, agent))
         }
-        "speed" | "pc-audio" | "wake" if asked.is_bare() => {
-            let settings = status::settings()?;
-            let answer = Answer::Said(shown::answer(asked.command, agent, &settings, &state)?, 0);
-            Some(if agent {
-                answer
-            } else {
-                after(settings.notes, answer)
-            })
+        "unload" if asked.is_bare() => {
+            let settings = status::settings(place)?;
+            let answer = control::unload(agent, &settings, place)?;
+            Some(noted(settings.notes, answer, agent))
         }
+        "speed" | "pc-audio" | "wake" if asked.is_bare() => {
+            let settings = status::settings(place)?;
+            let answer = Answer::Said(shown::answer(asked.command, agent, &settings, place)?, 0);
+            Some(noted(settings.notes, answer, agent))
+        }
+        "archive" => archive::answer(asked, agent, state).map(|said| Answer::Said(said, 0)),
+        "forget" if asked.has("--everything") => forget::answer(place),
+        "memory" => memory::answer(asked, agent, place),
         "status" => {
-            let settings = status::settings()?;
-            let (said, code) = status::answer(asked, agent, &settings, python)?;
+            let settings = status::settings(place)?;
+            let (said, code) = status::answer(asked, agent, &settings, place)?;
             let answer = Answer::Said(said, code);
-            Some(if agent {
-                answer
-            } else {
-                after(settings.notes, answer)
-            })
+            Some(noted(settings.notes, answer, agent))
         }
         _ => None,
     }
 }
 
+/// The records of the log files.
+fn records(asked: &Asked, agent: bool, state: &Path) -> Option<Answer> {
+    let records = logs::read(&state.join("logs"), asked)?;
+    let said = if agent {
+        let count = records.len();
+        let records: Vec<_> = records.into_iter().map(Value::Object).collect();
+        let whole = json!({"command": "logs", "count": count, "records": records,
+            "ok": true, "exit": 0});
+        pyjson::dumps_letters(&whole) + "\n"
+    } else if records.is_empty() {
+        "no log records match\n".into()
+    } else {
+        records
+            .iter()
+            .map(|record| logs::shown(record) + "\n")
+            .collect()
+    };
+    Some(Answer::Said(said, 0))
+}
+
+/// Says that a command is not for the sandbox.
+fn live_only(said: String, name: &str, agent: bool) -> Answer {
+    if agent {
+        return Answer::Said(agent::lines(name, "", &[said], REFUSED), REFUSED);
+    }
+    Answer::Goes(Box::new(move || {
+        let _ = writeln!(io::stderr(), "{said}");
+        ExitCode::from(REFUSED)
+    }))
+}
+
 /// The answer, with something about the settings said as an error before it. An agent finds that in
 /// the answer itself.
-fn after(notes: Vec<String>, answer: Answer) -> Answer {
-    if notes.is_empty() {
+fn noted(notes: Vec<String>, answer: Answer, agent: bool) -> Answer {
+    if agent || notes.is_empty() {
         return answer;
     }
     Answer::Goes(Box::new(move || {
@@ -211,8 +256,9 @@ fn after(notes: Vec<String>, answer: Answer) -> Answer {
 }
 
 /// Whether the variable for the agent format asks for it. `None` when Python has to say.
-fn says_yes(wanted: &str) -> Option<bool> {
+fn says_yes(wanted: &OsStr) -> Option<bool> {
     const ON: [&str; 4] = CHOICES.at("agent_format_on").list();
+    let wanted = wanted.to_str()?;
     let wanted = wanted
         .trim()
         .is_ascii()

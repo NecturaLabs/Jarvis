@@ -8,14 +8,14 @@ use std::{
 };
 
 use jarvis_services::{Mode, Place, Strata, systemd::Systemd};
-use jarvis_settings::{folders::Folders, words::strip};
+use jarvis_settings::words::strip;
 use serde_json::{Map, Value};
 
 use crate::{
     door::Answer,
     journal,
     line::{LINE, filled},
-    logs, private,
+    logs, private, profile,
     strata::Server,
 };
 
@@ -30,29 +30,28 @@ static LOGIN_DAYS: LazyLock<Option<f64>> = LazyLock::new(|| {
 });
 
 /// The overview, and on a terminal the live log. `None` for Python.
-pub fn answer(settings: &Map<String, Value>, state: &Path, python: &Path) -> Option<Answer> {
+pub fn answer(settings: &Map<String, Value>, place: &Place) -> Option<Answer> {
     if settings["strata"]["mode"] != "local" {
         return None;
     }
-    let place = Place::new(&Folders::of_user()?, false, python)?;
-    let systemd = Systemd { place: &place };
+    let systemd = Systemd { place };
     // Python knows what to say when systemd does not answer.
     let unit = |name| Some(systemd.state(name)).filter(|state| state != "unknown");
     let (voice, server) = (unit(journal::JARVIS)?, unit(journal::STRATA)?);
     let model = if server == "active" {
         let strata = Strata::of(settings, Mode::Normal);
-        let state = Server::of(settings, &strata, &place)?.state()?;
+        let state = Server::of(settings, &strata, place)?.state()?;
         state.map_or_else(String::new, |state| said("model", &[("state", &state)]))
     } else {
         String::new()
     };
     let shown = |state| LINE.overview.units.get(state).unwrap_or(state);
     let services = [("jarvis", &**shown(&voice)), ("server", &**shown(&server))];
-    let audio = audio(&settings["audio"], state)?;
+    let audio = audio(&settings["audio"], Path::new(&place.state))?;
     let mut lines = vec![
         said("services", &services) + &model,
         said("pc_audio", &[("summary", &audio)]),
-        login(&state.join("spotify-token.json"))?,
+        login(&Path::new(&profile::live_state(place)).join("spotify-token.json"))?,
         said("help", &[]),
     ];
     if voice != "active" {
@@ -102,7 +101,7 @@ pub fn audio(settings: &Value, state: &Path) -> Option<String> {
 /// Whether the saved authority is on for these programs. One given for others is off. `None` for a
 /// file that is not as Jarvis writes it: Python sets it aside.
 fn granted(apps: &[&str], saved: &Path) -> Option<bool> {
-    let Some(text) = private::text(saved)? else {
+    let Some(text) = private::text(saved, private::SHORT)? else {
         return Some(false);
     };
     let saved: Map<String, Value> = serde_json::from_str(&text).ok()?;
@@ -130,7 +129,7 @@ fn login(saved: &Path) -> Option<String> {
             &[("login", &said(name, &[])), ("fix", &fix)],
         ))
     };
-    let Some(text) = private::text(saved)? else {
+    let Some(text) = private::text(saved, private::SHORT)? else {
         return to_mend("login_missing");
     };
     let saved: Map<String, Value> = serde_json::from_str(&text).ok()?;

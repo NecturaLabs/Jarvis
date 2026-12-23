@@ -41,7 +41,7 @@ from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
 from jarvis_host.webchat.profile import settings
 from jarvis_host.webchat.profilefiles import checked, held
-from jarvis_host.webchat.proof import CHECKS, TRANSIENT, WRITERS
+from jarvis_host.webchat.proof import CHECKS, INTERRUPTED, TRANSIENT, WRITERS
 from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.sandbox import (
     WRITE_S,
@@ -164,7 +164,10 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume) or not self.usable():
+        ours = self.takes(profile.name, web_turn, resume)
+        if ours and resume is not None and not self.usable():
+            return INTERRUPTED  # nobody else knows what was done, and could do it again
+        if not ours or not self.usable():
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -212,15 +215,15 @@ class EngineSandbox:
         return Checks(judge, wake)
 
     def tool_program(self) -> Path | None:
-        """Return the program for the web look-ups, or None when Python makes them.
+        """Return the program for the tools, or None when there is none that can be used.
 
-        It is checked here, for its sandbox has no sources to compare it with.
+        Pages of reports need it whatever the settings say. It is checked here, for its sandbox has
+        no sources to compare it with.
         """
-        if self.tools.web != "rust":
-            return None
         path = toolprogram.chosen(self.tools)
         if why := toolprogram.problem(path):
-            log.warning("Python makes the web look-ups: %s.", hostprogram.nameless(why, path))
+            shown = hostprogram.nameless(why, path)
+            log.warning("Jarvis Web's tools have no Rust program: %s.", shown)
             return None
         return path
 
@@ -588,6 +591,9 @@ class _Run:
                 tool_program=self.sandbox.tool_program(),
             ),
             {
+                "in_rust": [
+                    name for name in toolhost.GROUPS if getattr(self.sandbox.tools, name) == "rust"
+                ],
                 "spotify": python.spotify_client_id,
                 "search_url": python.search_url,
                 "vision": start.get("vision"),
@@ -643,7 +649,7 @@ class _Run:
             return  # the checkpoint holds what stood beside the words
         beside = [attachment_note(workspace, self.pictures)]
         if "memory_search" in tools.names:
-            found = recalled(self.profile, self.words)
+            found = recalled(self.profile, self.words, self.sandbox.tools)
             if found.text:
                 beside.append(found.text)
                 kept.audit.record("memory_recall", ids=list(found.ids))

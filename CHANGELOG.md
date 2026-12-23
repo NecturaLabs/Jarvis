@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
+  "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
+  everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
+  apps to hear ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)).
 - `jarvisctl webchat maintenance --state-dir DIR on` closes Jarvis Web to everyone but its owners while you work on it.
   The page and the terminal client say that Jarvis is under maintenance; `off` opens it again.
 - Every program of Jarvis now logs in one format, with a name for each event and one ID for a request in all of
@@ -39,6 +43,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `desktop = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
+- `jarvis-tools` can also keep, find and forget long-term memories, in the same file and with the same answers
+  (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it too. Before its first
+  change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
+  days. A request waits at most a quarter of a second for its memories.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
@@ -110,10 +118,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   brought back online by asking Jarvis (`site_manage` `resume`) or choosing **Put online** in
   **Sites**.
 - Detailed research reports and plans now default to a local `.md` file on the user's computer in
-  the CLI (with explicit private Jarvis Web artifacts on request) and to a private one-page
-  sidebar-navigation hosted site artifact in Jarvis Web (with explicit `.md` files on request).
-  Jarvis Web ships consistent light/dark `report` and `plan` one-page sidebar HTML starter
-  templates accessible via `site_manage` (`action="template"`).
+  the CLI (with explicit private Jarvis Web artifacts on request) and to a private artifact in
+  Jarvis Web (with explicit `.md` files on request).
 - Improved live benchmark reliability across both the Rust CLI and Jarvis Web: removed the
   per-session random `TMPDIR` literal from the native system prompt to restore Strata prefix-cache
   reuse across sessions, added web-lookup stagnation detection and unread-URL hints (`web_search`,
@@ -256,11 +262,37 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
-- `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume` and `hush`, and `speed`,
+- Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
+  numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
+  is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
+  the artifacts, and a report edited by hand, is shown as its text. **New artifact** offers Markdown and code.
+- Whoever opens a shared report gets only what its page shows. A long report is shown to Jarvis by section, and it
+  changes only the sections it was shown whole.
+- **Terminal client: run `jarvis update` to save reports and plans.** Your server now builds their pages, so they look the
+  same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
+  Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.
+- `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
-  Settings that nothing reads any more are named as before, and no longer send every command to Python.
+  Settings that nothing reads any more are named as before, and no longer send every command to Python. A `config.toml`
+  in a form that only TOML 1.1 has is refused as before, for the services cannot read it. The same program
+  writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
+  follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
+  All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
+- `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
+  several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
+  log cannot be written, the command says so and ends with 1; before, only the log files told of it.
+- `jarvis memory` in the terminal client says that a linked folder is why it cannot use its memories, as when
+  `~/.local/state` is on another drive. It stopped there before, too, with "unable to open database file". The client
+  still keeps nothing behind a link. `jarvisctl` and Jarvis itself do.
+- The terminal client keeps its audit log as the host does. `privacy.keep_days` (30 by default) and
+  `privacy.audit_text` now apply to it. A log that reaches 5 MB is moved aside, with five older ones kept, which
+  `jarvis archive` and `jarvis forget` include. Two clients never write at once, and secrets in an event are masked.
+  Before, the log grew without end. Each event has its time under `ts`, as on the host. A log that cannot be moved
+  aside is written on, on the host too, where the event and an older log were lost. `jarvis archive` and
+  `jarvis forget` wait until no other client writes to it, and a word other than `full` or `digest` for
+  `privacy.audit_text` is reported.
 - A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
   told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
 - Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
@@ -272,6 +304,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   masks the end of ordinary words such as "risk-assessment" or "Risk-Classification". Values such as `password=None` and
   comparisons such as `password==entered` stay. A key that a terminal's colour or an unseen character stands before or
   in is masked too, also in the titles of chats.
+- Long-term memory refuses a card number that stands among other numbers, as with its expiry date
+  ("4111 1111 1111 1111 12/27") or a house number before it. Before, most of these were kept, and a web search that held
+  one was sent. A number that begins as no card does is no longer taken for one, so two phone numbers in a row are
+  kept. What is already kept stays as it is.
+- The terminal client's input history leaves out every line that gives a value to the name of a secret, such as
+  `cookie: ...`, `passwd=...` or a password in JSON. Before, it knew only `token`, `api_key`, `password` and `secret`.
+- `jarvis memory correct` sees that a memory is already kept in Hindi and other scripts with vowel signs, as `jarvisctl`
+  does. Before, it kept the same words twice.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1306,6 +1346,29 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
+  read the file first, even when it had.
+- In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
+- Jarvis Web replaces a file only with its whole new text. A save that says it holds a part of one is refused at any
+  size, and a save whose encoding is not known says so.
+- `jarvisctl update --apply` starts again only what ran before it, also when the update is undone. A model server that
+  was off stays off, and a newer Strata waits until it runs, because Strata's test loads the model.
+- A model server or a voice service that ran before an update and does not come back is tried again. When it still
+  does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis. A
+  model server that cannot start, or a speech process that cannot restart, does not keep the voice service down.
+- An update that is told to end (`systemctl --user stop jarvis-update.service`) brings back what it had stopped, as it
+  does after Ctrl+C, also when it was undoing itself already. The timer's job now has 30 minutes for that. With automatic
+  updates on, the job you have is renewed by the first update after this one.
+- `jarvisctl update` says that a newer Strata waits while the model server is off, and `jarvisctl doctor` gives a
+  command that leaves the model server alone when the speech process does not answer.
+- A changed setting leaves a model server that is off alone: `jarvisctl tools`, `pc-audio`, `wake`, `language` and
+  `profile`, and a setting changed in the chat, restart only the voice service. The voice service itself starts no model
+  server that nobody has started since login.
+- Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
+  Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
+- A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
+  before.
+- A call that `jarvis-tools` cannot read ends by itself: Python does it, and the other calls the program has go on.
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
   Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), some IPv6 addresses, and one that a
   word or a colon touches ("ip:fe80::1"). A question about `::` in C++ is no longer refused.
@@ -1314,6 +1377,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   after Jarvis has read a page also an e-mail address, a phone number or a private address.
 - A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
   When a stopped command was not seen to end, Jarvis says that something of it may still be running.
+- A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
+  it had been frozen.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
@@ -1325,11 +1390,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - A screenshot of a web page that has moved on to another site is named after the site it shows, not the one that was
   opened.
+- What you ruled out in a request to Jarvis Web ("change nothing", "run no commands") stays ruled out when you add
+  words.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
   could send the page back to the start.
+- A name in `files.deny` now also shuts a file whose name stores an accent apart from its letter, as some systems do.
+- Jarvis Web's instructions no longer name `browser_preview` when you have switched it off.
 - A signed-in computer can no longer get an answer almost for free, with the model's real name in it, by asking for a
   stream in a way the server did not count as one. Each field of a model call must now be of its own type. A call that
   the model server never answers counts against the account's limits, too. A line of a streamed answer that the
@@ -1361,6 +1430,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   each reply. The model server then reads the whole conversation again only once in many requests.
 - When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
   when that is so at the start. The engine answers again once its program is back.
+- When Jarvis Web forgot some of the memories you chose and then failed on one, the audit log named none of them. It
+  now names those that are gone, and says so when one got no answer (`memory_forget_unknown`).
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.
@@ -1384,6 +1455,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis moves no window to the background while the background is shown over a fullscreen game, and makes none there
   fullscreen or floating.
 - When you open a second window of a program that Jarvis is just opening, yours is no longer moved along.
+  Jarvis now knows which window came from its own start.
+- A program is stopped from PC audio only while all its windows were opened from there.
+- "Pause everything" stops when you cancel it, and Jarvis names the players that it paused when another one refuses.
+- When a fullscreen window closes while it is moved, Jarvis says that another window may have been changed instead. It
+  said that none was.
 - A change of a window that you named by its program is not made to another window that got its place in Hyprland's list
   meanwhile.
 - A fullscreen window that is told to leave fullscreen and does not show it yet is no longer said to have stayed as it

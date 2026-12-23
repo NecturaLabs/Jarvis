@@ -44,6 +44,7 @@
     "tools": "^(?:Proton\\b|Steam Linux Runtime\\b|Steamworks Common Redistributables$)"
   },
   "launch": ["uwsm-app", "--"],
+  "mark": "JARVIS_OPENED",
   "page_launcher": ["uwsm-app", "--", "xdg-open"],
   "default_workspace": "1",
   "workspaces": 10,
@@ -121,7 +122,7 @@
       "stays_small": "Uncertain: the {app} window was taken out of fullscreen, but is not {place} yet.",
       "stopped_small": "Failed: the {app} window was taken out of fullscreen, but stays where it was. {why}",
       "stopped_small_there": "Failed: the {app} window was moved {place}, but is not fullscreen again. {why}",
-      "closed_moving": "Failed: the {app} window closed before its move {place} was done. No other window was changed.",
+      "closed_moving": "Uncertain: the {app} window closed before its move {place} was done, and another window that took its place may have been changed.",
       "stays_small_there": "Uncertain: the {app} window was moved {place}, but is not fullscreen again yet."
     },
     "close": {
@@ -158,7 +159,7 @@
       "cut_short": "Uncertain: {name} was started, but the wait for its window was cut short; it may still be starting.",
       "not_shown": "Uncertain: {name} was started, but no window of it showed within {seconds} seconds; it may still be starting.",
       "lost": "Uncertain: {name} was started, but where its window is now is not known.",
-      "several": "Uncertain: {name} was started, and its windows are {places}. They belong to more than one process, so one may be the owner's own, and none was moved.",
+      "several": "Uncertain: {name} was started, and its windows are {places}. One may be the owner's own, so they were left there.",
       "stayed": "Failed: {name} was opened, but a window of it stayed {places}, not {place}.",
       "opened": "Opened {name} {place}.",
       "steam_only": "This is the Steam client, and no game is running from it. If the owner asked for a game, here or just before, open it by its name now.",
@@ -216,6 +217,9 @@
       "late": "it took too long, so the player was not told.",
       "play": "Asked {names} to play again.",
       "pause": "Asked {names} to pause.",
+      "in_part": "Failed in part. {done} {why}{left}",
+      "ended": "Then the request ended.",
+      "left": " Not told: {names}.",
       "next": "Asked {names} to skip to the next track.",
       "previous": "Asked {names} to go back a track."
     },

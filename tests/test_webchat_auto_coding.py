@@ -3305,14 +3305,14 @@ def test_answer_only_scope_covers_artifacts_without_a_path(
         [],
         (
             "artifact_create",
-            {"title": "Layout", "category": "html", "kind": "html", "content": "<p>Example</p>"},
+            {"title": "Layout", "category": "notes", "kind": "markdown", "content": "Example"},
         ),
         decision="READ",
         decisions=decisions,
     )
     worker.answer(model, [], "Describe a layout.", lambda _: None)
     assert len(decisions) == 1
-    assert not list(tmp_path.rglob("*.html"))
+    assert not list(tmp_path.rglob("*.md"))
 
 
 @pytest.mark.parametrize(

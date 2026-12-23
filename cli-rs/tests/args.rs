@@ -237,3 +237,86 @@ fn background_check_switch_is_a_valid_boolean_client_setting() {
             .contains("client.background_checks")
     );
 }
+
+#[test]
+fn callers_get_the_client_only_alone_switched_on_and_with_an_app_named() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config/jarvis/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let run = |args: &[&str], code: i32| {
+        let result = Command::new(env!("CARGO_BIN_EXE_jarvis-rs"))
+            .args(args)
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("PIPEWIRE_REMOTE", "/nonexistent")
+            .env("PULSE_SERVER", "unix:/nonexistent")
+            .env_remove("JARVIS_AGENT_FORMAT")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{args:?} {result:?}");
+        String::from_utf8(result.stderr).unwrap()
+    };
+    let on = "[pc_audio]\nenabled = true\napps = ['discord']\n";
+    fs::write(&config, on).unwrap();
+    // Nothing leads into the mode from another one, or from it into another.
+    for with in [
+        &["--yolo"][..],
+        &["--yolofr"],
+        &["--read-only"],
+        &["--listen"],
+        &["--no-voice"],
+        &["--continue"],
+        &["--resume", "12345678"],
+        &["--folder", "."],
+        &["-p", "hello"],
+        &["tools"],
+        &["listen"],
+        &["acp"],
+    ] {
+        let said = run(&[&["--pc-audio"], with].concat(), 2);
+        assert!(
+            said.contains("use --pc-audio on its own"),
+            "{with:?}: {said}"
+        );
+    }
+    let linux = cfg!(all(target_os = "linux", feature = "voice"));
+    for effort in [&[][..], &["--effort", "low"]] {
+        let said = run(
+            &[&["--pc-audio"], effort].concat(),
+            if linux { 2 } else { 1 },
+        );
+        let why = if linux {
+            "needs a terminal"
+        } else {
+            "needs Linux"
+        };
+        assert!(said.contains(why), "{said}");
+    }
+    for off in [
+        "",
+        "[pc_audio]\nenabled = true\napps = []\n",
+        "[pc_audio]\napps = ['discord']\n",
+    ] {
+        fs::write(&config, off).unwrap();
+        let said = run(&["--pc-audio"], 1);
+        assert!(
+            !linux || said.contains("--pc-audio is off. Set `enabled = true`"),
+            "{said}"
+        );
+    }
+    for (wrong, key) in [
+        ("enabled = 'yes'", "pc_audio.enabled"),
+        ("apps = 'discord'", "pc_audio.apps"),
+        ("apps = ['']", "pc_audio.apps"),
+        ("apps = [1]", "pc_audio.apps"),
+        ("everything = true", "pc_audio.everything"),
+    ] {
+        fs::write(&config, format!("[pc_audio]\n{wrong}\n")).unwrap();
+        let said = run(&["server"], 1);
+        assert!(said.contains(key), "{wrong}: {said}");
+    }
+}

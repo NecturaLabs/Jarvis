@@ -861,6 +861,34 @@ fn bad_or_partial_reads_and_old_servers_never_allow_deletion() {
 }
 
 #[test]
+fn a_page_among_the_artifacts_is_no_plain_file() {
+    let (server, worker) = serve(1, |_, r, s| {
+        assert_eq!(r.body["path"], "site/garden.html");
+        reply(s, json!({"path":"site/garden.html","size":4}));
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    for path in [
+        "artifacts/plans/garden.html",
+        "artifacts/plans/more/garden.HTM",
+    ] {
+        for overwrite in [false, true] {
+            let args = json!({"path":path,"content":"<p>x","overwrite":overwrite});
+            let said = g.execute("workspace_write", &args, &RUN);
+            assert_eq!(said["reason"], "blocked", "{said}");
+            assert_eq!(said["dispatched"], false);
+            let text = said["text"].as_str().unwrap();
+            assert!(
+                text.contains("artifact_update") && !text.contains("too old"),
+                "{text}"
+            );
+        }
+    }
+    let args = json!({"path":"site/garden.html","content":"<p>x"});
+    assert_eq!(g.execute("workspace_write", &args, &RUN)["ok"], true);
+    worker.join().unwrap();
+}
+
+#[test]
 fn conflict_consumes_the_read_and_bad_receipt_is_uncertain() {
     let (server, worker) = serve(3, |i, _, s| match i {
         0 => reply(
@@ -1296,6 +1324,19 @@ fn complete_decoded_preview_can_have_a_different_on_disk_size() {
 
 #[cfg(feature = "voice")]
 #[test]
+fn a_server_that_never_answers_holds_up_a_follow_up_only_briefly() {
+    // It takes the connection and says nothing. The caller's sound waits, and has room for 8.2 s.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", silent.local_addr().unwrap());
+    let (_state, gateway) = fixture(&server, FRESH);
+    let began = Instant::now();
+    let opened = gateway.voice_socket("/gateway/v1/listen?request=1", &RUN);
+    assert!(opened.is_err());
+    assert!(began.elapsed() < Duration::from_secs(4));
+}
+
+#[cfg(feature = "voice")]
+#[test]
 fn wake_connection_recovers_after_rejection_and_interrupted_burst() {
     use tokio_tungstenite::tungstenite::{Message, accept};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1698,5 +1739,108 @@ fn sites_are_found_by_title_and_changed_at_their_current_revision() {
     // An older server has no such route.
     let old = g.execute("site_list", &json!({}), &RUN);
     assert!(old["text"].as_str().unwrap().contains("Jarvis Web"));
+    worker.join().unwrap();
+}
+
+/// The texts are those of `contracts/texts.json`, as `tests/test_webchat_workspace_cli.py` has a
+/// server from before say them and `tests/test_webchat_front_gateway.py` one of today.
+#[test]
+fn a_report_that_a_server_refuses_says_what_to_do() {
+    use jarvis_contracts::TEXTS;
+    for (said, shown) in [
+        (
+            TEXTS.at("files").at("content"),
+            "server is too old to build reports",
+        ),
+        (TEXTS.at("artifacts").at("old_client"), "run jarvis update"),
+    ] {
+        let (server, worker) = serve(1, move |_, _, s| {
+            let body = json!({"error": said.words()}).to_string();
+            respond(s, 400, "Content-Type: application/json\r\n", body);
+        });
+        let (_state, mut g) = fixture(&server, FRESH);
+        let sections = json!([{"name":"Goal","icon":"goal","content":"A pond."}]);
+        let create = json!({"title":"Garden","category":"plans","kind":"plan","sections":sections});
+        let refused = g.execute("artifact_create", &create, &RUN);
+        assert_eq!(refused["ok"], false);
+        assert!(
+            refused["text"].as_str().unwrap().contains(shown),
+            "{refused}"
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn a_report_is_sent_and_shown_as_what_it_is_made_from() {
+    let path = "artifacts/plans/garden.html";
+    let sections = json!([{"name":"Goal","icon":"goal","content":"> A <b>pond</b>."}]);
+    let report = json!({"kind":"plan","title":"Garden","sections":sections});
+    let (sent, shown) = (report.clone(), report.to_string());
+    let (server, worker) = serve(3, move |i, r, s| match i {
+        0 => {
+            assert!(r.route.ends_with("/create"));
+            assert_eq!(r.body, json!({"path":path,"report":sent,"overwrite":false}));
+            reply(s, json!({"path":path,"size":27_000}))
+        }
+        1 => reply(
+            s,
+            json!({"path":path,"content":"<!doctype html>","report":sent,"revision":"a".repeat(64),
+                "truncated":true,"complete":false,"binary":false,"conditional_delete":true}),
+        ),
+        _ => {
+            assert!(r.route.ends_with("/update"));
+            assert_eq!(
+                r.body,
+                json!({"path":path,"revision":"a".repeat(64),"report":{"status":"Begun"}})
+            );
+            reply(s, json!({"path":path,"size":27_010}))
+        }
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let create = json!({"title":"Garden","category":"plans","kind":"plan","sections":sections});
+    assert_eq!(artifact_path(&create).unwrap(), path);
+    let made = g.execute("artifact_create", &create, &RUN);
+    assert_eq!(
+        made["text"],
+        format!("Saved artifact {path} (27000 bytes).")
+    );
+    let update = json!({"path":path,"status":"Begun"});
+    assert_eq!(g.execute("artifact_update", &update, &RUN)["ok"], false); // not read yet
+    let read = g.execute("workspace_read", &json!({"path":path}), &RUN);
+    assert_eq!(
+        (&read["text"], &read["truncated"]),
+        (&json!(shown), &json!(false))
+    );
+    assert_eq!(read["origin"], "file"); // text from outside, though our code wrote the page
+    assert_eq!(g.execute("artifact_update", &update, &RUN)["ok"], true);
+
+    // None of these leaves this computer.
+    for (name, args) in [
+        (
+            "artifact_create",
+            json!({"title":"x","category":"plans","kind":"plan","content":"<p>x"}),
+        ),
+        (
+            "artifact_create",
+            json!({"title":"x","category":"plans","kind":"plan"}),
+        ),
+        (
+            "artifact_create",
+            json!({"title":"x","category":"notes","kind":"markdown","content":"x","status":"y"}),
+        ),
+        (
+            "artifact_create",
+            json!({"title":"Garden","category":"plans","kind":"plan","sections":sections,"overwrite":true}),
+        ),
+        ("artifact_update", json!({"path":path,"content":"<p>x"})),
+        ("artifact_update", json!({"path":path})),
+        (
+            "artifact_update",
+            json!({"path":"artifacts/notes/a.md","content":"x","sections":[]}),
+        ),
+    ] {
+        assert_eq!(g.execute(name, &args, &RUN)["ok"], false, "{args}");
+    }
     worker.join().unwrap();
 }

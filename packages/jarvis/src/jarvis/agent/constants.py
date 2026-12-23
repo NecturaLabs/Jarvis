@@ -94,6 +94,7 @@ MODEL_DOWN = "My model isn't answering right now."
 MAINTENANCE: str = contract.TEXTS["service"]["maintenance"]
 REMOTE_MODEL_DOWN = "The remote model server isn't answering. Check the backend and connection."
 MODEL_MISSING = "My model's file is missing, so I can't answer. Is its drive mounted?"
+MODEL_OFF = "My model is turned off, so I can't answer. Run jarvisctl start to turn it on."
 CONTEXT_FULL = (
     "That didn't fit in what my model can read at once, so I made room by forgetting the oldest "
     "part of our conversation. Please ask again."

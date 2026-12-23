@@ -92,7 +92,10 @@
   },
   "artifacts": {
     "none": "This artifact could not be found.",
-    "create": "Provide title, category, kind, and content.",
+    "create": "Give a title, a category, the content, and the kind markdown or code.",
+    "page": "A web page among the artifacts can only be a report or plan: artifact_create builds one, and artifact_update changes it. Write any other page outside artifacts/ and host it as a Site.",
+    "old_client": "This jarvis client is too old for reports and plans, so nothing was saved. Tell the user to run jarvis update and ask again. Do not save the page in another way or under another name.",
+    "not_built": "This page is not a report or plan as Jarvis built it, so it cannot be changed here. Make a report or plan with artifact_create, or host the page as a Site.",
     "save": "Choose an artifact to save.",
     "delete": "Choose an artifact to delete.",
     "path": "Choose a valid artifact path.",
@@ -109,6 +112,7 @@
     "provider": "Use google or discord as the share provider.",
     "not_found": "Artifact not found.",
     "no_text": "This artifact cannot be previewed.",
+    "unbuilt": "This page cannot be shown right now. Try again later.",
     "sign_in": "Sign in to view this artifact."
   },
   "run": {
@@ -145,15 +149,30 @@
   "edit": {
     "repeats_file": "Content repeats the surrounding file. Send only the replacement for find."
   },
+  "private_file": {
+    "link": "{path} must not be a symbolic link",
+    "kind": "{path} must be a regular file of your own",
+    "open": "{path} must be private (chmod 600)",
+    "text": "{path} is not text"
+  },
   "memory_file": {
     "folder": "the memory folder is not a folder of the owner's own",
     "link": "the memory file is a link, which Jarvis does not follow",
     "owner": "the memory file is not a file of the owner's own",
     "private": "the memory file is not private (others can read it)",
-    "newer": "the memory file was written by a newer Jarvis"
+    "newer": "the memory file was written by a newer Jarvis",
+    "swapped": "the memory file changed while it was opened, so it is not used",
+    "gone": "the memory file went away as it was made",
+    "journal": "the memory file is in a journal mode Jarvis does not use ({mode})",
+    "copy": "a copy from before is still in {name}, which could not be deleted",
+    "foreign": "{name} is not a copy that Jarvis made, so it was left alone and may still hold this"
   },
   "memory": {
-    "credential": "it holds a key, a token or a password in an address"
+    "credential": "it holds a key, a token or a password in an address",
+    "long_key": "it holds a long key or code",
+    "card": "it holds a card number",
+    "too_long": "a memory takes at most {characters} characters",
+    "no_words": "a memory needs some words"
   },
   "settings": {
     "newer": "schema_version {version} was written by a newer Jarvis (this one reads up to {newest}); update Jarvis or restore the backup kept beside the file"

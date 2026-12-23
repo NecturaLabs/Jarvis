@@ -572,6 +572,11 @@ mod tests {
         let asked = Stop::asked_by(Arc::new(theirs.into()));
         assert!(goes(&asked.another(), later, long));
         drop(asker);
+        // A child that another test starts holds a copy of it until it is its own program.
+        let began = Instant::now();
+        while !asked.is_set() && began.elapsed() < long {
+            thread::sleep(Duration::from_millis(1));
+        }
         assert!(!goes(&asked, later, long));
         assert!(!goes(&asked.another(), later, long));
     }

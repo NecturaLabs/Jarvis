@@ -32,7 +32,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `redact.py`
 
-**Owns.** `redact` and `redact_value`: mask what looks like a secret in what Jarvis keeps and shows, each as `[redacted]`: private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's login, what follows `password=` and the like, and a field with such a name. No part of a key stays: the audit log tells which one it was by the tool that ran and what it read. The patterns are in `contracts/masks.json`; `cli-rs/secrets` holds the same rule for the Rust programs, and `contracts/cases/masks.json` holds both to the same answers.
+**Owns.** `redact` and `redact_value`: mask what looks like a secret in what Jarvis keeps and shows, each as `[redacted]`: private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's login, what follows `password=` and the like, and a field with such a name. No part of a key stays: the audit log tells which one it was by the tool that ran and what it read. The patterns are in `contracts/masks.json`; `cli-rs/secrets` holds the same rule for the Rust programs, and `contracts/cases/masks.json` holds both to the same answers. The audit log is shared the same way: `audit.py` and `cli-rs/local/src/auditlog.rs`, by `contracts/audit.json` and its cases.
 
 **Must not.** Mask what the model reads.
 
@@ -343,5 +343,5 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
   `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
-- each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
+- each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/gateway_reports.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
 - the terminal client, with its credentials, folder trust and approvals: `cli-rs/`.

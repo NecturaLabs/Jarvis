@@ -17,7 +17,7 @@ use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 use crate::{
     facts::{FILES, refused},
     failed::Failed,
-    names::{Pattern, folded, text},
+    names::{Pattern, folded, one_form, text},
     path::real,
 };
 
@@ -84,7 +84,7 @@ pub fn inside(path: &Path, folders: &[PathBuf]) -> bool {
 
 fn any_named(path: &Path, patterns: &[Pattern]) -> bool {
     path.iter().any(|name| {
-        let name = folded(&text(name));
+        let name = folded(&one_form(&text(name)));
         patterns.iter().any(|pattern| pattern.matches(&name))
     })
 }
@@ -159,13 +159,17 @@ impl Boundary {
             return true;
         }
         let below = self.below(path);
-        let own: Vec<_> = self.deny.iter().map(|name| Pattern::folded(name)).collect();
+        let own = self
+            .deny
+            .iter()
+            .map(|name| Pattern::folded(&one_form(name)));
+        let own: Vec<_> = own.collect();
         if any_named(below, &own) || (!self.opens_every_name && any_named(below, &SECRET)) {
             return true;
         }
         let denied = |pattern: &String| {
             start(path, Path::new(pattern).iter().count())
-                .is_some_and(|start| Pattern::new(pattern).matches(&start))
+                .is_some_and(|start| Pattern::new(&one_form(pattern)).matches(&one_form(&start)))
         };
         self.deny_paths.iter().any(denied)
             || (path.starts_with(&self.home)

@@ -9,23 +9,27 @@ limit.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qs
 
-from jarvis import contract
+from jarvis import config, contract
 from jarvis.artifacts import (
     ARTIFACTS_DIR,
     CATEGORIES,
-    KINDS,
     MAX_ARTIFACT_BYTES,
+    TYPED,
     artifact_extension,
     artifact_kind,
+    as_shown,
     slugify,
     validate_artifact_path,
 )
+from jarvis.operations import OperationError
+from jarvis_host.reports import BuiltReports
 from jarvis_host.webchat import artifact_document, workspace_api
 from jarvis_host.webchat.artifact_store import (
     ARTIFACT_ID,
@@ -55,6 +59,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from jarvis.artifacts import Reports
     from jarvis_host.webchat.auth import AuthStore, Identity
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.server import Site
@@ -107,6 +112,67 @@ def _query_one(query: str, name: str) -> str:
     return values[0] if len(values) == 1 else ""
 
 
+def builder() -> Reports:
+    """Return what writes the pages of reports and plans."""
+    return BuiltReports.of(config.load().tools)
+
+
+def _as_shown(store: ArtifactStore, mount: Path, rel: str, text: str) -> tuple[str, str]:
+    """Return what the artifact `rel` is and what is sent of it, for the `text` just read there."""
+    if (kind := artifact_kind(rel)) != "html":
+        return kind, text
+    # Its time is taken after its text: a file put there in between is later, never earlier.
+    earlier = changed_at(mount, rel) < store.since()
+    return as_shown(rel, text, builder(), earlier=earlier)
+
+
+def _opened(  # ruff: ignore[too-many-parameters] - what it has to be, keyword-only
+    store: ArtifactStore,
+    mount: Path,
+    rel: str,
+    *,
+    share: ArtifactShare | None = None,
+    revision: str | None = None,
+    refuse: Callable[[int], workspace_api.Answer | None] = lambda _size: None,
+) -> tuple[str, str, int] | workspace_api.Answer | None:
+    """Read an artifact: what it is, what is sent of it and what that counts, None without one.
+
+    The larger counts, its file or what is sent: a page is built anew from what the file holds.
+
+    It has to be what was approved for `share`, and still the `revision`, when those are given.
+    `refuse` is asked with the size of a page before that is built.
+    """
+    try:
+        _, raw = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES, revision=revision)
+        if share and share.mode != "private" and not store.matches_content(share, raw):
+            return None
+        text = raw.decode("utf-8")
+        if artifact_kind(rel) == "html" and (refused := refuse(len(raw))):
+            return refused
+        kind, shown = _as_shown(store, mount, rel, text)
+        return kind, shown, max(len(raw), len(shown.encode("utf-8")))
+    except WorkspaceStaleError:
+        status, words = HTTPStatus.CONFLICT, "changed"
+    except UnicodeDecodeError:
+        status, words = HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "no_text"
+    except OperationError:  # what builds pages is not there
+        status, words = HTTPStatus.SERVICE_UNAVAILABLE, "unbuilt"
+    except WorkspaceTooLargeError, ValueError, OSError:
+        return None
+    return workspace_api.Answer.error(status, TEXTS[words])
+
+
+def _kind(store: ArtifactStore, mount: Path, rel: str) -> str:
+    """Return what the artifact `rel` is, or by its name alone when nothing can tell."""
+    kind = artifact_kind(rel)
+    if kind != "html":
+        return kind
+    found = _opened(store, mount, rel)
+    if isinstance(found, tuple):
+        return found[0]
+    return kind if found and found.status == HTTPStatus.SERVICE_UNAVAILABLE else "code"
+
+
 def list_artifacts(chat: ChatService, store: ArtifactStore, profile: str) -> workspace_api.Answer:
     """List every saved file under `artifacts/<category>/` with its sharing metadata."""
     mount = _mount(chat, profile)
@@ -136,13 +202,23 @@ def list_artifacts(chat: ChatService, store: ArtifactStore, profile: str) -> wor
                     "path": rel,
                     "category": category,
                     "name": entry["name"],
-                    "kind": artifact_kind(rel),
+                    "kind": _kind(store, mount, rel),
                     "size": entry["size"],
                     "mtime": entry["mtime"],
                     "share": share.entry(),
                 }
             )
     return workspace_api.Answer(HTTPStatus.OK, {"artifacts": items})
+
+
+def _with_share(
+    chat: ChatService, store: ArtifactStore, file: dict[str, object], share: ArtifactShare
+) -> workspace_api.Answer:
+    """Answer with a file and what it is as an artifact. What was done to it stays done."""
+    mount = _mount(chat, share.profile)
+    is_there = not isinstance(mount, workspace_api.Answer)
+    kind = _kind(store, mount, share.path) if is_there else artifact_kind(share.path)
+    return workspace_api.Answer(HTTPStatus.OK, {**file, "kind": kind, "share": share.entry()})
 
 
 def read_artifact(
@@ -163,11 +239,7 @@ def read_artifact(
     )
     if answer.status != HTTPStatus.OK or answer.body is None:
         return answer
-    share = store.ensure(profile, rel)
-    return workspace_api.Answer(
-        HTTPStatus.OK,
-        {**answer.body, "kind": artifact_kind(rel), "share": share.entry()},
-    )
+    return _with_share(chat, store, answer.body, store.ensure(profile, rel))
 
 
 def create_artifact(
@@ -188,7 +260,7 @@ def create_artifact(
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create"])
     if (
         category not in CATEGORIES
-        or kind not in KINDS
+        or kind not in TYPED
         or not isinstance(language, str)
         or not isinstance(overwrite, bool)
     ):
@@ -209,10 +281,7 @@ def create_artifact(
         return answer
     store.remove(profile, rel)
     share = store.ensure(profile, rel, title=title.strip())
-    return workspace_api.Answer(
-        HTTPStatus.OK,
-        {**answer.body, "kind": artifact_kind(rel), "share": share.entry()},
-    )
+    return _with_share(chat, store, answer.body, share)
 
 
 def save_artifact(
@@ -236,10 +305,7 @@ def save_artifact(
     if answer.status != HTTPStatus.OK or answer.body is None:
         return answer
     share = store.set_share(profile, rel, mode="private")
-    return workspace_api.Answer(
-        HTTPStatus.OK,
-        {**answer.body, "kind": artifact_kind(rel), "share": share.entry()},
-    )
+    return _with_share(chat, store, answer.body, share)
 
 
 def delete_artifact(
@@ -363,7 +429,7 @@ def _may_view(
 
 
 def _is_as_approved(ctx: SharedContext, share: ArtifactShare) -> bool:
-    """Say whether the file of `share` surely is what was approved, without reading it."""
+    """Say whether the file of `share` surely is what was approved, by its time alone."""
     mount = _mount(ctx.chat, share.profile)
     if isinstance(mount, workspace_api.Answer):
         return False
@@ -375,26 +441,26 @@ def _is_as_approved(ctx: SharedContext, share: ArtifactShare) -> bool:
 
 
 def _read_shared_content(
-    ctx: SharedContext, share: ArtifactShare
-) -> tuple[str, workspace_api.Answer | None]:
-    """Read what was approved. It counts as the owner's transfer."""
+    ctx: SharedContext, share: ArtifactShare, *, for_frame: bool = False
+) -> tuple[str, str] | workspace_api.Answer:
+    """Read what was approved: what it is, and what is sent of it.
+
+    It counts as the owner's transfer, but not `for_frame`: then its document counts.
+    """
     mount = _mount(ctx.chat, share.profile)
     if isinstance(mount, workspace_api.Answer):
-        return "", mount
-    try:
-        _, raw = download_file(mount, share.path, max_bytes=MAX_ARTIFACT_BYTES)
-    except WorkspaceTooLargeError, ValueError, OSError:
-        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
-    if share.mode != "private" and not ctx.store.matches_content(share, raw):
-        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
+        return mount
     meter = workspace_api.Meter(ctx.usage, source="web")
-    if refused := meter.charge(share.profile, "download", len(raw)):
-        return "", refused
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return "", workspace_api.Answer.error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, TEXTS["no_text"])
-    return text, None
+    refuse = functools.partial(meter.charge, share.profile, "download", count=False)
+    found = _opened(ctx.store, mount, share.path, share=share, refuse=refuse)
+    if not isinstance(found, tuple):
+        return found or workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
+    kind, text, size = found
+    if not (for_frame and kind == "html") and (
+        refused := meter.charge(share.profile, "download", size)
+    ):
+        return refused
+    return kind, text
 
 
 def view_shared_page(
@@ -420,12 +486,10 @@ def view_shared_page(
         return ViewReply(
             HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", TEXTS["not_found"].encode()
         )
-    kind = artifact_kind(share.path)
-    text, err = "", None
-    if kind != "html" or not _is_as_approved(ctx, share):  # HTML is read for its frame
-        text, err = _read_shared_content(ctx, share)
-    if err is not None:
-        return _plainly(err)
+    found = _read_shared_content(ctx, share, for_frame=_is_as_approved(ctx, share))
+    if isinstance(found, workspace_api.Answer):
+        return _plainly(found)
+    kind, text = found
     page = render_artifact_page(
         share, kind=kind, content=text, viewer=viewer if web_user is None else None
     )
@@ -460,9 +524,13 @@ def view_shared_document(
     ):
         none = workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
         return _plainly(none, headers)
-    text, err = _read_shared_content(ctx, share)
-    if err is not None:
-        return _plainly(err, headers)
+    found = _read_shared_content(ctx, share)
+    if isinstance(found, workspace_api.Answer):
+        return _plainly(found, headers)
+    kind, text = found
+    if kind != "html":
+        none = workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
+        return _plainly(none, headers)
     sent = artifact_document.closed(text)
     return ViewReply(HTTPStatus.OK, artifact_document.HTML, sent, extra=headers)
 
@@ -470,31 +538,28 @@ def view_shared_document(
 def _own_html(site: Site, profile: str, query: str) -> str | workspace_api.Answer:
     """Read one of the account's own HTML artifacts, as it is or as the `revision` asked for."""
     rel = _query_one(query, "path")
+    none = workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["none"])
     try:
         validate_artifact_path(rel)
         kind = artifact_kind(rel)
     except ValueError:
         kind = ""
     if kind != "html":
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["none"])
+        return none
     mount = _mount(site.chat, profile)
     if isinstance(mount, workspace_api.Answer):
         return mount
     revision = _query_one(query, "revision") or None
-    status, words = HTTPStatus.NOT_FOUND, workspace_api.TEXTS["unreadable"]
-    try:
-        _, raw = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES, revision=revision)
-        text = raw.decode("utf-8")
-    except WorkspaceStaleError:
-        status, words = HTTPStatus.CONFLICT, TEXTS["changed"]
-    except UnicodeDecodeError:
-        status, words = HTTPStatus.UNSUPPORTED_MEDIA_TYPE, TEXTS["no_text"]
-    except WorkspaceTooLargeError, ValueError, OSError:
-        pass
-    else:
-        refused = workspace_api.Meter(site.usage_store()).charge(profile, "download", len(raw))
-        return refused or text
-    return workspace_api.Answer.error(status, words)
+    meter = workspace_api.Meter(site.usage_store())
+    refuse = functools.partial(meter.charge, profile, "download", count=False)
+    found = _opened(site.artifact_store(), mount, rel, revision=revision, refuse=refuse)
+    if not isinstance(found, tuple):
+        unreadable = workspace_api.TEXTS["unreadable"]
+        return found or workspace_api.Answer.error(HTTPStatus.NOT_FOUND, unreadable)
+    kind, text, size = found
+    if kind != "html":
+        return none
+    return meter.charge(profile, "download", size) or text
 
 
 def preview(site: Site, profile: str, query: str, *, framed: bool) -> ViewReply:
@@ -532,16 +597,17 @@ def view_shared_json(
                 },
             )
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
-    text, err = _read_shared_content(ctx, share)
-    if err is not None:
-        return err
+    found = _read_shared_content(ctx, share)
+    if isinstance(found, workspace_api.Answer):
+        return found
+    kind, text = found
     return workspace_api.Answer(
         HTTPStatus.OK,
         {
             "id": share.id,
             "title": share.title or share.path.rsplit("/", 1)[-1],
             "path": share.path,
-            "kind": artifact_kind(share.path),
+            "kind": kind,
             "content": text,
             "read_only": True,
         },

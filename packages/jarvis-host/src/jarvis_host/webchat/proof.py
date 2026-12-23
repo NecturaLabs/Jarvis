@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis import contract, paths
-from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES, PAGE_REFUSED, artifact_kind
 from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -25,6 +25,7 @@ from jarvis.operations import (
     Result,
     UncertainOutcomeError,
     current_request,
+    reached,
 )
 from jarvis.policy import Origin, action_hash
 from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
@@ -36,7 +37,6 @@ from jarvis_host.webchat.edits import (
     MAX_COPIES,
     Edits,
     ReviewRequiredError,
-    fully_delivered,
     scan,
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
@@ -111,6 +111,17 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
 # The permission check could not finish (cut off, timed out, malformed or failed). It then holds
 # nothing back, and never stands for a wish to publish (ADR 0067).
 UNFINISHED = "UNFINISHED"
+SCOPE_LIMITS = ("no_commands", "no_changes")
+# What an earlier check of this request found that still holds when the next one does not finish.
+SCOPE_KEPT = (
+    *SCOPE_LIMITS,
+    "only_project",
+    "project",
+    "referenced_project",
+    "named_file",
+    "constraints",
+    "goal",
+)
 _CHANGES = frozenset({"CHANGE", "FILES", "SHELL", UNFINISHED})
 WRITERS: frozenset[str] = frozenset(contract.CHOICES["web_writers"])
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
@@ -517,11 +528,7 @@ class Proof:
             self._save()
         code = entry.get("outcome")
         if event in {"steer", "steered"}:
-            self._parts = None
-            self.generation += 1
-            with self._search_lock:
-                self._search_failures = {}
-            self.task.clear()
+            self._words_added()
         if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
             # A truncated proposal has no action. A truncated result follows dispatch.
             if entry.get("op") == "read_file" and (
@@ -530,6 +537,15 @@ class Proof:
                 self.record.inspected_file = True
             counts = self.record.counters
             counts[code] = counts.get(code, 0) + 1
+
+    def _words_added(self) -> None:
+        """Ask again what the user's words allow. What they ruled out holds until that is known."""
+        self._parts = None
+        self.generation += 1
+        with self._search_lock:
+            self._search_failures = {}
+        for grant in self.task.keys() - set(SCOPE_KEPT):
+            del self.task[grant]
 
     def guidance(self) -> str:
         """Only host-owned labels may join the instructions."""
@@ -640,6 +656,8 @@ class Proof:
             return op
         if op.name == "browser_screenshot":
             op = replace(op, refresh=self._refresh_capture)
+        if op.name == "artifact_list":
+            return replace(op, run=partial(self.edits.show, op), concurrent=False)
         return self._guard(op, inventory=inventory)
 
     def _guard(self, op: Operation, *, inventory: bool) -> Operation:
@@ -679,18 +697,20 @@ class Proof:
             desc = op.description
             if op.name == "artifact_create":
                 props.pop("overwrite", None)
-                desc = (
-                    "Save a requested artifact. Use workspace files for sites and chat for "
-                    "descriptions."
-                )
+                desc += " Only on request: a description or idea belongs in chat."
             else:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
-                desc += " Read all parts. Inspect removals and return the review code."
+                desc += (
+                    " Show it first (artifact_list). For a file, inspect removals and return the "
+                    "review code."
+                    if op.name == "artifact_update"
+                    else " Read all parts. Inspect removals and return the review code."
+                )
             if op.name.startswith("artifact_"):
                 props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
                 props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
                 props["more"] = {"type": "boolean"}
-                desc += " 256 KiB UTF-8. Start part=1, same target, more=true until last."
+                desc += " Content may come in parts: part=1 first, more=true until last."
             if op.name == "write_file":
                 desc = (
                     "New file: create (default). For a change, read the passage and use mode=edit "
@@ -814,8 +834,10 @@ class Proof:
         )
         inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
         artifact = name.startswith("artifact_") or target.is_relative_to(
-            self.edits.root / "artifacts"
+            self.edits.root / ARTIFACTS_DIR
         )
+        if name == "write_file" and artifact and artifact_kind(target.name) == "html":
+            raise OperationRefusedError(PAGE_REFUSED, category="target")
         if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
                 "The site request did not include a separate artifact. Reply in chat.",
@@ -1314,7 +1336,7 @@ class Proof:
         def delivered(body: str) -> None:
             if result.delivered:
                 result.delivered(body)
-            if not check.revision or not fully_delivered(result, body):
+            if not check.revision or not reached(result, body):
                 return
             if result.truncated and (name != "run_command" or result.exit_code != 0):
                 return

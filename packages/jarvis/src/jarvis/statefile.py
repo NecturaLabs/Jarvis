@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import contract
 from jarvis.jsonutil import obj
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, fchmod_if_supported
 from jarvis.secretfile import read_private, write_private
@@ -40,9 +41,9 @@ log = logging.getLogger(__name__)
 
 MAX_BYTES = 32 * 1024 * 1024  # a state file larger than this is not Jarvis's own
 KEPT_BAD = 3  # the set-aside copies kept for each file, newest first
-BAD_MARK = ".bad-"
-# What releases before `.bad-` added to a file they set aside.
-EARLIER_MARKS = (".unreadable-", ".damaged")
+# What is added to the name of a file that is set aside, now and by releases before.
+MARKS: tuple[str, ...] = tuple(contract.kept()["set_aside"])
+BAD_MARK = MARKS[0]
 
 type Step = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -60,8 +61,7 @@ class NewerStateError(ValueError):
 def set_aside_copies(path: Path) -> list[Path]:
     """Return the copies of the file at `path` that were set aside, now or by an earlier release."""
     name = glob.escape(path.name)
-    marks = (BAD_MARK, *EARLIER_MARKS)
-    return sorted(copy for mark in marks for copy in path.parent.glob(f"{name}{mark}*"))
+    return sorted(copy for mark in MARKS for copy in path.parent.glob(f"{name}{mark}*"))
 
 
 def _narrow(path: Path) -> None:
