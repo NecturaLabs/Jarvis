@@ -520,6 +520,18 @@ class _Units:
     def active(self) -> bool:
         return self.running
 
+    @staticmethod
+    def turned_off() -> bool:
+        return False
+
+    @staticmethod
+    def stopping() -> bool:
+        return False
+
+    @staticmethod
+    def silent() -> bool:
+        return False
+
     def restart(self) -> bool:
         self.restarts += 1
         return True

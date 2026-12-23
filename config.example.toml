@@ -376,9 +376,10 @@ read_first = 0  # results a search reads when the call does not say (up to 3)
 # (`media`), your files (`pc`), the lists of windows and programs (`desktop`), long-term memory and the search of
 # earlier sessions (`memory`), shell commands (`commands`), running programs (`processes`), reminders (`schedule`),
 # sums (`calculate`), what Jarvis saves as `artifacts`, the `documents` of Jarvis Web's accounts, the `guides` the
-# model reads and what Jarvis says `about` itself: "rust" for the program built in host-rs/, with Python where there
-# is none, or "python" alone (docs/configuration.md). `gate` decides whether a tool call may run: "python", or
-# "compare" to ask Rust as well and log where it would decide otherwise. `program` names another build.
+# model reads, what Jarvis says `about` itself and the model's own changes of mode and profile (`switching`): "rust"
+# for the program built in host-rs/, with Python where there is none, or "python" alone (docs/configuration.md).
+# `gate` decides whether a tool call may run: "python", or "compare" to ask Rust as well and log where it would
+# decide otherwise. `program` names another build.
 [tools]
 web = "rust"
 web_answers = "python"
@@ -395,6 +396,7 @@ calculate = "rust"
 schedule = "rust"
 gate = "python"
 guides = "rust"
+switching = "python"
 about = "rust"
 program = ""
 

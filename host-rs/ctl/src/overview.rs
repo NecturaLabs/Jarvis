@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use jarvis_services::{Mode, Place, Strata, systemd::Systemd};
+use jarvis_services::{Mode, Place, Strata, server::Server, systemd::Systemd};
 use jarvis_settings::words::strip;
 use serde_json::{Map, Value};
 
@@ -15,8 +15,7 @@ use crate::{
     door::Answer,
     journal,
     line::{LINE, filled},
-    logs, private, profile,
-    strata::Server,
+    logs, private,
 };
 
 pub const DAY: f64 = 86_400.0;
@@ -51,7 +50,7 @@ pub fn answer(settings: &Map<String, Value>, place: &Place) -> Option<Answer> {
     let mut lines = vec![
         said("services", &services) + &model,
         said("pc_audio", &[("summary", &audio)]),
-        login(&Path::new(&profile::live_state(place)).join("spotify-token.json"))?,
+        login(&Path::new(&place.live_state()).join("spotify-token.json"))?,
         said("help", &[]),
     ];
     if voice != "active" {

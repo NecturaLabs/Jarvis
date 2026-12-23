@@ -5,6 +5,7 @@
 
 use std::{fs, io, os::unix::fs::PermissionsExt as _, path::Path};
 
+use jarvis_program::log::{Event, Level};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 
@@ -37,11 +38,15 @@ impl StateFile {
         match self.found() {
             Found::State(state) => Some(state),
             Found::Unusable => {
-                // One that cannot be moved stays, and `write` says so.
+                // One that cannot be moved stays, and `write` says so, too.
                 let _ = self.set_aside();
                 None
             }
-            Found::Nothing | Found::Unread => None,
+            Found::Unread => {
+                self.note("A state file could not be read, so it is not used", None);
+                None
+            }
+            Found::Nothing => None,
         }
     }
 
@@ -93,7 +98,33 @@ impl StateFile {
         }
     }
 
+    /// Writes to the log what became of a file that cannot be used.
+    fn note(&self, what: &'static str, why: Option<&io::Error>) {
+        let name = Path::new(&self.path).file_name().unwrap_or_default();
+        let mut event = Event::new(Level::Warning, "services.state_unused", what);
+        event = event.code("file", name.to_string_lossy());
+        if let Some(why) = why {
+            event = event.error(format!("{:?}", why.kind()));
+        }
+        event.write();
+    }
+
     fn set_aside(&self) -> io::Result<()> {
+        let moved = self.moved_aside();
+        match &moved {
+            Ok(()) => self.note(
+                "A state file could not be used, so it was kept under another name",
+                None,
+            ),
+            Err(why) => self.note(
+                "A state file could not be used, nor be kept under another name",
+                Some(why),
+            ),
+        }
+        moved
+    }
+
+    fn moved_aside(&self) -> io::Result<()> {
         let path = Path::new(&self.path);
         if fs::symlink_metadata(path)?.is_dir() {
             return Err(io::ErrorKind::IsADirectory.into());

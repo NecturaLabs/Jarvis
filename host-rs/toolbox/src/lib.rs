@@ -69,6 +69,7 @@ mod answer;
 mod documents;
 pub mod lookups;
 mod memory;
+pub mod switching;
 #[cfg(test)]
 mod tests;
 
@@ -158,13 +159,22 @@ pub fn helped() -> Option<ExitCode> {
 }
 
 /// Who a call is made for. It is asked back while the call runs: whether a redirect may be followed, what
-/// is said in a piece of sound, how names sound, whether a new login may be saved, what a look-up needs.
+/// is said in a piece of sound, how names sound, whether a new login may be saved, what a look-up needs,
+/// whether a switch may go on.
 pub trait Caller:
-    Gate + jarvis_tools_media::Caller + jarvis_tools_spotify::Caller + lookups::Caller
+    Gate
+    + jarvis_tools_media::Caller
+    + jarvis_tools_spotify::Caller
+    + lookups::Caller
+    + switching::Caller
 {
 }
-impl<T: Gate + jarvis_tools_media::Caller + jarvis_tools_spotify::Caller + lookups::Caller> Caller
-    for T
+impl<T> Caller for T where
+    T: Gate
+        + jarvis_tools_media::Caller
+        + jarvis_tools_spotify::Caller
+        + lookups::Caller
+        + switching::Caller
 {
 }
 

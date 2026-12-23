@@ -91,7 +91,7 @@ fn all(values: &Map<String, Value>, place: &Place) -> Option<(Vec<Tool>, Option<
 /// What `jarvisctl tools` answers, or `None` for Python.
 pub fn answer(asked: &Asked, agent: bool, mut settings: Settings, place: &Place) -> Option<Answer> {
     let (name, setting) = (asked.value("name"), asked.value("setting"));
-    let call = |settings: &Settings| Call::of(asked, agent, settings, place);
+    let call = |settings: &Settings| Call::new(asked, agent, &settings.notes, place);
     let answer = if name.is_some() && setting.is_none() {
         change::tool_how(call(&settings)?)
     } else {

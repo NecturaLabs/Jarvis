@@ -10,7 +10,7 @@ use std::{
 };
 
 use jarvis_program::pyjson;
-use jarvis_services::{Mode, Place, Strata};
+use jarvis_services::{Mode, Place, Strata, server::Server};
 use jarvis_settings::{folders::Folders, parse};
 use jarvis_system::service;
 use serde_json::{Map, Value};
@@ -18,7 +18,6 @@ use serde_json::{Map, Value};
 use crate::{
     line::{Asked, LINE},
     performance, profile,
-    strata::Server,
 };
 
 /// How long the whole answer may take here. It takes milliseconds. Python then asks once more, and
@@ -67,7 +66,7 @@ pub fn answer(
     }
     let mut lines = String::new();
     if asked.has("--performance") {
-        let measured = performance::snapshot(&server()?.measured()?);
+        let measured = performance::snapshot(&server()?.measured().filter(performance::is_plain)?);
         lines = performance::lines(&measured);
         shown.insert("performance".into(), measured.into());
     }

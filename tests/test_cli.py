@@ -2727,7 +2727,12 @@ def test_startup_checks_for_expired_coding_mode_before_warming_the_model(
         assert warmed_during_check == [False]
         run.handlers[signal.SIGTERM](signal.SIGTERM, None)
 
-    _cmd_run(monkeypatch, body, run=run, switcher=SimpleNamespace(back_if_idle=back_if_idle))
+    _cmd_run(
+        monkeypatch,
+        body,
+        run=run,
+        switcher=SimpleNamespace(back_if_idle=back_if_idle, mend_when_due=lambda: None),
+    )
 
 
 def test_a_loop_failure_after_a_stop_ends_the_run_cleanly(

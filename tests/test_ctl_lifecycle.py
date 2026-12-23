@@ -77,8 +77,13 @@ def _files(home: Path) -> dict[str, object]:
                 found[name] = ("folder", rights)
             elif path.name == "audit.jsonl" and path.read_text("utf-8").startswith("{"):
                 lines = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+                # `credit` is what the server's unit holds just now, which goes up and down.
                 kept = [
-                    {k: v for k, v in line.items() if k not in {"ts", "available", "credit"}}
+                    {
+                        k: v > 0 if k == "credit" else v
+                        for k, v in line.items()
+                        if k not in {"ts", "available"}
+                    }
                     for line in lines
                 ]
                 found[name] = (kept, rights)
