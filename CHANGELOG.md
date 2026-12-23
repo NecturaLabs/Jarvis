@@ -1392,6 +1392,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   server that nobody has started since login.
 - Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
   Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
+- Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
+  long as it ran.
 - `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it
   does for `[agent] engine_program`.
 - With the Rust engine, look-ups that begin together are all decided and logged before the first one runs, for the voice
