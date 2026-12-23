@@ -380,7 +380,10 @@ def test_cases_are_chosen_by_channel_id_group_and_set() -> None:
     assert {c.kind for c in router_bench.select(cases, channel="chat", kind="spoken")} == {"spoken"}
     # What the voice has no tools for keeps its cases when the chat channel goes.
     web = {c.id for c in router_bench.select(cases, channel="web")}
-    assert {c.id for c in chat} - {c.id for c in voice} <= web
+    # Jarvis Web may not click or type on a public page, only on a preview.
+    public = {"browser_click_sign_in", "browser_type_search", "browser_add_to_cart"}
+    assert {c.id for c in chat} - {c.id for c in voice} - public <= web
+    assert not public & web
 
 
 # --- matching and scoring -----------------------------------------------------------------
