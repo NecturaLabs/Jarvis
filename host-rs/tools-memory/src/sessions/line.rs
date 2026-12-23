@@ -259,6 +259,7 @@ fn words(bytes: &[u8], at: usize) -> Option<usize> {
     }
     let mut at = at + 1;
     loop {
+        at += plain_ones(&bytes[at..]);
         at += match bytes.get(at)? {
             b'"' => return Some(at + 1),
             b'\\' => match bytes.get(at + 1)? {
@@ -270,6 +271,26 @@ fn words(bytes: &[u8], at: usize) -> Option<usize> {
             _ => 1,
         };
     }
+}
+
+/// How many bytes a text goes on without a quote, a backslash or a control character, or fewer when it
+/// ends soon. It looks at eight at a time: nearly all of a transcript is such text, read several times.
+fn plain_ones(bytes: &[u8]) -> usize {
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    const HIGH: u64 = ONES << 7;
+    // The high bit of each byte that is less than `most`. A wrong one can only follow a right one.
+    let below = |bytes: u64, most: u8| bytes.wrapping_sub(ONES * u64::from(most)) & !bytes & HIGH;
+    let is = |bytes: u64, byte: u8| below(bytes ^ (ONES * u64::from(byte)), 1);
+    let mut plain = 0;
+    for eight in bytes.as_chunks::<8>().0 {
+        let eight = u64::from_le_bytes(*eight);
+        let found = below(eight, b' ') | is(eight, b'"') | is(eight, b'\\');
+        if found != 0 {
+            return plain + found.trailing_zeros() as usize / 8;
+        }
+        plain += 8;
+    }
+    plain
 }
 
 /// Where the number, the yes or no or the nothing that begins at `at` ends.

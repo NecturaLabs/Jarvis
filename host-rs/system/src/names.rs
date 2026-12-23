@@ -22,11 +22,23 @@ pub fn one_form(text: &str) -> String {
 
 /// `str.casefold`.
 pub fn folded(text: &str) -> String {
-    if text.is_ascii() {
-        text.to_ascii_lowercase()
-    } else {
-        caseless::default_case_fold_str(text)
+    let mut folded = String::with_capacity(text.len());
+    let mut rest = text;
+    // Each letter is folded by itself, so only the few that are not ASCII go the slow way.
+    while !rest.is_empty() {
+        let plain = rest.bytes().position(|byte| !byte.is_ascii());
+        let (plain, after) = rest.split_at(plain.unwrap_or(rest.len()));
+        let start = folded.len();
+        folded.push_str(plain);
+        folded[start..].make_ascii_lowercase();
+        let other = after.bytes().position(|byte| byte.is_ascii());
+        let (other, after) = after.split_at(other.unwrap_or(after.len()));
+        if !other.is_empty() {
+            folded.push_str(&caseless::default_case_fold_str(other));
+        }
+        rest = after;
     }
+    folded
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,4 +182,24 @@ fn set(written: &[char]) -> Part {
         }
     }
     Part::Set { not, ranges }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_folded_as_each_of_its_letters_is() {
+        for (text, fold) in [
+            ("", ""),
+            ("Heron", "heron"),
+            ("Fluß, STRASSE", "fluss, strasse"),
+            ("ß", "ss"),
+            ("İ I ı", "i\u{307} i ı"),
+            ("ΣΊΣΥΦΟΣ ﬁSH", "σίσυφοσ fish"),
+        ] {
+            assert_eq!(folded(text), fold);
+            assert_eq!(folded(text), caseless::default_case_fold_str(text));
+        }
+    }
 }

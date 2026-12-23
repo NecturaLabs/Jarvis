@@ -213,3 +213,18 @@ fn the_last_of_a_repeated_name_counts() {
     assert_eq!(a.unwrap().items().len(), 2);
     assert!(b.unwrap().is("a") && c.is_none());
 }
+
+/// The end of a text is found wherever it lies among the bytes that are looked at together.
+#[test]
+fn a_text_ends_where_it_does_at_any_length() {
+    for filler in ["a", "\u{7f}", "é", "\u{10ffff}"] {
+        for length in 0..40 {
+            let text = filler.repeat(length);
+            for (ending, whole) in [("", true), ("\\n", true), ("\\", false), ("\u{1f}", false)] {
+                let written = format!("[\"{text}{ending}\", \"{ending}{text}\"]");
+                let read = Raw::line(&written).map(|line| line.items().len());
+                assert_eq!(read, whole.then_some(2), "{written:?}");
+            }
+        }
+    }
+}
