@@ -20,6 +20,7 @@ mod performance;
 mod plugins;
 mod private;
 mod profile;
+mod setup;
 mod shown;
 mod spotify;
 mod status;

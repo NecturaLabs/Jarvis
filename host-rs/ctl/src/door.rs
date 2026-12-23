@@ -27,7 +27,7 @@ use crate::{
     change::{self, Call},
     control, doctor, forget, help, journal, lifecycle,
     line::{Asked, LINE, is_agent},
-    logs, memory, migrate, overview, profile, shown, spotify,
+    logs, memory, migrate, overview, profile, setup, shown, spotify,
     status::{self, Settings},
     tools,
 };
@@ -139,6 +139,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "stop"
             | "restart"
             | "migrate-paths"
+            | "uninstall"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
     let is_right =
@@ -225,6 +226,15 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             };
             let call = Call::of(asked, agent, &settings, place)?;
             let answer = lifecycle::answer(call, asked, &settings.values)?;
+            Some(noted(settings.notes, answer, agent))
+        }
+        "setup" | "uninstall" => {
+            let settings = status::settings(place)?;
+            let call = Call::of(asked, agent, &settings, place)?;
+            let answer = match asked.command {
+                "setup" => setup::answer(call, asked)?,
+                _ => setup::uninstall(call, asked),
+            };
             Some(noted(settings.notes, answer, agent))
         }
         "migrate-paths" => {

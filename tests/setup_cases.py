@@ -83,7 +83,7 @@ def _args(home: Path, case: Case) -> argparse.Namespace:
     return argparse.Namespace(**OPTIONS | given)
 
 
-def _left(home: Path, texts: list[str]) -> dict[str, list[object]]:
+def left(home: Path, texts: list[str]) -> dict[str, list[object]]:
     """Return what is in `home` now: rights and content of a file, or where a link leads."""
     found: dict[str, list[object]] = {}
     for path in sorted(home.rglob("*")):
@@ -143,7 +143,7 @@ def answer(
         "out": said.out,
         "err": said.err,
         "calls": calls.read_text(encoding="utf-8").splitlines() if calls.exists() else [],
-        "left": _left(home, given["texts"]),
+        "left": left(home, given["texts"]),
     }
     if case.get("own_words"):
         found["err"] = found["err"].partition("run.json: ")[0]

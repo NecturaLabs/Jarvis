@@ -78,12 +78,25 @@ impl Systemd<'_> {
         }
     }
 
-    /// Runs `systemctl` with `args` for what it does, whether it can or not, and shows nothing.
-    pub fn run_unseen(&self, args: &[&str]) {
+    /// Runs `systemctl` with `args`, for a setup: whether it did it, or why it could not be asked,
+    /// as Python says it. What it prints is seen if it `is_seen`.
+    pub fn tried(&self, args: &[&str], is_seen: bool) -> Result<bool, String> {
         let mut command = self.command(args);
-        command.stdin(Stdio::null()).stdout(Stdio::null());
-        let started = command.stderr(Stdio::null()).spawn();
-        let _ = started.and_then(|child| within(child, CHANGE));
+        command.stdin(Stdio::null());
+        if !is_seen {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+        let ended = command.spawn().and_then(|child| within(child, CHANGE));
+        match ended.map_err(|error| trouble(&error, "systemctl"))? {
+            Some(status) => Ok(status.success()),
+            None => {
+                let words = [&["systemctl", "--user"], args].concat().join("', '");
+                let seconds = CHANGE.as_secs();
+                Err(format!(
+                    "Command '['{words}']' timed out after {seconds}.0 seconds"
+                ))
+            }
+        }
     }
 
     /// What `systemctl` prints. `None` when it takes too long or cannot be started.

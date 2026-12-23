@@ -213,7 +213,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins`, `doctor`, `spotify-login`, `start`, `stop`, `restart` and `migrate-paths`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins`, `doctor`, `spotify-login`, `setup`, `start`, `stop`, `restart`, `uninstall` and `migrate-paths`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
   --programs` asks it of a whole build that is kept beside a damaged one.
@@ -244,6 +244,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `settings/src/voices.rs`, `languages.rs` | The voices and languages there are to choose from, with the user’s own from `[audio]` |
 | `ctl/src/tools.rs` | `tools`: every tool that this PC can offer, with its setting. Python makes Jarvis's own folder for the list when it is missing; this only looks |
 | `ctl/src/lifecycle.rs`, `migrate.rs` | `start`, `stop` and `restart`, and `migrate-paths`, on the library `services`. Python gets a start it cannot watch, before systemd is asked for anything |
+| `ctl/src/setup.rs` | `setup` and `uninstall`, on the library `services`: the options, the question and the key at a terminal. Python gets a setup whose values it has other words for, before anything is written |
 | `ctl/src/spotify.rs` | `spotify-login`: the server on 127.0.0.1 that the browser comes back to, for one login. The consent page and the saved login are `tools-spotify`'s |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
 | `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
@@ -260,8 +261,8 @@ into the contract, the Python model, `docs/configuration.md` and `config.example
 
 ## `services`: the units, and what starts and stops them
 
-The library behind `plugins`, `start`, `stop`, `restart` and `migrate-paths` of `jarvisctl`, with parts for the doctor. Python's
-`services.py` still writes these files for `setup`, `update` and `uninstall`. Both write from
+The library behind `plugins`, `setup`, `start`, `stop`, `restart`, `uninstall` and `migrate-paths` of `jarvisctl`, with parts for
+the doctor. Python's `services.py` still writes these files for `update`. Both write from
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
 of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they

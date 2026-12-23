@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import io
 import json
 import logging
 import os
@@ -35,7 +36,7 @@ from jarvis_host import paths as host_paths
 from jarvis_host.cli import start
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from services_cases import Case
 
@@ -106,6 +107,9 @@ class Both:
         self.home = home
         self.bin = home / "stand-in" / "bin"
         self.has_systemctl = True
+        # What each side may leave in a way of its own, such as a new key, made the same.
+        self.settle: Callable[[Left], Left] = lambda left: left
+        self.stdin = ""
 
     def lay_out(self, case: Case) -> None:
         for name in (*FOLDERS, "install", "models", "packs", "components", "stand-in"):
@@ -167,6 +171,7 @@ class Both:
         with self.ready(case):
             done = subprocess.run(
                 [NAMED, "command", self.environment, *words],
+                input=self.stdin,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -193,6 +198,8 @@ class Both:
         with self.ready(case), pytest.MonkeyPatch.context() as patch:
             patch.setattr(subprocess, "run", run)
             patch.setattr(sys, "executable", str(self.environment / "bin/python"))
+            patch.setattr(sys, "prefix", str(self.environment))
+            patch.setattr(sys, "stdin", io.StringIO(self.stdin))
             patch.setattr(ramguard, "MEMINFO", Path("/proc/meminfo"))
             # As in a process of its own: it said nothing before, and no one but it has the log.
             patch.setattr(config_migrate, "_WARNED", set[str]())
@@ -212,9 +219,9 @@ class Both:
         python = self.python(capfd, case, *words)
         if rust.code == 7 and "-m jarvis_host.cli" in rust.out:
             assert not rust.calls, "Python was asked after something was done"
-            assert not _is_read(case["settings"]), (case, words)
+            assert "setup" in words or not _is_read(case["settings"]), (case, words)
             return python
-        assert rust == python, (case, words)
+        assert self.settle(rust) == self.settle(python), (case, words)
         return rust
 
 
@@ -247,19 +254,19 @@ def test_what_is_known_before_is_the_same(
     both: Both, capfd: pytest.CaptureFixture[str], command: str, agent: list[str]
 ) -> None:
     """Notes on old settings, a refusal for want of memory, a start that fails, a sandbox."""
-    old = _case(command, settings=OLD_SETTINGS)
+    old = case_of(command, settings=OLD_SETTINGS)
     assert "no longer" in "".join(both.same(capfd, old, command, *agent)[1:3])
-    short = _case(command)
+    short = case_of(command)
     short["settings"] = short["settings"].replace(
         "[strata]", "[strata]\nmin_free_ram_mib = 1048576"
     )
     left = both.same(capfd, short, command, *agent)
     assert ("state/jarvis-host/audit.jsonl" in left.files) == (command != "stop")
-    fails = _case(command, units={f"{services.STRATA_UNIT}.breaks": "once"})
+    fails = case_of(command, units={f"{services.STRATA_UNIT}.breaks": "once"})
     left = both.same(capfd, fails, command, *agent)
     assert ("Job for" in left.out + left.err) == (command != "stop")
     wrong = {"config/jarvis-host/sandbox/config.toml": "[strata\n"}
-    left = both.same(capfd, _case(command, sandbox=True, files=wrong), command, *agent)
+    left = both.same(capfd, case_of(command, sandbox=True, files=wrong), command, *agent)
     assert left.code == (2 if command == "start" else 0)
 
 
@@ -351,9 +358,11 @@ def test_a_restart_without_systemd_says_so(both: Both) -> None:
     assert "could not reach the systemd user manager: [Errno 2]" in left.err
 
 
-def _case(command: str, **about: Any) -> Case:  # ruff: ignore[any-type] - a case is JSON
+def case_of(command: str, **about: Any) -> Case:  # ruff: ignore[any-type] - a case is JSON
     served = next(
-        case for case in WHOLE if case["command"] == command and "[strata]" in case["settings"]
+        case
+        for case in WHOLE
+        if command in {"setup", case["command"]} and "[strata]" in case["settings"]
     )
     return {"command": command, "run": "engine", "settings": served["settings"], **about}
 
@@ -371,7 +380,7 @@ def test_what_cannot_be_written_is_said(both: Both, capfd: pytest.CaptureFixture
 
     both.lay_out = shut
     unit = f"config/systemd/user/{services.STRATA_UNIT}"
-    case = _case("restart", files={unit: "[Unit]\n"}, units={services.STRATA_UNIT: "active"})
+    case = case_of("restart", files={unit: "[Unit]\n"}, units={services.STRATA_UNIT: "active"})
     try:
         for words in (["restart"], ["restart", "--agent"]):
             assert "settings were left as they were" in both.same(capfd, case, *words).out
@@ -384,7 +393,7 @@ def test_what_cannot_be_written_is_said(both: Both, capfd: pytest.CaptureFixture
 def test_one_that_is_killed_is_made_good_by_the_next(both: Both, command: str, state: str) -> None:
     units = dict.fromkeys(UNITS, state) | {f"{services.STRATA_UNIT}.since": SINCE[0]}
     speech = {f"config/systemd/user/{services.SPEECH_UNIT}": "[Service]\n"}
-    case = _case(command, units=units, files=speech, served=True)
+    case = case_of(command, units=units, files=speech, served=True)
     whole = both.program(case, command)
     called = {call.split()[1] for call in whole.calls}
     states = [(both.home / "stand-in/units" / unit).read_text() for unit in UNITS]
@@ -403,7 +412,7 @@ def test_one_that_is_killed_is_made_good_by_the_next(both: Both, command: str, s
 
 
 def test_a_restart_waits_for_another_that_writes_the_servers_files(both: Both) -> None:
-    case = _case("restart", served=True, units={services.STRATA_UNIT: "active"})
+    case = case_of("restart", served=True, units={services.STRATA_UNIT: "active"})
     with both.ready(case):
         lock = both.home / "state/jarvis-host/mode.lock"
         lock.parent.mkdir(exist_ok=True)
@@ -451,7 +460,7 @@ def _on_a_terminal(both: Both, after: int, url: str = "") -> Generator[tuple[_Lo
     with _Loading(after) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = url or f"http://127.0.0.1:{server.server_port}/v1"
-        case = _case("start", files={"state/jarvis-host/strata.env": "STRATA_API_KEY=a-key\n"})
+        case = case_of("start", files={"state/jarvis-host/strata.env": "STRATA_API_KEY=a-key\n"})
         case["settings"] += f'[model]\nbase_url = "{url}"\n'
         with both.ready(case):
             for name in ("journalctl", "tail"):

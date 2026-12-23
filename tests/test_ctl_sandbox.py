@@ -155,8 +155,8 @@ def test_what_manages_the_model_server_is_refused_in_the_sandbox(
     if command != "unload":
         live = ask_program(environment, command, *agent)
         assert "run `jarvisctl profile live` first" not in live.stdout + live.stderr
-        # `start` is the program's own there, and finds no systemd here. The rest is Python's.
-        assert live.returncode == (1 if command == "start" else 7)
+        # These are the program's own there: `start` finds no systemd here. The rest is Python's.
+        assert live.returncode == {"setup": 0, "start": 1}.get(command, 7)
 
 
 @pytest.mark.parametrize("words", [[], ["status"], ["unload"], ["logs", "--files"]])
