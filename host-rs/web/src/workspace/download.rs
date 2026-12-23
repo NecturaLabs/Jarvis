@@ -66,13 +66,13 @@ pub struct Walks {
 }
 
 /// A walk that has its place until this is dropped.
-pub struct Walking<'a>(&'a Walks, &'a str);
+pub struct Walking<'a>(&'a Walks, String);
 
 impl Walks {
     const MOST: usize = 4;
 
     /// Waits for a place, `None` when there is none after `longest`.
-    pub fn begin<'a>(&'a self, account: &'a str, longest: Duration) -> Option<Walking<'a>> {
+    pub fn begin(&self, account: &str, longest: Duration) -> Option<Walking<'_>> {
         let accounts = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
         let is_full =
             |accounts: &mut HashSet<_>| accounts.len() >= Self::MOST || accounts.contains(account);
@@ -82,7 +82,7 @@ impl Walks {
             return None;
         }
         accounts.insert(account.to_owned());
-        Some(Walking(self, account))
+        Some(Walking(self, account.to_owned()))
     }
 }
 
@@ -90,7 +90,7 @@ impl Drop for Walking<'_> {
     fn drop(&mut self) {
         let accounts = self.0.accounts.lock();
         let mut accounts = accounts.unwrap_or_else(PoisonError::into_inner);
-        accounts.remove(self.1);
+        accounts.remove(&self.1);
         self.0.ended.notify_all();
     }
 }
@@ -129,6 +129,27 @@ pub fn whole(root: &Inside, path: &str, limit: usize, expected: Option<&str>) ->
         revision(&info) != expected || now.as_deref() != Ok(expected)
     };
     if expected.is_some_and(is_stale) {
+        return Err(Wrong::Stale);
+    }
+    if content.len() > limit {
+        return Err(Wrong::TooLarge);
+    }
+    Ok(content)
+}
+
+/// The whole of a file of at most `limit` bytes that has this one name and nobody changes meanwhile.
+pub fn unchanged(root: &Inside, path: &str, limit: usize) -> Done<Vec<u8>> {
+    let (file, info) = regular(root, &owned(&parts(path)?))?;
+    let most = limit as u64;
+    if info.st_nlink != 1 {
+        return Err(Wrong::Io);
+    }
+    if info.st_size.cast_unsigned() > most {
+        return Err(Wrong::TooLarge);
+    }
+    let mut content = Vec::new();
+    (&file).take(most + 1).read_to_end(&mut content)?;
+    if revision(&fstat(&file)?) != revision(&info) {
         return Err(Wrong::Stale);
     }
     if content.len() > limit {

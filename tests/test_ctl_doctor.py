@@ -12,6 +12,7 @@ import json
 import os
 import random
 import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -38,8 +39,10 @@ from ctl_cases import (
 )
 from strata_fixture import engine_run_config
 
-from jarvis import contract, paths
+from jarvis import config, contract, paths
 from jarvis_host import hostprogram, services
+from jarvis_host.cli import doctor
+from jarvis_host.cli.common import load_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -188,6 +191,44 @@ def test_it_says_when_the_script_never_starts_the_program_and_why(
         assert line.endswith(f": {why}, so Python does this  -> {fix}")
     else:
         assert line == "ok   the Rust program for jarvisctl"
+
+
+@pytest.mark.parametrize(
+    ("name", "ask", "end"),
+    [
+        ("jarvis-ctl", lambda _: doctor.own_program_check(), "jarvisctl starts nothing"),
+        ("jarvis-tools", doctor.tools_program_check, "Python does this"),
+        ("jarvis-engine", doctor.engine_program_check, "Jarvis answers none of them"),
+    ],
+)
+def test_it_names_the_repair_of_a_damaged_program_and_does_not_start_it(  # ruff: ignore[too-many-positional-parameters] - three of them are the case
+    state: Path,
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    ask: Callable[[config.Config], tuple[list[tuple[bool, str, str]], list[str]]],
+    end: str,
+) -> None:
+    ctl = built_in(checkout / "host-rs" / "target")
+    program = keep_file(ctl.with_name(name), f"#!/bin/sh\n: >{state}/ran\n".encode())
+    program.chmod(0o755)
+    sums = "" if program == ctl else hostprogram.sum_of(ctl)
+    (ctl.parent / hostprogram.SUMS).write_text(f"{'0' * 64}  {name}\n{sums}", encoding="ascii")
+    keep_file(
+        paths.config_file(),
+        f'[agent]\nengine = "python"\n[tools]\nprogram = "{ctl.with_name("jarvis-tools")}"\n'
+        f'[webchat]\nengine_program = "{ctl.with_name("jarvis-engine")}"\n',
+    )
+
+    done = ask_program(checkout / ".venv", "doctor", "--quick", "--no-service")
+
+    [line] = [one for one in said_of(done, "is damaged") if one.startswith("FAIL")]
+    assert f": {program} is damaged (its SHA-256 is another), so {end}  -> " in line
+    assert line.endswith(f"  -> run bash {shlex.quote(f'{checkout}/install.sh')} --programs")
+    monkeypatch.setattr(sys, "prefix", str(checkout / ".venv"))
+    [(ready, said, fix)], _ = ask(load_config())
+    assert (ready, f"FAIL {said}  -> {fix}") == (False, line)
+    assert not (state / "ran").exists()
 
 
 def test_it_says_all_the_rest_when_python_does_not_run(state: Path, environment: Path) -> None:

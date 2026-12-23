@@ -94,7 +94,12 @@
     "hours_default": 12,
     "hours_min": 1,
     "hours_max": 72,
-    "title_characters": 200
+    "title_characters": 200,
+    "assets": 1000,
+    "asset_bytes": 20971520,
+    "build_bytes": 67108864,
+    "nested": 24,
+    "account_bytes": 268435456
   },
   "progress_line": {
     "characters": 120

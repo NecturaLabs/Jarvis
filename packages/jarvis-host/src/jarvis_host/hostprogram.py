@@ -79,6 +79,7 @@ def checkout_above(module: Path) -> Path:
 CHECKOUT = checkout_above(Path(__file__))
 BUILT = CHECKOUT / "host-rs" / "target" / "release"
 LIST: Final = "contracts/programs.json"  # what `host-rs/` builds, and from what
+SUMS: Final[str] = contract.UPDATES["programs"]["sums"]  # beside the programs of a build
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
 # How to reach the user's systemd, and the time zone where it is not the PC's own.
 SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ")
@@ -99,6 +100,8 @@ def problem(path: Path, name: str, protocol: int) -> str:
     """Return why the program at `path` cannot be used as `name`, or "" when it can."""
     if not path.is_file():
         return _said("program_missing", path=path)
+    if not is_whole(path):  # and so it is not started, not even to say what it is
+        return _said("program_damaged", path=path)
     said = _version(path)
     if not said:
         return _said("program_fails", path=path)
@@ -108,6 +111,27 @@ def problem(path: Path, name: str, protocol: int) -> str:
         if not _is_current(said, checkout):
             return _said("program_old", path=path, checkout=checkout)
     return ""
+
+
+def sum_of(program: Path) -> str:
+    """Return the line `sha256sum` writes about a program."""
+    with program.open("rb") as opened:
+        return f"{hashlib.file_digest(opened, 'sha256').hexdigest()}  {program.name}\n"
+
+
+def is_whole(program: Path) -> bool:
+    """Say whether a program is there and still is what the sums beside it say.
+
+    A build from before the sums has none, nor has what Cargo built in the checkout: both count as
+    whole.
+    """
+    try:
+        real = program.resolve(strict=True)  # a link, for a build that is in use
+        beside = real.with_name(SUMS)
+        # A whole line: it is as long as a line with this name can be. The last may lack its end.
+        return not beside.exists() or sum_of(real) in f"{beside.read_text('utf-8')}\n"
+    except OSError, ValueError:
+        return False
 
 
 def never_started(environment: Path) -> tuple[str, str]:
@@ -158,7 +182,7 @@ def nameless(why: str, path: Path) -> str:
 
 
 def outdated(checkout: Path) -> list[str]:
-    """Return which programs of `checkout` are not there, or not built from the sources it has.
+    """Return which programs of `checkout` are not there or damaged, or are of other sources.
 
     A checkout from before the list of programs has none. Sources that cannot be read raise
     `OSError`.
@@ -167,7 +191,11 @@ def outdated(checkout: Path) -> list[str]:
         return []
     built = checkout / "host-rs" / "target" / "release"
     now = digest(checkout)
-    return [name for name in programs(checkout).names if built_from(built / name) != now]
+    return [
+        name
+        for name in programs(checkout).names
+        if not is_whole(built / name) or built_from(built / name) != now
+    ]
 
 
 def built_from(path: Path) -> str:

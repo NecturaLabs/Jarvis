@@ -286,7 +286,7 @@ def test_a_site_that_is_stopped_is_gone_with_its_files(pair: Pair) -> None:
 
 
 @pytest.mark.parametrize("releases", [True, False])
-def test_what_makes_a_release_is_left_to_the_python_server(
+def test_a_site_is_put_online_only_while_releases_are_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, releases: bool
 ) -> None:
     if not releases:
@@ -303,10 +303,9 @@ def test_what_makes_a_release_is_left_to_the_python_server(
         ):
             reply = pair.same(name, post(UPDATE, change, "tester"))
             assert (said[words] in reply) is not releases, name
-        assert sides[1].handed_on == []
         pair.same("released", post(UPDATE, {"id": "$public", "action": "release"}, "tester"))
         pair.same("made", post("/api/sites/create", {"path": "public"}, "tester"))
-        assert len(sides[1].handed_on) == 2
+        assert sides[1].handed_on == []
 
 
 VISITS: dict[str, tuple[int, str, str]] = {

@@ -11,7 +11,7 @@ use std::{
 };
 
 use jarvis_program::build::{HOST, digest};
-use jarvis_services::setup::quoted;
+use jarvis_services::{builds::is_intact, setup::quoted};
 use jarvis_settings::folders::expanded;
 use jarvis_system::file;
 
@@ -191,8 +191,14 @@ fn said(known: &Known, what: &str, path: &Path, why: Option<String>, needed: boo
         let path = path.display().to_string();
         fix = say("program_fix_place", &[("fix", &fix), ("path", &path)]);
     }
+    let is_damaged = path.is_file() && !is_intact(path);
+    if is_damaged && let Some(checkout) = checkouts.first() {
+        let installer = quoted(&checkout.join("install.sh").display().to_string());
+        fix = say("program_damaged_fix", &[("installer", &installer)]);
+    }
     let what = match needed {
         true => "program_needed",
+        false if is_damaged && path.ends_with(CTL) => "program_stopped",
         false => "program_wrong",
     };
     Check::new(false, say(what, &about), fix).into()
@@ -204,6 +210,9 @@ fn problem(path: &Path, name: &str, digests: &mut Digests) -> Option<String> {
     let because = |what| Some(say(what, &[("path", &shown)]));
     if !path.is_file() {
         return because("program_missing");
+    }
+    if !is_intact(path) {
+        return because("program_damaged"); // and so it is not started, not even to say what it is
     }
     let ran = Ran::of(Command::new(path).arg("--version").env_clear(), SAYS);
     let ran = ran.ok().filter(Ran::succeeded).map(|ran| ran.text());
