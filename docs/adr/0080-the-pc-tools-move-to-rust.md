@@ -25,6 +25,8 @@ could say what had changed.
 - `host-rs/tools-pc` is the library and `jarvis-tools` serves it. `[tools] pc` is `python` or `rust` (the
   default since 2026-12-23). It covers the file tools now: `list_dir`, `read_file`, `search_files` and `write_file`. The rules for serious
   commands (`serious.rs`) are there too, for the shell tools that come next; nothing calls them yet.
+- **Since 2026-12-23** `[tools] pc` and Python's own file tools are gone. The program also prepares a picture that is
+  read, and without its answer nothing is read or written.
 - **The names, limits and words are shared** in `contracts/files.json` and `contracts/serious.json`. Python reads them
   too. `contracts/cases/pc_files.json` and `serious.json` hold both sides to the same verdicts.
 - **Each call carries the whole boundary**: the folders that may be read and written, the owner's own patterns, the folders
@@ -194,6 +196,6 @@ They were written twice, in Python for Jarvis Web and in `cli-rs/documents` for 
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
-- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-pc/`, `pc/files.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`
 - `cli-rs/disks/`: how healthy the drives are
 - `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/ruststats.py`, `pc/rustwatch.py`, `pc/processes.py`

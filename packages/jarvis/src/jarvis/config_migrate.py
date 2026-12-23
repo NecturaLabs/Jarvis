@@ -144,6 +144,7 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "schedule",
         "memory",
         "media",
+        "pc",
     ),
     "webchat": ("engine", "engine_accounts"),  # the Rust engine answers everyone
 }

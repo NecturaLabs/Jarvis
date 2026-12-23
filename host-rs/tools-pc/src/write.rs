@@ -396,9 +396,15 @@ fn may_write(found: &fs::Metadata) -> bool {
         let groups = getgroups().unwrap_or_default();
         getegid().as_raw() == group || groups.iter().any(|ours| ours.as_raw() == group)
     };
-    let right = if found.uid() == geteuid().as_raw() {
+    let own = found.uid() == geteuid().as_raw();
+    lets_write(mode, own, !own && ours(found.gid()))
+}
+
+/// Whether `mode` lets its owner (`own`), else a member of its group, else anyone write.
+const fn lets_write(mode: u32, own: bool, member: bool) -> bool {
+    let right = if own {
         0o200
-    } else if ours(found.gid()) {
+    } else if member {
         0o020
     } else {
         0o002
@@ -555,6 +561,25 @@ mod tests {
             Err(No::Said(failed)) => failed.text,
             Err(No::System(error)) => error.to_string(),
             Ok(_) => "done".to_owned(),
+        }
+    }
+
+    #[test]
+    fn only_the_right_that_applies_to_this_user_lets_them_write() {
+        for (mode, own, member, may) in [
+            (0o644, true, true, true),
+            (0o444, true, true, false),
+            (0o464, true, true, false), // the owner's own right decides, not the group's
+            (0o464, false, true, true),
+            (0o446, false, true, false), // the group's decides for a member, not everyone's
+            (0o446, false, false, true),
+            (0o664, false, false, false),
+        ] {
+            assert_eq!(
+                lets_write(mode, own, member),
+                may,
+                "{mode:o} {own} {member}"
+            );
         }
     }
 

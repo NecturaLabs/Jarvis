@@ -490,11 +490,12 @@ jobs:
       - name: The file tools' tests, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/target/release/jarvis-tools
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -p rust_pc_plugin -m "not local" \
-            tests/test_pc_files.py tests/test_workspace.py
+          uv run --no-sync pytest -q -m "not local" tests/test_pc_files.py tests/test_workspace.py \
+            tests/test_file_cases.py tests/test_changes_in_turn.py
           uv run --no-sync pytest -q tests/test_rustfiles_program.py
 
       - name: The reminders' tests, with the program at work

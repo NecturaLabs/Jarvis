@@ -10,15 +10,14 @@ from jarvis.config_webchat import whole_path
 class ToolsConfig(BaseModel):
     """With `rust` the program `jarvis-tools` makes a group's requests, and Python without it.
 
-    `web` is web search, pages, Reddit, the weather and the time elsewhere, `web_answers` with it
-    what of the results and pages is told and what a chat remembers of them, `spotify` every Spotify
-    operation, `pc` the user's files, `desktop` the open
-    windows and installed programs, `commands` shell commands, `processes` running programs and
-    `switching` the changes of mode and profile the model makes. What has no switch is always
-    the program's: sums, videos, the documents of Jarvis Web, the artifacts, what Jarvis keeps
-    about the user (memories, notes, how it talks, their details), the search of earlier
-    sessions, reminders and scheduled requests, the guides the model reads and what Jarvis says
-    of itself.
+    `web` is web search, pages, Reddit, the weather and the time elsewhere, `web_answers` with
+    it what of the results and pages is told and what a chat remembers of them, `spotify` every
+    Spotify operation, `desktop` the open windows and installed programs, `commands` shell
+    commands, `processes` running programs and `switching` the changes of mode and profile the
+    model makes. What has no switch is always the program's: sums, videos, the user's files, the
+    documents of Jarvis Web, the artifacts, what Jarvis keeps about the user (memories, notes,
+    how it talks, their details), the search of earlier sessions, reminders and scheduled
+    requests, the guides the model reads and what Jarvis says of itself.
     With `gate` on `compare` Python decides whether a call may run and the program is asked too; on
     `rust` the program decides, and a call it gives no answer about is refused.
     Empty `program`: the one built in the checkout's `host-rs/`.
@@ -29,7 +28,6 @@ class ToolsConfig(BaseModel):
     web: Literal["python", "rust"] = "rust"
     web_answers: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
-    pc: Literal["python", "rust"] = "rust"
     desktop: Literal["python", "rust"] = "rust"
     commands: Literal["python", "rust"] = "rust"
     processes: Literal["python", "rust"] = "rust"
@@ -44,7 +42,6 @@ class ToolsConfig(BaseModel):
             web="python",
             web_answers="python",
             spotify="python",
-            pc="python",
             desktop="python",
             commands="python",
             processes="python",

@@ -71,6 +71,11 @@ def kept_program() -> Iterator[None]:
     _RUNS.pop().close()
 
 
+def at_work() -> ToolProgram:
+    """Return the program of the test that runs."""
+    return _RUNS[0]
+
+
 class MemoryStore(longterm.MemoryStore):
     """The memories as `jarvisctl memory` reads and changes them, and where they are."""
 

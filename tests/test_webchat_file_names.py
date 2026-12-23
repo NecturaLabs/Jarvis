@@ -4,12 +4,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import ValidationError
+from worked_files import FileOps, kept_program
 
 from jarvis import config
 from jarvis.config import FilesConfig
 from jarvis.operations import OperationRefusedError, Registry, request_scope
 from jarvis_host.pc.boundary import Boundary
-from jarvis_host.pc.files import FileOps, FileRefusalError
+from jarvis_host.pc.files import FileRefusalError
 from jarvis_host.web.preview import FolderServer
 from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.site_build import collect
@@ -17,6 +18,8 @@ from jarvis_host.webchat.site_store import SiteError
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 ORDINARY = ["password-reset.tsx", "secrets.py", "src/credentials_form.css", "sales_history"]
 CREDENTIALS = [".env", ".env.example", ".npmrc", ".netrc", "server.pem", "id_rsa", ".ssh/config"]

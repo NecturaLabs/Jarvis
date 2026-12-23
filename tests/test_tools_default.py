@@ -28,10 +28,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
-GROUPS: Final = (*("pc", "desktop", "commands", "processes"),)
+GROUPS: Final = (*("desktop", "commands", "processes"),)
 # What has no switch any more, and is the program's work in both.
 ALWAYS: Final = {
     *("media_download", "watch_video"),
+    *("list_dir", "read_file", "search_files", "bind_file", "write_file"),
     *("calculate", "about_jarvis", "read_jarvis_file"),
     *("artifact_made", "artifact_create", "artifact_list", "artifact_delete"),
     *(

@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from sums import operations as calc_operations
 from test_sing_score import rows
+from worked_files import FileOps, kept_program
 
 from jarvis import agent as agent_module
 from jarvis import numbersource
@@ -100,7 +101,7 @@ from jarvis_host.app import (
     quiet_operation,
     think_operation,
 )
-from jarvis_host.pc.files import Boundary, FileOps
+from jarvis_host.pc.files import Boundary
 from jarvis_host.sing.ops import SingOps
 
 if TYPE_CHECKING:
@@ -111,6 +112,9 @@ if TYPE_CHECKING:
 
     from jarvis_host.sing.budget import Budget
     from jarvis_host.sing.score import Score
+
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 
 def _call(name: str, args: dict[str, Any] | None = None, call_id: str = "c1") -> dict[str, Any]:

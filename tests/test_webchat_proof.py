@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from rust_reports import artifact_ops
+from worked_files import FileOps, kept_program
 
 from jarvis import config
 from jarvis.operations import (
@@ -24,7 +25,6 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
-from jarvis_host.pc.files import FileOps
 from jarvis_host.web.inspection import Observation, commands, compare
 from jarvis_host.webchat import edits, proof
 from jarvis_host.webchat.proof import Proof
@@ -34,6 +34,9 @@ from jarvis_host.webchat.verification import KNOWN
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 
 def _turn(root: Path, run: str = "a") -> Proof:

@@ -7,9 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from worked_files import FileOps, kept_program
 
 from jarvis_host.pc.boundary import Boundary
-from jarvis_host.pc.files import FileOps, FileRefusalError
+from jarvis_host.pc.files import FileRefusalError
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 CASES = json.loads(Path("contracts/cases/files.json").read_text(encoding="utf-8"))
 # What the cases call the arguments, and what the Python tools do.

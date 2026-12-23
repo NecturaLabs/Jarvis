@@ -62,7 +62,7 @@ from jarvis_host.media import download, watch
 from jarvis_host.notes import notes_store
 from jarvis_host.owner import owner_details
 from jarvis_host.pc import hearing
-from jarvis_host.pc.files import MAX_CONTENT, Boundary
+from jarvis_host.pc.files import MAX_CONTENT, Boundary, file_ops
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.rustcoding import coding_shell
 from jarvis_host.pc.rustdesktop import (
@@ -75,7 +75,6 @@ from jarvis_host.pc.rustdesktop import (
     volume_ops,
     window_ops,
 )
-from jarvis_host.pc.rustfiles import file_ops
 from jarvis_host.pc.rustprocesses import process_ops
 from jarvis_host.pc.rustshell import shell_ops
 from jarvis_host.pc.ruststats import stats_ops

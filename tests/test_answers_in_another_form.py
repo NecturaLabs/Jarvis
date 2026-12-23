@@ -21,7 +21,7 @@ from jarvis_host.memoryprogram import ProgramStore
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.boundary import Boundary
-from jarvis_host.pc.rustfiles import RustFiles
+from jarvis_host.pc.files import FileOps
 from jarvis_host.pc.rustprocesses import RustProcesses
 from jarvis_host.persona import PersonaStore
 from jarvis_host.rustartifacts import ArtifactOps
@@ -60,16 +60,16 @@ class _Odd(ToolProgram):
     def call(self, name: str, args: dict[str, Any], **_given: Any) -> dict[str, Any] | None:
         if name in STEPS or args.get("step") == "prepare":
             # No page to build, and nothing that the change takes away.
-            told = name == "artifact_made" or name in KEPT
+            told = name in {"artifact_made", "bind_file"} or name in KEPT
             return {"done": {"bound": True} if name in KEPT else {}} if told else None
         self.changes.append(name)
         return self._answer
 
 
-def _files(root: Path, program: ToolProgram) -> RustFiles:
+def _files(root: Path, program: ToolProgram) -> FileOps:
     config = FilesConfig(read_roots=[str(root)], write_roots=[str(root)])
     boundary = Boundary.of(config, root, workspace=False)
-    return RustFiles(boundary, program, max_chars=4000, part_chars=1000)
+    return FileOps(boundary, program, max_chars=4000, part_chars=1000)
 
 
 def _memory(root: Path, program: ToolProgram) -> MemoryOps:
@@ -153,15 +153,13 @@ def test_a_stop_with_such_an_answer_is_uncertain_and_made_once(
 
 
 @FORMS
-def test_a_read_with_such_an_answer_fails_or_is_done_in_python(
-    tmp_path: Path, odd: dict[str, Any]
-) -> None:
+def test_a_read_with_such_an_answer_fails(tmp_path: Path, odd: dict[str, Any]) -> None:
     program = _Odd(odd)
-    (tmp_path / "a.md").write_text("mine\n", encoding="utf-8")
     files, artifacts = _files(tmp_path, program), _artifacts(tmp_path, program)
     sessions = SessionSearch(paths.state_dir() / "transcripts", program=program, whose="owner")
 
-    assert "mine" in files.read_file({"path": "~/a.md"}).text
+    with pytest.raises(OperationError, match="could not be opened"):
+        files.read_file({"path": "~/a.md"})
     with pytest.raises(OperationError, match="could not be opened"):
         artifacts.listed({})
     found = _said([sessions.operation(room=4000)], "search_transcripts", {"query": "boats"})

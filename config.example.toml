@@ -371,7 +371,7 @@ read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
 
 # Which side runs the web tools (`web_answers`: also what they say of a page), the Spotify operations,
-# your files (`pc`), the lists of windows and programs (`desktop`), shell commands (`commands`), running programs (`processes`),
+# the lists of windows and programs (`desktop`), shell commands (`commands`), running programs (`processes`),
 # and the model's own changes of mode and profile (`switching`): "rust"
 # for the program built in host-rs/, with Python where there is none, or "python" alone (docs/configuration.md).
 # `gate` decides whether a tool call may run: "rust", where every call is refused while there is no program;
@@ -380,7 +380,6 @@ read_first = 0  # results a search reads when the call does not say (up to 3)
 web = "rust"
 web_answers = "rust"
 spotify = "rust"
-pc = "rust"
 desktop = "rust"
 commands = "rust"
 processes = "rust"

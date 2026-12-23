@@ -12,11 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from worked_files import FileOps, kept_program
 
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, CodingShellConfig, FilesConfig, ShellConfig
 from jarvis_host.pc.coding_shell import CodingShell
-from jarvis_host.pc.files import Boundary, FileOps
+from jarvis_host.pc.files import Boundary
 from jarvis_host.pc.hearing import PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
@@ -28,6 +29,8 @@ from jarvis_host.recording import OutputRecorder
 
 if TYPE_CHECKING:
     from jarvis.operations import Operation
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 HOME = Path("/home/owner")
 SYMBOLS = re.compile(r"[~/\\`%°#@$&=<>(){}\[\]|*_]|\bPID\b|\b0x[0-9a-f]+\b|\d\s?(?:KB|MB|GB|B)\b")

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from test_agent import Clock, Counter, ScriptedModel
 from told_about import facts, needs_program, told_about
+from worked_files import FileOps, kept_program
 
 from jarvis import paths
 from jarvis.agent import Agent, Hooks, Limits
@@ -23,17 +24,15 @@ from jarvis.policy import Origin
 from jarvis_host.app import files_boundary, no_action_operation, system_prompt
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import setup as cli_setup
-from jarvis_host.pc import files as files_module
-from jarvis_host.pc.files import Boundary, FileOps, FileRefusalError
+from jarvis_host.pc.files import Boundary, FileRefusalError
 from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
 
-__all__ = ["told_about"]
+__all__ = ["kept_program", "told_about"]
 
 
 @pytest.fixture
@@ -619,13 +618,17 @@ def test_a_shell_command_is_not_run_if_its_start_folder_changed_after_it_was_bou
 # --- second review: checks that every guard is exercised -----------------------------------------
 
 
-def test_a_workspace_moved_since_start_is_no_longer_judged_in_use(home: Path) -> None:
-    boundary = files_boundary(Config(), home)
-    assert not boundary.workspace_trouble()
+def test_a_workspace_moved_since_start_is_not_written_to(home: Path) -> None:
+    ops = FileOps(files_boundary(Config(), home), max_chars=2000)
+    ops.write_file(ops.bind_write({"path": "a.md", "content": "x"}))
+    bound = ops.bind_write({"path": "b.md", "content": "x"})
     (home / "Documents").rename(home / "Docs-real")
     (home / "Documents").symlink_to(home / "Docs-real")
 
-    assert "not where it was" in boundary.workspace_trouble()
+    with pytest.raises(OperationError, match="so it was not written"):
+        ops.write_file(bound)
+
+    assert not (home / "Docs-real" / "Jarvis" / "b.md").exists()
 
 
 def test_the_folders_above_a_workspace_are_judged_whether_it_exists_or_not(tmp_path: Path) -> None:
@@ -687,50 +690,3 @@ def test_arguments_the_model_sends_that_are_only_for_jarvis_are_rejected(
 
     assert not (home / "Documents" / "Jarvis" / "a.md").exists()
     assert any(e["event"] == "tool_rejected" and e["op"] == "write_file" for e in audit.events)
-
-
-def test_a_workspace_made_writable_between_judging_and_opening_is_refused(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    ops = _ops(home)
-    workspace.mkdir()
-    workspace.chmod(0o700)
-    bound = ops.bind_write({"path": "a.md", "content": "x"})
-    real = files_module.open_folder  # the seam under test
-
-    def opened(
-        folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None
-    ) -> int:
-        workspace.chmod(0o777)  # after the judging, before the folder is opened
-        return real(folder, create=create, vet=vet)
-
-    monkeypatch.setattr(files_module, "open_folder", opened)
-
-    with pytest.raises(FileRefusalError, match="written by other users"):
-        _write_op(ops).run(bound)
-    assert not (workspace / "a.md").exists()
-
-
-def test_a_workspace_swapped_for_another_folder_between_judging_and_opening_is_refused(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    ops = _ops(home)
-    workspace.mkdir()
-    workspace.chmod(0o700)
-    bound = ops.bind_write({"path": "a.md", "content": "x"})
-    real = files_module.open_folder  # the seam under test
-
-    def opened(
-        folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None
-    ) -> int:
-        workspace.rename(home / "Documents" / "Jarvis-away")
-        workspace.mkdir(mode=0o700)  # another folder, as private as the first
-        return real(folder, create=create, vet=vet)
-
-    monkeypatch.setattr(files_module, "open_folder", opened)
-
-    with pytest.raises(FileRefusalError, match="not the folder it was"):
-        _write_op(ops).run(bound)
-    assert not (workspace / "a.md").exists()

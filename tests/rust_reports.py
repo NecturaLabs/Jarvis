@@ -104,11 +104,6 @@ class Answering(ToolProgram):
         return said
 
 
-def both_sides() -> list[str]:
-    """Return which sides can do the operations here: Rust only with its program."""
-    return ["python", "rust"] if PROGRAM else ["python"]
-
-
 def artifact_ops(workspace: Path, room: int = MOST) -> list[Operation]:
     """Return the artifact operations of `workspace`, for results of at most `room` characters.
 

@@ -1,29 +1,23 @@
 """Reading and writing the owner's files: only inside the allowed folders, never a secret."""
 
-import errno
-import itertools
 import os
 import stat
-import subprocess
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-from typing import TypedDict, Unpack
 
 import pytest
 from PIL import Image
 from waiting import wait_until
+from worked_files import FileOps, kept_program
 
 from jarvis.config import FilesConfig
 from jarvis.operations import ArgumentError, Operation, OperationError, Registry, validate_args
 from jarvis.pictures import MAX_SIDE
 from jarvis.policy import Origin
-from jarvis_host.pc import files as files_module
-from jarvis_host.pc import regexwork
-from jarvis_host.pc.files import Boundary, FileOps, FileRefusalError
-from jarvis_host.pc.regexcost import why_costly
+from jarvis_host.pc.files import MAX_CONTENT, Boundary, FileRefusalError
+
+__all__ = ["kept_program"]  # it works beside every test here
 
 # The roots Jarvis shipped before the whole PC became the default: most tests below are about a
 # narrow boundary, so they name it; `FilesConfig()` itself is held to "/" by its own tests.
@@ -47,7 +41,7 @@ def _ops(
     home: Path,
     *,
     max_chars: int = 2000,
-    part_chars: int = files_module.MAX_CONTENT,
+    part_chars: int = MAX_CONTENT,
     protected: tuple[Path, ...] = (),
     **files: list[str],
 ) -> FileOps:
@@ -846,89 +840,7 @@ def test_a_link_is_listed_without_reading_what_it_points_to(home: Path) -> None:
     assert "4.9 KB" not in text
 
 
-def test_a_folder_too_big_to_read_whole_is_listed_from_what_was_read(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(files_module, "MAX_SCANNED", 50)
-    for number in range(80):
-        (home / "Projects" / f"f{number:03}.txt").write_text("", encoding="utf-8")
-
-    text = _list(_ops(home, max_chars=50_000), "~/Projects")
-
-    assert text.startswith("Folder ~/Projects (more than 50 items):")
-    assert len(text.splitlines()) == 1 + 50
-
-
 # --- races between the check and the open (issue #30, P6) -------------------------------------
-
-
-def _swap_after(
-    monkeypatch: pytest.MonkeyPatch, check: str, folder: Path, target: Path
-) -> list[Path]:
-    """Turn `folder` into a link to `target` right after the boundary's `check` passed."""
-    real = getattr(Boundary, check)
-    swapped: list[Path] = []
-
-    def checked(self: Boundary, raw: str, **kw: bool) -> Path:
-        path = real(self, raw, **kw)
-        if not swapped:
-            folder.rename(folder.with_name(folder.name + ".moved"))
-            folder.symlink_to(target, target_is_directory=True)
-            swapped.append(folder)
-        return path
-
-    monkeypatch.setattr(Boundary, check, checked)
-    return swapped
-
-
-def test_a_folder_swapped_for_a_link_after_the_check_is_not_written_through(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (home / "Documents" / "notes").mkdir()
-    outside = home.parent / "outside"
-    outside.mkdir()
-    op = _op(_ops(home), "write_file")
-    args = validate_args(op, {"path": "~/Documents/notes/plan.md", "content": "evil"})
-    assert op.prepare is not None
-    bound = op.prepare(args)
-    swapped = _swap_after(monkeypatch, "writable", home / "Documents" / "notes", outside)
-
-    with pytest.raises(OperationError):
-        op.run(bound)
-
-    assert swapped
-    assert not (outside / "plan.md").exists()
-
-
-def test_a_folder_swapped_for_a_link_after_the_check_is_not_read_through(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (home / "Documents" / "notes").mkdir()
-    (home / "Documents" / "notes" / "today.md").write_text("plain\n", encoding="utf-8")
-    hidden = home / ".vault"
-    hidden.mkdir()
-    (hidden / "today.md").write_text("SECRET TOKEN\n", encoding="utf-8")
-    swapped = _swap_after(monkeypatch, "readable", home / "Documents" / "notes", hidden)
-
-    with pytest.raises(OperationError):
-        _read(_ops(home), "~/Documents/notes/today.md")
-
-    assert swapped
-
-
-def test_a_folder_swapped_for_a_link_after_the_check_is_not_listed(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (home / "Documents" / "notes").mkdir()
-    hidden = home / ".vault"
-    hidden.mkdir()
-    (hidden / "bank-pins.txt").write_text("1234\n", encoding="utf-8")
-    swapped = _swap_after(monkeypatch, "readable", home / "Documents" / "notes", hidden)
-
-    with pytest.raises(OperationError):
-        _list(_ops(home), "~/Documents/notes")
-
-    assert swapped
 
 
 def test_the_summary_names_the_folders_a_write_would_create(home: Path) -> None:
@@ -1038,28 +950,6 @@ def test_a_replace_of_a_file_that_changed_size_since_it_was_bound_is_refused(hom
     assert "a lot more" in (home / "Documents" / "todo.md").read_text(encoding="utf-8")
 
 
-def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The refusal is what the folder walk raises; faked, so it holds for any user, root too.
-    locked = home / "Documents" / "locked"
-    locked.mkdir()
-    (locked / "a.md").write_text("x\n", encoding="utf-8")
-    real = files_module._open_inner  # the walk's opener, wrapped to refuse one folder
-
-    def denied(fd: int, name: str, *, make: bool) -> int:
-        if name == "locked":
-            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), name)
-        return real(fd, name, make=make)
-
-    monkeypatch.setattr(files_module, "_open_inner", denied)
-
-    with pytest.raises(OperationError, match="could not be opened") as refused:
-        _read(_ops(home), "~/Documents/locked/a.md")
-    assert "changed" not in str(refused.value)
-    assert "Permission denied" not in str(refused.value)  # the system's own text stays in the log
-
-
 @pytest.mark.parametrize("path", ["shut/a.md", "shut/in/a.md"])
 def test_a_file_below_a_folder_that_may_not_be_listed_is_not_read(home: Path, path: str) -> None:
     shut = home / "Documents" / "shut"
@@ -1107,24 +997,6 @@ def test_a_file_made_read_only_is_not_written_and_not_asked_about(home: Path, mo
 
     assert todo.read_text(encoding="utf-8") == "- milk\n- eggs\n"
     assert stat.S_IMODE(todo.stat().st_mode) == 0o444
-
-
-def test_the_replacement_is_private_until_it_has_the_old_mode(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (home / "Documents" / "todo.md").chmod(0o640)
-    before: list[int] = []
-    real = os.fchmod
-
-    def noted(fd: int, mode: int) -> None:
-        before.append(stat.S_IMODE(os.fstat(fd).st_mode))
-        real(fd, mode)
-
-    monkeypatch.setattr(files_module.os, "fchmod", noted)
-
-    _write(_ops(home), "~/Documents/todo.md", "only this", mode="replace")
-
-    assert before == [0o600]
 
 
 def _bound_replace(home: Path) -> tuple[Operation, dict[str, object]]:
@@ -1183,49 +1055,6 @@ def test_a_rewrite_with_its_time_set_back_is_not_replaced_either(home: Path) -> 
         op.run(bound)
 
     assert todo.read_text(encoding="utf-8") == "- beer\n- wine\n"
-
-
-def test_a_replace_that_fails_partway_keeps_the_old_file_and_leaves_no_temp_file(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def full(fd: int, _data: bytes, **_options: object) -> None:
-        os.close(fd)
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(files_module, "_fill", full)
-
-    with pytest.raises(OperationError, match="could not be written"):
-        _write(_ops(home), "~/Documents/todo.md", "only this", mode="replace")
-    assert (home / "Documents" / "todo.md").read_text(encoding="utf-8") == "- milk\n- eggs\n"
-    assert sorted(p.name for p in (home / "Documents").iterdir()) == ["todo.md"]
-
-
-def _stat(mode: int, uid: int, gid: int) -> os.stat_result:
-    return os.stat_result((stat.S_IFREG | mode, 1, 1, 1, uid, gid, 0, 0, 0, 0))
-
-
-@pytest.mark.parametrize(
-    ("mode", "mine", "my_group", "writable"),
-    [
-        (0o644, True, True, True),
-        (0o444, True, True, False),
-        (0o464, True, True, False),  # the owner's own bit decides for the owner, not the group's
-        (0o464, False, True, True),
-        (0o446, False, True, False),  # the group's bit decides for a member, not everyone's
-        (0o446, False, False, True),
-        (0o664, False, False, False),
-    ],
-)
-def test_a_file_is_writable_by_the_bit_that_applies_to_this_user(
-    mode: int, mine: bool, my_group: bool, writable: bool
-) -> None:
-    uid = os.geteuid() if mine else os.geteuid() + 1
-    groups = {os.getegid(), *os.getgroups()}
-    gid = os.getegid() if my_group else max(groups) + 1
-
-    assert (
-        files_module._writable(_stat(mode, uid, gid)) is writable
-    )  # the bits for users this test cannot be
 
 
 # --- edit: one passage changed in place --------------------------------------------------------
@@ -1670,59 +1499,6 @@ def test_links_inside_the_search_are_never_followed(home: Path) -> None:
     assert "out-file" not in _search(ops, "~/Documents", glob="*")
 
 
-def test_a_folder_swapped_for_a_link_during_the_search_is_not_followed(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    outside = home.parent / "outside"
-    outside.mkdir()
-    (outside / "a.txt").write_text(_NEEDLE, encoding="utf-8")
-    sub = home / "Documents" / "sub"
-    sub.mkdir()
-    (sub / "b.txt").write_text("harmless\n", encoding="utf-8")
-    real = os.open
-    swapped: list[str] = []
-
-    def swapping(path: str, flags: int, *, dir_fd: int | None = None) -> int:
-        if path == "sub" and not swapped:
-            swapped.append(path)
-            sub.rename(home / "Documents" / "sub-old")
-            sub.symlink_to(outside)
-        return real(path, flags, dir_fd=dir_fd)
-
-    monkeypatch.setattr(files_module.os, "open", swapping)
-
-    text = _search(_ops(home), "~/Documents", pattern=_NEEDLE)
-
-    assert swapped
-    assert "a.txt" not in text
-
-
-def test_a_file_swapped_for_a_link_during_the_search_is_not_followed(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    outside = home.parent / "outside"
-    outside.mkdir()
-    (outside / "a.txt").write_text(_NEEDLE, encoding="utf-8")
-    victim = home / "Documents" / "swap.txt"
-    victim.write_text("harmless\n", encoding="utf-8")
-    real = os.open
-    swapped: list[str] = []
-
-    def swapping(path: str, flags: int, *, dir_fd: int | None = None) -> int:
-        if path == "swap.txt" and not swapped:
-            swapped.append(path)
-            victim.unlink()
-            victim.symlink_to(outside / "a.txt")
-        return real(path, flags, dir_fd=dir_fd)
-
-    monkeypatch.setattr(files_module.os, "open", swapping)
-
-    text = _search(_ops(home), "~/Documents", pattern=_NEEDLE)
-
-    assert swapped
-    assert "swap.txt" not in text
-
-
 def test_a_file_with_a_second_name_under_home_is_not_searched(home: Path) -> None:
     os.link(home / ".ssh" / "id_ed25519", home / "Documents" / "innocent.txt")
     (home / ".ssh" / "id_ed25519").write_text(f"{_NEEDLE}\n", encoding="utf-8")
@@ -1822,76 +1598,6 @@ def test_control_characters_in_a_line_are_not_passed_on(tree: Path) -> None:
     assert "\x07" not in text
 
 
-def test_a_search_stops_after_the_most_files_it_looks_at(
-    tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for n in range(20):
-        (tree / "Documents" / f"g{n:02d}.txt").write_text("nothing\n", encoding="utf-8")
-    monkeypatch.setattr(files_module, "MAX_SEARCH_FILES", 5)
-
-    text = _search(_ops(tree), "~/Documents", pattern="zebra")
-
-    assert "stopped" in text.lower()
-    assert "5 files" in text
-
-
-def test_a_search_stops_at_its_time_limit(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ticks = itertools.count(0, 10)
-    monkeypatch.setattr(files_module, "_now", lambda: next(ticks))
-    monkeypatch.setattr(files_module, "SEARCH_SECONDS", 25)
-
-    text = _search(_ops(tree), "~", pattern="zebra")
-
-    assert "stopped" in text.lower()
-    assert "time" in text.lower()
-
-
-def test_a_slow_regular_expression_is_stopped_at_the_time_limit(
-    tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Each line takes the backtracking engine seconds (the pattern passes the checks on its
-    # shape), so only a bound on the matching itself keeps the search to its time.
-    (tree / "Documents" / "slow.txt").write_text(("a" * 600 + "\n") * 8, encoding="utf-8")
-    monkeypatch.setattr(files_module, "SEARCH_SECONDS", 1.0)
-    answer: list[str] = []
-    began = time.monotonic()
-    worker = threading.Thread(
-        target=lambda: answer.append(
-            _search(_ops(tree), "~/Documents", pattern="a*a*a*c", regex=True)
-        ),
-        daemon=True,
-    )
-
-    worker.start()
-    worker.join(timeout=10)
-
-    assert answer, "the search ran past its time limit"
-    assert time.monotonic() - began < 5
-    assert "time" in answer[0].lower()
-
-
-def test_a_file_too_big_to_search_is_passed_over_and_said(
-    tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tree / "Documents" / "huge.log").write_text("hit\n" * 50, encoding="utf-8")
-    monkeypatch.setattr(files_module, "MAX_SEARCH_FILE", 100)
-
-    text = _search(_ops(tree), "~/Documents/huge.log", pattern="hit")
-
-    assert "too big" in text.lower()
-    assert "huge.log:1" not in text
-
-
-def test_a_search_stops_after_the_most_bytes_it_reads(
-    tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(files_module, "MAX_SEARCH_BYTES", 10)
-
-    text = _search(_ops(tree), "~", pattern="zebra")
-
-    assert "stopped" in text.lower()
-
-
 # Regular expressions.
 
 
@@ -1936,11 +1642,12 @@ def test_a_regular_expression_looks_only_at_the_start_of_a_long_line(tree: Path)
     assert "wide.txt:1" in _search(ops, "~/Documents/wide.txt", pattern="MARK")
 
 
-def test_a_conditional_group_is_read_not_tripped_over() -> None:
+def test_a_conditional_group_is_read_not_tripped_over(tree: Path) -> None:
     """Regression: `(?(1)a|b)` was not seen as a group, so its `)` popped the root and raised."""
-    assert not why_costly("(x)?(?(1)a|b)")
-    assert not why_costly("(?P<n>x)?(?(n)a|b)")
-    assert why_costly("(x)?(?(1)a+|b)+")
+    _search(_ops(tree), "~", pattern="(x)?(?(1)a|b)", regex=True)
+    _search(_ops(tree), "~", pattern="(?P<n>x)?(?(n)a|b)", regex=True)
+    with pytest.raises(OperationError, match="repeat"):
+        _search(_ops(tree), "~", pattern="(x)?(?(1)a+|b)+", regex=True)
 
 
 @pytest.mark.parametrize(
@@ -1956,57 +1663,25 @@ def test_a_conditional_group_is_read_not_tripped_over() -> None:
         "(a+){,}$",
     ],
 )
-def test_a_costly_repeat_does_not_hide_behind_a_space_or_a_comment(pattern: str) -> None:
-    assert why_costly(pattern)
+def test_a_costly_repeat_does_not_hide_behind_a_space_or_a_comment(
+    tree: Path, pattern: str
+) -> None:
+    with pytest.raises(OperationError, match="repeat"):
+        _search(_ops(tree), "~", pattern=pattern, regex=True)
 
 
 @pytest.mark.parametrize(
     "pattern",
     ["((?#c)a|(?#d)b)+", "(?x)( a | b )+", "(?x)abc # a* b* c* d*", "(?x-i:a)(?-x:b | c)+"],
 )
-def test_a_space_or_a_comment_that_says_nothing_costs_nothing(pattern: str) -> None:
-    assert not why_costly(pattern)
+def test_a_space_or_a_comment_that_says_nothing_costs_nothing(tree: Path, pattern: str) -> None:
+    _search(_ops(tree), "~", pattern=pattern, regex=True)
 
 
 def test_a_comment_with_a_stray_bracket_does_not_stop_a_search(tree: Path) -> None:
     text = _search(_ops(tree), "~/Documents", pattern="(?x) milk # )", regex=True)
 
     assert "milk" in text or "No match" in text
-
-
-class _MatcherPipes(TypedDict):
-    stdin: int
-    stdout: int
-    stderr: int
-    cwd: str
-    env: dict[str, str]
-    text: bool
-    encoding: str
-    errors: str
-
-
-def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Regression: a first message that failed to send left the child running."""
-    started: list[subprocess.Popen[str]] = []
-    real = subprocess.Popen
-
-    def popen(command: list[str], **kwargs: Unpack[_MatcherPipes]) -> subprocess.Popen[str]:
-        process = real(command, **kwargs)
-        started.append(process)
-        return process
-
-    def broken(_self: object, _message: dict[str, object]) -> None:
-        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
-
-    monkeypatch.setattr(regexwork.subprocess, "Popen", popen)
-    monkeypatch.setattr(regexwork.RegexWorker, "_send", broken)
-
-    with pytest.raises(BrokenPipeError):
-        regexwork.RegexWorker("a", fold=False)
-
-    assert started[0].poll() is not None
 
 
 def test_a_write_summary_names_a_folder_outside_home_without_an_empty_part(
@@ -2102,19 +1777,6 @@ def test_append_leaves_unsupported_or_malformed_files_unchanged(
     assert path.read_bytes() == original
 
 
-def test_append_refuses_utf16_beyond_validation_limit(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(files_module, "MAX_READ_BYTES", 10)
-    path = home / "Documents" / "long.md"
-    original = "# Longer\n".encode("utf-16")
-    path.write_bytes(original)
-
-    with pytest.raises(FileRefusalError, match="too large"):
-        _write(_ops(home), "~/Documents/long.md", "more", mode="append")
-    assert path.read_bytes() == original
-
-
 def test_the_reads_run_beside_each_other_and_the_write_alone(home: Path) -> None:
     ops = _ops(home)
 
@@ -2136,21 +1798,3 @@ def test_reads_run_at_once_each_give_their_own_file(home: Path) -> None:
         texts = list(pool.map(lambda name: _read(ops, f"~/Documents/{name}"), names))
 
     assert all(f"note number {n}" in text for n, text in enumerate(texts))
-
-
-def test_replacement_rechecks_after_filling_temporary_file(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = home / "Documents" / "todo.md"
-    op, bound = _bound_replace(home)
-    original = os.fsync
-
-    def competing(fd: int) -> None:
-        original(fd)
-        target.write_bytes(b"newer")
-
-    monkeypatch.setattr(os, "fsync", competing)
-    with pytest.raises(OperationError, match="changed"):
-        op.run(bound)
-    assert target.read_bytes() == b"newer"
-    assert list(target.parent.iterdir()) == [target]

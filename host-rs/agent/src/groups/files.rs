@@ -1,4 +1,4 @@
-//! The files of the user (`pc/rustfiles.py`, `pc/files.py`): listed, searched, read and written. The
+//! The files of the user (`pc/files.py`): listed, searched, read and written. The
 //! toolbox judges each path by the `Boundary` that goes with a call, and opens it itself.
 
 use std::{

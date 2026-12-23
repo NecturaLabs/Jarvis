@@ -85,6 +85,15 @@ class Picture:
         return f"data:{self.mime};base64,{base64.b64encode(self.data).decode('ascii')}"
 
 
+def from_url(name: str, url: str) -> Picture:
+    """Return the picture that one of Jarvis's own programs prepared, from its `data:` address."""
+    head, _, body = url.partition(",")
+    data = base64.b64decode(body)
+    with Image.open(io.BytesIO(data), formats=FORMATS) as image:
+        width, height = image.size
+    return Picture(name, head.removeprefix("data:").removesuffix(";base64"), data, width, height)
+
+
 def _decoded(data: bytes, name: str, max_pixels: int) -> Image.Image:
     """Return the picture's first frame, decoded, after its size was checked.
 

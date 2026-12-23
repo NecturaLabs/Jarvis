@@ -1506,8 +1506,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
-- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory` and `media` under `[tools]`, with the
-  Python code they chose. The program `jarvis-tools` works out every sum, makes every document of Jarvis Web, downloads and watches videos, says what Jarvis
+- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media` and `pc` under `[tools]`, with the
+  Python code they chose. The program `jarvis-tools` works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, says what Jarvis
   is, reads the guides, saves the artifacts, keeps the reminders and what
   Jarvis knows about you, and searches earlier sessions. A configuration that still has them works and gives a warning that names them.
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code

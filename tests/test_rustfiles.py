@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Jarvis contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The file operations with the Rust program behind them, and without it (ADR 0080).
+"""The file operations as Python asks the program for them, and without it (ADR 0080).
 
-What the program itself does is held to the tests of Python's own by `rust_pc_plugin.py`.
+What the program itself does is tested in `test_pc_files.py` and `test_workspace.py`.
 """
 
 from __future__ import annotations
@@ -13,19 +13,17 @@ from typing import TYPE_CHECKING, Any, override
 import pytest
 
 from jarvis.config import FilesConfig
-from jarvis.config_tools import ToolsConfig
 from jarvis.operations import OperationError, UncertainOutcomeError
 from jarvis.policy import Origin
-from jarvis_host.pc.boundary import Boundary, FileBoundaryError
-from jarvis_host.pc.files import FileOps, PassageError
-from jarvis_host.pc.rustfiles import RustFiles, file_ops
+from jarvis_host.pc.boundary import Boundary, FileBoundaryError, FileRefusalError
+from jarvis_host.pc.files import FileOps
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     type Answer = dict[str, Any] | TimeoutError | None
-    type Make = Callable[[Answer], tuple[RustFiles, _Program]]
+    type Make = Callable[[Answer], tuple[FileOps, _Program]]
 
 DONE = {"text": "t", "note": "n", "spoken": "s", "prose": "p", "report": "/r", "truncated": True}
 ENTRY = {"path": "/r", "source": "read_file", "namespace": "/w", "spelling": "r"}
@@ -53,9 +51,9 @@ def files(tmp_path: Path) -> Make:
     config = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path)])
     boundary = Boundary.of(config, tmp_path, workspace=False)
 
-    def make(answer: dict[str, Any] | TimeoutError | None) -> tuple[RustFiles, _Program]:
+    def make(answer: dict[str, Any] | TimeoutError | None) -> tuple[FileOps, _Program]:
         program = _Program(answer)
-        return RustFiles(boundary, program, max_chars=4000, part_chars=1000), program
+        return FileOps(boundary, program, max_chars=4000, part_chars=1000), program
 
     return make
 
@@ -76,42 +74,47 @@ def test_what_the_program_read_is_text_that_others_wrote(files: Make, tmp_path: 
 
 
 @pytest.mark.parametrize("answer", [None, {}, TimeoutError()], ids=["none", "ended", "hung"])
-def test_python_reads_when_the_program_did_not(files: Make, answer: Answer) -> None:
+def test_without_an_answer_nothing_is_read_or_bound(files: Make, answer: Answer) -> None:
     ops, _ = files(answer)
+    asked = {"path": "~/a.md", "pattern": "mine", "content": "x"}
 
-    assert "mine" in ops.read_file({"path": "~/a.md"}).text
-    assert "a.md" in ops.list_dir({"path": "~"}).text
-    assert "mine" in ops.search_files({"path": "~", "pattern": "mine"}).text
-    assert ops.bind_write({"path": "~/b.md", "content": "x"})["new_folders"] == 0
+    for run, why in (
+        (ops.read_file, "could not be opened"),
+        (ops.list_dir, "could not be listed"),
+        (ops.search_files, "could not be searched"),
+        (ops.bind_write, "could not be written"),
+    ):
+        with pytest.raises(FileRefusalError, match=rf"^~/a\.md {why}"):
+            run(asked)
 
 
-def test_python_writes_when_there_is_no_program(files: Make, tmp_path: Path) -> None:
+def test_a_write_without_a_program_is_not_made(files: Make, tmp_path: Path) -> None:
     ops, _ = files(None)
 
-    ops.write_file(ops.bind_write({"path": "~/b.md", "content": "x"}))
+    with pytest.raises(FileRefusalError, match="could not be written"):
+        ops.write_file({"path": str(tmp_path / "b.md"), "content": "x"})
 
-    assert (tmp_path / "b.md").read_text(encoding="utf-8") == "x\n"
+    assert not (tmp_path / "b.md").exists()
 
 
 @pytest.mark.parametrize("answer", [{}, TimeoutError()], ids=["ended", "hung"])
-def test_a_write_the_program_never_answered_is_not_done_again(
+def test_a_write_the_program_never_answered_is_uncertain(
     files: Make, tmp_path: Path, answer: Answer
 ) -> None:
     ops, program = files(answer)
-    bound = ops.bind_write({"path": "~/b.md", "content": "x"})
 
     with pytest.raises(UncertainOutcomeError, match="may or may not have been done"):
-        ops.write_file(bound)
+        ops.write_file({"path": str(tmp_path / "b.md"), "content": "x"})
 
     assert not (tmp_path / "b.md").exists()
-    assert [name for name, *_ in program.calls] == ["bind_file", "write_file"]
+    assert [name for name, *_ in program.calls] == ["write_file"]
 
 
 @pytest.mark.parametrize(
     ("kind", "error"),
-    [("failed", OperationError), ("refused", FileBoundaryError), ("passage", PassageError)],
+    [("failed", OperationError), ("refused", FileBoundaryError), ("passage", FileRefusalError)],
 )
-def test_a_refusal_is_an_answer_and_python_does_not_try(
+def test_a_refusal_is_said_as_the_program_says_it(
     files: Make, kind: str, error: type[OperationError]
 ) -> None:
     ops, _ = files({"failed": {"kind": kind, "text": "no", "note": "but"}})
@@ -120,13 +123,3 @@ def test_a_refusal_is_an_answer_and_python_does_not_try(
         with pytest.raises(error, match=r"^no$") as refused:
             run({"path": "~/a.md", "pattern": "mine", "content": "x"})
         assert refused.value.note == "but"
-
-
-def test_the_program_is_the_default(tmp_path: Path) -> None:
-    config = FilesConfig(read_roots=[str(tmp_path)])
-    boundary = Boundary.of(config, tmp_path, workspace=False)
-
-    made = file_ops(ToolsConfig(pc="python"), boundary, max_chars=4000, part_chars=1000)
-    assert type(made) is FileOps
-    made = file_ops(ToolsConfig(), boundary, max_chars=4000, part_chars=1000)
-    assert type(made) is RustFiles

@@ -457,6 +457,7 @@ def test_both_channels_offer_the_calculator(tmp_path: Path, channel: Channel) ->
     assert registry.get("calculate") is not None
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_jarvis_own_state_is_never_readable_through_the_file_operations(tmp_path: Path) -> None:
     state = paths.state_dir()
     state.mkdir(parents=True, exist_ok=True)

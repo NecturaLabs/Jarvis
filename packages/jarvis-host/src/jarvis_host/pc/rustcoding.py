@@ -22,7 +22,7 @@ from jarvis.policy import Origin
 from jarvis_host.pc import shell
 from jarvis_host.pc.background import START_WAIT_S
 from jarvis_host.pc.coding_shell import CodingShell
-from jarvis_host.pc.rustfiles import boundary_setting
+from jarvis_host.pc.files import boundary_setting
 from jarvis_host.pc.rustshell import (
     DONE,
     ENDING_S,

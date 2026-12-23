@@ -17,7 +17,7 @@ from jarvis import __version__, contract, paths, profiles
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.policy import Origin
 from jarvis_host import services
-from jarvis_host.pc.rustfiles import boundary_setting
+from jarvis_host.pc.files import boundary_setting
 from jarvis_host.pc.workspace import files_in_use
 
 if TYPE_CHECKING:

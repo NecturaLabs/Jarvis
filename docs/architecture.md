@@ -199,7 +199,7 @@ See [PC operations](reference/pc-tools.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `pc/workspace.py` | Jarvis's own folder and the record of files it made (ADR 0025). | Take a file it did not make. |
-| `pc/files.py`, `rustfiles.py`, `boundary.py`, `filereport.py` | File operations, boundaries, result metadata. | Go outside the roots or follow a link. |
+| `pc/files.py`, `boundary.py` | File operations and their boundaries. | Go outside the roots or follow a link. |
 | `pc/hyprland.py` | Hyprland's socket: clients, monitors, dispatch. | Start a program; wait without a timeout. |
 | `pc/apps.py` | `open_app`: a program from `[apps]` or installed. `open_url`: an address in the owner's browser. | Start an unlisted program; pick a workspace; open an address for others. |
 | `pc/desktopapps.py`, `pc/steamgames.py` | Desktop entries, Steam games. | Run an `Exec` line. |
@@ -218,7 +218,6 @@ See [PC operations](reference/pc-tools.md).
 | `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py`, `soundcontrol.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
-| `pc/regexwork.py`, `pc/regexcost.py` | `search_files`' expressions: matched in a child in time, or refused. | Read a file. |
 
 ### Support
 

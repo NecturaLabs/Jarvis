@@ -20,9 +20,9 @@ from rust_relay import RELAYED, Handled, Relay
 
 from jarvis.config import FilesConfig
 from jarvis.operations import UncertainOutcomeError
-from jarvis_host.pc import rustfiles
+from jarvis_host.pc import files
 from jarvis_host.pc.boundary import Boundary
-from jarvis_host.pc.rustfiles import RustFiles
+from jarvis_host.pc.files import FileOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -56,14 +56,14 @@ def test_a_write_that_the_program_hangs_with_is_not_made_later(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
 ) -> None:
-    monkeypatch.setattr(rustfiles, "WITHIN_S", 0.4)
+    monkeypatch.setattr(files, "WITHIN_S", 0.4)
     home = tmp_path / "me"
     home.mkdir()
     config = FilesConfig(read_roots=["~"], write_roots=["~"])
     boundary = Boundary.of(config, home, workspace=False)
     for number in range(ROUNDS):
         program = relays().program
-        ops = RustFiles(boundary, program, max_chars=4000, part_chars=1000)
+        ops = FileOps(boundary, program, max_chars=4000, part_chars=1000)
         file = home / f"{number}.md"
         if mode != "create":
             file.write_text("start\n", encoding="utf-8")

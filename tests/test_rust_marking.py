@@ -20,8 +20,8 @@ from jarvis.config import CodingShellConfig, FilesConfig, ShellConfig
 from jarvis.operations import Registry
 from jarvis_host.app import no_action_operation
 from jarvis_host.pc.boundary import Boundary
+from jarvis_host.pc.files import FileOps
 from jarvis_host.pc.rustcoding import RustCodingShell
-from jarvis_host.pc.rustfiles import RustFiles
 from jarvis_host.pc.rustshell import RustShell
 from jarvis_host.toolprogram import ToolProgram
 
@@ -63,7 +63,7 @@ def _operations(home: Path, program: ToolProgram) -> list[Operation]:
     bwrap = home / "bwrap"
     bwrap.touch()
     return [
-        *RustFiles(boundary, program, max_chars=4000, part_chars=1000).operations(),
+        *FileOps(boundary, program, max_chars=4000, part_chars=1000).operations(),
         *RustShell(ShellConfig(enabled=True), home, program, max_chars=4000).operations(),
         *RustCodingShell(
             CodingShellConfig(), boundary, program, max_chars=4000, bwrap=str(bwrap)

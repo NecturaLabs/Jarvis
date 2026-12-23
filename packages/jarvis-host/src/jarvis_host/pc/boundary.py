@@ -23,7 +23,7 @@ from jarvis.config import SYSTEM_FOLDER_NAMES, ConfigError, deny_pattern, worksp
 from jarvis.filedefaults import one_form
 from jarvis.operations import OperationError, OperationRefusedError
 from jarvis.policy import Origin
-from jarvis_host.pc.workspace import workspace_path, workspace_problem
+from jarvis_host.pc.workspace import workspace_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -192,19 +192,6 @@ class Boundary:
             workspace_path(config, home) if workspace else None,
             opens_every_name=config.opens_every_name,
         )
-
-    def workspace_trouble(self) -> str:
-        """Return why the workspace is not, now, a folder of the owner's alone, or "".
-
-        A missing one is no trouble (it is made, mode 0700, on the next write).
-        """
-        given = self.workspace_given
-        if given is None:
-            return _WORKSPACE["unused"]
-        problem = workspace_problem(given, create=False)
-        if not problem and Path(os.path.realpath(given)) != self.workspace:
-            problem = _WORKSPACE["moved"]
-        return problem
 
     def in_workspace(self, path: Path) -> bool:
         """Return whether a resolved path is inside the workspace (the folder itself is not)."""

@@ -26,7 +26,6 @@ from jarvis.contract import FILES
 from jarvis.operations import OperationError, OperationRefusedError, Result
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps
-from jarvis_host.pc.rustfiles import RustFiles
 from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.webchat import edits, workspaces
 
@@ -91,17 +90,17 @@ def _artifacts(workspace: Path) -> ArtifactOps:
     return ArtifactOps(workspace, program, rust_reports.MOST)
 
 
-@pytest.fixture(params=rust_reports.both_sides())
-def written(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Path, FileOps]:
+@pytest.fixture
+def written(tmp_path: Path) -> tuple[Path, FileOps]:
     """A file of the user's, and what changes it."""
     file = tmp_path / "Documents/a.md"
     file.parent.mkdir()
     file.write_text("old")
     boundary = Boundary.of(FilesConfig(write_roots=["~/Documents"]), tmp_path)
-    if request.param == "python":
-        return file, FileOps(boundary, max_chars=2000)
+    if not rust_reports.PROGRAM:
+        pytest.skip("needs the program")
     program = rust_reports.Answering(Path(rust_reports.PROGRAM))
-    return file, RustFiles(boundary, program, max_chars=2000, part_chars=2000)
+    return file, FileOps(boundary, program, max_chars=2000, part_chars=2000)
 
 
 @pytest.fixture
