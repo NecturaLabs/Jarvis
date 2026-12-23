@@ -293,6 +293,8 @@ _ON_THIS_PC = re.compile(
     re.IGNORECASE,
 )
 _WORD = re.compile(r"[0-9A-Za-z]+")
+# A part of a path that is a commit or a checksum, and nothing else.
+_CHECKSUM = re.compile(r"(?i)(?<=[^/]/)(?:[0-9a-f]{40}|[0-9a-f]{64})(?=/|$)")
 _CHANGE = re.compile(r"(?<=[A-Za-z])[0-9]|(?<=[0-9])[A-Za-z]")
 _UUID = re.compile(r"(?i)(?<![0-9a-z])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-z])")
 # Letters and digits in one run: a key, as in `looks_secret`.
@@ -350,6 +352,7 @@ class Given:
         super().__init__()
         self._seen: dict[str, None] = {}
         self._words = ""  # the user's own
+        self.web = False  # whether text of the web is in the conversation
         self._lock = threading.Lock()
 
     def add(self, *addresses: str) -> None:
@@ -366,6 +369,20 @@ class Given:
         """Remember the addresses written in texts."""
         written = (way for text in texts for ways in _written(text[:_READ]) for way in ways)
         self.add(*(way for way in written if len(way) <= MAX_ADDRESS))
+
+    def from_web(self, *texts: str) -> None:
+        """Remember the addresses in what a search or a page said."""
+        self.web = True
+        self.read(*texts)
+
+    def from_work(self, text: str) -> None:
+        """Remember the addresses in what a file, a command or a preview showed.
+
+        Only while no text of the web is in the conversation: a page could have the model write an
+        address there and read it back.
+        """
+        if not self.web:
+            self.read(text)
 
     def heard(self, words: str) -> None:
         """Remember the user's own words, and the addresses in them."""
@@ -406,6 +423,7 @@ class Given:
         with self._lock:
             self._seen.clear()
             self._words = ""
+            self.web = False
 
     @staticmethod
     def _digest(address: str) -> str:
@@ -447,6 +465,8 @@ def _decoded(text: str) -> str:
 def _carried(address: str) -> list[_Carried]:
     """Return what an address carries, in each form of `_shown`."""
     address = _DROPPED_BY_BROWSERS.sub("", address)
+    path_ends = min((at for mark in "?#" if (at := address.find(mark)) >= 0), default=len(address))
+    address = _CHECKSUM.sub("", address[:path_ends]) + address[path_ends:]
     try:
         parts = urlsplit(address)
         site, path, query, fragment = parts.netloc, parts.path, parts.query, parts.fragment
@@ -556,7 +576,7 @@ class Addresses:
 
     def gave(self, text: str) -> None:
         """Remember the addresses in a file or in what a command printed."""
-        self._found.given.read(text)
+        self._found.given.from_work(text)
 
     def _listen(self) -> None:
         request = current_request()
@@ -568,14 +588,15 @@ class Addresses:
         self._listen()
         return self._found.given.says(text)
 
-    def shown(self, address: str, *texts: str) -> None:
-        """Remember where a web page is, and the addresses in its texts."""
-        self._found.given.add(address)
-        self._found.given.read(*texts)
-
-    def linked(self, address: str) -> None:
-        """Remember where a link of a web page goes."""
-        self._found.given.add(address)
+    def shown(self, address: str, *texts: str, preview: bool = False) -> None:
+        """Remember where an open page is or a link of it goes, and the addresses in its texts."""
+        given = self._found.given
+        if not preview:
+            given.from_web(*texts)
+        elif given.web:
+            return
+        given.add(address)
+        given.read(*texts)
 
     def why(self, address: str) -> str:
         """Return why `address` may not be opened, or "" when it may."""

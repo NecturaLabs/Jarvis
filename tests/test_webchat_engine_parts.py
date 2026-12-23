@@ -23,6 +23,7 @@ from jarvis.model import Delta, ModelCancelledError, ModelContextError, ModelErr
 from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
+from jarvis_host.web.found import Found
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import engine, engine_network, engine_sandbox, engine_shut, toolhost
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
@@ -36,7 +37,7 @@ from jarvis_host.webchat.engine_turn import EngineLines, read_by_engine
 from jarvis_host.webchat.sandbox import TOOL_PROGRAM, worker_command
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
-from jarvis_host.webchat.web_state import WebTurn, restore_web_state
+from jarvis_host.webchat.web_state import WebTurn, restore_web_state, snapshot_web_state
 from jarvis_host.webchat.webfilter import Judge, Leaving
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -652,10 +653,11 @@ def test_a_tool_program_that_does_not_fit_is_not_given_to_a_sandbox(
     rust = ToolsConfig(program=str(path))
     both = engine.EngineSandbox(cast("Any", None), enginelink.BUILT, tools=rust)
     assert both.tool_program() is None
-    assert "Python makes the web look-ups: there is no program at the set path." in caplog.text
+    assert "tools have no Rust program: there is no program at the set path." in caplog.text
     monkeypatch.setattr(toolprogram, "problem", lambda _path: "")
     assert both.tool_program() == path
-    assert replace(both, tools=ToolsConfig(web="python")).tool_program() is None
+    python = ToolsConfig(web="python", program=str(path))
+    assert replace(both, tools=python).tool_program() == path  # it still writes the reports
     monkeypatch.setattr("jarvis_host.webchat.sandbox.view", list)  # it reads all of /usr
     shown = worker_command(tmp_path, tmp_path, module=toolhost.__name__, tool_program=path)
     assert shown[shown.index(TOOL_PROGRAM) - 2 :][:2] == ["--ro-bind", str(path)]
@@ -729,11 +731,17 @@ def test_what_the_user_ruled_out_outlasts_a_check_of_added_words_that_fails(
     assert failed == [1]
 
 
-@pytest.mark.parametrize(("origin", "given"), [("shell", True), ("file", True), ("web", False)])
+@pytest.mark.parametrize(
+    ("origin", "after_page", "given"),
+    [("shell", False, True), ("file", False, True), ("web", False, False), ("shell", True, False)],
+)
 def test_an_address_that_a_command_or_a_file_gave_is_kept_with_the_chat(
-    origin: str, *, given: bool
+    origin: str, *, given: bool, after_page: bool
 ) -> None:
-    turn = WebTurn()
+    found = Found()
+    if after_page:
+        found.take(0, "A page.")
+    turn = WebTurn(previous=snapshot_web_state(found))
     parts = cast("Any", SimpleNamespace(web_turn=turn, checkpoint=None))
     request = Request(foreign=False, typed="Start the site.")
     none = cast("Any", None)
@@ -747,24 +755,44 @@ def test_an_address_that_a_command_or_a_file_gave_is_kept_with_the_chat(
     assert (link in restore_web_state(state or "").given) is given
 
 
-def test_words_typed_into_a_page_are_in_no_step_of_a_chat() -> None:
+def test_after_a_page_no_file_or_command_gives_an_address_to_a_chat() -> None:
+    found = Found()
+    found.take(0, "A page.")
+    turn = WebTurn(previous=snapshot_web_state(found))
+    link = "https://files.example/login?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    turn.gave(f"See {link}")
+    assert link not in restore_web_state(turn.state("Go on.") or "").given
+    assert link in restore_web_state(turn.state(f"Open {link}") or "").given
+
+
+@pytest.mark.parametrize("how", ["words", "password", None])
+def test_only_what_was_no_password_is_in_a_step_of_a_chat(  # ruff: ignore[too-many-locals] - the parts of a request
+    how: str | None,
+) -> None:
+    typed = f"gl1der {how}"
     told: list[bytes] = []
     parts = SimpleNamespace(web_turn=None, checkpoint=None, accept=told.append)
-    ended = queue.SimpleQueue[Any]()
-    tools = SimpleNamespace(names={"browser_act"}, setup={}, results=ended, relayed=ended)
+    ended, nothing = queue.SimpleQueue[Any](), queue.SimpleQueue[Any]()
+    tools = SimpleNamespace(
+        names={"browser_act"}, setup={}, results=ended, relayed=nothing, acting={""}
+    )
     kept = SimpleNamespace(session="s", transcript=SimpleNamespace(tool_result=lambda *_a, **_k: 0))
     request, none = Request(foreign=False, typed="Sign in."), cast("Any", None)
-    model = SimpleNamespace(tick=lambda: None, done=ended, written=None)
-    own = SimpleNamespace(spent=ended)
+    model = SimpleNamespace(tick=lambda: None, done=nothing, written=None)
+    own = SimpleNamespace(spent=nothing)
     shown: list[CallShown] = []
     steps = SimpleNamespace(call=shown.append, event=lambda event: event)
-    of_it: tuple[Any, ...] = (parts, model, own, none, tools, request, kept, none, bool, 9000)
+    of_it: tuple[Any, ...] = (parts, model, own, none, tools, request, kept, bool, bool, 9000)
     lines = EngineLines("a" * 32, *of_it, steps=cast("Any", steps))
-    call = ["browser_act", json.dumps({"element": "e2", "text": "gl1der wing"})]
-    lines.begin({"work": {"open": {"c1": call}}})
+    call = ["browser_act", json.dumps({"element": "e2", "text": typed})]
+    lines.begin({"work": {"open": {"c1": call}}, "finished": {}})
     for event in ({"type": "call"}, {"type": "result", "outcome": "ok", "text": "Welcome."}):
+        if event["type"] == "result":  # the program that ran it says first what was typed
+            ended.put(("q1", "c1", {"ok": True, "text": "Welcome.", "origin": "web", "typed": how}))
+            lines.tick()
         line = {"type": "event", "request": lines.id, "event": {**event, "id": "c1"}}
         lines.accept(json.dumps(line).encode())
-    assert [call.args["text"] for call in shown] == ["[typed words]"] * 2
+    seen = [call.args["text"] for call in shown]
+    assert seen == ["[typed words]", typed if how == "words" else "[typed words]"]
     assert b"[typed words]" in b"".join(told)
     assert b"gl1der" not in b"".join(told)

@@ -275,6 +275,38 @@ def test_an_address_a_preview_shows_is_given(tmp_path: Path) -> None:
     assert ["open", SIGNED] in setup.fake.commands()
 
 
+@pytest.mark.parametrize("gives", ["file", "preview", "owner", "page"])
+def test_after_text_of_the_web_only_the_owner_and_the_web_give_an_address(
+    tmp_path: Path, gives: str
+) -> None:
+    # A page could have the model write an address into a file and read it back.
+    setup, previews, ops = _with_preview(tmp_path)
+    addresses = setup.web.addresses
+    previews.fake.page.text = f"Sign in at {MADE_UP} now." if gives == "preview" else "Sign in."
+    with request_scope(foreign=False):
+        assert ops.open({"url": "https://birds.example/"}).ok
+        assert addresses.why(MADE_UP)
+        if gives == "file":
+            addresses.gave(f"See {MADE_UP}")
+        elif gives == "preview":
+            assert ops.preview({"path": "site"}).ok
+        elif gives == "owner":
+            addresses.heard(f"Open {MADE_UP}")
+        else:
+            addresses.shown("https://birds.example/", f"See {MADE_UP}")
+        assert bool(addresses.why(MADE_UP)) is (gives not in {"owner", "page"})
+
+
+def test_a_new_conversation_has_no_text_of_the_web() -> None:
+    given = Given()
+    given.from_web("A page.")
+    given.from_work(MADE_UP)
+    assert MADE_UP not in given
+    given.clear()
+    given.from_work(MADE_UP)
+    assert MADE_UP in given
+
+
 def test_a_sign_in_link_of_a_preview_opens_in_it(tmp_path: Path) -> None:
     setup, previews, ops = _with_preview(tmp_path)
     with request_scope(foreign=False):
@@ -317,7 +349,7 @@ def test_the_model_is_told_where_the_details_of_the_user_belong(tmp_path: Path) 
         act_preview_only=True,
     )
     (told,) = (op.description for op in web.operations() if op.name == "browser_act")
-    assert FORMS.format(person="user") in told
+    assert "only on the open browser_preview page" in told  # so there is no form to leave alone
 
 
 # --- the log --------------------------------------------------------------------------------
@@ -362,7 +394,8 @@ def test_a_refused_address_is_in_no_log(
     Agent(model, registry, "system", audit, {}, clock=Clock()).handle("Look at herons.", Hooks())
     assert net.sent == ["https://birds.example/herons"]
     written = (tmp_path / "audit.jsonl").read_text()
-    assert written.count('"sha256"') == 3
+    # The engine masks a repeated call before it is logged, and no secret is left to withhold.
+    assert written.count('"sha256"') + written.count("[redacted]@") == 3
     assert "https://birds.example/herons" in written
     for log in (written, caplog.text, *(json.dumps(event, default=str) for event in audit.events)):
         assert secret not in log
@@ -629,20 +662,28 @@ def test_a_click_keeps_the_keys_of_its_page_and_link_out_of_the_log(tmp_path: Pa
     assert KEY not in _audited(log)
 
 
-def test_a_made_up_name_of_a_tool_or_argument_is_in_no_line(tmp_path: Path) -> None:
-    net = Net()
-    script = [
-        _call(MADE_UP, {}, 1),
-        _call("web_read", {"url": "https://birds.example/", MADE_UP: 1}, 2),
-        _call("web_read", {"adress": "https://birds.example/"}, 3),
-        _call("web_raed", {}, 4),
-        _say("Done."),
-    ]
-    agent, log = _agent(tmp_path, net.ops(), script)
+@pytest.mark.parametrize(
+    ("made_up", "meant", "kept"),
+    [
+        ((MADE_UP, {}), ("web_raed", {}), "web_raed"),
+        (
+            ("web_read", {"url": "https://birds.example/", MADE_UP: 1}),
+            ("web_read", {"adress": "https://birds.example/"}),
+            "adress",
+        ),
+    ],
+)
+def test_a_made_up_name_of_a_tool_or_argument_is_in_no_line(
+    tmp_path: Path,
+    made_up: tuple[str, dict[str, Any]],
+    meant: tuple[str, dict[str, Any]],
+    kept: str,
+) -> None:
+    script = [_call(*made_up, 1), _call(*meant, 2), _say("Done.")]
+    agent, log = _agent(tmp_path, Net().ops(), script)
     agent.handle("Look at birds.example", Hooks())
     assert KEY not in log.read_text(encoding="utf-8")
-    assert "'adress'" in _audited(log)
-    assert "web_raed" in _audited(log)
+    assert kept in _audited(log)
 
 
 def test_an_address_that_takes_long_to_look_at_is_refused_at_once(tmp_path: Path) -> None:

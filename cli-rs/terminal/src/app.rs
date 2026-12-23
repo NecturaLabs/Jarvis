@@ -386,6 +386,9 @@ impl App {
         let data = initial(&initial_data);
         let mut history = History::default();
         history.load(&initial_data["history"]);
+        if let Some(text) = initial_data["notice"].as_str() {
+            history.push(Role::Notice, text);
+        }
         Self {
             plan: Task::open(&initial_data["plan"]),
             planned: false,

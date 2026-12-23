@@ -50,6 +50,12 @@ def inert(text: str) -> str:
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
+def reached(result: Result, body: str) -> bool:
+    """Return whether the model got all of a result: never when only its start is in `body`."""
+    data = inert(result.text)
+    return body == data or body.startswith(f'<data origin="{result.origin.value}">{data}</data>')
+
+
 def one_line(text: str) -> str:
     """Return model-written text for a window: one line, each control character a space.
 
@@ -598,7 +604,7 @@ class Result:
     groups: tuple[str, ...] = ()
     look: Picture | None = None
     looks: tuple[Picture, ...] = ()
-    delivered: Callable[[str], None] | None = None
+    delivered: Callable[[str], object] | None = None
     note: str = ""
     uncertain: bool = False
     entries: tuple[FileReference, ...] = ()
@@ -672,7 +678,8 @@ class Operation:
     name, a text to keep): once outside text is in the request, a call is refused when one of
     them was taken from that text and is not the owner's own (`grounding.taken_from`, ADR 0042).
     None, the default, is every string argument that is not a choice from a fixed list (`enum`)
-    or the work itself (`verbatim`, file text); `()` names none.
+    or the work itself (`verbatim`, file text); `()` names none. `unsteered` says that this call
+    acts where outside text may name them, as in a preview of what the owner builds.
     """
 
     name: str
@@ -710,6 +717,7 @@ class Operation:
     # request is not run and the model is pointed to them (`FOUND_ABOVE`); a second time, it runs.
     looks_for: Callable[[dict[str, Any]], str] | None = None
     targets: tuple[str, ...] | None = None
+    unsteered: Callable[[dict[str, Any]], bool] | None = None
     refresh: Callable[[dict[str, Any]], bool] | None = None
 
     @property

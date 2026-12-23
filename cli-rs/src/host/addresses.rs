@@ -6,16 +6,23 @@ use jarvis_outgoing::{Given, refusal, spelled};
 /// Where a chat keeps the addresses it was given, each as a digest.
 const GIVEN: &str = "given";
 
-/// Whether a result of this tool shows what a page, a file or a command says, and not the model.
-fn shows(name: &str) -> bool {
+/// Whether text of the web is in the chat.
+const WEB: &str = "given_web";
+
+/// Whether a result of this tool says what a page or a search does.
+fn is_web(name: &str) -> bool {
+    matches!(
+        name,
+        "web_search" | "web_read" | "reddit_search" | "reddit_read"
+    )
+}
+
+/// Whether it shows what a file, a command or a preview does.
+fn is_work(name: &str) -> bool {
     tools::media(name)
         || matches!(
             name,
-            "web_search" | "web_read" | "reddit_search" | "reddit_read" | "run_command"
-        )
-        || matches!(
-            name,
-            "read_file" | "list_files" | "search_files" | "workspace_read"
+            "run_command" | "read_file" | "list_files" | "search_files" | "workspace_read"
         )
 }
 
@@ -32,12 +39,20 @@ impl Client {
         self.session.conv.data[GIVEN] = json!(given.newest());
     }
 
-    /// Remember the addresses in a result. A call that was refused tells of none.
+    /// Remember the addresses in a result. A call that was refused tells of none, and once text of
+    /// the web is in the chat, neither does a file, a command or a preview: a page could have the
+    /// model write an address there and read it back.
     pub(super) fn learn(&mut self, name: &str, result: &Value) {
-        if shows(name)
-            && (result["ok"] == true || result["dispatched"] == true)
-            && let Some(text) = result["text"].as_str()
-        {
+        if result["ok"] != true && result["dispatched"] != true {
+            return;
+        }
+        let data = &mut self.session.conv.data;
+        if is_web(name) {
+            data[WEB] = json!(true);
+        } else if !is_work(name) || data[WEB] == true {
+            return;
+        }
+        if let Some(text) = result["text"].as_str() {
             self.gave(text);
         }
     }

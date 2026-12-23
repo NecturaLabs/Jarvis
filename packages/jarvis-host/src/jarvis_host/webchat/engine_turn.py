@@ -36,7 +36,7 @@ from jarvis.operations import (
     Heard,
 )
 from jarvis.policy import GIVES_ADDRESSES, Origin
-from jarvis.redact import named_plainly, untyped
+from jarvis.redact import named_plainly, typed_there, untyped
 from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
 from jarvis_host.enginelink import decision
@@ -510,6 +510,7 @@ class EngineLines:
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})
         result.pop("more", None)  # only this server grants it
+        typed_there(*self._calls.get(call, ("", {})), result.pop("typed", None))
         began, granted = self._open.pop(question, ""), dict[str, object]()
         origin = self._from[call] = str(result.get("origin", ""))
         if origin != "own":
@@ -542,7 +543,7 @@ class EngineLines:
     def _gave(self, text: str) -> None:
         """Keep with the chat that the addresses in `text` are given, also where no tool follows."""
         if self.events.web_turn is not None:
-            self.events.web_turn.given.read(text)
+            self.events.web_turn.gave(text)
 
     def _approve(self, message: dict[str, Any]) -> None:
         """Answer for the user, whom nobody asks in Jarvis Web.

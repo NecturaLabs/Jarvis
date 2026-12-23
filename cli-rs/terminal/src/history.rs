@@ -473,11 +473,12 @@ impl History {
     pub fn plain(&self, mode: &str) -> impl Iterator<Item = String> {
         self.blocks.iter().map(move |b| {
             let speaker = match b.role {
-                Role::Question | Role::Command => "You",
-                Role::Reply => "Jarvis",
-                _ => "Summary",
+                Role::Question | Role::Command => "You > ",
+                Role::Reply => "Jarvis > ",
+                Role::Notice => "",
+                _ => "Summary > ",
             };
-            let mut line = format!("{speaker} > {}", b.text);
+            let mut line = format!("{speaker}{}", b.text);
             if !b.timing.is_empty() {
                 line.push('\n');
                 line.push_str(&retime(&b.timing, mode));

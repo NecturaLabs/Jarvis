@@ -1642,11 +1642,11 @@ fn a_question_too_long_to_send_ends_the_request_and_not_the_process() {
     other.hello();
     let list = tools(&["use_tools", "artifact_create"], "there");
     let start = json!({"tools":list,"window":4_000_000});
-    other.start("r1", "Make a page", start);
+    other.start("r1", "Save my notes", start);
     other.calls("use_tools", json!({"groups":["artifacts"]}));
     // The question holds it twice: to show it, and in the arguments.
-    let page = "<p>tide</p>".repeat(800 * 1024);
-    let args = json!({"title":"Tides","category":"html","kind":"html","content":page});
+    let text = "<p>tide</p>".repeat(800 * 1024);
+    let args = json!({"title":"Tides","category":"notes","kind":"markdown","content":text});
     other.calls("artifact_create", args);
     let done = other.next("finish");
     assert_eq!(done["code"], "too_large", "{:.300}", done.to_string());

@@ -158,8 +158,28 @@ struct Carried {
     values: String,
 }
 
+/// An address without the parts of its path that are a commit or a checksum, and nothing else.
+fn without_checksums(address: &str) -> String {
+    let (before, asked) = address.split_at(address.find(['?', '#']).unwrap_or(address.len()));
+    let is_checksum =
+        |part: &str| matches!(part.len(), 40 | 64) && part.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut last = ""; // the site's name stands behind an empty part
+    let parts = before.split('/').map(|part| {
+        let kept = if !last.is_empty() && is_checksum(part) {
+            ""
+        } else {
+            part
+        };
+        last = part;
+        kept
+    });
+    parts.collect::<Vec<_>>().join("/") + asked
+}
+
 /// What an address carries, in each form of `shown`.
 fn carried(address: &str) -> Vec<Carried> {
+    let address = without_checksums(address);
+    let address = address.as_str();
     let text = |part: Option<String>| part.unwrap_or_default();
     let (site, path, query, fragment) = match split(address) {
         Some(parts) => {

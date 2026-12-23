@@ -1314,7 +1314,7 @@ offered). The tools:
 - `browser_preview` opens what Jarvis built; a `?query` or `#hash` after the path goes to the page,
   and `browser_open` opens the preview's own address in the preview without a search.
 - `browser_act` clicks something on the page, or types up to 200 characters into a text box and presses Enter.
-  Into a password field it types only on this PC, in a preview, or a password that you wrote in the conversation. It runs without a question
+  Into a password field it types anything in a preview, and elsewhere only a password that you wrote in the conversation. It runs without a question
   ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)); the audit log names the element, the site and
   the words (and where a link goes). Jarvis refuses an action when it cannot identify the link or name the
   full host. `[boundaries.classes]` can switch it off (`deny`).
@@ -1568,8 +1568,10 @@ Hyprland itself starts the program, with a `[workspace N silent]` rule so it doe
 Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 seconds, moves it if
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
-where it is. A request heard in PC audio opens a program only under your grant, and only what such a
-request opened may later be changed, moved, closed or stopped from PC audio. `open_app` runs without a question.
+where it is. When two of its windows show, one may be yours, so none is moved. A request heard in PC audio opens
+a program only under your grant, and only what such a request opened may later be changed, moved, closed or stopped
+from PC audio. That is a window known to come from that start: not one of a program that was running already.
+A program is stopped from PC audio only while all its windows were opened that way. `open_app` runs without a question.
 
 ```toml
 [apps.programs.spotify]

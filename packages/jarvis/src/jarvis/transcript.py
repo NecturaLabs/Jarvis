@@ -52,7 +52,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, flock_exclusive
-from jarvis.redact import redact_value, untyped_call
+from jarvis.redact import redact_value, untyped_call, untyped_message
 from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
@@ -180,6 +180,9 @@ class Transcript:
     lock_wait_s: float = LOCK_WAIT_S
     records: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # A model's answer that types into a page. It is written before what comes next, once it is
+    # known whether that is a password.
+    _waiting: tuple[str, dict[str, Any], Mapping[str, Any]] | None = None
 
     def user(  # ruff: ignore[too-many-parameters] - a request's words and where each came from
         self,
@@ -239,16 +242,17 @@ class Transcript:
                 "cache_read_input_tokens": timings.get("cache_n"),
             },
         }
-        self._write(
-            session,
-            {
-                "type": "assistant",
-                "mode": mode,
-                "step": step,
-                "seconds": round(seconds, 3),
-                "message": kept,
-            },
-        )
+        record = {
+            "type": "assistant",
+            "mode": mode,
+            "step": step,
+            "seconds": round(seconds, 3),
+            "message": kept,
+        }
+        if untyped_message(message) != message and not heard:
+            self._waiting = (session, record, message)  # until the page was asked what it is
+            return
+        self._write(session, record)
 
     def tool_result(  # ruff: ignore[too-many-parameters] - the result's own fields
         self, session: str, call_id: str, name: str, text: str, *, ok: bool, origin: str
@@ -335,6 +339,10 @@ class Transcript:
         return block
 
     def _write(self, session: str, record: dict[str, Any], *, create: bool = True) -> None:
+        if self._waiting is not None:
+            (before, answer, message), self._waiting = self._waiting, None
+            answer["message"]["content"] = assistant_content(message)
+            self._write(before, answer)
         if not SESSION_ID.fullmatch(session):
             return  # no session yet (a request before the conversation has one): nothing to file
         try:

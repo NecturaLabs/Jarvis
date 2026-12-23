@@ -2,9 +2,10 @@
 
 import re
 import shlex
+import subprocess
 import time
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, ClassVar, Self, override
 
 import pytest
 from scripted_model import call, say
@@ -40,7 +41,7 @@ from jarvis_host.pc.apps import (
     said_name,
 )
 from jarvis_host.pc.desktopapps import installed_apps
-from jarvis_host.pc.spawned import CallerSpawns, WindowId
+from jarvis_host.pc.spawned import CallerSpawns, WindowId, carries
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -80,8 +81,7 @@ class FakeHyprland:
             target = lua.split("workspace = ", 1)[1].split(",", 1)[0].strip('"')
             address = lua.split('"address:', 1)[1].split('"', 1)[0]
             self.open = [
-                Placed(w.address, target, w.klass, w.title) if w.address == address else w
-                for w in self.open
+                replace(w, workspace=target) if w.address == address else w for w in self.open
             ]
         return True
 
@@ -388,6 +388,35 @@ def test_nothing_opens_on_a_workspace_with_a_fullscreen_window(game_on: str) -> 
     assert fake.ran == []
 
 
+def test_the_windows_are_the_last_thing_looked_at_before_a_start() -> None:
+    class Notes(FakeHyprland):
+        did: ClassVar[list[str]] = []
+
+        @override
+        def windows(self) -> list[Placed]:
+            self.did.append("windows")
+            return super().windows()
+
+        @override
+        def showing(self) -> set[str]:
+            self.did.append("showing")
+            return super().showing()
+
+        @override
+        def run(self, lua: str) -> bool:  # what every start comes to, the program's too
+            self.did.append("start")
+            return super().run(lua)
+
+    with request_scope(foreign=False):
+        _ops(Notes()).open_app({"app": "spotify"})
+        opened = list(Notes.did)
+        Notes.did.clear()
+        _pages(Notes()).hand_over("https://a.example/")
+
+    assert opened[:3] == ["showing", "windows", "start"]
+    assert Notes.did == ["showing", "windows", "start"]
+
+
 def test_nothing_opens_while_a_shown_workspace_has_a_fullscreen_window() -> None:
     # A program may ignore where it was sent and open where the owner is looking.
     game = Placed("0xg", "6", "a_game", "A game", fullscreen=True)
@@ -542,17 +571,173 @@ def test_a_name_no_program_has_opens_nothing_and_gives_the_closest(tmp_path: Pat
 
 
 def test_a_program_a_call_opens_is_one_the_call_may_close(tmp_path: Path) -> None:
-    fake = FakeHyprland(window_class="discord")
     clock = Clock()
     spawns = CallerSpawns()
     apps = _installed(tmp_path)
-    ops = AppOps({}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps, spawns=spawns)
-    (op,) = ops.operations()
+    shows = [(0.0, Placed("0xabc", "3", "discord", "", pid=JARVIS))]
+    with _Meanwhile(clock=clock, shows=shows) as fake:
+        ops = AppOps(
+            {}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps, spawns=spawns
+        )
+        (op,) = ops.operations()
+        with request_scope(foreign=True, delegated=True):
+            op.run(validate_args(op, {"app": "discord", "where": "3"}))
 
-    with request_scope(foreign=True, delegated=True):
-        op.run(validate_args(op, {"app": "discord", "where": "3"}))
+        assert any(spawns.opened_window(w.identity) for w in fake.open)
 
-    assert any(spawns.opened_window(w.identity) for w in fake.open)
+
+JARVIS, OWNER = 100, 200
+
+
+@dataclass
+class _Meanwhile(FakeHyprland):
+    """The windows that show once a program was started, each so many seconds later.
+
+    A start for PC audio begins a real process, with what it was given in its environment: the one
+    of the windows that name `JARVIS`.
+    """
+
+    clock: Clock = field(default_factory=Clock)
+    shows: list[tuple[float, Placed]] = field(default_factory=list[tuple[float, Placed]])
+    coming: list[tuple[float, Placed]] = field(default_factory=list[tuple[float, Placed]])
+    marks: list[str] = field(default_factory=list[str])
+    begun: list[subprocess.Popen[bytes]] = field(default_factory=list[subprocess.Popen[bytes]])
+
+    @override
+    def run(self, lua: str) -> bool:
+        if not lua.startswith("hl.exec_cmd("):
+            return super().run(lua)
+        self.ran.append(lua)
+        for mark in re.findall(r"silent\] JARVIS_OPENED=([0-9a-f-]+) ", lua):
+            self.marks.append(mark)
+            process = subprocess.Popen(["/usr/bin/sleep", "60"], env={"JARVIS_OPENED": mark})
+            self.begun.append(process)
+            while not carries(process.pid, mark):  # for a moment it has no environment yet
+                time.sleep(0.001)
+        self.coming = [
+            (self.clock() + after, replace(window, pid=self.pid(window.pid)))
+            for after, window in self.shows
+        ]
+        return True
+
+    def pid(self, of: int) -> int:
+        return self.begun[-1].pid if of == JARVIS and self.begun else of
+
+    @override
+    def windows(self) -> list[Placed]:
+        self.open += [window for at, window in self.coming if at <= self.clock()]
+        self.coming = [(at, window) for at, window in self.coming if at > self.clock()]
+        return super().windows()
+
+    @property
+    def moves(self) -> list[str]:
+        return [lua for lua in self.ran if "window.move" in lua]
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        for process in self.begun:
+            process.kill()
+            process.wait()
+
+
+def _shown(address: str, workspace: str, pid: int) -> Placed:
+    return Placed(address, workspace, "Spotify", "", pid=pid)
+
+
+@pytest.mark.parametrize(
+    "shows",
+    [
+        pytest.param(
+            [(0, _shown("0xa", "4", JARVIS)), (0, _shown("0xb", "4", OWNER))],
+            id="the same workspace, another process",
+        ),
+        pytest.param(
+            [(0, _shown("0xa", "4", JARVIS)), (0, _shown("0xb", "1", JARVIS))],
+            id="another workspace, the same process",
+        ),
+        pytest.param(
+            [(0, _shown("0xb", "1", OWNER)), (3, _shown("0xa", "4", JARVIS))],
+            id="the owner's first, on another workspace",
+        ),
+        pytest.param(
+            [(0, _shown("0xb", "4", OWNER)), (3, _shown("0xa", "4", JARVIS))],
+            id="the owner's first, on the same workspace",
+        ),
+    ],
+)
+def test_a_window_the_owner_opens_meanwhile_is_not_the_calls(
+    shows: list[tuple[float, Placed]],
+) -> None:
+    clock = Clock()
+    spawns = CallerSpawns(started=lambda _pid: 10**15)
+    with _Meanwhile(clock=clock, shows=shows) as fake:
+        ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, spawns=spawns)
+        with request_scope(foreign=True, delegated=True):
+            ops.open_app({"app": "spotify", "where": "4"})
+
+        assert fake.moves == []
+        assert spawns.opened() == []
+        assert not spawns.opened_process(OWNER, 10**15)
+        assert not spawns.opened_process(fake.pid(JARVIS), 10**15)
+
+
+@pytest.mark.parametrize("of", [JARVIS, OWNER])
+def test_the_one_window_of_what_a_call_started_is_moved_and_is_the_calls(of: int) -> None:
+    clock = Clock()
+    spawns = CallerSpawns(started=lambda _pid: 10**15)
+    with _Meanwhile(clock=clock, shows=[(0, _shown("0xa", "1", of))]) as fake:
+        ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, spawns=spawns)
+        with request_scope(foreign=True, delegated=True):
+            ops.open_app({"app": "spotify", "where": "4"})
+
+        ours = of == JARVIS
+        assert len(fake.moves) == ours
+        assert [one.pid for one in spawns.opened()] == ([fake.pid(of)] if ours else [])
+        assert spawns.opened_process(fake.pid(of), 10**15) is ours
+
+
+def test_what_the_owner_had_opened_is_not_the_calls() -> None:
+    clock = Clock()
+    spawns = CallerSpawns(started=lambda _pid: 10**15)
+    with _Meanwhile(clock=clock, shows=[(0, _shown("0xa", "1", JARVIS))]) as fake:
+        ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, spawns=spawns)
+        with request_scope(foreign=False):
+            ops.open_app({"app": "spotify", "where": "4"})
+
+        assert len(fake.moves) == 1  # it is known as the program's one window
+        assert spawns.opened() == []
+        assert not spawns.opened_process(fake.pid(JARVIS), 10**15)
+
+
+def test_each_start_for_pc_audio_has_a_mark_of_its_own() -> None:
+    with _Meanwhile(shows=[(0, _shown("0xa", "1", JARVIS))]) as fake:
+        for _ in range(2):
+            fake.open.clear()
+            ops = AppOps({"spotify": SPOTIFY}, fake, clock=fake.clock, sleep=fake.clock.sleep)
+            with request_scope(foreign=True, delegated=True):
+                ops.open_app({"app": "spotify"})
+
+        assert len(set(fake.marks)) == 2
+
+
+def test_of_two_windows_of_one_process_none_is_moved_for_the_owner_either() -> None:
+    clock = Clock()
+    fake = _Meanwhile(clock=clock, shows=[(0, _shown("0xa", "4", 7)), (0, _shown("0xb", "1", 7))])
+    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep)
+
+    with request_scope(foreign=False):
+        result = ops.open_app({"app": "spotify", "where": "4"})
+
+    assert (result.ok, result.acted) == (False, True)
+    assert result.text.endswith(
+        "its windows are on workspace 1, on workspace 4. One may be the owner's own, so they were "
+        "left there."
+    )
+    assert fake.ran == [
+        'hl.exec_cmd("[workspace 4 silent] uwsm-app -- spotify")'
+    ]  # no mark or move
 
 
 def test_a_fullscreen_programs_class_reaches_the_model_as_process_data() -> None:

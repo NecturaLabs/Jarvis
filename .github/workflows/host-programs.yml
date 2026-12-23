@@ -22,7 +22,9 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -60,6 +62,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
@@ -84,7 +87,9 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -119,6 +124,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
@@ -146,6 +152,8 @@ concurrency:
 jobs:
   linux:
     name: x86_64-unknown-linux-gnu
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -183,6 +191,7 @@ jobs:
       - name: The web server's tests, with the program in front
         env:
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           PYTHONPATH: tests
         run: |
           set -euo pipefail
@@ -203,6 +212,11 @@ jobs:
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
         run: uv run --no-sync pytest -q tests/test_ctl_*.py
+
+      - name: The artifact tools' tests, with the program writing the reports
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+        run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py
 
       - name: The web tools' tests, with the program at the network
         env:
@@ -278,6 +292,8 @@ jobs:
   # In Arch, the system Jarvis runs on: the engine's sandboxes show a command that system's own folders.
   engine:
     name: Engine in its sandboxes
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     container:
       image: archlinux@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36 # base-devel

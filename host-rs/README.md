@@ -106,7 +106,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
-| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). No tool uses it yet. |
+| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
@@ -116,7 +116,9 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
-raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
+raise `PROTOCOL` in both when a message changes. A line that the program cannot read is answered under its call's number
+and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
+than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json` and `desktop.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
@@ -133,8 +135,8 @@ It starts the program only when that says its version within two seconds, and on
 checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
-  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `archive`, `forget`, `memory` and `unload`. For every other line, for a log line, setting or answer
+  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `archive`, `forget`, `memory` and `unload`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
@@ -144,6 +146,7 @@ checkout, the program and every folder between them belong to the user, and no o
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
 | `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
+| `ctl/src/profile.rs` | Whether it runs in live or in the sandbox, and whose folders it uses |
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
 | `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |

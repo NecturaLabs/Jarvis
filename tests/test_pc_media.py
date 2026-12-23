@@ -11,6 +11,7 @@ from jarvis.operations import (
     OperationError,
     Result,
     UncertainOutcomeError,
+    request_scope,
     validate_args,
 )
 from jarvis.policy import Origin
@@ -61,6 +62,47 @@ def test_pause_everything_includes_spotify() -> None:
     _run(fake, {"action": "pause", "everything": True})
 
     assert sorted(fake.sent) == [("firefox.instance_1_7", "pause"), ("spotify", "pause")]
+
+
+def test_no_player_is_told_once_the_request_ended() -> None:
+    fake = FakePlayerctl(dict.fromkeys(("a", "b.1", "b.2"), "Playing"))
+    (op,) = MediaOps(fake).operations()
+
+    with request_scope(foreign=False, cancelled=lambda: bool(fake.sent)):
+        result = op.run(validate_args(op, {"action": "pause", "everything": True}))
+
+    assert fake.sent == [("a", "pause")]
+    assert result.text == ("Failed in part. Asked a to pause. Then the request ended. Not told: b.")
+    assert (result.ok, result.acted, result.spoken) == (False, True, "")
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (OperationError("no"), "b did not take that command."),
+        (UncertainOutcomeError("late"), "b did not answer in time."),
+    ],
+    ids=["refused", "silent"],
+)
+@pytest.mark.parametrize(
+    ("players", "left"), [("ab", ""), ("abc", " Not told: c.")], ids=["last", "not last"]
+)
+def test_the_players_told_before_one_refused_are_named(
+    error: Exception, why: str, players: str, left: str
+) -> None:
+    class Refuses(FakePlayerctl):
+        @override
+        def __call__(self, args: Sequence[str]) -> str:
+            if list(args) == ["-p", "b", "pause"]:
+                raise error
+            return super().__call__(args)
+
+    result = _run(
+        Refuses(dict.fromkeys(players, "Playing")), {"action": "pause", "everything": True}
+    )
+
+    assert result.text == f"Failed in part. Asked a to pause. {why}{left}"
+    assert (result.ok, result.acted, result.spoken) == (False, True, "")
 
 
 def test_play_resumes_the_first_paused_player() -> None:

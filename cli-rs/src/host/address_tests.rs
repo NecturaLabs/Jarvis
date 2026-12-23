@@ -249,6 +249,30 @@ fn a_file_and_a_command_give_the_addresses_they_show() {
 }
 
 #[test]
+fn once_a_page_was_read_only_the_user_and_the_web_give_an_address() {
+    let url = format!("https://site.example/file?key={CODE}");
+    let shown = json!({"ok":true,"text":url});
+    for (name, gives) in [
+        ("read_file", false),
+        ("run_command", false),
+        ("preview_open", false),
+        ("web_read", true),
+    ] {
+        let page = vec![read("https://site.example/a"), found("A page."), done()];
+        let mut chat = Chat::new("interactive", page);
+        assert_eq!(chat.ask("Read the page"), ["ok"]);
+        chat.resume();
+        chat.rt.host.learn(name, &shown);
+        let opens = chat.rt.host.page(&json!({"url":url})).is_ok();
+        assert_eq!(opens, gives, "{name}");
+        chat.start(None); // a new chat has no text of the web
+        chat.rt.host.learn(name, &shown);
+        assert!(chat.rt.host.page(&json!({"url":url})).is_ok(), "{name}");
+        chat.end();
+    }
+}
+
+#[test]
 fn a_call_that_was_refused_gives_nothing() {
     let url = format!("https://site.example/file?key={CODE}");
     for name in ["run_command", "web_read", "preview_open", "calculate"] {

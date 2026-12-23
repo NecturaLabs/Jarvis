@@ -84,14 +84,15 @@ a limit that was reached, is shown to you and not told to them.
 
 The mode is fixed: only `--effort` goes with it, and nothing leads in or out while it runs. The keys scroll, `Esc` stops
 an answer and `Ctrl+C` twice quits. Only one can run at a time: a second one says so and ends. Its chats are kept in `sessions/callers` of the state folder. No other chat lists,
-resumes or reads them. The next chat opened in the terminal or an editor deletes those older than `privacy.keep_days`
-(30), but none that still runs, and says so when it cannot. `jarvis archive` leaves them out, and `jarvis forget --everything` deletes them.
+resumes or reads them. The next chat or call opened in the terminal or an editor deletes those older than `privacy.keep_days`
+(30), but none that still runs. When it cannot, it says so and opens all the same. `jarvis archive` leaves them out, and `jarvis forget --everything` deletes them.
 
 What the people in the call say goes to your signed-in server to find the wake word and to write requests down. Tell them.
 
 ## Which pages Jarvis opens
 
-An address that you wrote, or that a search, a page, a file, a preview or a command showed in the chat, opens as it is.
+An address that you wrote, piped in or attached, or that a search or a page showed in the chat, opens as it is. One from
+a file, a preview or a command does too, until text of the web comes into the chat.
 One that Jarvis put together itself is refused when it holds a key, a token, a password or a card number, unless it leads to
 this computer. The crate `outgoing` holds the rule, and `host-rs/tools-web` reads addresses with it, too. The chat keeps
 digests of the addresses, never the addresses, so a resumed or compacted chat still knows them.

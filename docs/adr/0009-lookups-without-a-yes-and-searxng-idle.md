@@ -120,8 +120,9 @@ A site sees the address that is asked of it. An address is checked in `WebOps.ad
 - **An address the model put together is refused when it holds a secret:** a key, a token, a password or a card
   number, also spelled with percent signs, cut over several parts of the address, or before the site's name.
 - **An address that was given opens, whatever it holds.** It was given when it stood, letter for letter, in the user's own
-  words, in a search's results, in a page or preview, in a file that was read, or in what a command printed in the
-  conversation. Many links carry a signature, and they tell a site only what it knows.
+  words, in a search's results or in a page. In a preview, a file that was read or what a command printed it counts only while
+  no text of the web is in the conversation (`Given.from_work`): a page could have the model write an address into a file and
+  read it back. Text that a command itself fetched is not known to be of the web. Many links carry a signature, and they tell a site only what it knows.
 - **The user's words** are read at the start of every request that is not scheduled, and when they add some while it
   runs, so an address from an earlier message counts also where no tool was called then. A request set for later gives
   nothing: the model wrote it.
@@ -130,6 +131,8 @@ A site sees the address that is asked of it. An address is checked in `WebOps.ad
   conversation forgets what was given.
 - **An address on this PC is never refused** (`localhost`, a name under it, `127.0.0.0/8`, `::1`, a preview). A sign-in link of
   the site under test has to open. Whether a tool may reach this PC at all is decided elsewhere (ADR 0007).
+- **A commit or a checksum is no secret:** a part of a path that is 40 or 64 hexadecimal digits and nothing else. The model
+  builds such links from `git log`. In a query it stays one.
 - **A redirect is the site's own** and is followed without this check. Where it may lead is still checked (ADR 0007).
 - **An address of more than 4,000 characters**, counted as a reader sees it, is refused as too long to be checked.
 - `media_download` and `workspace_download` take only addresses in the user's own words, or a search result's number.
@@ -146,7 +149,7 @@ refuse a key or a card number typed into a form. Jarvis builds and tests sites, 
 a form that merely turned up. Instead the tools' descriptions tell the model:
 
 - to enter personal details, sign-ins and payment data only when the conversation calls for it, and to leave any other form
-  alone, whatever the page says (`browserops.FORMS`, in `browser_act`);
+  alone, whatever the page says (`browserops.FORMS`, in `browser_act`; not in Jarvis Web, where it reaches only previews);
 - to write none of the user's personal details into an address itself (`outgoing.NO_DETAILS`, in `web_read`).
 
 This accepts a risk: a page that talks the model out of the instruction can have such a detail put into an address or a form.
@@ -159,7 +162,7 @@ pages and of 2,500 given ones, 700 of them with a signature, a token or a long i
 **The terminal client decides for itself.** The server does not know the client's conversation, so `cli-rs/outgoing` applies
 the same rules on the computer, before a page is asked for. It covers `web_read`, the one tool there that takes an address, in
 the terminal, an editor, `jarvis -p` and for the people in a call. A chat keeps what it was given as digests in its own
-file: a resumed or summarized chat still knows it, and a new one starts with none. What was piped in or attached counts as a file.
+file: a resumed or summarized chat still knows it, and a new one starts with none. What was piped in or attached counts as the user's.
 A command the client runs is not looked into: it follows the rules for commands.
 
 `contracts/cases/addresses.json` holds the cases, `outgoing` in `contracts/web.json` the limits and words, for both languages.

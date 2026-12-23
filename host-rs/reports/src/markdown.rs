@@ -1,6 +1,6 @@
 //! Markdown as the elements that the style knows. HTML in it is text like any other.
 
-use std::collections::HashSet;
+use std::{cell::LazyCell, collections::HashSet};
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 
@@ -67,7 +67,8 @@ pub fn render(html: &mut Html, content: &str, place: &Place<'_>) -> Result<()> {
 fn unseen<'a>(content: &'a str, shown: &str) -> Vec<&'a str> {
     let shown: HashSet<&str> = words(shown).collect();
     let is_seen = |line: &&str| {
-        words(unmarked(line)).all(|word| shown.contains(word) || is_entity(line, word))
+        let entities = LazyCell::new(|| entities(line));
+        words(unmarked(line)).all(|word| shown.contains(word) || entities.contains(word))
     };
     let lines = content.lines().filter(|line| !is_seen(line));
     lines.map(str::trim).collect()
@@ -98,9 +99,13 @@ fn unmarked(line: &str) -> &str {
     }
 }
 
-/// Whether `word` stands in `line` as the name of a character, such as `&nbsp;`.
-fn is_entity(line: &str, word: &str) -> bool {
-    line.contains(&format!("&{word};")) || line.contains(&format!("&#{word};"))
+/// The names of characters in `line`, such as that in `&nbsp;`, and their numbers.
+fn entities(line: &str) -> HashSet<&str> {
+    let named = line.split('&').skip(1);
+    let names = named.filter_map(|from| Some(from.split_once(';')?.0));
+    names
+        .map(|name| name.strip_prefix('#').unwrap_or(name))
+        .collect()
 }
 
 fn tree(content: &str) -> Result<Vec<Node<'_>>> {
@@ -564,12 +569,12 @@ fn cited(html: &mut Html, text: &str, place: &Place<'_>) {
     while let Some(at) = rest.find('[') {
         let (before, from) = rest.split_at(at);
         html.say(before);
-        let number = from[1..].split_once(']').map(|(number, _)| number);
-        let source = number.and_then(|number| {
-            let digits = number.bytes().all(|b| b.is_ascii_digit()) && !number.starts_with('0');
-            let at = digits.then(|| number.parse::<usize>().ok()).flatten()?;
-            Some((number, place.sources.get(at.checked_sub(1)?)?))
-        });
+        // Only the digits are looked at, so that many brackets are not read again and again.
+        let after = from[1..].trim_start_matches(|c: char| c.is_ascii_digit());
+        let number = &from[1..from.len() - after.len()];
+        let is_number = after.starts_with(']') && !number.starts_with('0');
+        let source = is_number.then(|| number.parse::<usize>().ok()).flatten();
+        let source = source.and_then(|at| Some((number, place.sources.get(at.checked_sub(1)?)?)));
         if let Some((number, source)) = source {
             let label = escaped(&format!("[{number}] {}", source.text));
             html.tag(&format!(
