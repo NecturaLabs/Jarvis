@@ -166,7 +166,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `voices.py`, `voicefallback.py` | Voice catalogue (`jarvisctl voice`) and language fallback. | List missing voices; play audio. |
 | `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
-| `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
+| `persona.py`, `rustpersona.py` | `set_persona`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py`, `rustnotes.py` | `remember` and `NotesStore`: the owner's standing instructions. | Keep anything else; change a rule. |
 | `longterm/cli.py` | `jarvisctl memory` without `host-rs/ctl`. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py`, `rustmemory.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve another's request; give a memory as instructions. |

@@ -17,8 +17,9 @@ pub mod web;
 pub mod wire;
 mod workspace;
 
-pub use decide::{Call, Decision, Profile, Room, Settings, Switch, Tool, decide};
+pub use decide::{Call, Decision, Profile, Room, Settings, Switch, Tool, decide, limited};
 pub use listing::{printed_paths, read_path, unprinted};
 pub use owner::OwnerOnly;
 pub use refusal::Refusal;
 pub use request::{Args, Heard, Place, Reference, Request};
+pub use shown::digested;

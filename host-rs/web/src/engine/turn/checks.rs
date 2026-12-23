@@ -1,0 +1,149 @@
+//! Whether an edit or a command of the engine may begin: `EngineLines._check` of
+//! `webchat/engine_turn.py` in Rust.
+
+use std::{collections::HashMap, sync::Arc};
+
+use serde_json::{Map, Value, json};
+use tokio::task::{Id, JoinSet};
+
+use super::{
+    super::network::Network, actions::Actions, allowed::Allowed, kept::Kept, reads::UNCHECKED,
+};
+
+type Object = Map<String, Value>;
+
+/// The engine asks one at a time.
+const MOST: usize = 4;
+const RUN: &str = "run_command";
+
+/// More questions are open than an engine ever asks at once, or one has this name.
+#[derive(Debug, PartialEq)]
+pub struct Refused;
+
+/// Who decides, for one request.
+pub struct Decides {
+    pub allowed: Allowed,
+    pub actions: Arc<Actions>,
+    pub network: Network,
+    /// Why no command may run, if so.
+    pub no_command: Option<&'static str>,
+}
+
+/// The questions under way.
+pub struct Checks {
+    decides: Arc<Decides>,
+    kept: Kept,
+    open: JoinSet<Value>,
+    /// The question of each task.
+    asked: HashMap<Id, String>,
+}
+
+fn no(text: &str, reason: &str) -> Value {
+    json!({"ok": false, "text": text, "reason": reason})
+}
+
+impl Decides {
+    /// A yes only once the action has its place.
+    async fn answer(&self, kept: &Kept, name: &str, args: &Object) -> Value {
+        if ![RUN, "write_file"].contains(&name) {
+            return no(UNCHECKED, "incomplete"); // A name of the sandbox's choosing reaches no log.
+        }
+        if let Some(why) = self.no_command.filter(|_| name == RUN) {
+            return no(why, "blocked");
+        }
+        let allowed = self.allowed.answer(name, args).await;
+        if allowed["ok"] != true {
+            return allowed;
+        }
+        if let Some(why) = kept.takes(&self.actions, name).await {
+            return no(&why, "action_limit");
+        }
+        if name == RUN {
+            let command = args.get("command").and_then(Value::as_str);
+            self.network.runs(command.unwrap_or_default());
+        }
+        allowed
+    }
+}
+
+async fn next(
+    open: &mut JoinSet<Value>,
+    asked: &mut HashMap<Id, String>,
+) -> Option<(String, Value)> {
+    let (task, answer) = match open.join_next_with_id().await? {
+        Ok(done) => done,
+        // The engine waits for a word, whatever became of the check.
+        Err(error) => (error.id(), no(UNCHECKED, "incomplete")),
+    };
+    Some((asked.remove(&task).unwrap_or_default(), answer))
+}
+
+impl Checks {
+    pub fn new(decides: Decides, kept: Kept) -> Self {
+        Self {
+            decides: decides.into(),
+            kept,
+            open: JoinSet::new(),
+            asked: HashMap::new(),
+        }
+    }
+
+    pub fn allowed(&self) -> &Allowed {
+        &self.decides.allowed
+    }
+
+    /// Puts a question. The model may be asked for the answer, which `next` gives.
+    pub fn begin(&mut self, question: String, name: String, args: Object) -> Result<(), Refused> {
+        if self.asked.len() >= MOST || self.asked.values().any(|open| *open == question) {
+            return Err(Refused);
+        }
+        let (decides, kept) = (self.decides.clone(), self.kept.clone());
+        let task = async move { decides.answer(&kept, &name, &args).await };
+        let task = self.open.spawn(task);
+        self.asked.insert(task.id(), question);
+        Ok(())
+    }
+
+    /// The next answer with its question. None: no question is open.
+    pub async fn next(&mut self) -> Option<(String, Value)> {
+        next(&mut self.open, &mut self.asked).await
+    }
+
+    /// Decides nothing any more, and keeps for the chat's next request whether the work is done.
+    pub async fn end(&mut self, is_complete: bool) {
+        self.open.shutdown().await;
+        self.asked.clear();
+        self.decides.allowed.ended(is_complete).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn each_question_has_its_own_answer_and_a_check_that_breaks_is_a_no() {
+        let (mut open, mut asked) = (JoinSet::new(), HashMap::new());
+        for n in 0..MOST {
+            let check = open.spawn(async move {
+                assert_ne!(n, 1, "this check breaks");
+                json!({"ok": true, "of": n})
+            });
+            asked.insert(check.id(), n);
+        }
+        let mut asked = asked
+            .into_iter()
+            .map(|(id, n)| (id, n.to_string()))
+            .collect();
+        let mut answers = HashMap::new();
+        while let Some((question, answer)) = next(&mut open, &mut asked).await {
+            answers.insert(question, answer);
+        }
+        assert!(asked.is_empty());
+        assert_eq!(answers.remove("1"), Some(no(UNCHECKED, "incomplete")));
+        assert_eq!(answers.len(), MOST - 1);
+        for (question, answer) in answers {
+            assert_eq!(answer["of"].to_string(), question);
+        }
+    }
+}

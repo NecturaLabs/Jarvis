@@ -394,7 +394,7 @@
       "media": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side downloads and watches videos."},
       "pc": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists, reads, searches and writes your files."},
       "desktop": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side does windows, screenshots, opening programs and pages, volume, media players and power."},
-      "memory": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side keeps and finds long-term memories, searches earlier sessions, and changes your notes."},
+      "memory": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side keeps your memories, notes, details and how Jarvis talks, and searches earlier sessions."},
       "commands": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side runs shell commands."},
       "processes": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the running programs and stops one, reads how the PC is doing and looks at what is watched."},
       "artifacts": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side makes, changes and shows what Jarvis saves as artifacts."},

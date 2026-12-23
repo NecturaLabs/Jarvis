@@ -522,6 +522,20 @@ def test_notes_are_forgotten_as_they_were_listed(sides: Pair) -> None:
         assert memories.notes_store(root_of(side, "owner")).notes() == ["owner"]
 
 
+@pytest.mark.parametrize("kept", ["no JSON", '{"version": 99, "notes": []}'])
+def test_notes_that_cannot_be_read_are_set_aside_before_a_change(sides: Pair, kept: str) -> None:
+    body = {"notes": [{"number": 1, "text": NOTES[0]}]}
+    for side in sides:
+        seed(side)
+        (root_of(side) / "state/jarvis/notes.json").write_text(kept, "utf-8")
+    told = same(sides, "forget", post("/api/notes/forget", body, "tester"))
+    assert '"forgotten": [], "changed": [1]' in told
+    for side in sides:
+        (aside,) = (root_of(side) / "state/jarvis").glob("notes.json.bad-*")
+        assert aside.read_text("utf-8") == kept
+        assert not (root_of(side) / "state/jarvis/notes.json").exists()
+
+
 def test_both_languages_forget_at_the_same_moment_and_lose_nothing(sides: Pair) -> None:
     """Python saves notes and memories while the program forgets others."""
     rust = sides[1]

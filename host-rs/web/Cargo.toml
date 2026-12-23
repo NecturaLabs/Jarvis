@@ -30,6 +30,7 @@ idna = "=1.1.0"
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
+jarvis-gate = { path = "../gate" }
 jarvis-local = { path = "../../cli-rs/local" }
 jarvis-memory = { path = "../../cli-rs/memory" }
 jarvis-outgoing = { path = "../../cli-rs/outgoing" }

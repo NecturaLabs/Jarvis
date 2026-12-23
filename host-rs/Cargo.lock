@@ -1325,6 +1325,7 @@ version = "0.1.0"
 dependencies = [
  "jarvis-memory",
  "jarvis-program",
+ "jarvis-services",
  "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-web",
@@ -1334,6 +1335,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -1379,6 +1382,7 @@ dependencies = [
  "http",
  "jarvis-contracts",
  "jarvis-program",
+ "jarvis-secrets",
  "jarvis-system",
  "jarvis-tools-web",
  "jiff",
@@ -1445,6 +1449,7 @@ dependencies = [
  "image",
  "jarvis-contracts",
  "jarvis-filter",
+ "jarvis-gate",
  "jarvis-local",
  "jarvis-memory",
  "jarvis-outgoing",
