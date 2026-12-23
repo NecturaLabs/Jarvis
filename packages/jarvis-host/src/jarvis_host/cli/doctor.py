@@ -765,7 +765,8 @@ def agent_program_check(cfg: config.Config) -> _Checks:
     from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as above
 
     path = enginelink.program(cfg.agent.engine_program)
-    return _program_check("the Rust engine for your requests", path, enginelink.problem(path))
+    why = enginelink.problem(path)
+    return _program_check("the Rust engine for your requests", path, why, needed=True)
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
@@ -786,9 +787,12 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     return _program_check(what, path, toolprogram.problem(path))
 
 
-def _program_check(what: str, path: Path, why: str) -> _Checks:
-    """Fail for a program that is there and cannot be used. Without one Python does the work."""
-    if not path.exists():
+def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> _Checks:
+    """Fail for a program that is there and cannot be used. Without one Python does the work.
+
+    One that is `needed` has nothing in its place, so it fails without the program as well.
+    """
+    if not needed and not path.exists():
         return [], [f"note {what}: {why}, so Python does this"]
     if not why:
         return [(True, what, "")], []
@@ -801,7 +805,8 @@ def _program_check(what: str, path: Path, why: str) -> _Checks:
     )
     if not checkouts:
         fix += f" and put the new program at {path}"
-    return [(False, f"{what}: {why}, so Python does this", fix)], []
+    then = "so Jarvis answers none of them" if needed else "so Python does this"
+    return [(False, f"{what}: {why}, {then}", fix)], []
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
@@ -1054,7 +1059,14 @@ def _finish_health(cfg: config.Config) -> int:
         return 1
     # An update has them ready by now, but not one that a Jarvis from before ADR 0077 makes. It goes
     # back when this check fails, so the programs are switched only once nothing else can fail it.
-    return _finish_programs(cfg, quiet=True, hurry=True)
+    if code := _finish_programs(cfg, quiet=True, hurry=True):
+        return code
+    if hostprogram.outdated(Path.cwd()):  # Cargo builds them once the services run (`programs`)
+        return 0
+    # An engine the settings name by its path is not brought by an update. When it is one for
+    # another protocol, this version would start and answer nothing.
+    checks, _notes = agent_program_check(cfg)
+    return int(bool(print_checks([check for check in checks if not check[0]])))
 
 
 def _wake_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:

@@ -145,11 +145,12 @@ enum Action {
     },
     /// List, search, correct or remove local memories.
     Memory(memory::Memory),
-    /// Show removal instructions or clear the local sign-in.
+    /// Show removal instructions.
     Uninstall {
         #[arg(long)]
         yes: bool,
-        #[arg(long)]
+        /// Of earlier releases; refused, so that a script does not half succeed.
+        #[arg(long, hide = true)]
         purge_state: bool,
     },
     /// Show, set, or reset the gateway for the next login.
@@ -238,7 +239,7 @@ impl Args {
                 if !folder.is_dir() {
                     return Some(format!(
                         "not a project folder: {}",
-                        storage::redacted(&path.to_string_lossy())
+                        jarvis_local::display_folder(&path.to_string_lossy())
                     ));
                 }
                 self.folder = Some(folder);
@@ -517,12 +518,11 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
         Action::Memory(opts) => opts.run(&p, agent),
         Action::Archive { output } => storage::archive(&p, &output),
         Action::Forget { everything } => storage::forget(&p, everything),
-        Action::Uninstall { yes, purge_state } => storage::uninstall(
+        Action::Uninstall { purge_state, .. } => Ok(storage::uninstall(
             &p,
-            yes,
             purge_state,
             "Remove the standalone executable from your installation folder.",
-        ),
+        )),
     }
 }
 fn main() -> ExitCode {

@@ -604,7 +604,7 @@ def test_with_the_sandbox_active_no_file_of_lives_is_opened_but_the_environment_
     _WATCHED[:] = live
     try:
         for via in (VOICE_VIA, "acp"):
-            jarvis = build(Config(), via=via)
+            jarvis = build(Config(agent=config.AgentConfig(engine="python")), via=via)
             monkeypatch.setattr(
                 jarvis.agent,
                 "_model",

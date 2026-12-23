@@ -8,6 +8,7 @@ import contextlib
 import fcntl
 import io
 import json
+import logging
 import os
 import pty
 import resource
@@ -26,7 +27,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from jarvis import __version__, config, contract, logread, paths
+from jarvis import __version__, config, config_migrate, contract, logread, paths
 from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import modes, privacy, services
 from jarvis_host.cli import data, parser, start, status
@@ -1113,6 +1114,22 @@ def test_how_long_the_spotify_login_lasts_is_told(
     assert shown.splitlines()[2] == said
 
 
+@pytest.mark.parametrize("token", ["access_token", "refresh_token"])
+@pytest.mark.parametrize("held", [None, "", 1])
+def test_a_spotify_login_without_one_of_its_tokens_is_left_to_python(
+    environment: Path, state: Path, units: Units, token: str, held: object
+) -> None:
+    units("inactive", "inactive")
+    login: dict[str, object] = {"access_token": "a", "refresh_token": "b", "expires_at": 1}
+    write_private_json(state / "spotify-token.json", login)
+    assert _ask(environment).returncode == 0
+
+    login[token] = held
+    write_private_json(state / "spotify-token.json", login)
+
+    assert _ask(environment).returncode == 7
+
+
 @pytest.mark.parametrize("name", ["pc-audio-authority.json", "spotify-token.json"])
 @pytest.mark.parametrize("holds", ["", "[]", '{"version": 2}', "open to others", "a link"])
 def test_a_private_file_that_is_not_as_written_is_left_to_python(
@@ -1241,6 +1258,114 @@ def _acting(reply: bytes | None) -> Generator[list[bytes]]:
         finally:
             door.shutdown(socket.SHUT_RDWR)
             place.unlink()
+
+
+# Of a release that asked before it acted, with two settings that nothing reads any more.
+OLD_SETTINGS = "schema_version = 1\n[model]\nmax_tokens = 5\n[chat]\nresume = 5\n"
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize(
+    "words",
+    [
+        [],
+        *(
+            [*words, *agent]
+            for words in (["speed"], ["wake"], ["pc-audio"], ["status"])
+            for agent in ([], ["--agent"])
+        ),
+        ["status", "--json"],
+    ],
+)
+def test_settings_no_longer_read_are_named_and_the_program_goes_on(
+    environment: Path,
+    units: Units,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    words: list[str],
+) -> None:
+    """The stand-in for Python would end with 7, so who answered is seen, too."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS, encoding="utf-8")
+    # As in a process of its own: it said none of it before, and no one but it collects the log.
+    monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
+    monkeypatch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
+
+    with _service(json.dumps(STATUS).encode() + b"\n"):
+        got = _ask(environment, *words)
+        code = start.main(words)
+
+    said = capsys.readouterr()
+    assert (got.stdout, got.stderr, got.returncode) == (said.out, said.err, code)
+    names = ["model.max_tokens", "chat.resume"]
+    notes = [f"config: {name} is no longer read; remove it" for name in names]
+    if "--agent" in words:
+        assert (json.loads(got.stdout)["errors"], got.stderr) == (notes, "")
+    else:
+        assert got.stderr.splitlines() == notes
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("words", [[], ["status"], ["speed"], ["wake", "--agent"], ["logs"]])
+@pytest.mark.parametrize("fault", ["no_such_key = 1\n", "[strata]\nmode = 5\n", "[chat\n"])
+def test_settings_no_longer_read_beside_wrong_ones_are_named_by_python_alone(
+    environment: Path, units: Units, words: list[str], fault: str
+) -> None:
+    """Python names them when it reads the file, so a word of this program would be the second."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS + fault, encoding="utf-8")
+
+    done = _ask(environment, *words)
+
+    assert (done.returncode, done.stderr) == (7, "")
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("words", [[], ["status"]])
+def test_settings_no_longer_read_are_named_once_when_python_has_to_answer(
+    environment: Path, units: Units, words: list[str]
+) -> None:
+    """The settings are right here, and what comes after them is for Python."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    settings = OLD_SETTINGS + '[strata]\nmode = "remote"\nurl = "https://x.example"\n'
+    (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
+    assert config.load().strata.mode == "remote"
+
+    done = _ask(environment, *words)
+
+    assert (done.returncode, done.stderr) == (7, "")
+
+
+def test_settings_no_longer_read_are_named_when_the_model_is_unloaded(
+    environment: Path, model_server: _ModelServer
+) -> None:
+    settings = paths.config_dir() / "config.toml"
+    settings.write_text(OLD_SETTINGS + settings.read_text(encoding="utf-8"), encoding="utf-8")
+    model_server.answers["/v1/unload application/json {}"] = {"ok": True}
+
+    done, told = _ask(environment, "unload"), _ask(environment, "unload", "--agent")
+
+    notes = done.stderr.splitlines()
+    assert [note.split()[1] for note in notes] == ["model.max_tokens", "chat.resume"]
+    assert (json.loads(told.stdout)["errors"], told.stderr) == (notes, "")
+    assert len(model_server.asked) == 2
+
+
+@pytest.mark.usefixtures("state")
+def test_settings_no_longer_read_are_named_before_the_journal(
+    environment: Path, stub_program: Callable[..., Path]
+) -> None:
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS, encoding="utf-8")
+    _journal(stub_program, json.dumps(UNIT | {"MESSAGE": "here"}) + "\n")
+
+    done = _ask(environment, "logs")
+
+    assert (done.returncode, done.stderr.count("is no longer read")) == (0, 2)
+    assert done.stdout.endswith("here\n")
 
 
 @pytest.mark.usefixtures("state")

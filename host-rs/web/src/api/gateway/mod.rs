@@ -4,8 +4,10 @@
 //! let in by the computer's sign-in and by how its account stands now.
 
 mod calls;
+pub mod chat;
 mod messages;
 pub mod model;
+mod trust;
 
 use std::{sync::atomic::AtomicBool, time::Duration};
 
@@ -22,6 +24,7 @@ use crate::{store::devices::Holder, told};
 const PREFIX: &str = "/gateway/v1/";
 pub const USAGE: &str = "/gateway/v1/usage";
 const MODELS: &str = "/gateway/v1/models";
+pub const CHAT: &str = "/gateway/v1/chat/ws";
 const COMPLETIONS: &str = "/gateway/v1/chat/completions";
 pub const DELETE_IF_CURRENT: &str = "/gateway/v1/workspace/delete-if-current";
 /// A file of 50 MB as Base64, and what is around it.
@@ -31,8 +34,6 @@ pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
     .at("model_call")
     .at("bytes")
     .whole();
-/// Bytes a second that a slow line still sends.
-const SLOWEST: usize = 128 * 1024;
 const NO_CALL: &str = "invalid_request";
 const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
@@ -75,10 +76,11 @@ pub fn largest_body(path: &str) -> usize {
 /// How long to wait for a body of `length` bytes. A model call may pause for longer.
 pub fn patience(path: &str, length: usize) -> Patience {
     let (least, pause) = if is_call(path) { (60, 60) } else { (15, 5) };
-    Patience {
-        whole: Duration::from_secs(least + (length / SLOWEST) as u64),
-        pause: Duration::from_secs(pause),
-    }
+    Patience::for_length(
+        length,
+        Duration::from_secs(least),
+        Duration::from_secs(pause),
+    )
 }
 
 /// What is said to a body that is no model call, or does not come.
@@ -108,7 +110,7 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "usage") => Api::own_usage,
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
-        (true, "chat/completions") => |_, _, _| Err(Halt::HandOn),
+        (true, "chat/completions") | (false, "chat/ws") => |_, _, _| Err(Halt::HandOn),
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
         (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
         (false, "workspace/download") => Api::download,

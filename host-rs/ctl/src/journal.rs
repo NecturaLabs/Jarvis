@@ -19,7 +19,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Map, Value};
 use signal_hook::{consts::SIGINT, flag, iterator::Signals};
 
-use crate::{logs, status};
+use crate::logs;
 
 pub const JARVIS: &str = "jarvis.service";
 pub const STRATA: &str = "jarvis-strata.service";
@@ -43,8 +43,7 @@ logs::pattern!(
 
 /// Shows the services' journals until Ctrl+C. `None` for Python: it knows what to say about the
 /// settings, or without a journal.
-pub fn follow() -> Option<Box<dyn FnOnce() -> ExitCode>> {
-    let settings = status::settings()?;
+pub fn follow(settings: &Map<String, Value>) -> Option<Box<dyn FnOnce() -> ExitCode>> {
     let mut units = match settings["strata"]["mode"].as_str()? {
         "local" => vec![JARVIS, STRATA],
         "remote" => vec![JARVIS],

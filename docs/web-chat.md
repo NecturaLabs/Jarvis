@@ -39,7 +39,8 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to a model server on this PC. Every other request goes to the
+for the terminal client, whose model calls it passes to the model server. It keeps saved artifacts, who may
+see them, and the pages others see of them. Every other request goes to the
 Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
@@ -235,6 +236,8 @@ passes on only the fields listed in `contracts/limits.json`, refuses a picture n
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
+The terminal client sends the same calls over one WebSocket, `/gateway/v1/chat/ws` ([ADR 0064](adr/0064-cli-model-websocket.md)).
+An account may have eight of these open; one closes after 90 seconds without a call and after 30 minutes in any case.
 `jarvisctl webchat tier --state-dir DIR T2 ACCOUNT` sets an account's tier once it has signed in.
 
 The same device credentials protect the following routes under `/gateway/v1/`.
@@ -260,7 +263,7 @@ arguments, but anything typed in chat is still part of the conversation.
 
 In **Files**, each sandboxed account has a permanent **Artifacts** folder backed by `artifacts/<category>/` in their workspace
 (`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
-Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
+Owners can create, preview (markdown, HTML in a frame, and code), edit inline, delete,
 and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google emails or Discord
 user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
 kept separate from `access.sqlite3` and Jarvis web chat approval.
@@ -279,6 +282,11 @@ the underlying category folders. Previews and edits in Artifacts support the ful
 doesn’t change access. Check the file name and path before confirming deletion.
 Shared Markdown pages display headings, flat lists, pipe tables and fenced code.
 The read-only viewer supports a smaller set of formats than the editor preview.
+An HTML artifact is shown in a frame, loaded from an address of its own (`/a/<id>/document`, in Files
+`/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
+Styles and pictures must be inside the document, and links to other sites open in a new tab when
+they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
+A page that needs scripts of its own is a hosted site.
 
 ### Hosted sites
 
@@ -342,7 +350,8 @@ worker still offers the same permitted tools. The prompt asks Jarvis to
 avoid network tools when the user rules out browsing and never guess
 current facts.
 
-The worker lists only skills whose tools the profile can use. Jarvis can
+The worker lists only skills whose tools the profile can use. The Rust engine is not
+offered the guide to files, which explains the worker's file tools. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a
 guide page, the worker allows one reread of that page. A guide can never
@@ -1125,8 +1134,8 @@ at the foot of the sidebar opens **Settings**, where **Account** has your sign-i
 and **Sign out**. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
-Back, Forward and reload restore the current destination. File and artifact paths appear
-in the URL fragment. A copied address includes that path and still requires access to
+Back, Forward and reload restore the current destination. A new chat has its address from its first
+message on. File and artifact paths appear in the URL fragment. A copied address includes that path and still requires access to
 the workspace. Memory searches and draft text stay out of the URL.
 
 Each chat keeps its unsent text and images while you switch conversations in the same
@@ -1261,6 +1270,7 @@ terms of use say so.
 The public root should return 200 and anonymous /api/chats requests should return 401.
 /auth/start and /auth/google/start should redirect to their configured providers with the public
 callback. After linking, both sign-in methods open the same conversations and workspace.
+If the linked sign-in had an account of its own, what that account shared goes offline.
 To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.

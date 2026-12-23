@@ -116,6 +116,16 @@ def test_an_exception_that_holds_no_words_keeps_its_message(root: Path) -> None:
     assert logread.read(root)[0]["msg"] == "BuildError: built from other sources"
 
 
+def test_a_login_at_the_cut_is_masked_first(root: Path) -> None:
+    text = "x" * (childlog.TEXT_CHARS - 30) + " postgres://admin:hunter2secret@db.example.com/app"
+    run(f"import sys; print({text!r}, file=sys.stderr)", ChildLog("jarvis-tools", trusted=True))
+
+    (entry,) = logread.read(root)
+    assert "hunter2" not in entry["msg"]
+    assert "admin" not in entry["msg"]
+    assert len(entry["msg"]) <= childlog.TEXT_CHARS
+
+
 def test_the_causes_of_an_exception_are_told_without_their_messages() -> None:
     def fail() -> None:
         nothing: dict[str, str] = {}

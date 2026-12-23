@@ -33,8 +33,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
-  (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
-  calls to a model server on the same PC. The Python server answers the rest, and everything without the program or with
+  (the terminal client's requests for them, too), saved and shared artifacts and the owner's pages. It passes the
+  terminal client's model calls to the model server, on the same PC or on your network, also those over the client's
+  WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. The
+  Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
@@ -44,9 +46,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The Rust engine answers the requests in Jarvis Web, with the same tools and the limits you set under `[chat]`.
   `jarvis-tools` makes the web look-ups for it. A Python worker answers without a usable engine, and always with
   `engine = "python"` under `[webchat]`. `engine_accounts` names accounts that get the other of the two.
-- The Rust engine can also work out your own requests, spoken and typed. Python still decides whether a tool may run,
-  runs it and keeps the conversation, and still answers what it hears in PC audio. It is off by default (`engine` and
-  `engine_program` under `[agent]`).
+- The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
+  runs it and keeps the conversation. It answers what it hears in PC audio, and always with `engine = "python"` under
+  `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without
+  one goes back.
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
   says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
@@ -247,8 +250,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
-  when the voice service does not answer. The same program writes `archive`, and one that is broken off leaves no file. It
-  does `forget --everything`, too, which no longer follows a linked `sandbox` folder to the transcripts there.
+  when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
+  Settings that nothing reads any more are named as before, and no longer send every command to Python. The same program
+  writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
+  follows a linked `sandbox` folder to the transcripts there.
+- A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
+  told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
+- Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
+  contents list folds. Only the script of Jarvis's own reports runs; one that an artifact brings itself does not.
+- Secrets are masked by one rule in the voice service, Jarvis Web and the terminal client, so none shows what another
+  hides. The voice service and Jarvis Web now also mask what follows `password=`, `token=`, `api_key=` and `secret=`,
+  shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the
+  first 6 and last 4 characters did. Long-term memory refuses the same shapes everywhere. The terminal client no longer
+  masks the end of ordinary words such as "risk-assessment" or "Risk-Classification". Values such as `password=None` and
+  comparisons such as `password==entered` stay. A key that a terminal's colour or an unseen character stands before or
+  in is masked too, also in the titles of chats.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1269,6 +1285,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your
+  settings, memory, transcripts, recordings, keys, models or voices, and says at the end where they are. With one of the
+  old options it stops, exits 2 and removes nothing. `--remove-models` could delete model files of your own that lay in
+  Jarvis's model folder.
+- `jarvis uninstall` of the terminal client has no `--purge-state` any more, for the same reason. It says where your
+  chats, settings and voice detection model are. With the old option it stops, exits 2 and removes nothing.
+  With `--agent` it answers `kept`, the folders that stay, in place of `purged`.
 - The Python version of the terminal client, with its wheel. The native client replaced it.
 - `/trust`, `/steps`, `/sources` and `/recovery` are gone from the interactive CLI. `jarvis trust` still
   manages trusted folders, and Ctrl+O shows each result.
@@ -1276,6 +1299,25 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
+  engine had them, but its instructions no longer named them.
+- A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
+  could send the page back to the start.
+- A signed-in computer can no longer get an answer almost for free, with the model's real name in it, by asking for a
+  stream in a way the server did not count as one. Each field of a model call must now be of its own type. A call that
+  the model server never answers counts against the account's limits, too. A line of a streamed answer that the
+  server does not know goes no further, because it could name the model.
+- Accounts that keep large uploads waiting can no longer keep the owner's out. An upload that stops short of its end is
+  given up after 15 seconds.
+- The download and voice tools never replace or delete a model or voice that is not Jarvis's own. `tools/get_singer.py` and
+  `tools/get_speech_tools.py` name a file that is in the way and stop, and `tools/voice_clone.py build` stops when a
+  voice has that name. Before, they wrote over it, and `get_singer.py` deleted whatever else was in the singer's folder.
+- `jarvisctl update --apply` keeps an old Strata version with a model of yours in it, also when no run config names the
+  model.
+- What you add while Jarvis works is no longer told to it twice in your next message, in the terminal client and in
+  Jarvis Web.
+- The terminal client no longer loses its connection when it asks for the next step at the moment one is done. The
+  server took that request for a broken message.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
@@ -1295,6 +1337,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.
+- Reloading Jarvis Web during the first reply of a new chat comes back to that reply. The chat had no address
+  until the reply had ended, so the page opened empty.
+- **Sign out** on a shared artifact works in a browser. It was answered with an error, and the visitor stayed signed in.
+- An artifact shared with someone's Google address opens for them when they are signed in to Jarvis Web with it. They
+  were asked to sign in again.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
@@ -1319,6 +1366,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `-m` no longer hides it, as in `python -Wm -m uv run sudo reboot`. A few lines are no longer taken as serious, because
   they start nothing of the kind: `python -mfoomuv run sudo reboot`, `python -W -m uv run sudo reboot`, and lines whose
   digits are not ASCII, such as `٣>x reboot` and `python٣ -c x`.
+- Jarvis also takes its own command as serious when a shell or Python's `-m` starts it, as in
+  `sh .venv/bin/jarvisctl forget` and `python -m jarvis_host.cli forget`, and code that joined options hide, as in
+  `python -Pc '…'` and `perl -we '…'`. `python -c '…' -m uv run ls` is serious for its code.
+  It reads the options of each interpreter and shell as that program does, so `ruby -W0e '…'` and
+  `bash -ceuo pipefail 'sudo reboot'` are serious, and `python -I a.py` and `node --test` no longer are. So is code in a
+  `data:` address, as in `node --import='data:…'`, and `uv run` with Jarvis's own file.
 - A search also refuses some regular expressions that could take forever when a space or a comment hides the repeat, as in
   `(a+)(?#again)+`, or when the repeat is written `{,}`. What only stands in a comment no longer gets one refused.
 - Jarvis says what is wrong when you change a file by a path through another file or an endless link, and lists a folder
@@ -1976,6 +2029,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
+  the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
+  password of several words are masked to their end, too. A login that a long line of the log was cut in is masked
+  before the cut.
 - A computer signed in to your Jarvis Web could name a file or a web address as a picture in its model call, and your
   model server opened it on your PC. A call may now hold only text and the pictures themselves, and only settings that
   a client needs: it can no longer set anything of the model server, such as `strata_*` or `id_slot`.

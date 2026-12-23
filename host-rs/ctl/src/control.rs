@@ -5,11 +5,11 @@
 //! say it again.
 
 use std::{
-    io::{self, ErrorKind, Read as _, Write as _},
+    io::{self, ErrorKind, Write as _},
     os::unix::net::UnixStream,
     path::Path,
     process::ExitCode,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use jarvis_services::{Mode, Place, Strata, holds, text_of};
@@ -20,14 +20,12 @@ use crate::{
     agent,
     door::Answer,
     line::{LINE, filled},
-    status,
+    status::{self, Settings},
     strata::Server,
 };
 
-/// How long the service may take for each part of its answer, as in `control.py`.
+/// How long the service may take for its whole answer. `control.py` waits as long for each part.
 const WAIT: Duration = Duration::from_secs(10);
-/// More than any answer.
-const LONGEST: usize = 1 << 20;
 
 /// Sends the command when the answer is asked for, which no one does twice.
 pub fn answer(command: &str, agent: bool) -> Answer {
@@ -35,37 +33,38 @@ pub fn answer(command: &str, agent: bool) -> Answer {
     Answer::Goes(Box::new(move || {
         let (text, code) = status::service().map_or_else(
             || (said("not_running").into(), 1),
-            |service| match asked(service, &command) {
+            |service| match asked(service, &command, WAIT) {
                 Ok(line) => told(&command, &line),
                 Err(_) => (said("no_answer").into(), 1),
             },
         );
         let text = filled(said("line"), &[("said", &text)]);
-        print(&command, &text, code, agent)
+        print(&command, &text, &[], code, agent)
     }))
 }
 
 /// Asks the model server of this computer to free the model, when the answer is asked for. `None`
 /// for Python.
-pub fn unload(agent: bool, python: &Path) -> Option<Answer> {
-    let settings = status::settings()?;
-    if settings["strata"]["mode"] != "local" {
+pub fn unload(agent: bool, settings: &Settings, python: &Path) -> Option<Answer> {
+    let Settings { values, notes } = settings;
+    if values["strata"]["mode"] != "local" {
         return None;
     }
-    let strata = Strata::of(&settings, Mode::Normal);
+    let strata = Strata::of(values, Mode::Normal);
     let place = Place::new(&Folders::of_user()?, false, python)?;
-    let server = Server::of(&settings, &strata, &place)?;
+    let server = Server::of(values, &strata, &place)?;
+    let notes = notes.clone();
     Some(Answer::Goes(Box::new(move || {
         let freed = server.unload();
         let text = &LINE.unload[if freed { "done" } else { "failed" }];
-        print("unload", text, u8::from(!freed), agent)
+        print("unload", text, &notes, u8::from(!freed), agent)
     })))
 }
 
-/// Says what came of a command.
-fn print(command: &str, text: &str, code: u8, agent: bool) -> ExitCode {
+/// Says what came of a command. An agent also gets the notes, which people read before it.
+fn print(command: &str, text: &str, notes: &[String], code: u8, agent: bool) -> ExitCode {
     let shown = match agent {
-        true => agent::lines(command, text, code),
+        true => agent::lines(command, text, notes, code),
         false => format!("{text}\n"),
     };
     match io::stdout().write_all(shown.as_bytes()) {
@@ -75,26 +74,15 @@ fn print(command: &str, text: &str, code: u8, agent: bool) -> ExitCode {
 }
 
 /// The line the service answers.
-fn asked(mut service: UnixStream, command: &str) -> io::Result<Vec<u8>> {
-    service.set_write_timeout(Some(WAIT))?;
-    service.set_read_timeout(Some(WAIT))?;
+fn asked(mut service: UnixStream, command: &str, wait: Duration) -> io::Result<Vec<u8>> {
+    let end = Instant::now() + wait;
+    service.set_write_timeout(Some(wait))?;
     // One with no room hangs up after its refusal, maybe before this line is written.
     match service.write_all(format!("{{\"command\": \"{command}\"}}\n").as_bytes()) {
         Err(gone) if gone.kind() == ErrorKind::BrokenPipe => {}
         written => written?,
     }
-    let mut read = Vec::new();
-    let mut part = [0; 4096];
-    while !read.contains(&b'\n') && read.len() < LONGEST {
-        match service.read(&mut part) {
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Ok(0) => break,
-            more => read.extend_from_slice(&part[..more?]),
-        }
-    }
-    let end = read.iter().position(|&byte| byte == b'\n');
-    read.truncate(end.unwrap_or(read.len()));
-    Ok(read)
+    status::first_line(&mut service, end)
 }
 
 /// What an answer says, and the exit code.
@@ -120,4 +108,43 @@ fn told(command: &str, line: &[u8]) -> (String, u8) {
 
 fn said(name: &str) -> &'static str {
     &LINE.control[name]
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn a_service_that_answers_bit_by_bit_has_one_wait_for_all_of_it() {
+        let (here, mut service) = UnixStream::pair().unwrap();
+        let slow = thread::spawn(move || {
+            // Each part comes well within the wait. All of them take five times as long.
+            for part in *b"{\"ok\": 1}" {
+                thread::sleep(Duration::from_millis(100));
+                if service.write_all(&[part]).is_err() {
+                    break;
+                }
+            }
+        });
+        let began = Instant::now();
+
+        assert!(asked(here, "pause", Duration::from_millis(200)).is_err());
+        assert!(began.elapsed() < Duration::from_millis(700));
+        slow.join().unwrap();
+    }
+
+    #[test]
+    fn a_service_that_hung_up_before_it_was_asked_is_still_heard() {
+        let (here, mut service) = UnixStream::pair().unwrap();
+        service.write_all(b"{\"ok\": false}\n").unwrap();
+        drop(service);
+
+        let line = asked(here, "pause", WAIT);
+
+        assert_eq!(line.unwrap(), b"{\"ok\": false}");
+    }
 }

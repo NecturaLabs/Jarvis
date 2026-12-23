@@ -1,16 +1,15 @@
-"""`jarvisctl uninstall`: stop and remove what Jarvis installed; your data stays unless asked.
+"""`jarvisctl uninstall`: stop and remove what Jarvis installed; settings, data and models stay.
 
-What goes is what the install record lists (`jarvis_host.installed`, ADR 0019): Jarvis's user
-units by
-name, the environment the installer synced and the `jarvisctl` command link it made. An install from
-before the record falls back on the names Jarvis installs under and the installer's default
-checkout, each printed before it goes. The config, the state (memory, transcripts, the audit log,
-keys) and the model files go only with their own flag. Never touched: the source checkout, the
-workspace, Strata and its model, the speech and voice models the config names by path, and
-anything else Jarvis did not make.
+What goes is what the install record lists (`jarvis_host.installed`, ADR 0019): Jarvis's user units
+by name, the environment the installer synced and the `jarvisctl` command link it made. An install
+from before the record falls back on the names Jarvis installs under and the installer's default
+checkout, each printed before it goes.
+
+Nothing here deletes the settings, a model, a voice or the owner's data (memory, transcripts,
+recordings, the audit log, keys), whatever is asked: the end of the command says where they are, for
+a person to delete by hand. Never touched either: the source checkout, the workspace and Strata.
 """
 
-import contextlib
 import os
 import shutil
 import sys
@@ -22,7 +21,6 @@ from jarvis import cliout, config, paths
 from jarvis_host import installed, services, update
 from jarvis_host.cli.units import RUNNING, reset_failed, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path
-from jarvis_host.plugins import PLUGINS_DIR
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
@@ -30,10 +28,9 @@ if TYPE_CHECKING:
 
 # Stopped in this order: the timer before the update it starts, the voice before its model server.
 UNITS = (update.TIMER, update.JOB, JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT)
-# What Jarvis keeps in a model folder that is not its own (`data_dir` set to a shared folder):
-# the wake, VAD and voice files, plugins, the Azure helper, the singer and the speech test set.
-MODEL_ENTRIES = ("wake", "vad", "voices", PLUGINS_DIR, "azure-wake", "sing", "speech-test")
 CONFIRM = "yes"
+# Options of earlier releases that deleted these (`contracts/jarvisctl.json` has them hidden).
+OLD_OPTIONS = ("config", "data", "models")
 
 
 def default_checkout() -> Path:
@@ -41,37 +38,20 @@ def default_checkout() -> Path:
     return paths.state_dir() / "checkout"
 
 
-def default_models() -> tuple[Path, ...]:
-    """Return the model folders that are Jarvis's own by where they are (default, installer's)."""
-    return paths.default_data_dir(), paths.state_dir() / "models"
-
-
 @dataclass(slots=True)
 class Plan:
     """What an uninstall stops, removes and keeps, and why."""
 
     recorded: bool  # the install record lists what goes; else the known names do
-    clear_state: bool = False  # `--remove-data`: the state folder goes too once it is empty
     units: list[str] = field(default_factory=list[str])
     remove: list[tuple[Path, str]] = field(default_factory=list[tuple[Path, str]])
     keep: list[tuple[Path, str]] = field(default_factory=list[tuple[Path, str]])
     notes: list[str] = field(default_factory=list[str])
+    left: list[tuple[str, Path]] = field(default_factory=list[tuple[str, Path]])  # the last lines
 
 
 def _exists(path: Path) -> bool:
     return path.exists() or path.is_symlink()
-
-
-def _within(folder: Path, protected: list[Path]) -> list[Path]:
-    """Return what to remove for `folder`: itself, or what in it holds nothing `protected`."""
-    if not _exists(folder):
-        return []
-    inside = [p for p in protected if p == folder or folder in p.parents]
-    if not inside:
-        return [folder]
-    if folder in inside or folder.is_symlink() or not folder.is_dir():
-        return []
-    return [found for child in sorted(folder.iterdir()) for found in _within(child, inside)]
 
 
 def _config(notes: list[str]) -> config.Config | None:
@@ -139,94 +119,15 @@ def _link(record: installed.Installed | None, notes: list[str]) -> Path | None:
     return link
 
 
-def _owner_files(cfg: config.Config | None) -> list[Path]:
-    """Return what the config names that Jarvis never made: Strata, its model and owner models."""
-    if cfg is None:
-        return []
-    named = [
-        workspace_path(cfg.files, Path.home()),
-        cfg.strata.home,
-        cfg.strata.run_config,
-        cfg.strata.coding_run_config,
-        Path(cfg.audio.transcribe_model),
-        Path(cfg.audio.azure_keyword_model),
-        *(path for voice in cfg.audio.rvc.voices.values() for path in (voice.model, voice.index)),
-    ]
-    with contextlib.suppress(config.ConfigError):
-        named.append(services.read_run_config(cfg).model)
-    return [path for path in named if path.is_absolute()]
-
-
-def _protected(cfg: config.Config | None, record: installed.Installed | None) -> list[Path]:
-    """Return what no removal reaches, as written and with links followed."""
-    found = [installed.record_file(), default_checkout(), *_owner_files(cfg)]
-    if record is not None and record.venv is not None:
-        found.append(record.venv.parent)
-    if Path(sys.prefix).name == ".venv":
-        found.append(Path(sys.prefix).parent)  # the checkout this command runs from
-    return list(dict.fromkeys([*(p.absolute() for p in found), *(p.resolve() for p in found)]))
-
-
-@dataclass(frozen=True, slots=True)
-class _Folder:
-    """A folder of the owner's data, removed only with its flag."""
-
-    flag: bool
-    path: Path
-    what: str
-    kept: str  # why it stays without the flag
-
-
-def _folders(args: argparse.Namespace, cfg: config.Config | None) -> tuple[_Folder, ...]:
-    data_dir = cfg.data_dir if cfg is not None else paths.default_data_dir()
-    return (
-        _Folder(
-            args.remove_config,
-            paths.config_dir(),
-            "config",
-            "your config; --remove-config removes it",
-        ),
-        _Folder(
-            args.remove_data,
-            paths.state_dir(),
-            "state",
-            "memory, transcripts, the audit log and keys; --remove-data removes them",
-        ),
-        _Folder(
-            args.remove_models,
-            data_dir,
-            "models",
-            "model and voice files; --remove-models removes them",
-        ),
+def _owners(cfg: config.Config | None) -> list[tuple[str, Path]]:
+    """Return what is always kept and where it is: settings, data and models."""
+    models = cfg.data_dir if cfg is not None else paths.default_data_dir()
+    kept = (
+        ("your settings and skills", paths.config_dir()),
+        ("your memory, transcripts, recordings, audit log and keys", paths.state_dir()),
+        ("model and voice files", models.absolute()),
     )
-
-
-def _parts(folder: _Folder, record: installed.Installed | None, notes: list[str]) -> list[Path]:
-    """Return the folder, or only Jarvis's own folders in a model folder of the owner's."""
-    own = folder.path in default_models() or (record is not None and folder.path in record.folders)
-    if folder.what != "models" or own:
-        return [folder.path]
-    notes.append(f"{folder.path} is a folder of your own: only Jarvis's model folders in it go")
-    return [folder.path / entry for entry in MODEL_ENTRIES]
-
-
-def _owner_data(
-    plan: Plan,
-    folders: tuple[_Folder, ...],
-    record: installed.Installed | None,
-    protected: list[Path],
-) -> None:
-    """Add the owner's data each flag removes to the plan, and what stays to its keep list."""
-    for folder in folders:
-        if not folder.flag and _exists(folder.path):
-            plan.keep.append((folder.path, folder.kept))
-            protected.append(folder.path.absolute())
-    for folder in folders:
-        if folder.flag:
-            parts = _parts(folder, record, plan.notes)
-            plan.remove.extend(
-                (path, folder.what) for part in parts for path in _within(part, protected)
-            )
+    return [(what, path) for what, path in kept if _exists(path)]
 
 
 def _read_record(notes: list[str]) -> installed.Installed | None:
@@ -237,11 +138,11 @@ def _read_record(notes: list[str]) -> installed.Installed | None:
         return None
 
 
-def build_plan(args: argparse.Namespace) -> Plan:
-    """Return what `jarvisctl uninstall` with these flags stops, removes and keeps."""
+def build_plan() -> Plan:
+    """Return what `jarvisctl uninstall` stops, removes and keeps."""
     notes: list[str] = []
     record = _read_record(notes)
-    plan = Plan(recorded=record is not None, clear_state=args.remove_data, notes=notes)
+    plan = Plan(recorded=record is not None, notes=notes)
     cfg = _config(notes)
     plan.units = _units(record, notes)
     unit_files = [(services.unit_dir() / unit, f"unit {unit}") for unit in plan.units]
@@ -251,7 +152,8 @@ def build_plan(args: argparse.Namespace) -> Plan:
         notes.append(f"this command runs from {sys.prefix}, which the installer did not make: kept")
     if (link := _link(record, notes)) is not None:
         plan.remove.append((link, "the jarvisctl command link"))
-    _owner_data(plan, _folders(args, cfg), record, _protected(cfg, record))
+    plan.left = _owners(cfg)
+    plan.keep = [(path, what) for what, path in plan.left]
     if cfg is not None and (workspace := workspace_path(cfg.files, Path.home())).is_dir():
         plan.keep.append((workspace, "the workspace, your files; Jarvis never removes it"))
     for checkout in dict.fromkeys(p.parent for p in (venv, default_checkout() / ".venv") if p):
@@ -263,7 +165,19 @@ def build_plan(args: argparse.Namespace) -> Plan:
         plan.remove.append((venv, "Jarvis's Python environment"))
     if _exists(installed.record_file()):
         plan.remove.append((installed.record_file(), "the install record"))
+    for path, what in list(plan.remove):
+        if _holds(path, plan.left):
+            plan.remove.remove((path, what))
+            notes.append(f"{path} holds your files: left alone")
     return plan
+
+
+def _holds(path: Path, left: list[tuple[str, Path]]) -> bool:
+    """Whether what is always kept is at `path` or in it: then that stays too."""
+    if path.is_symlink():
+        return False
+    place = path.resolve()
+    return any(place in {kept.resolve(), *kept.resolve().parents} for _, kept in left)
 
 
 def _answer(plan: Plan) -> dict[str, object]:
@@ -300,6 +214,14 @@ def _print_plan(plan: Plan) -> None:
             print(f"  {path}  ({why})")
     for note in plan.notes:
         print(cliout.note(note))
+
+
+def _print_left(plan: Plan) -> None:
+    """Say where the settings, the data and the models are, which only a person deletes."""
+    if plan.left:
+        print("Jarvis never deletes these. Delete them by hand when you no longer want them:")
+    for what, path in plan.left:
+        print(f"  {path}  ({what})")
 
 
 def _refused(args: argparse.Namespace) -> int | None:
@@ -358,20 +280,27 @@ def _run(plan: Plan, answer: dict[str, object]) -> list[dict[str, str]]:
         print(cliout.check(f"removed {what}: {path}", ok=True))
     if plan.units:
         systemctl("daemon-reload")
-    state = paths.state_dir()
-    if plan.clear_state and not failed and state.is_dir() and not any(state.iterdir()):
-        state.rmdir()
     return failed
 
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
     """Remove what Jarvis installed, once the owner typed yes (or gave `--yes`)."""
-    plan = build_plan(args)
+    if old := [
+        f"--remove-{what}" for what in OLD_OPTIONS if getattr(args, f"remove_{what}", False)
+    ]:
+        print(
+            f"jarvis: there is no {' or '.join(old)} any more: Jarvis never deletes your settings, "
+            "data or models, so delete them by hand. Nothing was removed.",
+            file=sys.stderr,
+        )
+        return 2
+    plan = build_plan()
     answer = _answer(plan)
     args.uninstall_answer = answer
     _print_plan(plan)
     if not plan.units and not plan.remove:
         print("Nothing of Jarvis is installed here; nothing was removed.")
+        _print_left(plan)
         answer["done"] = True
         return 0
     if (code := _refused(args)) is not None:
@@ -383,4 +312,5 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     if failed:
         return 1
     print("Jarvis is uninstalled.")
+    _print_left(plan)
     return 0

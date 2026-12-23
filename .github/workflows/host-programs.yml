@@ -19,6 +19,7 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
@@ -26,6 +27,9 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
+      - "packages/jarvis/src/jarvis/agent/**"
+      - "packages/jarvis/src/jarvis/memory.py"
+      - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
@@ -55,7 +59,9 @@ on:
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
+      - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
@@ -64,12 +70,14 @@ on:
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
+      - "tools/engine_tests.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
@@ -77,6 +85,9 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
+      - "packages/jarvis/src/jarvis/agent/**"
+      - "packages/jarvis/src/jarvis/memory.py"
+      - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
@@ -103,7 +114,9 @@ on:
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
+      - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
@@ -112,6 +125,7 @@ on:
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
+      - "tools/engine_tests.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -166,10 +180,12 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
-            tests/test_webchat_front_accounts.py tests/test_webchat_front_chats.py \
+            tests/test_webchat_artifact_document.py \
+            tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
+            tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
-            tests/test_webchat_front_calls.py \
-            tests/test_webchat_http3.py tests/test_webchat_removed_accounts.py
+            tests/test_webchat_front_shared.py tests/test_webchat_http3.py \
+            tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
           printf '%s\n' "${servers[@]}"
@@ -279,4 +295,5 @@ jobs:
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py
+          uv run --no-sync python tools/engine_tests.py
           EOF

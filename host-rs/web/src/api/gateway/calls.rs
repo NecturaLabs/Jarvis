@@ -14,7 +14,7 @@ use std::{
 
 use bytes::{Buf as _, Bytes, BytesMut};
 use http::{Method, StatusCode};
-use jarvis_contracts::LIMITS;
+use jarvis_contracts::{Json, LIMITS};
 use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Value, json, value::RawValue};
 use tokio::{
@@ -31,7 +31,7 @@ use super::{
 use crate::{
     api::{
         Answer, Api, Content, Halt, LARGEST_BODY, Said,
-        known::{Known, length_in_python, nests_deeper},
+        known::{Known, all, can_be_read, length_in_python, nests_deeper},
     },
     door::Wanted,
     link::Question,
@@ -50,7 +50,17 @@ const STALL: Duration = Duration::from_secs(30);
 const LETTERS_A_TOKEN: usize = 4;
 /// What a computer is told the model is called.
 const MODEL: &str = "\"jarvis\"";
-const FIELDS: [&str; 18] = LIMITS.at("model_call").at("fields").list();
+/// The fields a call may have, by what each must be.
+const TYPES: Json = LIMITS.at("model_call").at("fields");
+const MESSAGES: [&str; 1] = TYPES.at("messages").list();
+const YES_NO: [&str; 2] = TYPES.at("yes_no").list();
+const INTEGERS: [&str; 5] = TYPES.at("integer").list();
+const NUMBERS: [&str; 5] = TYPES.at("number").list();
+const WORDS: [&str; 1] = TYPES.at("word").list();
+const SOME_WORDS: [&str; 1] = TYPES.at("words").list();
+const CHOICES: [&str; 1] = TYPES.at("choice").list();
+const OBJECTS: [&str; 1] = TYPES.at("object").list();
+const LISTS_OF_OBJECTS: [&str; 1] = TYPES.at("objects").list();
 const TEMPLATE_FIELDS: [&str; 1] = LIMITS.at("model_call").at("template_fields").list();
 const DEEPEST: usize = LIMITS.at("model_call").at("nesting").whole();
 const LONGEST_EFFORT: usize = 64;
@@ -64,11 +74,23 @@ pub struct Caller {
     pub request: String,
 }
 
+/// Who calls and the warning that is due, or the refusal and whom it is for.
+type Admitted = Result<(Caller, Option<String>), (Said, String)>;
+
 /// A line of a streamed answer.
 pub enum Line {
     /// An event of the model, as JSON on one line that does not name the model.
     Event(String),
-    Other(String),
+    /// The model has said everything.
+    Done,
+    /// The end of an event.
+    Blank,
+    /// A comment: a sign of life, without what it says.
+    Comment,
+    /// Data that is no event of a model. Like everything else nobody knows it goes no further: it
+    /// could say anything, such as the model's real name.
+    Odd,
+    Unknown,
 }
 
 /// Where an answer goes: an HTTP reply, or a turn on a computer's socket.
@@ -114,6 +136,34 @@ fn read<T: serde::de::DeserializeOwned>(raw: Option<&&RawValue>) -> Option<T> {
     serde_json::from_str(raw?.get()).ok()
 }
 
+/// Whether a field is of its type. A model server may take another for something else: it streams
+/// for `"stream": 1`, which here is no stream.
+fn is_as_it_must_be(name: &str, value: &RawValue) -> bool {
+    let words = value.get();
+    let is_word = |value: &RawValue| value.get().starts_with('"');
+    let is_object = |value: &RawValue| value.get().starts_with('{');
+    let is_integer = || words.parse::<i64>().is_ok();
+    let is = |names: &[&str]| names.contains(&name);
+    if is(&YES_NO) {
+        matches!(words, "true" | "false")
+    } else if is(&INTEGERS) {
+        is_integer()
+    } else if is(&NUMBERS) {
+        let is_fraction = words.contains(['.', 'e', 'E']);
+        is_integer() || is_fraction && serde_json::from_str::<f64>(words).is_ok()
+    } else if is(&WORDS) {
+        is_word(value)
+    } else if is(&SOME_WORDS) {
+        is_word(value) || all(value, is_word)
+    } else if is(&CHOICES) {
+        is_word(value) || is_object(value)
+    } else if is(&OBJECTS) {
+        is_object(value)
+    } else {
+        is(&LISTS_OF_OBJECTS) && all(value, is_object)
+    }
+}
+
 /// Whether it is a list with something in it.
 fn is_filled(raw: Option<&&RawValue>) -> bool {
     let list = raw.and_then(|raw| raw.get().strip_prefix('['));
@@ -122,12 +172,25 @@ fn is_filled(raw: Option<&&RawValue>) -> bool {
 
 impl Call {
     /// The call with what a computer may choose, and a reply of `most` tokens at the longest. `None`
-    /// when it is no chat completion, or holds what the model server might open.
+    /// when it is no chat completion, or holds what the model server might open or take for something
+    /// else.
     pub fn read(body: &[u8], most: i64) -> serde_json::Result<Option<Self>> {
         if nests_deeper(body, DEEPEST) {
             return Ok(None);
         }
-        let mut fields = Known::read(body, &FIELDS)?;
+        let names = [
+            &MESSAGES[..],
+            &YES_NO,
+            &INTEGERS,
+            &NUMBERS,
+            &WORDS,
+            &SOME_WORDS,
+            &CHOICES,
+            &OBJECTS,
+            &LISTS_OF_OBJECTS,
+        ];
+        let mut fields = Known::read(body, &names.concat())?;
+        fields.fields.retain(|(_, value)| value.get() != "null"); // it is not set
         let mut sent = String::with_capacity(body.len() + 256);
         sent.push_str("{\"messages\":[");
         let start = sent.len() - 1;
@@ -137,6 +200,10 @@ impl Call {
         }
         sent.push(']');
         let messages = start..sent.len();
+        let mut others = fields.fields.iter();
+        if !others.all(|(name, value)| is_as_it_must_be(name, value)) {
+            return Ok(None);
+        }
         let effort: Option<String> = read(fields.get("reasoning_effort").as_ref());
         if effort.is_some() {
             fields.take("reasoning_effort");
@@ -154,11 +221,14 @@ impl Call {
             put(&mut sent, "stream_options", r#"{"include_usage":true}"#);
         }
         for (name, value) in fields.fields {
-            if name == "chat_template_kwargs" && value.get() != "null" {
+            if OBJECTS.contains(&name) {
                 put(&mut sent, name, &for_the_template(value));
             } else {
                 put(&mut sent, name, value.get());
             }
+        }
+        if !can_be_read(&sent) {
+            return Ok(None);
         }
         Ok(Some(Self {
             sent,
@@ -168,10 +238,10 @@ impl Call {
         }))
     }
 
-    /// Whether the effort is no word the Python server would know.
-    fn effort_is_odd(&self) -> bool {
-        let effort = self.effort.as_deref().unwrap_or_default();
-        effort.len() > LONGEST_EFFORT
+    /// The effort the Python server may have another word for. One it cannot know goes on as it is.
+    fn effort(&self) -> Option<&str> {
+        let effort = self.effort.as_deref();
+        effort.filter(|effort| effort.len() <= LONGEST_EFFORT)
     }
 
     /// The call for the model `name`, with the effort by its own word.
@@ -275,13 +345,10 @@ impl Api {
         let Some(call) = &wanted.call else {
             return (Err(Halt::HandOn), String::new());
         };
-        let (api, bearer) = (Arc::clone(self), call.bearer.clone());
-        let named = request.to_owned();
-        let admitted = spawn_blocking(move || api.admit(&bearer, &named)).await;
-        let (caller, warned) = match admitted {
-            Ok(Ok(Ok(admitted))) => admitted,
-            Ok(Ok(Err((said, account)))) => return (Ok(said), account),
-            _ => return (Err(Halt::HandOn), String::new()),
+        let (caller, warned) = match self.admitted(&call.bearer, request).await {
+            Some(Ok(admitted)) => admitted,
+            Some(Err((said, account))) => return (Ok(said), account),
+            None => return (Err(Halt::HandOn), String::new()),
         };
         let account = caller.computer.profile.clone();
         let read = Call::read(&body, self.usage.limits.reply_tokens);
@@ -292,9 +359,7 @@ impl Api {
             // What this program cannot read may still be JSON to Python.
             Err(_) => return (Err(Halt::HandOn), account),
             Ok(None) => return (Ok(no_call(&caller)), account),
-            Ok(Some(call)) if self.model.is_none() || call.effort_is_odd() => {
-                return (Err(Halt::HandOn), account);
-            }
+            Ok(Some(_)) if self.model.is_none() => return (Err(Halt::HandOn), account),
             Ok(Some(call)) => call,
         };
         let (first, said) = oneshot::channel();
@@ -313,13 +378,19 @@ impl Api {
         (answer, account)
     }
 
-    /// Lets a computer's call in, or says why not, with the account. An answer near a limit has a warning.
-    #[expect(clippy::type_complexity)]
-    pub(super) fn admit(
-        &self,
+    /// Lets a computer's call in, or says why not, with the account. An answer near a limit has a
+    /// warning. `None` when it could not be told.
+    pub(super) async fn admitted(
+        self: &Arc<Self>,
         bearer: &str,
         request: &str,
-    ) -> anyhow::Result<Result<(Caller, Option<String>), (Said, String)>> {
+    ) -> Option<Admitted> {
+        let (api, bearer, request) = (Arc::clone(self), bearer.to_owned(), request.to_owned());
+        let admitted = spawn_blocking(move || api.admit(&bearer, &request));
+        admitted.await.ok()?.ok()
+    }
+
+    fn admit(&self, bearer: &str, request: &str) -> anyhow::Result<Admitted> {
         let computer = match self.known(bearer, request)? {
             Ok(computer) => computer,
             Err(refused) => return Ok(Err(refused)),
@@ -362,7 +433,7 @@ impl Api {
         };
         let question = Question::ModelTurn {
             profile: &caller.computer.profile,
-            effort: call.effort.as_deref(),
+            effort: call.effort(),
         };
         let turn = tokio::select! {
             turn = self.link.turn(question) => turn,
@@ -372,7 +443,8 @@ impl Api {
         let (name, effort, turn) = match (turn, model) {
             (Ok((said, turn)), Some(_)) if said["model"].is_string() => {
                 let words = |name: &str| said[name].as_str().map(str::to_owned);
-                (words("model").unwrap_or_default(), words("effort"), turn)
+                let effort = words("effort").or_else(|| call.effort.clone());
+                (words("model").unwrap_or_default(), effort, turn)
             }
             (said, _) => {
                 let is_running = matches!(&said, Ok((said, _)) if said["why"] == json!("running"));
@@ -396,9 +468,11 @@ impl Api {
         turn.over().await;
         match ended {
             Ended::Told(said, spent) => {
-                told.outcome = match &spent {
-                    Some(_) => Outcome::Ok,
-                    None => Outcome::Failed,
+                let is_answer = spent.is_some() && said.status.is_success();
+                told.outcome = if is_answer {
+                    Outcome::Ok
+                } else {
+                    Outcome::Failed
                 };
                 told.spent = spent;
                 out.whole(said).await;
@@ -448,6 +522,9 @@ impl Api {
         };
         let mut reply = match reply {
             Ok(reply) => reply,
+            Err(trouble) if begins.load(Ordering::Relaxed) => {
+                return self.unanswered(caller, call, &trouble).await;
+            }
             Err(trouble) => return Ended::Told(no_answer(caller, &trouble), None),
         };
         if reply.is_refusal() {
@@ -463,7 +540,7 @@ impl Api {
         }
         let content = match reply.rest().await {
             Ok(content) => content,
-            Err(trouble) => return Ended::Told(no_answer(caller, &trouble), None),
+            Err(trouble) => return self.unanswered(caller, call, &trouble).await,
         };
         let status = reply.status;
         model.keep(reply);
@@ -474,13 +551,25 @@ impl Api {
         if !self.count(caller, spent).await {
             return Ended::Uncounted;
         }
-        let body = match &fields {
-            Some(fields) => unnamed(fields).into(),
-            None => Bytes::from(content.clone()),
+        let Some(fields) = &fields else {
+            // Nobody knows what it says, such as the model's real name.
+            return Ended::Told(failed(caller, status), Some(spent));
         };
-        let mut said = whole(status, body);
+        let mut said = whole(status, unnamed(fields).into());
         said.extra = extra;
         Ended::Told(said, Some(spent))
+    }
+
+    /// Charges a call that was sent and got no answer: the model server may have worked on it.
+    async fn unanswered(
+        self: &Arc<Self>,
+        caller: &Caller,
+        call: &Call,
+        trouble: &Trouble,
+    ) -> Ended {
+        let spent = call.guess(0);
+        self.count(caller, spent).await;
+        Ended::Told(no_answer(caller, trouble), Some(spent))
     }
 
     /// Passes the lines of a streamed answer on as they come. Leaving it ends the model's reply.
@@ -577,11 +666,19 @@ impl Api {
 
 /// What a line cost, whether it is a piece of the reply, and the line to pass on.
 fn event(line: &str) -> (Option<Spent>, bool, Line) {
-    let fields: Option<Fields<'_>> = line
-        .strip_prefix("data:")
-        .and_then(|data| serde_json::from_str(data).ok());
-    let Some(fields) = fields else {
-        return (None, false, Line::Other(line.to_owned()));
+    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+        let line = match line.as_bytes().first() {
+            None => Line::Blank,
+            Some(b':') => Line::Comment,
+            Some(_) => Line::Unknown,
+        };
+        return (None, false, line);
+    };
+    if data == "[DONE]" {
+        return (None, false, Line::Done);
+    }
+    let Ok(fields) = serde_json::from_str::<Fields<'_>>(data) else {
+        return (None, false, Line::Odd);
     };
     let usage = read::<Value>(fields.get("usage")).filter(Value::is_object);
     (
@@ -601,7 +698,7 @@ fn whole(status: u16, body: Bytes) -> Said {
     }
 }
 
-fn no_call(caller: &Caller) -> Said {
+pub fn no_call(caller: &Caller) -> Said {
     let account = Some(&caller.computer.profile);
     told::refused(&caller.request, account, "gateway-call", NO_CALL);
     super::no_call()
@@ -645,19 +742,20 @@ fn no_answer(caller: &Caller, trouble: &Trouble) -> Said {
     }
 }
 
+/// What a computer hears when the model server answered with something of its own.
+fn failed(caller: &Caller, status: u16) -> Said {
+    failure(&caller.request, &caller.computer.profile, Some(status));
+    let words = TEXTS.at("model_failed").words();
+    Said::json(
+        StatusCode::BAD_GATEWAY,
+        &json!({"error": {"message": words, "type": "upstream"}}),
+    )
+}
+
 /// What a computer hears when the model server refused its call.
 async fn refusal(caller: &Caller, reply: &mut Reply) -> Said {
     if !PASSED_ON.contains(&reply.status) {
-        failure(
-            &caller.request,
-            &caller.computer.profile,
-            Some(reply.status),
-        );
-        let words = TEXTS.at("model_failed").words();
-        return Said::json(
-            StatusCode::BAD_GATEWAY,
-            &json!({"error": {"message": words, "type": "upstream"}}),
-        );
+        return failed(caller, reply.status);
     }
     match reply.rest().await {
         Ok(content) => {
@@ -718,7 +816,10 @@ impl Exchange for Http {
                 self.held.extend_from_slice(b"data: ");
                 self.held.extend_from_slice(event.as_bytes());
             }
-            Line::Other(line) => self.held.extend_from_slice(line.as_bytes()),
+            Line::Done => self.held.extend_from_slice(b"data: [DONE]"),
+            Line::Blank => {}
+            Line::Comment => self.held.extend_from_slice(b":"),
+            Line::Odd | Line::Unknown => return,
         }
         self.held.extend_from_slice(b"\n");
     }

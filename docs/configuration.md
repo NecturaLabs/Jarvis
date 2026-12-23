@@ -74,7 +74,7 @@ to disable the model’s command tool in every permission mode.
 | Jarvis's own Voxtype settings (generated) | `~/.config/jarvis-host/voxtype.toml`, `voxtype-card.toml` for Whisper on the graphics card, and `voxtype-speech-test.toml` for `jarvisctl speech-test` | `jarvisctl run`, at each start; `jarvisctl speech-test` |
 | Your own skills | `~/.config/jarvis-host/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvisctl restart` |
 | User units | `~/.config/systemd/user/jarvis.service` and `jarvis-strata.service`; `jarvis-update.timer` and `jarvis-update.service` while automatic updates are on | `jarvisctl setup`, `jarvisctl update` |
-| Install record | `~/.local/state/jarvis-host/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvisctl` link the installer made, model folders Jarvis made | `jarvisctl setup`, the installer, `jarvisctl update --auto`; `jarvisctl uninstall` removes what it lists |
+| Install record | `~/.local/state/jarvis-host/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvisctl` link the installer made, model folders Jarvis made | `jarvisctl setup`, the installer, `jarvisctl update --auto`; `jarvisctl uninstall` removes what it lists except the model folders |
 | The `jarvisctl` command | `~/.local/bin/jarvisctl`, a link to the checkout's `.venv/bin/jarvisctl`, made only where no file of that name is | the installer |
 | Strata API key, Spotify tokens, audit log, action count, reminders and scheduled requests, Strata log | `~/.local/state/jarvis-host/` (`$XDG_STATE_HOME/jarvis-host/`): `strata.env`, `spotify-token.json`, `audit.jsonl` (and five older `audit.jsonl.1` to `.5`), `actions.json`, `schedule.json` (and its `schedule.json.lock`), `strata.log` | Jarvis; the key, token, log, count and jobs files are mode 0600 |
 | Jarvis's workspace: what it makes without a path, exported chats | `~/Documents/Jarvis` (`files.workspace`), mode 0700; its `workspace-files.json` list of files Jarvis made is in the state folder | Jarvis makes it (when it starts, at `jarvisctl setup`); you may use it too |
@@ -232,7 +232,7 @@ A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata
 it waits until no request is being answered, stops the voice and Strata services while Strata
 installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
 were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
-uses, keeping the engine before one that Strata could not fully test. A failed Strata update is
+uses, keeping the engine before one that Strata could not fully test and any version with a model of yours in it. A failed Strata update is
 reported and audited and does not stop Jarvis's own update. None of this runs with
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves
@@ -249,15 +249,14 @@ installer's default checkout, and leaves a `jarvisctl` link it did not record ma
 asks you to type `yes` (`--yes` goes on without asking; without a terminal it refuses). It removes nothing when a unit will not stop. A second run finds nothing and
 changes nothing.
 
-| Flag | Also removes |
-|---|---|
-| `--remove-config` | `~/.config/jarvis`: the config, your own skills, the generated Strata profile and Voxtype settings |
-| `--remove-data` | what is in `~/.local/state/jarvis`: memory, transcripts, recordings, the audit log, keys and tokens |
-| `--remove-models` | `data_dir`, when it is Jarvis's own (its default, the installer's, or one `jarvisctl setup` made); in a folder of yours, only Jarvis's folders in it (`wake`, `vad`, `voices`, `plugins`, `azure-wake`, `sing`, `speech-test`) |
+Your settings and skills (`~/.config/jarvis-host`), your data (`~/.local/state/jarvis-host`: memory,
+transcripts, recordings, the audit log, keys and tokens) and the model and voice files (`data_dir`)
+always stay. The end of the command says where they are, so that you can delete them by hand. The options
+`--remove-config`, `--remove-data` and `--remove-models` of earlier releases are gone: with one of them the
+command says so, exits 2 and removes nothing.
 
-Never removed: the source checkout (the default one lies in the state folder and stays there), the
-workspace, Strata and its model, a speech, RVC or Azure keyword model the config names by path,
-Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,
+Never touched either: the source checkout (the default one lies in the state folder), the workspace,
+Strata and its model, Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,
 `remove` and `keep` (each `path` and `what` or `why`), `notes`, `done`, `stopped`, `removed` and
 `failed`, also when it refused for want of `--yes`.
 
@@ -350,7 +349,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `engine` | `"python"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Python agent or the Rust engine. With both, Python decides whether a tool may run, runs it and keeps the conversation. Python always answers requests heard in PC audio. Without a usable program the Python agent answers and the log says why. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
+| `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Python always answers requests heard in PC audio. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |

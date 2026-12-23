@@ -250,6 +250,22 @@ impl Access {
         Ok(())
     }
 
+    /// Whether a Google account signs in with one of `addresses`, which are kept only as hashes.
+    pub fn signs_in_as(
+        &self,
+        principal: &str,
+        mut addresses: impl Iterator<Item = impl AsRef<str>>,
+    ) -> anyhow::Result<bool> {
+        let kept: Option<String> = self.db.read(|db| {
+            db.prepare_cached(
+                "SELECT email FROM email_account WHERE principal = ? AND provider = 'google'",
+            )?
+            .query_row([principal], |row| row.get(0))
+            .optional()
+        })?;
+        Ok(kept.is_some_and(|kept| addresses.any(|address| hashed(address.as_ref()) == kept)))
+    }
+
     /// The providers an account can sign in with.
     pub fn providers(&self, profile: &str) -> anyhow::Result<Vec<String>> {
         self.db.read(|db| {

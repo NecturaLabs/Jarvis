@@ -132,6 +132,8 @@ def seed(folder: Path) -> None:
     odd.mkdir()
     (odd / "plain.txt").write_text("plain")
     (Path(os.fsdecode(os.fsencode(odd) + b"/\xff.txt"))).write_bytes(b"odd")
+    for file in odd.iterdir():
+        os.utime(file, (STAMP, STAMP))  # a zip would tell in which two seconds it was made
     for path, _, _ in os.walk(folder, topdown=False):
         os.utime(path, (STAMP, STAMP))
 
@@ -208,7 +210,7 @@ def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on:
     """Take a step on both servers, check that they answer alike and who answered, and return it."""
     before = len(sides[1].handed_on)
     python, rust = (words(side, step) for side in sides)
-    assert rust == python, name
+    assert (name, rust) == (name, python)  # so that a failure shows where they differ
     assert python.startswith("HTTP/1.1 "), name
     assert (len(sides[1].handed_on) > before) == handed_on, name
     return python

@@ -19,7 +19,10 @@ from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.constants import (
     CALL_TOO_LONG,
     CONTEXT_FULL,
+    LOST,
+    LOST_AFTER,
     NO_ACTION,
+    NO_ENGINE,
     TOO_LONG,
     TOO_LONG_ALONE,
 )
@@ -34,7 +37,7 @@ from jarvis.todos import TodoList
 from jarvis.todos import operation as _plan_operation
 from jarvis_host import enginechoice
 from jarvis_host.app import no_action_operation
-from jarvis_host.engineagent import LOST, LOST_AFTER, EngineAgent
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.router import use_tools_operation
 
@@ -49,11 +52,12 @@ type Step = dict[str, Any]
 
 TWO_AT_ONCE = [{"content": name, "status": "in_progress"} for name in "ab"]
 
+VERSION = f"{NAME} 0.1.0 protocol {PROTOCOL}"
 # Plays one plan a request: says each step, or waits for a message of the kind a step names.
 ENGINE = f"""#!{sys.executable}
 import json, os, pathlib, signal, sys
 if sys.argv[1:] == ["--version"]:
-    print("{NAME} 0.1.0 protocol {PROTOCOL}")
+    print("{VERSION}")
     sys.exit()
 here = pathlib.Path(__file__)
 plans, heard = json.loads(here.with_name("plans").read_text()), here.with_name("heard").open("w")
@@ -624,6 +628,37 @@ def test_an_engine_that_can_be_used_is_chosen(tmp_path: Path) -> None:
 
     assert isinstance(agent, EngineAgent)
     assert agent.handle("hello", Hooks()) == "Hello."
+
+
+@pytest.mark.parametrize("fault", ["missing", "another protocol", "does not run", "says nothing"])
+def test_without_an_engine_each_request_says_so_until_there_is_one(
+    tmp_path: Path, fault: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    path, whole = tmp_path / NAME, ENGINE
+    if fault == "another protocol":
+        path.write_text(whole.replace(f"protocol {PROTOCOL}", "protocol 0"), encoding="utf-8")
+    elif fault == "does not run":
+        path.write_text("#!/nonexistent\n", encoding="utf-8")
+    elif fault == "says nothing":
+        path.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{VERSION}"\n', encoding="utf-8")
+    if path.exists():
+        path.chmod(0o755)
+    model, audit = Model([said("Python's answer.")]), AuditLog(None)
+    made_of = (cast("Any", model), Registry([no_action_operation()]), "system", audit, {})
+    agent = enginechoice.agent_for(AgentConfig(engine_program=str(path)), *made_of)
+
+    for _ in range(2):  # a second one, too: nothing takes over
+        assert agent.handle("hello", Hooks()) == NO_ENGINE
+
+    assert not model.more  # Python's own loop never ran
+    assert not agent.memory.turns
+    lost = [event for event in audit.events if event["event"] == "engine_lost"]
+    assert [event["started"] for event in lost] == [False, False]
+    assert "The engine cannot be used" in caplog.text or "did not get ready" in caplog.text
+    assert str(tmp_path) not in caplog.text
+
+    _engine(tmp_path, [_ends("Hello.")])
+    assert agent.handle("hello", Hooks()) == "Hello."  # without a restart
 
 
 # What a wrong, slow or dead engine must not bring about

@@ -55,10 +55,12 @@ runs() {
   done
   is_own || return 1
   # One for another processor, or cut short, fails here and not in the middle of a command. One
-  # that hangs is ended. An empty one ends well, so what it says counts. The braces keep what the
-  # shell says of a crash off the terminal, too.
+  # that hangs is ended. An empty one ends well, so what it says counts. One line of it is enough: a
+  # process it left behind could keep the rest open. The braces keep what the shell says of a crash
+  # off the terminal, too.
   {
-    said=$(command -p timeout --foreground -s KILL 2 "${program}" --version </dev/null)
+    said=$(command -p timeout --foreground -s KILL 2 "${program}" --version </dev/null \
+      | PATH=/usr/bin:/bin command -p timeout --foreground -s KILL 2 head -n 1)
   } 2>/dev/null
   case ${said} in
     "jarvis-ctl "*" protocol 1 sources "*) ;;

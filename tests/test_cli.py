@@ -366,7 +366,7 @@ def test_archive_holds_no_token_from_a_request_reply_or_chat_log(home: Path) -> 
 
     with ZipFile(destination) as saved:
         everything = b"".join(saved.read(name) for name in saved.namelist())
-    assert b"Your token is xoxb-1[redacted]" in everything
+    assert b"Your token is [redacted]" in everything
     assert token.encode() not in everything
 
 
@@ -1915,7 +1915,8 @@ def test_the_update_health_step_starts_each_modes_expert_profile(
     seed.write_bytes(b"routing")
     run, coder = _coder_with_expert_profile(home, str(seed))
     strata = config.StrataConfig(run_config=run, coding_run_config=coder, vram_reserve_mib=12000)
-    config.save(config.Config(strata=strata))
+    python = config.AgentConfig(engine="python")  # no engine is needed then
+    config.save(config.Config(strata=strata, agent=python))
 
     def coding_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
         return cli_doctor._coding_checks(cfg), []  # the part under test

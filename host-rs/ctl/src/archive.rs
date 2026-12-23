@@ -103,7 +103,7 @@ fn said(destination: &str, [transcripts, user, own]: [usize; 3], for_agent: bool
         fields.insert("transcripts".into(), transcripts.into());
         fields.insert("user_recordings".into(), user.into());
         fields.insert("jarvis_recordings".into(), own.into());
-        return agent::fields("archive", fields);
+        return agent::told("archive", fields, &[], 0);
     }
     let about = [
         ("transcripts", &*transcripts.to_string()),

@@ -14,6 +14,7 @@ workspace = true
 anyhow = "=1.0.105"
 jarvis-filter = { path = "../filter" }
 jarvis-program = { path = "../program" }
+jarvis-reports = { path = "../reports" }
 jarvis-system = { path = "../system" }
 jarvis-tools-desktop = { path = "../tools-desktop" }
 jarvis-tools-media = { path = "../tools-media" }

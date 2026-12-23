@@ -7,7 +7,7 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, request};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::unix::OwnedReadHalf,
-    time::{Instant, timeout},
+    time::timeout,
 };
 
 use crate::{
@@ -178,9 +178,8 @@ async fn gather(
     body: &mut Replayed<'_, impl Body>,
     length: usize,
     place: &mut Place,
-    patience: Patience,
+    mut patience: Patience,
 ) -> Gathered {
-    let start = Instant::now();
     // What a client says it will send takes no memory until it comes.
     let mut read = BytesMut::new();
     let gathered = loop {
@@ -192,7 +191,7 @@ async fn gather(
                 Gathered::Short
             };
         }
-        match timeout(patience.left(start), body.rest.next()).await {
+        match timeout(patience.left(length - read.len()), body.rest.next()).await {
             Ok(Ok(Some(piece))) if !place.grow(piece.len()) => break Gathered::NoRoom,
             Ok(Ok(Some(piece))) => read.extend_from_slice(&piece),
             Ok(_) => break Gathered::Short,

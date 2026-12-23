@@ -35,6 +35,7 @@
     "delete_stale": "This file changed. Read it again before deleting.",
     "delete_invalid": "Use a valid workspace path to delete.",
     "delete_failed": "This path could not be deleted.",
+    "revision_missing": "Provide a file revision.",
     "rename": "Choose a file and enter its new name.",
     "rename_stale": "This file changed. Refresh its preview before renaming.",
     "rename_exists": "An entry with that name already exists.",
@@ -47,7 +48,6 @@
     "download_elsewhere": "Start this download from Jarvis.",
     "update_stale": "This file changed. Read it again before updating.",
     "update_failed": "This file could not be updated.",
-    "revision_missing": "Provide a file revision.",
     "upload_large": "This file is too large (50 MB limit)."
   },
   "gateway": {
@@ -56,11 +56,33 @@
     "terms": "Accept the terms of use in the web chat first, then try again.",
     "paused": "The owner paused this account for now.",
     "no_call": "Send a chat completion.",
+    "no_socket": "No chat socket is available.",
     "running": "Another call from this account is still running.",
     "busy": "The server is busy. Try again shortly.",
     "model_unreached": "Could not connect to the model server.",
     "model_silent": "The model server is not answering.",
     "model_failed": "The model server could not answer."
+  },
+  "artifacts": {
+    "none": "This artifact could not be found.",
+    "create": "Provide title, category, kind, and content.",
+    "save": "Choose an artifact to save.",
+    "delete": "Choose an artifact to delete.",
+    "path": "Choose a valid artifact path.",
+    "path_shape": "Use an artifact path under artifacts/<category>/<filename>.",
+    "changed": "The artifact changed. Reopen it and review the saved version.",
+    "gone": "Artifact unavailable.",
+    "share": "Choose an artifact and mode.",
+    "mode": "Choose private, public, or whitelist.",
+    "list": "Provide a list of accounts.",
+    "entry": "Each entry needs a provider and target.",
+    "many": "At most {most} people may be listed per artifact.",
+    "google": "Use a valid Google email address.",
+    "discord": "Use a numeric Discord user ID.",
+    "provider": "Use google or discord as the share provider.",
+    "not_found": "Artifact not found.",
+    "no_text": "This artifact cannot be previewed.",
+    "sign_in": "Sign in to view this artifact."
   },
   "run": {
     "none": "No run is going on in this chat."
@@ -155,5 +177,13 @@
     "revoked": "This account no longer has access. Ask the owner.",
     "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
     "paused": "The owner paused this account. Ask the owner."
+  },
+  "client_uninstall": {
+    "no_purge": "There is no --purge-state any more: uninstalling never deletes your chats, settings or models, so delete them by hand. Nothing was removed.",
+    "forget_first": "To delete your chats, history and audit records too, run jarvis-rs forget --everything first.",
+    "kept": "Uninstalling never deletes these. Delete them by hand when you no longer want them:",
+    "state": "chats, history and sign-in",
+    "config": "settings",
+    "cache": "the voice detection model"
   }
 }
