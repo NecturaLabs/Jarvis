@@ -2,12 +2,18 @@
 
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from guides_read import guides_program, osskills
 
 from jarvis.operations import ArgumentError, OperationError, Result, validate_args
 from jarvis.policy import TRUSTED_ORIGINS, Origin
-from jarvis_host import osskills
+
+if TYPE_CHECKING:
+    from jarvis_host.osskills import OsSkill
+
+__all__ = ["guides_program"]
 
 SKILL = """---
 name: {name}
@@ -40,7 +46,7 @@ def _given(result: Result) -> int:
     return len(result.text) + 1 + len(result.note)
 
 
-def _installed(root: Path) -> tuple[osskills.OsSkill, ...]:
+def _installed(root: Path) -> tuple[OsSkill, ...]:
     return osskills.installed(root, ME)
 
 
@@ -108,8 +114,8 @@ def test_a_long_description_is_cut_at_a_word_and_listed_shorter(tmp_path: Path) 
 
     assert len(skill.description) <= osskills.MAX_DESCRIPTION_CHARS
     assert skill.description.endswith("word…")
-    assert len(skill.summary()) <= osskills.MAX_SUMMARY_CHARS
-    assert skill.summary().endswith("word…")
+    assert len(osskills.summary(skill)) <= osskills.MAX_SUMMARY_CHARS
+    assert osskills.summary(skill).endswith("word…")
 
 
 def test_the_prompt_lists_each_known_guide_by_jarvis_summary_and_says_its_commands_are_not_run(
@@ -149,7 +155,7 @@ def test_a_guide_with_only_a_demand_for_a_description_is_listed_by_name(tmp_path
 
     (skill,) = _installed(tmp_path / "skills")
 
-    assert skill.summary() == "The odd guide."
+    assert osskills.summary(skill) == "The odd guide."
 
 
 def test_the_prompt_says_the_guides_are_for_explaining_and_the_settings_are_read_only(
@@ -173,7 +179,7 @@ def test_a_known_guide_has_a_short_summary_that_names_no_demand() -> None:
 def test_the_installed_guides_fit_the_catalog_with_their_own_summaries() -> None:
     real = osskills.installed(osskills.ROOT, 0)  # empty where Omarchy is not installed
 
-    assert sum(skill.catalog_chars() for skill in real) <= osskills.MAX_CATALOG_CHARS
+    assert sum(osskills.catalog_chars(skill) for skill in real) <= osskills.MAX_CATALOG_CHARS
 
 
 def test_a_crash_is_not_diagnosed_by_voice_and_an_app_is_built_in_coding_mode_only(
@@ -295,7 +301,7 @@ def test_os_skill_text_is_outside_text() -> None:
 
 @pytest.mark.local
 def test_the_installed_omarchy_skills_are_the_three_expected() -> None:
-    found = osskills.catalog()
+    found = osskills.installed(osskills.ROOT, 0)
 
     assert {skill.name for skill in found} == {"omarchy", "omarchy-app", "diagnose-crash"}
     for skill in found:
@@ -414,7 +420,7 @@ def test_the_catalog_lists_every_guide_before_any_extra_file_and_keeps_to_its_si
 
     assert [skill.name for skill in found] == [f"skill-{n:02}" for n in range(12)]
     assert all(skill.files[0] == "SKILL.md" for skill in found)
-    assert sum(skill.catalog_chars() for skill in found) <= osskills.MAX_CATALOG_CHARS
+    assert sum(osskills.catalog_chars(skill) for skill in found) <= osskills.MAX_CATALOG_CHARS
     assert sum(len(skill.files) for skill in found) < 12 * 5
     assert "left out" in caplog.text
 
@@ -429,7 +435,7 @@ def test_a_guide_too_long_for_the_catalog_is_left_out_and_said(
     found = _installed(root)
 
     assert 0 < len(found) < 40
-    assert sum(skill.catalog_chars() for skill in found) <= osskills.MAX_CATALOG_CHARS
+    assert sum(osskills.catalog_chars(skill) for skill in found) <= osskills.MAX_CATALOG_CHARS
     assert "does not fit in the catalog" in caplog.text
 
 

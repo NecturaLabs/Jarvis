@@ -1,18 +1,16 @@
-"""Which side answers for the guides, and Python going on when the program does not."""
+"""What the program is asked for the guides, and what is said without its answer."""
 
 import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from guide_trees import Trees
 from scripted_program import scripts
 
 from jarvis.config import Config, PluginsConfig
-from jarvis.config_tools import ToolsConfig
 from jarvis.operations import OperationError, validate_args
 from jarvis.policy import Origin
 from jarvis_host import app, osskills, plugins, rustguides, skills
-from jarvis_host.rustguides import Guides, Prompt, RustGuides, guides_for
+from jarvis_host.rustguides import Guides, Prompt
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -53,11 +51,6 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - no test reads this PC's
 def _places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    tree = Trees(4)
-    tree.plain = True
-    own = tmp_path / "config" / "jarvis" / "skills"
-    own.parent.mkdir(parents=True)
-    tree.own(own)
     (tmp_path / "omarchy" / "omarchy").mkdir(parents=True)
     guide = tmp_path / "omarchy" / "omarchy" / "SKILL.md"
     guide.write_text("---\ndescription: Python's.\n---\nText.\n", encoding="utf-8")
@@ -69,10 +62,8 @@ def _places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(osskills, "OWNER", os.getuid())
 
 
-def _both(script: Scripted, tmp_path: Path) -> tuple[RustGuides, Guides]:
-    config = Config(data_dir=tmp_path / "data")
-    render = app.offered_lines
-    return RustGuides(config, render, script.link), Guides(config, render)
+def _guides(script: Scripted, tmp_path: Path) -> Guides:
+    return Guides(Config(data_dir=tmp_path / "data"), script.link)
 
 
 def _run(operation: Operation, args: dict[str, Any]) -> Result:
@@ -89,7 +80,7 @@ def test_the_program_lists_once_and_answers_for_both_tools_and_the_prompt(
         f"answer(hear(), done={given!r})\n"
         f"answer(hear(), done={given | {'origin': 'os_skill'}!r})\nhear()\n"
     )
-    guides, _ = _both(script, tmp_path)
+    guides = _guides(script, tmp_path)
     prompt = Prompt("chat", offered=frozenset({"read_skill"}))
 
     assert [guides.section(prompt), guides.section(prompt)] == ["The list."] * 2
@@ -125,32 +116,46 @@ def test_the_program_lists_once_and_answers_for_both_tools_and_the_prompt(
 @pytest.mark.parametrize(
     "body", ["", "hear()\n", "answer(hear())\n" * 9, "answer(hear(), done={'other': 1})\n" * 9]
 )
-def test_python_answers_when_the_program_does_not(program: Make, tmp_path: Path, body: str) -> None:
+def test_no_guide_is_listed_without_an_answer(program: Make, tmp_path: Path, body: str) -> None:
     script = program(body)
     if not body:
         script.path.unlink()
-    rust, python = _both(script, tmp_path)
-    prompt = Prompt("voice", offered=frozenset({"pc_stats"}))
-    offered = frozenset({"pc_stats"})
+    guides = _guides(script, tmp_path)
 
-    assert python.section(prompt)
-    assert rust.section(prompt) == python.section(prompt)
-    assert (rust.loaded(), rust.catalog()) == (python.loaded(), python.catalog())
-    for web in (True, False):
-        assert rust.every(web=web) == python.every(web=web)
-        ((one,), (other,)) = (
-            side.read_skill(900, VALUES, web=web, offered=offered) for side in (rust, python)
-        )
-        assert one.parameters == other.parameters
-        assert _run(one, {"name": "pc"}) == _run(other, {"name": "pc"})
-    ((one,), (other,)) = (side.os_skill(900, "chat", coding=False) for side in (rust, python))
-    assert _run(one, {"file": "omarchy/SKILL.md"}) == _run(other, {"file": "omarchy/SKILL.md"})
+    assert not guides.section(Prompt("voice"))
+    assert not guides.loaded().text("chat")
+    assert (guides.every(web=True), guides.every(web=False), guides.catalog()) == ((), (), ())
+    assert guides.read_skill(900, VALUES, web=False) == []
+    assert guides.os_skill(900, "chat", coding=False) == []
 
 
-def test_why_a_guide_is_not_read_is_said_as_python_says_it(program: Make, tmp_path: Path) -> None:
+def test_the_guides_are_asked_for_again_until_they_were_listed(
+    program: Make, tmp_path: Path
+) -> None:
+    script = program(f"answer(hear())\nanswer(hear(), done={READ!r})\nhear()\n")
+    guides = _guides(script, tmp_path)
+
+    assert guides.catalog() == ()
+    assert [guide.name for guide in guides.catalog()] == ["omarchy"]
+    assert [guide.name for guide in guides.every(web=True)] == ["pc"]
+
+
+@pytest.mark.parametrize("answer", ["answer(hear())", "answer(hear(), done={'other': 1})"])
+def test_a_guide_without_an_answer_is_not_read(program: Make, tmp_path: Path, answer: str) -> None:
+    script = program(f"answer(hear(), done={READ!r})\n{answer}\n{answer}\nhear()\n")
+    guides = _guides(script, tmp_path)
+    (read,) = guides.read_skill(3000, VALUES, web=False)
+    (of_omarchy,) = guides.os_skill(3000, "chat", coding=False)
+
+    for asked, args in ((read, {"name": "pc"}), (of_omarchy, {"file": "omarchy/SKILL.md"})):
+        with pytest.raises(OperationError, match="could not be read just now"):
+            _run(asked, args)
+
+
+def test_why_a_guide_is_not_read_is_said(program: Make, tmp_path: Path) -> None:
     failed = {"kind": "operation", "text": "pc has only 1 parts."}
     script = program(f"answer(hear(), done={READ!r})\nanswer(hear(), failed={failed!r})\nhear()\n")
-    (read,) = _both(script, tmp_path)[0].read_skill(3000, VALUES, web=True)
+    (read,) = _guides(script, tmp_path).read_skill(3000, VALUES, web=True)
 
     with pytest.raises(OperationError, match="pc has only 1 parts"):
         _run(read, {"name": "pc", "part": 2})
@@ -162,35 +167,23 @@ def test_text_of_another_origin_than_the_guide_has_is_not_taken(
 ) -> None:
     given = {"text": "Said.", "note": "", "origin": origin}
     script = program(f"answer(hear(), done={READ!r})\nanswer(hear(), done={given!r})\nhear()\n")
-    (read,) = _both(script, tmp_path)[0].read_skill(3000, VALUES, web=False)
+    (read,) = _guides(script, tmp_path).read_skill(3000, VALUES, web=False)
 
-    said = _run(read, {"name": name})
-
-    assert "Theirs." in said.text
-    assert (said.origin is Origin.PLUGIN_SKILL) == (name == "tidy:x")
+    with pytest.raises(OperationError, match="could not be read just now"):
+        _run(read, {"name": name})
 
 
-def test_the_setting_chooses_the_side(tmp_path: Path) -> None:
-    build = str(tmp_path / "jarvis-tools")
-    rust = Config(tools=ToolsConfig(program=build))
-
-    assert ToolsConfig.without_program().guides == "python"
-    python = Config(tools=ToolsConfig(guides="python"))
-    assert type(guides_for(python, app.offered_lines)) is Guides
-    assert type(guides_for(rust, app.offered_lines)) is RustGuides
-
-
-def test_the_prompt_and_the_tools_ask_the_chosen_side(
+def test_the_prompt_asks_for_the_guides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     asked: list[str] = []
 
     def section(_self: Guides, prompt: Prompt) -> str:
         asked.append(prompt.channel)
-        return "- The guides of the chosen side.\n"
+        return "- The guides of the program.\n"
 
     monkeypatch.setattr(rustguides.Guides, "section", section)
 
-    assert "- The guides of the chosen side.\n" in app.system_prompt(Config(), "chat")
+    assert "- The guides of the program.\n" in app.system_prompt(Config(), "chat")
     assert asked == ["chat"]
     assert skills.MAX_BODY_BYTES == plugins.MAX_SKILL_BYTES  # one bound for the parts of both

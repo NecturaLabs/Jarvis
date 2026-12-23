@@ -54,12 +54,13 @@ from jarvis import config
 from jarvis.memory import tokens
 from jarvis.model import StrataModel
 from jarvis.toolgroups import CORE_NAME
-from jarvis_host import app, osskills, plugins, skills
+from jarvis_host import app
 from jarvis_host.enginelink import BUILT
 from jarvis_host.pc.rustprocesses import process_ops
 from jarvis_host.pc.rustwatch import screen_watch
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.windows import WindowOps
+from jarvis_host.rustguides import Prompt, guides_for
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
@@ -112,17 +113,7 @@ class Sizes:
 
 def skill_lists(cfg: config.Config, channel: app.Channel, registry: Registry) -> str:
     """Return the prompt's lists of skills, as `app.system_prompt` puts them in."""
-    extra = plugins.loaded(cfg.plugins, cfg.data_dir)
-    listed = tuple(
-        skill
-        for skill in skills.usable(
-            skills.available(extra=extra.skills), lambda tool: registry.get(tool) is not None
-        )
-        if skill.name not in extra.always_on(channel)
-    )
-    return skills.prompt_section(listed) + osskills.prompt_section(
-        osskills.available(osskills.catalog(), channel)
-    )
+    return guides_for(cfg).section(Prompt(channel, offered=frozenset(registry.names())))
 
 
 def _group_sizes(registry: Registry) -> tuple[GroupSize, ...]:

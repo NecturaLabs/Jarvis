@@ -8,6 +8,7 @@ from typing import Any, Literal, cast, override
 
 import httpx
 import pytest
+from guides_read import osskills
 from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
 
@@ -46,7 +47,7 @@ from jarvis.secretfile import ensure_api_key
 from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.transcript import Transcript
 from jarvis_host import app as app_module
-from jarvis_host import control, memoryprogram, modes, osskills
+from jarvis_host import control, memoryprogram, modes
 from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import (
     MAX_HINT_CHARS,
@@ -174,8 +175,8 @@ def test_the_default_context_holds_the_whole_remembered_conversation(
     _browser_installed(monkeypatch, installed=True)
     monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "skills")
     monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
-    full = osskills.catalog()
-    assert sum(skill.catalog_chars() for skill in full) > osskills.MAX_CATALOG_CHARS * 0.8
+    full = osskills.installed(tmp_path / "skills", os.getuid())
+    assert sum(osskills.catalog_chars(skill) for skill in full) > osskills.MAX_CATALOG_CHARS * 0.8
     config = Config()
     spotify = SpotifyOps(SpotifyApi(TokenStore("id", tmp_path / "token.json")), config.spotify)
     limits = channel_limits(config, channel)
@@ -249,6 +250,7 @@ def test_read_jarvis_file_reads_the_config_it_lists_but_still_masks_and_refuses_
     assert files_boundary(config).secret(paths.config_file())  # read_file still refuses it
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_chat_reads_a_page_to_its_own_room(tmp_path: Path) -> None:
     config = Config()
     spotify = SpotifyOps(SpotifyApi(TokenStore("id", tmp_path / "token.json")), config.spotify)
@@ -263,6 +265,7 @@ def test_the_chat_reads_a_page_to_its_own_room(tmp_path: Path) -> None:
     assert reply.parameters["properties"]["reply"]["maxLength"] >= limits.reply_tokens * 4
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_chat_prompt_asks_for_markdown_and_the_voice_prompt_for_speech() -> None:
     chat = system_prompt(Config(), "chat")
     voice = system_prompt(Config(), "voice")
@@ -637,6 +640,7 @@ def test_a_voice_is_never_told_to_write_a_separator_it_would_misread(
     assert channel_format(config, "chat").thousands_separator == separator
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_both_channels_offer_omarchy_skills_when_they_are_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,6 +672,7 @@ def _guides(root: Path) -> None:
         )
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize(
     ("channel", "coding", "offered"),
     [
@@ -700,6 +705,7 @@ def test_a_crash_is_not_diagnosed_by_voice_and_an_app_is_built_in_coding_mode_on
         assert (f"  - {name}: " in prompt) is (name in offered)
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_skill_that_needs_a_tool_the_channel_lacks_is_not_listed_nor_readable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -736,6 +742,7 @@ def test_a_skill_that_needs_a_tool_the_channel_lacks_is_not_listed_nor_readable(
             assert (name in enum) is (name in lists), (channel, name)
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_read_skill_gives_the_files_skill_with_the_owners_folders_and_the_channels_part_size() -> (
     None
 ):
@@ -1659,7 +1666,7 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # 0085), measured 34,186: the model no longer writes the page, about 10,000 tokens each time.
     # The Omarchy skills installed on the machine running the test are left out: they are the
     # OS's, capped by their own catalog, and made this test pass or fail by machine.
-    monkeypatch.setattr("jarvis_host.osskills.catalog", lambda: ())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", Path("/nonexistent"))
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]

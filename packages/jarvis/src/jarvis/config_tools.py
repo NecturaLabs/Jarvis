@@ -18,7 +18,7 @@ class ToolsConfig(BaseModel):
     `processes` running programs, `artifacts` what Jarvis saves under `artifacts/`, `schedule`
     reminders and scheduled requests, `guides` the guides the model reads and `switching` the
     changes of mode and profile the model makes. What has no switch is always the program's: sums,
-    the documents of Jarvis Web and what Jarvis says of itself.
+    the documents of Jarvis Web, the guides the model reads and what Jarvis says of itself.
     With `gate` on `compare` Python decides whether a call may run and the program is asked too; on
     `rust` the program decides, and a call it gives no answer about is refused.
     Empty `program`: the one built in the checkout's `host-rs/`.
@@ -38,7 +38,6 @@ class ToolsConfig(BaseModel):
     artifacts: Literal["python", "rust"] = "rust"
     schedule: Literal["python", "rust"] = "rust"
     gate: Literal["python", "compare", "rust"] = "rust"
-    guides: Literal["python", "rust"] = "rust"
     switching: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
@@ -58,6 +57,5 @@ class ToolsConfig(BaseModel):
             artifacts="python",
             schedule="python",
             gate="python",
-            guides="python",
             switching="python",
         )

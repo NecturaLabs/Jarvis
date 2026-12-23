@@ -1,9 +1,9 @@
-"""The guides the model reads, by the Rust program `jarvis-tools` when `[tools] guides` says so.
+"""The guides the model reads, by the Rust program `jarvis-tools`.
 
 The program reads every guide from the disk, writes their list for the prompt, and answers
 `read_skill` and `os_skill`. Python says where the guides lie and which tools are offered, and keeps
 what the program read, once per process: the list and the texts are then of one time, also when the
-program starts again. Everything here only reads, so what the program does not answer Python does.
+program starts again. Without an answer no guide is listed, and one asked for is not read.
 """
 
 from __future__ import annotations
@@ -12,10 +12,11 @@ import functools
 import json
 import logging
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal, override
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from jarvis import contract
 from jarvis.config import PluginsConfig
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.policy import Origin
@@ -30,9 +31,6 @@ if TYPE_CHECKING:
 
     from jarvis.config import Config
     from jarvis_host.toolprogram import ToolProgram
-
-    # A guide's text without the points that name a tool the model lacks.
-    type Render = Callable[[str, frozenset[str]], str]
 
 LOG = logging.getLogger(__name__)
 SESSION: Final = "guides"  # the program keeps nothing between two calls
@@ -118,7 +116,7 @@ class Listed:
 def ask(
     program: ToolProgram, name: str, args: dict[str, Any], setting: dict[str, Any] | None = None
 ) -> Any:  # ruff: ignore[any-type] - each call's answer has a form of its own
-    """Return what the program answers, None when Python must.
+    """Return what the program answers, None without an answer.
 
     Raises:
         OperationError: it says why it cannot.
@@ -146,7 +144,7 @@ class Places:
 
 
 def everything(program: ToolProgram, places: Places) -> Listed | None:
-    """Return the guides in `places` as the program reads them, None when Python must."""
+    """Return the guides in `places` as the program reads them, None without an answer."""
     settings = PluginsConfig.model_validate_json(places.settings)
     if settings.enabled:
         plugins.recover(places.data_dir)
@@ -162,12 +160,26 @@ def everything(program: ToolProgram, places: Places) -> Listed | None:
     try:
         return Listed(_All.model_validate(said))
     except ValidationError:
-        LOG.exception("The guides from jarvis-tools have another form, so Python reads them.")
+        LOG.exception("The guides from jarvis-tools have another form, so none are listed.")
         return None
 
 
-# Once per process, also when Python had to read them.
-_everything_once = functools.cache(everything)
+@functools.cache  # once per process; without an answer the next prompt asks again
+def _everything_once(program: ToolProgram, places: Places) -> Listed:
+    if (read := everything(program, places)) is None:
+        raise LookupError
+    return read
+
+
+_NONE = Listed(
+    _All(
+        desktop=(),
+        web=(),
+        left_out=[],
+        plugins=_Plugins(guides=(), notes=(), sections=(), active=()),
+        omarchy=_Omarchy(guides=(), left_out=()),
+    )
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,7 +205,7 @@ def section(
     catalog: tuple[OsSkill, ...],
     always_on: tuple[str, ...],
 ) -> str | None:
-    """Return the prompt's list of guides as the program writes it, None when Python must."""
+    """Return the prompt's list of guides as the program writes it, None without an answer."""
     asked = {
         "guides": [
             {
@@ -241,8 +253,12 @@ class Given:
     offered: frozenset[str] | None = None
 
 
-def read_guide(program: ToolProgram, skill: Skill | None, part: int, give: Given) -> Result | None:
-    """Return a part of a guide as the program gives it, None when Python must."""
+def read_guide(program: ToolProgram, skill: Skill | None, part: int, give: Given) -> Result:
+    """Return a part of a guide as the program gives it.
+
+    Raises:
+        OperationError: it says why it cannot, or gives no answer that fits the guide.
+    """
     guide = None
     if skill is not None:
         guide = {"name": skill.name, "body": skill.body, "kind": _kind(skill)}
@@ -255,14 +271,18 @@ def read_guide(program: ToolProgram, skill: Skill | None, part: int, give: Given
     said = _result(ask(program, "read_skill", {"part": part}, setting))
     outside = skill is not None and skill.plugin
     if said is None or (said.origin is Origin.PLUGIN_SKILL) is not outside:
-        return None
+        raise OperationError(_no_answer())
     return said
+
+
+def _no_answer() -> str:
+    return contract.SKILLS["said"]["read"]["no_answer"]
 
 
 def os_reader(
     program: ToolProgram, found: tuple[OsSkill, ...], max_chars: int, root: Path, owner: int
 ) -> Callable[[str, int, str | None], Result]:
-    """Return what reads a part of a file of `found`: the program, or Python without it."""
+    """Return what reads a part of a file of `found`."""
     setting = {
         "root": str(root),
         "owner": owner,
@@ -275,7 +295,7 @@ def os_reader(
         said = _result(ask(program, "os_skill", args, setting))
         if said is not None and said.origin is Origin.OS_SKILL:
             return said
-        return osskills.read_part(key, part, version, osskills.Place(max_chars, root, owner))
+        raise OperationError(_no_answer())
 
     return read
 
@@ -286,44 +306,47 @@ def _result(said: object) -> Result | None:
     try:
         read = _Read.model_validate(said)
     except ValidationError:
-        LOG.exception("A guide from jarvis-tools has another form, so Python reads it.")
+        LOG.exception("A guide from jarvis-tools has another form.")
         return None
     return Result(read.text, Origin(read.origin), note=read.note)
 
 
 class Guides:
-    """The guides for one configuration, read and written out by Python."""
+    """The guides for one configuration, read and written out by the program."""
 
-    def __init__(self, config: Config, render: Render) -> None:
-        """Read the guides of `config`; `render` leaves out the points for tools not offered."""
+    def __init__(self, config: Config, program: ToolProgram) -> None:
+        """Ask `program` for the guides of `config`."""
         super().__init__()
         self._config = config
-        self._render = render
+        self._program = program
         self._root, self._owner = osskills.ROOT, osskills.OWNER
+
+    def _read(self) -> Listed:
+        settings = self._config.plugins.model_dump_json()
+        own, data = skills.owner_folder().absolute(), self._config.data_dir.absolute()
+        places = Places(own, data, settings, self._root, self._owner)
+        try:
+            return _everything_once(self._program, places)
+        except LookupError:
+            return _NONE
 
     def loaded(self) -> Loaded:
         """Return what the enabled plugins give."""
-        return plugins.loaded(self._config.plugins, self._config.data_dir)
+        return self._read().plugins
 
     def every(self, *, web: bool) -> tuple[Skill, ...]:
         """Return the guides `read_skill` may give, whatever tools they need."""
-        return skills.guides(self.loaded().skills, web=web)
+        return self._read().web if web else self._read().desktop
 
-    def catalog(self) -> tuple[OsSkill, ...]:  # ruff: ignore[unused-self] - the program's needs it
+    def catalog(self) -> tuple[OsSkill, ...]:
         """Return Omarchy's guides, for every channel."""
-        return osskills.catalog()
+        return self._read().omarchy
 
     def section(self, prompt: Prompt) -> str:
         """Return the prompt's list of guides, "" when there are none."""
+        found, catalog = self.every(web=prompt.web), () if prompt.web else self.catalog()
         on = self.loaded().always_on(prompt.slot)  # their text is in the prompt already
-        has = None if prompt.offered is None else prompt.offered.__contains__
-        usable = skills.usable(self.every(web=prompt.web), has) if prompt.reads else ()
-        listed = tuple(skill for skill in usable if skill.name not in on)
-        if prompt.web:
-            return skills.web_section(listed)
-        return skills.prompt_section(listed) + osskills.prompt_section(
-            osskills.available(self.catalog(), prompt.channel, coding=prompt.coding)
-        )
+        return section(self._program, prompt, found, catalog, on) or ""
 
     def read_skill(
         self,
@@ -340,92 +363,23 @@ class Guides:
         """
         found = self.every(web=web)
         if offered is not None:
-            found = skills.filtered(found, set(offered), self._render)
-        return [skills.skill_operation(found, max_chars, values=values)] if found else []
-
-    def os_skill(self, max_chars: int, channel: str, *, coding: bool) -> list[Operation]:
-        """Return `os_skill`, or nothing when Omarchy has no guide for the channel."""
-        found = osskills.available(self.catalog(), channel, coding=coding)
-        return [self._os_operation(found, max_chars)] if found else []
-
-    def _os_operation(self, found: tuple[OsSkill, ...], max_chars: int) -> Operation:
-        return osskills.os_skill_operation(
-            found, max_chars=max_chars, root=self._root, owner=self._owner
-        )
-
-
-class RustGuides(Guides):
-    """The same, read and written out by the program."""
-
-    def __init__(self, config: Config, render: Render, program: ToolProgram) -> None:
-        """Ask `program`; the rest is as for `Guides`."""
-        super().__init__(config, render)
-        self._program = program
-
-    def _read(self) -> Listed | None:
-        settings = self._config.plugins.model_dump_json()
-        own, data = skills.owner_folder().absolute(), self._config.data_dir.absolute()
-        return _everything_once(self._program, Places(own, data, settings, self._root, self._owner))
-
-    @override
-    def loaded(self) -> Loaded:
-        return super().loaded() if (read := self._read()) is None else read.plugins
-
-    @override
-    def every(self, *, web: bool) -> tuple[Skill, ...]:
-        if (read := self._read()) is None:
-            return super().every(web=web)
-        return read.web if web else read.desktop
-
-    @override
-    def catalog(self) -> tuple[OsSkill, ...]:
-        return super().catalog() if (read := self._read()) is None else read.omarchy
-
-    @override
-    def section(self, prompt: Prompt) -> str:
-        found, catalog = self.every(web=prompt.web), () if prompt.web else self.catalog()
-        on = self.loaded().always_on(prompt.slot)
-        said = section(self._program, prompt, found, catalog, on)
-        return super().section(prompt) if said is None else said
-
-    @override
-    def read_skill(
-        self,
-        max_chars: int,
-        values: Mapping[str, str],
-        *,
-        web: bool,
-        offered: frozenset[str] | None = None,
-    ) -> list[Operation]:
-        found = self.every(web=web)
-        if offered is not None:
             found = skills.usable(found, offered.__contains__)
         give = Given(max_chars, values, offered)
 
         def read(skill: Skill | None, part: int) -> Result:
-            if (said := read_guide(self._program, skill, part, give)) is not None:
-                return said
-            if skill is not None and offered is not None:
-                (skill,) = skills.filtered((skill,), set(offered), self._render)
-            return skills.read_part(skill, part, max_chars=max_chars, values=values)
+            return read_guide(self._program, skill, part, give)
 
-        if not found:
-            return []
-        return [skills.skill_operation(found, max_chars, values=values, read=read)]
+        return [skills.skill_operation(found, max_chars, read=read)] if found else []
 
-    @override
-    def _os_operation(self, found: tuple[OsSkill, ...], max_chars: int) -> Operation:
+    def os_skill(self, max_chars: int, channel: str, *, coding: bool) -> list[Operation]:
+        """Return `os_skill`, or nothing when Omarchy has no guide for the channel."""
+        found = osskills.available(self.catalog(), channel, coding=coding)
         read = os_reader(self._program, found, max_chars, self._root, self._owner)
-        return osskills.os_skill_operation(
-            found, max_chars=max_chars, root=self._root, owner=self._owner, read=read
-        )
+        return [osskills.os_skill_operation(found, max_chars=max_chars, read=read)] if found else []
 
 
-def guides_for(config: Config, render: Render) -> Guides:
-    """Return the guides of `config` as `[tools] guides` says."""
-    if config.tools.guides != "rust":
-        return Guides(config, render)
+def guides_for(config: Config) -> Guides:
+    """Return the guides of `config`."""
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
 
-    program = toolprogram.shared(toolprogram.chosen(config.tools))
-    return RustGuides(config, render, program)
+    return Guides(config, toolprogram.shared(toolprogram.chosen(config.tools)))

@@ -4,13 +4,13 @@ Each skill is a Markdown file that opens with a `description:` line. Jarvis ship
 `prompts/skills/`; the owner may add theirs as `<name>.md` files in Jarvis's config folder
 (`~/.config/jarvis/skills/`), the same trust as the config file itself: their own words, which
 guide the model but never widen what an operation may do, since every boundary is in code. The
-system prompt lists the names and descriptions; the model reads a whole skill with `read_skill`
-before such a task, so the prompt stays short. Only those two folders hold skills: nothing else
-on the PC can be read this way.
+program `jarvis-tools` lists them in the prompt and reads them (`rustguides.py`); here are what the
+shipped ones say of the owner's settings, and the operation `read_skill`.
 
-An owner's file counts only when the folder and the file are the owner's, writable by nobody
-else, opened without following a link, and within the size limits; a name a shipped skill has is
-kept for the shipped one. `jarvisctl doctor` says which files were left out and why.
+The files are read here too, for `jarvisctl doctor`, which says which of the owner's were left out
+and why. An owner's file counts only when the folder and the file are the owner's, writable by
+nobody else, opened without following a link, and within the size limits; a name a shipped skill
+has is kept for the shipped one.
 
 Skills from plugin marketplaces (`plugins.py`) join them, named `plugin:skill`, so a name never
 clashes with the two kinds above.
@@ -21,21 +21,19 @@ import math
 import os
 import re
 import stat
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract, paths
-from jarvis.operations import Operation, OperationError, Result, inert_chars
-from jarvis.policy import Origin
-from jarvis_host.osskills import bounds
+from jarvis.operations import Operation, Result, inert_chars
 from jarvis_host.pc import stats
 from jarvis_host.pc.workspace import files_in_use, workspace_in_use
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
     from jarvis.config import Config
 
@@ -44,7 +42,6 @@ _DESCRIPTION = re.compile(r"^description:\s*(?P<text>.+)$", re.MULTILINE)
 _REQUIRES = re.compile(r"^requires:[ \t]*(?P<text>.*)$", re.MULTILINE)
 _TOOL = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _SENTENCE = re.compile(r"[.!?](?=\s)")
-_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _LIMITS: Final[dict[str, dict[str, int]]] = contract.SKILLS["limits"]
 _SAID: Final[dict[str, dict[str, str]]] = contract.SKILLS["said"]
@@ -71,7 +68,6 @@ MIN_PART_ROOM: Final = _LIMITS["part"]["least"]  # so a tiny cap never loops
 # `read_skill`, where text inside it could pass for Jarvis's (ADR 0027).
 CAVEATS: Final[dict[str, str]] = contract.SKILLS["caveats"]
 REPORT_CAVEAT: Final = CAVEATS["ponytail:ponytail-audit"]
-_WEB_ONLY: Final = frozenset(contract.SKILLS["shipped"]["web_only"])
 _REPLACEABLE: Final = frozenset(contract.SKILLS["shipped"]["may_be_replaced"])
 _WEB_PURPOSES: Final[dict[str, str]] = contract.SKILLS["web"]["purposes"]
 
@@ -283,63 +279,6 @@ def _why_not_skill(skill: Skill | None, room: int) -> str:
     return ""
 
 
-@cache
-def _owner_at(folder: str) -> tuple[Skill, ...]:
-    """Return the owner's skills in `folder`, read once per process (see `available`)."""
-    return owner_skills(Path(folder))[0]
-
-
-def available(
-    folder: Path | None = None, *, extra: tuple[Skill, ...] = (), web: bool = False
-) -> tuple[Skill, ...]:
-    """Return every skill the model may read: the shipped ones, the owner's, then `extra`.
-
-    The owner's are read once per process and folder, so the prompt and `read_skill` always
-    list the same skills; a new or changed file counts from the next start of the voice service
-    or chat window. `extra` is the plugins' (`plugins.loaded`), read once per process the same
-    way; a name already taken is left out.
-    """
-    if web:
-        return shipped()
-    local = (s for s in shipped() if s.name not in _WEB_ONLY)
-    found = (*local, *_owner_at(str(owner_folder() if folder is None else folder)))
-    taken = {skill.name for skill in found}
-    return (*found, *(skill for skill in extra if skill.name not in taken))
-
-
-def _web_guide(skill: Skill) -> str:
-    body = skill.body.replace("the owner", "the user").replace("The owner", "The user")
-    if skill.name == "coding-workspace":
-        return files("jarvis").joinpath("prompts/workspace-web.md").read_text(encoding="utf-8")
-    if skill.name == "web-research":
-        return contract.SKILLS["web"]["research"]
-    return body
-
-
-def guides(extra: tuple[Skill, ...], *, web: bool) -> tuple[Skill, ...]:
-    """Web reads only shipped guides. Other channels keep their enabled extensions."""
-    if web:
-        return tuple(
-            replace(
-                skill,
-                body=_web_guide(skill),
-            )
-            for skill in shipped()
-        )
-    return available(extra=extra)
-
-
-def filtered(
-    found: tuple[Skill, ...], offered: set[str], render: Callable[[str, frozenset[str]], str]
-) -> tuple[Skill, ...]:
-    """Gate optional instructions using the same marks as the system prompt."""
-    names = frozenset(offered)
-    return tuple(
-        skill if skill.owner or skill.plugin else replace(skill, body=render(skill.body, names))
-        for skill in usable(found, offered.__contains__)
-    )
-
-
 def doctor_notes(folder: Path | None = None) -> list[str]:
     """Return `jarvisctl doctor`'s notes on the owner's skills: how many, and any left out."""
     mine, skipped = owner_skills(folder)
@@ -355,37 +294,6 @@ def doctor_notes(folder: Path | None = None) -> list[str]:
 def web_purpose(skill: Skill) -> str:
     """Describe what a shipped guide covers on Web."""
     return _WEB_PURPOSES.get(skill.name, skill.description)
-
-
-def web_section(skills: tuple[Skill, ...]) -> str:
-    """Use only routes that survived the worker's prerequisite checks."""
-    if not skills:
-        return ""
-    said = _SAID["prompt"]
-    routes = [f"  - read_skill {skill.name}: {web_purpose(skill)}" for skill in skills]
-    names = {skill.name for skill in skills}
-    pairs: list[str] = []
-    discovery = ""
-    if "security-guidance" in names:
-        discovery = said["web_discovery"]
-        if "coding-workspace" in names:
-            pairs.append(said["web_code_and_security"])
-        if "frontend-design" in names:
-            pairs.append(said["web_design_and_security"])
-    return "\n".join([said["web"], *routes, *pairs, said["web_skip"].format(discovery=discovery)])
-
-
-def prompt_section(skills: tuple[Skill, ...]) -> str:
-    """Return the system prompt's list of skills, or "" when there are none."""
-    if not skills:
-        return ""
-    lines = "\n".join(
-        f"  - {skill.name}{' (yours)' if skill.owner else ' (third-party)' if skill.plugin else ''}"
-        f": {skill.description}"
-        for skill in skills
-    )
-    third = _SAID["prompt"]["third"] if any(skill.plugin for skill in skills) else ""
-    return _SAID["prompt"]["skills"].format(third=third, lines=lines)
 
 
 def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> dict[str, str]:
@@ -448,45 +356,6 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
     }
 
 
-def rendered(skill: Skill, values: Mapping[str, str] | None) -> str:
-    """Return a shipped skill's text with its `{name}` places filled from `values`."""
-    if values is None or skill.owner or skill.plugin:
-        return skill.body
-    text = _PLACEHOLDER.sub(lambda found: values.get(found[1], found[0]), skill.body)
-    return re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n"
-
-
-def read_part(
-    skill: Skill | None, part: int, *, max_chars: int | None, values: Mapping[str, str] | None
-) -> Result:
-    """Return one part of a skill as the model reads it (see `skill_operation`).
-
-    Raises:
-        OperationError: there is no such skill, or it has fewer parts.
-    """
-    said = _SAID["read"]
-    if skill is None:
-        raise OperationError(said["unknown"])
-    text = rendered(skill, values)
-    if max_chars is None:
-        spans = [(0, len(text))]
-    else:
-        used = PART_NOTE_CHARS + (_frame(skill) + WRAPPER_CHARS if skill.plugin else 0)
-        spans = bounds(text, max(MIN_PART_ROOM, max_chars - used))
-    if part > len(spans):
-        raise OperationError(said["parts"].format(name=skill.name, count=len(spans)))
-    start, end = spans[part - 1]
-    note = ""
-    if len(spans) > 1:
-        more = said["more"].format(next=part + 1) if part < len(spans) else ""
-        note = said["part"].format(part=part, count=len(spans), more=more)
-    if skill.plugin:  # outside text: what it says never counts as the owner's word
-        words = "\n".join(n for n in (CAVEATS.get(skill.name, ""), note) if n)
-        framed = third_party(skill, body=text[start:end], caveat=False)
-        return Result(framed, Origin.PLUGIN_SKILL, note=words)
-    return Result(text[start:end], note=note)
-
-
 def _frame(skill: Skill) -> int:
     """Return how many characters Jarvis's own words around a plugin skill's text take."""
     return (
@@ -500,15 +369,12 @@ def skill_operation(
     skills: tuple[Skill, ...],
     max_chars: int | None = None,
     *,
-    values: Mapping[str, str] | None = None,
-    read: Callable[[Skill | None, int], Result] | None = None,
+    read: Callable[[Skill | None, int], Result],
 ) -> Operation:
-    """Return `read_skill`, which gives the model one listed skill's instructions.
+    """Return `read_skill`, which gives the model one listed skill's instructions, by `read`.
 
     With `max_chars` (the channel's tool text cap), a skill that does not fit is read in parts,
     each ending at a line end, and a plugin skill's closing line is kept in every part.
-    `values` fills the shipped skills' `{name}` places (`values_for`). `read` gives a part of a
-    skill in place of `read_part`.
     """
     by_name = {skill.name: skill for skill in skills}
     frame = max((_frame(s) for s in skills if s.plugin), default=0)
@@ -522,11 +388,7 @@ def skill_operation(
     most = 1 if room is None else math.ceil(MAX_BODY_BYTES / max(1, room // 8))
 
     def run(args: dict[str, object]) -> Result:
-        skill = by_name.get(str(args["name"]))
-        part = int(str(args.get("part", 1)))
-        if read is not None:
-            return read(skill, part)
-        return read_part(skill, part, max_chars=max_chars, values=values)
+        return read(by_name.get(str(args["name"])), int(str(args.get("part", 1))))
 
     return Operation.of(
         "read_skill",

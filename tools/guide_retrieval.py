@@ -12,7 +12,9 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 from guide_eval import CASES, native_text
 
+from jarvis.config import Config
 from jarvis_host import skills
+from jarvis_host.rustguides import guides_for
 
 if TYPE_CHECKING:
     from guide_eval import Row
@@ -42,7 +44,7 @@ def catalog(surface: str) -> dict[str, str]:
     if surface == "web":
         return {
             g.name: skills.web_purpose(g) + "\n" + g.body
-            for g in skills.guides((), web=True)
+            for g in guides_for(Config()).every(web=True)
             if g.name not in {"pc", "rendered-ui"}
         }
     return {name: desc + "\n" + native_text(name) for name, desc in RUST.items()}

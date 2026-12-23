@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from guides_read import guides_program, load_in_python, osskills, skills
 
 from jarvis import config, contract, paths
 from jarvis.agent import Agent, Hooks, Limits
@@ -26,11 +27,13 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import TRUSTED_ORIGINS, Origin
-from jarvis_host import app, cli, osskills, plugingit, pluginheads, plugins, pluginsync, skills
+from jarvis_host import app, cli, plugingit, pluginheads, plugins, pluginsync
 from jarvis_host.app import no_action_operation
 from jarvis_host.cli import entry as cli_entry
 from jarvis_host.pc.files import FileRefusalError
 from jarvis_host.update import EndlessError, UpdateError
+
+__all__ = ["guides_program"]
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -590,6 +593,7 @@ def test_the_default_prompt_has_no_plugin_text(data: Path) -> None:
     assert "third-party" not in default
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_chat_prompt_gains_the_always_on_skill_after_the_template(data: Path) -> None:
     install_market(data, {"skills/more/SKILL.md": skill_text("more", "More.")})
     chosen = prompt_config(
@@ -697,16 +701,6 @@ def test_reading_a_plugin_skill_marks_a_later_side_effect_as_after_outside_text(
     agent.handle("do the tidy thing", Hooks())
 
     assert ran == [{Origin.PLUGIN_SKILL.value}]
-
-
-def test_a_shipped_or_owner_skill_keeps_its_name() -> None:
-    clash = skills.Skill("web-research", "x", "# x\n", plugin=True)
-
-    available = skills.available(extra=(clash,))
-
-    assert [s for s in available if s.name == "web-research"] == [
-        s for s in skills.shipped() if s.name == "web-research"
-    ]
 
 
 def test_no_file_operation_reaches_the_plugin_folder(data: Path, tmp_path: Path) -> None:
@@ -1486,14 +1480,14 @@ def test_a_reader_during_an_update_sees_the_old_text_or_the_new_never_a_mix(
 
     monkeypatch.setattr(plugins, "read_file", reading)
 
-    during = plugins.load(settings(), data)
+    during = load_in_python(settings(), data)
 
     assert {s.body for s in during.skills if s.name in {"tidy:a", "tidy:b", "tidy:c"}} in (
         {"# old\n"},
         {"# new\n"},
     )
     monkeypatch.setattr(plugins, "read_file", real)
-    after = plugins.load(settings(), data)
+    after = load_in_python(settings(), data)
     assert {s.body for s in after.skills if s.name == "tidy:a"} == {"# new\n"}
 
 
@@ -1894,6 +1888,7 @@ def test_install_that_finds_no_such_marketplace_says_which_it_downloaded_and_aud
     ]
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_coding_mode_has_its_own_always_on_skills_instead_of_the_chats(data: Path) -> None:
     """Coding work names its own always-on skills; the chat's (a reply style) stay out of it."""
     install_market(data, {"skills/build/SKILL.md": skill_text("build", "Build.")})

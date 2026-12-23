@@ -95,6 +95,7 @@ def test_the_chat_offers_tools_the_voice_cannot_use_and_the_reverse(
     assert "screen" in voice - chat  # Jarvis Web has no screen to look at
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("channel", CHANNELS)
 def test_the_skill_lists_it_counts_are_in_the_prompt(channel: app.Channel, tmp_path: Path) -> None:
     cfg = Config()

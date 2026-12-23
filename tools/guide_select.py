@@ -13,8 +13,10 @@ from guide_bench import BASE
 from guide_eval import CASES
 from guide_retrieval import eligible
 
+from jarvis.config import Config
 from jarvis.secretfile import read_api_key
 from jarvis_host import skills
+from jarvis_host.rustguides import guides_for
 
 if TYPE_CHECKING:
     from guide_eval import Row
@@ -58,7 +60,7 @@ def choose(client: httpx.Client, model: str, case: Row, surface: str) -> Row:
         if surface == "rust"
         else {
             g.name: skills.web_purpose(g)
-            for g in skills.guides((), web=True)
+            for g in guides_for(Config()).every(web=True)
             if g.name not in {"pc", "rendered-ui"}
         }
     )

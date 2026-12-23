@@ -30,8 +30,13 @@ if TYPE_CHECKING:
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
 GROUPS: Final = (
     *("pc", "desktop", "memory", "commands", "processes", "artifacts"),
-    *("schedule", "guides"),
+    "schedule",
 )
+# What has no switch any more, and is the program's work in both.
+ALWAYS: Final = {
+    *("calculate", "about_jarvis", "read_jarvis_file"),
+    *("list_guides", "guides_prompt", "read_skill", "os_skill"),
+}
 # Of each switched group: calls that change nothing outside the test's own home.
 CALLS: Final[list[tuple[str, dict[str, Any]]]] = [
     ("calculate", {"expression": "1234 * 3"}),
@@ -95,6 +100,10 @@ def _program() -> Iterator[None]:
             pytest.fail(why)
         pytest.skip(why)
     yield
+    _close()
+
+
+def _close() -> None:
     for use in ("", "commands", "schedule", "media"):
         toolprogram.shared(PROGRAM, use).close() if use else toolprogram.shared(PROGRAM).close()
 
@@ -191,7 +200,8 @@ def test_a_request_is_answered_alike_by_both_sides(
     if engine == "rust":
         require_engine()
     python = _told(front, "python", engine, tmp_path, monkeypatch)
-    assert not asked  # Python did it all
+    assert {*asked} <= ALWAYS  # Python did all the rest
+    _close()  # the next one lives in the other home
     rust = _told(front, "rust", engine, tmp_path, monkeypatch)
 
     assert rust["names"] == python["names"]

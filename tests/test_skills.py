@@ -5,15 +5,19 @@ import re
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
+from guides_read import guides_program, skills
 
 from jarvis.config import DESKTOP_SETTINGS, Config, FilesConfig, StrataConfig
 from jarvis.operations import ArgumentError, OperationError, validate_args
-from jarvis_host import app, skills
+from jarvis_host import app
 from jarvis_host.app import files_boundary
 from jarvis_host.pc import stats
+from jarvis_host.rustguides import guides_for
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+__all__ = ["guides_program"]
 
 
 def test_every_shipped_skill_has_a_name_a_description_and_a_body() -> None:
@@ -88,7 +92,7 @@ def test_no_owner_folder_means_only_the_shipped_skills(tmp_path: Path) -> None:
         if s.name not in {"frontend-design", "rendered-ui", "security-guidance"}
     )
     assert skills.available(tmp_path / "missing") == local
-    assert skills.available(tmp_path / "missing", web=True) == skills.shipped()
+    assert [s.name for s in skills.of_web()] == [s.name for s in skills.shipped()]
     assert skills.doctor_notes(tmp_path / "missing") == []
 
 
@@ -177,6 +181,7 @@ def test_the_prompt_and_read_skill_include_the_owners_skills_by_default(
     assert "watch-sales" in {s.name for s in skills.available()}
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_system_prompt_lists_the_owners_skill(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -236,16 +241,20 @@ def test_a_name_with_control_characters_is_printed_escaped(mine: Path) -> None:
     assert line.startswith("'bad\\x1b[2Jname.md': ")
 
 
-def test_a_change_counts_from_the_next_start_so_prompt_and_tool_agree(mine: Path) -> None:
+@pytest.mark.usefixtures("with_tools")
+def test_a_change_counts_from_the_next_start_so_prompt_and_tool_agree() -> None:
+    mine = skills.owner_folder()
+    mine.mkdir(parents=True, mode=0o700)
     _write(mine, "watch-sales.md", SKILL)
-    first = skills.available(mine)
+    guides = guides_for(Config())
+    first = guides.every(web=False)
     _write(mine, "added-later.md", SKILL)
 
-    again = skills.available(mine)
-    op = skills.skill_operation(first)
+    again = guides_for(Config())
+    (op,) = again.read_skill(3000, {}, web=False)
 
-    assert again == first
-    assert {s.name for s in again} == set(op.parameters["properties"]["name"]["enum"])
+    assert again.every(web=False) == first
+    assert {s.name for s in first} == set(op.parameters["properties"]["name"]["enum"])
 
 
 def test_the_owners_skills_add_a_bounded_amount_to_the_prompt(mine: Path) -> None:
@@ -387,7 +396,7 @@ def _config(**files: Any) -> Config:  # ruff: ignore[any-type] - FilesConfig's o
 def _filled(name: str, config: Config, home: Path, part_chars: int = 2400) -> str:
     values = skills.values_for(config, part_chars=part_chars, home=home)
     skill = next(s for s in skills.shipped() if s.name == name)
-    return skills.rendered(skill, values)
+    return skills.text(skill, values)
 
 
 @pytest.fixture
@@ -403,7 +412,7 @@ def test_every_place_a_shipped_skill_fills_is_a_value_and_none_is_left_open(home
     for skill in skills.shipped():
         asked = set(re.findall(r"\{([a-z_]+)\}", skill.body))
         assert asked <= set(values), skill.name
-        assert not re.search(r"\{[a-z_]+\}", skills.rendered(skill, values)), skill.name
+        assert not re.search(r"\{[a-z_]+\}", skills.text(skill, values)), skill.name
 
 
 def test_a_skill_with_no_values_is_read_as_written_and_owner_text_is_never_filled(
@@ -414,9 +423,9 @@ def test_a_skill_with_no_values_is_read_as_written_and_owner_text_is_never_fille
     owner = next(s for s in found if s.name == "braces")
     values = {"workspace_rule": "NOPE"}
 
-    assert skills.rendered(owner, values) == owner.body
+    assert skills.text(owner, values) == owner.body
     files = next(s for s in found if s.name == "files")
-    assert skills.rendered(files, None) == files.body
+    assert skills.text(files, None) == files.body
 
 
 def test_the_files_skill_teaches_the_paths_the_boundary_resolves(home: Path) -> None:
@@ -576,7 +585,7 @@ def test_research_and_rendered_skills_require_their_actual_operations() -> None:
 
 @pytest.mark.parametrize("web", [False, True])
 def test_rea_requires_the_coding_shell(web: bool) -> None:
-    guides = skills.guides((), web=web)
+    guides = skills.of_web() if web else skills.available()
     enabled = skills.usable(guides, {"run_command"}.__contains__)
     op = skills.skill_operation(enabled)
     args = {"name": "rea"}
@@ -600,6 +609,6 @@ def test_web_security_guidance_does_not_replace_a_private_skill(mine: Path) -> N
     _write(mine, "security-guidance.md", SKILL)
     private = next(s for s in skills.available(mine) if s.name == "security-guidance")
     assert private.owner
-    web = next(s for s in skills.guides((private,), web=True) if s.name == "security-guidance")
+    web = next(s for s in skills.of_web() if s.name == "security-guidance")
     assert not web.owner
     assert web.body != private.body

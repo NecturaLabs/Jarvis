@@ -227,6 +227,7 @@ def _offered() -> dict[str, Operation]:
     return found
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_exactly_the_operations_the_issue_lists_are_declared_contained() -> None:
     offered = _offered()
 

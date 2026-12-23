@@ -22,14 +22,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 import messages
 import pytest
-from with_tools import with_tools
 
 from jarvis import paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
-
-__all__ = ["with_tools"]  # for every test that asks for it
 
 # Programs Jarvis drives; a unit test fakes them, it never starts the real one.
 FORBIDDEN_PROGRAMS = frozenset(
@@ -465,3 +462,14 @@ def agreed_messages(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.setattr(listen.Link, "send", checked_send)
     yield
     assert not list(filter(None, problems))
+
+
+@pytest.fixture
+def with_tools(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Have `jarvis-tools` at work for all a test builds; without a test build it is skipped."""
+    from with_tools import at_work  # ruff: ignore[import-outside-top-level] - loads Jarvis, which a test of the start must not find loaded
+
+    with at_work(tmp_path_factory.mktemp("tools"), monkeypatch):
+        yield

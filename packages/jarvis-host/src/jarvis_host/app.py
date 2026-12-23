@@ -359,7 +359,7 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         pictures_text = for_browser_user(pictures_text)
     if web:
         style = f"{browser_audience(owner=web_owner)}\n\n{style}"
-    guides = guides_for(config, offered_lines)
+    guides = guides_for(config)
     offered = None if registry is None else frozenset(registry.names())
     has = None if offered is None else offered.union(elsewhere)
     reads = offered is None or "read_skill" in offered
@@ -789,7 +789,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     web = config.model_copy(
         update={"research": config.research.model_copy(update={"page_chars": pages})}
     )
-    guides = guides_for(config, offered_lines)
+    guides = guides_for(config)
 
     def read_skill(offered: frozenset[str] | None = None) -> list[Operation]:
         values = skills.values_for(config, part_chars=write_part_chars(limits))

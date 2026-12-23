@@ -1502,9 +1502,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
-- The settings `calculate`, `documents` and `about` under `[tools]`, with the Python code they chose. The program
-  `jarvis-tools` works out every sum, makes every document of Jarvis Web and says what Jarvis is. A configuration that still has them works and gives a
-  warning that names them.
+- The settings `calculate`, `documents`, `about` and `guides` under `[tools]`, with the Python code they chose. The
+  program `jarvis-tools` works out every sum, makes every document of Jarvis Web, says what Jarvis is and reads the
+  guides. A configuration that still has them works and gives a warning that names them.
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
   that starts `jarvisctl acp` has to start `jarvis acp` instead
   ([ADR 0088](docs/adr/0088-the-terminal-client-is-the-only-acp-front.md)). `jarvisctl -p` stays.

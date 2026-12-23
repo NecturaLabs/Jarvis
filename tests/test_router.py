@@ -80,7 +80,7 @@ def _registry(
     monkeypatch.setattr("jarvis_host.app.shutil.which", which)
     # Omarchy's skills are offered only where they are installed: one, whatever this machine has.
     guide = OsSkill("example", "An example skill.", ("SKILL.md",))
-    monkeypatch.setattr("jarvis_host.osskills.catalog", lambda: (guide,))
+    monkeypatch.setattr("jarvis_host.rustguides.Guides.catalog", lambda _guides: (guide,))
     config = _full_config()
     mode: ToolMode = "routed" if routed else "all"
     watch = None
@@ -139,6 +139,7 @@ def test_every_operation_has_a_group(
     assert registry.names()  # the registry is not empty
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_every_group_member_is_an_operation_somewhere(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -218,16 +219,10 @@ _PROMPT_SHA256 = {
 }
 
 
-def _no_skills(*, extra: tuple[object, ...] = ()) -> tuple[()]:
-    del extra
-    return ()
-
-
 def _bare_prompt(
     monkeypatch: pytest.MonkeyPatch, channel: Channel, registry: Registry | None
 ) -> str:
-    monkeypatch.setattr("jarvis_host.app.skills.available", _no_skills)
-    monkeypatch.setattr("jarvis_host.osskills.catalog", lambda: ())
+    monkeypatch.setattr("jarvis_host.rustguides.Guides.section", lambda _guides, _prompt: "")
     monkeypatch.setattr("jarvis_host.app.__version__", "0")
     return system_prompt(Config(), channel, registry=registry)
 
@@ -266,6 +261,7 @@ def test_browser_chat_gets_diagram_and_exact_image_link_instructions_only_there(
     assert "their exact Result URL" in web
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("channel", ["voice", "chat"])
 def test_the_prompt_has_the_toolbox_only_when_routed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channel: Channel
@@ -393,6 +389,7 @@ def test_the_first_call_offers_only_the_core_tools() -> None:
     assert model.offered == [["stay_quiet", "think_harder", "use_tools", "no_action"]]
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("channel", ["voice", "chat"])
 def test_a_routed_first_call_can_read_a_listed_skill(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channel: Channel
@@ -662,6 +659,7 @@ def test_prime_reads_the_same_start_a_routed_request_begins_with() -> None:
     assert model.offered == [["stay_quiet", "think_harder", "use_tools", "no_action"]]
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_toolbox_group_names_are_the_use_tools_choices(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -1,44 +1,32 @@
-"""Python and the Rust program read the same guides, and say the same of each.
+"""What the program never reads as a guide, and how little it holds of a folder with very many.
 
 `JARVIS_TOOLS_RELAYED` names the program's test build (`host-rs/tools/examples/relayed.rs`).
-`JARVIS_GUIDE_TREES` is how many random folders of guides are compared (20), and
-`JARVIS_GUIDE_SEED` the first of them.
 """
 
 import dataclasses
 import os
-import shutil
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 import router_bench
-from guide_trees import KNOWN, SHIPPED, TOOLS, Trees
 from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis.config import Config, PluginsConfig
 from jarvis.operations import OperationError
-from jarvis_host import app, osskills, plugins, rustguides, skills
-from jarvis_host.rustguides import Given, Places, Prompt, RustGuides
+from jarvis_host import osskills, plugins, rustguides, skills
+from jarvis_host.rustguides import Guides, Places
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from guide_trees import Tree
-
     from jarvis.operations import Result
-    from jarvis_host.osskills import OsSkill
-    from jarvis_host.skills import Skill
     from jarvis_host.toolprogram import ToolProgram
 
 pytestmark = pytest.mark.skipif(not RELAYED, reason="needs the test build of jarvis-tools")
 
-TREES = int(os.environ.get("JARVIS_GUIDE_TREES", "20"))
-SEED = int(os.environ.get("JARVIS_GUIDE_SEED", "1"))
 ME = os.getuid()
-VALUES = {"read_folders": "`~/` and {hot_c}", "hot_c": "", "x": "\n\n\n"}
-ROOMS = (None, 1, 100, 500, 900, 1499, 1500, 3000, 6000, 40_000)
 
 
 @pytest.fixture(scope="module")
@@ -49,134 +37,12 @@ def program(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ToolProgram]:
     relay.close()
 
 
-def _places(tree: Tree) -> Places:
-    return Places(tree.own, tree.data, tree.settings.model_dump_json(), tree.omarchy, ME)
-
-
 def _said(read: Callable[[], Result | None]) -> object:
     try:
         said = read()
     except OperationError as exc:
         return str(exc)
     return None if said is None else dataclasses.asdict(said)
-
-
-def _section(
-    prompt: Prompt, found: tuple[Skill, ...], catalog: tuple[OsSkill, ...], on: tuple[str, ...]
-) -> str:
-    has = None if prompt.offered is None else prompt.offered.__contains__
-    listed = tuple(s for s in skills.usable(found, has) if s.name not in on) if prompt.reads else ()
-    if prompt.web:
-        return skills.web_section(listed)
-    offered = osskills.available(catalog, prompt.channel, coding=prompt.coding)
-    return skills.prompt_section(listed) + osskills.prompt_section(offered)
-
-
-class _Compared:
-    """One tree, read by both."""
-
-    def __init__(self, trees: Trees, program: ToolProgram, folder: Path) -> None:
-        self.rng, self.program = trees.rng, program
-        self.tree = trees.tree(folder)
-        read = rustguides.everything(program, _places(self.tree))
-        assert read is not None
-        self.read = read
-
-    def lists(self) -> None:
-        """Compare what is read, what is left out and why."""
-        tree, read = self.tree, self.read
-        own, left_out = skills.owner_skills(tree.own)
-        loaded = plugins.load(tree.settings, tree.data)
-        assert read.left_out == left_out
-        assert read.plugins == loaded
-        assert read.desktop == skills.available(tree.own, extra=loaded.skills)
-        assert tuple(skill for skill in read.desktop if skill.owner) == own
-        assert read.web == skills.guides((), web=True)
-        assert read.omarchy == osskills.installed(tree.omarchy, ME)
-
-    def prompts(self) -> None:
-        """Compare the list in some prompts."""
-        for _ in range(6):
-            offered = frozenset(self.rng.sample(TOOLS, 4)) | {"web_search", "browser_preview"}
-            web = self.rng.random() < 0.3
-            prompt = Prompt(
-                self.rng.choice(("voice", "chat")),
-                web=web,
-                coding=self.rng.choice((True, False)),
-                offered=self.rng.choice((None, offered)),
-                reads=self.rng.randrange(9) > 0,
-            )
-            found = self.read.web if web else self.read.desktop
-            catalog = () if web else self.read.omarchy
-            on = self.read.plugins.always_on(prompt.slot)
-            said = rustguides.section(self.program, prompt, found, catalog, on)
-            assert said == _section(prompt, found, catalog, on), prompt
-
-    def guides(self) -> None:
-        """Compare parts of some guides, and what is said of one there is not."""
-        every = (*self.read.desktop, *self.read.web)
-        chosen = self.rng.sample(every, min(len(every), 12))
-        for skill in (None, *chosen):
-            room, part = self.rng.choice(ROOMS), self.rng.choice((1, 1, 1, 2, 3, 9))
-            offered = self.rng.choice((None, frozenset(self.rng.sample(TOOLS, 4))))
-            values = self.rng.choice((None, VALUES))
-            give = Given(room, values, offered)
-            shown = skill
-            if skill is not None and offered is not None:
-                text = app.offered_lines(skill.body, offered)
-                own = skill.owner or skill.plugin
-                shown = skill if own else dataclasses.replace(skill, body=text)
-            theirs = _said(lambda: rustguides.read_guide(self.program, skill, part, give))  # ruff: ignore[function-uses-loop-variable] - called at once
-            ours = _said(lambda: skills.read_part(shown, part, max_chars=room, values=values))  # ruff: ignore[function-uses-loop-variable] - called at once
-            assert theirs == ours, (skill, give)
-
-    def omarchy(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Compare parts of some of Omarchy's files, one of them gone since it was listed."""
-        files = [(s, file) for s in self.read.omarchy for file in s.files]
-        for skill, file in self.rng.sample(files, min(len(files), 8)):
-            key = f"{skill.name}/{file}"
-            room, part = self.rng.choice(ROOMS[3:]), self.rng.choice((1, 1, 1, 2, 3, 9))
-            assert room is not None
-            if self.rng.randrange(9) == 0:
-                (self.tree.omarchy / key).unlink()
-            place = osskills.Place(room, self.tree.omarchy, ME)
-            ours = _said(lambda: osskills.read_part(key, part, None, place))  # ruff: ignore[function-uses-loop-variable] - called at once
-            text = ours["text"] if isinstance(ours, dict) else ""
-            named = text.rsplit("version ", 1)[1][:8] if "version " in text else "0" * 8
-            for version in (None, named, "0" * 8):
-                ours = _said(lambda: osskills.read_part(key, part, version, place))  # ruff: ignore[function-uses-loop-variable] - called at once
-                with monkeypatch.context() as patch:
-                    patch.setattr(osskills, "read_part", _python)
-                    read = rustguides.os_reader(
-                        self.program, self.read.omarchy, room, place.root, ME
-                    )
-                    theirs = _said(lambda: read(key, part, version))  # ruff: ignore[function-uses-loop-variable] - called at once
-                assert theirs == ours, (key, part, room)
-
-
-def _python(*asked: object) -> None:
-    pytest.fail(f"the program did not answer for {asked}")
-
-
-def test_random_folders_of_guides_are_read_the_same(
-    program: ToolProgram, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    made, read = 0, [0, 0, 0]
-    for seed in range(SEED, SEED + TREES):
-        trees = Trees(seed)
-        folder = tmp_path / str(seed)
-        compared = _Compared(trees, program, folder)
-        compared.lists()
-        compared.prompts()
-        compared.guides()
-        compared.omarchy(monkeypatch)
-        made += trees.made
-        listed = compared.read
-        for at, kind in enumerate((listed.desktop, listed.plugins.skills, listed.omarchy)):
-            read[at] += len(kind)
-        shutil.rmtree(folder, ignore_errors=True)
-    assert min(read) > TREES  # what is refused everywhere agrees as well
-    print(f"{made} folders and files in {TREES} trees, {read} guides read")
 
 
 SECRET = "---\ndescription: Not to be read.\n---\nThe secret.\n"
@@ -301,12 +167,7 @@ def test_a_benchmark_offers_its_fixed_guides_of_omarchy(
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
 
     with router_bench.offering_everything():
-        guides = RustGuides(Config(data_dir=tmp_path), app.offered_lines, program)
+        guides = Guides(Config(data_dir=tmp_path), program)
         found = guides.catalog()
 
     assert found == router_bench.GUIDES
-
-
-def test_the_known_names_are_met() -> None:
-    assert {f"ponytail:{name}" for name in KNOWN} >= skills.CAVEATS.keys()
-    assert {skill.name for skill in skills.shipped()} > set(SHIPPED[:4])

@@ -217,7 +217,7 @@ With `gate = "rust"` no rule here is asked: `weighed` only finds out why a call 
 
 ### `prompts/skills/*.md`, `skills.py`
 
-**Owns.** Jarvis's skills: instructions for a kind of task, the shipped ones (web research, game look-ups) and the owner's own in `~/.config/jarvis/skills/` (the folder and each file theirs alone, no link followed, size-capped, read once per process; never readable or writable through the file operations; [ADR 0024](../adr/0024-owner-skills.md)), listed by name and description in the prompt (indented under its heading, a skill's `requires:` tools decide whether a channel lists it) and read, in parts when long, through the safe `read_skill` operation, with the shipped ones' folders, limits and model facts filled in from the owner's settings.
+**Owns.** Jarvis's skills: instructions for a kind of task, the shipped ones (web research, game look-ups) and the owner's own in `~/.config/jarvis/skills/` (the folder and each file theirs alone, no link followed, size-capped, read once per process; never readable or writable through the file operations; [ADR 0024](../adr/0024-owner-skills.md)), listed by name and description in the prompt (indented under its heading, a skill's `requires:` tools decide whether a channel lists it) and read, in parts when long, through the safe `read_skill` operation by `jarvis-tools`, with the shipped ones' folders, limits and model facts filled in from the owner's settings.
 
 **Must not.** Read anything but the shipped skill files and the owner's skill folder, or widen what an operation may do.
 
@@ -260,13 +260,13 @@ memory and of what it may say; and `shown`, which marks each letter of a reposit
 
 ### `rustguides.py`
 
-**Owns.** `Guides`: the guides for one configuration, for the prompt (`section`) and for `read_skill` and `os_skill`, and `RustGuides`, the same through `jarvis-tools` when `[tools] guides` is `rust` (`guides_for` chooses). The program reads every folder of guides, once per process, writes the list for the prompt and gives each part of a guide. Python tells it where the guides lie, whose Omarchy's must be, which tools are offered and what fills a guide's places, keeps what was read, and builds the schemas. Everything only reads: when the program is missing, ends, hangs or answers in another form, Python does it. The words and limits are in `contracts/skills.json`; `contracts/cases/skills.json` holds both sides to the same answers.
+**Owns.** `Guides`: the guides for one configuration, for the prompt (`section`) and for `read_skill` and `os_skill`, by `jarvis-tools`. The program reads every folder of guides, once per process, writes the list for the prompt and gives each part of a guide. Python tells it where the guides lie, whose Omarchy's must be, which tools are offered and what fills a guide's places, keeps what was read, and builds the schemas. When the program is missing, ends, hangs or answers in another form, no guide is listed until it answers, and one asked for is not read. The words and limits are in `contracts/skills.json`.
 
 **Must not.** Take a plugin's text that the program does not mark as outside text, or read a guide again after the start.
 
 ### `osskills.py`
 
-**Owns.** Omarchy's guides for agents (`/usr/share/omarchy/default/agents/skills/`): listed at start (real folders and Markdown files only, root's and writable by nobody else, each opened from `/` with no link followed; at most `MAX_CATALOG_CHARS` in all), shown in the prompt by Jarvis's own summary of each guide it knows (a crash is not diagnosed by voice; the app guide is for coding mode only), and read one file at a time, in parts, through the safe `os_skill` operation as `os_skill` origin text, each part with a read-only note after its wrapper (Jarvis's own word, which the guide's text cannot imitate) and, in part 1, a list of the file's headings.
+**Owns.** Omarchy's guides for agents (`/usr/share/omarchy/default/agents/skills/`): which of them fit a channel, and the operation `os_skill`. The program lists them at the start (real folders and Markdown files only, root's and writable by nobody else, each opened from `/` with no link followed; at most the catalog's size of `contracts/skills.json` in all), shown in the prompt by Jarvis's own summary of each guide it knows (a crash is not diagnosed by voice; the app guide is for coding mode only), and read one file at a time, in parts, through the safe `os_skill` operation as `os_skill` origin text, each part with a read-only note after its wrapper (Jarvis's own word, which the guide's text cannot imitate) and, in part 1, a list of the file's headings.
 
 **Must not.** Read a path the model wrote, follow a link, or treat the guides' commands as something Jarvis may run.
 

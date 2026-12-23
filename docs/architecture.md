@@ -101,7 +101,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `pluginsync.py`, `plugingit.py`, `pluginchange.py` | `services/src/plugins/` in Python: hold, review. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py` | Operations and who has them; groups on request (ADR 0022). | Match phrases; run a tool. |
-| `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |
+| `rustguides.py`, `osskills.py` | Every guide, by `jarvis-tools`; Omarchy's. | Follow a link; run a guide's commands. |
 | `memory.py` | `Conversation`: turns and summary in a token budget, saved and loaded. | Decide what is trusted. |
 
 ### Operations and Spotify

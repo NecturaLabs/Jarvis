@@ -228,6 +228,7 @@ def test_where_a_link_leads_is_asked_before_it_is_followed(
         assert (result["reason"], why in result["text"]) == ("blocked", True)
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_guide_that_needs_the_engines_own_tools_is_still_named(
     serve: Callable[..., Host],
 ) -> None:
@@ -243,6 +244,7 @@ def test_a_guide_that_needs_the_engines_own_tools_is_still_named(
     assert "read_skill files" not in said["prompt"]
 
 
+@pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("denied", ["read_file", "write_file"])
 def test_a_guide_is_not_named_when_its_tool_is_shut(
     serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, denied: str

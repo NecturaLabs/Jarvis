@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, override
 import httpx
 import pytest
 import router_bench
+from guides_read import guides_program, osskills
 from prompt_size import web_request
 from router_bench import (
     CASES_FILE,
@@ -44,9 +45,10 @@ from jarvis.operations import ArgumentError, OperationError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
-from jarvis_host import osskills
 from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.engine_turn import HERE
+
+__all__ = ["guides_program"]
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -173,7 +175,6 @@ def _web_body(folder: Path, *, vision: bool = False) -> dict[str, Any]:
 def test_the_fixed_guides_of_omarchy_lie_where_both_languages_look() -> None:
     with router_bench.offering_everything():
         assert osskills.installed(osskills.ROOT, osskills.OWNER) == router_bench.GUIDES
-        assert osskills.catalog() == router_bench.GUIDES
 
 
 def test_a_case_names_only_tools_that_exist() -> None:
@@ -186,6 +187,7 @@ def test_a_case_names_only_tools_that_exist() -> None:
         assert limits <= KNOWN, case.id
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_each_expected_tool_is_offered_on_every_channel_of_its_case(tmp_path: Path) -> None:
     cases = load_cases(CASES_FILE)
     for channel in router_bench.USUAL:
@@ -630,6 +632,7 @@ def test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it(
     assert [c.tool for c in result.calls] == ["use_tools", "spotify_play"]
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_the_file_skill_reaches_the_model_and_a_file_request_may_go_without_it(
     tmp_path: Path,
 ) -> None:
