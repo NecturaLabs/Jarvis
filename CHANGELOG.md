@@ -283,7 +283,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `redact_docx`, `redact_xlsx` and `redact_pdf` find a value beside or below its label, in tables, merged cells and over
   two lines, in the usual ways of writing phone numbers, dates and record numbers. Once a label has told what a record
   number or date of birth is, it is taken out everywhere in the document. The tools look through the whole file and
-  refuse what they cannot check. In a workbook, the labels of a form stay.
+  refuse what they cannot check, such as a PDF whose font does not say which letters it draws, or slanted text that may
+  hold a value. In a workbook, the labels of a form stay.
+- `redact_pdf` takes about a second for ten pages instead of ten.
 - `edit_document` with `redact` takes the phrase out of the whole file, and refuses a PDF that still shows it elsewhere.
 - In the terminal client, a changed PDF field shows its value as its kind asks for: over several lines, as stars for a
   password, or one letter to a box.

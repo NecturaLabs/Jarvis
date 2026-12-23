@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import subprocess
 from typing import TYPE_CHECKING
@@ -68,16 +69,17 @@ def test_clean_pdf_contains_only_rendered_pages_and_returns_counts(
 ) -> None:
     source = b"%PDF-1.4\nprivate value"
     blank = io.BytesIO()
-    Image.new("RGB", (900, 1200), "white").save(blank, "PNG")
-    runner = Mock(
-        side_effect=[
-            b"header\n-----\n",
-            layout([(10, 28, "212-555-0137")]),
-            blank.getvalue(),
-            b"\x0c",
-        ]
-    )
-    monkeypatch.setattr(pdf, "extract", runner)
+    Image.new("RGB", (900, 1200), "white").save(blank, "PPM")
+    said = {
+        "images": b"header\n-----\n",
+        "fonts": b"header\n-----\n",
+        "layout": layout([(10, 28, "212-555-0137")]),
+        "written": b"212-555-0137\n",
+        "straight": b"212-555-0137\n",
+        "render": blank.getvalue(),
+        "text": b"\x0c",
+    }
+    monkeypatch.setattr(pdf, "extract", lambda _data, mode, _page=1: said[mode])
     data, pages, counts = pdf.redact(source, {"phone"})
     assert pages == 1
     assert counts == {"phone": 1}
@@ -206,12 +208,15 @@ def test_pdf_disallows_images_misaligned_renders_and_residual_text(
     monkeypatch: pytest.MonkeyPatch, issue: str
 ) -> None:
     blank = io.BytesIO()
-    Image.new("RGB", (898 if issue == "size" else 900, 1200), "white").save(blank, "PNG")
-    images = b"header\n---\n" + (b"scan\n" if issue == "image" else b"")
-    runner = Mock(
-        side_effect=[images, layout([(10, 30, "212-555-0199")]), blank.getvalue(), b"retained"]
-    )
-    monkeypatch.setattr(pdf, "extract", runner)
+    Image.new("RGB", (898 if issue == "size" else 900, 1200), "white").save(blank, "PPM")
+    said = {
+        "images": b"header\n---\n" + (b"scan\n" if issue == "image" else b""),
+        "fonts": b"header\n---\n",
+        "layout": layout([(10, 30, "212-555-0199")]),
+        "render": blank.getvalue(),
+        "text": b"retained",
+    }
+    monkeypatch.setattr(pdf, "extract", lambda _data, mode, _page=1: said.get(mode, b""))
     with pytest.raises(ValueError, match=r"embedded images|coordinates|Unexpected text"):
         pdf.redact(b"%PDF-test", {"phone"})
 
@@ -234,3 +239,43 @@ def test_pdf_filter_uses_private_bounded_stdin_and_no_shell(
     run.side_effect = subprocess.TimeoutExpired("reader", 18)
     with pytest.raises(ValueError, match="PDF processing failed"):
         pdf.extract(b"data", "text")
+
+
+@pytest.mark.parametrize(
+    ("encoding", "mapped", "fine"),
+    [("Identity-H", "yes", True), ("Identity-V", "no", False), ("WinAnsi", "no", True)],
+)
+def test_a_font_that_only_numbers_its_glyphs_is_refused(
+    encoding: str, mapped: str, *, fine: bool
+) -> None:
+    row = f"AAAAAA+Some Sans  CID TrueType  {encoding}  yes yes {mapped}  6  0"
+    with contextlib.nullcontext() if fine else pytest.raises(ValueError, match="without letters"):
+        pdf.named(f"name type\n---- ----\n{row}\n".encode())
+
+
+def test_words_in_a_fonts_own_numbers_are_refused_and_a_single_mark_is_not() -> None:
+    known = (10, 10, "212-555-0137")
+    assert pdf.plan(layout([known, (10, 30, "\x02 first point")]), {"phone"})[1] == {"phone": 1}
+    with pytest.raises(ValueError, match="without letters"):
+        pdf.plan(layout([known, (10, 30, "\x08\x06\x03 \x04")]), {"phone"})
+
+
+@pytest.mark.parametrize(
+    ("slanted", "field", "fine"),
+    [
+        ("", "email", True),
+        ("DRAFT 2026", "date_of_birth", True),
+        ("DRAFT a@example.org", "phone", True),
+        ("a@example.org", "email", False),
+        ("Write a@example.org", "email", False),  # once more than the straight text has it
+        ("2 1 2 5 5\n5 0 1 4 7", "phone", False),
+        ("D O B 1 2 / 0 3 / 1 9 8 6", "date_of_birth", False),
+        ("MRN 72612", "record_number", False),
+    ],
+)
+def test_slanted_text_that_may_hold_a_field_is_refused(
+    slanted: str, field: str, *, fine: bool
+) -> None:
+    page = b"Write a@example.org\nor 2026\n"
+    with contextlib.nullcontext() if fine else pytest.raises(ValueError, match="Slanted"):
+        pdf.straight(page + slanted.encode() + b"\n\x0c", page, {field})

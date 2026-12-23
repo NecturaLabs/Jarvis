@@ -596,7 +596,8 @@ cell. Adding a PDF control takes a position in points from the bottom left.
 For simple PDF text or Word paragraphs, supply one exact phrase to replace.
 Use redact for a visible `[REDACTED]` marker. The phrase is then taken out of
 the rest of the file too, such as notes, outlines and lists of choices. A PDF
-that shows it a second time, or holds another file, is refused.
+that shows it a second time, holds another file, or has a font that does not
+say which letters it draws, is refused.
 
 `redact_docx`, `redact_xlsx` and `redact_pdf` find common phone numbers, emails,
 and dates of birth and record numbers that stand beside or below their label.

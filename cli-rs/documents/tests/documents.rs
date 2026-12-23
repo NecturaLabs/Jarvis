@@ -577,13 +577,20 @@ fn pdf_unsafe_add_ambiguous_match_and_active_catalog_fail_closed() {
 fn isolated_poppler_rasterizes_masks_and_rejects_image_inputs() {
     if !available("redact_pdf") {
         assert!(
-            ["bwrap", "prlimit", "pdftotext", "pdftoppm", "pdfimages"]
-                .iter()
-                .any(|name| {
-                    use std::os::unix::fs::PermissionsExt;
-                    let path = Path::new("/usr/bin").join(name);
-                    !path.is_file() || path.metadata().unwrap().permissions().mode() & 0o111 == 0
-                })
+            [
+                "bwrap",
+                "prlimit",
+                "pdffonts",
+                "pdftotext",
+                "pdftoppm",
+                "pdfimages"
+            ]
+            .iter()
+            .any(|name| {
+                use std::os::unix::fs::PermissionsExt;
+                let path = Path::new("/usr/bin").join(name);
+                !path.is_file() || path.metadata().unwrap().permissions().mode() & 0o111 == 0
+            })
         );
         let dir = tempdir().unwrap();
         let result = execute(
@@ -638,6 +645,168 @@ fn isolated_poppler_rasterizes_masks_and_rejects_image_inputs() {
         false
     );
     assert!(!root.join("bad.pdf").exists());
+    // Slanted text comes in pieces, and a font that numbers its glyphs says nothing of what they are.
+    let straight = "BT /F 12 Tf 54 700 Td (Write a@example.org) Tj ET";
+    let slanted = "q .7 .7 -.7 .7 200 200 cm BT /F 24 Tf 0 0 Td";
+    let coded = [(50, coded_font(None)), (51, descendant())];
+    for (text, objects, ok) in [
+        (straight.to_owned(), &coded[..0], true),
+        (format!("{straight} {slanted} (DRAFT) Tj ET Q"), &[], true),
+        (
+            format!("{straight} {slanted} (b@example.org) Tj ET Q"),
+            &[],
+            false,
+        ),
+        (
+            format!("{straight} BT /G 12 Tf 54 600 Td <0001000200030004> Tj ET"),
+            &coded,
+            false,
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        page(dir.path(), &text, objects, &[], &[]);
+        let asked = json!({"path":"in.pdf","output":"out.pdf","fields":["email"]});
+        assert_eq!(call(dir.path(), "redact_pdf", asked)["ok"], ok, "{text}");
+    }
+}
+
+/// A font that writes its glyphs by number. `letters` is what the numbers from 1 on say.
+fn coded_font(letters: Option<(&str, u32)>) -> Object {
+    let mut font = dictionary! {"Type"=>"Font","Subtype"=>"Type0","BaseFont"=>"Some","Encoding"=>"Identity-H",
+    "DescendantFonts"=>vec![(51, 0).into()]};
+    if let Some((_, id)) = letters {
+        font.set("ToUnicode", (id, 0));
+    }
+    font.into()
+}
+
+fn descendant() -> Object {
+    let system = dictionary! {"Registry"=>Object::string_literal("Adobe"),"Ordering"=>Object::string_literal("Identity"),"Supplement"=>0};
+    dictionary! {"Type"=>"Font","Subtype"=>"CIDFontType2","BaseFont"=>"Some","CIDSystemInfo"=>system,"DW"=>600}.into()
+}
+
+#[test]
+fn a_phrase_in_the_numbers_of_a_font_or_in_a_name_is_not_passed_over() {
+    const SAYS: &str = "BT /F 12 Tf 54 700 Td (Here is Mira Stern) Tj ET";
+    let letters = "Mira Stern";
+    let map: String = (1..)
+        .zip(letters.chars())
+        .map(|(n, c)| format!("<{n:04x}> <{:04x}>\n", c as u32))
+        .collect();
+    let map = format!(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /X def\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n{} beginbfchar\n{map}endbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend",
+        letters.len()
+    );
+    let numbers: String = (1..=letters.len()).map(|n| format!("{n:04x}")).collect();
+    let coded = format!("BT /G 12 Tf 54 600 Td <{numbers}> Tj ET");
+    let part = |kind: (&str, Object)| {
+        let own = dictionary! {"Font"=>dictionary!{"G"=>(50, 0)}};
+        let size: Vec<Object> = vec![0.into(), 0.into(), 612.into(), 792.into()];
+        let mut dict = dictionary! {"BBox"=>size,"Resources"=>own};
+        dict.set(kind.0, kind.1);
+        Object::from(Stream::new(dict, coded.clone().into_bytes()))
+    };
+    let look = dictionary! {"Type"=>"Annot","Subtype"=>"Stamp","AP"=>dictionary!{"N"=>(53, 0)},
+    "Rect"=>vec![9.into(),9.into(),90.into(),90.into()]};
+    let link = |to: &str| {
+        let act = dictionary! {"S"=>"URI","URI"=>Object::string_literal(to)};
+        Object::from(
+            dictionary! {"Type"=>"Annot","Subtype"=>"Link","A"=>act,"Rect"=>vec![9.into(),9.into(),90.into(),90.into()]},
+        )
+    };
+    let known = coded_font(Some((letters, 52)));
+    let with = |font: &Object, more: Vec<Object>| {
+        let map = Stream::new(dictionary! {}, map.clone().into_bytes());
+        [vec![font.clone(), descendant(), map.into()], more].concat()
+    };
+    type On<'a> = &'a [(&'a str, u32)];
+    let cases: [(&str, String, Vec<Object>, On, On, bool); 9] = [
+        (
+            "a page",
+            format!("{SAYS} {coded}"),
+            with(&known, vec![]),
+            &[],
+            &[],
+            false,
+        ),
+        (
+            "nobody can read it",
+            format!("{SAYS} {coded}"),
+            with(&coded_font(None), vec![]),
+            &[],
+            &[],
+            false,
+        ),
+        (
+            "other words",
+            format!("{SAYS} BT /G 12 Tf 9 9 Td <00010002> Tj ET"),
+            with(&known, vec![]),
+            &[],
+            &[],
+            true,
+        ),
+        (
+            "a note",
+            SAYS.into(),
+            with(&known, vec![part(("Subtype", "Form".into())), look.into()]),
+            &[("Annots", 54)],
+            &[],
+            false,
+        ),
+        (
+            "a pattern",
+            SAYS.into(),
+            with(&known, vec![part(("PatternType", 1.into()))]),
+            &[("Some", 53)],
+            &[],
+            false,
+        ),
+        (
+            "a name",
+            SAYS.into(),
+            vec![dictionary! {"Mira Stern"=>1}.into()],
+            &[],
+            &[("Dests", 50)],
+            false,
+        ),
+        (
+            "a name of a mark",
+            format!("/Mira#20Stern BMC EMC {SAYS}"),
+            vec![],
+            &[],
+            &[],
+            false,
+        ),
+        (
+            "a link",
+            SAYS.into(),
+            vec![link("https://example.org/?q=Mira%20Stern&n=1")],
+            &[("Annots", 50)],
+            &[],
+            true,
+        ),
+        (
+            "another space",
+            SAYS.into(),
+            vec![link("Mira\u{a0}Stern")],
+            &[("Annots", 50)],
+            &[],
+            true,
+        ),
+    ];
+    for (name, text, objects, on_page, top, ok) in cases {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let objects: Vec<_> = (50..).zip(objects).collect();
+        page(root, &text, &objects, on_page, top);
+        let redacted = json!([{"action":"redact","target":"Mira Stern"}]);
+        let result = edit(root, "in.pdf", "out.pdf", redacted);
+        assert_eq!(result["ok"], ok, "{name}: {result}");
+        if ok {
+            let left = everything(root, "out.pdf");
+            assert!(!left.contains("Stern"), "{name}: {left}");
+        }
+    }
 }
 
 #[test]
@@ -983,6 +1152,14 @@ fn page(
     "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
     "Resources"=>dictionary!{"Font"=>dictionary!{"F"=>dictionary!{
         "Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"}}}};
+    if objects
+        .first()
+        .is_some_and(|(_, one)| one.as_dict().is_ok_and(|d| d.has(b"DescendantFonts")))
+    {
+        let resources = page.get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+        let fonts = resources.get_mut(b"Font").unwrap().as_dict_mut().unwrap();
+        fonts.set("G", (50, 0));
+    }
     let mut catalog = dictionary! {"Type"=>"Catalog","Pages"=>(2, 0)};
     for (dict, more) in [(&mut page, on_page), (&mut catalog, top)] {
         for (key, id) in more {
@@ -1180,5 +1357,31 @@ fn a_field_shows_its_value_as_its_kind_says() {
             .map(|op| String::from_utf8_lossy(op.operands[0].as_str().unwrap()))
             .collect();
         assert_eq!(lines, shown);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_name_may_hold_a_colon() {
+    let dir = tempdir().unwrap();
+    created(dir.path(), "Notes: May.docx");
+    assert!(dir.path().join("Notes: May.docx").is_file());
+}
+
+#[test]
+fn a_page_with_too_many_operations_is_refused() {
+    let dir = tempdir().unwrap();
+    let redacted = json!([{"action":"redact","target":"Bluebird"}]);
+    for (many, ok) in [(1000, true), (3_000_000, false)] {
+        let out = format!("out{many}.pdf");
+        page(
+            dir.path(),
+            &format!("{} {SECRET}", "n\n0 g\n".repeat(many)),
+            &[],
+            &[],
+            &[],
+        );
+        let result = edit(dir.path(), "in.pdf", &out, redacted.clone());
+        assert_eq!(result["ok"], ok, "{many}");
     }
 }

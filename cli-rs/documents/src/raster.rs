@@ -5,12 +5,14 @@ use crate::{
     matches::{self, Counts, Field, Sought},
     require,
 };
+use flate2::{Compression, write::ZlibEncoder};
 use jarvis_contracts::TEXTS;
 use lopdf::{Document, Stream, dictionary};
 use rustix::fs::{Access, MemfdFlags, access, memfd_create};
 use std::{
+    collections::HashMap,
     fs::File,
-    io::{Cursor, Read, Seek, Write},
+    io::{Read, Seek, Write},
     ops::Range,
     path::Path,
     process::{Command, Stdio},
@@ -19,28 +21,54 @@ use std::{
 };
 
 const LIMIT: usize = 32 * 1024 * 1024;
+/// Of the pictures of all pages: nine pixels of three bytes for each point, and what stands before them.
+const PICTURES: usize = MAX_AREA as usize * 27 + 1024 * 1024;
 const MAX_PAGES: usize = 10;
 const MAX_POINTS: f64 = 1440.;
 const MAX_AREA: f64 = 5_000_000.;
 
 pub(super) fn available() -> bool {
-    ["bwrap", "prlimit", "pdfimages", "pdftotext", "pdftoppm"]
-        .iter()
-        .all(|name| {
-            let path = Path::new("/usr/bin").join(name);
-            path.is_file() && access(&path, Access::EXEC_OK).is_ok()
-        })
+    [
+        "bwrap",
+        "prlimit",
+        "pdffonts",
+        "pdfimages",
+        "pdftotext",
+        "pdftoppm",
+    ]
+    .iter()
+    .all(|name| {
+        let path = Path::new("/usr/bin").join(name);
+        path.is_file() && access(&path, Access::EXEC_OK).is_ok()
+    })
 }
 
 enum Mode {
+    Fonts,
     Images,
     Layout,
+    /// This many pages, one picture after the other. Each start of the program looks for the fonts anew.
     Render(usize),
     Text,
+    /// The lines as they were written, all of them or only those that are not slanted.
+    Written {
+        slanted: bool,
+    },
 }
 
 fn filter(data: &[u8], mode: Mode, over: Over<'_>) -> Result<Vec<u8>> {
+    let mut result = vec![];
+    read(data, mode, over)?.read_to_end(&mut result)?;
+    Ok(result)
+}
+
+/// Have one of the programs read the file, and return what it says, which is within its limit.
+fn read(data: &[u8], mode: Mode, over: Over<'_>) -> Result<File> {
     active(over)?;
+    let (limit, pages) = match mode {
+        Mode::Render(n) => (PICTURES, n as u64),
+        _ => (LIMIT, 1),
+    };
     let mut input = File::from(memfd_create("input", MemfdFlags::CLOEXEC)?);
     input.write_all(data)?;
     input.rewind()?;
@@ -56,6 +84,9 @@ fn filter(data: &[u8], mode: Mode, over: Over<'_>) -> Result<Vec<u8>> {
         "--ro-bind",
         "/etc/fonts",
         "/etc/fonts",
+        "--ro-bind-try",
+        "/var/cache/fontconfig",
+        "/var/cache/fontconfig",
         "--symlink",
         "usr/lib",
         "/lib",
@@ -72,30 +103,30 @@ fn filter(data: &[u8], mode: Mode, over: Over<'_>) -> Result<Vec<u8>> {
         "/tmp",
         "/usr/bin/prlimit",
         "--as=805306368",
-        "--cpu=12",
-        &format!("--fsize={LIMIT}"),
+        &format!("--cpu={}", 12 * pages),
+        &format!("--fsize={limit}"),
         "--",
     ]);
     match mode {
+        Mode::Fonts => cmd.args(["/usr/bin/pdffonts", "-"]),
+        Mode::Written { slanted: true } => {
+            cmd.args(["/usr/bin/pdftotext", "-cropbox", "-raw", "-", "-"])
+        }
+        Mode::Written { slanted: false } => cmd.args([
+            "/usr/bin/pdftotext",
+            "-cropbox",
+            "-raw",
+            "-nodiag",
+            "-",
+            "-",
+        ]),
         Mode::Images => cmd.args(["/usr/bin/pdfimages", "-list", "-"]),
         Mode::Layout => cmd.args(["/usr/bin/pdftotext", "-cropbox", "-tsv", "-", "-"]),
         Mode::Text => cmd.args(["/usr/bin/pdftotext", "-", "-"]),
         Mode::Render(n) => {
             require((1..=MAX_PAGES).contains(&n))?;
             let n = n.to_string();
-            cmd.args([
-                "/usr/bin/pdftoppm",
-                "-cropbox",
-                "-singlefile",
-                "-f",
-                &n,
-                "-l",
-                &n,
-                "-r",
-                "216",
-                "-png",
-                "-",
-            ])
+            cmd.args(["/usr/bin/pdftoppm", "-cropbox", "-l", &n, "-r", "216", "-"])
         }
     };
     let mut child = cmd
@@ -107,7 +138,7 @@ fn filter(data: &[u8], mode: Mode, over: Over<'_>) -> Result<Vec<u8>> {
         .stdout(output.try_clone()?)
         .stderr(Stdio::null())
         .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(18);
+    let deadline = Instant::now() + Duration::from_secs(18 * pages);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -125,12 +156,9 @@ fn filter(data: &[u8], mode: Mode, over: Over<'_>) -> Result<Vec<u8>> {
         }
     }
     active(over)?;
-    require(output.metadata()?.len() < LIMIT as u64)?;
+    require(output.metadata()?.len() < limit as u64)?;
     output.rewind()?;
-    let mut result = vec![];
-    output.take(LIMIT as u64).read_to_end(&mut result)?;
-    require(result.len() < LIMIT)?;
-    Ok(result)
+    Ok(output)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -248,6 +276,51 @@ fn labels(lines: &[Line]) -> Result<Vec<Option<Field>>> {
     Ok(found)
 }
 
+/// Whether a line is written in a font's own numbers: a search finds nothing in it, and a reader does.
+fn coded(line: &str) -> bool {
+    let count = line.chars().filter(|c| c.is_control()).count();
+    count > 1 && count * 2 >= line.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// Refuse a font whose glyphs have numbers only: what they say is not known.
+fn named(fonts: &[u8]) -> Result<()> {
+    for row in String::from_utf8_lossy(fonts).lines().skip(2) {
+        // The name and the kind before these may hold spaces: encoding, emb, sub, uni, object.
+        let mut columns = row.split_whitespace().rev().skip(2);
+        let (map, encoding) = (columns.next(), columns.nth(2));
+        let numbered = encoding.ok_or("fonts")?.starts_with("Identity");
+        require(!numbered || map == Some("yes"))?;
+    }
+    Ok(())
+}
+
+/// Refuse slanted text that may hold one of the fields: its words come in pieces, so they are not covered.
+fn straight(all: &[u8], level: &[u8], counts: &Counts) -> Result<()> {
+    let (all, level) = (std::str::from_utf8(all)?, std::str::from_utf8(level)?);
+    let mut known: HashMap<&str, usize> = HashMap::new();
+    for line in level.lines() {
+        *known.entry(line.trim()).or_default() += 1;
+    }
+    let mut slanted = vec![];
+    for line in all.lines().map(str::trim) {
+        match known.get_mut(line) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => slanted.push(line),
+        }
+    }
+    let text = slanted.join(" ");
+    let bare: String = text.split_whitespace().collect();
+    let digits = bare.chars().filter(|c| c.is_numeric()).count();
+    let holds = |field: &Field| match field {
+        Field::Email => bare.contains(['@', '\u{ff20}', '\u{fe6b}']),
+        Field::Phone => [&text, &bare]
+            .iter()
+            .any(|t| !field.beside_label(t).1.is_empty()),
+        Field::DateOfBirth | Field::RecordNumber => digits >= matches::TELLING,
+    };
+    require(!counts.keys().any(holds))
+}
+
 fn mark(page: &mut Page, lines: &[Line], sought: &mut Sought, labeled: bool) -> Result<()> {
     require(lines.iter().any(|l| !l.words.is_empty()))?;
     let labels = if labeled {
@@ -257,6 +330,7 @@ fn mark(page: &mut Page, lines: &[Line], sought: &mut Sought, labeled: bool) -> 
     };
     let mut spans = vec![];
     for (line, label) in lines.iter().zip(&labels) {
+        require(!coded(&line.text))?;
         let found = sought.spans(&line.text, *label);
         for span in &found {
             let rect = line.cover(span.clone())?;
@@ -366,22 +440,16 @@ fn plan(tsv: &[u8], counts: &mut Counts) -> Result<Vec<Page>> {
     Ok(pages.into_iter().map(|(page, _)| page).collect())
 }
 
-fn image(page: &Page, bytes: &[u8]) -> Result<Stream> {
-    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info()?;
+/// Take the next picture, which is of this page, and cover what is masked on it.
+fn image(page: &Page, pictures: &mut impl Read) -> Result<Stream> {
     let w = (page.width * 3.).ceil() as usize;
     let h = (page.height * 3.).ceil() as usize;
-    let info = reader.info();
-    require(
-        info.width as usize == w
-            && info.height as usize == h
-            && info.color_type == png::ColorType::Rgb
-            && info.bit_depth == png::BitDepth::Eight
-            && info.animation_control.is_none()
-            && reader.output_buffer_size() == Some(w * h * 3),
-    )?;
+    let size = format!("P6\n{w} {h}\n255\n");
+    let mut head = vec![0; size.len()];
+    pictures.read_exact(&mut head)?;
+    require(head == size.as_bytes())?;
     let mut pixels = vec![0; w * h * 3];
-    let frame = reader.next_frame(&mut pixels)?;
-    require(frame.buffer_size() == pixels.len())?;
+    pictures.read_exact(&mut pixels)?;
     let mut budget = w * h * 8;
     for rect in &page.masks {
         let left = ((rect.left * 3.) as usize).saturating_sub(3);
@@ -401,15 +469,16 @@ fn image(page: &Page, bytes: &[u8]) -> Result<Stream> {
             }
         }
     }
-    let mut stream = Stream::new(
+    // The densest packing takes five times as long and saves a twentieth.
+    let mut packed = ZlibEncoder::new(vec![], Compression::default());
+    packed.write_all(&pixels)?;
+    Ok(Stream::new(
         dictionary! {
             "Type"=>"XObject","Subtype"=>"Image","Width"=>w as i64,"Height"=>h as i64,
-            "ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8
+            "ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8,"Filter"=>"FlateDecode"
         },
-        pixels,
-    );
-    stream.compress()?;
-    Ok(stream)
+        packed.finish()?,
+    ))
 }
 
 pub(super) fn redact(
@@ -420,14 +489,18 @@ pub(super) fn redact(
     require(data.starts_with(b"%PDF-"))?;
     let images = filter(data, Mode::Images, over)?;
     require(std::str::from_utf8(&images)?.lines().count() == 2)?;
+    named(&filter(data, Mode::Fonts, over)?)?;
     let pages = plan(&filter(data, Mode::Layout, over)?, counts)?;
+    let written = |slanted| filter(data, Mode::Written { slanted }, over);
+    straight(&written(true)?, &written(false)?, counts)?;
     let mut doc = Document::with_version("1.7");
     let tree = doc.new_object_id();
     let mut kids = vec![];
     let mut remaining = MAX_BYTES;
-    for (index, page) in pages.iter().enumerate() {
-        let png = filter(data, Mode::Render(index + 1), over)?;
-        let img = image(page, &png)?;
+    let mut pictures = read(data, Mode::Render(pages.len()), over)?;
+    for page in &pages {
+        active(over)?;
+        let img = image(page, &mut pictures)?;
         remaining = remaining
             .checked_sub(img.content.len())
             .ok_or("image size")?;
@@ -441,6 +514,7 @@ pub(super) fn redact(
         });
         kids.push(p.into());
     }
+    require(pictures.read(&mut [0])? == 0)?;
     doc.set_object(
         tree,
         dictionary! {"Type"=>"Pages","Count"=>pages.len() as i64,"Kids"=>kids},
@@ -591,6 +665,51 @@ mod tests {
     }
 
     #[test]
+    fn text_that_no_search_can_read_is_refused() {
+        let head = "name type encoding emb sub uni object ID\n---- ---- ---- --- --- --- ----\n";
+        let row = |encoding: &str, map: &str| {
+            format!("{head}AAAAAA+Some Sans  CID TrueType  {encoding}  yes yes {map}  6  0\n")
+        };
+        for (encoding, map, fine) in [
+            ("Identity-H", "yes", true),
+            ("Identity-H", "no", false),
+            ("Identity-V", "no", false),
+            ("WinAnsi", "no", true),
+        ] {
+            assert_eq!(
+                named(row(encoding, map).as_bytes()).is_ok(),
+                fine,
+                "{encoding} {map}"
+            );
+        }
+        assert!(named(head.as_bytes()).is_ok() && named(b"").is_ok());
+        let codes = layout(&[(10, 10, "a@example.org"), (10, 30, "\u{8}\u{6}\u{3} \u{4}")]);
+        assert!(plan(codes.as_bytes(), &mut Counts::from([(Email, 0)])).is_err());
+        let mark = layout(&[(10, 10, "a@example.org"), (10, 30, "\u{2} first point")]);
+        assert!(plan(mark.as_bytes(), &mut Counts::from([(Email, 0)])).is_ok());
+    }
+
+    #[test]
+    fn slanted_text_that_may_hold_a_field_is_refused() {
+        let page = "Write a@example.org\nor 2026\n";
+        for (slanted, field, fine) in [
+            ("", Email, true),
+            ("DRAFT 2026", DateOfBirth, true),
+            ("DRAFT a@example.org", Phone, true),
+            ("a@example.org", Email, false),
+            ("Write a@example.org", Email, false), // once more than the straight text has it
+            ("2 1 2 5 5\n5 0 1 4 7", Phone, false),
+            ("D O B 1 2 / 0 3 / 1 9 8 6", DateOfBirth, false),
+            ("MRN 72612", RecordNumber, false),
+        ] {
+            let all = format!("{page}{slanted}\n\u{c}");
+            let counts = Counts::from([(field, 1)]);
+            let result = straight(all.as_bytes(), page.as_bytes(), &counts);
+            assert_eq!(result.is_ok(), fine, "{slanted} {field:?}");
+        }
+    }
+
+    #[test]
     fn malformed_geometry_missing_text_and_budget_overruns_fail() {
         let data = layout(&[(12, 20, "212-555-0181")]);
         for invalid in [
@@ -610,25 +729,29 @@ mod tests {
 
     #[test]
     fn mismatched_render_size_is_refused_before_masking() {
-        let mut png = vec![];
-        {
-            let mut enc = png::Encoder::new(&mut png, 4, 3);
-            enc.set_color(png::ColorType::Rgb);
-            enc.write_header()
-                .unwrap()
-                .write_image_data(&[0; 36])
-                .unwrap();
-        }
+        let picture = |head: &str, size| [head.as_bytes(), &vec![0; size]].concat();
+        let page = |width| Page {
+            width,
+            height: 1.,
+            masks: vec![],
+        };
         assert!(
             image(
-                &Page {
-                    width: 1.,
-                    height: 1.,
-                    masks: vec![]
-                },
-                &png
+                &page(4. / 3.),
+                &mut picture("P6\n4 3\n255\n", 36).as_slice()
             )
-            .is_err()
+            .is_ok()
         );
+        for (width, head, size) in [
+            (1., "P6\n4 3\n255\n", 36),
+            (4. / 3., "P6\n4 3\n255\n", 35),
+            (4. / 3., "P5\n4 3\n255\n", 36),
+            (4. / 3., "", 0),
+        ] {
+            assert!(
+                image(&page(width), &mut picture(head, size).as_slice()).is_err(),
+                "{head}"
+            );
+        }
     }
 }

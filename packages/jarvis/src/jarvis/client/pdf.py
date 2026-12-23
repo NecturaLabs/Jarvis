@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING
@@ -16,9 +18,10 @@ from PIL import Image, ImageDraw
 
 from jarvis import contract
 from jarvis.client import documents
-from jarvis.client.sought import Sought, beside_label, label
+from jarvis.client.sought import TELLING, Sought, beside_label, label
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     from jarvis.operations import Operation
@@ -30,9 +33,10 @@ _TSV_COLUMNS = 12
 _MAX_POINTS = 1440
 _MAX_PAGES = 10
 _MAX_AREA = 5000000
-_IMAGE_HEADER_ROWS = 2
-_BINARIES = ("bwrap", "prlimit", "pdftotext", "pdftoppm", "pdfimages")
+_HEADER_ROWS = 2
+_BINARIES = ("bwrap", "prlimit", "pdftotext", "pdftoppm", "pdfimages", "pdffonts")
 _FILTER_BYTES = 32 * 1024 * 1024
+_PICTURE_BYTES = 2 * _FILTER_BYTES  # of the largest page, three for each pixel
 type Box = tuple[float, float, float, float]
 
 
@@ -54,15 +58,20 @@ def extract(data: bytes, mode: str, page: int = 1) -> bytes:
     args = {
         "images": ["pdfimages", "-list", "-"],
         "layout": ["pdftotext", "-cropbox", "-tsv", "-", "-"],
-        "render": ["pdftoppm", "-cropbox", "-singlefile", *interval, "-r", "216", "-png", "-"],
+        "render": ["pdftoppm", "-cropbox", "-singlefile", *interval, "-r", "216", "-"],
+        "fonts": ["pdffonts", "-"],
+        "written": ["pdftotext", "-cropbox", "-raw", "-", "-"],
+        "straight": ["pdftotext", "-cropbox", "-raw", "-nodiag", "-", "-"],
         "text": ["pdftotext", "-", "-"],
     }[mode]
+    most = _PICTURE_BYTES if mode == "render" else _FILTER_BYTES
     namespace = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
     namespace.extend(["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc/fonts", "/etc/fonts"])
+    namespace.extend(["--ro-bind-try", *["/var/cache/fontconfig"] * 2])  # or it is made each time
     for lib in ("/lib", "/lib64"):
         namespace.extend(["--symlink", "usr/lib", lib])
     namespace.extend(["--proc", "/proc", "--dev", "/dev"])
-    limits = ["/usr/bin/prlimit", "--as=805306368", "--cpu=12", f"--fsize={_FILTER_BYTES}"]
+    limits = ["/usr/bin/prlimit", "--as=805306368", "--cpu=12", f"--fsize={most}"]
     cmd = [
         *namespace,
         "--tmpfs",
@@ -89,7 +98,7 @@ def extract(data: bytes, mode: str, page: int = 1) -> bytes:
             raise ValueError(
                 "PDF processing failed. Check the file and local Poppler support."
             ) from exc
-        if out.tell() >= _FILTER_BYTES:
+        if out.tell() >= most:
             raise ValueError("PDF reader output exceeded the limit.")
         out.seek(0)
         return out.read()
@@ -179,10 +188,54 @@ def _labels(lines: list[Line]) -> list[str]:
     return told
 
 
+def _coded(line: str) -> bool:
+    """Tell whether it is in a font's own numbers: a search finds nothing in it, a reader does."""
+    count = sum(unicodedata.category(char) == "Cc" for char in line)
+    return count > 1 and count * 2 >= len("".join(line.split()))
+
+
+def named(fonts: bytes) -> None:
+    """Refuse a font whose glyphs have numbers only: what they say is not known.
+
+    Raises:
+        ValueError: the file has such a font.
+    """
+    for row in fonts.decode(errors="replace").splitlines()[_HEADER_ROWS:]:
+        # The name and the kind before these may hold spaces.
+        *_, encoding, _embedded, _part, mapped, _object, _generation = row.split()
+        if encoding.startswith("Identity") and mapped != "yes":
+            raise ValueError("Text without letters.")
+
+
+def straight(written: bytes, level: bytes, fields: Iterable[str]) -> None:
+    """Refuse slanted text that may hold one of the fields.
+
+    Its words come in pieces, so they are not covered.
+
+    Raises:
+        ValueError: there is such text.
+    """
+    lines = [Counter(map(str.strip, text.decode().splitlines())) for text in (written, level)]
+    text = " ".join((lines[0] - lines[1]).elements())
+    bare = "".join(text.split())
+    digits = sum(char.isnumeric() for char in bare)
+    for name in fields:
+        if name == "email":
+            found = not {"@", "\uff20", "\ufe6b"}.isdisjoint(bare)
+        elif name == "phone":
+            found = any(beside_label(name, one)[1] for one in (text, bare))
+        else:
+            found = digits >= TELLING
+        if found:
+            raise ValueError("Slanted text.")
+
+
 def _mark(page: Page, lines: list[Line], fields: Sought, *, labels: bool) -> None:
     lines = [line for line in lines if line.words]
     if not lines:
         raise ValueError("Missing text layer.")
+    if any(_coded(line.text) for line in lines):
+        raise ValueError("Text without letters.")
     told = _labels(lines) if labels else [""] * len(lines)
     found = []
     for line, name in zip(lines, told, strict=True):
@@ -253,7 +306,7 @@ def plan(tsv: bytes, fields: set[str]) -> tuple[list[Page], dict[str, int]]:
 
 
 def _render(data: bytes, n: int, page: Page) -> Image.Image:
-    with Image.open(io.BytesIO(extract(data, "render", n)), formats=["PNG"]) as original:
+    with Image.open(io.BytesIO(extract(data, "render", n)), formats=["PPM"]) as original:
         if original.size != (math.ceil(page.width * 3), math.ceil(page.height * 3)):
             raise ValueError("Rendering does not match text coordinates.")
         clean = Image.new("RGB", original.size)
@@ -273,12 +326,11 @@ def redact(data: bytes, fields: set[str]) -> documents.Conversion:
     Raises:
         ValueError: the PDF has embedded images or fails verification.
     """
-    if (
-        not data.startswith(b"%PDF-")
-        or len(extract(data, "images").splitlines()) != _IMAGE_HEADER_ROWS
-    ):
+    if not data.startswith(b"%PDF-") or len(extract(data, "images").splitlines()) != _HEADER_ROWS:
         raise ValueError("Requires a PDF without embedded images.")
+    named(extract(data, "fonts"))
     pages, counts = plan(extract(data, "layout"), fields)
+    straight(extract(data, "written"), extract(data, "straight"), fields)
     rendered = [_render(data, n, page) for n, page in enumerate(pages, 1)]
     out = io.BytesIO()
     rendered[0].save(
