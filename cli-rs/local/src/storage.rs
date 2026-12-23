@@ -251,6 +251,19 @@ impl Dir {
         Ok(inspect(&self.file)?.id)
     }
 
+    /// The identity that lasts: the number of a device may be another one after a restart, or each
+    /// time a disk image is mounted. A filesystem without a name of its own gives 0.
+    pub fn lasting_identity(&self) -> io::Result<Identity> {
+        #[cfg(target_os = "linux")]
+        {
+            Ok((at::fstatvfs(&self.file)?.f_fsid, self.identity()?.1))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.identity()
+        }
+    }
+
     pub fn metadata(&self, name: &str) -> io::Result<Info> {
         #[cfg(unix)]
         {

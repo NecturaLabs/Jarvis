@@ -45,6 +45,9 @@ struct Action {
 struct Ledger {
     version: u8,
     project: String,
+    /// The same project by what lasts of its folder's identity. An older record has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    folder: String,
     actions: Vec<Action>,
     checks: BTreeMap<String, Value>,
     snapshot: serde_json::Map<String, Value>,
@@ -107,9 +110,9 @@ fn prune(parent: &Path) {
 }
 
 impl Ledger {
-    fn validate(&self, project: &str) -> bool {
+    fn validate(&self, project: &str, folder: &str) -> bool {
         matches!(self.version, 1 | 2)
-            && self.project == project
+            && (self.project == project || self.folder == folder)
             && self.actions.len() <= 128
             && self.checks.len() <= 64
             && self.recorded.iter().all(|s| valid_digest(s))
@@ -176,7 +179,12 @@ impl Ledger {
 }
 
 impl Journal {
-    pub fn load(state: &Path, session: &str, project: String) -> std::result::Result<Self, String> {
+    pub fn load(
+        state: &Path,
+        session: &str,
+        project: String,
+        folder: String,
+    ) -> std::result::Result<Self, String> {
         if !session_name(session) {
             return Err("Invalid local session.".into());
         }
@@ -193,11 +201,12 @@ impl Journal {
             }
             let mut data: Ledger =
                 serde_json::from_value(raw).map_err(|_| "Invalid recovery record.")?;
-            if !data.validate(&project) {
+            if !data.validate(&project, &folder) {
                 return Err(
                     "Invalid recovery record or different project. Start a new session.".into(),
                 );
             }
+            (data.project, data.folder) = (project, folder);
             if data.version == 1 {
                 data.undo.clear();
                 data.recorded.clear();
@@ -210,6 +219,7 @@ impl Journal {
             Ledger {
                 version: 2,
                 project,
+                folder,
                 actions: vec![],
                 checks: BTreeMap::new(),
                 snapshot: Default::default(),

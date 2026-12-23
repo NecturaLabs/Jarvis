@@ -1503,6 +1503,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In Jarvis Web, a chat in which a command had run goes on after a restart of the server or the PC. It could say
+  that your isolated workspace was unavailable. A page that comes back in the first moment after a restart now waits
+  for the request that goes on.
 - A text that the speech service refuses is always told with its reason. When more of it was still on its way, it was said
   that the service had ended.
 - `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, or that others can read the file

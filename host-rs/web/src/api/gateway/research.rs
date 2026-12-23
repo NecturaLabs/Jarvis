@@ -660,7 +660,7 @@ mod tests {
         // The one hears its first packet and says nothing. The other hangs up on each question.
         let drops = "exec python3 -Ic 'import socket\nlink = socket.socket(fileno=0)\n\
                      while link.recv(65536): pass'";
-        for (script, is_replaced) in [("exec sleep 600", true), (drops, false)] {
+        for (script, is_replaced) in [("exec sleep 30", true), (drops, false)] {
             let reader = self::reader(script);
             let args = Map::new();
             let question = question(&args);
