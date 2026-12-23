@@ -356,6 +356,22 @@ Diagnostics. The answers are the Python server's, and both servers use the same 
 - **Diagnostics** shows what it showed. The program asks the search service itself whether it is up, at most every 15 seconds.
 - **Asked of the Python server:** whether speech works now and whether the model takes pictures. Its first message has the
   voices of the owner's own and the usual personality, until the program reads those settings itself.
+- **A graphics driver that hangs** costs Diagnostics one second and the card's figures, not the whole answer.
+
+**What a request takes,** as the median of 30 rounds on a busy PC, each server in turn (8 rounds for the small picture, 5 for
+the photo):
+
+| | Python | Rust |
+|---|---|---|
+| Show the profile | 2.4 ms | 0.7 ms |
+| Change it | 3.3 ms | 0.6 ms |
+| List 50 of 300 memories | 2.3 ms | 0.9 ms |
+| Search them | 2.1 ms | 1.0 ms |
+| Diagnostics | 0.9 ms | 0.6 ms |
+| A picture of 800 × 600 | 12 ms | 3 ms |
+| A photo of 12 megapixels | 888 ms | 626 ms |
+
+Four pictures of 23.6 megapixels at once took the program to 559 MB, and it was back at 20 MB when they were kept.
 
 ## Related
 

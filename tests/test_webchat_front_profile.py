@@ -213,6 +213,8 @@ def test_a_profile_is_read_and_changed_alike(sides: Pair, settings: str) -> None
         same(sides, f"after {number}", get("/api/profile", "tester"))
         python, rust = (profile.settings(root_of(side)) for side in sides)
         assert rust == python, number
+        texts = [text_of(profile.settings_path(root_of(side))) for side in sides]
+        assert texts[1] == texts[0], number
     assert saved >= 7
     if settings:
         kept = profile.settings_path(root_of(sides[1])).read_text()
@@ -227,6 +229,10 @@ def test_a_profile_is_read_and_changed_alike(sides: Pair, settings: str) -> None
         for side in sides
     ]
     assert modes[1] == modes[0]
+
+
+def text_of(file: Path) -> str:
+    return file.read_text("utf-8") if file.exists() else ""
 
 
 def test_settings_that_cannot_be_read_are_told_and_left_alone(sides: Pair) -> None:

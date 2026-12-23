@@ -142,7 +142,9 @@ impl Door {
     /// The most bytes a stream may send for `path`, whichever program answers it: what all may, or
     /// more for a file.
     pub fn largest_body(&self, is_post: bool, path: &str) -> usize {
-        let own = api::largest_body(is_post, path).filter(|own| *own > api::LARGEST_BODY);
+        // That of a picture is the one it was told: the largest that the Python server takes.
+        let own = api::largest_body(is_post, path)
+            .filter(|own| *own > api::LARGEST_BODY && !api::is_picture(path));
         self.hello.largest_body.max(own.unwrap_or_default())
     }
 

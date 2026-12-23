@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jarvis_tools_processes::sensors::{self, Card, Memory, Ticks};
+use jarvis_tools_processes::{
+    bounded::within,
+    sensors::{self, Card, Memory, Ticks},
+};
 use regex_lite::Regex;
 use serde_json::{Value, json};
 
@@ -17,6 +20,8 @@ use crate::words::{split, strip};
 const PROCESSES: &str = "/proc";
 const SYSTEM: &str = "/sys";
 const FRESH: Duration = Duration::from_millis(1500);
+/// How long the graphics driver has, which can hang for good. The card is left out then.
+const PATIENCE: Duration = Duration::from_secs(1);
 /// The names of AMD's cards by device and revision, and those of every PCI device.
 const AMD_NAMES: &str = "/usr/share/libdrm/amdgpu.ids";
 const PCI_NAMES: [&str; 2] = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"];
@@ -30,7 +35,7 @@ struct Looked {
     ticks: Option<Ticks>,
     /// Names do not change while this program runs.
     processor: Value,
-    card: String,
+    card: Option<String>,
     said: Value,
 }
 
@@ -52,11 +57,7 @@ fn look(last: Option<Looked>, processes: &Path, system: &Path) -> Looked {
     let (mut processor, card, before) = match last {
         Some(last) => (last.processor, last.card, last.ticks),
         // How busy it is takes two looks: here they are as close as in the Python server.
-        None => (
-            processor(processes),
-            card_name(system),
-            Ticks::read(processes),
-        ),
+        None => (processor(processes), None, Ticks::read(processes)),
     };
     let ticks = Ticks::read(processes);
     let tenths = |degrees: f64| (degrees * 10.0).round_ties_even() / 10.0;
@@ -66,7 +67,13 @@ fn look(last: Option<Looked>, processes: &Path, system: &Path) -> Looked {
         .into();
     processor["temp_c"] = sensors::processor_degrees(system).map(tenths).into();
     let memory = Memory::read(processes);
-    let shown = sensors::card(system).map(|now: Card| {
+    let folder = system.to_owned();
+    let seen = within("the card for Diagnostics", PATIENCE, move || {
+        let name = card.unwrap_or_else(|| card_name(&folder));
+        (name, sensors::card(&folder))
+    });
+    let (card, now) = seen.unzip();
+    let shown = now.flatten().map(|now: Card| {
         json!({
             "name": card,
             "percent": now.busy,
@@ -172,7 +179,32 @@ fn pci_name(list: &str, vendor: &str, device: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+
     use super::*;
+
+    #[test]
+    fn a_driver_that_hangs_costs_its_card_and_one_wait() {
+        let pc = std::env::temp_dir().join(format!("jarvis-web-pc-{}", std::process::id()));
+        let card = pc.join("class/drm/card0/device");
+        fs::create_dir_all(&card).unwrap();
+        fs::write(card.join("mem_info_vram_total"), "1000\n").unwrap();
+        fs::write(card.join("product_name"), "A card\n").unwrap();
+        let first = look(None, &pc, &pc);
+        assert_eq!(first.said["gpu"]["name"], "A card");
+        assert_eq!(first.said["gpu"]["vram_total"], 1000);
+
+        let pipe = card.join("gpu_busy_percent"); // nobody ever writes to it
+        mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR, 0).unwrap();
+        let began = Instant::now();
+        let mut looked = look(Some(first), &pc, &pc);
+        for _ in 0..5 {
+            assert_eq!(looked.said["gpu"], Value::Null);
+            looked = look(Some(looked), &pc, &pc);
+        }
+        assert!(began.elapsed() < PATIENCE * 2);
+        fs::remove_dir_all(&pc).unwrap();
+    }
 
     #[test]
     fn names_are_short_and_from_the_right_line() {
