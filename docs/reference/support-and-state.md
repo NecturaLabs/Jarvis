@@ -331,7 +331,7 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`, `host-rs/tools-spotify/src/consent.rs` and
   `tokens.rs`, `host-rs/ctl/src/spotify.rs`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
-- the system prompt: `prompts/core.md`;
+- the system prompt: `contracts/prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;
 - the Rust program `jarvis-tools`, which can make the web tools' requests, run the Spotify operations, download and

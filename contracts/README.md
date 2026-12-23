@@ -42,6 +42,8 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `media.json` | What Python and Rust share about downloading and watching videos: the limits, and the words of each answer and failure. |
 | `desktop.json` | What Python and Rust share about the desktop: the limits, how a game's window and a program's entry are told, and the words of the window list, of a screenshot, of what is opened, and of what is done to a window, the volume, the media players and the power. |
 | `about.json` | What Python and Rust share about what Jarvis says of itself: every sentence, the limits of a settings file that is read, and which names of a setting say that it holds a secret. |
+| `prompt.json` | The sentences of the system prompt around its templates: who Jarvis is, what its tools can do, what it hears, how it writes numbers, its toolbox and the user's own instructions. `rules` differ between the PC and the web. `{name}` is filled in. |
+| `prompts/` | The templates of the system prompt: `core` for every front end, one for each channel and answer length, and `coding`; those with `-web` are Jarvis Web's. A line that begins `- [[tool]] ` is there only while that tool is offered. |
 | `skills.json` | What Python and Rust share about the guides the model reads: their limits, which of Jarvis's own are for the web only, what is said of Omarchy's, and the words of the prompt's list, of each part and of why a file is left out. |
 | `processes.json` | What Python and Rust share about running programs: the limits, the words of a spoken name that name no program, what is never stopped and why (`programs` by name, `beginnings` by how a name begins, `units` by systemd unit, `rules` for what a process is), and the words of the lists and of a stop that is not made. `stats` and `watch` hold the limits of `pc_stats` and of a look of a watch, with how long each part is waited for. |
 | `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. `document` is what an HTML artifact may do in its frame, with the hashes of the scripts that may run and the tags that are left out. |
@@ -67,7 +69,7 @@ How each side reads them:
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its
-  link. Jarvis's own guides are read through their links in `jarvis/prompts/`.
+  link. Jarvis's own guides and the templates of `prompts/` are read through their links in `jarvis/prompts/`.
 - **The page:** `import { message } from "@contracts/limits.json"`. Types come from the file, too. A list whose
   values make a type is an object, because TypeScript keeps only the names of an object.
 
