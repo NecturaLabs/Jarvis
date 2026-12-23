@@ -368,8 +368,9 @@ impl Screen {
         let mut wanted = self.wanted(asked)?;
         let bound = BOUND.map(|name| (name.to_owned(), json!(word(asked.args, name))));
         wanted["bound"] = Value::Object(bound.into_iter().collect());
-        let app = word(asked.args, "app").unwrap_or_default();
-        let missing = say(part(asked), "not_taken", &[("app", app)]);
+        // In Jarvis's own words, which name no program.
+        let app = say("window", "listed", &[]);
+        let missing = say(part(asked), "not_taken", &[("app", &app)]);
         let (tool, setting) = (&asked.tool.name, setting(asked));
         let said = desktop::acted(asked, tool, wanted, setting, &missing, PROCESS)?;
         let done = known(said, PROCESS)?;

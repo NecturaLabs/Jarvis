@@ -78,7 +78,8 @@ fn media(asked: &Asked<'_>) -> Result<Done, Failed> {
     let done = if args["action"] == "status" {
         desktop::look(asked, MEDIA, args, setting(), &missing)?
     } else {
-        desktop::act(asked, MEDIA, args, setting(), &missing, OWN)?
+        // The summary of the call has the players' names.
+        desktop::act(asked, MEDIA, args, setting(), &missing, PROCESS)?
     };
     let (text, is_ok) = (text(&done, "text"), done["ok"] == true);
     // A player calls itself what it likes.

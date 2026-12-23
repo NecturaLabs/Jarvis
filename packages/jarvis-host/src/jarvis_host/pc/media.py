@@ -149,9 +149,10 @@ class MediaOps:
                 return self._in_part(action, targets[:done], _SAID["ended"], targets[done:])
             try:
                 self._playerctl(["-p", name, action])
-            except UncertainOutcomeError:
+            except UncertainOutcomeError as exc:
                 if action in {"next", "previous"}:
-                    raise  # a skip may have gone through: never sent twice
+                    # A skip may have gone through: never sent twice. The call's summary has names.
+                    raise UncertainOutcomeError(str(exc), origin=Origin.PROCESS) from exc
                 why = _SAID["silent"].format(name=_said(name))
             except OperationError:
                 why = _SAID["not_taken"].format(name=_said(name))  # never the player's own words

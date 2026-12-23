@@ -190,11 +190,13 @@ def test_a_change_is_bound_before_it_is_made(program: Make) -> None:
 
     with request_scope(foreign=False):
         step = volume.prepare({"delta": 10})
-        with pytest.raises(UncertainOutcomeError):
+        with pytest.raises(UncertainOutcomeError) as unheard:
             volume.run(step)
+        assert unheard.value.origin is Origin.TOOL_STATUS
         skip = media.prepare({"action": "next", "everything": True})
-        with pytest.raises(UncertainOutcomeError):
+        with pytest.raises(UncertainOutcomeError) as unheard:
             media.run(skip)
+        assert unheard.value.origin is Origin.PROCESS  # it is told with the player's own word
 
     assert step == {"delta": 10, "current": 25, "target": 35}
     assert skip == {"action": "next", "everything": True, "players": ["vlc"]}

@@ -399,6 +399,13 @@ fn a_title_is_not_jarvis_s_own_word_when_nobody_knows_what_came_of_a_call() {
                 };
                 assert_eq!(origin, "process", "{text}");
             });
+            // Of one that the toolbox does not take, Jarvis names no window in its own words.
+            let mut unknown = bound.clone();
+            unknown.insert("action".into(), "fly".into());
+            turn.with("pc_window", &unknown, |group, asked| {
+                let why = why(group.run(asked), How::Failed);
+                assert!(why.contains("the listed window was not changed"), "{why}");
+            });
             // One that ended before does nothing.
             home.desk.stop.set();
             turn.with("pc_window", &bound, |group, asked| {
@@ -582,6 +589,15 @@ fn a_player_is_told_that_was_playing_and_its_name_is_not_jarvis_s_word() {
             );
             let failed = turn.calls("pc_media", &pause).unwrap_err();
             assert_eq!((failed.how, &*failed.origin), (How::Failed, "process"));
+            // Its name stays its own word where nobody knows whether it did.
+            program(
+                folder,
+                "playerctl",
+                &format!("{plays}; [ \"$3\" != next ] || exec /usr/bin/sleep 60"),
+            );
+            let skip = json!({"action": "next"});
+            let failed = turn.calls("pc_media", &skip).unwrap_err();
+            assert_eq!((failed.how, &*failed.origin), (How::Uncertain, "process"));
         },
     );
 }
