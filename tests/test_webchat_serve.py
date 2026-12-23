@@ -21,6 +21,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
 
 import pytest
 from front_sides import OWNER, PAGE, SITE, TESTER, alike, get, identity, post
@@ -288,6 +289,7 @@ class Asked:
         with socket.create_connection(("127.0.0.1", self.port), timeout=20) as plain:
             anyone = ssl.create_default_context()
             anyone.check_hostname, anyone.verify_mode = False, ssl.CERT_NONE
+            anyone.minimum_version = ssl.TLSVersion.TLSv1_2
             link = anyone.wrap_socket(plain) if self.secure else plain
             with link:
                 link.sendall(request.encode())
@@ -449,7 +451,9 @@ def test_both_ways_to_start_serve_the_same_site(
         assert answers[1][name] == said, name
     assert "HTTP/1.1 200" in answers[1]["me, the owner"]
     assert answers[1]["me, turned away"] == answers[1]["me, a stranger"]
-    assert "accounts.google.com" in answers[1]["sign in with Google"]
+    leads = re.search(r"\r\nLocation: (\S+)", answers[1]["sign in with Google"])
+    assert leads is not None
+    assert urlsplit(leads[1]).hostname == "accounts.google.com"
     python, ours = _rights(site), _rights(second)
     assert {name: ours.get(name) for name in python} == python
     # What is only made when it is needed there exists here from the start.
