@@ -7,7 +7,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -20,12 +20,14 @@ use jarvis_program::{
     log::{Event, Level, Outcome},
     pyjson::dumps,
 };
-use jarvis_tools_web::service::json as read_json;
+use jarvis_tools_web::{service::json as read_json, wire::Later};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::time::{sleep, timeout};
 
 use crate::{
+    fault::{Fault, Kind},
     server::{Model, Reply, Trouble},
     spent::Spent,
 };
@@ -47,6 +49,28 @@ const LOOKS: Duration = Duration::from_secs(5);
 /// Strata's own words for a request that does not fit, and for an engine that takes no `logit_bias`.
 const TOO_LONG: &str = "exceeds the context window";
 const NO_BIAS: &str = "does not support token biases";
+
+/// What is read of a refusal, and how much of that the audit log keeps.
+const REFUSAL: usize = 64 << 10;
+const REFUSAL_KEPT: usize = 200;
+/// The longest answer that comes as a whole, and the longest line of one that comes in pieces. The
+/// longest reply the engine asks for has some 400,000 letters.
+const LONGEST: usize = 4 << 20;
+/// How much of an answer in pieces is kept, with something for each piece of a call.
+const MOST_KEPT: usize = 16 << 20;
+const KEPT_BESIDE: usize = 64;
+
+/// The line with the date in the instructions, as `date_line` of `jarvis/model.py` writes it. A note
+/// further down may also hold the words "Today is".
+static DATE: LazyLock<Regex> = LazyLock::new(|| {
+    let date = "\nToday is (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, [0-9]{1,2} \
+                (?:January|February|March|April|May|June|July|August|September|October|November|\
+                December) [0-9]{1,4}\\.";
+    Regex::new(date).expect("a fixed pattern")
+});
+/// How long the server says that a prompt is which does not fit.
+static COUNTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"prompt \(([0-9]+) tokens\)").expect("a fixed pattern"));
 
 /// What it answers when the same request may be taken later: too slow, too early, too many.
 const PASSING: [u16; 3] = [408, 425, 429];
@@ -79,11 +103,14 @@ pub struct Question {
     thinking: Option<(String, u64)>,
     /// It has a fixed choice of answers.
     is_exact: bool,
-    /// The answer to the user's own request, not a summary or a check beside it. It is heard as it
-    /// is written.
+    /// The answer to the user's own request, not a summary or a check beside it.
     pub is_the_reply: bool,
+    /// It comes in pieces, as it is written.
+    is_heard: bool,
     /// None for as long as the server may take.
     patience: Option<Duration>,
+    /// How much longer than an answer it may take, for the model has to load first.
+    loads: Option<Duration>,
     is_pinned: bool,
 }
 
@@ -109,7 +136,7 @@ struct Sent<'a> {
     stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_options: Option<Value>,
-    /// Strata's mark for the tools and the first so many messages, which it then never forgets.
+    /// Strata's mark for the beginning of the prompt, which it then never forgets.
     #[serde(skip_serializing_if = "Option::is_none")]
     strata_prefix: Option<Value>,
 }
@@ -168,10 +195,12 @@ impl Question {
             thinking: effort.map(str::to_owned).zip(budget),
             is_exact: body["temperature"].as_f64() == Some(0.0),
             is_the_reply: body["stream"] == true,
+            is_heard: body["stream"] == true,
             tools: objects(body["tools"].take()),
             messages,
             choice,
             patience: Some(patience),
+            loads: None,
             is_pinned: false,
         }
     }
@@ -186,7 +215,9 @@ impl Question {
             thinking: None,
             is_exact: true,
             is_the_reply: false,
+            is_heard: false,
             patience: Some(patience),
+            loads: None,
             is_pinned: false,
         }
     }
@@ -198,13 +229,52 @@ impl Question {
         Self::of_ours(messages, tool, most, JUDGES)
     }
 
-    /// The same, with its rules and its tool kept in the model server's memory for good, so that the
+    /// The same, with its rules and its tools kept in the model server's memory for good, so that the
     /// next one like it is read from its own words on.
     pub fn pinned(self) -> Self {
         Self {
             is_pinned: true,
             ..self
         }
+    }
+
+    /// The same as a whole, for nobody hears or sees the answer while it is written.
+    pub fn unheard(self) -> Self {
+        Self {
+            is_heard: false,
+            ..self
+        }
+    }
+
+    /// The same for a model that is not in memory, whose load may take this long.
+    pub fn loading(self, longer: Duration) -> Self {
+        Self {
+            loads: Some(longer),
+            ..self
+        }
+    }
+
+    pub fn loads(&self) -> bool {
+        self.loads.is_some()
+    }
+
+    /// The tools and the instructions up to the date. A new day then costs that line, and not all of
+    /// the prompt. `_pinned` of `jarvis/model.py`.
+    fn mark(&self) -> Option<Value> {
+        let [first, _, ..] = &*self.messages else {
+            return None;
+        };
+        if !self.is_pinned || self.tools.is_empty() || first["role"] != "system" {
+            return None;
+        }
+        let fixed = first["content"].as_str().and_then(|text| {
+            let fixed = &text[..DATE.find(text)?.start()];
+            (!fixed.is_empty()).then(|| fixed.chars().count())
+        });
+        Some(match fixed {
+            Some(chars) => json!({"message": 0, "chars": chars}),
+            None => json!({"messages": 1}),
+        })
     }
 
     fn body(&self, served: &Served, has_bias: bool) -> serde_json::Result<Bytes> {
@@ -230,9 +300,9 @@ impl Question {
             reasoning_budget_tokens: thinks,
             tools: has_tools.then_some(&self.tools),
             tool_choice: has_tools.then_some(&self.choice),
-            stream: self.is_the_reply.then_some(true),
-            stream_options: self.is_the_reply.then(|| json!({"include_usage": true})),
-            strata_prefix: self.is_pinned.then(|| json!({"messages": 1})),
+            stream: self.is_heard.then_some(true),
+            stream_options: self.is_heard.then(|| json!({"include_usage": true})),
+            strata_prefix: self.mark(),
         };
         serde_json::to_vec(&sent).map(Bytes::from)
     }
@@ -245,6 +315,43 @@ pub struct Piece<'a> {
     pub doing: Option<&'a str>,
     /// How long it is.
     pub chars: usize,
+    pub part: Part<'a>,
+}
+
+/// What a piece adds to the answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part<'a> {
+    /// Thinking, which nobody is shown. The answer has it as a whole.
+    Thought,
+    Words(&'a str),
+    /// The next stretch of a call. The name comes with its first one.
+    Call {
+        index: i64,
+        name: &'a str,
+        arguments: &'a str,
+    },
+}
+
+impl Piece<'_> {
+    /// As the engine takes it (`model_delta`). It counts the letters of thinking, for which spaces
+    /// stand.
+    pub fn delta(&self) -> Value {
+        match self.part {
+            Part::Thought => json!({"reasoning_content": " ".repeat(self.chars)}),
+            Part::Words(words) => json!({"content": words}),
+            Part::Call {
+                index,
+                name,
+                arguments,
+            } => {
+                let mut function = json!({"arguments": arguments});
+                if !name.is_empty() {
+                    function["name"] = name.into();
+                }
+                json!({"tool_calls": [{"index": index, "function": function}]})
+            }
+        }
+    }
 }
 
 /// Why there is no answer.
@@ -323,18 +430,46 @@ enum No {
     /// The connection could not be made, or it broke.
     Dropped(Trouble),
     Refused(u16, String),
-    /// What came is not an answer.
-    Unreadable,
+    /// What came is not an answer. The contract has words for what is wrong with it.
+    Unreadable(&'static str, &'static str),
 }
 
+const NO_JSON: No = No::Unreadable("unread", "no JSON");
+const TOO_LARGE: No = No::Unreadable("unread", "too large");
+
 type IsLasting = Box<dyn Fn(&Trouble) -> bool + Send + Sync>;
+
+/// What is known of the server besides what it answers.
+pub trait Known: Send + Sync {
+    /// Why a server on this PC that could not be asked does not come back by itself.
+    fn gone<'a>(&'a self, why: &'a Trouble) -> Later<'a, Option<Fault>>;
+
+    /// Whether one on another computer may answer when it is asked again at once.
+    fn may_answer(&self) -> bool {
+        true
+    }
+}
+
+impl<F: Fn(&Trouble) -> bool + Send + Sync> Known for F {
+    fn gone<'a>(&'a self, why: &'a Trouble) -> Later<'a, Option<Fault>> {
+        Box::pin(async move { self(why).then(|| unreached(Kind::Gone, why)) })
+    }
+}
+
+fn unreached(kind: Kind, why: &Trouble) -> Fault {
+    let why = match why {
+        Trouble::Unreached => "no connection",
+        _ => "the connection ended",
+    };
+    Fault::of(kind, "unreached", &[("why", why)])
+}
 
 /// Asks the model server for as long as it serves the same model.
 pub struct Client {
     model: Arc<Model>,
     served: Served,
-    /// Whether a server on this PC that cannot be asked is not waited for.
-    is_lasting: IsLasting,
+    /// Whether a server on this PC that cannot be asked is not waited for, and why.
+    is_lasting: Box<dyn Known>,
     /// Its engine refused a bias once. It is only a nudge, so it is never sent again.
     is_unbiased: AtomicBool,
 }
@@ -349,10 +484,9 @@ struct Heard<'a> {
 }
 
 impl Heard<'_> {
-    fn piece(&mut self, doing: Option<&str>, words: &str) {
+    fn piece(&mut self, doing: Option<&str>, chars: usize, part: Part<'_>) {
         self.first.get_or_insert_with(|| self.began.elapsed());
-        let chars = words.chars().count();
-        (self.hear)(Piece { doing, chars });
+        (self.hear)(Piece { doing, chars, part });
     }
 
     /// Writes the one line of a call into the log, without anybody's words.
@@ -407,12 +541,26 @@ impl Client {
     }
 
     pub fn new(model: Arc<Model>, served: Served, is_lasting: IsLasting) -> Self {
+        Self::knowing(model, served, Box::new(is_lasting))
+    }
+
+    /// One that can say why there is no answer.
+    pub fn knowing(model: Arc<Model>, served: Served, known: Box<dyn Known>) -> Self {
         Self {
             model,
             served,
-            is_lasting,
+            is_lasting: known,
             is_unbiased: AtomicBool::new(false),
         }
+    }
+
+    /// The same for a server that serves the model under this name.
+    pub fn named(self, name: String) -> Self {
+        let served = Served {
+            name,
+            ..self.served
+        };
+        Self { served, ..self }
     }
 
     /// The message the model answers with, `finish_reason`, `usage` and `timings` beside it. Dropping
@@ -422,6 +570,16 @@ impl Client {
         question: &Question,
         hear: &mut (dyn FnMut(Piece<'_>) + Send),
     ) -> Result<Value, Failed> {
+        let said = self.answer(question, hear).await;
+        said.map_err(|fault| fault.failed())
+    }
+
+    /// The same, with why there is no answer.
+    pub async fn answer(
+        &self,
+        question: &Question,
+        hear: &mut (dyn FnMut(Piece<'_>) + Send),
+    ) -> Result<Value, Fault> {
         let mut heard = Heard {
             began: Instant::now(),
             first: None,
@@ -429,15 +587,35 @@ impl Client {
             hear,
         };
         let whole = Duration::try_from_secs_f64(self.served.patience_s).unwrap_or_default();
+        let whole = whole + question.loads.unwrap_or_default();
         let limit = question.patience.map_or(whole, |own| own.min(whole));
         let said = timeout(limit, self.tried(question, &mut heard)).await;
-        let said = said.unwrap_or(Err(Failed::Lost));
-        heard.ended(said.as_ref().map_err(|why| *why));
+        let said = said.unwrap_or_else(|_| Err(Fault::of(Kind::Lost, "late", &[])));
+        heard.ended(said.as_ref().map_err(Fault::failed));
         said
     }
 
+    /// Why the server took no question that it answered with this.
+    fn refused(&self, status: u16, why: &str) -> Fault {
+        let kind = match status {
+            400 if why.contains(TOO_LONG) => {
+                let counted = COUNTED.captures(why);
+                Kind::TooLong(counted.and_then(|counted| counted[1].parse().ok()))
+            }
+            400..500 if !PASSING.contains(&status) => Kind::Refused,
+            _ => Kind::Lost,
+        };
+        let kept = self.model.without_key(why);
+        let kept: String = kept.chars().take(REFUSAL_KEPT).collect();
+        let status = ("status", &*status.to_string());
+        if self.served.is_remote && !matches!(kind, Kind::TooLong(_)) {
+            return Fault::of(kind, "remote_answered", &[status]).of_remote();
+        }
+        Fault::of(kind, "answered", &[status, ("why", &kept)])
+    }
+
     /// Tries once more after a dropped connection, unless a piece of the answer was heard already.
-    async fn tried(&self, question: &Question, heard: &mut Heard<'_>) -> Result<Value, Failed> {
+    async fn tried(&self, question: &Question, heard: &mut Heard<'_>) -> Result<Value, Fault> {
         let mut has_bias =
             !self.served.logit_bias.is_empty() && !self.is_unbiased.load(Ordering::Relaxed);
         let mut is_second = false;
@@ -448,26 +626,33 @@ impl Client {
                     self.is_unbiased.store(true, Ordering::Relaxed);
                     has_bias = false;
                 }
-                Err(No::Refused(400, why)) if why.contains(TOO_LONG) => {
-                    return Err(Failed::TooLong);
+                Err(No::Refused(status, why)) => return Err(self.refused(status, &why)),
+                Err(No::Unreadable(what, why)) => {
+                    return Err(Fault::of(Kind::Lost, what, &[("why", why)]));
                 }
-                Err(No::Refused(status @ 400..500, _)) if !PASSING.contains(&status) => {
-                    return Err(Failed::Lasting);
-                }
-                Err(No::Refused(..) | No::Unreadable) => return Err(Failed::Lost),
                 Err(No::Dropped(why)) => {
-                    if !self.served.is_remote && (self.is_lasting)(&why) {
-                        return Err(Failed::Lasting);
-                    }
-                    if is_second || heard.first.is_some() {
-                        return Err(Failed::Lost);
-                    }
+                    let is_last = is_second || heard.first.is_some();
                     is_second = true;
                     if self.served.is_remote {
-                        sleep(PAUSE).await;
-                    } else {
-                        let _ = timeout(COMES_BACK, self.comes_back()).await;
+                        let name = match why {
+                            Trouble::Elsewhere => "elsewhere",
+                            Trouble::Untrusted => "untrusted",
+                            // One that just did not answer had its wait already.
+                            _ if is_last || !self.is_lasting.may_answer() => "remote_unreached",
+                            _ => {
+                                sleep(PAUSE).await;
+                                continue;
+                            }
+                        };
+                        return Err(Fault::of(Kind::Lost, name, &[]).of_remote());
                     }
+                    if let Some(gone) = self.is_lasting.gone(&why).await {
+                        return Err(gone);
+                    }
+                    if is_last {
+                        return Err(unreached(Kind::Lost, &why));
+                    }
+                    let _ = timeout(COMES_BACK, self.comes_back()).await;
                 }
             }
         }
@@ -496,28 +681,29 @@ impl Client {
         heard: &mut Heard<'_>,
     ) -> Result<Value, No> {
         let body = question.body(&self.served, has_bias);
-        let body = body.map_err(|_| No::Unreadable)?;
+        let body = body.map_err(|_| NO_JSON)?;
         let begins = AtomicBool::new(false);
         let asked = self
             .model
             .ask(Method::POST, "/chat/completions", body, &begins);
         let mut reply = asked.await.map_err(No::Dropped)?;
         if !(200..300).contains(&reply.status) {
-            let why = reply.rest().await.map_err(No::Dropped)?;
+            let (why, _) = reply.up_to(REFUSAL).await.map_err(No::Dropped)?;
             let why = String::from_utf8_lossy(&why).into_owned();
             return Err(No::Refused(reply.status, why));
         }
-        if question.is_the_reply {
+        if question.is_heard {
             return streamed(&mut reply, heard).await;
         }
-        let said = reply.rest().await.map_err(No::Dropped)?;
-        let mut said: Map<String, Value> = read_json(&said).ok_or(No::Unreadable)?;
+        let (said, is_all) = reply.up_to(LONGEST).await.map_err(No::Dropped)?;
+        let said = is_all.then_some(said).ok_or(TOO_LARGE)?;
+        let mut said: Map<String, Value> = read_json(&said).ok_or(NO_JSON)?;
         let choices = said.get_mut("choices").and_then(Value::as_array_mut);
         let choices = choices.into_iter().flatten();
         let choice = choices.into_iter().find(|choice| choice.is_object());
         let mut choice = choice.map(Value::take).unwrap_or_default();
         let Value::Object(mut message) = choice["message"].take() else {
-            return Err(No::Unreadable);
+            return Err(No::Unreadable("no_message", ""));
         };
         let ends = choice["finish_reason"].take();
         if ends.is_string() {
@@ -532,19 +718,21 @@ impl Client {
     }
 }
 
-/// Reads an answer that comes in pieces, each told as it comes.
+/// Reads an answer that comes in pieces, each told as it comes. A line feed or a carriage return ends
+/// a line.
 async fn streamed(reply: &mut Reply, heard: &mut Heard<'_>) -> Result<Value, No> {
+    let ends_a_line = |byte: &u8| matches!(byte, b'\n' | b'\r');
     let mut answer = Assembly::default();
     let mut rest = Vec::new();
     loop {
         let piece = reply.piece().await.map_err(No::Dropped)?;
         let is_last = piece.is_none();
         let piece = piece.unwrap_or_else(|| Bytes::from_static(b"\n"));
-        let end = piece.iter().rposition(|byte| *byte == b'\n');
+        let end = piece.iter().rposition(ends_a_line);
         let (lines, begun) = piece.split_at(end.map_or(0, |end| end + 1));
         if !lines.is_empty() {
             rest.extend_from_slice(lines);
-            for line in std::mem::take(&mut rest).split(|byte| *byte == b'\n') {
+            for line in std::mem::take(&mut rest).split(ends_a_line) {
                 let Some(data) = line.strip_prefix(b"data:") else {
                     continue;
                 };
@@ -552,10 +740,18 @@ async fn streamed(reply: &mut Reply, heard: &mut Heard<'_>) -> Result<Value, No>
                 if data == b"[DONE]" {
                     return answer.message();
                 }
-                answer.add(&read_json(data).ok_or(No::Unreadable)?, heard)?;
+                if data.len() > LONGEST {
+                    return Err(TOO_LARGE);
+                }
+                // A letter that was cut in two is shown as one that is broken.
+                let data = String::from_utf8_lossy(data);
+                answer.add(&read_json(data.as_bytes()).ok_or(NO_JSON)?, heard)?;
             }
         }
         rest.extend_from_slice(begun);
+        if rest.len() > LONGEST {
+            return Err(TOO_LARGE);
+        }
         if is_last {
             return answer.message();
         }
@@ -571,6 +767,8 @@ struct Assembly {
     ends: Option<String>,
     usage: Option<Value>,
     timings: Option<Value>,
+    /// How much of it there is, about.
+    kept: usize,
 }
 
 #[derive(Default)]
@@ -596,28 +794,41 @@ impl Assembly {
         let parts = delta["tool_calls"].as_array().into_iter().flatten();
         let parts: Vec<_> = parts.filter(|part| part.is_object()).collect();
         let indexes: Option<Vec<_>> = parts.iter().map(|part| part["index"].as_i64()).collect();
-        let indexes = indexes.ok_or(No::Unreadable)?;
+        let indexes = indexes.ok_or(No::Unreadable("no_position", ""))?;
         let thought = words(&delta["reasoning_content"]);
         if !thought.is_empty() {
             self.thinking.push_str(&thought);
-            heard.piece(Some("thinking"), &thought);
+            self.kept += thought.len();
+            heard.piece(Some("thinking"), thought.chars().count(), Part::Thought);
         }
         let text = words(&delta["content"]);
         if !text.is_empty() {
             self.content.push_str(&text);
-            heard.piece(Some("reply"), &text);
+            self.kept += text.len();
+            heard.piece(Some("reply"), text.chars().count(), Part::Words(&text));
         }
         for (part, index) in parts.into_iter().zip(indexes) {
             let call = self.calls.entry(index).or_default();
             if let Some(id) = part["id"].as_str() {
                 call.id = id.to_owned();
+                self.kept += id.len();
             }
             let name = words(&part["function"]["name"]);
             let arguments = words(&part["function"]["arguments"]);
             call.name.push_str(&name);
             call.arguments.push_str(&arguments);
             let doing = (!name.is_empty()).then_some(name.as_str());
-            heard.piece(doing, &format!("{name}{arguments}"));
+            self.kept += name.len() + arguments.len() + KEPT_BESIDE;
+            let chars = name.chars().count() + arguments.chars().count();
+            let part = Part::Call {
+                index,
+                name: &name,
+                arguments: &arguments,
+            };
+            heard.piece(doing, chars, part);
+        }
+        if self.kept > MOST_KEPT {
+            return Err(TOO_LARGE);
         }
         if let Some(ends) = choice["finish_reason"].as_str() {
             self.ends = Some(ends.to_owned());
@@ -627,7 +838,7 @@ impl Assembly {
 
     /// The whole message. One that was cut off before its end is none.
     fn message(self) -> Result<Value, No> {
-        let ends = self.ends.ok_or(No::Unreadable)?;
+        let ends = self.ends.ok_or(No::Unreadable("cut_off", ""))?;
         let mut message = json!({"role": "assistant", "content": self.content});
         if !self.thinking.is_empty() {
             message["reasoning_content"] = self.thinking.into();

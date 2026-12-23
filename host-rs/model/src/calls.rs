@@ -190,7 +190,7 @@ impl Calls {
         said
     }
 
-    fn heard(&self, Piece { doing, chars }: Piece<'_>) {
+    fn heard(&self, Piece { doing, chars, .. }: Piece<'_>) {
         if let Some(writing) = &mut *lock(&self.writing) {
             writing.chars += chars;
             if let Some(doing) = doing {
