@@ -322,11 +322,10 @@ def _alike(reply: bytes) -> str:
 type Asked = Callable[[Side], str]
 
 
-def _alike_on_both(pairs: tuple[Pair, Pair], name: str, step: Asked, *, handed_on: bool) -> str:
-    before = len(pairs[1].side.handed_on)
+def _alike_on_both(pairs: tuple[Pair, Pair], name: str, step: Asked) -> str:
     python, rust = (_alike(pair.side.send(step(pair.side))) for pair in pairs)
     assert rust == python, name
-    assert (len(pairs[1].side.handed_on) > before) == handed_on, name
+    assert not pairs[1].side.handed_on, name
     assert REAL_NAME not in rust
     return rust
 
@@ -351,7 +350,7 @@ def calls_of(pair: Pair) -> list[tuple[object, ...]]:
 def test_a_streamed_answer_is_the_same_and_costs_the_same(pairs: tuple[Pair, Pair]) -> None:
     for how in (*STREAMS, *(f"refuses {name}" for name in WHOLE if WHOLE[name][0] >= 400), "lost"):
         step = ask(COMPLETIONS, _call(how, stream=True))
-        _alike_on_both(pairs, how, step, handed_on=False)
+        _alike_on_both(pairs, how, step)
         assert calls_of(pairs[1]) == calls_of(pairs[0]), how
     python, rust = (_kept(pair) for pair in pairs)
     assert rust == python
@@ -360,7 +359,7 @@ def test_a_streamed_answer_is_the_same_and_costs_the_same(pairs: tuple[Pair, Pai
 def test_a_whole_answer_is_the_same_and_costs_the_same(pairs: tuple[Pair, Pair]) -> None:
     for how in (*WHOLE, "lost"):
         step = ask(COMPLETIONS, _call(how))
-        _alike_on_both(pairs, how, step, handed_on=False)
+        _alike_on_both(pairs, how, step)
         assert calls_of(pairs[1]) == calls_of(pairs[0]), how
 
 
@@ -396,8 +395,6 @@ REFUSED: list[object] = [
     _call("plain", name="\ud83d", stop="\ud83d"),
     '{"messages": [{"role": "user", "content": "plain"}], "temperature": 1e999}',
     '{"messages": [{"role": "user", "content": "plain"}], "tools": [{"a": -1e999}]}',
-]
-HANDED_ON: list[object] = [
     "[]",
     "{",
     '{"messages": NaN}',
@@ -413,7 +410,7 @@ def test_an_answer_the_model_server_never_gives_is_not_free(pairs: tuple[Pair, P
             if stream and name != "lost":
                 continue
             step = ask(COMPLETIONS, _call(name, stream=stream))
-            said = _alike_on_both(pairs, name, step, handed_on=False)
+            said = _alike_on_both(pairs, name, step)
             assert " 502 " in said.splitlines()[0], name
             assert "what?" not in said
     python, rust = (calls_of(pair) for pair in pairs)
@@ -423,19 +420,19 @@ def test_an_answer_the_model_server_never_gives_is_not_free(pairs: tuple[Pair, P
 
 def test_the_model_server_is_sent_the_same(pairs: tuple[Pair, Pair]) -> None:
     for body in SENT:
-        _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body), handed_on=False)
+        _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body))
         python, rust = (pair.strata.heard[-1] for pair in pairs)
         assert rust == python, body
         assert rust[1]["Authorization"] == "Bearer the owner's key"
         assert rust[2]["model"] == "the-owners-own"
     odd = _call("plain", reasoning_effort="x" * 65)
-    _alike_on_both(pairs, "an effort that is none", ask(COMPLETIONS, odd), handed_on=False)
+    _alike_on_both(pairs, "an effort that is none", ask(COMPLETIONS, odd))
     assert pairs[1].strata.heard[-1] == pairs[0].strata.heard[-1]
     said = json.dumps(_call("plain")).replace('"plain"', '"plain", "name": "\\ud83d"')
-    halved = _alike_on_both(pairs, "half a letter", ask(COMPLETIONS, said), handed_on=False)
+    halved = _alike_on_both(pairs, "half a letter", ask(COMPLETIONS, said))
     assert " 400 " in halved.splitlines()[0]
     twice = '{"n": 1, "messages": [], "messages": [{"role": "user", "content": "plain"}]}'
-    _alike_on_both(pairs, "said twice", ask(COMPLETIONS, twice), handed_on=False)
+    _alike_on_both(pairs, "said twice", ask(COMPLETIONS, twice))
     python, rust = (pair.strata.heard for pair in pairs)
     assert rust == python
 
@@ -454,14 +451,12 @@ def test_a_call_names_no_file_or_address_to_the_model_server(
         return {"messages": messages, "stream": stream, **more}
 
     for content in (None, "words", [], [held], [text, held]):
-        _alike_on_both(pairs, repr(content), ask(COMPLETIONS, body(content)), handed_on=False)
+        _alike_on_both(pairs, repr(content), ask(COMPLETIONS, body(content)))
         python, rust = (pair.strata.heard.pop() for pair in pairs)
         assert rust == python
         assert rust[2]["messages"][0]["content"] == content
     for content in ([text, {"type": "image_url", "image_url": {"url": "/home/me/x.png"}}], 5):
-        said_no = _alike_on_both(
-            pairs, repr(content), ask(COMPLETIONS, body(content)), handed_on=False
-        )
+        said_no = _alike_on_both(pairs, repr(content), ask(COMPLETIONS, body(content)))
         assert " 400 " in said_no.splitlines()[0]
     # What is said twice is read in one way by one server and in another by the next.
     outside, inside = '{"url": "/home/me/x.png"}', json.dumps(held["image_url"])
@@ -473,7 +468,7 @@ def test_a_call_names_no_file_or_address_to_the_model_server(
             assert b"HTTP/1.1 400 " in rust.send(ask(COMPLETIONS, words)(rust))
     assert not any(pair.strata.heard for pair in pairs)
     own = {"strata_prefix": 1, "strata_mcp": True, "strata_tune": {"a": 1}}
-    _alike_on_both(pairs, "its own", ask(COMPLETIONS, body("x", **own)), handed_on=False)
+    _alike_on_both(pairs, "its own", ask(COMPLETIONS, body("x", **own)))
     for pair in pairs:
         assert not [name for name in pair.strata.heard[-1][2] if name.startswith("strata_")]
 
@@ -553,10 +548,7 @@ def test_a_call_that_cannot_be_counted_is_not_given_away(pairs: tuple[Pair, Pair
 
 def test_what_is_no_call_is_refused_and_not_sent(pairs: tuple[Pair, Pair]) -> None:
     for body in REFUSED:
-        said = _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body), handed_on=False)
-        assert " 400 " in said.splitlines()[0]
-    for body in HANDED_ON:
-        said = _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body), handed_on=True)
+        said = _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body))
         assert " 400 " in said.splitlines()[0]
     over = f"Content-Length: {MAX_CALL_BODY + 1}\r\n"
 
@@ -570,7 +562,7 @@ def test_what_is_no_call_is_refused_and_not_sent(pairs: tuple[Pair, Pair]) -> No
         ("with a query", ask(COMPLETIONS + "?a=1", _call("plain")), 403),
         ("read", ask(COMPLETIONS), 404),
     ):
-        said = _alike_on_both(pairs, name, step, handed_on=True)
+        said = _alike_on_both(pairs, name, step)
         assert f" {status} " in said.splitlines()[0], name
     assert not any(pair.strata.heard for pair in pairs)
     assert all(len(calls_of(pair)) == 1 for pair in pairs)  # the seeded one
@@ -589,7 +581,7 @@ def test_limits_and_warnings_are_the_same(pairs: tuple[Pair, Pair]) -> None:
         for pair in pairs:
             usage = pair.side.site.usage_store()
             usage.record(pair.side.kept["tester profile"], Spent(more, 0, 0))
-        said = _alike_on_both(pairs, name, step, handed_on=False)
+        said = _alike_on_both(pairs, name, step)
         assert f" {status} " in said.splitlines()[0], name
         assert words in said, name
 
@@ -611,12 +603,12 @@ def test_the_model_list_is_the_same(pairs: tuple[Pair, Pair]) -> None:
     ):
         for pair in pairs:
             pair.strata.listed = json.dumps(listed).encode()
-        said = _alike_on_both(pairs, repr(listed), ask(MODELS), handed_on=False)
+        said = _alike_on_both(pairs, repr(listed), ask(MODELS))
         assert (" 502 " in said) == (listed in ({"data": None}, [], "words")), listed
     for pair in pairs:
         pair.strata.status = 500
-    _alike_on_both(pairs, "failing", ask(MODELS), handed_on=False)
-    _alike_on_both(pairs, "with a query", ask(MODELS + "?a"), handed_on=True)
+    _alike_on_both(pairs, "failing", ask(MODELS))
+    _alike_on_both(pairs, "with a query", ask(MODELS + "?a"))
 
 
 def test_a_model_server_that_is_not_there_is_told_as_not_started(tmp_path: Path) -> None:

@@ -4,6 +4,7 @@
 
 use std::{
     io::{self, Read as _, Write as _},
+    os::unix::fs::FileExt as _,
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -21,6 +22,7 @@ use crate::store::{
 };
 
 const SPEECH: Json = LIMITS.at("speech");
+const SPEECHES: &str = "state/jarvis/speech";
 const PENDING: &str = "pending";
 /// How long a recording waits for its request.
 const WAITS: Duration = Duration::from_secs(SPEECH.at("unsent_s").whole() as u64);
@@ -100,6 +102,59 @@ fn expire(pending: &Inside) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Deletes the recordings of an account that waited too long. None were ever kept in a folder that is
+/// not there, and nothing is done behind a link.
+pub fn forget_unsent(profile: &Path) -> io::Result<()> {
+    expire(&Inside::open(profile, &format!("{SPEECHES}/{PENDING}"))?)
+}
+
+/// When a recording of a chat was last changed, if it has any.
+pub fn changed(profile: &Path, session: &str) -> io::Result<Option<SystemTime>> {
+    let folder = match Inside::open(profile, &format!("{SPEECHES}/{session}")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        folder => folder?,
+    };
+    let newest = files(&folder)?
+        .into_iter()
+        .map(|(changed, _)| changed)
+        .max();
+    let newest = newest.and_then(|at| u64::try_from(at).ok());
+    Ok(newest.map(|at| UNIX_EPOCH + Duration::from_millis(at)))
+}
+
+/// Compresses the recordings of a chat that is quiet. One that cannot be stays as it is.
+pub fn freeze(profile: &Path, session: &str) -> io::Result<()> {
+    let folder = Inside::open(profile, &format!("{SPEECHES}/{session}"))?;
+    for (_, name) in files(&folder)? {
+        if let Some(stem) = name.strip_suffix(".wav") {
+            pack(&folder, &name, stem)?;
+        }
+    }
+    Ok(())
+}
+
+fn pack(folder: &Inside, name: &str, stem: &str) -> io::Result<()> {
+    let wav = folder.file(name, OFlags::RDONLY)?;
+    let mut head = [0; 28];
+    if !wav.metadata()?.is_file() || wav.read_at(&mut head, 0)? < head.len() || !is_wav(&head) {
+        return Ok(());
+    }
+    // Its name keeps the rate, which Opus does not.
+    let rate = u32::from_le_bytes([head[24], head[25], head[26], head[27]]);
+    let new = format!(".{stem}.{}", chance()?);
+    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::EXCL;
+    let opus = folder.file_with(&new, flags, PRIVATE)?;
+    let is_made = sound::packed(wav, &opus) && opus.metadata()?.len() > 0;
+    if !is_made || folder.rename(&new, &format!("{stem}.{rate}.opus")).is_err() {
+        return folder.remove(&*new);
+    }
+    folder.remove(name)
+}
+
+fn is_wav(head: &[u8]) -> bool {
+    head.starts_with(b"RIFF") && head[8..].starts_with(b"WAVEfmt ")
 }
 
 /// Deletes the oldest recordings that wait, when there are too many.

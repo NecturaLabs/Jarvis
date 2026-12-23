@@ -10,6 +10,7 @@ import copy
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -226,11 +227,23 @@ class Bench:
         return [name for name, _ in self.runs]
 
 
-def _agent(worker: Worker, bench: Bench, limits: Limits | None = None) -> tuple[Agent, AuditLog]:
+def _agent(
+    worker: Worker,
+    bench: Bench,
+    limits: Limits | None = None,
+    today: Callable[[], date] = date.today,
+) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*bench.ops(), no_action_operation()])
     agent = Agent(
-        worker, registry, "system", audit, {}, clock=bench.clock, limits=limits or _long()
+        worker,
+        registry,
+        "system",
+        audit,
+        {},
+        clock=bench.clock,
+        today=today,
+        limits=limits or _long(),
     )
     return agent, audit
 
@@ -1024,12 +1037,11 @@ def test_web_compaction_separates_touched_paths_from_outside_text(*, planted: bo
     assert bench.ran.count("write_file") == (1 if planted else 2)
 
 
-def test_the_pinned_bytes_survive_tool_turns_compaction_and_new_folder_notes() -> None:
+def test_the_pinned_bytes_survive_tool_turns_compaction_and_a_new_day() -> None:
     prefixes = set()
-    for folder in ("/a", "/b"):
+    for day in (date(2026, 12, 1), date(2026, 12, 2)):
         bench, worker = Bench(), Worker(_reads(60))
-        agent, audit = _agent(worker, bench, _small())
-        agent.set_folder(folder)
+        agent, audit = _agent(worker, bench, _small(), today=lambda day=day: day)
         agent.handle("build it", Hooks())
         assert _events(audit, "request_compacted")
         for messages, tools in zip(worker.seen, worker.schemas, strict=True):

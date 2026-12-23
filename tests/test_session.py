@@ -188,7 +188,7 @@ def test_sharing_off_keeps_no_conversation_in_a_file() -> None:
     assert shared_turns(config, VOICE_VIA) is None
 
 
-@pytest.mark.parametrize("via", [None, "ask", "acp", "web", "speech-test"])
+@pytest.mark.parametrize("via", [None, "ask", "web", "speech-test"])
 def test_only_the_voice_service_holds_the_conversation_in_the_file(via: str | None) -> None:
     assert shared_turns(Config(), via) is None
 

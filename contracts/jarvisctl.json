@@ -88,8 +88,20 @@
     "waking": "(waking up)",
     "agent": "-p is interactive: run it without --agent"
   },
+  "progress": {
+    "still_at_it_s": 15,
+    "tool_characters": 400,
+    "said": {
+      "thinking": "Thinking",
+      "reply": "Writing the reply",
+      "call": "Preparing {what}",
+      "line": "{what} · about {tokens} tokens",
+      "speed": "{rate} tok/s",
+      "fast": "{what} · about {tokens} tokens · {speed}"
+    }
+  },
   "interactive": {
-    "commands": ["acp", "forget", "logs", "run", "speech", "speech-test", "spotify-login", "webchat"],
+    "commands": ["forget", "logs", "run", "speech", "speech-test", "spotify-login", "webchat"],
     "said": "{command} is interactive: run it in a terminal, without --agent"
   },
   "webchat": {
@@ -98,6 +110,7 @@
     "choose": "Choose --local, OAuth credentials, or an allowlist command.",
     "site_origin": "Use a canonical HTTPS site origin or an HTTP origin on 127.0.0.1.",
     "http_origin": "The HTTP origin must be {origin}.",
+    "local_page": "--page needs a site with accounts: --local is for this PC alone.",
     "both_tls": "--tls-cert and --tls-key must be given together.",
     "one_tls": "Use either --https or --tls-cert/--tls-key, not both.",
     "credentials": "The private {provider} credentials file could not be read.",
@@ -281,16 +294,6 @@
         "pause": {"summary": "let go of the microphone and free the model until resume"},
         "resume": {"summary": "listen again after pause"},
         "hush": {"summary": "stop Jarvis speaking now"},
-        "acp": {
-          "summary": "connect a coding app over ACP",
-          "details": "The editor exchanges JSON messages over stdio. Each request takes one JSON message a line; never run it by hand. Each session is a chat conversation of its own with the one Jarvis agent, answered in text. In T3 Code: Settings, Providers, Add provider, Local ACP command, with this program and the argument acp. The app lists Jarvis's two modes as models, each by its model's name and what it is for, with a thinking effort to choose.",
-          "arguments": [
-            {
-              "options": ["--coding"],
-              "help": "a new session starts in coding mode (coding prompt, limits and tools, and the coding model when it has one of its own) rather than the normal mode"
-            }
-          ]
-        },
         "model": {
           "summary": "show the model in use, or switch mode: normal or coding",
           "details": "With no argument, shows the mode Jarvis is in, each mode's model and whether it is loaded. Coding mode gives programming work more room and, when setup was given a coding run config, its own model: the model server then restarts, so only one model is in memory at a time.",

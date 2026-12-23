@@ -242,7 +242,7 @@ impl Asks<'_> {
             offered: offered.iter().map(ToString::to_string).collect(),
         });
         let front = match self.front {
-            Front::Acp => "acp",
+            Front::Web => "web",
             _ => "other",
         };
         let sees = if reads_pictures(self.strata) {

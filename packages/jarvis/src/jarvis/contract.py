@@ -114,10 +114,6 @@ SESSION_SEARCH: Final[dict[str, Any]] = _read("session_search")
 CALCULATOR: Final[dict[str, dict[str, Any]]] = _read("calculator")
 # How the audit log is written, by Python and by the terminal client.
 AUDIT: Final[dict[str, Any]] = _read("audit")
-# What Jarvis is to a coding app (`jarvisctl acp`), the same in Python and in Rust.
-ACP: Final[dict[str, Any]] = _read("acp")
-# The numbers that name what went wrong, for programs that read them.
-ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
 # What an answer is checked for, in words Jarvis uses, the same in Python and in Rust.
 REPLIES: Final[dict[str, Any]] = _read("replies")
 # What is said when the model server gives no answer, and which first words are made less likely.

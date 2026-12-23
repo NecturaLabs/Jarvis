@@ -78,9 +78,12 @@ pub fn is_work(path: &str) -> bool {
     matches!(path, SPEAK | TRANSCRIBE | SAMPLE)
 }
 
-/// What is said to a recording that takes too long to come.
-pub fn too_slow() -> Said {
-    no(StatusCode::REQUEST_TIMEOUT, "slow")
+/// What is said to a recording that takes too long to come, or comes in part.
+pub fn not_whole(is_slow: bool) -> Said {
+    match is_slow {
+        true => no(StatusCode::REQUEST_TIMEOUT, "slow"),
+        false => no(StatusCode::BAD_REQUEST, "length"),
+    }
 }
 
 /// Who asks, for what the page has the models do.
@@ -135,12 +138,17 @@ impl Api {
         if let Some(refused) = self.refusal(&user)? {
             return Ok(refused);
         }
+        Ok(self.no_handshake(asked))
+    }
+
+    /// The same for somebody who may have one.
+    pub(super) fn no_handshake(&self, asked: &Asked<'_>) -> Said {
         if self.speech.is_none() {
-            return Ok(no(StatusCode::NOT_FOUND, "none"));
+            return no(StatusCode::NOT_FOUND, "none");
         }
-        let is_wake = asked.wanted.path == WAKE_LISTEN;
+        let is_wake = asked.wanted.path.ends_with("wake-listen");
         let words = if is_wake { "wake_socket" } else { "socket" };
-        Ok(no(StatusCode::BAD_REQUEST, words))
+        no(StatusCode::BAD_REQUEST, words)
     }
 
     /// Lets the page have a socket, or says why not. With the account.
@@ -150,7 +158,7 @@ impl Api {
         request: String,
     ) -> (Result<Opened, Result<Said, Halt>>, String) {
         let Some(call) = &wanted.call else {
-            return (Err(Err(Halt::HandOn)), String::new());
+            return (Err(Err(Halt::misplaced())), String::new());
         };
         // A WebSocket is not held to CORS: the origin is checked here, before the session.
         if !call.is_ours {
@@ -187,9 +195,9 @@ impl Api {
         wanted: &Wanted,
         length: usize,
     ) -> Result<Place, Turned> {
-        let call = wanted.call.as_deref().ok_or(Halt::HandOn)?;
+        let call = wanted.call.as_deref().ok_or_else(Halt::misplaced)?;
         let Pass::Browser(session) = pass(wanted, call) else {
-            return Err(Turned::HandOn);
+            return Err(Halt::misplaced().into());
         };
         let turned = |said: Said, account: &str| Turned::Said(said.into(), account.to_owned());
         let Some(user) = self.browser(&session)? else {
@@ -221,7 +229,7 @@ impl Api {
         request: &str,
     ) -> (Answer, String) {
         let Some(call) = &wanted.call else {
-            return (Err(Halt::HandOn), String::new());
+            return (Err(Halt::misplaced()), String::new());
         };
         // As in every request of the page that sends JSON, that is looked at first.
         let said: Map<String, Value> = match &wanted.path[..] {
@@ -329,7 +337,7 @@ impl Api {
         let (api, key, account) = (Arc::clone(self), key.to_owned(), who.account.clone());
         let found =
             spawn_blocking(move || api.chats.of(&account).reply(&key, &which, &api.shown)).await;
-        let Some((text, session)) = found.map_err(|_| Halt::HandOn)?? else {
+        let Some((text, session)) = found?? else {
             return missing();
         };
         let streams = body.get("stream") == Some(&true.into());

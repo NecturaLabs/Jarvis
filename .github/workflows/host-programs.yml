@@ -23,9 +23,7 @@ on:
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
-      - "packages/jarvis-host/src/jarvis_host/acp*.py"
       - "packages/jarvis-host/src/jarvis_host/activity.py"
-      - "packages/jarvis-host/src/jarvis_host/t3push.py"
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
@@ -178,9 +176,7 @@ on:
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
-      - "packages/jarvis-host/src/jarvis_host/acp*.py"
       - "packages/jarvis-host/src/jarvis_host/activity.py"
-      - "packages/jarvis-host/src/jarvis_host/t3push.py"
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
@@ -436,7 +432,7 @@ jobs:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py
 
-      - name: Whole requests of the voice, acp and -p, with the tools in Python and in Rust
+      - name: Whole requests of the voice and -p, with the tools in Python and in Rust
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
@@ -647,15 +643,6 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q -p rust_calc_plugin tests/test_calc.py
           uv run --no-sync pytest -q tests/test_rustcalc.py
-
-      - name: The protocol for coding apps, in Rust and beside Python
-        env:
-          JARVIS_ACP_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/served
-          PYTHONPATH: tests
-        run: |
-          set -euo pipefail
-          uv run --no-sync pytest -q -p rust_acp_plugin -m "not local" tests/test_acp.py
-          uv run --no-sync pytest -q tests/test_acp_program.py
 
       - name: The log files of both languages, written at once and compared
         env:

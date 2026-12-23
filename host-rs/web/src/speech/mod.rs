@@ -6,7 +6,7 @@
 //! refusal. When it leaves, the work is stopped. An account's place is free again once the work has
 //! ended, so that nobody can have more of it going than places.
 
-mod kept;
+pub mod kept;
 mod places;
 mod sound;
 

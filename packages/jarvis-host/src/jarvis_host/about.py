@@ -22,7 +22,7 @@ from jarvis import __version__, contract, paths
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.policy import Origin
 from jarvis.redact import redact
-from jarvis_host import services, t3push, voices
+from jarvis_host import services, voices
 from jarvis_host.pc.workspace import files_in_use, workspace_path, workspace_problem
 
 if TYPE_CHECKING:
@@ -372,21 +372,6 @@ def _workspace_fact(config: Config) -> str:
     return _say("workspace", folder=folder)
 
 
-def _t3_facts(config: Config) -> tuple[str, str]:
-    """Say whether T3 Code is installed and whether pushing can work; looks only."""
-    acp = config.acp
-    pushing = _yes(acp.push_to_t3)
-    if not t3push.installed(acp.t3_command):
-        cannot = _say("t3_none_pushing") if acp.push_to_t3 else ""
-        return _say("t3_none", pushing=cannot), _say("t3_none_detail", pushing=pushing)
-    there = t3push.T3Push(acp.t3_command).available()
-    if acp.push_to_t3:
-        state = "t3_pushing" if there else "t3_cannot"
-    else:
-        state = "t3_not_pushing" if there else "t3_would_fail"
-    return _say("t3", state=_say(state)), _say("t3_detail", pushing=pushing)
-
-
 def web_facts(config: Config, limits: Limits) -> str:
     """Return the only facts about itself Jarvis shares with a signed-in web user.
 
@@ -419,7 +404,6 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
         if reported_model is None
         else (_say("model_reported", model=reported_model), [])
     )
-    t3, t3_details = _t3_facts(config)
     memory = limits.memory_tokens
     plain = [
         _say(
@@ -462,7 +446,6 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
             detail=_say(f"memory_{limits.memory_detail}"),
         ),
         _sessions_line(config),
-        t3,
     ]
     kept = session_file is not None and config.privacy.transcripts
     details = [
@@ -477,7 +460,6 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
             workspace=_workspace_fact(config),
         ),
         _say("places", config=paths.config_file(), state=paths.state_dir(), data=config.data_dir),
-        t3_details,
         *([_say("transcripts", folder=paths.transcripts_dir(), file=session_file)] if kept else []),
         _say("readable", names=", ".join(jarvis_files(config) if readable is None else readable)),
     ]

@@ -54,7 +54,6 @@ def test_the_plugin_knows_every_state_jarvis_reports() -> None:
 
 def test_the_plugin_reads_no_more_than_jarvis_sends() -> None:
     assert _js_value("MAX_LINE") == "64 * 1024"
-    assert control.MAX_STREAM_LINE == 64 * 1024
     assert int(_js_value("MAX_TEXT")) == announce.MAX_TEXT
     assert set(json.loads(_js_value("KINDS"))) == set(announce.KINDS)
 

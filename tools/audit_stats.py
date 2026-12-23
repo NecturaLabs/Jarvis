@@ -23,7 +23,7 @@ Two views:
   requests (default 500). A log written before the voice service recorded those events has none,
   and `--latency` says so.
 
-`--via voice` (or `chat`, `acp`, `ask`) keeps the events of one front end. `--json` prints one JSON
+`--via voice` (or `web`) keeps the events of one front end. `--json` prints one JSON
 object. Exit status: 0 read, 2 the log could not be read.
 
     uv run python tools/audit_stats.py

@@ -199,7 +199,7 @@ With `gate = "rust"` no rule here is asked: `weighed` only finds out why a call 
 
 ### `app.py`
 
-**Owns.** `build`: assembles the model client, Spotify, operations, prompt, audit log and agent from the config; the `no_action` operation; `stay_quiet` (voice only), refused in a request that read outside text before it acted; a `calculate` refused for numbers nobody gave the model, in the same message as `stay_quiet`, overrules the silence like any other failed call; `think_harder`, offered when `thinking_max` is above `thinking`; the speech-to-text vocabulary hint; `sing` in the chat, offered only while the voice service answers (`Operation.offered`, remembered 3 s) and never to `jarvisctl -p` or a coding app.
+**Owns.** `build`: assembles the model client, Spotify, operations, prompt, audit log and agent from the config; the `no_action` operation; `stay_quiet` (voice only), refused in a request that read outside text before it acted; a `calculate` refused for numbers nobody gave the model, in the same message as `stay_quiet`, overrules the silence like any other failed call; `think_harder`, offered when `thinking_max` is above `thinking`; the speech-to-text vocabulary hint; `sing` in the chat, offered only while the voice service answers (`Operation.offered`, remembered 3 s) and never to `jarvisctl -p`.
 
 **Must not.** Hold state of its own beyond the objects it returns.
 

@@ -121,6 +121,8 @@ class ActionRate:
             OSError: the file cannot be opened, is a link or not a regular file, stays locked
                 longer than `lock_wait_s` (`TimeoutError`), or the write fails.
         """
+        if not take and not os.path.lexists(path):
+            return True, self._clock()  # nobody counted yet, and a look leaves no file
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         flags = os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
         fd = os.open(path, flags, _PRIVATE)

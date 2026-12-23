@@ -341,13 +341,17 @@ def drain_on_term(site: Site, server: Listener) -> None:
     signal.signal(signal.SIGTERM, on_term)
 
 
-def with_engine(sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig) -> EngineSandbox:
+def with_engine(
+    sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig, *, looks: bool = True
+) -> EngineSandbox:
     """Return what answers requests. Without a usable engine the server starts all the same.
 
-    The chat then says that it is under maintenance, until the program is there.
+    The chat then says that it is under maintenance, until the program is there. The log says so at
+    once when this `looks`.
     """
     answers = EngineSandbox(sandbox, enginelink.program(settings.engine_program), tools=tools)
-    answers.usable()  # the log says at once why not
+    if looks:
+        answers.usable()
     return answers
 
 
@@ -360,12 +364,21 @@ class Made(NamedTuple):
     disks: Workspaces | None
 
 
+def _for_this_pc(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, origin: str, loopback: str
+) -> None:
+    """End with why a site without accounts, or without encryption, would be for others, too."""
+    if origin != loopback and (origin.startswith("http:") or args.local):
+        parser.error(_SAID["http_origin"].format(origin=loopback))
+    if args.local and args.page:
+        parser.error(_SAID["local_page"])
+
+
 def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> Made:
     scheme = "https" if args.https or args.tls_cert or args.tls_key else "http"
     loopback = f"{scheme}://127.0.0.1:{args.port}"
     origin = args.origin or loopback
-    if origin != loopback and (origin.startswith("http:") or args.local):
-        parser.error(_SAID["http_origin"].format(origin=loopback))
+    _for_this_pc(parser, args, origin, loopback)
     tls_pair = _tls_paths(parser, args, origin)
     try:
         discord = _load_auth(DiscordAuth, args.discord, origin, store)
@@ -396,16 +409,19 @@ def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Auth
         if disks
         else None
     )
-    sandbox = with_engine(setup, cfg.webchat, cfg.tools) if setup is not None else None
+    sandbox = (  # the program that started this one looked already
+        with_engine(setup, cfg.webchat, cfg.tools, looks=not args.behind) if setup else None
+    )
     try:
         key = services.read_key(cfg)
     except PermissionError as exc:  # it says what helps
         parser.error(str(exc))
     if not key:
         parser.error(_SAID["no_key"])
-    sweep(args.state_dir)  # pictures left waiting while the service was down
-    old = forgetting(cfg.logging.keep_days)
-    start_sweeper(args.state_dir / "profiles", threading.Event(), old)
+    if not args.behind:  # else the program does
+        sweep(args.state_dir)  # pictures left waiting while the service was down
+        old = forgetting(cfg.logging.keep_days)
+        start_sweeper(args.state_dir / "profiles", threading.Event(), old)
     usage = _usage(args, cfg, store)
     site = Site(
         origin,

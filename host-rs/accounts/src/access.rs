@@ -100,6 +100,21 @@ pub enum Kept {
 pub struct Access {
     pub db: Db,
     pub patterns: Patterns,
+    /// Nobody signs in: whoever reaches the site is its one account, whose computer it runs on. Its file
+    /// is never made.
+    pub is_local: bool,
+}
+
+/// The one account of a site without sign-in. As a page shows it, it is no owner: there is nobody else
+/// whose access it could change.
+fn nobody() -> Identity {
+    Identity {
+        principal: String::new(),
+        name: "Local".to_owned(),
+        avatar: String::new(),
+        owner: false,
+        profile: "local".to_owned(),
+    }
 }
 
 impl Access {
@@ -111,8 +126,13 @@ impl Access {
     /// The account behind a session that is current and still approved. The session then lasts
     /// from now on.
     pub fn session(&self, key: &str) -> anyhow::Result<Option<Identity>> {
+        if self.is_local {
+            return Ok(Some(nobody()));
+        }
+        if key.is_empty() {
+            return Ok(None);
+        }
         let now = now();
-        // Every table it changes is named: a file without one is for the Python server to prepare.
         let found = self.db.read(|db| {
             db.prepare_cached(&format!(
                 "SELECT s.principal, a.name, a.avatar, \
@@ -178,6 +198,9 @@ impl Access {
 
     /// Remembers which browser a session is, by name and system alone.
     pub fn saw_browser(&self, key: &str, agent: &str) -> anyhow::Result<()> {
+        if self.is_local {
+            return Ok(());
+        }
         let (name, system) = browser_of(agent);
         let known = self.db.read(|db| {
             db.prepare_cached("SELECT name, system FROM session_browser WHERE token = ?")?
@@ -204,6 +227,9 @@ impl Access {
     ///
     /// That is once a day and only where it then lasts longer, so none in use ever ends.
     pub fn cookie_due(&self, key: &str, agent: &str) -> anyhow::Result<bool> {
+        if self.is_local {
+            return Ok(false);
+        }
         let keeps = if KEEP_IN_FULL.iter().any(|engine| agent.contains(engine)) {
             COOKIE_SECONDS
         } else {
@@ -230,6 +256,9 @@ impl Access {
 
     /// The browsers signed in to a profile, the latest used first.
     pub fn browsers(&self, profile: &str) -> anyhow::Result<Vec<Browser>> {
+        if self.is_local {
+            return Ok(Vec::new());
+        }
         self.db.read(|db| {
             db.prepare_cached(
                 "SELECT s.token, COALESCE(b.name, ''), COALESCE(b.system, ''), \
@@ -251,6 +280,9 @@ impl Access {
     }
 
     pub fn close(&self, key: &str) -> anyhow::Result<()> {
+        if self.is_local {
+            return Ok(());
+        }
         self.db
             .change(|db| db.execute("DELETE FROM email_session WHERE token = ?", [key]))?;
         Ok(())
@@ -284,6 +316,9 @@ impl Access {
     }
 
     pub fn approved(&self, profile: &str) -> anyhow::Result<bool> {
+        if self.is_local {
+            return Ok(true);
+        }
         self.db.read(|db| {
             db.prepare_cached("SELECT 1 FROM approved_profile WHERE profile = ?")?
                 .exists([profile])
@@ -292,7 +327,7 @@ impl Access {
 
     /// Notes what the account did last, in a few words, for the owner's page.
     pub fn did(&self, profile: &str, what: &str) -> anyhow::Result<()> {
-        if profile.is_empty() {
+        if self.is_local || profile.is_empty() {
             return Ok(());
         }
         self.db.change(|db| {
@@ -305,8 +340,9 @@ impl Access {
         })
     }
 
+    /// Whether no limit holds for the account, and a closed site is open to it.
     pub fn is_owner(&self, profile: &str) -> anyhow::Result<bool> {
-        Ok(self.db.read(owners)?.contains(profile))
+        Ok(self.is_local || self.db.read(owners)?.contains(profile))
     }
 
     /// Remembers a sign-in at a provider that is under way.

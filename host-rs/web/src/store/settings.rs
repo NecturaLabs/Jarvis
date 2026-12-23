@@ -1,26 +1,23 @@
 //! How Jarvis Web looks and behaves for one account: a small JSON file in the account's folder.
 //!
-//! Whoever changes it holds the folder's lock, here as in `webchat/webprefs.py`. A folder that is
-//! not there yet, or a file that is not as Jarvis writes it, is the Python server's to make right.
+//! Whoever changes it holds the folder's lock, here as in `webchat/webprefs.py`. A file that is not as
+//! Jarvis writes it is set aside, and the account starts from the defaults.
 
 use std::{
     collections::HashMap,
-    fs::File,
-    io::{Read as _, Write as _},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
+    fs::{DirBuilder, File},
+    io,
+    os::unix::fs::DirBuilderExt as _,
+    path::{Path, PathBuf},
 };
 
-use anyhow::{Context as _, ensure};
 use jarvis_program::pyjson;
-use rustix::fs::{FlockOperation, OFlags, flock};
+use jarvis_system::state::{State, Unread};
+use rustix::fs::{FlockOperation, flock};
 use serde_json::{Map, Value};
 
-use super::{hex, random};
-
 const NAME: &str = "web-preferences.json";
-const VERSION: i64 = 1;
-const LARGEST: u64 = 1024 * 1024;
+const VERSION: u64 = 1;
 
 /// Each setting with the values it may have.
 pub type Choices = HashMap<String, Vec<Value>>;
@@ -31,28 +28,30 @@ fn known(choices: &Choices, name: &str, value: &Value) -> bool {
         .is_some_and(|values| values.contains(value))
 }
 
-/// What the account chose. Empty when it never chose anything.
-pub fn read(folder: &Path, choices: &Choices) -> anyhow::Result<Map<String, Value>> {
-    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let file = File::options()
-        .read(true)
-        .custom_flags(flags.bits().cast_signed())
-        .open(folder.join(NAME));
-    let file = match file {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
-        file => file?,
+fn at(folder: &Path) -> PathBuf {
+    folder.join(NAME)
+}
+
+/// What the account chose. Empty when it never chose anything, and when that cannot be read.
+pub fn read(folder: &Path, choices: &Choices) -> Map<String, Value> {
+    let path = at(folder);
+    let file = State {
+        path: &path,
+        version: VERSION,
     };
-    let info = file.metadata()?;
-    let private = info.mode() & 0o077 == 0 && info.uid() == rustix::process::getuid().as_raw();
-    ensure!(info.is_file() && private, "not a private file");
-    let mut words = Vec::new();
-    file.take(LARGEST + 1).read_to_end(&mut words)?;
-    ensure!(words.len() as u64 <= LARGEST, "too large");
-    let mut kept: Map<String, Value> = serde_json::from_slice(&words)?;
-    let version = kept.get("version").map_or(Some(VERSION), Value::as_i64);
-    ensure!(version == Some(VERSION), "another version");
+    let kept = file.read().unwrap_or_else(|why| {
+        if matches!(why, Unread::Newer) {
+            let _ = file.set_aside(); // what cannot be moved is not written over either
+        }
+        None
+    });
+    chosen_of(kept, choices)
+}
+
+fn chosen_of(kept: Option<Map<String, Value>>, choices: &Choices) -> Map<String, Value> {
+    let mut kept = kept.unwrap_or_default();
     kept.retain(|name, value| known(choices, name, value));
-    Ok(kept)
+    kept
 }
 
 /// Keeps what was chosen and returns all of it, or `None` when it is not a choice there is.
@@ -60,7 +59,7 @@ pub fn change(
     folder: &Path,
     choices: &Choices,
     chosen: &Value,
-) -> anyhow::Result<Option<Map<String, Value>>> {
+) -> io::Result<Option<Map<String, Value>>> {
     let chosen = chosen.as_object().filter(|chosen| {
         let mut chosen = chosen.iter();
         chosen.all(|(name, value)| known(choices, name, value))
@@ -68,53 +67,42 @@ pub fn change(
     let Some(chosen) = chosen else {
         return Ok(None);
     };
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
     let alone = File::open(folder)?;
     flock(&alone, FlockOperation::LockExclusive)?;
-    let mut kept = read(folder, choices)?;
+    let path = at(folder);
+    let file = State {
+        path: &path,
+        version: VERSION,
+    };
+    let mut kept = chosen_of(file.begin()?, choices);
     kept.extend(chosen.clone());
     let mut written = kept.clone();
     written.insert("version".to_owned(), VERSION.into());
-    write(folder, &pyjson::dumps(&Value::Object(written)))?;
+    file.write_text(pyjson::dumps(&Value::Object(written)).as_bytes())?;
     Ok(Some(kept))
-}
-
-/// Replaces the file whole, so that a reader sees the old one or the new one.
-fn write(folder: &Path, words: &str) -> anyhow::Result<()> {
-    let new = folder.join(format!(".{NAME}.{}.tmp", hex(&random::<8>()?)));
-    let mut file = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&new)?;
-    let written = file
-        .write_all(words.as_bytes())
-        .and_then(|()| file.sync_all())
-        .and_then(|()| std::fs::rename(&new, folder.join(NAME)));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&new); // what counts is the error
-    }
-    written.context("not written")
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt};
 
     use serde_json::json;
 
     use super::*;
 
     #[test]
-    fn a_choice_is_kept_and_an_odd_file_is_left_alone() {
+    fn a_choice_is_kept_and_an_odd_file_is_set_aside() {
         let folder =
             std::env::temp_dir().join(format!("jarvis-web-{}", super::super::token().unwrap()));
         let choices: Choices = serde_json::from_value(json!({
             "theme": ["light", "dark"], "quiet": [true, false],
         }))
         .unwrap();
-        assert!(change(&folder, &choices, &json!({"theme": "dark"})).is_err());
-        std::fs::create_dir(&folder).unwrap();
-        assert!(read(&folder, &choices).unwrap().is_empty());
+        assert!(read(&folder, &choices).is_empty());
         for odd in [
             json!({"theme": 1}),
             json!({"quiet": 1}),
@@ -123,25 +111,44 @@ mod tests {
         ] {
             assert_eq!(change(&folder, &choices, &odd).unwrap(), None);
         }
+        assert!(!folder.exists(), "nothing was chosen");
         change(&folder, &choices, &json!({"theme": "dark"})).unwrap();
+        assert_eq!(folder.metadata().unwrap().mode() & 0o777, 0o700);
         let kept = change(&folder, &choices, &json!({"quiet": true})).unwrap();
-        assert_eq!(
-            kept,
-            json!({"theme": "dark", "quiet": true}).as_object().cloned()
-        );
+        let both = json!({"theme": "dark", "quiet": true});
+        assert_eq!(kept, both.as_object().cloned());
+        assert_eq!(Some(read(&folder, &choices)), kept);
         let file = folder.join(NAME);
         let words = std::fs::read_to_string(&file).unwrap();
         assert_eq!(words, r#"{"theme": "dark", "quiet": true, "version": 1}"#);
         assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        let aside = || -> Vec<_> {
+            let names = std::fs::read_dir(&folder).unwrap();
+            let names = names.map(|entry| entry.unwrap().path());
+            let mut aside: Vec<_> = names.filter(|path| *path != file).collect();
+            aside.sort();
+            aside
+        };
         for odd in [r#"{"version": 2}"#, r#"{"version": true}"#, "[]", "{"] {
             std::fs::write(&file, odd).unwrap();
-            assert!(change(&folder, &choices, &json!({"quiet": true})).is_err());
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), odd);
+            if odd != "[]" {
+                assert!(read(&folder, &choices).is_empty());
+                assert!(!file.exists());
+            }
+            let kept = change(&folder, &choices, &json!({"quiet": true})).unwrap();
+            assert_eq!(kept, json!({"quiet": true}).as_object().cloned());
+            let last = aside().pop().unwrap();
+            assert_eq!(std::fs::read_to_string(last).unwrap(), odd);
         }
-        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(aside().len(), 3, "the newest");
+        // One that others can read stays where it is until something else takes its place.
+        std::fs::write(&file, r#"{"theme": "dark"}"#).unwrap();
         std::fs::set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
-        assert!(read(&folder, &choices).is_err());
+        assert!(read(&folder, &choices).is_empty());
+        assert!(file.exists());
+        let kept = change(&folder, &choices, &json!({"quiet": false})).unwrap();
+        assert_eq!(kept, json!({"quiet": false}).as_object().cloned());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

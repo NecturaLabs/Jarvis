@@ -27,6 +27,7 @@ mod model_log;
 use std::{
     env,
     io::{self, Write as _},
+    os::fd::{AsFd, AsRawFd as _},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     thread::{self, JoinHandle},
@@ -35,7 +36,7 @@ use std::{
 use jarvis_contracts::{Json, LOGS, TEXTS};
 use jarvis_log::{Event, Level, Place};
 use jarvis_settings::{Settings, folders::Folders};
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Value, json};
 
 use crate::{files::Files, line::Line};
@@ -70,7 +71,7 @@ pub struct Labels {
     /// The transcript's.
     pub session: String,
     pub account: String,
-    /// Where the request came from: `web`, `acp` or `ask`.
+    /// Where the request came from: `web` or `ask`.
     pub channel: String,
     /// How it was given: `typed` or `job`.
     pub source: String,
@@ -145,11 +146,12 @@ struct Shared {
     /// What the lines and the names of the files call the program.
     name: String,
     level: u8,
+    keep_days: i64,
     files: Mutex<Files>,
 }
 
 impl LogFiles {
-    /// The files of the program `process` (`print`, `acp`, `web`) in Jarvis's folder `state`. Without
+    /// The files of the program `process` (`print`, `web`) in Jarvis's folder `state`. Without
     /// settings, as when their file cannot be read, the defaults hold.
     ///
     /// Sets the level of the whole program: that of `JARVIS_LOG_LEVEL`, else of the settings.
@@ -175,6 +177,7 @@ impl LogFiles {
         Self(Arc::new(Shared {
             state: state.to_owned(),
             level: rules.level,
+            keep_days: rules.keep_days,
             files: Mutex::new(Files::new(state.join(FOLDER), &name, rules)),
             name,
         }))
@@ -185,6 +188,17 @@ impl LogFiles {
     pub fn place(&self, labels: Labels) -> Place {
         let shared = Arc::clone(&self.0);
         Arc::new(move |line| shared.take(line, &labels))
+    }
+
+    /// Deletes the days in another folder of logs that are too old by the settings, too. It is open, so
+    /// that nobody can put a link in its place.
+    pub fn prune(&self, folder: impl AsFd) {
+        let folder = format!("/proc/self/fd/{}", folder.as_fd().as_raw_fd());
+        files::prune(
+            Path::new(&folder),
+            self.0.keep_days,
+            ZonedDateTime::now().date(),
+        );
     }
 
     /// Moves the model server's log into the log folder once it is large, on a thread of its own. A

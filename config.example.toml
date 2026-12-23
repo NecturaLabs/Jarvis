@@ -83,7 +83,7 @@ browser = false
 # the groups it needs (use_tools), so a call carries fewer tokens ([chat] takes it too).
 tools = "all"
 
-# The same for typed requests (Jarvis Web, ACP), with room for longer written work.
+# The same for typed requests (Jarvis Web), with room for longer written work.
 [chat]
 max_steps = 30
 max_lookups = 0
@@ -108,8 +108,6 @@ browser = true
 tools = "all"
 # How replies are written: "concise", "normal" or "verbose".
 response_format = "concise"
-# Chat conversations kept for /resume; 0 keeps none.
-archive_keep = 50
 # How full the context may be, in percent, before the conversation is compacted.
 auto_compact_percent = 80
 
@@ -438,17 +436,9 @@ memory_max_mib = 1024
 cpu_percent = 100  # 100 is one core
 tasks_max = 256
 
-# `jarvisctl acp`: send an announcement (a reminder) into the newest open T3 Code thread that runs
-# Jarvis, with T3 Code's own `t3` program, so T3 Code shows it at once. t3_provider is that
-# provider's id in T3 Code; empty finds it in T3 Code's settings.
-[acp]
-push_to_t3 = false
-t3_command = "t3"
-t3_provider = ""
-
-# How long Jarvis keeps what it recorded: the audit log, conversations, the chat archive, T3 Code's
-# sessions, shown pictures, typed history, output recordings and wake clips. Older ones are deleted
-# when Jarvis starts. 0 keeps them for ever. Notes, reminders and settings are kept until you remove
+# How long Jarvis keeps what it recorded: the audit log, conversations, the chat archive, shown
+# pictures, typed history, output recordings and wake clips. Older ones are deleted when Jarvis
+# starts. 0 keeps them for ever. Notes, reminders and settings are kept until you remove
 # them.
 # audit_text "full" logs what was said and done in words; "digest" logs only the length and SHA-256.
 [privacy]

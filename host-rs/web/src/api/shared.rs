@@ -6,7 +6,7 @@ use jarvis_contracts::artifacts::{LARGEST, kind};
 use serde_json::{Value, json};
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Content, Halt, POLICY, Said,
+    Answer, Api, Asked, Content, Halt, POLICY, Said,
     artifacts::text,
     files::{Access, UNAVAILABLE, no, shown},
     sign_in::redirect,
@@ -238,7 +238,7 @@ impl Api {
 
     pub(super) fn view_start(&self, asked: &Asked<'_>, provider: Option<&Provider>) -> Answer {
         let (Some(share), Some(provider)) = (self.listed(asked)?, provider) else {
-            return Ok(Said::error(StatusCode::NOT_FOUND, super::sign_in::GONE));
+            return Ok(Said::error(StatusCode::NOT_FOUND, super::NOWHERE));
         };
         let (to, cookie) = self.begin(asked, provider, &format!("{MARK}{}", share.id))?;
         Ok(redirect(to, vec![cookie]))
@@ -254,7 +254,7 @@ impl Api {
     ) -> Answer {
         let before = self.artifacts.close_viewer(asked.cookie(COOKIE));
         let token = before.and_then(|()| self.artifacts.grant(user));
-        let cookie = asked.set_cookie(COOKIE, &token.after_change()?, VIEWER_SECONDS);
+        let cookie = asked.set_cookie(COOKIE, &token?, VIEWER_SECONDS);
         Ok(redirect(format!("{PAGE}{artifact}"), vec![expired, cookie]))
     }
 

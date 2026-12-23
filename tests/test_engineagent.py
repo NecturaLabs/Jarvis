@@ -1,4 +1,4 @@
-"""Requests of the voice, a chat and `jarvisctl -p` worked out by the real Rust engine (ADR 0071).
+"""Requests of the voice and `jarvisctl -p` worked out by the real Rust engine (ADR 0071).
 
 The model is a list of answers. The tools, the audit log and the conversation are the agent's own.
 """
@@ -24,7 +24,7 @@ from jarvis.agent.claims import model_failure
 from jarvis.agent.constants import LOST, NO_ACTION, NO_ENGINE, STOPPED_REPLY, TOO_LONG
 from jarvis.agent.steps import AgentSteps
 from jarvis.audit import AuditLog
-from jarvis.config import EFFORTS, AgentConfig, Config
+from jarvis.config import EFFORTS, AgentConfig, Config, Effort
 from jarvis.longterm.store import MemoryStore
 from jarvis.memory import Turn
 from jarvis.model import Delta, ModelCancelledError, ModelError, StrataModel
@@ -34,7 +34,7 @@ from jarvis.policy import Origin
 from jarvis.secretfile import ensure_api_key
 from jarvis_host import app, modes
 from jarvis_host.app import no_action_operation, strata_key_file
-from jarvis_host.cli import doctor, frontends
+from jarvis_host.cli import doctor
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.router import use_tools_operation
@@ -490,48 +490,29 @@ def test_the_model_reads_the_conversation_as_ever(reader: str) -> None:
 
 @pytest.mark.parametrize("effort", EFFORTS)
 @pytest.mark.parametrize("mode", modes.MODES)
-def test_an_editor_gets_the_same_calls_at_every_effort(
-    effort: str, mode: Mode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_request_makes_the_same_calls_at_every_effort(
+    effort: Effort, mode: Mode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(modes, "current", lambda: mode)
     asked: list[object] = []
     for engine in ("python", "rust"):
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / engine))
         model = Model([called("time_now"), said("It is noon.")])
         _serves(monkeypatch, model)
-        session = _editor(engine, mode)
-        session.set_folder("/srv/tide")
-        session.set_effort(effort)
+        chosen = _config(engine=engine, engine_program=str(PROGRAM), thinking=effort)
+        coding = chosen.coding.voice.model_copy(update={"thinking": effort})
+        chosen = chosen.model_copy(
+            update={"coding": chosen.coding.model_copy(update={"voice": coding})}
+        )
+        units = cast("Any", SimpleNamespace())
+        agent = app.build(chosen, via="ask", session="s1", units=units).agent
 
-        assert session.handle("what time is it?", Hooks(draft=lambda _text: None)) == "It is noon."
+        assert agent.handle("what time is it?", Hooks()) == "It is noon."
 
         same = ("thinking", "max_tokens", "require_tool")
         asked.append([model.asked[0], [{key: more[key] for key in same} for more in model.more]])
-        assert session.history() == [("what time is it?", "It is noon.")]
 
     assert asked[0] == asked[1]
-
-
-def test_an_editor_sees_the_plan_and_goes_on_from_a_kept_conversation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    plans: list[list[tuple[str, str]]] = []
-    model = Model([])
-    _serves(monkeypatch, model)
-    session = _editor("rust", "coding")
-    session.follow_plan(lambda todos: plans.append([(todo.content, todo.status) for todo in todos]))
-    rows = [{"content": "Fix it", "status": "in_progress"}]
-    done = [{"content": "Fix it", "status": "completed"}]
-    plan = [called("todo_write", todos=todos) for todos in (rows, done)]
-    model.answers += [*plan, said("That is all."), said("The test.")]
-
-    assert session.handle("fix it", Hooks()) == "That is all."
-
-    assert plans == [[("Fix it", "in_progress")], [("Fix it", "completed")]]
-    session.save(tmp_path / "kept.json")
-    other = _editor("rust", "coding")
-    assert other.load(tmp_path / "kept.json")
-    assert other.handle("what did you fix?", Hooks()) == "The test."
-    assert "fix it" in _words(model.asked[-1])
 
 
 @pytest.fixture
@@ -731,12 +712,6 @@ def _serves(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
     monkeypatch.setattr(StrataModel, "is_loaded", lambda _server: True)
 
 
-def _editor(engine: str, mode: Mode) -> Any:  # ruff: ignore[any-type] - either kind of session
-    chosen = _config(engine=engine, engine_program=str(PROGRAM))
-    ready = SimpleNamespace(ready=lambda _hooks: (chosen, ""))
-    return frontends.acp_session(chosen, "s1", cast("Any", ready) if mode == "coding" else None)
-
-
 def test_the_engine_answers_only_where_it_is_chosen() -> None:
     assert not isinstance(app.build(_config(engine="python")).agent, EngineAgent)
 
@@ -762,11 +737,9 @@ def test_nobody_answers_for_an_engine_that_cannot_be_used(
     assert doctor.agent_program_check(_config(engine="python")) == ([], [])
 
 
-@pytest.mark.parametrize(
-    ("via", "mode"), [("voice", None), ("cli", None), ("acp", None), ("acp", "coding")]
-)
+@pytest.mark.parametrize("via", ["voice", "cli", "ask"])
 def test_the_model_reads_the_same_from_either_agent(
-    via: str, mode: Mode | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    via: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     models: list[Model] = []
     for engine in ("python", "rust"):
@@ -775,7 +748,7 @@ def test_the_model_reads_the_same_from_either_agent(
         chosen = _config(engine=engine, engine_program=str(PROGRAM))
         models.append(Model([said("Hello.")]))
         _serves(monkeypatch, models[-1])
-        agent = app.build(chosen, via=via, session="s1" if via == "acp" else "", mode=mode).agent
+        agent = app.build(chosen, via=via, session="s1" if via == "ask" else "").agent
         assert agent.handle("who is my dentist", Hooks()) == "Hello."
 
     python, rust = models

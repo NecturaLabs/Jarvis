@@ -30,7 +30,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
     let authority = include_str!("../../../tools-web/tests/authority.crt");
     std::fs::write(file("authorities"), authority).unwrap();
     let tier = json!({"five_hours": null, "week": null});
-    let hello = json!({
+    let mut hello = json!({
         "protocol": crate::link::PROTOCOL,
         "hosts": [], "page": "", "content_security_policy": "", "permissions_policy": "",
         "assets": {}, "connections": 8, "largest_body": 1, "tls": null, "log_level": "INFO",
@@ -56,6 +56,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
             "profile": {"audio": {}, "usual": "", "shown": "", "wait_s": 1.0}, "diagnostics": {"search": ""},
         },
     });
+    hello["accounts"]["local"] = false.into();
     python.write_all(hello.to_string().as_bytes()).unwrap();
     let (link, hello, _) = Link::open(&ours).await.unwrap();
     let link = Arc::new(link);
@@ -84,6 +85,8 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
 async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<StatusCode> {
     let api = Arc::clone(api);
     let call = Call {
+        is_wrong: false,
+        waits: false,
         query: "format=zip&check=1".to_owned(),
         origin: String::new(),
         cookies: None,
@@ -101,6 +104,7 @@ async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<
         abilities: Default::default(),
     };
     let wanted = Wanted {
+        method: "GET",
         path: path.to_owned(),
         secure: true,
         from_page: false,
@@ -124,6 +128,7 @@ async fn an_accounts_page_and_computers_walk_one_folder_at_a_time() {
     let folder =
         std::env::temp_dir().join(format!("jarvis-web-{}", crate::store::token().unwrap()));
     std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(folder.join("u")).unwrap(); // no database can be made there
     let api = serving(&folder).await;
     let (page, computer) = ("/api/download", "/gateway/v1/workspace/download");
     let walking = api.walks.begin("one", Duration::ZERO).unwrap();

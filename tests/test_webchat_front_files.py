@@ -14,7 +14,6 @@ import pytest
 from front_files import (
     CROSS,
     FOLDERS,
-    HANDED_ON,
     NAVIGATE,
     OLD,
     READ,
@@ -88,7 +87,6 @@ LOOKS: list[tuple[str, Step]] = [
     ("do not count", get("/api/files?totals=2", "tester")),
     ("count twice", get("/api/files?totals=1&totals=1", "tester")),
     ("list for a page", get("/api/files?path=nothing", "tester", extra=NAVIGATE)),
-    (HANDED_ON + "a name that is no text", get("/api/files?path=odd", "tester")),
     ("list another's", get("/api/files", "owner")),
     ("list as a stranger", get("/api/files")),
     ("list before the terms", get("/api/files", "second")),
@@ -297,9 +295,8 @@ CHANGES: list[tuple[str, Step]] = [
         for who in ("", "second", "owner", "gone")
     ),
     ("delete for a page", change("delete", {"path": "nothing"}, extra=NAVIGATE)),
-    (HANDED_ON + "no JSON", post("/api/files/create", "{", "tester")),
-    (HANDED_ON + "no object", post("/api/files/save", "[]", "tester")),
-    (HANDED_ON + "half a letter", post("/api/files/create", '{"path": "\\ud800"}', "tester")),
+    ("no JSON", post("/api/files/create", "{", "tester")),
+    ("no object", post("/api/files/save", "[]", "tester")),
     ("the list after it", get("/api/files", "tester")),
     ("the use after it", get("/api/usage", "tester")),
 ]
@@ -308,7 +305,7 @@ CHANGES: list[tuple[str, Step]] = [
 def _all(sides: tuple[Side, Side], steps: list[tuple[str, Step]]) -> None:
     assert len(dict(steps)) == len(steps)
     for name, step in steps:
-        alike_on_both(sides, name, step, handed_on=name.startswith(HANDED_ON))
+        alike_on_both(sides, name, step)
 
 
 def test_every_look_at_the_files_is_the_same_on_both(sides: tuple[Side, Side]) -> None:
@@ -376,13 +373,13 @@ def test_files_without_a_workspace_are_refused_alike(sides: tuple[Side, Side]) -
         assert side.site.chat.sandbox is not None
         cast("Workspaces", side.site.chat.sandbox.workspaces).mounted = False
     steps = [step for step in EACH if step[0] != "save" and step[0] != "rename"]
-    said = [alike_on_both(sides, name, step, handed_on=False) for name, step in steps]
+    said = [alike_on_both(sides, name, step) for name, step in steps]
     assert sum(" 503 " in reply for reply in said) == 5
     for side in sides:
         side.site.chat.sandbox = None
     # The program knows by now that there are workspaces: this one is just gone.
     steps = [step for step in steps if "nothing" not in step[0]]
-    said = [alike_on_both(sides, name, step, handed_on=False) for name, step in steps]
+    said = [alike_on_both(sides, name, step) for name, step in steps]
     assert all(" 404 " in reply for reply in said)
 
 
@@ -390,7 +387,7 @@ def test_a_server_without_workspaces_says_so(tmp_path: Path) -> None:
     with both(tmp_path) as sides:
         for name, step in EACH:
             if name not in {"save", "rename"}:
-                reply = alike_on_both(sides, name, step, handed_on=False)
+                reply = alike_on_both(sides, name, step)
                 assert " 404 " in reply
 
 
@@ -403,12 +400,12 @@ def test_a_file_changes_only_while_nothing_else_of_the_account_runs(
         for side in sides:
             held.enter_context(side.site.chat.workspace_change(side.kept["tester profile"]))
         for name, step in changes:
-            assert " 409 " in alike_on_both(sides, f"busy: {name}", step, handed_on=False)
+            assert " 409 " in alike_on_both(sides, f"busy: {name}", step)
         look = get("/api/file?path=edit.txt", "tester")
-        assert " 200 " in alike_on_both(sides, "a look", look, handed_on=False)
+        assert " 200 " in alike_on_both(sides, "a look", look)
     assert [below(files_of(side)) for side in sides] == before
     for name, step in changes:
-        assert " 200 " in alike_on_both(sides, name, step, handed_on=False)
+        assert " 200 " in alike_on_both(sides, name, step)
     for side in sides:
         assert not side.site.chat.holds(side.kept["tester profile"])
 
@@ -438,6 +435,14 @@ def test_the_workspace_is_kept_until_a_change_is_made(tmp_path: Path) -> None:
         assert not side.site.chat.holds(profile)
 
 
+def test_a_name_that_is_no_text_is_listed_with_a_mark_in_it(sides: tuple[Side, Side]) -> None:
+    """A page cannot ask for the file either way: Python's half of a letter is in no address."""
+    python, rust = (words(side, get("/api/files?path=odd", "tester")) for side in sides)
+    assert "\\udcff.txt" in python
+    assert rust == python.replace("\\udcff", "\\ufffd")
+    assert not sides[1].handed_on
+
+
 def test_a_folder_of_any_depth_is_deleted_whole(sides: tuple[Side, Side]) -> None:
     for side in sides:
         folder = os.open(files_of(side), os.O_RDONLY)
@@ -448,7 +453,7 @@ def test_a_folder_of_any_depth_is_deleted_whole(sides: tuple[Side, Side]) -> Non
             folder = below
         os.close(folder)
     delete = change("delete", {"path": "d", "recursive": True})
-    assert " 200 " in alike_on_both(sides, "delete", delete, handed_on=True)
+    assert " 200 " in alike_on_both(sides, "delete", delete)
     assert not any((files_of(side) / "d").exists() for side in sides)
 
 
@@ -503,7 +508,7 @@ def test_the_hour_has_a_limit_on_both(
         ("use", get("/api/usage", "tester")),
         ("the owner", get("/api/download?path=notes.txt", "owner")),
     ]
-    said = {name: alike_on_both(sides, name, step, handed_on=False) for name, step in steps}
+    said = {name: alike_on_both(sides, name, step) for name, step in steps}
     limited = {name for name, reply in said.items() if " 429 " in reply}
     assert limited == {"ask for much", "take much", "read much", "create much", "save much"}
 
@@ -512,11 +517,11 @@ def test_a_large_body_is_read_for_an_account_alone(sides: tuple[Side, Side]) -> 
     large = {"path": "made", "content": "x" * MAX_BODY}
     for who, status in (("", " 401 "), ("second", " 403 ")):  # who has not accepted the terms
         create = change("create", large, who)
-        assert status in alike_on_both(sides, f"create as {who}", create, handed_on=True)
+        assert status in alike_on_both(sides, f"create as {who}", create)
     for side in sides:
         maintenance.switch(side.site.root, closed=True)
     create = change("create", large)
-    assert " 503 " in alike_on_both(sides, "create while closed", create, handed_on=True)
+    assert " 503 " in alike_on_both(sides, "create while closed", create)
     for side in sides:
         maintenance.switch(side.site.root, closed=False)
     for name, most in (("save", MAX_EDIT_BODY), ("create", MAX_DOCUMENT_BODY)):
@@ -526,7 +531,7 @@ def test_a_large_body_is_read_for_an_account_alone(sides: tuple[Side, Side]) -> 
         def over(side: Side, step: Step = step, head: str = head) -> str:
             return re.sub(r"Content-Type: [^\r]+\r\nContent-Length: \d+\r\n", head, step(side))
 
-        assert " 400 " in alike_on_both(sides, f"too large to {name}", over, handed_on=True)
+        assert " 400 " in alike_on_both(sides, f"too large to {name}", over)
 
 
 def _opened(side: Side, step: Step) -> tuple[socket.socket, bytes]:
@@ -620,8 +625,8 @@ def test_neither_follows_a_workspace_that_became_a_link(sides: tuple[Side, Side]
     ]
     outside = [below(files_of(side).parent / "moved Sub") for side in sides]
     for name, step in steps:
-        assert " 200 " not in alike_on_both(sides, name, step, handed_on=False)
+        assert " 200 " not in alike_on_both(sides, name, step)
     gone = change("delete", {"path": "drop", "recursive": True})
-    alike_on_both(sides, "delete the link", gone, handed_on=False)
+    alike_on_both(sides, "delete the link", gone)
     assert [below(files_of(side).parent / "moved Sub") for side in sides] == outside
     assert all((files_of(side).parent / "moved drop" / "a.txt").exists() for side in sides)

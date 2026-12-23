@@ -3,7 +3,7 @@
 //! `jarvis/transcript.py` that writes.
 //!
 //! A transcript is a file of JSON lines, each naming the one before it. The Python server writes in
-//! the same files, and compresses one that was quiet for long: that one is restored first.
+//! the same files. One that was quiet for long is compressed, and restored before it is written to.
 
 use std::{
     fs::{File, TryLockError},
@@ -21,8 +21,11 @@ use jarvis_secrets::{masked, masked_value, typed::TYPED};
 use jarvis_system::inside::Inside;
 use jarvis_tools_web::service::json as read_json;
 use jiff::Timestamp;
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat};
-use ruzstd::decoding::StreamingDecoder;
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat};
+use ruzstd::{
+    decoding::StreamingDecoder,
+    encoding::{CompressionLevel, compress_to_vec},
+};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -291,9 +294,7 @@ impl Transcript {
         let session = &self.session;
         let access = OFlags::RDWR | OFlags::CREATE;
         // The first lock is for the moment a file takes the place of another, the second as ever.
-        let lock = format!(".{session}.lock");
-        let lock = self.folder.file_with(&lock, access, PRIVATE)?;
-        hold(&lock, self.patience)?;
+        let _lock = self.lock()?;
         self.restore(MOST_RESTORED)?;
         let name = format!("{session}.{TRANSCRIPT}");
         let access = access | OFlags::APPEND;
@@ -318,6 +319,54 @@ impl Transcript {
         serde_json::to_writer(&mut whole, &line)?;
         whole.push(b'\n');
         Ok(file.write_all(&whole)?)
+    }
+
+    /// Puts a compressed transcript back, ready for the next request of its chat.
+    pub fn thaw(&self) -> anyhow::Result<()> {
+        let _lock = self.lock()?;
+        self.restore(MOST_RESTORED)
+    }
+
+    /// Compresses the transcript when nobody changed it since `quiet`. Whether it did: it is as it was
+    /// after an error, and when somebody writes to it meanwhile.
+    pub fn freeze(&self, quiet: SystemTime) -> anyhow::Result<bool> {
+        let name = format!("{}.{TRANSCRIPT}", self.session);
+        let cold = format!("{}.{COLD}", self.session);
+        let mut file = self.folder.file(&name, OFlags::RDONLY)?;
+        let (before, about) = (fstat(&file)?, file.metadata()?);
+        if !about.is_file() || about.modified()? > quiet || about.len() > MOST_RESTORED {
+            return Ok(false);
+        }
+        let mut whole = Vec::new();
+        file.read_to_end(&mut whole)?;
+        let packed = compress_to_vec(&whole[..], CompressionLevel::Fastest);
+        // The original goes, so what takes its place has to be the same.
+        let read =
+            StreamingDecoder::new(&packed[..]).map_err(|error| anyhow::anyhow!("{error}"))?;
+        let mut again = Vec::with_capacity(whole.len());
+        read.take(whole.len() as u64 + 1).read_to_end(&mut again)?;
+        ensure!(again == whole, "it would not come back as it was");
+        // That took a while. Whoever writes goes first, and the next time is soon enough for this.
+        let _lock = self.lock()?;
+        let now = self.folder.info(name.as_str())?;
+        let is_same = |one: &Stat, other: &Stat| {
+            (one.st_dev, one.st_ino, one.st_size) == (other.st_dev, other.st_ino, other.st_size)
+                && (one.st_mtime, one.st_mtime_nsec) == (other.st_mtime, other.st_mtime_nsec)
+        };
+        if !is_same(&before, &now) {
+            return Ok(false);
+        }
+        put(&self.folder, &cold, &mut &packed[..], MOST_RESTORED)?;
+        self.folder.remove(&*name)?;
+        Ok(true)
+    }
+
+    /// For the moment a file takes the place of another.
+    fn lock(&self) -> anyhow::Result<File> {
+        let lock = format!(".{}.lock", self.session);
+        let lock = (self.folder).file_with(&lock, OFlags::RDWR | OFlags::CREATE, PRIVATE)?;
+        hold(&lock, self.patience)?;
+        Ok(lock)
     }
 
     /// Puts a compressed transcript back as it was.
@@ -515,6 +564,7 @@ mod tests {
     use std::{
         fs,
         os::unix::fs::{PermissionsExt as _, symlink},
+        sync::atomic::{AtomicBool, Ordering},
     };
 
     use jarvis_secrets::typed::typed;
@@ -852,6 +902,87 @@ mod tests {
             anyhow::Ok(())
         });
         assert_eq!(lines.collect::<Result<Vec<_>, _>>()?.len(), 80);
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_transcript_is_compressed_and_comes_back_for_the_next_line() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        let transcript = place.transcript()?;
+        assert!(transcript.freeze(SystemTime::now()).is_err());
+        transcript.request(&"herons ".repeat(1000), &[])?;
+        transcript.reply("words", Duration::ZERO)?;
+        let whole = fs::read(place.file(TRANSCRIPT))?;
+        let written = fs::metadata(place.file(TRANSCRIPT))?.modified()?;
+        assert!(!transcript.freeze(written - Duration::from_secs(1))?);
+        assert!(!place.file(COLD).exists());
+        assert!(transcript.freeze(written)?);
+        assert!(!place.file(TRANSCRIPT).exists());
+        let about = fs::metadata(place.file(COLD))?;
+        assert!(about.len() * 5 < whole.len() as u64);
+        assert_eq!(about.permissions().mode() & 0o777, 0o600);
+        transcript.thaw()?;
+        assert_eq!(fs::read(place.file(TRANSCRIPT))?, whole);
+        assert!(!place.file(COLD).exists());
+        transcript.thaw()?; // there is nothing to do
+        assert!(transcript.freeze(SystemTime::now())?);
+        transcript.reply("more", Duration::ZERO)?;
+        let kept = fs::read(place.file(TRANSCRIPT))?;
+        assert!(kept.starts_with(&whole) && kept.len() > whole.len());
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_no_transcript_is_not_compressed() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        let transcript = place.transcript()?;
+        let away = place.profile.path().join("away");
+        fs::write(&away, "kept")?;
+        symlink(&away, place.file(TRANSCRIPT))?;
+        assert!(transcript.freeze(SystemTime::now()).is_err());
+        assert_eq!(fs::read_to_string(&away)?, "kept");
+        fs::remove_file(place.file(TRANSCRIPT))?;
+        mknodat(CWD, place.file(TRANSCRIPT), FileType::Fifo, PRIVATE, 0)?;
+        assert!(!transcript.freeze(SystemTime::now()).unwrap_or_default());
+        fs::remove_file(place.file(TRANSCRIPT))?;
+        // It could not be restored again.
+        File::create(place.file(TRANSCRIPT))?.set_len(MOST_RESTORED + 1)?;
+        assert!(!transcript.freeze(SystemTime::now())?);
+        assert!(place.file(TRANSCRIPT).exists() && !place.file(COLD).exists());
+        Ok(())
+    }
+
+    /// Nothing that is written while it is compressed may be lost.
+    #[test]
+    fn every_line_stays_when_it_is_compressed_all_the_while() -> anyhow::Result<()> {
+        let place = Place::new()?;
+        let is_done = AtomicBool::new(false);
+        let frozen = thread::scope(|scope| {
+            let freezer = scope.spawn(|| {
+                let transcript = place.transcript()?;
+                let mut frozen = 0;
+                while !is_done.load(Ordering::Relaxed) {
+                    frozen += usize::from(transcript.freeze(SystemTime::now()).unwrap_or(false));
+                }
+                anyhow::Ok(frozen)
+            });
+            // A busy computer may keep one waiting for long.
+            let transcript = Transcript {
+                patience: PATIENCE * 30,
+                ..place.transcript()?
+            };
+            let written = (0..300).try_for_each(|number| {
+                thread::sleep(Duration::from_micros(number % 7 * 300));
+                transcript.reply("words", Duration::ZERO)
+            });
+            is_done.store(true, Ordering::Relaxed);
+            written?;
+            freezer.join().map_err(|_| anyhow::anyhow!("panicked"))?
+        })?;
+        assert!(frozen > 0);
+        place.transcript()?.thaw()?;
+        let kept = fs::read_to_string(place.file(TRANSCRIPT))?;
+        assert_eq!(kept.lines().count(), 300);
         Ok(())
     }
 

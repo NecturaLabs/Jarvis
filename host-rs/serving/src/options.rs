@@ -41,6 +41,8 @@ pub struct Options {
     pub page: String,
     pub discord: Option<PathBuf>,
     pub google: Option<PathBuf>,
+    /// Each account has a workspace, in which its requests are answered.
+    pub has_workspaces: bool,
     pub spotify: bool,
     /// How many requests may use the model at once.
     pub slots: i64,
@@ -142,6 +144,9 @@ impl Options {
         if origin != loopback && (origin.starts_with("http:") || is_local) {
             return Err(wrong("http_origin", &[("origin", &loopback)]));
         }
+        if is_local && page.is_some() {
+            return Err(wrong("local_page", &[]));
+        }
         let certificate = match files {
             (Some(_), None) | (None, Some(_)) => return Err(wrong("both_tls", &[])),
             (Some(_), Some(_)) if asked.has("--https") => return Err(wrong("one_tls", &[])),
@@ -166,6 +171,7 @@ impl Options {
             page: page.unwrap_or_default(),
             discord,
             google,
+            has_workspaces: is_isolated,
             spotify: asked.has("--spotify"),
             slots,
             certificate,
@@ -248,6 +254,7 @@ mod tests {
     #[test]
     fn numbers_and_certificates_are_checked() {
         for more in [
+            "--page https://page.test",
             "--port 0",
             "--port 65536",
             "--port 1e3",

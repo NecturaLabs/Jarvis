@@ -125,7 +125,7 @@ fn remove(folder: &Inside, name: &[u8]) -> bool {
         .info(name)
         .is_ok_and(|about| FileType::from_raw_mode(about.st_mode) == FileType::Directory);
     if is_folder {
-        remove_all(folder, name, DEEPEST, WAIT, |_, wait| Ok(wait)).is_ok()
+        remove_all(folder, name, WAIT, |_, wait| Ok(wait)).is_ok()
     } else {
         folder.remove(name).is_ok()
     }

@@ -27,7 +27,7 @@ use tokio::{
 use super::{NO_CALL, TEXTS, failure, messages::put_messages, words::request_words};
 use crate::{
     api::{
-        Answer, Api, Content, Halt, LARGEST_BODY, Pieces, Said,
+        Answer, Api, Content, Halt, Pieces, Said,
         known::{Known, all, can_be_read, length_in_python, nests_deeper},
     },
     door::Wanted,
@@ -345,22 +345,19 @@ impl Api {
         request: &str,
     ) -> (Answer, String) {
         let Some(call) = &wanted.call else {
-            return (Err(Halt::HandOn), String::new());
+            return (Err(Halt::misplaced()), String::new());
         };
         let (caller, warned) = match self.admitted(&call.bearer, request).await {
-            Some(Ok(admitted)) => admitted,
-            Some(Err((said, account))) => return (Ok(said), account),
-            None => return (Err(Halt::HandOn), String::new()),
+            Ok(Ok(admitted)) => admitted,
+            Ok(Err((said, account))) => return (Ok(said), account),
+            Err(halt) => return (Err(halt), String::new()),
         };
         let account = caller.computer.profile.clone();
         let read = Call::read(&body, self.usage.limits.reply_tokens);
-        let is_large = body.len() > LARGEST_BODY;
         drop(body); // what goes on is a copy, and its place is free for another
         let call = match read {
-            Err(_) if is_large => return (Ok(no_call(&caller)), account),
-            // What this program cannot read may still be JSON to Python.
-            Err(_) => return (Err(Halt::HandOn), account),
-            Ok(None) => return (Ok(no_call(&caller)), account),
+            Err(_) | Ok(None) => return (Ok(no_call(&caller)), account),
+            // A test stands in for the model, in Python.
             Ok(Some(_)) if self.model.is_none() => return (Err(Halt::HandOn), account),
             Ok(Some(call)) => call,
         };
@@ -386,10 +383,10 @@ impl Api {
         self: &Arc<Self>,
         bearer: &str,
         request: &str,
-    ) -> Option<Admitted> {
+    ) -> Result<Admitted, Halt> {
         let (api, bearer, request) = (Arc::clone(self), bearer.to_owned(), request.to_owned());
-        let admitted = spawn_blocking(move || api.admit(&bearer, &request));
-        admitted.await.ok()?.ok()
+        let admitted = spawn_blocking(move || api.admit(&bearer, &request)).await??;
+        Ok(admitted)
     }
 
     fn admit(&self, bearer: &str, request: &str) -> anyhow::Result<Admitted> {

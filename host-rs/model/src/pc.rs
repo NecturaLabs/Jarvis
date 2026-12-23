@@ -1,4 +1,4 @@
-//! The model server as the requests of this PC ask it: `jarvisctl -p`, `jarvisctl acp`, and later the
+//! The model server as the requests of this PC ask it: `jarvisctl -p`, and later the
 //! voice. What `strata_model` of `jarvis_host/app.py` makes, and what `StrataModel` of
 //! `jarvis/model.py` does for a request.
 //!

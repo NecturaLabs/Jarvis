@@ -81,6 +81,7 @@
     "terms_first": "Accept the terms of use first."
   },
   "chats": {
+    "not_renamed": "Jarvis couldn't rename that chat.",
     "invalid": "Invalid chat.",
     "missing": "This chat could not be found.",
     "title": "Use a title of 1 to {most} characters.",
@@ -168,6 +169,7 @@
     "upload_large": "This file is too large (50 MB limit)."
   },
   "gateway": {
+    "no_handshake": "Use the native chat WebSocket.",
     "sign_in": "Sign in again with jarvis login.",
     "revoked": "This account no longer has access. Ask the owner, then run jarvis login.",
     "terms": "Accept the terms of use in the web chat first, then try again.",
@@ -397,6 +399,8 @@
     "no_progress": "System check: your last {count} model calls made nothing new: no call you had not made before worked, and your todo list did not change. No more look-ups or actions now. Say plainly what is done, what is left and why you stopped."
   },
   "accounts": {
+    "not_saved": "Could not save your settings. Try again.",
+    "local": "Access management is unavailable in local preview.",
     "link_other": "Choose another available sign-in method.",
     "terms_changed": "The terms changed. Reload the page to read them.",
     "account_changed": "Another account is signed in now. Reload the page.",

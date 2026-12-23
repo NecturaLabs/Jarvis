@@ -51,31 +51,25 @@ def quiet_libraries() -> None:
     logging.getLogger("quic").setLevel(logging.ERROR)  # it warns of each bad packet anybody sends
 
 
-def setup_logging(
-    process: str = "", *, stderr: Literal["level", "warnings", "none"] = "level"
-) -> None:
+def setup_logging(process: str = "", *, stderr: Literal["level", "warnings"] = "level") -> None:
     """Log to standard error (the journal for the services) and, for `process`, to the log files.
 
     The level is the config's `logging.level`, or `JARVIS_LOG_LEVEL`; INFO by default. Measurements
-    and timings are DEBUG. With a `process` name (`run`, `chat`, `acp`, `ask`), every record at that
-    level also goes to a JSON line in `<state>/logs/<local date>/` (`jarvis.logfiles`), labelled
-    with the request it was made in. `stderr` says what reaches standard error: the records at the
-    level, only the warnings (`jarvisctl -p` keeps its terminal quiet) or none (the chat window
-    draws on the terminal).
+    and timings are DEBUG. With a `process` name (`run`, `print`), every record at that level
+    also goes to a JSON line in `<state>/logs/<local date>/` (`jarvis.logfiles`), labelled with the
+    request it was made in. `stderr` says what reaches standard error: the records at the level, or
+    only the warnings (`jarvisctl -p` keeps its terminal quiet).
     """
     settings = _log_settings()
     name = os.environ.get("JARVIS_LOG_LEVEL", "").strip().upper()
     named = logging.getLevelNamesMapping()
     level = named.get(name) or named[settings.level.upper()]
-    if stderr != "none":
-        logging.basicConfig()
-        for handler in logging.getLogger().handlers:
-            if type(handler) is logging.StreamHandler:
-                handler.setFormatter(PlainFormatter())
-        if stderr == "warnings":
-            for handler in logging.getLogger().handlers:
-                if type(handler) is logging.StreamHandler:
-                    handler.setLevel(max(level, logging.WARNING))
+    logging.basicConfig()
+    for handler in logging.getLogger().handlers:
+        if type(handler) is logging.StreamHandler:
+            handler.setFormatter(PlainFormatter())
+            if stderr == "warnings":
+                handler.setLevel(max(level, logging.WARNING))
     logging.getLogger().setLevel(level)
     if name and name not in named:
         log.warning("%s", contract.TEXTS["log_files"]["no_level"].format(name=name))

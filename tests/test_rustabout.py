@@ -153,7 +153,7 @@ def test_the_program_is_sent_only_the_sections_it_tells_of(
     ops.read({"file": "config"})
 
     (_, _, about), (_, _, read) = program.asked
-    told = {"persona", "audio", "strata", "model", "boundaries", "shell", "files", "acp", "privacy"}
+    told = {"persona", "audio", "strata", "model", "boundaries", "shell", "files", "privacy"}
     assert about["here"]["settings"].keys() == told | {"data_dir"}
     assert about["here"]["files"] == read
     assert "settings" not in read

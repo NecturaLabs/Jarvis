@@ -67,7 +67,7 @@ enum Ended {
 /// The reply began and did not end.
 pub const CUT: &str = "reply-cut";
 
-/// Answers one request, or lets the Python server answer it.
+/// Answers one request.
 pub async fn serve(
     request: &request::Parts,
     mut body: impl Body,
@@ -78,7 +78,17 @@ pub async fn serve(
     let under_way = door.enter().await;
     let mut told = Told::new(via);
     let most = door.largest_body(request.method == Method::POST, request.uri.path());
-    if let Some(head) = head::as_http1(request) {
+    let is_too_large = match head::length(request) {
+        Some(length) => length > most as u64,
+        // No answer needs a body of unsaid length: it is measured as it is dropped.
+        None => request.method == Method::POST && drain(&mut body, most).await > most,
+    };
+    if is_too_large {
+        // By its length alone, whatever else is wrong with it.
+        told.refused("too-large");
+        let refused = ReplyHead::empty(StatusCode::PAYLOAD_TOO_LARGE);
+        answer.head(refused, true).await?;
+    } else if let Some(head) = head::as_http1(request) {
         let mut body = Replayed {
             first: Bytes::new(),
             rest: &mut body,
@@ -107,7 +117,7 @@ pub async fn serve(
         answer.head(refused, true).await?;
     }
     drop((told, under_way));
-    drain(body, most).await;
+    drain(&mut body, most).await;
     Ok(())
 }
 
@@ -127,7 +137,7 @@ impl<B: Body> Body for Replayed<'_, B> {
     }
 }
 
-/// The answer of this program, if it has one. What it read of the body stays there to be handed on.
+/// The answer of this program. What it read of the body stays there for one that is handed on.
 async fn answer_here(
     head: &[u8],
     body: &mut Replayed<'_, impl Body>,
@@ -135,8 +145,10 @@ async fn answer_here(
     door: &Door,
     told: &mut Told,
 ) -> io::Result<Answered> {
-    let Look::Own(wanted) = door.look(head) else {
-        return Ok(Answered::HandOn);
+    let wanted = match door.look(head) {
+        Look::Own(wanted) => wanted,
+        Look::Say(wanted, short) => return Ok(Answered::Reply(door.short(&wanted, short, told))),
+        Look::More => return Ok(Answered::Failed), // it is always whole
     };
     if let Some((_, length)) = wanted.body() {
         let mut place = match door.takes(&wanted, length, told).await {
@@ -157,8 +169,13 @@ async fn answer_here(
         match gathered {
             Gathered::NoRoom => {} // answered above
             Gathered::Whole => {}
-            Gathered::Short => return Ok(Answered::HandOn),
-            Gathered::Slow => return Ok(Answered::Reply(door.too_slow(&wanted, told))),
+            Gathered::Slow => return Ok(Answered::Reply(door.not_whole(&wanted, true, told))),
+            Gathered::Short => {
+                // It is not as long as the request said: no answer, as HTTP/3 has it.
+                told.refused("malformed");
+                client.cut(Fault::Client);
+                return Err(io::ErrorKind::InvalidData.into());
+            }
         }
     }
     let answer = door.answer(&wanted, body.first.clone(), told);
@@ -184,7 +201,7 @@ async fn gather(
     let mut read = BytesMut::new();
     let gathered = loop {
         if read.len() >= length {
-            // More than was said is the client's mistake, for `pass_on` to refuse.
+            // More than was said is the client's mistake.
             break if read.len() == length {
                 Gathered::Whole
             } else {
@@ -204,13 +221,15 @@ async fn gather(
 
 /// Reads and drops what is left of a body once its answer is sent. Some clients send all of it
 /// before they read the answer, and take a stream that ends before that for a failure.
-async fn drain(mut body: impl Body, most: usize) {
+/// Returns how much it dropped: no more than a piece past `most`.
+async fn drain(body: &mut impl Body, most: usize) -> usize {
     let mut dropped = 0;
     while dropped <= most
         && let Ok(Ok(Some(piece))) = timeout(PAUSE, body.next()).await
     {
         dropped += piece.len();
     }
+    dropped
 }
 
 /// Returns whether nothing was missing.
@@ -289,12 +308,6 @@ async fn pass_on(
     door: &Door,
     told: &mut Told,
 ) -> io::Result<()> {
-    if length.is_some_and(|length| length > most as u64) {
-        // By its length alone: the Python server may refuse the head for another reason first.
-        told.refused("too-large");
-        let refused = ReplyHead::empty(StatusCode::PAYLOAD_TOO_LARGE);
-        return answer.head(refused, true).await;
-    }
     let Ok(server) = door.hand_on(told).await else {
         let failed = ReplyHead::empty(StatusCode::BAD_GATEWAY);
         return answer.head(failed, true).await;
@@ -563,9 +576,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_rest_of_a_body_is_dropped_up_to_a_size_and_a_pause() {
         let began = tokio::time::Instant::now();
-        drain(Endless(Duration::from_secs(1)), 1000).await;
+        drain(&mut Endless(Duration::from_secs(1)), 1000).await;
         assert_eq!(began.elapsed().as_secs(), 11);
-        drain(Endless(PAUSE * 2), 1000).await;
+        drain(&mut Endless(PAUSE * 2), 1000).await;
         assert_eq!(began.elapsed().as_secs(), 11 + PAUSE.as_secs());
     }
 

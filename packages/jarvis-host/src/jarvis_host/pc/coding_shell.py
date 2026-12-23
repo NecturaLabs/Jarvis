@@ -1,6 +1,6 @@
 """`run_command`: run a shell command in a project folder, in a sandbox, for coding work.
 
-Offered only in coding mode (the chat and T3 Code, ADR 0033), so the model can do what a
+Offered only in coding mode (ADR 0033), so the model can do what a
 developer does at a terminal: `git`, `bun`, tests, linters, a build. Each command runs once, as
 the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope `pc_shell` uses
 (`systemd-run --user --scope` with memory, CPU, task and run-time limits, behind `setpriv
@@ -18,7 +18,7 @@ the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope
   worktree inside the project, or with a new `.git/commondir`;
 - it reaches the network, so `bun add` and `git clone` work, but connects only to TCP ports 53, 80
   and 443 (Landlock, applied by the system's `python3` before the command starts), so it cannot
-  open a TCP connection to this PC's own services on other ports (T3 Code, a browser's debugging
+  open a TCP connection to this PC's own services on other ports (a browser's debugging
   port, a model server); it cannot reach other processes' abstract sockets or signal them
   either. The fence is by port, not by address: the home network and the tailnet are reachable
   on those three ports, which the web tools refuse. A kernel without Landlock's network rules
@@ -340,7 +340,7 @@ class CodingShell:
     def _summary(args: dict[str, Any]) -> str:
         """Word the action for an uncertain outcome: the command as written, the folder by name.
 
-        It is offered only where questions are read, not heard (the chat, a coding app), so the
+        It is offered only where questions are read, not heard (the chat), so the
         command is not spelled out as `pc_shell`'s spoken question is.
         """
         folder = Path(str(args.get("folder", "")))

@@ -205,7 +205,7 @@ impl Api {
         request: &str,
     ) -> (Answer, String) {
         let Some(call) = &wanted.call else {
-            return (Err(Halt::HandOn), String::new());
+            return (Err(Halt::misplaced()), String::new());
         };
         // One client can ask for many at once, and each takes threads until the account's place is
         // looked at.
@@ -237,7 +237,7 @@ impl Api {
     ) -> Result<Result<String, (Said, String)>, Halt> {
         let (api, bearer, request) = (Arc::clone(self), bearer.to_owned(), request.to_owned());
         let known = spawn_blocking(move || api.known(&bearer, &request)).await;
-        let known = known.map_err(|_| Halt::HandOn)??;
+        let known = known??;
         Ok(known.map(|computer| computer.profile))
     }
 
@@ -263,10 +263,7 @@ impl Api {
                 None => Ok(user.profile),
             })
         });
-        known
-            .await
-            .map_err(|_| Halt::HandOn)?
-            .map_err(|error: anyhow::Error| error.into())
+        known.await?.map_err(|error: anyhow::Error| error.into())
     }
 
     /// Nothing, or the answer to who may no longer have what `account` asked for.
@@ -299,6 +296,14 @@ impl Api {
         matches!(who, Ok(Some(who)) if who == account)
     }
 
+    /// What a computer is told that asks for speech where there is no voice.
+    pub(in crate::api) fn without_voice(&self) -> Option<Said> {
+        let speech = self.speech.as_ref();
+        let has_voice = speech.is_some_and(|speech| speech.has_voice());
+        let words = TEXTS.at("no_voice").words();
+        (!has_voice).then(|| Said::error(StatusCode::NOT_FOUND, words))
+    }
+
     async fn spoken(
         self: &Arc<Self>,
         pass: &Pass,
@@ -306,16 +311,12 @@ impl Api {
         request: &str,
         account: &str,
     ) -> Answer {
-        // What is not a plain object is for the Python server to refuse.
-        let body: Map<String, Value> = serde_json::from_slice(body).map_err(|_| Halt::HandOn)?;
-        if !self
-            .speech
-            .as_ref()
-            .is_some_and(|speech| speech.has_voice())
-        {
-            let words = TEXTS.at("no_voice").words();
-            return Ok(Said::error(StatusCode::NOT_FOUND, words));
+        if let Some(said) = self.without_voice() {
+            return Ok(said);
         }
+        let Ok(body) = serde_json::from_slice::<Map<String, Value>>(body) else {
+            return Ok(crate::api::unreadable(SPEECH));
+        };
         let words = |name: &str| body.get(name).and_then(Value::as_str).unwrap_or_default();
         let text = words("text");
         if strip(text).is_empty() || text.chars().count() > LONGEST_TEXT {

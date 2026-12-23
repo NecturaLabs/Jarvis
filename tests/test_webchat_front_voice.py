@@ -431,8 +431,6 @@ def test_what_a_computer_asks_of_voice_is_answered_the_same(
     statuses: list[str] = []
     for who in ("nobody", "second", "tester"):
         statuses += [_alike(pairs, *one[:2], who, one[2]).split()[1] for one in asked]
-    refused = [head for head in pairs[1].side.handed_on if VOICE.encode() in head]
-    assert len(refused) == 2 * 9  # without a sign-in or the terms their bodies are not read here
     assert statuses[-len(asked) :] == ["200", "200", "404", *["200"] * 4, *["400"] * 5]
     assert pairs[1].spoken == pairs[0].spoken
 
@@ -462,7 +460,7 @@ def test_what_a_computer_asks_of_voice_is_answered_the_same(
     (tmp_path / "data" / "voices" / "kokoro").rmdir()
     assert " 404 " in _alike(pairs, "POST", VOICE, "tester", hello)
     assert " 404 " in _alike(pairs, "POST", VOICE, "tester", {})
-    assert len(pairs[1].side.handed_on) == len(refused)
+    assert not pairs[1].side.handed_on
     large = {"text": "\u00e9" * 3000}  # escaped, it is more than such a request may be
     assert " 404 " in _alike(pairs, "POST", VOICE, "tester", large)
 

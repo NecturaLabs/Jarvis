@@ -150,7 +150,6 @@
     {"front": "voice", "channel": "voice", "off": [], "has": ["spotify_play", "weather", "pc_volume", "pc_watch", "stay_quiet", "sing", "use_tools", "no_action"], "lacks": ["todo_write", "show_image", "run_command", "site_manage"]},
     {"front": "ask", "channel": "voice", "off": ["routed", "spotify"], "has": ["weather", "pc_volume", "stay_quiet", "no_action"], "lacks": ["sing", "media_download", "use_tools", "spotify_play"]},
     {"front": "speech-test", "channel": "voice", "off": [], "has": ["pc_volume", "schedule_add"], "lacks": ["sing", "media_download"]},
-    {"front": "acp", "channel": "chat", "off": ["keeps", "browser"], "has": ["pc_volume", "todo_write", "artifact_create", "run_command", "think_harder"], "lacks": ["sing", "show_image", "image_search", "stop_command", "browser_open", "stay_quiet"]},
     {"front": "web", "channel": "chat", "off": ["coding_shell", "acts", "pdf"], "has": ["create_document", "site_manage", "run_command", "time_now", "browser_open", "read_file", "artifact_create"], "lacks": ["redact_pdf", "browser_act", "pc_volume", "schedule_add", "sing", "stop_command"]},
     {"front": null, "channel": "chat", "off": ["listen_to_pc"], "has": ["show_image", "media_download", "todo_write", "sing", "run_command"], "lacks": ["pc_audio_listen", "site_manage", "create_document", "stay_quiet"]}
   ]

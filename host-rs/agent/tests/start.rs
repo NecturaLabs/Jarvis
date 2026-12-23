@@ -39,7 +39,6 @@ fn the_engine_is_given_what_the_settings_say() {
     assert!(start["abilities"].get("status").is_none());
     let said = start["instructions"]["system"].as_str().unwrap();
     assert!(said.contains("\nToday is Friday, 2 January 2026.\n"));
-    assert!(said.contains("<data origin=\"client\">/a&lt;b</data>"));
 
     let home = Home::new("[agent]\ntools = \"routed\"\n");
     let start = home.start("fr");

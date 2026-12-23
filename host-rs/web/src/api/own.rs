@@ -50,7 +50,7 @@ impl Api {
             "name": user.map(|user| &user.name),
             "avatar": user.map_or("", |user| &user.avatar),
             "owner": user.is_some_and(|user| user.owner),
-            "local": false,
+            "local": self.access.is_local,
             "login": {"discord": self.discord.is_some(), "google": self.google.is_some()},
             "sandbox": can["sandbox"],
             "speech": self.speech.is_some(),
@@ -60,12 +60,14 @@ impl Api {
             "consented": consented,
         });
         if let Some(user) = member {
-            me["preferences"] = self.settings(user)?.into();
+            me["preferences"] = self.settings(user).into();
             me["context_window"] = can["context_window"].clone();
             me["file_rename"] = can["sandbox"].clone();
             me["file_edit"] = can["sandbox"].clone();
             me["spotify"] = can["spotify"].clone();
-            me["linked_signins"] = self.access.providers(&user.profile)?.into();
+            if !self.access.is_local {
+                me["linked_signins"] = self.access.providers(&user.profile)?.into();
+            }
             if let Some(run) = self.life.run_of(&user.profile, None) {
                 me["run"] = run.feed.info();
             }
@@ -76,9 +78,11 @@ impl Api {
         if let Some(user) = member.filter(|_| opens) {
             me["chats"] = self.chats_of(user)?;
             me["assistant"] = can["assistant"].clone();
-            me["usage"] = self.usage_of(&user.profile)?;
+            if !self.access.is_local {
+                me["usage"] = self.usage_of(&user.profile)?;
+            }
             if let Some(chat) = query.first("chat") {
-                let chat = self.chat_of(asked, user, chat, query.is("paged", "1"))?;
+                let chat = self.chat_of(user, chat, query.is("paged", "1"))?;
                 me["active"] = chat.unwrap_or_default();
             }
         }
@@ -112,9 +116,13 @@ impl Api {
         }
         let chosen = asked.body.get("preferences").unwrap_or(&Value::Null);
         let folder = self.chats.profiles.join(&user.profile);
-        Ok(match settings::change(&folder, &self.settings, chosen)? {
-            Some(kept) => Said::json(StatusCode::OK, &json!({"preferences": kept})),
-            None => Said::error(StatusCode::BAD_REQUEST, TEXTS.at("unknown_setting").words()),
+        Ok(match settings::change(&folder, &self.settings, chosen) {
+            Ok(Some(kept)) => Said::json(StatusCode::OK, &json!({"preferences": kept})),
+            Ok(None) => Said::error(StatusCode::BAD_REQUEST, TEXTS.at("unknown_setting").words()),
+            Err(_) => Said::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                TEXTS.at("not_saved").words(),
+            ),
         })
     }
 
@@ -123,7 +131,7 @@ impl Api {
         if asked.call.query == "status=1" {
             page["status"] = self.status()?;
             page["subject"] = subject(user).into();
-            page["preferences"] = self.settings(user)?.into();
+            page["preferences"] = self.settings(user).into();
             // A page left open asks for nothing else.
             return self.with_cookie(asked, Said::json(StatusCode::OK, &page));
         }
@@ -201,7 +209,7 @@ impl Api {
             return Ok(Said::error(StatusCode::NOT_FOUND, words));
         }
         let devices = self.devices_of(asked, user);
-        let devices = super::AfterChange::after_change(devices)?;
+        let devices = devices?;
         Ok(Said::json(StatusCode::OK, &devices))
     }
 }

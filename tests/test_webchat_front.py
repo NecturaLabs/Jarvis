@@ -14,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -26,25 +27,28 @@ from waiting import wait_until
 
 from jarvis import logfiles
 from jarvis.config import Config, ModelConfig
+from jarvis.config_tools import ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
 from jarvis_host.cli import doctor
 from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import front, maintenance, server
+from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontError, FrontServer
 from jarvis_host.webchat.pagefiles import ASSETS
+from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.server import MAX_BODY, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
 
-SITE = "https://chat.example.test"
-PAGE = "https://page.example.test"
-HOST = "Host: chat.example.test\r\n"
+SITE = "https://localhost"
+HOST = "Host: localhost\r\n"
 JSON = "Content-Type: application/json\r\n"
 CONSENT = json.dumps({"version": TERMS_VERSION})
+LEFT = "/spotify/start"  # what the program leaves to the Python server while `spotify = "python"`
 
 
 def _site(root: Path, port: int = 0) -> Site:
@@ -56,7 +60,9 @@ def _site(root: Path, port: int = 0) -> Site:
         "k",
         transport=httpx.MockTransport(respond),
     )
-    return Site(SITE, root, ChatService(model), loopback=f"http://127.0.0.1:{port}", page=PAGE)
+    spotify = SpotifyLink("a client", AuthStore(root / "a.sqlite3"), ToolsConfig(spotify="python"))
+    loopback = f"http://127.0.0.1:{port}"
+    return Site(SITE, root, ChatService(model), loopback=loopback, spotify=spotify)
 
 
 @contextmanager
@@ -110,7 +116,6 @@ def _post(path: str, body: str = CONSENT, origin: str = SITE, extra: str = "") -
 REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "status": (f"GET /api/status HTTP/1.1\r\n{HOST}\r\n",),
     "status with a query": (f"GET /api/status?x=1 HTTP/1.1\r\n{HOST}\r\n",),
-    "a file for the page itself": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {PAGE}\r\n\r\n",),
     "a file for another origin": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {SITE}\r\n\r\n",),
     "a file over loopback": ("GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n",),
     "a sign-in's return": (f"GET /?link=failed HTTP/1.1\r\n{HOST}\r\n",),
@@ -118,25 +123,18 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "a file asked in pieces": ("GE", "T /mark.svg HT", f"TP/1.1\r\n{HOST}", "\r\n"),
     "a file, then no more": (f"GET /mark.svg HTTP/1.1\r\n{HOST}\r\n", None),
     "another host": ("GET / HTTP/1.1\r\nHost: evil.example.test\r\n\r\n",),
-    "a space after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test \r\n\r\n",),
-    "a tab after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test\t\r\n\r\n",),
-    "a space and a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test \n\r\n\r\n",),
-    "a header after a line feed": (
-        "GET /mark.svg HTTP/1.1\r\nHost: chat.example.test\t\nX-A: 1\r\n\r\n",
-    ),
-    "two spaces before the host": ("GET /mark.svg HTTP/1.1\r\nHost:  chat.example.test\r\n\r\n",),
-    "a space after the page": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {PAGE} \r\n\r\n",),
+    "a space after the host": ("GET /mark.svg HTTP/1.1\r\nHost: localhost \r\n\r\n",),
+    "a tab after the host": ("GET /mark.svg HTTP/1.1\r\nHost: localhost\t\r\n\r\n",),
+    "a space and a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: localhost \n\r\n\r\n",),
+    "a header after a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: localhost\t\nX-A: 1\r\n\r\n",),
+    "two spaces before the host": ("GET /mark.svg HTTP/1.1\r\nHost:  localhost\r\n\r\n",),
     "no host": ("GET / HTTP/1.1\r\n\r\n",),
     "two hosts": (f"GET / HTTP/1.1\r\n{HOST}{HOST}\r\n",),
     "a host of another case": ("GET / HTTP/1.1\r\nHost: CHAT.example.test\r\n\r\n",),
-    "lowercase header names": ("GET /mark.svg HTTP/1.1\r\nhost: chat.example.test\r\n\r\n",),
+    "lowercase header names": ("GET /mark.svg HTTP/1.1\r\nhost: localhost\r\n\r\n",),
     "head": (f"HEAD / HTTP/1.1\r\n{HOST}\r\n",),
     "put": (f"PUT / HTTP/1.1\r\n{HOST}\r\n",),
     "lowercase method": (f"get / HTTP/1.1\r\n{HOST}\r\n",),
-    "options of the page": (
-        f"OPTIONS /api/me HTTP/1.1\r\n{HOST}Origin: {PAGE}\r\n",
-        "Access-Control-Request-Method: POST\r\n\r\n",
-    ),
     "options of another": (f"OPTIONS /api/me HTTP/1.1\r\n{HOST}Origin: {SITE}\r\n\r\n",),
     "http 1.0": (f"GET /mark.svg HTTP/1.0\r\n{HOST}\r\n",),
     "http 0.9": ("GET /mark.svg\r\n",),
@@ -148,7 +146,7 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "nothing": ("", None),
     "half a request line": ("GET /mark.s", None),
     "half a head": (f"GET /mark.svg HTTP/1.1\r\n{HOST}", None),
-    "line ends of one byte": ("GET /mark.svg HTTP/1.1\nHost: chat.example.test\n\n", None),
+    "line ends of one byte": ("GET /mark.svg HTTP/1.1\nHost: localhost\n\n", None),
     "two slashes": (f"GET //mark.svg HTTP/1.1\r\n{HOST}\r\n",),
     "a whole address": (f"GET {SITE}/mark.svg HTTP/1.1\r\n{HOST}\r\n",),
     "a path up": (f"GET /../server.py HTTP/1.1\r\n{HOST}\r\n",),
@@ -156,7 +154,7 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "an unknown page": (f"GET /nothing HTTP/1.1\r\n{HOST}\r\n",),
     "a folded header": (f"GET / HTTP/1.1\r\n{HOST}X-A: 1\r\n 2\r\n\r\n",),
     "a header without a name": (f"GET / HTTP/1.1\r\n{HOST}: 1\r\n\r\n",),
-    "a space before a colon": ("GET / HTTP/1.1\r\nHost : chat.example.test\r\n\r\n",),
+    "a space before a colon": ("GET / HTTP/1.1\r\nHost : localhost\r\n\r\n",),
     "many headers": (f"GET / HTTP/1.1\r\n{HOST}{'X-A: 1\r\n' * 90}\r\n",),
     "too many headers": (f"GET / HTTP/1.1\r\n{HOST}{'X-A: 1\r\n' * 100}\r\n",),
     "a long address": (f"GET /?{'a' * 60_000} HTTP/1.1\r\n{HOST}\r\n",),
@@ -177,6 +175,36 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "an unknown action": (_post("/api/nothing"),),
 }
 
+# What each gets from the program where Python words it otherwise or is less strict. Zero is no
+# answer: the head never ended.
+OWN_WORDS = {
+    "a space after the host": 200,
+    "a tab after the host": 200,
+    "a space and a line feed": 400,
+    "a header after a line feed": 400,
+    "head": 501,
+    "put": 501,
+    "lowercase method": 400,
+    "http 0.9": 400,
+    "http 2.0": 505,
+    "no version number": 505,
+    "words": 400,
+    "bytes": 400,
+    "an empty line": 400,
+    "half a head": 0,
+    "line ends of one byte": 400,
+    "two slashes": 404,
+    "a whole address": 400,
+    "a folded header": 400,
+    "a header without a name": 400,
+    "a space before a colon": 400,
+    "expecting to go on": 200,  # nothing is to come, so nobody is told to go on
+    "too many headers": 431,
+    "a long address": 431,
+    "a long header": 431,
+    "an unknown action": 404,
+}
+
 
 def _seen(port: int, name: str) -> bytes:
     pieces = [
@@ -195,13 +223,22 @@ def test_every_request_gets_the_same_bytes_from_both(tmp_path: Path) -> None:
         ports = python.server_address[1], rust.server_address[1]
         for name in REQUESTS:
             # In order: a later request sees what an earlier one changed.
-            assert _seen(ports[1], name) == _seen(ports[0], name), name
+            ours, theirs = _seen(ports[1], name), _seen(ports[0], name)
+            if name not in OWN_WORDS:
+                assert ours == theirs, name
+                continue
+            assert ours != theirs, name
+            assert ours.startswith(f"HTTP/1.1 {OWN_WORDS[name]} ".encode() * bool(ours)), name
+            assert bool(ours) == bool(OWN_WORDS[name]), name
         for path in ASSETS:
             ours, theirs = (_get(port, path) for port in reversed(ports))
             assert ours == theirs, path
             assert ours.startswith(b"HTTP/1.1 200 OK\r\n")
-    kept = [sorted(p.relative_to(root).as_posix() for p in root.rglob("*")) for root in roots]
-    assert kept[0] == kept[1]
+    kept = [{p.relative_to(root).as_posix() for p in root.rglob("*")} for root in roots]
+    # The program makes the site's stores at its start, not at their first use.
+    stores = ("artifacts", "devices", "sites", "usage")
+    assert kept[1] - kept[0] == {f"{name}.sqlite3" for name in stores}
+    assert kept[0] <= kept[1]
     for root in roots:
         with closing(sqlite3.connect(root / "consent.sqlite3")) as db:
             rows = db.execute("SELECT version FROM consent").fetchall()
@@ -218,6 +255,25 @@ def test_a_request_without_a_version_ends_without_an_answer_or_an_error(
 
 
 @needs_program
+@pytest.mark.parametrize(
+    ("origin", "page"),
+    [
+        ("https://chat.example.test", ""),
+        ("http://127.0.0.1.example.test", ""),
+        ("http://192.168.1.2:8765", ""),
+        (SITE, "https://page.example.test"),
+    ],
+)
+def test_the_program_starts_no_site_without_accounts_that_others_can_reach(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, origin: str, page: str
+) -> None:
+    site = replace(_site(tmp_path), origin=origin, page=page)
+    with pytest.raises(FrontError):
+        front.serve_http(program(), 0, site)
+    assert "Jarvis Web's program listens" not in caplog.text
+
+
+@needs_program
 def test_many_who_ask_for_the_status_cost_one_answer(
     rust: FrontServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -227,12 +283,12 @@ def test_many_who_ask_for_the_status_cost_one_answer(
         assert not closed
         asked.append(time.monotonic())
         time.sleep(0.2)
-        return {"line": chat.line("")["running"]}
+        return {"line": chat.line("")}
 
     monkeypatch.setattr(front, "public_status", slow)
     with ThreadPoolExecutor(24) as pool:
         replies = list(pool.map(_get, [rust.port] * 24))
-    assert all(reply.endswith(b'{"line": 0}') for reply in replies)
+    assert all(b'"running": 0' in reply for reply in replies)
     assert len(asked) <= 4
 
 
@@ -247,7 +303,7 @@ def test_the_status_says_when_only_the_owner_is_served(rust: FrontServer, tmp_pa
 
 
 @needs_program
-def test_a_status_the_program_was_not_told_comes_from_the_python_server(
+def test_a_status_the_program_was_not_told_ends_without_an_answer(
     rust: FrontServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(_chat: ChatService, *, closed: bool) -> dict[str, object]:
@@ -256,7 +312,7 @@ def test_a_status_the_program_was_not_told_comes_from_the_python_server(
 
     monkeypatch.setattr(front, "public_status", broken)
     monkeypatch.setattr(threading, "excepthook", lambda _args: None)
-    assert b'"online": true' in _get(rust.port)
+    assert _get(rust.port) == b""
 
 
 @needs_program
@@ -322,7 +378,7 @@ def test_a_program_that_no_socket_can_be_made_for_is_given_up(
 
 
 @needs_program
-def test_a_status_without_a_thread_to_tell_it_is_still_answered(
+def test_a_status_without_a_thread_to_tell_it_keeps_nobody_waiting(
     rust: FrontServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     start = threading.Thread.start
@@ -332,9 +388,11 @@ def test_a_status_without_a_thread_to_tell_it_is_still_answered(
             raise RuntimeError
         start(thread)
 
-    monkeypatch.setattr(threading.Thread, "start", none_left)
-    for _ in range(2):
-        assert b'"online": true' in _get(rust.port)
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", none_left)
+        for _ in range(2):
+            assert _get(rust.port) == b""
+    assert b'"online": true' in _get(rust.port)
 
 
 @needs_program
@@ -349,7 +407,7 @@ def test_no_program_started_meanwhile_gets_a_request(
         take(self, request, client)
 
     monkeypatch.setattr(Server, "process_request", note)
-    _get(rust.port, "/api/me")
+    _get(rust.port, LEFT)
     assert kept == [False]
 
 
@@ -369,8 +427,8 @@ def test_a_request_has_one_id_in_the_program_and_behind_it(
         _serving(tmp_path, rust=True) as running,
     ):
         port = running.server_address[1]
-        _exchange(port, _post("/api/consent"))
-        _exchange(port, _post("/api/consent", extra=f"Jarvis-Request: {page}\r\n"))
+        _get(port, LEFT)
+        _exchange(port, f"GET {LEFT} HTTP/1.1\r\n{HOST}Jarvis-Request: {page}\r\n\r\n")
         _get(port, "/mark.svg")
         assert wait_until(lambda: len(told("front.request.ended")) == 3)
 
@@ -407,7 +465,7 @@ def test_a_reply_that_breaks_off_is_a_failure_in_the_programs_line(
     monkeypatch.setattr(server, "Handler", Broken)
     monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
     with caplog.at_level(logging.DEBUG), _serving(tmp_path, rust=True) as running:
-        assert _get(running.server_address[1], "/api/me") == reply  # as it came
+        assert _get(running.server_address[1], LEFT) == reply  # as it came
         assert wait_until(lambda: "front.request.ended" in caplog.text)
 
     said = [json.loads(line) for line in caplog.text.splitlines()]
@@ -468,7 +526,7 @@ def test_a_reply_already_written_still_arrives_after_a_stop(
     with _serving(tmp_path, rust=True) as running:
         port = running.server_address[1]
         with socket.create_connection(("127.0.0.1", port), timeout=8) as client:
-            client.sendall(b"GET /big HTTP/1.1\r\n\r\n")
+            client.sendall(f"GET {LEFT} HTTP/1.1\r\n{HOST}\r\n".encode())
             assert written.wait(5)
             threading.Thread(target=running.shutdown, daemon=True).start()
             time.sleep(0.2)
@@ -610,7 +668,7 @@ def test_a_request_that_came_without_its_socket_ends_nothing(
         return said, sockets, flags, address
 
     monkeypatch.setattr(front.socket, "recv_fds", none_left)
-    replies = [_get(rust.port, "/api/me") for _ in range(3)]
+    replies = [_get(rust.port, LEFT) for _ in range(3)]
     assert lost
     assert replies.count(b"") == 1
-    assert sum(b"terms" in reply for reply in replies) == 2
+    assert sum(b"Spotify" in reply for reply in replies) == 2

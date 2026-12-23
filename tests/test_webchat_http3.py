@@ -32,12 +32,14 @@ from aioquic.quic.events import StreamReset
 from front_program import needs_program, program
 
 from jarvis.config import ModelConfig
+from jarvis.config_tools import ToolsConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat import front, server, transport, workspace_api
 from jarvis_host.webchat.auth import AuthStore, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.gateway import Exchange
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
+from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import (
@@ -583,9 +585,9 @@ def test_past_64_http3_connections_the_next_is_turned_to_tcp(tmp_path: Path) -> 
 
 
 def test_a_request_the_server_drops_is_a_bad_gateway(
-    h3_server: tuple[Secure, Path, str], monkeypatch: pytest.MonkeyPatch
+    replies_server: tuple[Secure, Path, _Replies], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    srv, cert, origin = h3_server
+    srv, cert, _ = replies_server
 
     def drop(_self: Server, request: socket.socket, _address: tuple[str, int]) -> None:
         request.close()
@@ -593,8 +595,8 @@ def test_a_request_the_server_drops_is_a_bad_gateway(
     monkeypatch.setattr(Server, "process_request", drop)
     context = ssl.create_default_context(cafile=str(cert))
     with httpx.Client(http2=True, verify=context, trust_env=False) as client:
-        assert client.get(f"{origin}/api/me").status_code == 502
-    headers, _ = asyncio.run(_h3_call(srv.port, cert, "GET", "/api/me"))
+        assert client.get(f"{srv.site.origin}{LEFT}").status_code == 502
+    headers, _ = asyncio.run(_h3_call(srv.port, cert, "GET", LEFT))
     assert headers[":status"] == "502"
 
 
@@ -934,6 +936,9 @@ H3_BIG = 6 * 1024 * 1024
 HELD_AT_MOST = 4 * 1024 * 1024
 
 
+LEFT = "/spotify/start"
+
+
 class _Replies:
     """What the handler behind `replies_server` has done."""
 
@@ -955,7 +960,7 @@ def replies_server(
         protocol_version = "HTTP/1.1"
 
         def do_GET(self) -> None:
-            kind, _, size = self.path[1:].partition("/")
+            kind, _, size = self.path.partition("?")[2].partition("/")
             self.connection.settimeout(30)
             self.send_response_only(200)
             self.send_header("Connection", "close")
@@ -996,7 +1001,10 @@ def replies_server(
 
     monkeypatch.setattr(server, "Handler", _Bodies)
     cert, key = ensure_self_signed_cert(tmp_path / "tls")
-    site = Site("", tmp_path, ChatService(_model()))
+    # With this setting the program leaves Spotify to the Python server, and nothing else.
+    store = AuthStore(tmp_path / "access.sqlite3")
+    spotify = SpotifyLink("a client", store, ToolsConfig(spotify="python"))
+    site = Site("", tmp_path, ChatService(_model()), spotify=spotify)
     with serve(site, cert, key) as srv:
         yield srv, cert, replies
 
@@ -1101,7 +1109,7 @@ def test_http2_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
     replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
     srv, cert, replies = replies_server
-    client = _H2Client(srv.port, cert, f"/big/{BIG}")
+    client = _H2Client(srv.port, cert, f"{LEFT}?big/{BIG}")
     with client.sock:
         client.stall(replies)
         assert client.reset_code is None
@@ -1115,7 +1123,7 @@ def test_http2_slow_stream_leaves_another_stream_on_the_connection_alone(
     replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
     srv, cert, replies = replies_server
-    client = _H2Client(srv.port, cert, f"/big/{BIG}")
+    client = _H2Client(srv.port, cert, f"{LEFT}?big/{BIG}")
     with client.sock:
         client.stall(replies)
         client.conn.increment_flow_control_window(2**20)
@@ -1125,7 +1133,7 @@ def test_http2_slow_stream_leaves_another_stream_on_the_connection_alone(
                 (b":method", b"GET"),
                 (b":scheme", b"https"),
                 (b":authority", f"127.0.0.1:{srv.port}".encode()),
-                (b":path", b"/drip"),
+                (b":path", f"{LEFT}?drip".encode()),
             ],
             end_stream=True,
         )
@@ -1141,12 +1149,12 @@ def test_http2_slow_stream_leaves_another_stream_on_the_connection_alone(
     assert bytes(other) == b"hello" * 9
 
 
-@pytest.mark.parametrize("path", ["/chunked", "/short"])
+@pytest.mark.parametrize("path", ["chunked", "short"])
 def test_http2_resets_a_reply_cut_short(
     replies_server: tuple[Secure, Path, _Replies], path: str
 ) -> None:
     srv, cert, _replies = replies_server
-    client = _H2Client(srv.port, cert, path)
+    client = _H2Client(srv.port, cert, f"{LEFT}?{path}")
     with client.sock:
         client.holding = False
         client.read_until_over()
@@ -1158,7 +1166,7 @@ def test_http2_abort_mid_body_leaves_nothing_waiting(
     replies_server: tuple[Secure, Path, _Replies], how: str
 ) -> None:
     srv, cert, replies = replies_server
-    client = _H2Client(srv.port, cert, f"/big/{BIG}")
+    client = _H2Client(srv.port, cert, f"{LEFT}?big/{BIG}")
     with client.sock:
         client.stall(replies)
         assert client.reset_code is None
@@ -1177,7 +1185,7 @@ def test_http2_connection_stays_while_a_reply_is_still_being_sent(
 ) -> None:
     monkeypatch.setattr(transport, "TCP_IDLE_S", 0.5)
     srv, cert, _replies = replies_server
-    client = _H2Client(srv.port, cert, "/drip")
+    client = _H2Client(srv.port, cert, f"{LEFT}?drip")
     with client.sock:
         client.read_until_over()
     assert (client.body, client.ended) == (45, True)
@@ -1255,7 +1263,7 @@ def test_http3_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
             assert isinstance(client, _HeldH3Client)
             client.held = []
             download = asyncio.create_task(
-                client.request("GET", f"127.0.0.1:{srv.port}", f"/big/{H3_BIG}")
+                client.request("GET", f"127.0.0.1:{srv.port}", f"{LEFT}?big/{H3_BIG}")
             )
             await _h3_stall(replies)
             assert replies.written < HELD_AT_MOST
@@ -1267,7 +1275,7 @@ def test_http3_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
     assert len(body) == H3_BIG
 
 
-@pytest.mark.parametrize("path", ["/chunked", "/short"])
+@pytest.mark.parametrize("path", ["chunked", "short"])
 def test_http3_resets_a_reply_cut_short(
     replies_server: tuple[Secure, Path, _Replies], path: str
 ) -> None:
@@ -1276,13 +1284,13 @@ def test_http3_resets_a_reply_cut_short(
     async def exercise() -> dict[str, str]:
         async with _h3_connect(srv.port, cert) as client:
             assert isinstance(client, _HeldH3Client)
-            headers, _ = await client.request("GET", f"127.0.0.1:{srv.port}", path)
+            headers, _ = await client.request("GET", f"127.0.0.1:{srv.port}", f"{LEFT}?{path}")
             return headers
 
     assert asyncio.run(exercise()) == {":reset": str(int(ErrorCode.H3_INTERNAL_ERROR))}
 
 
-@pytest.mark.parametrize("path", ["/line", "/mute"])
+@pytest.mark.parametrize("path", ["line", "mute"])
 def test_http3_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
     replies_server: tuple[Secure, Path, _Replies], path: str
 ) -> None:
@@ -1291,7 +1299,9 @@ def test_http3_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
     async def exercise() -> None:
         async with _h3_connect(srv.port, cert) as client:
             assert isinstance(client, _HeldH3Client)
-            call = asyncio.create_task(client.request("GET", f"127.0.0.1:{srv.port}", path))
+            call = asyncio.create_task(
+                client.request("GET", f"127.0.0.1:{srv.port}", f"{LEFT}?{path}")
+            )
             assert await asyncio.to_thread(replies.waiting.wait, 3)
             assert not await asyncio.to_thread(replies.released.wait, 0.4)
             client.cancel_download()
@@ -1301,12 +1311,12 @@ def test_http3_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("path", ["/line", "/mute"])
+@pytest.mark.parametrize("path", ["line", "mute"])
 def test_http2_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
     replies_server: tuple[Secure, Path, _Replies], path: str
 ) -> None:
     srv, cert, replies = replies_server
-    client = _H2Client(srv.port, cert, path)
+    client = _H2Client(srv.port, cert, f"{LEFT}?{path}")
     with client.sock:
         assert replies.waiting.wait(3)
         assert not replies.released.wait(0.4)
@@ -1325,7 +1335,7 @@ def test_http3_cancelled_download_leaves_nothing_waiting(
             assert isinstance(client, _HeldH3Client)
             client.held = []
             download = asyncio.create_task(
-                client.request("GET", f"127.0.0.1:{srv.port}", f"/big/{H3_BIG}")
+                client.request("GET", f"127.0.0.1:{srv.port}", f"{LEFT}?big/{H3_BIG}")
             )
             await _h3_stall(replies)
             assert not replies.released.is_set()

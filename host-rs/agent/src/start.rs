@@ -107,13 +107,12 @@ fn cut(tool: &Operation, reply_tokens: u64) -> String {
 }
 
 impl Setup {
-    /// The prompt with the notes that follow it, for a conversation about `folder`, when there is
-    /// one. What changes most comes last, so the server reads as little as it can again.
-    pub fn instructions(&self, place: &Place, today: Date, folder: &str) -> String {
+    /// The prompt with the notes that follow it. What changes most comes last, so the server reads
+    /// as little as it can again.
+    pub fn instructions(&self, place: &Place, today: Date) -> String {
         let state = Path::new(&place.state);
         let said = [
             notes::day(today),
-            notes::folder(folder),
             notes::voice(&self.values["audio"]),
             notes::style(&state.join("persona.json")),
             notes::details(&self.values["owner"]),
