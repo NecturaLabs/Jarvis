@@ -15,7 +15,7 @@ from jarvis.operations import Result
 from jarvis_host import owner, persona
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.persona import PersonaStore
-from jarvis_host.rustmemory import ask
+from jarvis_host.rustmemory import ENDED, ask
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,7 +42,7 @@ class RustPersonaStore(PersonaStore):
             args,
             self._path,
             person=self._person,
-            stopped="the request ended first, so the style was not changed",
+            stopped=ENDED["style"],
             words=words,
         )
 
@@ -53,7 +53,7 @@ class RustPersonaStore(PersonaStore):
         if done is None:
             return super()._change(args, request)
         if not done:
-            return uncertain("the way you talk may or may not have been changed")
+            return uncertain("style")
         return Result(done["text"], ok=done["ok"])
 
 
@@ -81,7 +81,7 @@ class RustOwnerDetails(OwnerDetails):
             args,
             self._path,
             person=person,
-            stopped="the request ended first, so the details were not changed",
+            stopped=ENDED["details"],
         )
 
     @override
@@ -93,7 +93,7 @@ class RustOwnerDetails(OwnerDetails):
         if done is None:
             return super()._change(args)
         if not done:
-            return uncertain(f"the {self._person}'s details may or may not have been saved")
+            return uncertain("details", person=self._person)
         return Result(done["text"], ok=done["ok"])
 
 

@@ -4,9 +4,11 @@
 mod home;
 
 use std::{
+    env,
     fs::{self, Permissions},
     os::unix::fs::PermissionsExt as _,
-    path::Path,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -19,6 +21,7 @@ use jarvis_agent::{
 };
 use jarvis_gate::Request;
 use jarvis_operations::{Channel, Front, Operation};
+use jarvis_records::{new_session, transcript::Transcript};
 use jarvis_services::Mode;
 use serde_json::{Value, json};
 
@@ -33,6 +36,10 @@ struct Chat {
 
 impl Chat {
     fn new(settings: &str) -> Self {
+        Self::in_session(settings, "a")
+    }
+
+    fn in_session(settings: &str, session: &str) -> Self {
         let home = Home::new(settings);
         let wire = Arc::new(Nowhere::default());
         let mut desk = home.desk(wire.clone());
@@ -41,7 +48,7 @@ impl Chat {
         let setup = Setup::of(front, mode, false, &values, &home.place, "1.2.3").unwrap();
         desk.offered = setup.tools.iter().map(|tool| tool.name.clone()).collect();
         Self {
-            groups: groups::all(&desk.values, &desk.place, "a"),
+            groups: groups::all(&desk.values, &desk.place, session),
             tools: setup.tools,
             _home: home,
             desk,
@@ -308,4 +315,266 @@ fn a_file_of_reminders_that_was_damaged_is_told_of_once_it_is_known() {
     let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     let first = kept["jobs"][0]["text"].as_str().unwrap();
     assert!(first.contains("were damaged"), "{kept}");
+}
+
+/// A request heard in PC audio, one of a schedule and one that PC audio played beside.
+fn not_the_users() -> [Moment; 3] {
+    let no = Request::default;
+    [
+        Request {
+            foreign: true,
+            delegated: true,
+            ..no()
+        },
+        Request {
+            scheduled: true,
+            ..no()
+        },
+        Request {
+            foreign: true,
+            ..no()
+        },
+    ]
+    .map(moment)
+}
+
+#[test]
+fn a_memory_is_kept_found_corrected_and_forgotten() {
+    let chat = Chat::new("");
+    let now = users();
+    let call = |tool, args| chat.call(tool, args, &now).unwrap();
+    let nothing = call("memory_search", json!({"query": "tea"}));
+    assert!(nothing.text.contains("holds nothing yet"));
+    assert!(now.once.knows("empty-memory"));
+    let kept = call(
+        "memory_save",
+        json!({"text": "The kettle is blue.", "topics": ["tea"]}),
+    );
+    assert!(
+        kept.is_ok && kept.text.starts_with("Memory [1] kept"),
+        "{kept:?}"
+    );
+    assert!(!now.once.knows("empty-memory"));
+    let found = call("memory_search", json!({"query": "kettle"}));
+    assert!(found.text.contains("The kettle is blue."), "{found:?}");
+    let close = call("memory_save", json!({"text": "The kettle is very blue."}));
+    assert!(!close.is_ok && !close.is_uncertain, "{close:?}");
+    let green = json!({"text": "The kettle is green.", "replaces": 1});
+    let bound = chat.asked("memory_save", &green, &now, |group, asked| {
+        group.prepare(asked)
+    });
+    let bound = bound.unwrap();
+    assert_eq!(bound["was"], "The kettle is blue.");
+    // Another front corrected it meanwhile, so the call is for words that are gone.
+    call(
+        "memory_save",
+        json!({"text": "The kettle is red.", "replaces": 1}),
+    );
+    let late = chat.asked("memory_save", &green, &now, |group, asked| {
+        let args = &bound;
+        group.run(&Asked { args, ..*asked })
+    });
+    let late = late.unwrap();
+    assert!(
+        !late.is_ok && late.text.contains("changed since this was asked"),
+        "{late:?}"
+    );
+    let gone = call("memory_forget", json!({"id": 1}));
+    assert_eq!(gone.text, "Memory [1] is forgotten. Say so in a few words.");
+}
+
+#[test]
+fn only_what_the_user_asks_for_now_reaches_what_is_kept() {
+    let chat = Chat::new("");
+    let calls = [
+        ("memory_save", json!({"text": "The kettle is blue."})),
+        ("memory_search", json!({"query": "kettle"})),
+        ("memory_forget", json!({"id": 1})),
+        ("remember", json!({"note": "Be brief."})),
+        ("set_persona", json!({"style": "like a pirate"})),
+        ("set_owner_details", json!({"name": "Robin"})),
+        ("search_transcripts", json!({"query": "kettle"})),
+    ];
+    for now in not_the_users() {
+        for (tool, args) in &calls {
+            let refused = chat.call(tool, args.clone(), &now).unwrap_err();
+            assert_eq!(refused.how, How::Refused, "{tool}: {}", refused.why);
+        }
+    }
+    let near = moment(Request {
+        overlap: true,
+        ..Request::default()
+    });
+    let refused = chat.call("set_persona", json!({"style": "like a pirate"}), &near);
+    assert_eq!(refused.unwrap_err().how, How::Refused);
+    let place = &chat.desk.place;
+    let state = Path::new(&place.state);
+    for file in ["memory.sqlite", "notes.json", "persona.json"] {
+        assert!(!state.join(file).exists(), "{file}");
+    }
+    assert!(
+        !fs::read_to_string(chat.desk.place.settings_file())
+            .unwrap()
+            .contains("Robin")
+    );
+
+    // In the sandbox it counts as the user's own, and what it leaves is marked.
+    let [mut heard, ..] = not_the_users();
+    heard.is_contained = true;
+    chat.call("remember", json!({"note": "Be brief."}), &heard)
+        .unwrap();
+    let kept = fs::read_to_string(state.join("notes.json")).unwrap();
+    assert!(kept.contains("\"heard\""), "{kept}");
+}
+
+#[test]
+fn what_stays_is_serious_beside_the_words_of_others() {
+    let chat = Chat::new("");
+    let calls = [
+        ("memory_save", json!({"text": "a"}), true),
+        ("memory_forget", json!({"id": 1}), true),
+        ("remember", json!({"note": "a"}), true),
+        ("set_owner_details", json!({"name": "a"}), true),
+        ("set_persona", json!({"style": "a"}), false),
+        ("memory_search", json!({}), false),
+        ("search_transcripts", json!({"query": "a"}), false),
+    ];
+    for (tool, args, is_serious) in calls {
+        let is = |now: &Moment| !chat.facts(tool, args.clone(), now).serious.is_empty();
+        assert!(!is(&users()), "{tool}");
+        assert_eq!(is(&read("web")), is_serious, "{tool}");
+        assert_eq!(is(&read("file")), is_serious, "{tool}");
+    }
+    // It comes back as the words of others.
+    let text = json!({"text": "The kettle is blue."});
+    chat.call("memory_save", text, &read("web")).unwrap();
+    let found = chat.call("memory_search", json!({}), &users()).unwrap();
+    assert_eq!(found.origin, "transcript");
+    let refused = chat.call(
+        "memory_save",
+        json!({"text": "A.", "replaces": 7}),
+        &users(),
+    );
+    assert_eq!(refused.unwrap_err().how, How::Failed);
+}
+
+#[test]
+fn notes_a_style_and_details_are_kept_for_later_requests() {
+    let chat = Chat::new("");
+    let call = |tool, args, now: &Moment| chat.call(tool, args, now);
+    let noted = call("remember", json!({"note": "Be brief."}), &users()).unwrap();
+    assert!(
+        noted.text.contains("They are now numbered: 1. Be brief."),
+        "{noted:?}"
+    );
+    let bound = json!({"remove": 1});
+    let bound = chat.asked("remember", &bound, &users(), |group, asked| {
+        group.prepare(asked)
+    });
+    assert_eq!(bound.unwrap()["drops"], json!(["Be brief."]));
+
+    let styled = call("set_persona", json!({"style": "like a pirate"}), &users()).unwrap();
+    assert!(
+        styled
+            .text
+            .starts_with("From now on you talk in that style."),
+        "{styled:?}"
+    );
+    let language = json!({"language": "fr"});
+    let said = |words: &str| {
+        moment(Request {
+            words: vec![words.into()],
+            ..Request::default()
+        })
+    };
+    let refused = call("set_persona", language.clone(), &said("Talk nicer")).unwrap_err();
+    assert_eq!(refused.how, How::Refused);
+    assert!(
+        refused.why.contains("do not name French"),
+        "{}",
+        refused.why
+    );
+    call("set_persona", language, &said("Speak French")).unwrap();
+
+    let named = call("set_owner_details", json!({"name": "Robin"}), &users()).unwrap();
+    assert!(named.text.contains("name: Robin"), "{named:?}");
+    let settings = fs::read_to_string(chat.desk.place.settings_file()).unwrap();
+    assert!(settings.contains("Robin"));
+}
+
+#[test]
+fn a_conversation_is_cleared_once_its_request_is_over() {
+    let chat = Chat::new("");
+    let clear = |now: &Moment| chat.call("forget_conversation", json!({}), now);
+    let done = clear(&users()).unwrap();
+    assert!(done.forgets && done.text.contains("once this reply ends"));
+    let [granted, due, heard] = not_the_users();
+    assert!(clear(&granted).unwrap().forgets);
+    for now in [due, heard] {
+        assert_eq!(clear(&now).unwrap_err().how, How::Failed);
+    }
+}
+
+/// The home folder of this test, run once more in a process of its own: a search finds the sessions by
+/// what the environment says. None in the first one.
+fn in_a_home_of_its_own(test: &str) -> Option<PathBuf> {
+    const MARK: &str = "JARVIS_TEST_HOME";
+    if let Some(home) = env::var_os(MARK) {
+        return Some(home.into());
+    }
+    let home = tempfile::tempdir().unwrap();
+    let mut again = Command::new(env::current_exe().unwrap());
+    again.args(["--exact", test]).env(MARK, home.path());
+    again.env("HOME", home.path());
+    for name in ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+        again.env_remove(name);
+    }
+    let ended = again.output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stdout);
+    assert!(
+        ended.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+    None
+}
+
+#[test]
+fn earlier_sessions_are_searched_and_the_one_in_progress_is_not() {
+    let test = "earlier_sessions_are_searched_and_the_one_in_progress_is_not";
+    let Some(home) = in_a_home_of_its_own(test) else {
+        return;
+    };
+    let state = home.join(".local/state/jarvis-host");
+    fs::create_dir_all(&state).unwrap();
+    let session = |words: &str| {
+        let session = new_session().unwrap();
+        let kept = Transcript::on_pc(&state, &session, "ask").unwrap();
+        kept.request(words, &[]).unwrap();
+        session
+    };
+    let before = session("Where is the blue kettle?");
+    let now = session("Where was that kettle again?");
+    let chat = Chat::in_session("", &now);
+    let search = |args| chat.call("search_transcripts", args, &users());
+    let found = search(json!({"query": "kettle"})).unwrap();
+    assert!(
+        found.text.contains("blue kettle") && !found.text.contains("again"),
+        "{found:?}"
+    );
+    assert_eq!(found.origin, "transcript");
+    let tag = &before[before.len() - 6..];
+    let whole = search(json!({"session": tag})).unwrap();
+    assert!(
+        whole.text.contains("That is the whole session"),
+        "{whole:?}"
+    );
+    let none = search(json!({"query": "teapot"})).unwrap();
+    assert_eq!(none.origin, "tool_status");
+    let looks_for = |args: Value| {
+        chat.with("search_transcripts", |tool, group| {
+            group.looks_for(&tool.name, args.as_object().unwrap())
+        })
+    };
+    assert_eq!(looks_for(json!({"query": "tea"})).as_deref(), Some("tea"));
+    assert_eq!(looks_for(json!({"query": "tea", "session": tag})), None);
 }
