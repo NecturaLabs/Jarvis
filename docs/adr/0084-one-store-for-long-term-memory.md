@@ -1,6 +1,6 @@
 # ADR: One Rust store holds long-term memory, and Python asks it
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-23: the notes follow the same setting
 **Date:** 2026-12-22
 **Amends:** [ADR 0040](0040-long-term-memory.md)
 
@@ -86,6 +86,26 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
   header (`application_id`). Without the mark a file of that name is the user's: both stores leave it, no copy is made,
   and Jarvis names it when something is forgotten.
 
+## Amendment (2026-12-23): the search of earlier sessions
+
+`search_transcripts` ([ADR 0036](0036-session-transcripts.md)) follows `[tools] memory`, too. It reads the same kind of
+private words for the same requests, so it needs no setting of its own.
+
+- **A call names no folder,** only whose sessions are meant: the owner's (with the sandbox's), the sandbox's or an
+  account's. The program finds them in the state folder it was given at its start. For an account it refuses when the
+  owner's state is there, as that program is not the account's.
+- **What the caller has to say:** that the user asked, that it was not heard, that it was not scheduled, whose sessions, and
+  which one is in progress or that there is none. One that is missing or not understood is a refusal.
+- **What is read:** at most 64 MiB of one folder, the newest first, and no folder or file that is a link. A compressed
+  transcript that comes to nothing takes what was unpacked of it from these. What was found comes back as outside text.
+  The log gets no word of it.
+- **How long it takes:** at most about 20 seconds, then the search says that it took too long. After 30 Python takes the
+  program to hang and starts another, which would end the other calls in it.
+- **Lines of others.** A program in an account's sandbox can write any line into its transcripts, so the reader checks a
+  line as Python's does, without calling itself for what is nested. Nothing new is linked for compressed transcripts:
+  `ruzstd` was in `jarvis-web` already.
+- **Without an answer** Python searches by itself, since a search changes nothing.
+
 ## Consequences
 
 - **Good:** one set of rules, no new part to install, and the store is ready for `jarvisctl` and the web server.
@@ -96,6 +116,16 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **Bad:** until the Python store goes, there are still two, and the cases have to hold them together.
 - **Not measured:** the calls on a slow disk. That `uv sync` needs Cargo
   for option 2 is how such builds work; it was not tried here.
+
+## Amendment (2026-12-23): the notes follow the same setting
+
+`remember` changes the notes, a small JSON file and not the memories' database. With `[tools] memory = "rust"`
+`jarvis-tools` makes these changes too, so that one setting covers what Jarvis keeps for the user.
+
+- The file, its lock (`notes.json.lock`, `flock`) and its format stay as they are, and Python may change it at the same time.
+  It is written through `host-rs/system/src/state.rs`, as the reminders are.
+- No copy is made before the first change: the format is the same, and either side can go back to the other.
+- Python still makes the list for the prompt and forgets notes for the Memories page.
 
 ## Related
 

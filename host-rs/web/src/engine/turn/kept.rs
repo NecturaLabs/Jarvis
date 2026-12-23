@@ -1,0 +1,255 @@
+//! Where a request is recorded, as the Python agent records it in the profile: its transcript and the
+//! audit log. A record that cannot be written ends no request.
+
+use std::{
+    fs, io,
+    os::fd::{AsRawFd as _, OwnedFd},
+    sync::Arc,
+    time::Duration,
+};
+
+use jarvis_contracts::Json;
+use jarvis_local::auditlog::{AuditLog, Rules};
+use jarvis_program::log::{Event, Level};
+use serde_json::{Map, Value, json};
+use tokio::task::spawn_blocking;
+
+use super::{
+    super::transcript::{self, Transcript},
+    TurnAsked,
+};
+use crate::store::inside::Inside;
+
+type Object = Map<String, Value>;
+
+/// Whose words a request is.
+const OWN: &str = "owner_speech";
+/// What marks an event as the word of the engine.
+const ENGINE: &str = "engine";
+/// The most of a text that is kept of the engine's own events.
+const LONGEST: usize = Json::new(include_str!("../../../../../contracts/gate.json"))
+    .at("compared")
+    .at("audited")
+    .whole();
+/// The engine's own decisions, with the fields that are kept of each. Everything else in the log is
+/// written by this server, about what it did itself: no engine may write that.
+const DECISIONS: [(&str, &[&str]); 10] = [
+    ("answer_replaced", &[]),
+    ("answer_sent_back", &["why"]),
+    ("answer_went_on", &["part"]),
+    ("lookups_capped", &["lookups"]),
+    ("narration_dropped", &["op", "reason"]),
+    ("no_progress", &["calls", "made"]),
+    ("quiet_overruled", &[]),
+    ("reply_trimmed", &[]),
+    ("steer_refused", &["origin"]),
+    (
+        "tool_outcome",
+        &[
+            "version",
+            "attempt",
+            "op",
+            "environment",
+            "phase",
+            "source",
+            "outcome",
+            "reason",
+            "mode",
+            "changes",
+            "incomplete",
+            "started",
+            "exit_code",
+            "certain",
+            "elapsed_ms",
+            "truncated",
+        ],
+    ),
+];
+
+/// It is written on threads of its own, for another program may have a file locked for a while.
+#[derive(Clone)]
+pub struct Kept(Arc<Records>);
+
+struct Records {
+    /// The folder with the audit log, held open: what stands in its place later gets no record.
+    state: OwnedFd,
+    rules: Rules,
+    /// None: the session has no name to keep one by.
+    transcript: Option<Transcript>,
+    /// The name of the request in the log.
+    request: String,
+}
+
+/// The fields to keep of an `audit` event of the engine, or None if it is not its own to say. A list
+/// or an object in one is left out.
+fn decision(event: &Object) -> Option<Object> {
+    let name = event.get("event")?.as_str()?;
+    let (_, fields) = DECISIONS.iter().find(|(known, _)| *known == name)?;
+    let kept = fields.iter().filter_map(|field| {
+        let value = match event.get(*field)? {
+            Value::String(text) => text.chars().take(LONGEST).collect::<String>().into(),
+            value @ (Value::Number(_) | Value::Bool(_)) => value.clone(),
+            _ => return None,
+        };
+        Some(((*field).to_owned(), value))
+    });
+    let named = [("event".to_owned(), name.into())];
+    Some(named.into_iter().chain(kept).collect())
+}
+
+impl Records {
+    /// Writes one event with its fields, and through where it came.
+    fn note(&self, mut event: Object) {
+        event.insert("via".to_owned(), "web".into());
+        if !self.request.is_empty() {
+            event.insert("request_id".to_owned(), self.request.as_str().into());
+        }
+        let state = fs::read_link(format!("/proc/self/fd/{}", self.state.as_raw_fd()));
+        let written = state.and_then(|state| {
+            let log = AuditLog {
+                state: &state,
+                rules: self.rules,
+            };
+            log.record(&event.into())
+        });
+        if let Err(error) = written {
+            let words = "The audit log of a request was not written";
+            Event::new(Level::Error, "web.audit.unwritten", words)
+                .error(format_args!("{:?}", error.kind()))
+                .write();
+        }
+    }
+
+    fn write(&self, what: impl FnOnce(&Transcript) -> anyhow::Result<()>) {
+        let Some(transcript) = &self.transcript else {
+            return;
+        };
+        if let Err(error) = what(transcript) {
+            let kind = error.downcast_ref().map(io::Error::kind);
+            let words = "The transcript of a request was not written";
+            let kind = kind.unwrap_or(io::ErrorKind::Other);
+            Event::new(Level::Error, "web.transcript.unwritten", words)
+                .error(format_args!("{kind:?}"))
+                .write();
+        }
+    }
+}
+
+impl Kept {
+    /// An error when a folder of the records cannot be made or is a link.
+    pub async fn of(asked: &TurnAsked, privacy: &Value) -> io::Result<Self> {
+        let rules = Rules {
+            keep_days: privacy["keep_days"]
+                .as_u64()
+                .and_then(|days| u32::try_from(days).ok())
+                .unwrap_or_default(),
+            digest: privacy["audit_text"] == "digest",
+        };
+        let (profile, session) = (asked.profile.clone(), asked.session.clone());
+        let request = asked.logged.clone();
+        let made = spawn_blocking(move || {
+            let state = Inside::root(&profile)?.folder("state")?.folder("jarvis")?;
+            state.folder("checks")?;
+            transcript::folder(&profile)?.folder("pictures")?;
+            Ok(Self(Arc::new(Records {
+                state: state.into_handle(),
+                rules,
+                transcript: Transcript::of(&profile, &session).ok(),
+                request,
+            })))
+        });
+        made.await?
+    }
+
+    async fn on(&self, work: impl FnOnce(&Records) + Send + 'static) {
+        let records = self.0.clone();
+        // It only fails when the server ends.
+        let _ = spawn_blocking(move || work(&records)).await;
+    }
+
+    /// Keeps a decision of the engine's own, marked as its word. No other event is one.
+    pub async fn decided(&self, event: &Object) {
+        if let Some(mut kept) = decision(event) {
+            kept.insert("by".to_owned(), ENGINE.into());
+            self.on(move |records| records.note(kept)).await;
+        }
+    }
+
+    pub async fn asked(&self, asked: &TurnAsked) {
+        let (words, pictures) = (asked.words.clone(), asked.pictures.clone());
+        self.on(move |records| {
+            records.note(object(
+                json!({"event": "request", "text": words, "origin": OWN}),
+            ));
+            records.write(|transcript| transcript.request(&words, &pictures));
+        })
+        .await;
+    }
+
+    /// Keeps an answer of the model, the `count`th of the request.
+    pub async fn answered(&self, answer: Value, count: u64, took: Duration) {
+        let mut event = json!({
+            "event": "model_call",
+            "step": count - 1,
+            "seconds": hundredths(took),
+        });
+        for name in ["prompt_tokens", "completion_tokens"] {
+            if let Some(tokens) = answer["usage"].get(name) {
+                event[name] = tokens.clone();
+            }
+        }
+        self.on(move |records| {
+            records.note(object(event));
+            records.write(|transcript| transcript.answer(&answer, count, took));
+        })
+        .await;
+    }
+
+    pub async fn replied(&self, reply: &str, took: Duration) {
+        let reply = reply.to_owned();
+        let event = json!({"event": "reply", "text": reply, "seconds": hundredths(took)});
+        self.on(move |records| {
+            records.note(object(event));
+            records.write(|transcript| transcript.reply(&reply, took));
+        })
+        .await;
+    }
+
+    /// Notes which memories stand beside the words.
+    pub async fn recalled(&self, ids: &Value) {
+        let event = object(json!({"event": "memory_recall", "ids": ids}));
+        self.on(move |records| records.note(event)).await;
+    }
+}
+
+fn object(value: Value) -> Object {
+    match value {
+        Value::Object(fields) => fields,
+        _ => Object::new(),
+    }
+}
+
+fn hundredths(took: Duration) -> f64 {
+    (took.as_secs_f64() * 100.0).round_ties_even() / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_can_write_nothing_but_its_own_decisions() {
+        let kept = |event: Value| decision(&object(event)).map(Value::from);
+        for other in ["request", "reply", "confirmation", "", "model_call"] {
+            assert_eq!(kept(json!({"event": other, "text": "x"})), None, "{other}");
+        }
+        assert_eq!(kept(json!({"event": ["reply"]})), None);
+        let event = json!({"event": "no_progress", "calls": 3, "made": [1], "origin": "owner"});
+        assert_eq!(
+            kept(event),
+            Some(json!({"event": "no_progress", "calls": 3}))
+        );
+        let long = json!({"event": "answer_sent_back", "why": "é".repeat(LONGEST + 9)});
+        assert_eq!(kept(long).unwrap()["why"], "é".repeat(LONGEST));
+    }
+}

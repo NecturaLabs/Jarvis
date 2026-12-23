@@ -7,7 +7,9 @@ mod calls;
 pub mod chat;
 mod messages;
 pub mod model;
+mod recent;
 mod reports;
+pub mod research;
 mod trust;
 pub mod voice;
 mod words;
@@ -75,7 +77,7 @@ pub fn is_of_it(path: &str) -> bool {
 
 /// Whether an answer has only the headers a computer needs.
 pub fn is_bare(path: &str) -> bool {
-    matches!(path, USAGE | MODELS | COMPLETIONS)
+    matches!(path, USAGE | MODELS | COMPLETIONS) || research::is_look_up(path)
 }
 
 /// Whether it is asked for a WebSocket.
@@ -90,7 +92,7 @@ pub fn is_call(path: &str) -> bool {
 
 /// Whether its work ends when its computer leaves.
 pub fn ends_with_its_computer(path: &str) -> bool {
-    is_call(path) || path == voice::SPEECH
+    is_call(path) || path == voice::SPEECH || research::is_look_up(path)
 }
 
 /// The most bytes a request for `path` may send.
@@ -100,13 +102,15 @@ pub fn largest_body(path: &str) -> usize {
         voice::SPEECH => voice::LARGEST_BODY,
         SITES_UPDATE | SITES_DELETE => LARGEST_SMALL,
         SPOTIFY_ACTION => spotify::LARGEST_BODY,
+        _ if research::is_look_up(path) => research::LARGEST_BODY,
         _ => LARGEST_BODY,
     }
 }
 
-/// How long to wait for a body of `length` bytes. A model call may pause for longer.
+/// How long to wait for a body of `length` bytes. A model call and a look-up may pause for longer.
 pub fn patience(path: &str, length: usize) -> Patience {
-    let (least, pause) = if is_call(path) { (60, 60) } else { (15, 5) };
+    let is_patient = is_call(path) || research::is_look_up(path);
+    let (least, pause) = if is_patient { (60, 60) } else { (15, 5) };
     Patience::for_length(
         length,
         Duration::from_secs(least),
@@ -141,6 +145,7 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "usage") => Api::own_usage,
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
+        (true, _) if research::is_look_up(path) => |_, _, _| Err(Halt::HandOn),
         (true, "chat/completions" | "speech") | (false, "chat/ws" | "listen" | "wake-listen") => {
             |_, _, _| Err(Halt::HandOn)
         }

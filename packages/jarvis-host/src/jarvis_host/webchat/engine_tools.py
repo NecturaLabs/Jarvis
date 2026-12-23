@@ -47,7 +47,9 @@ START_S: Final = 60.0  # to start Python and read the profile's settings
 END_S: Final = 1.0
 DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
 LONGEST: Final = 16 * 1024 * 1024
-REQUEST_ONLY: Final = frozenset({"words", "run_id", "sites", "web_state", "describe", "began"})
+REQUEST_ONLY: Final = frozenset(
+    {"words", "run_id", "session", "sites", "web_state", "describe", "began"}
+)
 MOST_WAITING: Final = 8  # calls of one request
 FINISH_S: Final = 60.0  # to compare a finished site and ask the model once whether it is done
 

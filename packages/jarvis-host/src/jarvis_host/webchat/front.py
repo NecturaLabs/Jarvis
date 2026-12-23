@@ -18,7 +18,6 @@ import functools
 import json
 import logging
 import os
-import select
 import socket
 import sqlite3
 import threading
@@ -27,7 +26,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self, cast
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 import certifi
 
@@ -39,11 +37,14 @@ from jarvis_host import espeak, hostprogram
 from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.webchat import (
     devices,
+    filterswitch,
+    front_research,
     front_speech,
     maintenance,
     run_control,
     site_api,
     steps,
+    turn_worker,
     verification,
     webprefs,
     workspace_api,
@@ -56,12 +57,13 @@ from jarvis_host.webchat.auth import (
     DiscordAuth,
     GoogleAuth,
 )
-from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
+from jarvis_host.webchat.program_line import ProgramLine
 from jarvis_host.webchat.server import MAX_CONNECTIONS, Server, assistant_name
 from jarvis_host.webchat.services import public_status
+from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import LOOPBACK, TlsHttp3Server, alt_svc
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -78,7 +80,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 13
+PROTOCOL: Final = 15
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -185,32 +187,9 @@ def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
     }
     if question["opens"]:
         can["assistant"] = assistant_name(site.root / "profiles" / str(question["profile"]))
-    if (profile := question["profile"]) is not None:
+    if question["profile"] is not None:
         can |= {"context_window": chat.model_status().context, "spotify": site.spotify is not None}
-        if run := chat.run_of(str(profile)):
-            can["run"] = run.info()
     return can
-
-
-def _end_session(site: Site, question: dict[str, object]) -> bool:
-    """Drop what a browser session queued and stop what it runs, once it is signed out."""
-    profile, session = str(question["profile"]), str(question["session"])
-    site.chat.queues.drop_session(site.root / "profiles" / profile, session)
-    site.chat.stop_session(profile, session)
-    return True
-
-
-def _stop_profiles(site: Site, question: dict[str, object]) -> bool:
-    """Drop all that revoked accounts queued and stop what they run."""
-    for profile in cast("list[str]", question["profiles"]):
-        site.chat.queues.clear(site.root / "profiles" / profile)
-        site.chat.stop_profile(profile)
-    return True
-
-
-def _stop_profile(site: Site, question: dict[str, object]) -> bool:
-    site.chat.stop_profile(str(question["profile"]))
-    return True
 
 
 def _sounds(_site: Site, question: dict[str, object]) -> list[str]:
@@ -222,22 +201,26 @@ def _sounds(_site: Site, question: dict[str, object]) -> list[str]:
         return []
 
 
-def _chats(site: Site, question: dict[str, object]) -> dict[str, object]:
-    return run_control.unsaved_chats(site.chat, _root(site, question))
-
-
-def _chat(site: Site, question: dict[str, object]) -> dict[str, object]:
+def _thaw(site: Site, question: dict[str, object]) -> bool:
+    """Restore a chat's transcript, ready for its next request."""
     profile, request = str(question["profile"]), str(question["request"])
     with logfiles.request_labels(channel="web", source="http", request=request, account=profile):
-        cold = str(question["cold"] or "")
-        return run_control.going_on(site.chat, _root(site, question), str(question["chat"]), cold)
+        run_control.thaw(site.root / "profiles" / profile, str(question["session"]))
+    return True
 
 
-def _drop_queues(site: Site, question: dict[str, object]) -> list[str]:
-    """Forget what waits in deleted chats, and return the ones where something did."""
-    root = _root(site, question)
-    chats = cast("list[str]", question["chats"])
-    return [chat for chat in chats if site.chat.queues.drop(root, chat)]
+def _model_words(site: Site, question: dict[str, object]) -> dict[str, object]:
+    """Return the model's name, and its own word for a thinking effort."""
+    # The computer's look-ups are judged by these words of its user (ADR 0079). A question of the
+    # judge has none.
+    if (computer := question["computer"]) is not None:
+        site.research.filter.recent.said(str(computer), str(question["words"]))
+    model, effort = site.chat.model, question["effort"]
+    return {
+        "model": model.config.model,
+        "effort": None if effort is None else model.route_effort(str(effort)),
+        "bias": dict(model.bias()),
+    }
 
 
 def _workspace(site: Site, question: dict[str, object]) -> dict[str, object]:
@@ -254,21 +237,6 @@ def _workspace(site: Site, question: dict[str, object]) -> dict[str, object]:
     return {"folder": str(folder.absolute()), "used": used}
 
 
-def _lend(site: Site, question: dict[str, object], held: socket.socket) -> None:
-    """Keep an account's workspace for one change of the program's, until it closes `held`."""
-
-    def say(answer: dict[str, object]) -> None:
-        held.sendall(json.dumps(answer).encode() + b"\n")
-
-    with held, contextlib.suppress(OSError):  # the program ended, and its change with it
-        try:
-            with site.chat.workspace_change(str(question["profile"])):
-                say(_workspace(site, question))
-                held.recv(1)
-        except ChatBusyError:
-            say({"why": "busy"})
-
-
 def _large_download(_site: Site, question: dict[str, object], held: socket.socket) -> None:
     """Keep a place for a large download that the program sends, until it closes `held`."""
     profile = str(question["profile"])
@@ -283,67 +251,28 @@ def _large_download(_site: Site, question: dict[str, object], held: socket.socke
             workspace_api.LARGE.free(profile)
 
 
-def _model_turn(site: Site, question: dict[str, object], held: socket.socket) -> None:
-    """Hold a turn of the model for a computer's call, until the program closes `held`."""
-
-    def say(answer: dict[str, object]) -> None:
-        held.sendall(json.dumps(answer).encode() + b"\n")
-
-    def gone(_place: int = 0) -> bool:  # it says nothing on `held`, so whatever is there is its end
-        return bool(select.select([held], [], [], 0)[0])
-
-    # Its look-ups are judged by these words (ADR 0079).
-    site.research.filter.recent.said(str(question["computer"]), str(question["words"]))
-    line_key = f"{question['profile']}:cli"
-    with held, contextlib.suppress(OSError, ChatStoppedError):  # the computer or program is gone
-        if site.chat.holds(line_key):
-            say({"why": "running"})
-            return
-        try:
-            with site.chat.claim(line_key, uuid4().hex, threading.Event(), gone):
-                model, effort = site.chat.model, question["effort"]
-                say(
-                    {
-                        "model": model.config.model,
-                        "effort": None if effort is None else model.route_effort(str(effort)),
-                    }
-                )
-                held.recv(1)
-        except ChatBusyError, ChatDrainingError:
-            say({"why": "busy"})
-
-
-def _root(site: Site, question: dict[str, object]) -> Path:
-    return site.root / "profiles" / str(question["profile"])
-
-
 # What the program may ask, which only this process's memory can tell or change.
 ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "status": lambda site, _question: public_status(site.chat, closed=maintenance.on(site.root)),
     "abilities": _abilities,
-    "end_session": _end_session,
-    "stop_profiles": _stop_profiles,
-    "stop_profile": _stop_profile,
     "sounds": _sounds,
-    "chats": _chats,
-    "chat": _chat,
+    "thaw": _thaw,
+    "model": _model_words,
     "workspaces": lambda site, _question: site.chat.sandbox is not None,
     "workspace": _workspace,
-    "holds": lambda site, question: site.chat.holds(str(question["profile"])),
-    "drop_queues": _drop_queues,
     "wake_info": front_speech.wake_info,
     "voice": front_speech.voice,
 }
 
 # What it may ask with a socket: something kept for it until that closes.
 HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]] = {
-    "workspace_change": _lend,
     "large_download": _large_download,
-    "model_turn": _model_turn,
+    "work": turn_worker.work,
     "dictation": front_speech.dictation,
     "wake_ear": front_speech.wake_ear,
     "vad_model": front_speech.vad_model,
     "speak": front_speech.speak,
+    "look_up": front_research.look_up,
 }
 
 
@@ -378,6 +307,18 @@ def _model(model: StrataModel) -> dict[str, object] | None:
         "is_remote": model.remote,
         "certificates": certifi.where() if model.tls_ca is None else str(model.tls_ca),
     }
+
+
+def resume(site: Site) -> None:
+    """Take up the requests that the last stop set aside, each in its own profile."""
+    store = site.auth_store
+    resumed = site.chat.resume_runs(
+        site.root,
+        lambda profile: Chats(site.root / "profiles" / profile / "chat.sqlite3"),
+        lambda profile: None if store is None else lambda: store.approved(profile),
+    )
+    if resumed:
+        event(LOG, "web.runs.resumed", "Requests a restart cut go on", runs=resumed)
 
 
 def _spotify(link: SpotifyLink | None) -> dict[str, object] | None:
@@ -427,6 +368,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
         "artifacts": str(site.artifact_store().file.absolute()),
+        "slots": site.chat.slots,
         "sites": {
             "file": str(site.site_store().db_path.absolute()),
             "origin": site.origin.rstrip("/"),
@@ -451,6 +393,10 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "google_pictures": GOOGLE_AVATAR_ORIGIN,
         "user_agent": USER_AGENT,
         "model": _model(site.chat.model),
+        "research": {
+            "denied": sorted(site.research.denied),
+            "filters": str(filterswitch.file().absolute()),
+        },
         "spotify": _spotify(site.spotify),
         "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
     }
@@ -541,10 +487,16 @@ class FrontServer:
                 msg = f"it did not start: {exc.strerror}"
                 raise FrontError(msg) from None
         link.settimeout(START_S)
+        chat, hello = self.site.chat, self._hello()
+        # From before its first request on, so that no moment has two that may start one.
+        chat.keeper = ProgramLine(link) if hello["accounts"] else None
         try:
             self._listeners[0].listen(BACKLOG)
-            hello = json.dumps(self._hello()).encode()
-            socket.send_fds(link, [hello], [listener.fileno() for listener in self._listeners])
+            socket.send_fds(
+                link,
+                [json.dumps(hello).encode()],
+                [listener.fileno() for listener in self._listeners],
+            )
             ready = link.recv(64) == b"ready"
         except OSError:
             ready = False
@@ -656,12 +608,14 @@ class FrontServer:
             if self._stopping:
                 return
             LOG.error("The Python server now holds Jarvis Web's address by itself.")
+            self.site.chat.keeper = None
             if self._tls:
                 for listener in self._listeners:
                     listener.close()
                 self._alone = TlsHttp3Server(self.port, self.site, *self._tls)
             else:
                 self._alone = self._backend
+        resume(self.site)
         self._alone.serve_forever()
 
     def shutdown(self) -> None:

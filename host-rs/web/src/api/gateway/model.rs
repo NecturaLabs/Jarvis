@@ -115,6 +115,16 @@ impl TryFrom<Told> for Model {
 }
 
 impl Model {
+    /// The longest wait for the next piece of an answer.
+    pub fn patience(&self) -> Duration {
+        self.patience
+    }
+
+    /// Whether it is on another machine.
+    pub fn is_remote(&self) -> bool {
+        self.is_remote
+    }
+
     /// Sends a request and waits for the head of the answer. From when it `begins`, the model server
     /// may be at work on it.
     pub async fn ask(

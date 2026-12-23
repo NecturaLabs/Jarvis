@@ -24,12 +24,15 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # On a topic branch only the newest push is tested. Every commit of the other branches keeps its own run.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/bugfix/')) && 'newest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/bugfix/') }}
 
 jobs:
   static:
     name: Static checks and webchat
+    # For a pull request into dev from this repository, the run of the push is the one that counts.
+    if: github.base_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository
     # GitHub-hosted only: in a public repository a pull request can change this file, so its code
     # must never reach a persistent machine.
     runs-on: ubuntu-latest
@@ -133,6 +136,8 @@ jobs:
 
   tests:
     name: Test partition ${{ matrix.part }}
+    # For a pull request into dev from this repository, the run of the push is the one that counts.
+    if: github.base_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -177,7 +182,7 @@ jobs:
   check:
     name: Lint, types and tests
     needs: [static, tests]
-    if: always()
+    if: always() && (github.base_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: read
