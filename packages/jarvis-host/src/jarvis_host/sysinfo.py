@@ -10,9 +10,6 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
-
-type TemperatureUnit = Literal["celsius", "fahrenheit"]
 
 GIB = 1024**3
 KIB = 1024
@@ -76,11 +73,6 @@ def _pci_device_name(vendor: str, device: str) -> str:
             ):
                 return line[1:].split(None, 1)[1].strip()
     return ""
-
-
-def in_unit(celsius: float, unit: TemperatureUnit) -> float:
-    """Return a temperature read in degrees Celsius in the owner's `unit` (`[weather]`)."""
-    return celsius * 9 / 5 + 32 if unit == "fahrenheit" else celsius
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,11 +143,6 @@ class Sampler:
         self._proc = proc
         self._sys = sys
         self._last_cpu: tuple[int, int] | None = None
-
-    @property
-    def system(self) -> Path:
-        """Where the sensors are read: `/sys`."""
-        return self._sys
 
     def sample(self) -> Stats:
         """Return the PC's load now."""

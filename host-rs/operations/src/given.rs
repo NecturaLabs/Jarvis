@@ -55,7 +55,6 @@ pub fn given(name: &str, ask: &Ask<'_>, limits: &Limits, has: &impl Fn(&str) -> 
         "pc_screenshot" | "pc_watch" | "pc_window" | "pc_windows" => {
             json!({"workspaces": workspaces()})
         }
-        "pc_stats" => json!({"disk_health": there.disk_health}),
         "read_file" => {
             let mut given = files(ask);
             given["every_name"] = there.opens_every_name.into();

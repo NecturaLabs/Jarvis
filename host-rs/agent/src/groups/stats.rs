@@ -1,4 +1,4 @@
-//! `pc_stats` (`pc/ruststats.py`): the figures of the PC, which the toolbox reads and words.
+//! `pc_stats` (`pc/stats.py`): the figures of the PC, which the toolbox reads and words.
 
 use std::{env, time::Duration, time::UNIX_EPOCH};
 
@@ -8,13 +8,13 @@ use rustix::{
 };
 use serde_json::{Value, json};
 
+use super::listed::FACTS;
 use crate::tool::{Asked, Desk, Done, Failed, Group, How, Nobody};
 
 const NAME: &str = "pc_stats";
 /// The toolbox keeps nothing between two of these calls.
 const SESSION: &str = "processes";
 const WITHIN: Duration = Duration::from_secs(10);
-const MISSING: &str = "the PC did not give its figures.";
 
 pub struct Stats;
 
@@ -33,14 +33,17 @@ impl Group for Stats {
         setting["unit"] = desk.values["weather"]["temperature_unit"].clone();
         let args = Value::Object(asked.args.clone());
         let said = desk.ask(NAME, args, setting, WITHIN, SESSION, Nobody);
-        let done = &said.read(MISSING)?["done"];
+        let missing = FACTS["said"]["stats"]["missing"]
+            .as_str()
+            .unwrap_or_default();
+        let done = &said.read(missing)?["done"];
         let (Some(text), Some(spoken), Some(written), Some(outside)) = (
             done["text"].as_str(),
             done["spoken"].as_str(),
             done["written"].as_str(),
             done["outside"].as_bool(),
         ) else {
-            return Err(Failed::new(How::Failed, MISSING));
+            return Err(Failed::new(How::Failed, missing));
         };
         Ok(Done {
             // It names programs or drives, in their own words.

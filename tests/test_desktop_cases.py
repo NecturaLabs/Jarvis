@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Final, override
 
 import pytest
 from PIL import Image
+from run_processes import Window
 
 from jarvis import contract
 from jarvis.config import AppConfig
@@ -26,7 +27,6 @@ from jarvis_host.pc.apps import AppOps, PageOps
 from jarvis_host.pc.crashrisk import may_be_game
 from jarvis_host.pc.desktopapps import installed_apps, program_is_game
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.processes import Window
 from jarvis_host.pc.screenshot import CaptureError, ScreenshotOps
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.pc.steamgames import steam_games

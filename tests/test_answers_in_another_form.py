@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
-from test_pc_processes import NOW, OWNER, PAGE, SELF, TICKS, FakeProc, FakeStopper
 
 from jarvis import paths
 from jarvis.config import FilesConfig
@@ -22,7 +21,7 @@ from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps
-from jarvis_host.pc.rustprocesses import RustProcesses
+from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.persona import PersonaStore
 from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.rustmemory import MemoryOps
@@ -130,26 +129,14 @@ def test_a_change_with_such_an_answer_is_uncertain_and_made_once(
 def test_a_stop_with_such_an_answer_is_uncertain_and_made_once(
     tmp_path: Path, odd: dict[str, Any]
 ) -> None:
-    program, stopper, proc = _Odd(odd), FakeStopper(), FakeProc(tmp_path / "proc")
-    proc.add(4242, "orbit")
-    ops = RustProcesses(
-        program,
-        proc=proc.root,
-        uid=OWNER,
-        self_pid=SELF,
-        windows=list,
-        stopper=stopper,
-        clock=lambda: NOW,
-        ticks_per_s=TICKS,
-        page_size=PAGE,
-        cpus=4,
-    )
+    program = _Odd(odd)
+    ops = ProcessOps(program, proc=tmp_path)
 
     with pytest.raises(UncertainOutcomeError):
         ops.end(4242, "orbit", 500_000, force=False, foreign=False)
 
-    assert program.changes == ["stop_process"]
-    assert not stopper.sent
+    # It was only asked whether the process is still there.
+    assert program.changes == ["stop_process", "watch_target"]
 
 
 @FORMS

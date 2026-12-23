@@ -1,5 +1,5 @@
 //! `pc_stats` and the looks of a watch when a part of the PC hangs or fails, on made-up PCs in a folder.
-//! Python's own tests run with the program too (`tests/rust_watch_plugin.py`): they hold the words and what a
+//! Python's tests run with the program too (`tests/run_processes.py`): they hold the words and what a
 //! look finds.
 //!
 //! A file that hangs is a pipe that nobody writes to: whoever reads it waits, as for a driver that does not
@@ -617,4 +617,28 @@ fn what_a_watch_is_set_on_is_found_as_it_is_now() {
         &setting,
     );
     assert_eq!(found["process"]["own"], false);
+}
+
+#[test]
+fn a_process_that_has_ended_is_not_there_and_one_that_hangs_is_not_known() {
+    let _alone = alone();
+    let folder = Folder::new("ended");
+    let setting = pc(&folder);
+    let its = || asked("watch_target", json!({"pid": 4242}), &setting)["process"].clone();
+    assert_eq!(its()["started"], 500);
+
+    // Its parent did not ask for it yet, so its number is still taken.
+    folder.process(4242, "Z", 0);
+    assert!(its().is_null());
+    // Its first thread ended, and others go on.
+    let two = "Uid:\t1000 1000 1000 1000\nThreads:\t2\n";
+    folder.write("4242/status", two);
+    assert_eq!(its()["started"], 500);
+
+    let hanging = folder.hang("4242/stat");
+    let pc: Arc<dyn Pc> = Arc::new(Test(|| Err(Unknown::NoAnswer)));
+    let args = json!({"pid": 4242});
+    let said = call("watch_target", args, setting.clone(), &pc, &Stop::default()).unwrap();
+    assert!(said["failed"]["text"].is_string(), "{said}");
+    hanging.come_back();
 }

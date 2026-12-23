@@ -206,14 +206,14 @@ See [PC operations](reference/pc-tools.md).
 | `pc/spawned.py` | `CallerSpawns`: what PC-audio requests opened. | Hold what the owner opened. |
 | `pc/windows.py`, `rustdesktop.py`, `crashrisk.py` | Window tools; game check. | Act on an unlisted window or a game. |
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
-| `pc/watch.py`, `rustwatch.py` | `pc_watch`: a condition watched. | Act or keep a picture. |
-| `pc/processes.py`, `rustprocesses.py` | List and stop programs. | Stop by name or pattern. |
+| `pc/watch.py` | `pc_watch`: a condition watched. | Act or keep a picture. |
+| `pc/processes.py` | List and stop programs. | Stop by name or pattern. |
 | `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for others. |
 | `pc/serious.py` | `serious_command`: why a command is serious. | Be the boundary. |
 | `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox; servers it keeps running. | Write outside the project; leave a process, or a server open to the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the owner-only refusal. | Run for anyone else. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
-| `pc/stats.py`, `ruststats.py` | `pc_stats`: what runs short. | Change anything. |
+| `pc/stats.py` | `pc_stats`: what runs short. | Change anything. |
 | `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py`, `soundcontrol.py` | `pc_media`: other MPRIS players. | Open a player; seek. |

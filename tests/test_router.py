@@ -28,7 +28,7 @@ from jarvis_host.app import (
 )
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.hearing import PcAudioAuthority
-from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
 from jarvis_host.recording import OutputRecorder
@@ -86,8 +86,7 @@ def _registry(
     watch = None
     recording = None
     if channel == "voice":
-        windows = WindowOps(FakeDesktop())
-        watch = ScreenWatch(windows, ScreenshotOps(windows, tmp_path))
+        watch = ScreenWatch(WindowOps(FakeDesktop()), process_ops(config.tools))
         recording = OutputRecorder(tmp_path / "recordings")
         config = config.model_copy(
             update={"agent": config.agent.model_copy(update={"tools": mode})}

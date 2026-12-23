@@ -410,16 +410,20 @@ pub fn target(wanted: &Wanted, place: &Place) -> Result<Target, String> {
     let user = place.user;
     let named = move |folder: &Path, pid| {
         let table = Table::of(folder, pid);
-        let named = table.get(pid).map(|process| Named {
+        // One that has ended keeps its number until its parent asks for it.
+        let runs = |process: &&Process| !matches!(process.condition(), "Z" | "X" | "x");
+        let named = table.get(pid).filter(runs).map(|process| Named {
             program: table.program(process),
             started: process.started,
             own: process.is_of(user),
         });
         Ok(named)
     };
-    let process = wanted.pid.and_then(|pid| of_process(pid, place, named));
-    Ok(Target {
-        window,
-        process: process.and_then(Result::ok).flatten(),
-    })
+    let process = match wanted.pid.map(|pid| of_process(pid, place, named)) {
+        // Then nobody knows whether it runs.
+        Some(None | Some(Err(_))) => return Err(said("process_hangs")),
+        Some(Some(Ok(process))) => process,
+        None => None,
+    };
+    Ok(Target { window, process })
 }

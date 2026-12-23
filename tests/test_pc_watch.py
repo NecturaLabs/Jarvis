@@ -1,25 +1,35 @@
 """The screen watch tools: capture, clock and model faked, the compositor never asked to act."""
 
+import threading
 import time
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
-from test_pc_processes import OWNER, TICKS, FakeProc
+from run_processes import (
+    OWNER,
+    TICKS,
+    FakeProc,
+    ProcessOps,
+    ScreenWatch,
+    process_programs,
+)
 from test_pc_screenshot import Grim
 from test_pc_windows import FakeDesktop, make_window, seen
 
 from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
-from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.screenshot import ScreenshotOps
-from jarvis_host.pc.watch import MAX_SAY, MAX_WATCHES, NEEDS_PICTURES, Line, ScreenWatch, about
+from jarvis_host.pc import watch
+from jarvis_host.pc.watch import MAX_SAY, MAX_WATCHES, NEEDS_PICTURES, Line, about
 from jarvis_host.pc.windows import WindowOps
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
     from jarvis.pictures import Picture
+
+__all__ = ["process_programs"]
 
 
 @dataclass
@@ -55,10 +65,13 @@ class Frames(Grim):
     """Vary raw PNG bytes independently of the decoded picture."""
 
     frame: int | None = None
+    taken: Callable[[], None] | None = None  # what happens while a picture is taken
 
     @override
     def __call__(self, args: list[str]) -> bytes:
         data = super().__call__(args)
+        if self.taken is not None:
+            self.taken()
         frame = len(self.calls) if self.frame is None else self.frame
         return data + frame.to_bytes(4)
 
@@ -69,12 +82,11 @@ class Rig:
     grim: Frames
     proc: FakeProc
     windows: WindowOps
-    shots: ScreenshotOps
     judge: FakeJudge
     clock: Time
     awake: Time
     audit: AuditLog
-    watch: ScreenWatch
+    watch: watch.ScreenWatch
 
     def start(self, **args: Any) -> Result:  # ruff: ignore[any-type] - the arguments a test sets
         op = next(o for o in self.watch.operations() if o.name == "pc_watch")
@@ -112,13 +124,12 @@ def rig(tmp_path: Path) -> Rig:
     proc = FakeProc(tmp_path / "proc")
     processes = ProcessOps(proc=proc.root, uid=OWNER, ticks_per_s=TICKS)
     windows = WindowOps(desktop)
-    shots = ScreenshotOps(
-        windows, tmp_path, capture=grim, copy=lambda _d: True, now=lambda: datetime.now(UTC)
-    )
     judge, clock, awake, audit = FakeJudge(), Time(), Time(), AuditLog(None)
-    watch = ScreenWatch(windows, shots, processes, clock=clock, freeze_clock=awake, audit=audit)
+    watch = ScreenWatch(
+        windows, processes, takes=grim, clock=clock, freeze_clock=awake, audit=audit
+    )
     watch.attach(judge)
-    return Rig(desktop, grim, proc, windows, shots, judge, clock, awake, audit, watch)
+    return Rig(desktop, grim, proc, windows, judge, clock, awake, audit, watch)
 
 
 def _listed_start(rig: Rig, **args: Any) -> Result:  # ruff: ignore[any-type] - the arguments a test sets
@@ -239,8 +250,7 @@ def test_the_limits_are_in_the_schema() -> None:
 
 
 def _bare() -> ScreenWatch:
-    windows = WindowOps(FakeDesktop())
-    return ScreenWatch(windows, ScreenshotOps(windows, Path("/nonexistent")))
+    return ScreenWatch(WindowOps(FakeDesktop()), ProcessOps(), takes=lambda _args: b"")
 
 
 def test_a_check_captures_the_window_by_its_id_and_never_acts_on_the_desktop(rig: Rig) -> None:
@@ -472,29 +482,28 @@ def test_a_check_the_voice_service_stops_makes_no_picture_and_is_due_again(rig: 
     assert "watch_check_failed" not in rig.events()
 
 
-@pytest.mark.parametrize("stops_after", [1, 2, 3])
-def test_a_check_is_dropped_whenever_the_service_stops_being_idle(
-    rig: Rig, stops_after: int
-) -> None:
-    # Asked before the picture, before the model and after its answer: a request began meanwhile.
+@pytest.mark.parametrize("begins", ["while it is taken", "while the model looks"])
+def test_a_check_is_dropped_whenever_the_service_stops_being_idle(rig: Rig, begins: str) -> None:
+    # A request begins while the picture is taken, or while the model looks at it.
     _listed_start(rig)
+    busy = threading.Event()
+    glance = rig.judge.glance
+
+    def glances(picture: Picture, condition: str) -> bool:
+        busy.set()
+        return glance(picture, condition)
+
+    rig.judge.glance = glances
     rig.judge.answers = [True]
-    asked: list[None] = []
+    looks = begins == "while the model looks"
+    rig.grim.taken = None if looks else busy.set
 
-    def stop() -> bool:
-        asked.append(None)
-        return len(asked) > stops_after
-
-    # check_due asks once first, then _look asks before capture, before the model and after it.
-    assert rig.watch.check_due(stop) == []
+    assert rig.watch.check_due(busy.is_set) == []
 
     assert rig.watch.ready() is True
     assert "watch_announced" not in rig.events()
     assert "watch_check_failed" not in rig.events()
-    assert (len(rig.grim.calls), len(rig.judge.shown)) == (
-        min(stops_after - 1, 1),
-        min(max(stops_after - 2, 0), 1),
-    )
+    assert (len(rig.grim.calls), len(rig.judge.shown)) == (1, 1 if looks else 0)
 
 
 def test_a_watch_stopped_while_another_is_checked_is_not_checked_or_audited_twice(
@@ -555,7 +564,7 @@ def test_a_scheduled_request_sets_no_watch(rig: Rig) -> None:
 
 
 def test_the_watches_time_is_the_wall_clock_that_runs_through_a_suspend() -> None:
-    assert (ScreenWatch.__init__.__kwdefaults__ or {})["clock"] is time.time
+    assert (watch.ScreenWatch.__init__.__kwdefaults__ or {})["clock"] is time.time
 
 
 def test_a_condition_that_stays_on_screen_is_said_once_and_again_after_it_goes(rig: Rig) -> None:

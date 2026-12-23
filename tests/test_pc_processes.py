@@ -4,23 +4,32 @@ No test here signals a real process: every stop goes through `FakeStopper`, and 
 fixture below makes the real signal calls raise, so a stop that slipped past the fake fails.
 """
 
-import contextlib
 import json
-import os
+import re
 import signal
-import socket
-import subprocess
-import sys
-import threading
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
-from unittest import mock
 
 import pytest
+from run_processes import (
+    BOOT,
+    NOW,
+    OWNER,
+    PAGE,
+    SELF,
+    TICKS,
+    FakeProc,
+    FakeStopper,
+    ProcessOps,
+    Window,
+    process_programs,
+)
 from scripted_model import call
 from test_agent import ScriptedModel
 
+from jarvis import contract
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.operations import (
@@ -38,158 +47,22 @@ from jarvis.operations import (
 from jarvis.pictures import Picture
 from jarvis.policy import Origin, action_hash
 from jarvis_host.app import no_action_operation
-from jarvis_host.pc import hyprland, processes
-from jarvis_host.pc.processes import (
-    MAX_SHOWN,
-    PROTECTED_PREFIXES,
-    PROTECTED_PROGRAMS,
-    PROTECTED_RULES,
-    PROTECTED_UNITS,
-    PidfdStopper,
-    ProcessOps,
-    Window,
-    WindowsUnreadableError,
-    hyprland_windows,
-)
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Iterator
 
-OWNER = 1000
-SELF = 900  # Jarvis's own PID in the fake tree
-BOOT = 1_000_000.0  # /proc/stat btime
-TICKS = 100
-NOW = BOOT + 10_000.0
-APP = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-graphical.slice/x.scope"
+# The program is told not to stop, and no test does it itself (`run_processes.py`).
+__all__ = ["process_programs"]
+
 SESSION = "0::/user.slice/user-1000.slice/session-1.scope"
-PAGE = 4096
-REAL_PIDFD_SEND = signal.pidfd_send_signal
-REAL_KILL = os.kill
-
-
-@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - no test here may signal
-def _no_real_signals(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail any test that reaches a real signal call instead of the fake stopper."""
-
-    def refuse(*_args: object) -> None:
-        msg = "a test tried to signal a real process"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(os, "kill", refuse)
-    monkeypatch.setattr(os, "killpg", refuse)
-    monkeypatch.setattr(signal, "pidfd_send_signal", refuse)
-
-
-@dataclass
-class FakeProc:
-    """A fake /proc tree: each `add` writes the files Jarvis reads for one process."""
-
-    root: Path
-
-    def __post_init__(self) -> None:
-        self.root.mkdir(exist_ok=True)
-        (self.root / "stat").write_text(f"cpu 1 2 3\nbtime {int(BOOT)}\n", encoding="utf-8")
-        self.add(1, "systemd", ppid=0, uid=0, argv=["/sbin/init"])
-        self.add(2, "kthreadd", ppid=0, uid=0, argv=[], flags=0x00200000)
-        self.add(1356, "systemd", ppid=1, argv=["/usr/lib/systemd/systemd", "--user"])
-        self.add(1459, "Hyprland", ppid=1454, argv=["Hyprland", "--watchdog-fd", "4"])
-        self.add(1454, "start-hyprland", ppid=1356, argv=["/usr/bin/start-hyprland"])
-        self.add(SELF, "jarvis", ppid=1356, argv=["/usr/bin/python3", "/usr/bin/jarvis", "run"])
-
-    def add(
-        self,
-        pid: int,
-        comm: str,
-        *,
-        ppid: int = 1459,
-        uid: int = OWNER,
-        uids: tuple[int, int, int, int] | None = None,
-        start: int = 500_000,
-        exe: str | None = None,
-        argv: list[str] | None = None,
-        flags: int = 0,
-        cgroup: str = APP,
-        state: str = "S",
-        threads: int = 1,
-        utime: int = 0,
-        stime: int = 0,
-        rss_kib: int = 0,
-        session: int = 0,
-    ) -> None:
-        folder = self.root / str(pid)
-        folder.mkdir(exist_ok=True)
-        # Fields 3 to 22 of /proc/<pid>/stat; the rest are zeros.
-        rest = [state, str(ppid), "0", str(session), "0", "0", str(flags), *["0"] * 12, str(start)]
-        rest[11:13] = [str(utime), str(stime)]
-        stat = f"{pid} ({comm}) {' '.join(rest)} {' '.join(['0'] * 30)}\n"
-        (folder / "stat").write_text(stat, encoding="utf-8")
-        real, effective, saved, fs = uids or (uid, uid, uid, uid)
-        (folder / "status").write_text(
-            f"Name:\t{comm}\nState:\t{state}\nUid:\t{real}\t{effective}\t{saved}\t{fs}\n"
-            f"Threads:\t{threads}\n",
-            encoding="utf-8",
-        )
-        (folder / "comm").write_text(comm[:15] + "\n", encoding="utf-8")
-        words = [f"/usr/bin/{comm}"] if argv is None else argv
-        (folder / "cmdline").write_bytes(b"".join(w.encode() + b"\0" for w in words))
-        link = folder / "exe"
-        link.unlink(missing_ok=True)
-        link.symlink_to(exe or (words[0] if words and words[0].startswith("/") else f"/x/{comm}"))
-        (folder / "cgroup").write_text(cgroup + "\n", encoding="utf-8")
-        pages = rss_kib * 1024 // PAGE
-        (folder / "statm").write_text(f"{pages * 2} {pages} 0 0 0 0 0\n", encoding="utf-8")
-
-    @contextlib.contextmanager
-    def unreadable(self, pid: int) -> Generator[None]:
-        """Let every read of the process fail, though it is still there."""
-        stat = self.root / str(pid) / "stat"
-        kept = stat.rename(stat.with_name("kept"))
-        stat.mkdir()  # a folder is no text, for whoever reads it
-        try:
-            yield
-        finally:
-            stat.rmdir()
-            kept.rename(stat)
-
-    def remove(self, pid: int) -> None:
-        folder = self.root / str(pid)
-        for item in folder.iterdir():
-            item.unlink()
-        folder.rmdir()
-
-
-@dataclass
-class FakeStopper:
-    """Records the signals a stop would send; `ends` says whether the process then ends."""
-
-    ends: bool = True
-    gone: bool = False
-    sent: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
-    opened: list[int] = field(default_factory=list[int])
-    closed: list[int] = field(default_factory=list[int])
-    on_open: list[object] = field(default_factory=list[object])
-
-    def open(self, pid: int) -> int:
-        if self.gone:
-            raise ProcessLookupError(pid)
-        self.opened.append(pid)
-        for change in self.on_open:
-            if callable(change):
-                change()
-        return 7000 + pid
-
-    def send(self, handle: int, signum: int) -> None:
-        self.sent.append((handle - 7000, signum))
-
-    def wait(self, handle: int, timeout_s: float) -> bool:
-        assert handle >= 7000
-        assert 0 < timeout_s <= processes.STOP_WAIT_S
-        return self.ends
-
-    def close(self, handle: int) -> None:
-        self.closed.append(handle - 7000)
+# What is never stopped, with why: by its name, by how that begins, by its unit, by what it is.
+_NEVER: Final[dict[str, dict[str, str]]] = {
+    by: dict(names) for by, names in contract.PROCESSES["protected"].items()
+}
+UNITS: Final = _NEVER["units"]
+MAX_SHOWN: Final[int] = contract.PROCESSES["limits"]["shown"]
 
 
 def _ops(
@@ -574,12 +447,12 @@ def test_a_zombie_is_not_listed(proc: FakeProc) -> None:
 
 
 def test_every_protected_entry_has_a_reason() -> None:
-    for table in (PROTECTED_PROGRAMS, PROTECTED_PREFIXES, PROTECTED_UNITS, PROTECTED_RULES):
+    for table in _NEVER.values():
         assert table
         for name, reason in table.items():
             assert name == name.strip()
             assert len(reason) > 10, name
-    assert all(name == name.casefold() for name in PROTECTED_PROGRAMS)
+    assert all(name == name.casefold() for name in _NEVER["programs"])
 
 
 @pytest.mark.parametrize(
@@ -622,16 +495,16 @@ def test_every_protected_entry_has_a_reason() -> None:
     ],
 )
 def test_the_session_and_jarvis_programs_are_protected(name: str) -> None:
-    assert name in PROTECTED_PROGRAMS
+    assert name in _NEVER["programs"]
 
 
 @pytest.mark.parametrize("name", ["gvfsd", "gvfsd-fuse", "gvfsd-metadata", "omarchy-launch-shell"])
 def test_the_programs_protected_by_their_name_s_start(name: str) -> None:
-    assert any(name.startswith(prefix) for prefix in PROTECTED_PREFIXES)
+    assert any(name.startswith(prefix) for prefix in _NEVER["beginnings"])
 
 
 def test_the_jarvis_units_are_protected() -> None:
-    assert set(PROTECTED_UNITS) == {
+    assert set(UNITS) == {
         JARVIS_UNIT,
         SPEECH_UNIT,
         STRATA_UNIT,
@@ -848,7 +721,7 @@ def test_a_login_shell_is_never_listed(proc: FakeProc) -> None:
     assert "PID 1300" not in text
 
 
-@pytest.mark.parametrize("unit", PROTECTED_UNITS)
+@pytest.mark.parametrize("unit", UNITS)
 @pytest.mark.usefixtures("owner_request")
 def test_the_jarvis_units_processes_are_never_listed(proc: FakeProc, unit: str) -> None:
     cgroup = f"0::/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}"
@@ -1067,7 +940,6 @@ def test_stop_sends_sigterm_and_reports_the_end(proc: FakeProc) -> None:
     ok, text = _stop(ops, _bind(ops, 4242))
 
     assert stopper.sent == [(4242, signal.SIGTERM)]
-    assert stopper.closed == [4242]
     assert ok
     assert "ended" in text
 
@@ -1127,22 +999,6 @@ def test_run_refuses_when_the_process_is_not_the_bound_one(
 
 
 @pytest.mark.usefixtures("owner_request")
-def test_run_checks_the_process_after_holding_it(proc: FakeProc) -> None:
-    # The check comes after the pidfd is open, so a PID reused in between is caught.
-    proc.add(4242, "orbit", start=777)
-    stopper = FakeStopper()
-    ops = _ops(proc, stopper)
-    _find(ops, "orbit")
-    bound = _bind(ops, 4242)
-    stopper.on_open.append(lambda: proc.add(4242, "orbit", start=999))
-
-    with pytest.raises(OperationError):
-        _op(ops, "stop_process").run(bound)
-    assert stopper.sent == []
-    assert stopper.closed == [4242]
-
-
-@pytest.mark.usefixtures("owner_request")
 def test_run_refuses_a_process_that_became_protected(proc: FakeProc) -> None:
     proc.add(4242, "orbit", start=777)
     stopper = FakeStopper()
@@ -1180,20 +1036,6 @@ def test_run_refuses_in_a_request_heard_in_pc_audio(proc: FakeProc) -> None:
         bound = _bind(ops, 4242)
 
     with request_scope(foreign=True), pytest.raises(OperationError, match="PC audio"):
-        _op(ops, "stop_process").run(bound)
-    assert stopper.sent == []
-
-
-@pytest.mark.usefixtures("owner_request")
-def test_run_reports_a_process_that_ended_on_its_own(proc: FakeProc) -> None:
-    proc.add(4242, "orbit")
-    stopper = FakeStopper()
-    ops = _ops(proc, stopper)
-    _find(ops, "orbit")
-    bound = _bind(ops, 4242)
-    stopper.gone = True
-
-    with pytest.raises(OperationError, match="already ended"):
         _op(ops, "stop_process").run(bound)
     assert stopper.sent == []
 
@@ -1438,172 +1280,6 @@ def test_a_remembered_listing_does_not_block_the_owners_next_stop(proc: FakeProc
     assert stopper.sent == [(4243, signal.SIGTERM)]
 
 
-# --- Hyprland's socket and the real stopper -------------------------------------------------
-
-
-def _serve(
-    path: Path, answer: bytes, *, delay: threading.Event | None = None
-) -> tuple[threading.Thread, list[bytes]]:
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(str(path))
-    server.listen(1)
-    asked: list[bytes] = []
-
-    def answer_once() -> None:
-        with server:
-            conn, _ = server.accept()
-            with conn:
-                asked.append(conn.recv(64))
-                if delay is not None:
-                    delay.wait(5)
-                with contextlib.suppress(BrokenPipeError):  # a client that gave up
-                    conn.sendall(answer)
-
-    thread = threading.Thread(target=answer_once, daemon=True)
-    thread.start()
-    return thread, asked
-
-
-def _hypr_dir(monkeypatch: pytest.MonkeyPatch) -> Path:
-    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
-    folder = runtime / "hypr" / "sig"
-    folder.mkdir(parents=True)
-    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "sig")
-    return folder / ".socket.sock"
-
-
-def test_windows_are_read_from_hyprlands_socket(monkeypatch: pytest.MonkeyPatch) -> None:
-    path = _hypr_dir(monkeypatch)
-    clients = [
-        {"pid": 4242, "title": "The Orbit", "class": "steam_app_1"},
-        {"pid": "x", "title": 3},
-        {"title": "no pid"},
-    ]
-    thread, asked = _serve(path, json.dumps(clients).encode())
-
-    windows = hyprland_windows()
-
-    thread.join(5)
-    # An odd field takes a default: a fullscreen window is never dropped for one.
-    assert windows == [
-        Window(4242, "The Orbit", "steam_app_1"),
-        Window(0, "", ""),
-        Window(0, "no pid", ""),
-    ]
-    assert asked == [b"j/clients"]
-
-
-def test_a_hyprland_socket_nobody_answers_is_an_unreadable_window_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _hypr_dir(monkeypatch)
-
-    with pytest.raises(WindowsUnreadableError):
-        hyprland_windows()
-
-
-@pytest.mark.parametrize("signature", ["", "../../etc", "a/b"])
-def test_an_unusable_instance_signature_means_no_windows(
-    monkeypatch: pytest.MonkeyPatch, signature: str
-) -> None:
-    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", signature)
-
-    assert hyprland_windows() == []
-
-
-def test_a_signature_that_leaves_hyprlands_folder_is_not_followed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
-    (runtime / "hypr").mkdir()
-    (runtime / "elsewhere").mkdir()
-    thread, asked = _serve(runtime / "elsewhere" / ".socket.sock", b"[]")
-    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "../elsewhere")
-
-    assert hyprland_windows(timeout_s=0.1) == []
-    assert asked == []
-    with socket.socket(socket.AF_UNIX) as poke:  # let the waiting server end
-        poke.connect(str(runtime / "elsewhere" / ".socket.sock"))
-    thread.join(5)
-
-
-def test_a_slow_hyprland_socket_gives_up_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
-    path = _hypr_dir(monkeypatch)
-    release = threading.Event()
-    thread, _ = _serve(path, b"[]", delay=release)
-
-    with pytest.raises(WindowsUnreadableError):
-        hyprland_windows(timeout_s=0.1)
-
-    release.set()
-    thread.join(5)
-
-
-def test_an_answer_that_is_not_json_is_an_unreadable_window_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    path = _hypr_dir(monkeypatch)
-    thread, _ = _serve(path, b"not json")
-
-    with pytest.raises(WindowsUnreadableError):
-        hyprland_windows()
-    thread.join(5)
-
-
-def test_an_oversized_hyprland_answer_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    path = _hypr_dir(monkeypatch)
-    monkeypatch.setattr(hyprland, "MAX_HYPR_BYTES", 100)
-    clients = [{"pid": 4000 + n, "title": f"window {n}", "class": "c"} for n in range(20)]
-    answer = json.dumps(clients).encode()
-    assert len(answer) > 100
-    thread, _ = _serve(path, answer)
-
-    with pytest.raises(WindowsUnreadableError):
-        hyprland_windows()
-
-    thread.join(5)
-
-
-def test_the_real_stopper_stops_a_child_this_test_started(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
-    stopper = PidfdStopper()
-    handle = stopper.open(child.pid)
-
-    def only_this_child(fd: int, signum: int) -> None:
-        assert fd == handle  # the pidfd of the child started above, never anything else
-        REAL_PIDFD_SEND(fd, signum)
-
-    monkeypatch.setattr(signal, "pidfd_send_signal", only_this_child)
-    try:
-        stopper.send(handle, signal.SIGTERM)
-        assert stopper.wait(handle, 5.0)
-        assert child.wait(5) == -signal.SIGTERM
-    finally:
-        stopper.close(handle)
-        if child.poll() is None:
-            REAL_KILL(child.pid, signal.SIGKILL)  # only the child this test started
-            child.wait(5)
-
-
-def test_the_real_stopper_holds_and_waits_on_a_process_without_signalling_it() -> None:
-    # A child that ends by itself: the stopper opens and waits on it, and sends nothing.
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
-    stopper = PidfdStopper()
-    handle = stopper.open(child.pid)
-    try:
-        assert stopper.wait(handle, 5.0)
-    finally:
-        stopper.close(handle)
-        child.wait(5)
-
-
-def test_the_real_stopper_reports_a_pid_that_does_not_exist() -> None:
-    with pytest.raises(ProcessLookupError):
-        PidfdStopper().open(4_194_304)
-
-
 def test_a_pid_written_beside_its_listing_is_not_stopped(proc: FakeProc) -> None:
     proc.add(4242, "orbit")
     ops = _ops(proc)
@@ -1723,8 +1399,8 @@ def test_cpu_is_a_share_of_the_whole_processor(proc: FakeProc) -> None:
 
     ops = _ops(proc, sleep=busy, cpus=4)
 
-    (notes,) = [u for u in ops.usage() if u.name == "notes"]
-    assert notes.cpu_percent == pytest.approx(20.0)  # 80% of one core is 20% of four
+    (notes,) = [row for row in _all(ops).splitlines() if row.startswith("- notes:")]
+    assert "20% CPU" in notes  # 80% of one core is 20% of four
 
 
 def test_a_program_with_protected_and_other_processes_is_listed_once(proc: FakeProc) -> None:
@@ -1748,28 +1424,16 @@ def test_a_program_with_protected_and_other_processes_is_listed_once(proc: FakeP
 
 def test_cpu_is_measured_over_the_time_that_really_passed(proc: FakeProc) -> None:
     _desktop(proc)
-    now = [0.0]
 
     def busy(_seconds: float) -> None:
-        now[0] += 1.0  # the wait and the second reading took a whole second
+        time.sleep(1.0)  # the wait and the second reading took a whole second
         proc.add(3200, "notes", start=700_000, rss_kib=50 * 1024, utime=40)
 
-    ops = ProcessOps(
-        proc=proc.root,
-        uid=OWNER,
-        self_pid=SELF,
-        windows=list,
-        stopper=FakeStopper(),
-        clock=lambda: NOW,
-        ticks_per_s=TICKS,
-        sleep=busy,
-        timer=lambda: now[0],
-        page_size=PAGE,
-        cpus=1,
-    )
+    text = _all(_ops(proc, sleep=busy, cpus=1), sort="cpu")
 
-    (notes,) = [u for u in ops.usage() if u.name == "notes"]
-    assert notes.cpu_percent == pytest.approx(40.0)  # 0.4 s of CPU in 1 s, not in 0.5 s
+    share = re.search(r"^- notes: .* (\d+)% CPU", text, re.MULTILINE)
+    assert share is not None
+    assert 0 < int(share[1]) <= 40  # 0.4 s of CPU in 1 s, not in 0.5 s
 
 
 def test_a_program_from_the_listing_cannot_be_watched_by_its_pid(
@@ -1854,7 +1518,7 @@ def _with_spawns(
     proc: FakeProc,
     spawns: CallerSpawns,
     stopper: FakeStopper,
-    windows: Callable[[], list[Window]] = list,
+    windows: Callable[[], list[Any] | None] = list,
 ) -> ProcessOps:
     return ProcessOps(
         proc=proc.root,
@@ -1940,14 +1604,7 @@ def _case_ops(case: dict[str, Any], proc: FakeProc, stopper: FakeStopper) -> Pro
     for window in case["opened"]:
         spawns.add(WindowId(*window), since=0)
 
-    def listing(_request: bytes, _timeout_s: float) -> list[dict[str, object]] | None:
-        return case["windows"]
-
-    def windows() -> list[Window]:
-        with mock.patch.multiple(hyprland, socket_path=lambda: Path("/x"), listing=listing):
-            return hyprland_windows()
-
-    return _with_spawns(proc, spawns, stopper, windows)
+    return _with_spawns(proc, spawns, stopper, lambda: case["windows"])
 
 
 def _refusal(run: Callable[[], object]) -> list[str] | None:
@@ -1977,7 +1634,6 @@ def test_a_call_stops_a_program_only_with_windows_that_were_opened_for_a_call(
             assert bound["started"] == start
             case["windows"] = shown
             assert _refusal(lambda ops=ops, bound=bound: ops.stop(bound)) == why
-        assert stopper.opened == [pid]
         assert stopper.sent == ([] if why else [(pid, signal.SIGTERM)])
 
 
@@ -2057,17 +1713,8 @@ def test_stop_may_stop_the_fullscreen_program_itself(proc: FakeProc) -> None:
     assert stopper.sent == [(5000, signal.SIGTERM)]
 
 
-def _hypr_answers(monkeypatch: pytest.MonkeyPatch, clients: list[dict[str, object]]) -> None:
-    monkeypatch.setattr(hyprland, "socket_path", lambda: Path("/nonexistent/hypr.sock"))
-
-    def answer(_request: bytes, _timeout: float = 0.0) -> list[dict[str, object]]:
-        return clients
-
-    monkeypatch.setattr(hyprland, "listing", answer)
-
-
 def _unreadable() -> list[Window]:
-    raise WindowsUnreadableError
+    raise OSError
 
 
 def test_stop_refuses_when_hyprland_does_not_answer(proc: FakeProc) -> None:
@@ -2120,104 +1767,6 @@ def test_finding_a_program_does_not_need_the_window_list(proc: FakeProc) -> None
         assert "PID 4242" in _find(ops, "orbit")
 
 
-def test_a_hyprland_that_does_not_answer_is_an_unreadable_window_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(hyprland, "socket_path", lambda: Path("/nonexistent/hypr.sock"))
-
-    def silent(_request: bytes, _timeout: float = 0.0) -> None:
-        return None
-
-    monkeypatch.setattr(hyprland, "listing", silent)
-
-    with pytest.raises(WindowsUnreadableError):
-        hyprland_windows()
-
-
-def test_no_hyprland_session_is_an_empty_window_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hyprland, "socket_path", lambda: None)
-
-    assert hyprland_windows() == []
-
-
-def test_a_fullscreen_window_with_an_odd_pid_is_still_a_game_to_spare(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clients: list[dict[str, object]] = [
-        {"pid": "x", "title": 3, "class": None, "workspace": {"name": "3"}, "fullscreen": 2},
-        {"title": "no pid"},
-    ]
-    _hypr_answers(monkeypatch, clients)
-
-    windows = hyprland_windows()
-
-    assert Window(0, "", "", "3", fullscreen=True) in windows
-    assert Window(0, "no pid", "") in windows
-
-
-def test_hyprland_windows_carry_their_workspace_and_fullscreen(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clients: list[dict[str, object]] = [
-        {
-            "pid": 5000,
-            "title": "The Game",
-            "class": "game",
-            "workspace": {"name": "3"},
-            "fullscreen": 2,
-        },
-        {
-            "pid": 4242,
-            "title": "chat",
-            "class": "orbit",
-            "workspace": {"name": "3"},
-            "fullscreen": 0,
-            "fullscreenClient": 0,
-        },
-    ]
-    _hypr_answers(monkeypatch, clients)
-
-    assert hyprland_windows() == [
-        Window(5000, "The Game", "game", "3", fullscreen=True),
-        Window(4242, "chat", "orbit", "3", fullscreen=False),
-    ]
-
-
-def test_a_process_whose_entry_cannot_be_read_is_a_failed_check_not_an_exit(
-    proc: FakeProc, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    proc.add(4242, "orbit")
-    ops = _ops(proc)
-    real = Path.read_text
-
-    def unreadable(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - read_text's own arguments
-        if path.parent.name == "4242":
-            raise PermissionError(13, "Permission denied")
-        return real(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "read_text", unreadable)
-
-    with pytest.raises(PermissionError):
-        ops.sample(4242, 500_000)
-
-
-def test_a_process_that_exits_while_it_is_read_has_exited(
-    proc: FakeProc, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    proc.add(4242, "orbit")
-    ops = _ops(proc)
-    real = Path.read_text
-
-    def exiting(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - read_text's own arguments
-        if path.parent.name == "4242":
-            raise ProcessLookupError(3, "No such process")
-        return real(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "read_text", exiting)
-
-    assert ops.sample(4242, 500_000) is None  # a freeze watch sees an exit, not a failed check
-
-
 @pytest.mark.usefixtures("owner_request")
 def test_a_name_none_matches_comes_with_the_programs_that_are_open(proc: FakeProc) -> None:
     # 2026-12-09: asked to close a program whose name was misheard, Jarvis could only say none ran.
@@ -2239,7 +1788,7 @@ def test_a_name_none_matches_comes_with_the_programs_that_are_open(proc: FakePro
 @pytest.mark.usefixtures("owner_request")
 def test_a_window_list_that_fails_leaves_the_plain_answer(proc: FakeProc) -> None:
     def broken() -> list[Window]:
-        raise WindowsUnreadableError
+        raise OSError
 
     result = _op(_ops(proc, reader=broken), "find_processes").run({"name": "orbit"})
 
@@ -2247,10 +1796,7 @@ def test_a_window_list_that_fails_leaves_the_plain_answer(proc: FakeProc) -> Non
     assert "do not search again" in result.note
 
 
-def test_stop_ends_a_program_beside_a_fullscreen_one_that_is_no_game(
-    proc: FakeProc, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(processes, "may_be_game", lambda window: window.klass != "editor")
+def test_stop_ends_a_program_beside_a_fullscreen_one_that_is_no_game(proc: FakeProc) -> None:
     proc.add(4242, "orbit")
     proc.add(5000, "editor")
     stopper = FakeStopper()

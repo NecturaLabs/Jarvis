@@ -63,7 +63,6 @@ impl There {
         Some(Self {
             browser: find(browser, place).is_some(),
             bwrap: Path::new(BWRAP).is_file(),
-            disk_health: values["tools"]["processes"] == "rust",
             workspace: boundary
                 .workspace
                 .as_deref()

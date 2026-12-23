@@ -1,4 +1,4 @@
-"""What Python does with a look that `jarvis-tools` made for a watch, and without the program."""
+"""What a watch does with a look that `jarvis-tools` made, and without the program."""
 
 import base64
 import threading
@@ -6,24 +6,23 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import test_pc_watch
+from run_processes import process_programs
 from scripted_program import scripts
-from test_pc_watch import WINDOW_PID, FakeJudge, Rig, Time, freeze_target
+from test_pc_watch import WINDOW_PID, Rig, freeze_target
 
-from jarvis.audit import AuditLog
 from jarvis.operations import OperationError, request_scope
-from jarvis_host.pc import rustwatch
+from jarvis_host.pc import watch as watches
 from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.rustprocesses import RustProcesses
-from jarvis_host.pc.rustwatch import RustWatch, screen_watch
 from jarvis_host.pc.watch import ScreenWatch, Wait, Watch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
     from pathlib import Path
 
     from scripted_program import Make, Scripted
 
 rig = test_pc_watch.rig  # a fixture
+__all__ = ["process_programs"]
 
 _WAIT: dict[str, Any] = {"trouble": None, "since": 0.0, "looks": 0}
 _SEEN: dict[str, Any] = {
@@ -55,9 +54,9 @@ def _looks(*seen: dict[str, Any]) -> str:
 
 def _behind(rig: Rig, script: Scripted) -> Rig:
     """Put the watches of `rig` behind the program."""
-    ours = RustProcesses(script.link, proc=rig.proc.root)
-    rig.watch = RustWatch(
-        rig.windows, rig.shots, ours, clock=rig.clock, freeze_clock=rig.awake, audit=rig.audit
+    ours = ProcessOps(script.link, proc=rig.proc.root)
+    rig.watch = ScreenWatch(
+        rig.windows, ours, clock=rig.clock, freeze_clock=rig.awake, audit=rig.audit
     )
     rig.watch.attach(rig.judge)
     return rig
@@ -170,7 +169,7 @@ def test_a_look_is_left_as_soon_as_the_service_is_busy_and_the_program_goes_on(
 def test_a_program_that_hangs_is_a_failed_check(
     rig: Rig, program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rustwatch, "WITHIN_S", 0.3)
+    monkeypatch.setattr(watches, "WITHIN_S", 0.3)
     _screen(_behind(rig, program("hear()\nhear()\n")))
 
     assert rig.watch.check_due() == []
@@ -182,14 +181,14 @@ def test_a_program_that_hangs_is_a_failed_check(
 def test_a_look_that_came_too_late_breaks_a_wait_on_a_disk(
     rig: Rig, program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rustwatch, "WITHIN_S", 0.3)
+    monkeypatch.setattr(watches, "WITHIN_S", 0.3)
     _behind(rig, program("hear()\nhear()\n"))
     waits = Wait("stuck", since=50.0, looks=4)
     watch = Watch(1, "process", "", 10, repeat=True, ends_at=1.0, next_at=1.0, pid=7, wait=waits)
 
     seen = rig.watch.look(watch, lambda: False, judged=False)
 
-    assert (seen.failed, seen.wait) == (rustwatch.LATE, Wait("stuck"))
+    assert (seen.failed, seen.wait) == (watches.LATE, Wait("stuck"))
 
 
 @pytest.mark.parametrize(
@@ -201,15 +200,16 @@ def test_a_look_that_came_too_late_breaks_a_wait_on_a_disk(
         "reply(hear(), None)\nhear()\n",
     ],
 )
-def test_python_looks_when_the_program_has_no_look(
+def test_a_look_that_the_program_has_not_is_a_failed_check(
     rig: Rig, program: Make, caplog: pytest.LogCaptureFixture, body: str
 ) -> None:
     _screen(_behind(rig, program(body)))
     rig.judge.answers = [True]
 
-    assert rig.watch.check_due() == ["Heads up: a dialog."]
+    said = [rig.watch.check_due(), rig.tick(), rig.tick()]
 
-    assert rig.grim.calls == [[]]
+    assert [len(lines) for lines in said] == [0, 0, 1]
+    assert "can't check the screen" in said[2][0]
     assert "private words" not in caplog.text
 
 
@@ -231,14 +231,3 @@ def test_a_request_heard_in_pc_audio_asks_the_program_nothing(rig: Rig, program:
         rig.start(of="window", window=1, frozen=True)
 
     assert script.starts == 0
-
-
-def test_the_watches_go_where_the_process_tools_go(rig: Rig, program: Make) -> None:
-    given: dict[str, Callable[[], float]] = {"clock": Time()}
-
-    ours = screen_watch(rig.windows, rig.shots, ProcessOps(), **given)
-    theirs = screen_watch(rig.windows, rig.shots, RustProcesses(program("").link), **given)
-
-    assert (type(ours), type(theirs)) == (ScreenWatch, RustWatch)
-    assert isinstance(rig.judge, FakeJudge)
-    assert isinstance(rig.audit, AuditLog)

@@ -25,8 +25,9 @@ could say what had changed.
 - `host-rs/tools-pc` is the library and `jarvis-tools` serves it. `[tools] pc` is `python` or `rust` (the
   default since 2026-12-23). It covers the file tools now: `list_dir`, `read_file`, `search_files` and `write_file`. The rules for serious
   commands (`serious.rs`) are there too, for the shell tools that come next; nothing calls them yet.
-- **Since 2026-12-23** `[tools] pc` and `commands` and Python's own file and command tools are gone. The program also
-  prepares a picture that is read, and without its answer nothing is read, written or run.
+- **Since 2026-12-23** `[tools] pc`, `commands` and `processes` and Python's own file, command and process tools are gone.
+  The program also prepares a picture that is read. Without its answer nothing is read, written, run, listed or stopped,
+  there are no figures of the PC, and a look of a watch has failed.
 - **The names, limits and words are shared** in `contracts/files.json` and `contracts/serious.json`. Python reads them
   too. `contracts/cases/pc_files.json` and `serious.json` hold both sides to the same verdicts.
 - **Each call carries the whole boundary**: the folders that may be read and written, the owner's own patterns, the folders
@@ -145,7 +146,7 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
 
 ## Added 2026-12-23: how healthy the drives are
 
-`pc_stats` in Rust also tells what each drive says of its own health. Python does not get this: it is on its way out.
+`pc_stats` in Rust also tells what each drive says of its own health. Python did not get this.
 
 - **One crate, `cli-rs/disks`, for every system.** The terminal client runs on Linux, Windows and macOS. What the figures
   mean, from when one is a warning and how it is said are the same everywhere; only where they come from differs.
@@ -198,4 +199,4 @@ They were written twice, in Python for Jarvis Web and in `cli-rs/documents` for 
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
 - `host-rs/tools-pc/`, `pc/files.py`, `pc/shell.py`, `pc/coding_shell.py`, `pc/boundary.py`, `pc/serious.py`
 - `cli-rs/disks/`: how healthy the drives are
-- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/ruststats.py`, `pc/rustwatch.py`, `pc/processes.py`
+- `host-rs/tools-processes/`, `pc/processes.py`, `pc/stats.py`, `pc/watch.py`

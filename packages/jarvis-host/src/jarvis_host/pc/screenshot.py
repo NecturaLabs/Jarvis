@@ -254,27 +254,6 @@ class ScreenshotOps:
         visible = "" if shown(window, desktop.monitors()) else f", {where(window.workspace)}"
         return self._window(window), _SAID["window"].format(app=window.app, place=visible), True
 
-    def capture(self, kind: str, *, workspace: str = "", window: Win | None = None) -> bytes:
-        """Return the raw PNG of the screen, a workspace or one window for a watch to hash.
-
-        The same capture as `pc_screenshot`, for a screen watch: only `grim` reads frames (a
-        window by `-T`, a monitor by `-o`), so nothing is focused, moved or resized.
-
-        Raises:
-            CaptureError: nothing to capture, or `grim` failed.
-        """
-        if kind == "window":
-            if window is None:
-                msg = "no window to capture"
-                raise CaptureError(msg)
-            data = self._window(window)
-        elif kind == "workspace":
-            desktop = self._windows.desktop
-            data = self._workspace(workspace, desktop.monitors(), desktop.windows())
-        else:
-            data = self._capture([])
-        return data
-
     def _save(self, data: bytes) -> Path:
         self._folder.mkdir(parents=True, exist_ok=True)
         stamp = self.stamp()

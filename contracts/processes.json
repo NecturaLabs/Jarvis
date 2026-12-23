@@ -227,6 +227,7 @@
       "memory_said": "memory is {used} of {total} gigabytes",
       "card_said": "the graphics card is at {percent} percent",
       "vram_said": "with {used} of {total} gigabytes of video memory used",
+      "missing": "the PC did not give its figures.",
       "disk_said": "{disk} is {percent} percent full"
     },
     "watch": {

@@ -79,7 +79,7 @@ from jarvis_host.app import (
 )
 from jarvis_host.pc import soundcontrol
 from jarvis_host.pc.hearing import Listening, PcHearing
-from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
 from jarvis_host.spotify.api import SpotifyApi
@@ -1264,8 +1264,7 @@ def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch()
     config = Config()
     names = ("pc_watch", "pc_watches", "pc_watch_stop")
     limits = channel_limits(config, "voice")
-    windows = WindowOps(FakeDesktop())
-    watch = ScreenWatch(windows, ScreenshotOps(windows, Path("/nonexistent")))
+    watch = ScreenWatch(WindowOps(FakeDesktop()), process_ops(config.tools))
 
     without = channel_registry(config, [], limits, "voice")
     within = channel_registry(config, [], limits, "voice", watching=watch)

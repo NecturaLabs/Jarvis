@@ -62,8 +62,6 @@ pub struct There {
     pub bwrap: bool,
     /// What reads a PDF.
     pub pdf: bool,
-    /// Whether `pc_stats` can ask the drives how they are.
-    pub disk_health: bool,
     /// The folder Jarvis keeps its files in, as the user says it (`~/Jarvis`), if there is one.
     pub workspace: Option<String>,
     /// Whether the file tools see that folder and nothing else, as in a sandbox.

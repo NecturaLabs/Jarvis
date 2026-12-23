@@ -65,6 +65,7 @@ from jarvis_host.pc import hearing
 from jarvis_host.pc.coding_shell import coding_shell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary, file_ops
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
+from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.rustdesktop import (
     app_ops,
     installed_programs,
@@ -75,11 +76,10 @@ from jarvis_host.pc.rustdesktop import (
     volume_ops,
     window_ops,
 )
-from jarvis_host.pc.rustprocesses import process_ops
-from jarvis_host.pc.ruststats import stats_ops
-from jarvis_host.pc.rustwatch import screen_watch
 from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.shell import shell_ops
+from jarvis_host.pc.stats import StatsOps
+from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.workspace import (
     files_in_use,
     workspace_in_use,
@@ -129,7 +129,6 @@ if TYPE_CHECKING:
     from jarvis.operations import Decides
     from jarvis_host.notes import NotesStore
     from jarvis_host.owner import OwnerDetails
-    from jarvis_host.pc.watch import ScreenWatch
     from jarvis_host.persona import PersonaStore
     from jarvis_host.recording import OutputRecorder
     from jarvis_host.rustmemory import MemoryOps
@@ -591,7 +590,7 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
     windows = window_ops(config.tools) if watching is None else watching.windows
     processes = process_ops(config.tools) if watching is None else watching.processes
     return [
-        *stats_ops(processes, config.weather.temperature_unit).operations(),
+        *StatsOps(processes, unit=config.weather.temperature_unit).operations(),
         *volume_ops(config.tools).operations(),
         *media_ops(config.tools).operations(),
         *file_ops(
@@ -1207,10 +1206,8 @@ def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> Audi
 
 
 def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
-    """Return the voice service's screen watches, over the window tools and the screen capture."""
-    windows = window_ops(tools)
-    shots = screenshot_ops(tools, windows, save_folder(Path.home(), os.environ))
-    return screen_watch(windows, shots, process_ops(tools), audit=audit)
+    """Return the voice service's screen watches, over the window and the process tools."""
+    return ScreenWatch(window_ops(tools), process_ops(tools), audit=audit)
 
 
 def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl | None) -> str:

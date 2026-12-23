@@ -3,8 +3,7 @@
 `JARVIS_TOOLS_PROGRAM=<host-rs target>/release/jarvis-tools uv run pytest
 tests/test_tools_default.py`.
 A model that plays a list of calls asks each front end for each tool. What the model was offered,
-what it read of each result and what the audit log keeps must be the same whichever side ran it. Two
-answers differ on purpose, which `_MEANT` names.
+what it read of each result and what the audit log keeps must be the same whichever side ran it.
 """
 
 import json
@@ -28,10 +27,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
-GROUPS: Final = (*("desktop", "processes"),)
+GROUPS: Final = ("desktop",)
 # What has no switch any more, and is the program's work in both.
 ALWAYS: Final = {
     *("media_download", "watch_video"),
+    *("find_processes", "check_process", "stop_process", "pc_stats"),
     *("pc_shell", "bind_project", "run_command", "start_command", "stop_command", "stop_commands"),
     *("list_dir", "read_file", "search_files", "bind_file", "write_file"),
     *("calculate", "about_jarvis", "read_jarvis_file"),
@@ -85,11 +85,6 @@ CALLS: Final[list[tuple[str, dict[str, Any]]]] = [
     ("pc_windows", {}),
     ("pc_window_close", {"window": 3}),
 ]
-# What is meant to differ: `pc_stats` reads the health of the drives in Rust only.
-_MEANT: Final = {
-    "temperatures, disks, disk health and uptime": "temperatures, disks and uptime",
-    ', "disk_health"': "",
-}
 _FRONTS: Final = ("jarvis", "ask")
 
 
@@ -196,10 +191,7 @@ def _audited(file: Path, plain: Callable[[str], str]) -> list[str]:
 
 def _plain(text: str) -> str:
     """Return a text without what changes from one moment to the next."""
-    text = re.sub(r"\d{8}-\d{6}-[0-9a-f]{6}", "<session>", text)
-    for one, other in _MEANT.items():
-        text = text.replace(one, other).replace(one.replace('"', '\\"'), other)
-    return text
+    return re.sub(r"\d{8}-\d{6}-[0-9a-f]{6}", "<session>", text)
 
 
 @pytest.mark.parametrize("engine", ["python", "rust"])

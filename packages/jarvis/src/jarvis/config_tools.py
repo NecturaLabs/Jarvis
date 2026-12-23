@@ -12,12 +12,12 @@ class ToolsConfig(BaseModel):
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `web_answers` with
     it what of the results and pages is told and what a chat remembers of them, `spotify` every
-    Spotify operation, `desktop` the open windows and installed programs, `processes` running
-    programs and `switching` the changes of mode and profile the model makes. What has no switch
-    is always the program's: sums, videos, the user's files, shell commands, the documents of
-    Jarvis Web, the artifacts, what Jarvis keeps about the user (memories, notes, how it talks,
-    their details), the search of earlier sessions, reminders and scheduled requests, the guides
-    the model reads and what Jarvis says of itself.
+    Spotify operation, `desktop` the open windows and installed programs and `switching` the
+    changes of mode and profile the model makes. What has no switch is always the program's:
+    sums, videos, the user's files, shell commands, running programs, how the PC is doing, the
+    documents of Jarvis Web, the artifacts, what Jarvis keeps about the user (memories, notes,
+    how it talks, their details), the search of earlier sessions, reminders and scheduled
+    requests, the guides the model reads and what Jarvis says of itself.
     With `gate` on `compare` Python decides whether a call may run and the program is asked too; on
     `rust` the program decides, and a call it gives no answer about is refused.
     Empty `program`: the one built in the checkout's `host-rs/`.
@@ -29,7 +29,6 @@ class ToolsConfig(BaseModel):
     web_answers: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
     desktop: Literal["python", "rust"] = "rust"
-    processes: Literal["python", "rust"] = "rust"
     gate: Literal["python", "compare", "rust"] = "rust"
     switching: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
@@ -42,7 +41,6 @@ class ToolsConfig(BaseModel):
             web_answers="python",
             spotify="python",
             desktop="python",
-            processes="python",
             gate="python",
             switching="python",
         )

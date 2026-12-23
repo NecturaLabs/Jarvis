@@ -3,11 +3,11 @@
 from typing import TYPE_CHECKING
 
 import pytest
+from run_processes import Window
 
 from jarvis_host.pc import crashrisk, hyprland
 from jarvis_host.pc.apps import HyprlandCompositor
 from jarvis_host.pc.crashrisk import marked_game, may_be_game
-from jarvis_host.pc.processes import Window, hyprland_windows
 from jarvis_host.pc.windows import HyprlandDesktop
 
 if TYPE_CHECKING:
@@ -83,10 +83,9 @@ def test_a_window_hyprland_lists_as_a_game_is_spared_whatever_its_class(
     read = [
         *HyprlandCompositor.windows(),
         *HyprlandDesktop.windows(),
-        *hyprland_windows(),
     ]
 
-    assert [may_be_game(window) for window in read] == [True, True, True]
+    assert [may_be_game(window) for window in read] == [True, True]
 
 
 @pytest.mark.parametrize("tags", [None, "game", [], ["game-launcher*", 3]])
@@ -110,6 +109,5 @@ def test_a_renamed_workspace_is_known_by_its_number(
 
     assert [window.workspace for window in HyprlandCompositor.windows()] == ["3"]
     assert [window.workspace for window in HyprlandDesktop.windows()] == ["3"]
-    assert [window.workspace for window in hyprland_windows()] == ["3"]
     assert HyprlandCompositor.showing() == {"3"}
     assert [(m.workspace, m.special) for m in HyprlandDesktop.monitors()] == [("3", "")]

@@ -1,5 +1,5 @@
 //! Programs of the user: one is opened where they say, those that run are listed, and one of a list is
-//! stopped (`pc/rustdesktop.py`, `pc/rustprocesses.py`).
+//! stopped (`pc/rustdesktop.py`, `pc/processes.py`).
 //!
 //! A process is stopped only by the number that this request was shown for the name the user said, and
 //! only while it is still that process. A request heard in PC audio stops only what such a one opened.

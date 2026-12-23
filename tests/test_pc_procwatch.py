@@ -1,25 +1,35 @@
 """Process watches: a PID find_processes listed, read from a fake /proc, said once per change."""
 
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from test_pc_processes import NOW, OWNER, SELF, TICKS, FakeProc
+from run_processes import (
+    NOW,
+    OWNER,
+    SELF,
+    TICKS,
+    FakeProc,
+    ProcessOps,
+    ScreenWatch,
+    process_programs,
+)
 from test_pc_screenshot import Grim
 from test_pc_watch import FakeJudge, Time
 from test_pc_windows import FakeDesktop
 
+from jarvis import contract
 from jarvis.audit import AuditLog
 from jarvis.operations import OperationError, Result, current_request, request_scope, validate_args
-from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.screenshot import ScreenshotOps
-from jarvis_host.pc.watch import MAX_PROCESS_WATCHES, MAX_WATCHES, STUCK_S, ScreenWatch
+from jarvis_host.pc.watch import MAX_PROCESS_WATCHES, MAX_WATCHES
 from jarvis_host.pc.windows import WindowOps
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+__all__ = ["process_programs"]
+
 GAME = 4242
+STUCK_S: float = contract.PROCESSES["watch"]["stuck_s"]
 
 
 def _ops(proc: FakeProc) -> ProcessOps:
@@ -50,20 +60,13 @@ class Rig:
         self.processes: ProcessOps = _ops(self.proc)
         desktop = FakeDesktop(open=[], showing="1")
         windows = WindowOps(desktop)
-        shots = ScreenshotOps(
-            windows,
-            tmp_path,
-            capture=Grim(desktop),
-            copy=lambda _d: True,
-            now=lambda: datetime.now(UTC),
-        )
         self.judge = FakeJudge(sight=sight)
         self.clock, self.awake = Time(), Time()  # the wall clock runs on through a suspend
         self.audit = AuditLog(None)
         self.watch = ScreenWatch(
             windows,
-            shots,
             self.processes,
+            takes=Grim(desktop),
             clock=self.clock,
             freeze_clock=self.awake,
             audit=self.audit,

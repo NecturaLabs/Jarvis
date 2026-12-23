@@ -20,32 +20,49 @@ dropped when a request begins (`voice/` decides when). Times are the wall clock,
 through a suspend: a watch whose time passed while the PC slept ends at the first look after it.
 The time a freeze or a wait on a disk has lasted counts only awake time.
 
-`ScreenWatch.look` is one look at what is watched, compared with the look before it. All the rest is
-the list of watches, what the model is asked and when a line is said. The Rust program can make the
-look (`rustwatch.py`).
+`jarvis-tools` makes each look (`ScreenWatch.look`, ADR 0080): at the process, the window and the
+picture, compared with the look before. It keeps nothing, so each look is handed what the last one
+left. Without the program a look fails, and three in a row end the watch. Python keeps the list of
+watches, asks the model about a picture and chooses when to speak.
 """
 
-import hashlib
+from __future__ import annotations
+
+import base64
+import logging
+import os
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
 
+from pydantic import TypeAdapter, ValidationError
+
 from jarvis import contract, operationdata, wording
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationStoppedError,
+    Result,
+    current_request,
+)
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis_host.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.windows import Win, WindowOps, printable, shown, where
+from jarvis_host.pc.processes import SESSION
+from jarvis_host.pc.rustdesktop import SCREEN
+from jarvis_host.pc.screenshot import MAX_PICTURE_BYTES
+from jarvis_host.pc.windows import printable, where
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.pictures import Picture
-    from jarvis_host.pc.screenshot import ScreenshotOps
+    from jarvis_host.pc.processes import ProcessOps
+    from jarvis_host.pc.windows import Win, WindowOps
 
+LOG = logging.getLogger(__name__)
 MAX_WATCHES = 2
 COOL_DOWN_MIN_S = (
     60.0  # after an announcement: at least this long, or three checks, whichever is more
@@ -59,16 +76,10 @@ FAILURES_END = 3  # checks that fail one after another end a watch
 MAX_PROCESS_WATCHES = 4  # read from /proc: no picture, no model call
 _FACTS: Final = contract.PROCESSES["watch"]
 SAID: Final[dict[str, str]] = contract.PROCESSES["said"]["watch"]
-STUCK_S: Final[float] = _FACTS["stuck_s"]  # waiting on a disk or device this long is stuck
-# ... at this many checks in a row, and no other: two looks prove no wait between them.
-STUCK_CHECKS: Final[int] = _FACTS["stuck_checks"]
-_STOPPED = frozenset({"T", "t"})  # stopped by a signal, or held by a debugger
-_ENDED = frozenset({"Z", "X", "x"})  # exited; a zombie only waits for its parent
-FREEZE_CHANGES: Final[int] = _FACTS["freeze_changes"]
-FREEZE_CHECKS: Final[int] = _FACTS["freeze_checks"]
-FREEZE_S: Final[float] = _FACTS["freeze_s"]
-FREEZE_CPU: Final[float] = _FACTS["freeze_cpu"]  # fraction of one core
-FREEZE_LONG_S: Final[float] = _FACTS["freeze_long_s"]
+# For a program that hangs. It waits for each part of a look itself, and not nearly as long.
+WITHIN_S: Final[float] = 10 + _FACTS["process_s"] + _FACTS["windows_s"] + _FACTS["picture_s"]
+LATE: Final = "the tool program did not answer in time"
+NO_LOOK: Final = "the tool program did not look"
 NEEDS_PICTURES = (
     "a screen cannot be watched for a condition while the picture reader is off. "
     f"{wording.TELL_OWNER}"
@@ -153,37 +164,6 @@ class Freeze:
     alarmed: bool = False
     explained: bool = False  # what was said of its process explains this streak already
 
-    def observe(self, frame: str, now: float, ticks: int, ticks_per_s: int) -> Moves | None:
-        """Update the shown streak and return the new freeze or recovery state, if any."""
-        previous, self.last = self.last, (now, ticks)
-        if self.frame != frame:
-            if self.frame:
-                self.changes = min(self.changes + 1, FREEZE_CHANGES)
-            self.frame = frame
-            self.identical = 0
-            self.elapsed = 0.0
-            self.ticks = 0
-            self.explained = False
-            if self.alarmed:
-                self.alarmed = False
-                return "moving"
-            return None
-        self.identical += 1
-        if previous is not None:
-            self.elapsed += max(now - previous[0], 0)
-            self.ticks += max(ticks - previous[1], 0)
-        if self.alarmed or self.explained or self.changes < FREEZE_CHANGES:
-            return None
-        if self.elapsed >= FREEZE_LONG_S or (
-            self.elapsed >= FREEZE_S
-            and self.identical >= FREEZE_CHECKS
-            and self.ticks < self.elapsed * (FREEZE_CPU * ticks_per_s)
-        ):
-            self.alarmed = True
-            self.changes = 0
-            return "frozen"
-        return None
-
 
 @dataclass(slots=True)
 class Look:
@@ -199,6 +179,9 @@ class Look:
     frame: str = ""  # the picture's hash; empty when none was taken
     picture: bytes | None = None  # the picture, when the model has not judged it yet
     failed: str | None = None  # why the look did not get to its end
+
+
+_LOOK: Final = TypeAdapter(Look)
 
 
 @dataclass(slots=True)
@@ -331,28 +314,46 @@ class _Shared:
     checking: bool = False
 
 
+def _of(watch: Watch) -> str | dict[str, Any]:
+    """Return what is watched, as the program is told."""
+    if watch.window is not None:
+        return {"window": window_identity(watch.window)}
+    return {"workspace": watch.workspace} if watch.kind == "workspace" else watch.kind
+
+
+def _read(said: dict[str, Any]) -> Look | None:
+    """Return a look as the program tells it, None when it has another form."""
+    done = said.get("done")
+    try:
+        if isinstance(done, dict) and isinstance(picture := done.get("picture"), str):
+            done["picture"] = base64.b64decode(picture, validate=True)
+        return _LOOK.validate_python(done)
+    except ValueError as exc:  # a `ValidationError` may hold what was seen
+        kind = "form" if isinstance(exc, ValidationError) else "picture"
+        LOG.warning("a look by jarvis-tools has another %s", kind)
+        return None
+
+
 class ScreenWatch:
     """Builds the watch operations and makes the checks the voice service asks for."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - wall time for expiry and awake time for frames
+    def __init__(
         self,
         windows: WindowOps,
-        shots: ScreenshotOps,
-        processes: ProcessOps | None = None,
+        processes: ProcessOps,
         *,
         clock: Callable[[], float] = time.time,
         freeze_clock: Callable[[], float] = time.monotonic,
         audit: _Audit | None = None,
     ) -> None:
-        """Capture through `shots`, find windows through `windows`, read time from `clock`.
+        """Find windows through `windows`, look through the program behind `processes`.
 
         Wall time runs through suspend. The freeze clock counts only awake time, for a freeze and
         for a wait on a disk.
         """
         super().__init__()
         self._windows = windows
-        self._shots = shots
-        self._processes = ProcessOps() if processes is None else processes
+        self._processes = processes
         self._clock = clock
         self._freeze_clock = freeze_clock
         self._audit = audit
@@ -519,8 +520,7 @@ class ScreenWatch:
 
     def find(self, identity: tuple[str, str, str, int]) -> Win | None:
         """Return the window with this `window_identity` as it is now, None once it is closed."""
-        windows = self._windows.desktop.windows()
-        return next((w for w in windows if window_identity(w) == identity), None)
+        return self._processes.target(window=identity).window
 
     def _screens(self) -> int:
         """Return how many watches look at the screen (the lock held)."""
@@ -800,117 +800,46 @@ class ScreenWatch:
         Raises:
             AbandonedError: `stop` says the service is busy.
         """
-        seen = Look(replace(watch.wait), None if watch.freeze is None else replace(watch.freeze))
+        asked = {
+            "of": _of(watch),
+            "process": {"pid": watch.pid, "started": watch.started} if watch.pid else None,
+            "wait": asdict(watch.wait),
+            "freeze": None if watch.freeze is None else asdict(watch.freeze),
+            "has_condition": bool(watch.condition),
+            "judged": judged,
+            "sees": judged and self.sees(),
+            "frame": watch.condition_frame,
+        }
+        setting = {
+            **self._processes.place(),
+            "environment": {name: os.environ[name] for name in SCREEN if name in os.environ},
+            "largest": MAX_PICTURE_BYTES,
+            "awake": self.awake(),
+        }
+        # A process is looked at in a moment, whatever else goes on.
+        stopped = None if watch.kind == "process" else stop
+        # Nobody saw it wait for a disk when there was no look.
+        unseen = replace(watch.wait, since=0.0, looks=0)
         try:
-            self._looked(watch, seen, stop, judged=judged)
-        except AbandonedError:
-            raise
-        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - whatever keeps a look from its end is a failed look
-            seen.failed = str(exc)
+            said = self._processes.tools.call(
+                "watch_look",
+                asked,
+                session=SESSION,
+                within=WITHIN_S,
+                setting=setting,
+                stopped=stopped,
+                only_reads=True,
+            )
+        except OperationStoppedError as exc:
+            raise AbandonedError from exc
+        except TimeoutError:
+            return Look(unseen, watch.freeze, failed=LATE)
+        seen = _read(said) if said else None
+        if seen is None:
+            return Look(unseen, watch.freeze, failed=NO_LOOK)
+        if seen.frame and stop():
+            raise AbandonedError
         return seen
-
-    def _looked(self, watch: Watch, seen: Look, stop: Callable[[], bool], *, judged: bool) -> None:
-        ticks = self._process_looked(watch, seen) if watch.pid else 0
-        if ticks is None:
-            return
-        freeze = seen.freeze
-        if watch.kind == "process":
-            return
-        window = watch.window
-        if window is not None:
-            window = self.find(window_identity(window))
-            if window is None:
-                seen.gone = True
-                return
-        if freeze is not None and (
-            seen.change is not None
-            or seen.wait.trouble is not None
-            or window is None
-            or not shown(window, self._windows.desktop.monitors())
-        ):
-            freeze.last = None
-            freeze = None
-        if freeze is None and not judged:
-            return
-        self._pictured(watch, seen, stop, window=window, ticks=ticks, freeze=freeze, judged=judged)
-
-    def _process_looked(self, watch: Watch, seen: Look) -> int | None:
-        """Look at the process; return its CPU ticks, None when the look ends with it.
-
-        Raises:
-            OSError: nothing is known of it, not even whether it runs.
-        """
-        try:
-            sample = self._processes.sample(watch.pid, watch.started)
-        except OSError:
-            seen.wait.since, seen.wait.looks = 0.0, 0  # nobody saw it wait this time
-            raise
-        state, ticks = sample if sample is not None else (None, 0)
-        self._follow(seen, state)
-        if seen.change == "ended":
-            return None
-        if seen.freeze is not None and seen.wait.trouble is not None:
-            seen.freeze.explained = True
-        if seen.change is not None and not watch.condition:
-            if seen.freeze is not None:
-                seen.freeze.last = None
-            return None
-        return ticks
-
-    def _pictured(  # ruff: ignore[too-many-parameters] - what the look knows by now
-        self,
-        watch: Watch,
-        seen: Look,
-        stop: Callable[[], bool],
-        *,
-        window: Win | None,
-        ticks: int,
-        freeze: Freeze | None,
-        judged: bool,
-    ) -> None:
-        """Take one picture for the checks that are due, and compare it with the last one.
-
-        Raises:
-            PictureError: the model cannot see pictures now.
-            AbandonedError: `stop` says the service is busy.
-        """
-        if judged and not self.sees():
-            raise PictureError(SAID["reader_off"])
-        if stop():
-            raise AbandonedError
-        awake_at = self.awake()
-        data = self._shots.capture(watch.kind, workspace=watch.workspace, window=window)
-        if stop():
-            raise AbandonedError
-        seen.frame = hashlib.sha256(data).hexdigest()
-        if freeze is not None:
-            seen.compared = True
-            seen.moves = freeze.observe(seen.frame, awake_at, ticks, self._processes.ticks_per_s)
-        if judged and seen.frame != watch.condition_frame:
-            seen.picture = data
-
-    def _follow(self, seen: Look, state: str | None) -> None:
-        """Find out what is new of a process: it ended, stopped, got stuck or runs again.
-
-        A wait on a disk is timed with the awake clock: a suspend is not time spent waiting.
-        """
-        if state is None or state in _ENDED:
-            seen.change = "ended"
-            return
-        wait, before = seen.wait, seen.wait.trouble
-        if state == "D":
-            now = self.awake()
-            wait.since = wait.since or now
-            wait.looks += 1
-            seen.waited = now - wait.since
-            waited = seen.waited >= STUCK_S and wait.looks >= STUCK_CHECKS
-            # Still stuck, newly stuck, or not yet: a stopped program waiting again was resumed.
-            wait.trouble = "stuck" if waited or before == "stuck" else None
-        else:
-            wait.since, wait.looks = 0.0, 0  # any other state breaks the wait
-            wait.trouble = "stopped" if state in _STOPPED else None
-        if wait.trouble != before:
-            seen.change = wait.trouble or "running"
 
     # --- the lines --------------------------------------------------------------------------
 

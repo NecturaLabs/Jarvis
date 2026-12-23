@@ -279,22 +279,16 @@ def test_every_operation_a_channel_offers_has_three_phrasings(tmp_path: Path) ->
     assert short == {}
 
 
-def test_the_voice_is_offered_the_pc_tools_that_the_settings_choose(tmp_path: Path) -> None:
-    """The model is judged by the words Jarvis sends: only Rust's `pc_stats` knows the drives."""
+def test_the_voice_is_offered_the_health_of_the_drives(tmp_path: Path) -> None:
+    """The model is judged by the words Jarvis sends."""
+    with router_bench.isolated(tmp_path), router_bench.offering_everything():
+        session = router_bench.make_session(
+            config.Config(), ScriptedModel([]), Variant("voice", "all"), tmp_path
+        )
+    stats = session.registry.get("pc_stats")
 
-    def about(where: str) -> str:
-        chosen = config.Config.model_validate({"tools": {"processes": where}})
-        root = tmp_path / where
-        with router_bench.isolated(root), router_bench.offering_everything():
-            session = router_bench.make_session(
-                chosen, ScriptedModel([]), Variant("voice", "all"), root
-            )
-        stats = session.registry.get("pc_stats")
-        assert stats is not None
-        return json.dumps(stats.tool_schema())
-
-    assert "disk_health" in about("rust")
-    assert "disk_health" not in about("python")
+    assert stats is not None
+    assert "disk_health" in json.dumps(stats.tool_schema())
 
 
 def test_a_quarter_of_the_cases_is_held_out_and_the_choice_never_moves() -> None:
