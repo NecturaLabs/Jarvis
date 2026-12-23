@@ -13,13 +13,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import router_bench
 from guide_trees import KNOWN, SHIPPED, TOOLS, Trees
 from rust_relay import RELAYED, Nowhere, Relay
 
-from jarvis.config import PluginsConfig
+from jarvis.config import Config, PluginsConfig
 from jarvis.operations import OperationError
 from jarvis_host import app, osskills, plugins, rustguides, skills
-from jarvis_host.rustguides import Given, Places, Prompt
+from jarvis_host.rustguides import Given, Places, Prompt, RustGuides
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -292,6 +293,18 @@ def test_a_folder_with_very_many_names_costs_no_memory(tmp_path: Path) -> None:
     assert found.plugins == plugins.load(settings, tmp_path)
     assert found.plugins.notes[-1] == "tidy: only 30 skills are read"
     assert most - before < 8 * 1024
+
+
+def test_a_benchmark_offers_its_fixed_guides_of_omarchy(
+    program: ToolProgram, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    with router_bench.offering_everything():
+        guides = RustGuides(Config(data_dir=tmp_path), app.offered_lines, program)
+        found = guides.catalog()
+
+    assert found == router_bench.GUIDES
 
 
 def test_the_known_names_are_met() -> None:
