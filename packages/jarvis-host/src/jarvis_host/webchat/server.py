@@ -591,10 +591,7 @@ class Handler(HttpHandler):
             ticket = ""
         started = gateway_spotify.start_cli_oauth(link, ticket, callback)
         if started is None:
-            self._error(
-                HTTPStatus.BAD_REQUEST,
-                say("account", "expired"),
-            )
+            self._error(HTTPStatus.BAD_REQUEST, say("account", "expired"))
             return
         location, state = started
         self._redirect(location, self._set_cookie(SPOTIFY_COOKIE, state, FLOW_AGE))
