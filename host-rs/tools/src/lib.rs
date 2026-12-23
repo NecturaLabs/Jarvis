@@ -29,6 +29,7 @@ mod memory;
 use anyhow::Context as _;
 use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
+use jarvis_schedule::tools;
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
 use jarvis_tools_pc::{apart, commands::Commands};
@@ -38,6 +39,7 @@ use jarvis_tools_web::{
     page::Gate,
     wire::{Later, Wire},
 };
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
@@ -548,6 +550,20 @@ impl Program {
             // An empty one: it failed inside, and what it did until then is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if tools::knows(&call.name) {
+            let work = move || {
+                let zone = TimeZone::system();
+                tools::call(&call.name, call.args, call.setting, &zone)
+            };
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if call.name == "gate" {
+            // Asked beside Python's gate, which decides and writes the audit log (ADR 0086).
+            let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::beside(call.args));
+            return done.await.unwrap_or_else(|_| json!({}));
         }
         if jarvis_tools_memory::knows(&call.name) {
             let work =
@@ -1227,6 +1243,45 @@ mod tests {
     }
 
     /// Whoever asks sends nothing without `"allowed": true`.
+    #[tokio::test]
+    async fn the_gate_is_asked_and_refuses_what_it_cannot_read() {
+        let call = json!({
+            "tool": {
+                "name": "read_file", "known": true, "side_effect": false, "contained": false,
+                "sends_out": false, "targets": [], "unsteered": false, "serious": "", "hashed": [],
+                "withheld": [], "typed_words": false, "owner_only": null,
+            },
+            "args": {"path": "notes.md"}, "bound": null, "asked": "", "place": null,
+            "request": {
+                "foreign": false, "delegated": false, "scheduled": false, "overlap": false,
+                "noted": "", "private": false, "words": ["Read it"], "outside": [],
+                "first_outside": null, "heard": [], "lost": [], "keeps": 1000, "printed": [],
+                "before": {}, "inspected": [],
+            },
+            "settings": {
+                "class": "safe", "profile": "live", "web_root": "",
+                "actions": {"limit": 30, "window_s": 60.0, "full": false},
+            },
+        });
+        let mut denied = call.clone();
+        denied["settings"]["class"] = "deny".into();
+        let mut unread = call.clone();
+        unread["request"].as_object_mut().unwrap().remove("foreign");
+        assert_eq!(
+            result_of("gate", call).await,
+            json!({"runs": true, "text": ""})
+        );
+        for (asked, part) in [
+            (denied, "switched off"),
+            (unread, "could not be decided"),
+            (json!({}), "could not be decided"),
+        ] {
+            let said = result_of("gate", asked).await;
+            assert_eq!(said["runs"], false);
+            assert!(said["text"].as_str().unwrap().contains(part), "{said}");
+        }
+    }
+
     #[tokio::test]
     async fn a_request_to_the_web_is_judged_in_two_calls() {
         let asked = |sends: &str| json!({"requests": [{"about_to": "search the web", "sends": sends}], "user": "", "off": []});

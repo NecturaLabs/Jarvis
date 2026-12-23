@@ -5,5 +5,8 @@
 
 mod facts;
 pub mod job;
+pub mod memory;
+pub mod store;
 pub mod times;
+pub mod tools;
 pub mod words;

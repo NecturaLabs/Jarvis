@@ -88,6 +88,7 @@ FILES_GUIDE = "files"
 SAME_ARGUMENTS = ("calculate", "run_command")
 # The groups of `[tools]` that the Rust program may do in this sandbox.
 GROUPS = ("web", "artifacts")
+GATE = "gate"  # and what says that it is asked beside the gate here
 # The engine's own tools by the operation whose setting holds for them too.
 THEIRS = {
     "calculate": "calculate",
@@ -419,14 +420,16 @@ def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
 def program(groups: object) -> config.ToolsConfig | None:
     """Return what the Rust tool program does here, or None when this sandbox has none.
 
-    `groups` names those of `GROUPS` that the settings give it. It writes the reports in any case.
-    Spotify stays with Python: the program may be saving a renewed login, and with this sandbox it
-    would end in the middle of that.
+    `groups` names those of `GROUPS` that the settings give it, and `GATE`. It writes the reports
+    in any case. Spotify stays with Python: the program may be saving a renewed login, and with
+    this sandbox it would end in the middle of that.
     """
     if not Path(TOOL_PROGRAM).is_file():
         return None
     given = groups if isinstance(groups, list) else []
     chosen = {name: "rust" for name in GROUPS if name in given}
+    if GATE in given:
+        chosen[GATE] = "compare"
     return config.ToolsConfig.without_program().model_copy(
         update={**chosen, "program": TOOL_PROGRAM}
     )

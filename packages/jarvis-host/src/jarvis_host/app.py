@@ -46,6 +46,7 @@ from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
 from jarvis_host import (
+    besidegate,
     enginechoice,
     osskills,
     plugins,
@@ -110,8 +111,8 @@ from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
 from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.rustmemory import memory_ops
+from jarvis_host.rustschedule import schedule_ops
 from jarvis_host.rustsessions import transcript_search
-from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
@@ -949,8 +950,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *rustmedia.operations(
             config.tools, config.audio, online.admit, files_boundary(config).readable
         ),
-        *ScheduleOps(
-            JobStore(paths.schedule_file()),
+        *schedule_ops(
+            config.tools,
+            paths.schedule_file(),
             twelve_hour=config.clock.twelve_hour,
             voice_running=voice_running,
         ).operations(),
@@ -1034,6 +1036,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
         heard=(online.addresses.heard,),
         gave=(online.addresses.gave,),
+        beside=besidegate.beside(config.tools),
     )
 
 

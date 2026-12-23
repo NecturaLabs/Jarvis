@@ -1,6 +1,6 @@
 //! When a job is due: first, as it was asked for, and next, once it was.
 
-use jarvis_tools_web::text::{is_space, one_line};
+use jarvis_tools_web::text::{one_line, strip};
 use jiff::{
     Span, Timestamp, ZonedDateTime,
     civil::{Date, Time},
@@ -84,13 +84,18 @@ fn weekday(date: Date) -> u8 {
 }
 
 /// A time of day, "7:30" or "07:30".
-fn clock(text: &str) -> Option<Time> {
+pub(crate) fn clock(text: &str) -> Option<Time> {
     let (hour, minute) = text.split_once(':')?;
     let is_number = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
     if !matches!(hour.len(), 1 | 2) || minute.len() != 2 || !is_number(hour) || !is_number(minute) {
         return None;
     }
     Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
+}
+
+/// "07:30".
+pub(crate) fn written(at: Time) -> String {
+    at.strftime("%H:%M").to_string()
 }
 
 /// The first such time of day on one of the days that is later than `now`.
@@ -125,6 +130,41 @@ pub fn earliest(job: &Job, now: f64, zone: &TimeZone) -> Option<f64> {
     }
 }
 
+/// The last time of a job up to `now`, of those from `at` on. It stands for them all.
+pub fn latest(job: &Job, mut at: f64, now: f64, zone: &TimeZone) -> f64 {
+    #[expect(clippy::cast_precision_loss, reason = "at most a day of minutes")]
+    let step = job.every as f64 * MINUTE;
+    match job.repeat {
+        Repeat::None => {}
+        Repeat::Every => at += steps(now - at, step) * step,
+        _ => {
+            while let Some(later) = earliest(job, at, zone).filter(|&later| later <= now) {
+                at = later;
+            }
+        }
+    }
+    at
+}
+
+/// A job's first time after `after`, sooner than it says when a clock was ahead. `last`: what is known of
+/// its number, the job of then and whether that time was missed. A time that is done does not come again,
+/// but one that was missed does, as it may have been missed by that clock. The first time of
+/// [`Repeat::Every`] may rightly be far off, so it changes only once it came.
+pub fn next(job: &Job, after: f64, last: Option<(&Job, bool)>, zone: &TimeZone) -> f64 {
+    let ran = last.filter(|(ran, _)| ran.is_same(job));
+    if job.repeat == Repeat::Every && ran.is_none() {
+        return job.next;
+    }
+    let Some(mut first) = earliest(job, after, zone) else {
+        return job.next;
+    };
+    #[expect(clippy::float_cmp, reason = "it is the very same time or another one")]
+    if ran.is_some_and(|(ran, is_missed)| ran.next == first && !is_missed) {
+        first = earliest(job, first, zone).unwrap_or(first);
+    }
+    first.min(job.next)
+}
+
 /// How many whole steps fit, rounded down, also where a division would round up to the next.
 fn steps(time: f64, step: f64) -> f64 {
     let rest = time.rem_euclid(step);
@@ -137,7 +177,7 @@ impl Asked {
         if !matches!(self.repeat, Repeat::None | Repeat::Weekly) {
             return Ok(Day::Any);
         }
-        let day = caseless::default_case_fold_str(self.day.trim_matches(is_space));
+        let day = caseless::default_case_fold_str(strip(&self.day));
         match &*day {
             "" => Ok(Day::Any),
             "today" => Ok(Day::Today),
@@ -153,7 +193,7 @@ impl Asked {
         if self.at.is_empty() {
             return Ok(None);
         }
-        let at = clock(self.at.trim_matches(is_space));
+        let at = clock(strip(&self.at));
         at.map_or_else(|| is_wrong("clock", &[]), |at| Ok(Some(at)))
     }
 }
@@ -204,7 +244,7 @@ pub fn plan(asked: &Asked, now: f64, id: i64, zone: &TimeZone) -> Result<Job, Wr
         (Repeat::None, Some(at)) => once(day, at, now, zone)?,
         (_, None) => return is_wrong("at", &[("repeat", repeat.name())]),
         (_, Some(at)) => {
-            job.at = at.strftime("%H:%M").to_string();
+            job.at = written(at);
             job.days = match repeat {
                 Repeat::Weekdays => EVERY_DAY[..5].to_vec(),
                 Repeat::Weekends => EVERY_DAY[5..].to_vec(),
@@ -239,7 +279,7 @@ fn once(day: Day, at: Time, now: f64, zone: &TimeZone) -> Result<Option<f64>, Wr
         Day::Today => {
             let moment = on(today, at, zone).map(|moment| epoch(&moment));
             if moment.is_some_and(|moment| moment <= now) {
-                return is_wrong("passed", &[("at", &at.strftime("%H:%M").to_string())]);
+                return is_wrong("passed", &[("at", &written(at))]);
             }
             moment
         }

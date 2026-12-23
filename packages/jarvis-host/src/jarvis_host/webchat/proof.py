@@ -11,7 +11,7 @@ import re
 from dataclasses import replace
 from functools import partial
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -110,18 +110,12 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
 # The permission check could not finish (cut off, timed out, malformed or failed). It then holds
 # nothing back, and never stands for a wish to publish (ADR 0067).
 UNFINISHED = "UNFINISHED"
-SCOPE_LIMITS = ("no_commands", "no_changes")
+_WEB: Final[dict[str, Any]] = contract.GATE["web"]
+_REFUSED: Final[dict[str, str]] = _WEB["refused"]
+SCOPE_LIMITS: Final = tuple(_WEB["limits"])
 # What an earlier check of this request found that still holds when the next one does not finish.
-SCOPE_KEPT = (
-    *SCOPE_LIMITS,
-    "only_project",
-    "project",
-    "referenced_project",
-    "named_file",
-    "constraints",
-    "goal",
-)
-_CHANGES = frozenset({"CHANGE", "FILES", "SHELL", UNFINISHED})
+SCOPE_KEPT: Final = tuple(_WEB["kept"])
+_CHANGES: Final = frozenset(_WEB["changes"])
 WRITERS: frozenset[str] = frozenset(contract.CHOICES["web_writers"])
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
 TRANSIENT = {"switch_model", "todo_write", "think_harder", "no_action", "browser_act"}
@@ -607,31 +601,24 @@ class Proof:
             raise OperationRefusedError(PAGE_REFUSED, category="target")
         if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
-                "The site request did not include a separate artifact. Reply in chat.",
+                _REFUSED["artifact"],
                 category="scope",
             )
         if destination in args and not self.in_project(str(args[destination])):
             raise OperationRefusedError(
-                "This file is outside what the user asked to change. Report it, so they can say "
-                "whether to include it.",
+                _REFUSED["elsewhere"],
                 category="target",
             )
         if name in DOCUMENTS and self.record.reviews:
-            raise OperationRefusedError("Resolve the pending replacement first.")
+            raise OperationRefusedError(_REFUSED["review"])
         if name in WRITERS and scope_allows_write:
             return args
-        msg = "This action is outside the workspace permission granted. Report what remains."
-        raise OperationRefusedError(msg, category="scope")
+        raise OperationRefusedError(_REFUSED["scope"], category="scope")
 
     def _checked_command(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         if self.task.get("no_commands") != "yes":
             return self._command_mode(scope, args)
-        msg = (
-            "Bash did not start: the user asked for no commands in this request. Trying a "
-            "different command cannot change this. Say it did not run; do not describe it as a "
-            "Bash failure or claim it is queued."
-        )
-        raise OperationRefusedError(msg, category="scope")
+        raise OperationRefusedError(_REFUSED["commands"], category="scope")
 
     def _command_mode(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
@@ -744,10 +731,7 @@ class Proof:
 
     def _apply_instruction(self, op: Operation, args: dict[str, Any]) -> Result:
         request = current_request()
-        message = (
-            "Instructions were not changed. Keep this direction in this chat unless "
-            "the user asks for a standing preference for future chats."
-        )
+        message = _REFUSED["instruction"]
         if (
             request is None
             or not request.owner_asked
@@ -760,14 +744,10 @@ class Proof:
         ):
             raise OperationRefusedError(message)
         if not _instruction_is_bound(request.words, args):
-            raise OperationRefusedError(
-                "Use the user's exact standing instruction; do not invent a note or removal."
-            )
+            raise OperationRefusedError(_REFUSED["exact"])
         drops = args.get(NOTE_DROPS)
         if isinstance(drops, list) and len(drops) > bool(args.get("remove")):
-            raise OperationRefusedError(
-                "Instructions are full. Saving this would remove another note."
-            )
+            raise OperationRefusedError(_REFUSED["full"])
         return op.run(args)
 
     def _candidate_digest(self) -> str:

@@ -1,7 +1,8 @@
-//! Which addresses may be opened, from the cases Python is held to as well.
+//! What a look-up may carry off this PC, from the cases Python is held to as well.
 use jarvis_contracts::{Json, WEB};
-use jarvis_outgoing::{Given, refusal, spelled};
+use jarvis_outgoing::{Given, Known, place_refusal, refusal, search_refusal, spelled, why};
 use serde::Deserialize;
+use std::time::{Duration, Instant};
 
 const SAID: Json = WEB.at("outgoing").at("said");
 
@@ -105,4 +106,108 @@ fn a_long_address_or_one_beyond_the_text_that_is_read_is_not_given() {
     let text = limits.at("text").whole();
     given.read(&format!("{} https://late.example/a", "é".repeat(text)));
     assert!(!given.has("https://late.example/a"));
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Query {
+    query: Vec<String>, // in parts, too
+    why: String,
+    outside: bool,
+    place: bool, // of `time_now` and `weather`, not a search
+    mine: Vec<String>,
+    kept: Vec<String>,
+    said: String,
+}
+
+#[test]
+fn a_query_leaves_as_the_shared_cases_say() {
+    let cases = include_str!("../../../contracts/cases/outgoing.json");
+    let cases: Vec<Query> = serde_json::from_str(cases).unwrap();
+    assert!(!cases.is_empty());
+    for (at, case) in cases.into_iter().enumerate() {
+        let asked = case.query.concat();
+        let known = Known {
+            outside: case.outside,
+            mine: &case.mine,
+            kept: &case.kept,
+            said: &case.said,
+        };
+        let (kind, told) = if case.place {
+            ("place", place_refusal(&asked, case.outside))
+        } else {
+            ("search", search_refusal(&asked, &known))
+        };
+        let why = (!case.why.is_empty()).then(|| SAID.at(&case.why).words());
+        let expected = why.map(|why| SAID.at(kind).words().replace("{why}", why));
+        assert_eq!(told, expected, "{at}: {asked:?}");
+    }
+}
+
+#[test]
+fn a_query_too_long_to_be_checked_is_refused() {
+    let most = WEB.at("outgoing").at("shown_characters").whole();
+    let longest: String = "heron ".chars().cycle().take(most).collect();
+    let known = Known {
+        outside: true,
+        ..Known::default()
+    };
+    assert_eq!(search_refusal(&longest, &known), None);
+    let long = SAID.at("long").words();
+    for query in [
+        format!("{longest}s"),
+        "\u{fdfa}".repeat(most / 10), // a reader sees many letters in each
+        "\u{200b}".repeat(most + 1),  // and nothing in these
+    ] {
+        assert_eq!(why(&query, &Known::default()), Some(long));
+        let place = SAID.at("place").words().replace("{why}", long);
+        assert_eq!(place_refusal(&query, false), Some(place));
+    }
+}
+
+/// A percent code in a percent code, in both ways to go on for long, and what is only long as written.
+#[test]
+fn a_long_address_is_looked_at_in_a_moment() {
+    let key = ["A8f5F167f44F4964", "e6C998deE827110c3e57"].concat();
+    let started = Instant::now();
+    for nested in [
+        format!("%{}", "25".repeat(23_000)),
+        format!("%2{}%35", "%3".repeat(23_000)),
+    ] {
+        let address = format!("https://birds.example/?{nested}");
+        assert_eq!(refusal(&address, &Given::default()), None);
+        assert!(refusal(&format!("{address}67hp_{key}"), &Given::default()).is_some());
+    }
+    let long = format!("https://birds.example/?{}", "\u{fdfa}".repeat(200_000));
+    let told = refusal(&long, &Given::default()).unwrap();
+    assert!(told.contains(SAID.at("long").words()));
+    // Without optimizing, on a busy computer, it takes a tenth of that.
+    assert!(started.elapsed() < Duration::from_secs(8));
+}
+
+#[test]
+fn the_longest_query_is_checked_in_a_moment() {
+    let most = WEB.at("outgoing").at("shown_characters").whole();
+    let known = Known {
+        outside: true,
+        ..Known::default()
+    };
+    for part in [
+        "1 ",
+        "1\u{200b}",
+        "4111 1111 1111 1112 ",
+        "%25",
+        "a:",
+        "+1-",
+        "((",
+        "4;",
+        "a=4&",
+        "\u{661}",
+    ] {
+        let query: String = part.chars().cycle().take(most).collect();
+        let started = Instant::now();
+        search_refusal(&query, &known);
+        // Without optimizing, on a busy computer, it takes a tenth of that.
+        assert!(started.elapsed() < Duration::from_secs(8), "{part:?}");
+    }
 }

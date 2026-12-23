@@ -1,8 +1,14 @@
 //! One reminder or scheduled request.
 
-use serde::{Deserialize, Serialize};
+use jarvis_tools_web::text::{cut, strip};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde_json::Value;
 
-use crate::facts::{FACTS, due};
+use crate::{
+    facts::{FACTS, due},
+    store::origins,
+    times::{clock, written},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,7 +68,65 @@ pub struct Job {
     pub outside: Vec<String>,
 }
 
+impl<'de> Deserialize<'de> for Job {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::read(&Value::deserialize(from)?).ok_or_else(|| D::Error::custom("no job"))
+    }
+}
+
+impl Job {
+    /// Whether both are one job, of which each may be another time. Its number alone does not say so: a
+    /// file that was damaged or removed counts from 1 again.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let one = Self {
+            next: if self.repeat == Repeat::None {
+                self.next
+            } else {
+                other.next
+            },
+            ..self.clone()
+        };
+        one == *other
+    }
+
+    /// A job as the file holds it, or nothing for what is none.
+    pub fn read(entry: &Value) -> Option<Self> {
+        let repeat = Repeat::deserialize(&entry["repeat"]).ok()?;
+        let days = entry["days"].as_array().into_iter().flatten();
+        let days: Vec<_> = days
+            .filter_map(|day| u8::try_from(day.as_u64()?).ok().filter(|day| *day < 7))
+            .collect();
+        let every = entry["every"].as_i64().unwrap_or(0);
+        let has_days = !matches!(repeat, Repeat::None | Repeat::Every);
+        if repeat == Repeat::Every && every < FACTS.limits.every_minutes_min
+            || has_days && days.is_empty()
+        {
+            return None;
+        }
+        let at = if has_days {
+            written(clock(strip(entry["at"].as_str()?))?)
+        } else {
+            String::new()
+        };
+        let outside = entry["outside"].as_array().into_iter().flatten();
+        Some(Self {
+            id: entry["id"].as_i64()?,
+            action: Action::deserialize(&entry["action"]).ok()?,
+            text: cut(entry["text"].as_str()?.to_owned(), FACTS.limits.text),
+            repeat,
+            at,
+            days,
+            every,
+            next: entry["next"].as_f64()?,
+            // One from before jobs kept these is the user's own.
+            foreign: entry["foreign"] == true,
+            outside: origins(outside.filter_map(Value::as_str)),
+        })
+    }
+}
+
 /// A job whose time came.
+#[derive(Debug, Serialize)]
 pub struct Due {
     pub job: Job,
     pub late_s: f64,
@@ -114,6 +178,15 @@ pub fn whole(number: f64) -> i64 {
 /// What Jarvis says of a request that came too late to be done.
 pub fn missed(job: &Job) -> String {
     due("missed", &[("text", &job.text)])
+}
+
+/// What Jarvis says of a job that is not done, as nobody knows whether it was.
+pub fn unsure(job: &Job) -> String {
+    let what = match job.action {
+        Action::Remind => "unsure_remind",
+        Action::Do => "unsure_do",
+    };
+    due(what, &[("text", &job.text)])
 }
 
 /// The words that the agent is given for a request that is due.

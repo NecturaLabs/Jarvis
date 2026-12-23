@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
+jarvis-grounding = { path = "../grounding" }
 jarvis-secrets = { path = "../secrets" }
 getrandom = "0.4"
 jiff = "1.1.1"
