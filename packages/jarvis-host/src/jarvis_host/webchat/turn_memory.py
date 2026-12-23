@@ -1,8 +1,8 @@
 """What a web chat keeps of each request's work, so the next request remembers it.
 
-Each request runs in a fresh worker, which rebuilds the conversation from the chat. With only the
+Each request runs in a fresh engine, which rebuilds the conversation from the chat. With only the
 requests' and replies' words, a follow-up had lost the pages, search results and tool results an
-earlier request read, and looked them up again. The worker now sends the turn it kept of a request
+earlier request read, and looked them up again. The engine now sends the turn it kept of a request
 (`Turn`, as `asdict` writes it) with its reply; the server keeps it with that reply and gives the
 newest back with the next request, where `saved_turn` reads it as a saved conversation's turn.
 """
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 from jarvis import contract
 from jarvis.agent.constants import STOPPED
 from jarvis.jsonutil import obj
-from jarvis.memory import STEERED, Conversation, Turn, origin_name, saved_turn
+from jarvis.memory import STEERED, Turn, origin_name, saved_turn
 from jarvis.operations import REMEMBERED, REMEMBERED_LISTING, REMEMBERED_ORIGINS
 from jarvis.policy import Origin
 
@@ -291,26 +291,6 @@ def sent_memory(history: list[Message]) -> list[Message]:
     return sent
 
 
-def snapshot_summary(
-    memory: Conversation,
-    folded: int,
-    *,
-    had_summary: bool = False,
-) -> dict[str, Any] | None:
-    """Return a chat's updated cross-turn summary when turns folded or the summary was cleared."""
-    text = memory.summary.strip()
-    if not text:
-        return {"clear": True} if had_summary else None
-    if folded <= 0 or len(text) > MAX_SUMMARY_CHARS:
-        return None
-    return {
-        "summary": text,
-        "outside": bool(memory.summary_outside),
-        "private": bool(memory.summary_private),
-        "folded": folded,
-    }
-
-
 def clean_todos(rows: object) -> list[dict[str, str]]:
     """Return the tasks of a saved list that are whole, within the limits every list has."""
     if not isinstance(rows, list):
@@ -338,33 +318,6 @@ def _clean_rehydration(raw: dict[str, Any]) -> dict[str, Any]:
         if kept_touched:
             extra["touched"] = kept_touched
     return extra
-
-
-def format_rehydration(raw: dict[str, Any] | None) -> str:
-    """Format an earlier request's open tasks and touched file paths for a later one."""
-    if not isinstance(raw, dict):
-        return ""
-    marks = {"completed": "x", "in_progress": ">", "pending": " "}
-    sections: list[str] = []
-    todos = raw.get("todos")
-    if isinstance(todos, list) and any(
-        isinstance(row, dict) and row.get("status") != "completed" for row in todos
-    ):
-        lines = [
-            f"- [{marks.get(str(row.get('status')), ' ')}] {row.get('content', '')}"
-            for row in todos
-            if isinstance(row, dict) and row.get("content")
-        ]
-        if lines:
-            sections.append(
-                "Task list an earlier request left open (only the user can ask to resume it):\n"
-                + "\n".join(lines)
-            )
-    if (touched := raw.get("touched")) and isinstance(touched, list):
-        names = [str(item) for item in touched if isinstance(item, str) and item]
-        if names:
-            sections.append("Touched files: " + ", ".join(names[-5:]))
-    return "\n\n".join(sections)
 
 
 def clean_summary(raw: object) -> dict[str, Any] | None:

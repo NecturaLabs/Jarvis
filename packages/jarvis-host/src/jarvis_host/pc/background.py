@@ -7,7 +7,7 @@ command gets a free port in `$PORT` and must listen on this PC only (127.0.0.1 o
 checks its scope's listening sockets every `WATCH_S` and ends it at once if one listens beyond the
 PC. It is ended too when it runs past its time, when the owner or the model stops it
 (`stop_command`), when the conversation is forgotten or cleared, when Jarvis leaves coding mode,
-and with the chat window (its sandbox dies with its parent).
+and with Jarvis: its sandbox dies with the thread that started it, which is the one that watches it.
 """
 
 import logging
@@ -15,6 +15,7 @@ import secrets
 import socket
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Protocol
@@ -116,6 +117,7 @@ class Job:
     output: bytearray = field(default_factory=bytearray)
     ended: str = ""  # why it ended; empty while it runs
     left: bool = False  # whether its scope was not seen to be gone
+    over: threading.Event = field(default_factory=threading.Event)  # set once `left` is known
 
 
 class Background:
@@ -140,37 +142,66 @@ class Background:
         with self._lock:
             return [job for job in self._jobs.values() if not job.ended]
 
-    def start(self, process: Process, unit: str, command: str, folder: Path, port: int) -> Job:
-        """Record a started command, keep its output, and watch it until it ends."""
-        job = Job(
-            secrets.token_hex(3), unit, process.pid, command, folder, port, self._clock(), process
-        )
-        with self._lock:
-            self._jobs[job.id] = job
+    def start(
+        self, launch: Callable[[], Process], unit: str, command: str, folder: Path, port: int
+    ) -> Job:
+        """Start a command with `launch`, keep its output, and watch it until it ends.
+
+        Its sandbox ends with the thread that started it (`bwrap --die-with-parent`), so it gets
+        one of its own, which stays with it: the thread of a request ends with its answer.
+        `launch` raises `OSError` when the command cannot start.
+        """
+        launched: Future[Job] = Future()
+
+        def keep() -> None:
+            try:
+                process = launch()
+            except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised where it was asked for
+                launched.set_exception(exc)
+                return
+            job = Job(
+                secrets.token_hex(3),
+                unit,
+                process.pid,
+                command,
+                folder,
+                port,
+                self._clock(),
+                process,
+            )
+            with self._lock:
+                self._jobs[job.id] = job
+            launched.set_result(job)
+            self._watch(job)
+
+        threading.Thread(
+            target=logfiles.carrying(keep), name="jarvis-background-watch", daemon=True
+        ).start()
+        job = launched.result()
         threading.Thread(
             target=logfiles.carrying(self._drain),
             args=(job,),
             name="jarvis-background-output",
             daemon=True,
         ).start()
-        threading.Thread(
-            target=logfiles.carrying(self._watch),
-            args=(job,),
-            name="jarvis-background-watch",
-            daemon=True,
-        ).start()
         return job
 
-    def settle(self, job: Job, wait_s: float = START_WAIT_S) -> None:
-        """Wait until `job` listens on a port, ends, or `wait_s` passes."""
+    def settle(
+        self,
+        job: Job,
+        wait_s: float = START_WAIT_S,
+        *,
+        stopped: Callable[[], bool] = lambda: False,
+    ) -> None:
+        """Wait until `job` listens on a port, ends, is no longer wanted, or `wait_s` passes."""
         deadline = self._clock() + wait_s
-        while self._clock() < deadline and not job.ended:
+        while self._clock() < deadline and not job.ended and not stopped():
             if job.process is not None and job.process.poll() is not None:
                 self._ended(job, _FACTS["ended"].format(status=job.process.returncode))
-                return
+                break
             if self._safe_listeners(job):
                 self._end_if_wide(job)
-                return
+                break
             time.sleep(0.2)
 
     def ports(self, job: Job) -> list[int]:
@@ -189,6 +220,7 @@ class Background:
         if job is None or job.ended:
             return None
         self._ended(job, why)
+        job.over.wait()  # the thread that watches it may be ending it now
         return job
 
     def stop_all(self, why: str = "stopped") -> None:
@@ -201,11 +233,15 @@ class Background:
             if job.ended:
                 return
             job.ended = why
-        if job.process is not None:  # first, as in `run_in_scope`
-            if job.process.poll() is None:
-                job.process.kill()
-            job.process.wait()
-        job.left = not self._end_scope(job.unit)
+        job.left = True  # until it is seen to be gone
+        try:
+            if job.process is not None:  # first, as in `run_in_scope`
+                if job.process.poll() is None:
+                    job.process.kill()
+                job.process.wait()
+            job.left = not self._end_scope(job.unit)
+        finally:
+            job.over.set()
         if job.left:
             log.warning("the background scope %s could not be seen ended", job.unit)
 
@@ -238,7 +274,8 @@ class Background:
         stream = job.process.stdout if job.process is not None else None
         if stream is None:
             return
-        for chunk in iter(lambda: stream.read(65536), b""):
-            room = MAX_OUTPUT_BYTES - len(job.output)
-            if room > 0:
-                job.output.extend(chunk[:room])
+        with stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                room = MAX_OUTPUT_BYTES - len(job.output)
+                if room > 0:
+                    job.output.extend(chunk[:room])

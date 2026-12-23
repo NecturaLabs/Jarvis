@@ -1,8 +1,8 @@
 """What the Rust engine's own tools did in a request, and what the user is told of it.
 
-The Python worker keeps this in its `Proof`. The engine's files and commands never pass through
-that, so this server counts how each of them ended; the tools of the profile keep their own
-`Proof` and say theirs at the end. Both use the same sentences (`verification`).
+The engine's files and commands run in its sandbox, so this server counts how each of them ended.
+The tools of the profile keep their own record (`Proof`) and say theirs at the end. Both use the
+same sentences (`verification`).
 """
 
 from __future__ import annotations

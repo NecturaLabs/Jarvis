@@ -319,8 +319,7 @@ impl Api {
             let mut extra = Vec::new();
             if let Some(resets) = resets {
                 body["resets_at"] = resets.into();
-                let wait = (resets - clock()).ceil().max(1.0);
-                extra.push(("Retry-After", format!("{wait}")));
+                extra.push(retry_after(resets));
             }
             Said {
                 extra,
@@ -694,6 +693,12 @@ impl Api {
         }
         Ok(sent(found, is_zip, (place, thread))).after_change()
     }
+}
+
+/// When to ask again for a transfer that is too much for the hour that ends at `resets`.
+pub(super) fn retry_after(resets: f64) -> (&'static str, String) {
+    let wait = (resets - clock()).ceil().max(1.0);
+    ("Retry-After", format!("{wait}"))
 }
 
 /// Where a workspace is, as the Python server says it.

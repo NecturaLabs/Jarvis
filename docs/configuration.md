@@ -359,7 +359,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |
 | `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice; one heard in PC audio keeps `max_lookups`. The chat's searches take `depth` too, with `[chat]`'s own `thorough_lookups` and `thorough_seconds` ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
@@ -1323,8 +1323,8 @@ offered). The tools:
   outside data, so it can check what it built. It asks nothing.
 - `browser_preview` opens what Jarvis built; a `?query` or `#hash` after the path goes to the page,
   and `browser_open` opens the preview's own address in the preview without a search.
-- `browser_act` clicks something on the page, or types up to 200 characters into a text box (never a
-  password field) and presses Enter. It runs without a question
+- `browser_act` clicks something on the page, or types up to 200 characters into a text box and presses Enter.
+  Into a password field it types anything in a preview, and elsewhere only a password that you wrote in the conversation. It runs without a question
   ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)); the audit log names the element, the site and
   the words (and where a link goes). Jarvis refuses an action when it cannot identify the link or name the
   full host. `[boundaries.classes]` can switch it off (`deny`).
@@ -1428,6 +1428,7 @@ After its sources change, it is not used until there is a new build.
 | `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens programs, Steam games and web pages, and changes the PC's volume, its media players and its power. Without a usable program Python does all of it. What the program had when it crashed or stopped answering is not done again, and Jarvis says that it may have been. |
 | `memory` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` keeps, finds and forgets long-term memories, in the same file. Before it first changes that file it leaves a copy beside it, `memory.sqlite.jarvis-before-first-change`, which goes with the first memory you correct or forget, or after 30 days. A file of yours at that name is not replaced: there is no copy then, and Jarvis names the file when you forget something. Only `jarvisctl forget --everything` deletes it, with everything else of that name. A request waits at most a quarter of a second for its memories and then goes on without them. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. The Memories page of Jarvis Web follows this setting too. `jarvisctl memory` works on the same file either way. |
 | `commands` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` runs the shell commands of [`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder of [`[coding.shell]`](#codingshell-commands-in-a-project-folder), with the same limits and the same sandbox, in a second `jarvis-tools` of their own. Whose request may run one stays with Python. Without a usable program Python runs them. When the program ends with a command, the command is ended too and not run again, and Jarvis says that what it did is not known. A command kept in the background ends with the program as well. |
+| `processes` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the running programs, says which of them are never stopped, and stops one. Watching one stays on Python, and so does which of them a request was shown. Without a usable program Python does it all. A stop that got no answer is not made again. |
 | `artifacts` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes, changes, shows and deletes what Jarvis saves under `artifacts/`. In Jarvis Web, Python still saves and deletes the files. Without a usable program Python does all of it, except the pages of reports and plans, which always need the program. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
@@ -1439,9 +1440,7 @@ After its sources change, it is not used until there is a new build.
 |---|---|---|---|
 | `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
-| `engine` | `"rust"` | `"python"`, `"rust"` | What answers a request: the Rust engine or the Python worker. Web search, documents, sites and the other tools the engine cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
-| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name, for example to keep a few on Python. |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 
 ## `[testers]`: tester accounts and their limits
 
@@ -1659,7 +1658,7 @@ In code, whatever the model says:
   `dconf-service`, the accessibility bus, `gvfs*`, `mako`, `swayosd-server`, `hyprsunset`, `walker`,
   `elephant`, `fcitx5`, Omarchy's own `omarchy-*` helpers, Voxtype and Strata. A name is checked in full
   (a program's executable, or a script's file name), not only its first 15 characters. The list, with the
-  reason for each, is in `packages/jarvis-host/src/jarvis_host/pc/processes.py`.
+  reason for each, is in `contracts/processes.json`.
 
 ## Reminders and scheduled requests
 
@@ -1672,11 +1671,11 @@ to hear the list by number, and cancel one by its number or all of them. Times a
 The list also says how each job last ran and when: done (or said), stopped part way, declined (before
 ADR 0041), failed,
 missed, or started with the end not known (Jarvis stopped while it ran; it is never run again for that
-time). So "did the 11 pm pause happen?" has an answer. A one-off job that ran is still listed this way
+time, and after the restart Jarvis says once that it may not have been done). So "did the 11 pm pause happen?" has an answer. A one-off job that ran is still listed this way
 for a day.
 
 Only the voice service (`jarvisctl run`) says them, between requests; the chat and `jarvisctl -p` say so when it
-is not running. Due jobs wait while your Voxtype dictation or a meeting runs. A one-off reminder is still
+is not running. Due jobs wait while your Voxtype dictation or a meeting runs, also over a restart. A one-off reminder is still
 said up to six hours late, and says how late; a scheduled request or a repeating reminder more than ten
 minutes late (the PC slept, Jarvis was stopped or paused) is not done but shown as missed, and a repeating one
 moves on to its next time. The jobs live in `~/.local/state/jarvis-host/schedule.json` ([privacy](privacy.md)); at

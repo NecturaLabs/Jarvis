@@ -130,10 +130,10 @@ See [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
-| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts, download, or type a password. |
+| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts or download. |
 | `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
 | `web/preview.py`, `web/inspection.py` | `FolderServer`: one project folder served on loopback. | Serve outside the folder. |
-| `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what a query carries; best parts of a page. | Reach beyond `research.searxng_url`. |
+| `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what goes out; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
 | `web/reddit.py`, `web/arctic.py` | Thread URLs, archived posts and top comments. | Request invalid post IDs. |
 | `media/`: `download.py`, `watch.py`, `rustmedia.py` | Videos: yt-dlp proxied, FFmpeg offline | Reach what it may not |
@@ -212,9 +212,9 @@ See [PC operations](reference/pc-tools.md).
 | `pc/windows.py`, `rustdesktop.py`, `crashrisk.py` | Window tools; game check. | Act on an unlisted window or a game. |
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a screen condition watched. | Act, run a tool or keep a picture. |
-| `pc/processes.py` | List and stop programs. | Stop by name or pattern. |
+| `pc/processes.py`, `rustprocesses.py` | List and stop programs. | Stop by name or pattern. |
 | `pc/shell.py`, `rustshell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for others. |
-| `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
+| `pc/serious.py` | `serious_command`: why a command is serious. | Be the boundary. |
 | `pc/coding_shell.py`, `rustcoding.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
 | `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope. | Stop another scope's; leave a server open to the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the owner-only refusal. | Run for anyone else. |
@@ -233,7 +233,7 @@ See [Support, threads and state](reference/support-and-state.md).
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `attachments.py`, `childio.py`, `taskcheck.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | Workers | |
+| `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `taskcheck.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py`, `webfilter.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |

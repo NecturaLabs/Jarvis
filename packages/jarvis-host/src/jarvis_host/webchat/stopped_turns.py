@@ -49,7 +49,7 @@ def keep(kept: Kept, *, replaced: bool) -> bool:
         partial,
         time.time_ns(),
         session=kept.session,
-        web_state=web_turn.current,
+        web_state=web_turn.state(kept.words),
         activity=web_turn.steps.saved(stopped=True),
         todos=web_turn.todos,
         effort=kept.effort,
@@ -71,7 +71,11 @@ def keep_waiting(
     known = bool(meta["existing"])
     if known and chats.get(run.chat) is None:  # deleted meanwhile
         return False
-    turn = WebTurn(run_id=run.request, checkpoint=resume.checkpoint if resume else None)
+    turn = WebTurn(
+        chats.web_state(run.chat) if known else "",
+        run_id=run.request,
+        checkpoint=resume.checkpoint if resume else None,
+    )
     if resume:
         run.restore_turn(turn)
     words = "\n\n".join((str(meta["display"]), *(resume.steers if resume else ())))

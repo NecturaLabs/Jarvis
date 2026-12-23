@@ -371,6 +371,21 @@ impl Local {
     pub fn revision_key(&self, path: &str) -> Option<String> {
         self.resolve(path).ok().map(|p| digest(self.label(&p)))
     }
+    /// Whether a file that was read here now holds something else. Its pages may be read again.
+    pub fn reads_anew(&mut self, path: &str) -> bool {
+        let Ok(path) = self.resolve(path) else {
+            return false;
+        };
+        let Some(read) = self.turn.inspections.get(&self.label(&path)) else {
+            return false;
+        };
+        let changed =
+            storage::read(&path, SCAN).is_ok_and(|(_, now)| now.revision != read.revision);
+        if changed {
+            self.forget_pages(&path);
+        }
+        changed
+    }
     /// Revoke a read baseline if the caller dropped or further shortened this page.
     pub fn discard_read(&mut self, path: &str) {
         if let Ok(path) = self.resolve(path) {

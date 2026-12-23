@@ -13,7 +13,7 @@ import pytest
 from jarvis.agent import Hooks
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis_host.webchat import webconfig, worker
+from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import ChatBusyError, ChatService, ChatStoppedError
 from jarvis_host.webchat.sandbox import WORKER_MARGIN_S, Limits, WorkerEvents, read_reply
 from jarvis_host.webchat.store import Chats
@@ -21,7 +21,6 @@ from jarvis_host.webchat.turns import GO, HOLD_MAX_S, TurnHeldTooLongError, Turn
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -421,79 +420,6 @@ def test_the_time_a_request_waits_for_a_turn_does_not_count_against_its_limit() 
 # --- the worker process --------------------------------------------------------------------
 
 
-def test_the_worker_asks_for_each_model_call_and_waits_for_the_go() -> None:
-    sent: list[dict[str, object]] = []
-    turns = worker.ModelTurns(sent.append)
-    entered = threading.Event()
-
-    def call() -> None:
-        with turns():
-            entered.set()
-
-    thread = threading.Thread(target=call, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 5
-    while sent != [{"turn": "want"}]:
-        assert time.monotonic() < deadline
-        time.sleep(0.005)
-    assert not entered.is_set()  # it waits for the server's word
-    turns.grant()
-    thread.join(5)
-    assert entered.is_set()
-    assert sent == [{"turn": "want"}, {"turn": "done"}]
-
-
-def test_a_worker_whose_input_ended_gets_no_turn() -> None:
-    turns = worker.ModelTurns(lambda _line: None)
-    failed: list[BaseException] = []
-
-    def call() -> None:
-        try:
-            with turns():
-                pass
-        except ModelCancelledError as exc:
-            failed.append(exc)
-
-    thread = threading.Thread(target=call, daemon=True)
-    thread.start()
-    time.sleep(0.1)
-    turns.close()
-    thread.join(5)
-    assert len(failed) == 1
-    with pytest.raises(ModelCancelledError), turns():
-        pass
-
-
-def test_the_inbox_hands_the_servers_go_to_the_turns() -> None:
-    sent: list[dict[str, object]] = []
-    turns = worker.ModelTurns(sent.append)
-    inbox = worker.SteerInbox(None, None, None, turns)
-    finish = threading.Event()
-
-    def source() -> Iterator[str]:
-        deadline = time.monotonic() + 5
-        while not sent and time.monotonic() < deadline:  # the worker asked for its turn
-            time.sleep(0.005)
-        yield '{"turn": "go"}\n'
-        finish.wait(5)  # then the server's input ends
-
-    entered = threading.Event()
-
-    def call() -> None:
-        with turns():
-            entered.set()
-
-    thread = threading.Thread(target=call, daemon=True)
-    thread.start()
-    reader = threading.Thread(target=inbox.read, args=(source(),), daemon=True)
-    reader.start()
-    assert entered.wait(5)
-    thread.join(5)
-    assert sent == [{"turn": "want"}, {"turn": "done"}]
-    finish.set()
-    reader.join(5)
-
-
 _NEW_HOOKS = ("model_turn", "context", "compacted", "checkpoint")
 
 
@@ -504,26 +430,6 @@ def _hooks_class(*, with_new: bool) -> type:
     return dataclasses.make_dataclass(
         "Hooks", [(name, Any, dataclasses.field(default=None)) for name in names]
     )
-
-
-def test_build_hooks_gives_the_agent_the_long_run_hooks_when_it_has_them(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(worker, "Hooks", _hooks_class(with_new=True))
-    sent: list[dict[str, object]] = []
-    turns = worker.ModelTurns(sent.append)
-    hooks: Any = worker.build_hooks(
-        lambda _t: None, None, None, None, turns=turns, report=sent.append
-    )
-    assert hooks.model_turn is turns
-    hooks.context({"used": 1, "window": 2, "estimated": False})
-    hooks.compacted({"before": 9, "after": 3})
-    hooks.checkpoint({"version": 1})
-    assert sent == [
-        {"context": {"used": 1, "window": 2, "estimated": False}},
-        {"compacted": {"before": 9, "after": 3}},
-        {"checkpoint": {"version": 1}},
-    ]
 
 
 @pytest.mark.parametrize("budget", [{"max_seconds": 5.0}, {"max_seconds": None}])

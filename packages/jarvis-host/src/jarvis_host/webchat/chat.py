@@ -58,7 +58,6 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis_host.webchat.engine import EngineSandbox
-    from jarvis_host.webchat.sandbox import Sandbox
     from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
     from jarvis_host.webchat.store import Chats, Message
@@ -198,7 +197,7 @@ class ChatService:
 
     model: StrataModel
     slots: int = 1
-    sandbox: Sandbox | EngineSandbox | None = None
+    sandbox: EngineSandbox | None = None
     speech: Speech | None = None
     vision: bool = False
     images: WebImages = field(default_factory=WebImages)
@@ -1111,7 +1110,7 @@ class ChatService:
                 reply,
                 stamp,
                 session=session,
-                web_state=web_turn.current,
+                web_state=web_turn.state(display_words),
                 images=web_turn.images,
                 title_until=until,
                 activity=web_turn.steps.saved(),
@@ -1182,7 +1181,7 @@ class ChatService:
         """Return the web state a request starts with: the chat's saved links and memory."""
         ticket = self._running(chats)
         turn = WebTurn(
-            chats.web_state(key) if key and self.sandbox is not None else "",
+            chats.web_state(key) if key else "",
             web_owner=web_owner,
             recovering=resume is not None,
             run_id=ticket.request if ticket else "",
@@ -1402,7 +1401,7 @@ class ChatService:
         cancelled: Callable[[], bool],
         send: Callable[..., None],
         *,
-        sandbox: Sandbox | EngineSandbox,
+        sandbox: EngineSandbox,
         session: str,
         pictures: Sequence[Picture],
         stats: dict[str, object],

@@ -916,6 +916,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-schedule"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "jarvis-tools-web",
+ "jiff",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-secrets"
 version = "0.1.0"
 dependencies = [
@@ -986,6 +997,7 @@ dependencies = [
  "jarvis-tools-desktop",
  "jarvis-tools-media",
  "jarvis-tools-pc",
+ "jarvis-tools-processes",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
  "rustls",
@@ -1054,6 +1066,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-tools-processes"
+version = "0.1.0"
+dependencies = [
+ "jarvis-system",
+ "jarvis-tools-desktop",
+ "jarvis-tools-web",
+ "rustix",
+ "serde",
+ "serde_json",
  "unicode-properties",
 ]
 
@@ -1132,6 +1157,7 @@ dependencies = [
  "jarvis-secrets",
  "jarvis-system",
  "jiff",
+ "percent-encoding",
  "quinn",
  "regex-lite",
  "rusqlite",

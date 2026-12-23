@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation, Result
     from jarvis.pictures import Picture
 
-PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
+PROTOCOL: Final = 2  # `VERSION` in cli-rs/process/src/messages.rs
 NAME: Final = "jarvis-engine"
 BUILT = hostprogram.BUILT / NAME
 LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB
@@ -165,7 +165,8 @@ def failure(exc: ModelError) -> dict[str, object]:
     if isinstance(exc, ModelContextError):
         text = "This request is too long for the model."
         return {"text": text, "code": "context"}
-    lasting = isinstance(exc, ModelMemoryError | ModelMissingError | ModelOffError)
+    off = isinstance(exc, ModelMemoryError | ModelMissingError | ModelOffError)
+    lasting = exc.refused or off
     return {"text": "The model did not answer.", "code": "model", "passing": not lasting}
 
 

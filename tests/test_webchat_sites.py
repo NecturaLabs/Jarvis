@@ -17,6 +17,7 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis_host import enginelink
 from jarvis_host.webchat import site_api
 from jarvis_host.webchat.artifact_store import ArtifactStore
 from jarvis_host.webchat.auth import (
@@ -28,6 +29,7 @@ from jarvis_host.webchat.auth import (
     Identity,
 )
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.preview import persona_prompt
 from jarvis_host.webchat.run_control import chat_detail
 from jarvis_host.webchat.sandbox import Sandbox
@@ -134,7 +136,7 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
     store = AuthStore(tmp_path / "auth.sqlite3")
     usage = UsageStore(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
     artifacts = ArtifactStore(tmp_path / "artifacts.sqlite3")
-    chat = ChatService(model, sandbox=Sandbox(workspaces))
+    chat = ChatService(model, sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT))
     site = Site(
         "",
         tmp_path,
@@ -921,13 +923,14 @@ def test_site_expiration_defaults_limits_and_resume_routes(
         assert "online again" in pub_expired.json()["error"]
 
         monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-        assert (
-            owner.post(
+        # A server reads it as it starts.
+        with _running(tmp_path) as off, off.page(off.owner_cookie) as held:
+            refused = held.post(
                 "/api/sites/update",
                 json={"id": row["id"], "revision": listed["revision"], "action": "resume"},
-            ).status_code
-            == 400
-        )
+            )
+            assert refused.status_code == 400
+            assert refused.json()["error"] == "New releases are disabled."
         monkeypatch.delenv("JARVIS_DISABLE_SITE_RELEASES")
         assert (
             owner.post(

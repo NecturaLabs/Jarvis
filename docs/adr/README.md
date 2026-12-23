@@ -17,14 +17,14 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
 | [0007](0007-outside-services-for-answers.md) | Reach SearXNG's engines, Open-Meteo and Arctic Shift to answer questions | accepted; amended by 0053 |
 | [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted; amended 2026-12-03: no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner; amended by 0056 |
-| [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041; amended 2026-12-08: a search may not carry a secret, or private details after outside text |
+| [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041; amended 2026-12-08: a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together carry a secret |
 | [0010](0010-azure-keyword-wake-word.md) | Offer an Azure custom keyword model as a second wake word, run offline in its own process | accepted |
-| [0011](0011-reminders-and-scheduled-requests.md) | Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service; a scheduled request runs as the owner's own | accepted |
+| [0011](0011-reminders-and-scheduled-requests.md) | Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service; a scheduled request runs as the owner's own | accepted; amended 2026-12-23: what a service left is told of by the next |
 | [0012](0012-lower-wake-score-while-speaking.md) | Hold the wake word to a lower score while Jarvis speaks | accepted |
 | [0013](0013-free-speech-no-new-shortcuts.md) | Understand free speech with typed tools; add no new shortcuts | accepted |
 | [0014](0014-model-raises-its-own-thinking.md) | Let the model raise its own thinking within a request | accepted |
 | [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted; amended 2026-12-02: a 10 s ring for the echo check |
-| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041; amended by 0053; amended 2026-12-08 and 2026-12-09: `web_read` reads a page with no text or a 403 in the browser, amended 2026-12-14 for Web preview verification |
+| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041; amended by 0053; amended 2026-12-08 and 2026-12-09: `web_read` reads a page with no text or a 403 in the browser, amended 2026-12-14 for Web preview verification; amended 2026-12-23: a password may be typed in a preview, or where the owner wrote it |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted; amended by 0051 (the web chat switches per chat) and 0052 (long runs) |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | accepted; amended 2026-12-03: the chat sings through the voice service; amended 2026-12-08: SoulX-Singer is the singer |
 | [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded; amended 2026-12-22: updates follow `dev`, and uninstall deletes no settings, data or models; amended by 0077 |
@@ -81,7 +81,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0070](0070-the-web-server-moves-to-rust.md) | Move the web server to Rust one group of addresses at a time, behind a program that holds the address (amends 0048) | accepted; amended by 0077 |
 | [0071](0071-the-engine-is-a-process.md) | The engine runs as a process that asks for everything it cannot do itself | proposed |
 | [0072](0072-the-web-tools-move-to-rust.md) | Move the web tools to Rust as a library, behind a program that Python asks | accepted |
-| [0073](0073-jarvis-web-on-the-rust-engine.md) | Answer Jarvis Web with the Rust engine, one account at a time (amends 0048) | proposed |
+| [0073](0073-jarvis-web-on-the-rust-engine.md) | Answer Jarvis Web with the Rust engine (amends 0048) | accepted |
 | [0074](0074-one-log-format-for-every-program.md) | One log format for every program, without anybody's words | accepted |
 | [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |
 | [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |

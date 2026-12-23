@@ -131,6 +131,7 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "history_size",
     ),
     "audio": ("pc_audio_cooldown_s",),  # requests queue instead
+    "webchat": ("engine", "engine_accounts"),  # the Rust engine answers everyone
 }
 
 
