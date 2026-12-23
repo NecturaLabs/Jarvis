@@ -405,15 +405,18 @@ class Browser:
         actions: tuple[str, ...] = (),
         preview_build: Callable[[], str] | None = None,
         hidden: Callable[[str, int], Hidden] = hidden_parts,
+        time_left: Callable[[], float] | None = None,
     ) -> None:
         """Drive `program` (agent-browser's full path), keeping its throwaway files under `root`.
 
         With `origin` (`http://127.0.0.1:<port>`, a preview's), only addresses there are opened.
         `on_close` runs once `close` has closed the browser (a preview's server stops then).
         `actions` are the ones its policy allows beyond `ALLOWED_ACTIONS` (`PageBrowser`'s).
-        `hidden` finds what a page's HTML hides (`jarvis_host.reader` does it in a process).
+        `hidden` finds what a page's HTML hides (`jarvis_host.reader` does it in a process), and
+        `time_left` says how many seconds the request has, where that is not the one at hand.
         """
         super().__init__()
+        self._time_left = time_left
         self._hidden = hidden
         self.preview_build = preview_build if origin else None
         self._actions = (
@@ -562,7 +565,7 @@ class Browser:
             BrowserError: the request has no time left for it, or it could not start (nothing
                 was sent either way).
         """
-        limit = _time_for_batch()
+        limit = _time_for_batch(None if self._time_left is None else self._time_left())
         if limit < MIN_BATCH_S:
             msg = "there's no time left in this request to use the browser"
             raise BrowserError(msg)
@@ -1118,10 +1121,14 @@ def _links(
     return tuple(link for link in found if link[0] not in invalid), invalid
 
 
-def _time_for_batch() -> float:
-    """Return the seconds one batch may take: `BATCH_LIMIT_S`, within the request's time."""
-    request = current_request()
-    left = request.time_left() if request is not None else BATCH_LIMIT_S + RESERVE_S
+def _time_for_batch(left: float | None = None) -> float:
+    """Return the seconds one batch may take: `BATCH_LIMIT_S`, within the request's time.
+
+    That is `left`, or what the request at hand has.
+    """
+    if left is None:
+        request = current_request()
+        left = request.time_left() if request is not None else BATCH_LIMIT_S + RESERVE_S
     return min(BATCH_LIMIT_S, left - RESERVE_S)
 
 
