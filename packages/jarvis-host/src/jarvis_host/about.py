@@ -15,11 +15,12 @@ import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from jarvis import __version__, paths
+from jarvis import __version__, contract, paths
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.policy import Origin
+from jarvis.redact import redact
 from jarvis_host import services, t3push, voices
 from jarvis_host.pc.workspace import files_in_use, workspace_path, workspace_problem
 
@@ -29,8 +30,9 @@ if TYPE_CHECKING:
     from jarvis.agent import Limits
     from jarvis.config import AudioConfig, Config, PersonaConfig
 
-MAX_FILE_BYTES = 256 * 1024
-HIDDEN = "(hidden)"
+_FACTS: Final = contract.ABOUT
+MAX_FILE_BYTES: Final[int] = _FACTS["file_bytes"]
+HIDDEN: Final[str] = _FACTS["hidden"]
 # One assignment anywhere in a line (`name = value`, `"name": value`, `NAME=value` inside an
 # `Environment=` line, one in an inline table or in JSON on one line), or a flag and its value
 # (`--api-key value`).
@@ -40,48 +42,32 @@ _ITEM = re.compile(
 )
 # A secret's flag at the end of a line (also in a list of arguments): its value is the next line.
 _FLAG_LAST = re.compile(r"""(?<![\w-])(?P<name>--[\w-]+)["']?[,\s\\]*$""")
-_SECRET_WORDS = frozenset(
-    {
-        "key",
-        "keys",
-        "apikey",
-        "token",
-        "secret",
-        "secrets",
-        "password",
-        "passwords",
-        "passwd",
-        "passphrase",
-        "passphrases",
-        "credential",
-        "credentials",
-        "auth",
-        "authorization",
-        "bearer",
-    }
-)
-# A name written without separators (`secretkey`, `accesstoken`) is a prefix and one of these words.
-_SECRET_ENDINGS = ("key", "token", "secret", "password", "passwd", "passphrase", "credential")
-_SECRET_PREFIXES = frozenset(
-    {"api", "access", "auth", "secret", "private", "client", "refresh", "bearer", "session"}
-    | {"master", "encryption", "signing", "ssh", "app", "bot", "webhook", "license", "db", "user"}
-)
+_NAMES: Final[dict[str, list[str]]] = _FACTS["secret_names"]
+_SECRET_WORDS = frozenset(_NAMES["words"])
+# A name written as one word (`secretkey`, `accesstoken`) is a beginning and one of these.
+_SECRET_ENDINGS = tuple(_NAMES["endings"])
+_SECRET_BEGINNINGS = frozenset(_NAMES["beginnings"])
 _SECTION = re.compile(r"^\s*\[([^\]\n]+)\]\s*$", re.MULTILINE)
-# What a remembered request keeps, as `facts` says it.
-_DETAIL = {
-    "condensed": "condensed (each request, its reply, actions and look-ups)",
-    "full": "in full (with its tool calls and their results)",
-}
+
+
+def _say(name: str, /, **about: object) -> str:
+    words: str = _FACTS["said"][name]
+    return words.format(**about)
+
+
+def _of_file(name: str, /, **about: object) -> str:
+    words: str = _FACTS["read"][name]
+    return words.format(**about)
 
 
 def persona_line(persona: PersonaConfig) -> str:
     """Return who Jarvis is set to be: its personality, traits and form of address."""
-    line = f"Personality: {persona.personality or 'none set'}."
+    line = _say("personality", personality=persona.personality or _say("no_personality"))
     traits = persona.all_traits()
     if traits:
-        line += f" Traits: {'; '.join(traits)}."
+        line += _say("traits", traits="; ".join(traits))
     if persona.address:
-        line += f' Addresses the owner as "{persona.address}" now and then.'
+        line += _say("address", address=persona.address)
     return line
 
 
@@ -110,7 +96,7 @@ def _secret_name(name: str) -> bool:
         if word in _SECRET_WORDS:
             return True
         for ending in _SECRET_ENDINGS:
-            if word.endswith(ending) and word[: -len(ending)] in _SECRET_PREFIXES:
+            if word.endswith(ending) and word[: -len(ending)] in _SECRET_BEGINNINGS:
                 return True
     return False
 
@@ -219,6 +205,11 @@ def hide_secrets(text: str) -> str:
     return "\n".join(lines)
 
 
+def shown(text: str) -> str:
+    """Return `text` without the values that are secrets by their name or by their look."""
+    return HIDDEN.join(redact(part) for part in hide_secrets(text).split(HIDDEN))
+
+
 def section_of(text: str, section: str) -> str | None:
     """Return one `[section]` of a TOML or unit file with its heading, or None when it has none.
 
@@ -241,17 +232,12 @@ def section_names(text: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def _memory(tokens: int | None) -> str:
-    """Return how much of the conversation is remembered, in words."""
-    return "as many tokens as the window leaves" if tokens is None else f"{tokens} tokens"
-
-
 def _yes(value: object) -> str:
-    return "on" if value else "off"
+    return _say("on" if value else "off")
 
 
 def _seconds(value: float) -> str:
-    return f"{value:g} second{'' if value == 1 else 's'}"
+    return _say("second" if value == 1 else "seconds", count=f"{value:g}")
 
 
 def _voice_line(config: Config) -> str:
@@ -260,60 +246,57 @@ def _voice_line(config: Config) -> str:
         config.audio.voice, config.audio.rvc, config.audio.bluetts, config.audio.pockettts
     )
     speed = config.audio.speech_speed
-    return (
-        f"Voice: {found.name if found is not None else config.audio.voice},"
-        f" {'normal speed' if speed == 1 else f'{speed:g} times normal'}."
+    return _say(
+        "voice",
+        voice=found.name if found is not None else config.audio.voice,
+        speed=_say("speed_normal") if speed == 1 else _say("speed", speed=f"{speed:g}"),
     )
 
 
 def _wake_lines(audio: AudioConfig) -> tuple[str, str]:
     """Return the wake word in plain words, and its model for the details."""
     if audio.wake_engine == "azure":
-        model = audio.azure_keyword_model or "not set"
-        return "a custom Azure keyword", f"Wake word model (Azure): {model}."
+        model = audio.azure_keyword_model or _say("not_set")
+        return _say("wake_azure"), _say("wake_azure_model", model=model)
     names = ", ".join(word.replace("_", " ") for word in audio.wake_words)
-    return names, f"Wake word models (LiveKit): {', '.join(audio.wake_words)}."
-
-
-def _speech_to_text(audio: AudioConfig) -> str:
-    if audio.speech_server:
-        return "Speech to text: the owner's own speech server."
-    return "Speech to text: Voxtype, run on this PC."
+    return names, _say("wake_models", models=", ".join(audio.wake_words))
 
 
 def _speech_model(audio: AudioConfig) -> list[str]:
     if audio.speech_server:
         return []
-    engine = f", engine {audio.transcribe_engine}" if audio.transcribe_engine else ""
-    return [f"Speech to text model: {audio.transcribe_model}{engine}."]
+    engine = audio.transcribe_engine
+    named = _say("speech_engine", engine=engine) if engine else ""
+    return [_say("speech_model", model=audio.transcribe_model, engine=named)]
 
 
 def _model_lines(config: Config) -> tuple[str, list[str]]:
     """Return the model as a plain line, and the technical lines for the details."""
-    if config.strata.mode == "remote":
-        reader = (
-            "with picture support" if config.strata.remote_pictures else "without picture support"
-        )
+    strata = config.strata
+    if strata.mode == "remote":
+        pictures = _say("pictures_remote" if strata.remote_pictures else "no_pictures_remote")
         return (
-            f"Model: {config.model.model}, served by Strata on the owner's network, {reader}.",
-            [f"Model context: {config.strata.context} tokens."],
+            _say("model_remote", model=config.model.model, pictures=pictures),
+            [_say("context_remote", context=strata.context)],
         )
     try:
         run = services.read_run_config(config)
     except services.StrataSetupError as exc:
-        return "Model: none usable.", [f"Why the model is not usable: {exc}."]
-    reader = "with a picture reader" if services.reads_pictures(config) else "no picture reader"
-    engine = str(run.data.get("exe", "")).removeprefix("component:") or "unknown engine"
-    strata = config.strata
+        return _say("model_none"), [_say("model_why", why=exc)]
+    pictures = _say("pictures_local" if services.reads_pictures(config) else "no_pictures_local")
     return (
-        f"Model: {run.name or 'unnamed'}, served by Strata on this PC, {reader}.",
+        _say("model_local", model=run.name or _say("unnamed"), pictures=pictures),
         [
-            (
-                f"Model file {run.model.name or 'not named'}, engine {engine} on"
-                f" 127.0.0.1:{strata.port}, context {strata.context} tokens, kept loaded for"
-                f" {_seconds(strata.idle_unload_s)} when idle."
+            _say(
+                "model_file",
+                file=run.model.name or _say("not_named"),
+                engine=str(run.data.get("exe", "")).removeprefix("component:")
+                or _say("unknown_engine"),
+                port=strata.port,
+                context=strata.context,
+                idle=_seconds(strata.idle_unload_s),
             ),
-            f"Strata run config: {run.path}.",
+            _say("run_config", path=run.path),
         ],
     )
 
@@ -324,72 +307,32 @@ def _workspace_fact(config: Config) -> str:
     folder = files.workspace
     problem = workspace_problem(workspace_path(files, Path.home()), create=False)
     if problem:
-        return f"Your workspace {folder} is not in use: it {problem}."
-    return (
-        f"Your workspace {folder} is always readable and writable, and a bare file name is"
-        " saved there."
-    )
+        return _say("workspace_no", folder=folder, problem=problem)
+    return _say("workspace", folder=folder)
 
 
 def _t3_facts(config: Config) -> tuple[str, str]:
     """Say whether T3 Code is installed and whether pushing can work; looks only."""
     acp = config.acp
+    pushing = _yes(acp.push_to_t3)
     if not t3push.installed(acp.t3_command):
-        pushing = (
-            "; pushing announcements into it is on, but cannot work until it is installed"
-            if acp.push_to_t3
-            else ""
-        )
-        return (
-            f"T3 Code: not installed{pushing}.",
-            (
-                "T3 Code is used through `jarvisctl acp`, including from another device. Install it"
-                " from https://github.com/pingdotgg/t3code. Pushing announcements is the setting"
-                f" push_to_t3, {_yes(acp.push_to_t3)}."
-            ),
-        )
+        cannot = _say("t3_none_pushing") if acp.push_to_t3 else ""
+        return _say("t3_none", pushing=cannot), _say("t3_none_detail", pushing=pushing)
     there = t3push.T3Push(acp.t3_command).available()
     if acp.push_to_t3:
-        state = (
-            "pushing announcements into it is on (it needs a matching open Jarvis thread)"
-            if there
-            else "pushing announcements into it is on, but its `t3` program is not on the path,"
-            " so that cannot work"
-        )
+        state = "t3_pushing" if there else "t3_cannot"
     else:
-        state = "pushing announcements into it is off" + (
-            ""
-            if there
-            else " (and its `t3` program is not on the path, so turning it on would fail)"
-        )
-    return (
-        f"T3 Code: installed; {state}.",
-        f"Pushing announcements into T3 Code is the setting push_to_t3, {_yes(acp.push_to_t3)}.",
-    )
+        state = "t3_not_pushing" if there else "t3_would_fail"
+    return _say("t3", state=_say(state)), _say("t3_detail", pushing=pushing)
 
 
-_ASKED = "Give only the facts the question asks for; leave the rest unsaid."
-
-
-def web_facts(
-    config: Config,
-    limits: Limits,
-    *,
-    coding: bool = False,
-    workspace_shell: bool = False,
-) -> str:
+def web_facts(config: Config, limits: Limits) -> str:
     """Return the only facts about itself Jarvis shares with a signed-in web user.
 
     Settings, Diagnostics shows the same and no more: which model answers, who made it and what
     software serves it are left out here, so Jarvis cannot give them away.
     """
-    del coding, workspace_shell
-    return (
-        f"Name: {config.persona.name}. This conversation: browser chat. "
-        f"Version: {__version__}. Context window: {limits.context_tokens} tokens. "
-        "Service status and server hardware: Settings, Diagnostics. "
-        "The model and the software behind you are not shared."
-    )
+    return _say("web", name=config.persona.name, version=__version__, context=limits.context_tokens)
 
 
 def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
@@ -400,109 +343,95 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
     readable: Iterable[str] | None = None,
     session_file: Path | None = None,
     reported_model: str | None = None,
-    web: bool = False,
-    coding: bool = False,
-    workspace_shell: bool = False,
 ) -> str:
     """Return what Jarvis is and how it is set up: plain facts, then the details to give if asked.
 
     The details hold what only a question about the setup needs: paths, a port, setting names,
     the licence and a link. `readable` names the files `read_jarvis_file` may read (default: every
-    file `jarvis_files` names). For browser chat (`web`), host paths, desktop services and internal
-    overrides are never reported.
+    file `jarvis_files` names). Never for a browser chat, which gets `web_facts`.
     """
-    if web:
-        return web_facts(
-            config,
-            limits,
-            coding=coding,
-            workspace_shell=workspace_shell,
-        )
     audio, bounds, files = config.audio, config.boundaries, files_in_use(config.files)
     wake, wake_detail = _wake_lines(audio)
-    overrides = ", ".join(f"{op} {cls}" for op, cls in sorted(bounds.classes.items())) or "none"
-    replies = "spoken" if channel == "voice" else "written"
-    where = (
-        "one agent on this PC, no hosted model"
-        if config.strata.mode == "remote"
-        else "running only on this PC; one agent, no hosted model"
-    )
+    overrides = ", ".join(f"{op} {cls}" for op, cls in sorted(bounds.classes.items()))
     model, model_details = (
         _model_lines(config)
         if reported_model is None
-        else (f"Model: {reported_model}, served by Strata.", [])
+        else (_say("model_reported", model=reported_model), [])
     )
     t3, t3_details = _t3_facts(config)
+    memory = limits.memory_tokens
     plain = [
-        (
-            f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, {where}."
-            f" Profile: {paths.profile()}."
+        _say(
+            "program",
+            name=config.persona.name,
+            version=__version__,
+            where=_say("where_remote" if config.strata.mode == "remote" else "where_local"),
+            profile=paths.profile(),
         ),
         persona_line(config.persona),
-        f"This conversation: the {channel}; replies are {replies}.",
+        _say(
+            "conversation",
+            channel=channel,
+            replies=_say("spoken" if channel == "voice" else "written"),
+        ),
         model,
-        _speech_to_text(audio),
+        _say("speech_server" if audio.speech_server else "speech_here"),
         _voice_line(config),
-        (
-            f"Wake word: {wake}; a follow-up within {_seconds(audio.follow_up_s)} needs no wake"
-            f" word; speaking over Jarvis {_yes(audio.barge_in)}; listening at the lock screen"
-            f" {_yes(audio.listen_when_locked)}; PC audio {_yes(audio.listen_to_pc)}."
+        _say(
+            "wake",
+            wake=wake,
+            follow_up=_seconds(audio.follow_up_s),
+            barge_in=_yes(audio.barge_in),
+            locked=_yes(audio.listen_when_locked),
+            pc_audio=_yes(audio.listen_to_pc),
         ),
-        (
-            "Jarvis never asks before acting; a tool the owner switched off is refused."
-            f" Owner's class overrides: {overrides}. At most"
-            f" {bounds.max_actions} actions in {_seconds(round(bounds.actions_window_s))}."
+        _say(
+            "boundaries",
+            overrides=overrides or _say("none"),
+            most=bounds.max_actions,
+            window=_seconds(round(bounds.actions_window_s)),
         ),
-        (
-            "Files: reads and writes only inside the folders the owner allows, and in the"
-            f" workspace. Shell command: {_yes(config.shell.enabled)}."
-        ),
-        (
-            f"Limits here: {limits.max_steps} model calls and {limits.max_tool_calls} tool calls"
-            f" per request, {limits.reply_tokens} tokens per reply, {_memory(limits.memory_tokens)}"
-            f" of remembered conversation, kept {_DETAIL[limits.memory_detail]}."
+        _say("files_plain", shell=_yes(config.shell.enabled)),
+        _say(
+            "limits",
+            steps=limits.max_steps,
+            calls=limits.max_tool_calls,
+            reply=limits.reply_tokens,
+            memory=_say("memory_window") if memory is None else _say("memory", tokens=memory),
+            detail=_say(f"memory_{limits.memory_detail}"),
         ),
         _sessions_line(config),
         t3,
     ]
+    kept = session_file is not None and config.privacy.transcripts
     details = [
-        "Licence: GPL-3.0-or-later.",
+        _say("licence"),
         *model_details,
         *_speech_model(audio),
         wake_detail,
-        (
-            f"Files: read in {', '.join(files.read_roots) or 'nowhere'}; written in"
-            f" {', '.join(files.write_roots) or 'nowhere'}. {_workspace_fact(config)}"
+        _say(
+            "files",
+            read=", ".join(files.read_roots) or _say("nowhere"),
+            written=", ".join(files.write_roots) or _say("nowhere"),
+            workspace=_workspace_fact(config),
         ),
-        (
-            f"Config file: {paths.config_file()}. State (tokens, audit log; never read):"
-            f" {paths.state_dir()}. Models and voices: {config.data_dir}."
-        ),
+        _say("places", config=paths.config_file(), state=paths.state_dir(), data=config.data_dir),
         t3_details,
-        *(
-            [f"Session transcripts: {paths.transcripts_dir()}; this session's: {session_file}."]
-            if config.privacy.transcripts and session_file is not None
-            else []
-        ),
-        "Readable with read_jarvis_file: "
-        + ", ".join(jarvis_files(config) if readable is None else readable)
-        + ".",
+        *([_say("transcripts", folder=paths.transcripts_dir(), file=session_file)] if kept else []),
+        _say("readable", names=", ".join(jarvis_files(config) if readable is None else readable)),
     ]
-    return "\n".join([*plain, _ASKED, "Details, only if the owner asks:", *details])
+    return "\n".join([*plain, _say("asked"), _say("details"), *details])
 
 
 def _sessions_line(config: Config) -> str:
     """Return what is kept of each session (ADR 0036): the transcripts, and the conversation."""
     if not config.privacy.transcripts:
-        kept = "not kept (session transcripts are off)"
+        kept = _say("sessions_off")
     else:
         days = config.privacy.keep_days
-        how_long = f"for {days} days" if days else "with no time limit"
-        kept = (
-            f"each kept whole {how_long} in the session transcripts, searchable with"
-            " search_transcripts; requests heard in PC audio are left out"
-        )
-    return f"Sessions: {kept}. The remembered conversation itself is condensed as it grows."
+        how_long = _say("sessions_days", days=days) if days else _say("sessions_always")
+        kept = _say("sessions_kept", how_long=how_long)
+    return _say("sessions", kept=kept)
 
 
 def _read_regular(path: Path) -> bytes:
@@ -515,16 +444,17 @@ def _read_regular(path: Path) -> bytes:
     try:
         fd = os.open(path, flags)
     except OSError as exc:
-        msg = f"cannot read {path}: {exc.strerror or exc}"
+        msg = _of_file("unread", path=path, why=exc.strerror or exc)
         raise OperationError(msg) from exc
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        msg = _of_file("no_file", path=path)
+        raise OperationError(msg)
     with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            msg = f"{path} is not a file"
-            raise OperationError(msg)
         try:
             return handle.read(MAX_FILE_BYTES + 1)
         except OSError as exc:
-            msg = f"cannot read {path}: {exc.strerror or exc}"
+            msg = _of_file("unread", path=path, why=exc.strerror or exc)
             raise OperationError(msg) from exc
 
 
@@ -542,8 +472,6 @@ class AboutOps:
         session_file: Callable[[], Path | None] = lambda: None,
         reported_model: str | None = None,
         web: bool = False,
-        coding: bool = False,
-        workspace_shell: bool = False,
     ) -> None:
         """Answer for `channel` with its `limits`.
 
@@ -566,11 +494,11 @@ class AboutOps:
         self._session_file = session_file
         self._reported_model = reported_model
         self._web = web
-        self._coding = coding
-        self._workspace_shell = workspace_shell
 
     def about(self, _args: dict[str, Any]) -> Result:
         """Say what Jarvis is and how it is set up."""
+        if self._web:
+            return Result(web_facts(self._config(), self._limits), Origin.TOOL_STATUS)
         text = facts(
             self._config(),
             self._channel,
@@ -578,9 +506,6 @@ class AboutOps:
             readable=self.readable(),
             session_file=self._session_file(),
             reported_model=self._reported_model,
-            web=self._web,
-            coding=self._coding,
-            workspace_shell=self._workspace_shell,
         )
         return Result(text, Origin.TOOL_STATUS)
 
@@ -601,28 +526,26 @@ class AboutOps:
         name = str(args["file"])
         path = self._files().get(name, Path())
         if path == Path():
-            msg = f"{name} is not set up"
+            msg = _of_file("not_set_up", name=name)
             raise OperationError(msg)
         resolved = Path(os.path.realpath(path))
         if self._refused(resolved):
-            msg = f"{path} is kept private"
+            msg = _of_file("private", path=path)
             raise OperationError(msg)
         data = _read_regular(resolved)
-        text = hide_secrets(data[:MAX_FILE_BYTES].decode("utf-8", errors="replace"))
+        text = shown(data[:MAX_FILE_BYTES].decode("utf-8", errors="replace"))
         section = str(args.get("section") or "").strip()
         if section:
             found = section_of(text, section)
             if found is None:
-                have = ", ".join(section_names(text)) or "none"
-                msg = f"{path} has no [{section.strip('[]')}] section (it has: {have})"
+                have = ", ".join(section_names(text)) or _say("none")
+                msg = _of_file("no_section", path=path, section=section.strip("[]"), have=have)
                 raise OperationError(msg)
             text = found
-        room = self._limits.tool_text_chars - len(str(path)) - 100
+        room = max(self._limits.tool_text_chars - len(str(path)) - _FACTS["beside_file"], 0)
         if len(text) > room:
-            text = (
-                text[:room] + f"\n[cut at {room} characters: ask for one section, such as [audio]]"
-            )
-        return Result(f"{path}:\n{text}", Origin.FILE)
+            text = text[:room] + _of_file("cut", room=room)
+        return Result(_of_file("file", path=path, text=text), Origin.FILE)
 
     def operations(self) -> list[Operation]:
         """Return `about_jarvis`, and `read_jarvis_file` when there is a file it may read.

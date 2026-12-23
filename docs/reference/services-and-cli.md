@@ -356,6 +356,12 @@ style and memory notes can change without shifting that boundary.
 
 **Must not.** Take a path from the model, read the state folder, or change a configuration file.
 
+### `rustabout.py`
+
+**Owns.** `about_ops`, which gives the two operations as `[tools] about` says, and `RustAboutOps`: the same answered by `jarvis-tools` (`host-rs/tools-about`). Python says what Jarvis goes by now, its folders and the `[files]` boundary; the program knows which files there are and works out what is told. Which file names are offered to the model stays in `about.py`. What the program does not answer Python does, for both operations only read. The words are in `contracts/about.json` for both.
+
+**Must not.** Send the program a file to open, or for a request of Jarvis Web anything but the name, the version and the context window.
+
 ### `calc.py`
 
 **Owns.** `calculate`: works out an arithmetic expression exactly (fractions built from the digits as written, a few functions and constants; a sin, cos or tan within a few ulps of a whole number is that number, and `tan` at a right angle is undefined) from Python's syntax tree, with every step bounded. A sum whose numbers no one gave the model is refused once, with a note that shows no number and says to call again if the owner said them in words or showed them in a picture (#89): `prepare` reads the operands with the calculator's own parser (`operands`: `max(123,456)` is 123 and 456, `0xFF` is 255, `1e3` is 1000), and an operand with 3 or more significant digits once trailing zeros are dropped (365, 1024, 12345; not 100, 250, 3600 or 0.5) must be in a source (`numbersource.py`), else the sum is refused once per request and expression, however it is spelled. The same sum made again in a later message of the model runs, so numbers said in words still work; written twice in one message it is refused twice, and the agent does not count either as a repeat (`OperationNudgeError`; any other refused call keeps the one retry the repeat guard gives it). A request remembers 64 refusals and forgets none: a new sum after that runs unchecked, so a retry always can. A number is read as the calculator reads it (`.125`, `0.125` and `0,125` are the decimal alone, not also 125; `0xFF` is 255), a run of digits too long to keep is skipped, and a literal too long for Python to write out is keyed by its text. A `calculate` result is a source by its answer only (`Operation.answer_of`), never by the expression it repeats.

@@ -392,6 +392,26 @@ def test_something_that_is_not_a_file_is_refused(tmp_path: Path) -> None:
         _ops(Config(), {"config": pipe}).read({"file": "config"})
 
 
+def test_a_folder_in_the_place_of_a_file_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "config.toml"
+    folder.mkdir()
+
+    with pytest.raises(OperationError, match="not a file"):
+        _ops(Config(), {"config": folder}).read({"file": "config"})
+
+
+def test_a_secret_is_hidden_by_its_look_whatever_its_name_is(tmp_path: Path) -> None:
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    unit = tmp_path / "jarvis.service"
+    unit.write_text(f"[Service]\nExecStart=/bin/x {token}\nEnvironment=API_KEY=abc123 B=2\n")
+
+    read = _ops(Config(), {"voice_unit": unit}).read({"file": "voice_unit"}).text
+
+    assert token not in read
+    assert "ExecStart=/bin/x" in read
+    assert f"API_KEY={HIDDEN} B=2" in read
+
+
 def _t3(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, program: bool, data: bool) -> None:
     home = tmp_path / "t3home"
     if data:
@@ -518,8 +538,6 @@ def test_web_facts_omit_host_paths_overrides_and_read_jarvis_file() -> None:
         LIMITS,
         reported_model="fixture-model",
         web=True,
-        coding=True,
-        workspace_shell=True,
     )
     assert [op.name for op in ops.operations()] == ["about_jarvis"]
     text = ops.about({}).text

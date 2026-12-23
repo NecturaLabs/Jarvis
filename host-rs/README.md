@@ -109,6 +109,8 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `gate/src/web/check.rs`, `words.rs` | The check of what the user's words allow in a web chat: what the model is asked, and its answer bound to those words |
 | `gate/src/web/allow.rs`, `instruction.rs` | An edit, a command or a standing instruction held to them |
 | `gate/src/wire.rs` | A call as Python tells it, also for the comparison in use (`[tools] gate`); what cannot be read is refused |
+| `tools-about/src/lib.rs`, `about.rs` | `call`, one call about Jarvis itself, and what it says of how it is set up. `Web` is all that Jarvis Web is told |
+| `tools-about/src/files.rs`, `hide.rs` | Jarvis's own settings files, a fixed list by name, and what is left out of them |
 | `tools-guides/src/lib.rs` | `call`, one call about the guides the model reads: all of them, their list in the prompt, or a part of one |
 | `tools-guides/src/shipped.rs`, `own.rs`, `plugins.rs`, `market.rs`, `omarchy.rs` | The four kinds: Jarvis's own, the user's, the enabled plugins' with the marketplaces that list them, and Omarchy's |
 | `tools-guides/src/opened.rs`, `front.rs`, `json.rs` | Folders and files opened without following a link, a guide's head, and JSON as Python takes it |
@@ -167,7 +169,7 @@ raise `PROTOCOL` in both when a message changes. A line that the program cannot 
 and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
-`desktop.json`, `processes.json`, `schedule.json` and `skills.json`. The `tools-` libraries and
+`desktop.json`, `processes.json`, `schedule.json`, `about.json` and `skills.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:

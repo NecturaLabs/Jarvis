@@ -55,6 +55,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
+- The program `jarvis-tools` can say what Jarvis is and how it is set up, and read its own settings files for the model.
+  It is off by default: set `about = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
@@ -297,6 +299,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
+  folder in the place of such a file is said to be no file.
 - `redact_docx`, `redact_xlsx` and `redact_pdf` find a value beside or below its label, in tables, merged cells and over
   two lines, in the usual ways of writing phone numbers, dates and record numbers. Once a label has told what a record
   number or date of birth is, it is taken out everywhere in the document. The tools look through the whole file and

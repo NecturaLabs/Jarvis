@@ -1252,6 +1252,7 @@ dependencies = [
  "jarvis-reports",
  "jarvis-schedule",
  "jarvis-system",
+ "jarvis-tools-about",
  "jarvis-tools-artifacts",
  "jarvis-tools-desktop",
  "jarvis-tools-guides",
@@ -1266,6 +1267,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "jarvis-tools-about"
+version = "0.1.0"
+dependencies = [
+ "jarvis-secrets",
+ "jarvis-services",
+ "jarvis-settings",
+ "jarvis-system",
+ "jarvis-tools-pc",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-properties",
 ]
 
 [[package]]
