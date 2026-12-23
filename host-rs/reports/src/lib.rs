@@ -367,8 +367,9 @@ fn plain(text: &str) -> String {
 }
 
 fn line(text: &str) -> String {
-    let words: Vec<_> = text.split_whitespace().collect();
-    plain(&words.join(" "))
+    let kept = |c: &char| c.is_whitespace() || !c.is_control();
+    let text: String = text.chars().filter(kept).collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// JSON that no comment, element or entity can begin or end in.

@@ -368,9 +368,8 @@ def _report_fields(*, new: bool) -> dict[str, Any]:
     }
 
 
-def _heading(name: object) -> str:
-    """Return the name of a section as a page has it, on one line."""
-    return " ".join(str(name).split())
+def _sections(fields: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {section["name"]: section for section in fields["sections"]}
 
 
 @dataclass(slots=True)
@@ -541,7 +540,7 @@ class ArtifactOps:
             msg = f"Give a {args['kind']} its text in sections, not in content."
             raise OperationError(msg)
         page = self._reports.create({"kind": args["kind"], "title": args["title"], **given})
-        self._wrote(_new_path(args), page, given["sections"], set())
+        self._wrote(_new_path(args), page, set(self._pieces(self._reports.read(page), page)))
         kept = {name: value for name, value in args.items() if name not in given}
         return {**kept, "content": page}
 
@@ -560,27 +559,29 @@ class ArtifactOps:
                 raise OperationError(msg)
             return args
         page = self._opened(rel)
-        pieces = self._pieces(self._reports.read(page), page)
+        fields = self._reports.read(page)
+        pieces = self._pieces(fields, page)
         if "content" in args or not changes:
             msg = "Give what changes in title, status, facts, sections or sources, not in content."
             raise OperationError(msg)
         known = self._known(rel, stamp(page))
-        touched = ["", *(_heading(one["name"]) for one in changes.get("sections", []))]
-        unseen = [one for one in touched if one in pieces and not known.has(one, pieces[one])]
-        if unseen:
-            # The same change may come again once the model has read it.
-            raise OperationNudgeError(
-                UNSEEN_SECTION if unseen[0] else UNSEEN, category="incomplete"
-            )
-        changed = self._reports.update(page, changes)
         seen = {one for one in pieces if known.has(one, pieces[one])}
-        self._wrote(rel, changed, changes.get("sections", []), seen)
+        # The same change may come again once the model has read what is missing.
+        if "" not in seen:
+            raise OperationNudgeError(UNSEEN, category="incomplete")
+        changed = self._reports.update(page, changes)
+        # What the change does is asked of the pages: only their builder knows which section a
+        # name means, however it is written.
+        before, after = _sections(fields), _sections(self._reports.read(changed))
+        if any(after.get(name) != section for name, section in before.items() if name not in seen):
+            raise OperationNudgeError(UNSEEN_SECTION, category="incomplete")
+        written = {name for name, section in after.items() if before.get(name) != section}
+        self._wrote(rel, changed, {"", *seen, *written})
         return {"path": rel, "content": changed, "built": stamp(page)}
 
-    def _wrote(self, rel: str, page: str, sections: list[dict[str, Any]], seen: set[str]) -> None:
-        """Note that the model knows a page: what it wrote there, and what it had seen before."""
-        names = {"", *seen, *(_heading(one["name"]) for one in sections)}
-        self._seen[rel] = _Known(stamp(page), {(name, 0) for name in names})
+    def _wrote(self, rel: str, page: str, known: set[str]) -> None:
+        """Note what the model knows of a page it wrote: what is new there, and what it had seen."""
+        self._seen[rel] = _Known(stamp(page), {(name, 0) for name in known})
 
     def _opened(self, rel: str) -> str:
         try:

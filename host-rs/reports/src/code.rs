@@ -210,20 +210,28 @@ pub fn say(html: &mut Html, language: &str, code: &str) {
         html.say(code);
         return;
     };
-    let mut rest = code;
-    while let Some(c) = rest.chars().next() {
-        let (class, length) = piece(rest, c, &ways);
-        let (said, after) = rest.split_at(length);
+    let mut strings = Strings::default();
+    let mut at = 0;
+    while let Some(c) = code[at..].chars().next() {
+        let (class, length) = piece(code, at, c, &ways, &mut strings);
+        let said = &code[at..at + length];
         match class {
             "" => html.say(said),
             _ => html.say_as(class, said),
         }
-        rest = after;
+        at += length;
     }
 }
 
-/// What `rest` begins with, and how many bytes it has.
-fn piece(rest: &str, c: char, ways: &Ways) -> (&'static str, usize) {
+/// What `code` has at `at`, and how many bytes that is.
+fn piece(
+    code: &str,
+    at: usize,
+    c: char,
+    ways: &Ways,
+    strings: &mut Strings,
+) -> (&'static str, usize) {
+    let rest = &code[at..];
     for (begins, ends) in ways.comments {
         if let Some(inside) = rest.strip_prefix(begins) {
             let closing = if *ends == "\n" { 0 } else { ends.len() };
@@ -233,7 +241,8 @@ fn piece(rest: &str, c: char, ways: &Ways) -> (&'static str, usize) {
     }
     if matches!(c, '"' | '\'' | '`') {
         // One that does not close on its line is an apostrophe.
-        return text(rest, c).map_or(("", c.len_utf8()), |length| ("str", length));
+        let length = strings.length(code, at, c);
+        return length.map_or(("", c.len_utf8()), |length| ("str", length));
     }
     let of_a_word = |c: char| c.is_alphanumeric() || c == '_';
     if !of_a_word(c) {
@@ -267,17 +276,77 @@ fn piece(rest: &str, c: char, ways: &Ways) -> (&'static str, usize) {
     (class, length)
 }
 
-/// The bytes of a string that `rest` begins with, up to its closing `quote` on the same line.
-fn text(rest: &str, quote: char) -> Option<usize> {
-    let mut escaped = false;
-    for (at, c) in rest.char_indices().skip(1) {
-        match c {
-            '\n' => return None,
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            _ if c == quote => return Some(at + c.len_utf8()),
-            _ => {}
+/// Finds where strings close, and reads no line again and again for that: anybody can send a page here.
+#[derive(Default)]
+struct Strings {
+    /// Up to where no string closes that begins with `"`, `'` or a backtick. A quote before that is an
+    /// escaped one of a line that was read to its end, so what comes after it was read as it would be now.
+    unclosed: [usize; 3],
+    /// How many letters were looked at.
+    read: usize,
+}
+
+impl Strings {
+    /// The bytes of the string at `at`, up to its closing `quote` on the same line.
+    fn length(&mut self, code: &str, at: usize, quote: char) -> Option<usize> {
+        let unclosed = match quote {
+            '"' => &mut self.unclosed[0],
+            '\'' => &mut self.unclosed[1],
+            _ => &mut self.unclosed[2],
+        };
+        if at < *unclosed {
+            return None;
+        }
+        let mut escaped = false;
+        for (after, c) in code[at..].char_indices().skip(1) {
+            self.read += 1;
+            match c {
+                '\n' => {
+                    *unclosed = at + after;
+                    return None;
+                }
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                _ if c == quote => return Some(after + c.len_utf8()),
+                _ => {}
+            }
+        }
+        *unclosed = code.len();
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_code_is_read_again_and_again() {
+        for piece in ["\\\"", "\\\"\\'\\`", "\"'`", "it's \\\"", "'\\\"\n"] {
+            let code = piece.repeat(5000);
+            let (mut strings, mut at) = (Strings::default(), 0);
+            let ways = ways("python").unwrap();
+            while let Some(c) = code[at..].chars().next() {
+                at += super::piece(&code, at, c, &ways, &mut strings).1;
+            }
+            // Once for each kind of quote.
+            assert!(
+                strings.read <= 3 * code.len(),
+                "{piece:?}: {}",
+                strings.read
+            );
         }
     }
-    None
+
+    #[test]
+    fn a_string_is_found_after_one_that_does_not_close() {
+        let colours = |code: &str| {
+            let mut html = Html::default();
+            say(&mut html, "python", code);
+            html.text.matches("\"str\"").count()
+        };
+        assert_eq!(colours("it's \\\" 'a' \n\"b\" 'c'"), 3);
+        assert_eq!(colours(r#"\"a\" b\" c"#), 0);
+        assert_eq!(colours(r#"\"a\" b\" c""#), 1);
+    }
 }

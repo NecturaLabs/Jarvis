@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 import pytest
 
-from jarvis import config
+from jarvis import artifacts, config
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -459,6 +459,23 @@ def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> N
     host.send(watched={"ok": False})
     assert host.call("time_now")["ok"]
     host.send(stop=True)
+
+
+def test_an_artifact_is_not_changed_after_the_engine_cut_what_was_shown(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = serve()
+    host.next("ready")
+    path = "artifacts/notes/tides.md"
+    file = host.root / path
+    file.parent.mkdir(parents=True)
+    file.write_text("High at noon\n" * 2000)
+    monkeypatch.setattr(artifacts.ArtifactOps, "_fits", lambda *_: True)  # as if it were short
+
+    host.call("artifact_list", path=path)
+    late = host.call("artifact_delete", path=path)
+    assert (late["ok"], late["retry"]) == (False, True), late
+    assert file.exists()
 
 
 def test_an_artifact_is_changed_and_deleted_once_it_was_shown(serve: Callable[..., Host]) -> None:

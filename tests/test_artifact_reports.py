@@ -189,6 +189,46 @@ def test_a_long_report_is_changed_only_where_the_model_had_all_of_it(
             use("artifact_list", path=PATH, **wrong)
 
 
+@pytest.mark.parametrize("name", ["Two", "Two\x01", "Two\x7f", "\x02Two", "T\x1fwo", " Two "])
+@pytest.mark.parametrize("web", [False, True])
+def test_a_section_that_was_not_shown_is_not_lost_by_any_spelling(
+    tmp_path: Path, name: str, *, web: bool
+) -> None:
+    def again() -> Use:
+        ops = Registry(artifact_ops(tmp_path, ROOM))
+        return _bound(_turn(tmp_path).registry(ops) if web else ops)
+
+    sections = _long(again())
+    use = again()
+    use("artifact_list", path=PATH)
+    before = (tmp_path / PATH).read_text()
+    for content in ("Short.", ""):
+        with pytest.raises(OperationNudgeError, match="the whole section"):
+            use("artifact_update", path=PATH, sections=[{"name": name, "content": content}])
+    assert (tmp_path / PATH).read_text() == before
+    for part in (1, 2):
+        use("artifact_list", path=PATH, section="Two", part=part)
+    use("artifact_update", path=PATH, sections=[{"name": name, "content": "Short."}])
+    assert use("artifact_list", path=PATH, section="Two").text == "Short."
+    assert use("artifact_list", path=PATH, section="One").text == sections[0]["content"][:4800]
+
+
+def test_what_was_cut_off_on_its_way_was_not_shown(tmp_path: Path) -> None:
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
+    use = _bound({op.name: op for op in artifact_ops(tmp_path)})
+    use("artifact_create", **REPORT)
+    with request_scope(foreign=False, words="x"):
+        shown = ops["artifact_list"].run({"path": PATH})
+    assert shown.delivered
+    late = _bound(ops)
+    for body in (inert(shown.text)[:-1], "", inert(shown.text)[1:]):
+        assert not shown.delivered(body)
+        with pytest.raises(OperationNudgeError):
+            late("artifact_update", path=PATH, status="x")
+    assert shown.delivered(inert(shown.text))
+    late("artifact_update", path=PATH, status="x")
+
+
 def test_a_long_artifact_is_deleted_once_the_model_had_all_of_it(tmp_path: Path) -> None:
     _long(_bound(Registry(artifact_ops(tmp_path))))
     note = "artifacts/notes/long.md"

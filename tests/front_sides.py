@@ -21,8 +21,9 @@ import pytest
 import rust_reports
 from front_program import program
 
-from jarvis.config import ModelConfig
+from jarvis.config import ModelConfig, WebchatConfig
 from jarvis.model import StrataModel
+from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import artifact_api
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
@@ -170,7 +171,6 @@ def _seed(side: Side) -> None:
             site.terms().accept(user.profile, TERMS_VERSION)
         (site.root / "profiles" / user.profile).mkdir(parents=True)
     store.revoke_entry("google", "gone@example.com")
-    site.artifact_store().prepare()  # as the program has it done when it starts
     usage, now = site.usage_store(), time.time()
     replace(usage, clock=lambda: now).record(side.kept["tester profile"], Spent(1234, 56, 1000))
     usage.record_transfer(side.kept["tester profile"], "upload", 5000)
@@ -193,7 +193,9 @@ def serving(root: Path, *, rust: bool, model: StrataModel | None = None) -> Gene
     auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
     google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)
     usage = UsageStore(root / "usage.sqlite3", owner=store.is_owner)
-    backend = Server(0, Site(SITE, root, chat, auth, page=PAGE, google=google, usage=usage))
+    site = Site(SITE, root, chat, auth, page=PAGE, google=google, usage=usage)
+    backend = entry.listener(0, site, None, WebchatConfig(server="python"))
+    assert isinstance(backend, Server)
     port = backend.server_address[1]
     backend.site = replace(backend.site, loopback=f"http://127.0.0.1:{port}")
     side = Side(port, backend.site, [])

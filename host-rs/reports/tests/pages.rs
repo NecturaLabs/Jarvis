@@ -746,9 +746,34 @@ fn a_forged_page_is_sent_as_our_code_builds_it() {
 fn letters_that_nobody_sees_are_left_out() {
     let hidden = "a\u{e0041}\u{e0042}b\u{200b}c\u{202e}d\u{2063}e\u{e0101}f\u{3164}g\u{200d}\u{200d}\u{200c}h";
     let shown = jarvis_reports::shown(&page(report("report", hidden)).unwrap()).unwrap();
-    assert!(shown.contains("abcdefg\u{200d}h"), "{shown}");
-    let kept = "👩\u{200d}💻 ❤\u{fe0f} שלום\u{200f} می\u{200c}خواهم";
-    assert!(shown_of(kept).contains(kept));
+    assert!(shown.contains("abcdefgh"), "{shown}");
+    // One for each letter would do for a message, too.
+    let one_each = [
+        "\u{fe00}", "\u{fe0d}", "\u{fe0f}", "\u{200c}", "\u{200d}", "\u{200e}",
+    ];
+    for unseen in one_each {
+        for words in ["Plain", "שלום\u{fe00}", "1 2", "字体"] {
+            if words.starts_with('ש') && unseen == "\u{200e}" {
+                continue; // has an effect there
+            }
+            let carrying: String = words.chars().map(|c| format!("{c}{unseen}")).collect();
+            for content in [carrying.clone(), format!("```py\n{carrying}\n```")] {
+                let shown = shown_of(&content);
+                assert!(!shown.contains(unseen), "{unseen:?} in {words}");
+            }
+        }
+    }
+    for kept in [
+        "👩\u{200d}💻 ❤\u{fe0f}\u{200d}🔥 1\u{fe0f}\u{20e3} ☺\u{fe0e}",
+        "שלום\u{200f} C++\u{200e} \u{200f}(1)",
+        "می\u{200c}خواهم क\u{94d}\u{200d}ष",
+    ] {
+        assert!(shown_of(kept).contains(kept), "{kept}");
+        assert!(
+            shown_of(&format!("```py\n{kept}\n```")).contains('\u{200d}')
+                == kept.contains('\u{200d}')
+        );
+    }
 }
 
 fn shown_of(content: &str) -> String {

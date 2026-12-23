@@ -47,8 +47,8 @@ CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
 # As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
-# The largest page of 256 KiB with the largest change is 1.1 MB, in letters written as `\uXXXX`.
-LONGEST_LINE = 1536 * 1024
+# A page of 256 KiB, of which each byte may be six in JSON, with the largest change fits.
+LONGEST_LINE = 1792 * 1024
 
 
 def problem(path: Path) -> str:

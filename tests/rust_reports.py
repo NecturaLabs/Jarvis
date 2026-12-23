@@ -6,6 +6,7 @@ pages, as it does for Jarvis. Without it, a page is its fields.
 
 import json
 import os
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,12 @@ if TYPE_CHECKING:
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 MOST: int = contract.LIMITS["report"]["all_bytes"]
 _START = "<!doctype html>"
+
+
+def _name(name: str) -> str:
+    """Return the name of a section as the program writes it: on one line, without controls."""
+    kept = [c for c in name if c in "\t\n\v\f\r\x85" or unicodedata.category(c) != "Cc"]
+    return " ".join("".join(kept).split())
 
 
 class MadeReports:
@@ -63,7 +70,8 @@ class MadeReports:
         fields = self.read(page)
         sections = {section["name"]: section for section in fields["sections"]}
         for section in changes.get("sections", []):
-            sections[section["name"]] = {**sections.get(section["name"], {}), **section}
+            name = _name(section["name"])
+            sections[name] = {**sections.get(name, {}), **section, "name": name}
         kept = [section for section in sections.values() if section["content"]]
         return self.create({**fields, **changes, "sections": kept})
 

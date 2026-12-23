@@ -263,6 +263,13 @@ def test_a_forged_report_is_sent_as_our_code_builds_it(side: Side) -> None:
     assert _see(side, f"{shared}/document")[::2] == (200, ours.encode())
 
 
+def test_a_file_that_is_longest_as_json_is_code_too(side: Side) -> None:
+    shared = _put(side, "\x01" * MAX_ARTIFACT_BYTES)
+    assert _see(side, f"{shared}/document")[0] == 404
+    listed = _json(side, "/api/artifacts", "tester")["artifacts"]
+    assert next(one["kind"] for one in listed if one["path"] == FILES["public"][0]) == "code"
+
+
 def test_without_the_program_no_page_is_sent(tmp_path: Path) -> None:
     with serving(tmp_path / "state", rust=False) as side, pytest.MonkeyPatch.context() as patched:
         lend(side, tmp_path / "files")
