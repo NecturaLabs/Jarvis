@@ -33,7 +33,7 @@ use crate::{
     run::{Hears, Keeps, Works},
     setup::Setup,
     start::{Asked, Before},
-    tool::{Desk, Group, Nobody},
+    tool::{Desk, GATE, Group, Nobody},
     turn::{Remembered, Turn},
 };
 
@@ -132,6 +132,12 @@ impl Keeps for Session<'_> {
     }
 }
 
+/// How many characters of outside text a request keeps, for the gate to tell what they name.
+fn kept_of_outside() -> usize {
+    let most = GATE["compared"]["heard"].as_u64().unwrap_or_default();
+    usize::try_from(most).unwrap_or(usize::MAX)
+}
+
 fn random<const N: usize>() -> String {
     bytes::random::<N>()
         .map(|random| bytes::hex(&random))
@@ -187,6 +193,13 @@ impl Jarvis<'_> {
                 .flatten()
         };
         let held = Mutex::new(mark());
+        // It may have changed until the request had its turn. From here on it stays.
+        let mode = self.modes.current();
+        let mut setup = if setup.mode == mode {
+            setup
+        } else {
+            self.setup(mode)?
+        };
         let now = Mutex::new(setup.mode);
         let state = Path::new(&self.place.state);
         let keeps = Session {
@@ -203,7 +216,6 @@ impl Jarvis<'_> {
             request,
             hears: None,
         };
-        let mut setup = setup;
         let mut before: Option<Turn> = None;
         loop {
             audit.record("request", json!({"text": words, "origin": OWN}));
@@ -214,6 +226,7 @@ impl Jarvis<'_> {
             let mut turn = Turn::new(
                 Request {
                     words: vec![words.into()],
+                    keeps: kept_of_outside(),
                     ..Request::default()
                 },
                 &setup.limits,

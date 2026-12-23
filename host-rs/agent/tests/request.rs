@@ -97,6 +97,11 @@ fn lines(folder: &Path) -> io::Result<Vec<Value>> {
 }
 
 fn ask(home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
+    ask_in(Mode::Normal, home, words, answers, stop)
+}
+
+/// `now` is the mode when the request has its turn. It was made ready in normal mode.
+fn ask_in(now: Mode, home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
     let model = Arc::new(Scripted {
         answers: Mutex::new(answers.into()),
         asked: Mutex::default(),
@@ -114,7 +119,7 @@ fn ask(home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
         groups: tools,
         models: &move |_, _| Ok(Box::new(lent.clone())),
-        modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
+        modes: &Changes(&home.place, Mutex::new(now)),
         files: None,
     };
     let setup = jarvis.setup(Mode::Normal).unwrap();
@@ -308,4 +313,43 @@ fn a_reply_is_said_as_often_as_the_user_asked_and_as_fits() {
     };
     assert_eq!(times("Hey.", 3), "Hey. Hey. Hey.");
     assert_eq!(times(&"a".repeat(900), 5).len(), 1801);
+}
+
+#[test]
+fn a_request_that_waited_for_a_change_of_mode_is_answered_in_the_new_one() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![replies("Hello.")];
+    let after = ask_in(Mode::Coding, &home, "Hello", answers, &Stop::default());
+    let answer = after
+        .transcript
+        .iter()
+        .find(|line| line["type"] == "assistant");
+    assert_eq!(answer.unwrap()["mode"], "coding");
+    let prompt = after.asked[0]["messages"][0]["content"].as_str().unwrap();
+    let setup = home.setup(Mode::Coding, false).unwrap();
+    assert!(prompt.starts_with(&setup.prompt.replace("1.2.3", "1")));
+}
+
+/// A page that was read names no target of its own, so the model may still choose one.
+#[test]
+fn what_a_page_did_not_name_is_refused_for_no_page() {
+    let home = Home::new(SETTINGS);
+    let plays = |what: &str| calls(&[("open_app", json!({"app": what}))]);
+    let looks = || calls(&[("weather", json!({"when": "now"}))]);
+    for (app, runs) in [("zathura", true), ("degrees", false)] {
+        let answers = vec![looks(), plays(app), replies("There.")];
+        let after = ask(
+            &home,
+            "Open something to read in",
+            answers,
+            &Stop::default(),
+        );
+        let refused = after
+            .audit
+            .iter()
+            .rfind(|line| line["event"] == "tool_rejected");
+        let is_refused = refused.is_some_and(|line| line["op"] == "open_app");
+        assert_eq!(is_refused, !runs, "{app}: {:?}", after.events());
+        fs::remove_file(Path::new(&home.place.state).join("audit.jsonl")).unwrap();
+    }
 }
