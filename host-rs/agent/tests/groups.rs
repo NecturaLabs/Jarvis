@@ -18,6 +18,7 @@ use jarvis_agent::{
     setup::Setup,
     tool::{Asked, Desk, Done, Failed, Given, Group, How, Moment, Once, reported},
 };
+use jarvis_engine::inert;
 use jarvis_gate::{Args, Request};
 use jarvis_operations::{Front, Operation};
 use jarvis_services::Mode;
@@ -302,7 +303,7 @@ fn a_command_is_serious_for_what_it_does_or_what_was_read_before_it() {
 
 #[test]
 fn how_a_command_ended_is_told_as_it_was() {
-    let ends: [(Ends, Option<How>); 4] = [
+    let ends: [(Ends, Option<How>); 5] = [
         (
             || {
                 Ok(Ran {
@@ -317,6 +318,8 @@ fn how_a_command_ended_is_told_as_it_was() {
             || Err(Trouble::NotStarted(io::ErrorKind::NotFound)),
             Some(How::Failed),
         ),
+        // It broke with the command, which may have run.
+        (|| panic!("made up"), Some(How::Uncertain)),
         (|| Err(Trouble::Stopped { ended: true }), Some(How::Stopped)),
         (
             || Err(Trouble::Stopped { ended: false }),
@@ -606,6 +609,18 @@ fn a_program_is_stopped_only_by_a_number_that_the_model_has_read() {
     // A line that was cut from the list was never read.
     turn.finds(&pot.1, |text| &text[..text.len() - 1]);
     assert!(why(turn.binds("stop_process", &call)).contains("was not listed"));
+    // One whose result never came has not been read, however late it is.
+    turn.moment.message += 1;
+    let args = json!({"name": pot.1});
+    turn.with(
+        "find_processes",
+        args.as_object().unwrap(),
+        |group, asked| {
+            assert!(group.run(asked).unwrap().is_ok);
+        },
+    );
+    assert!(why(turn.binds("stop_process", &call)).contains("was not read yet"));
+    let mut turn = Turn::new(&home, Request::default());
     // Another request was shown nothing.
     turn.finds(&pot.1, |text| text);
     let once = std::mem::take(&mut turn.moment.once);
@@ -760,6 +775,31 @@ fn a_report_is_changed_only_once_the_model_was_shown_all_that_changes() {
     args.insert("built".into(), "0".repeat(64).into());
     let stale = turn.with("artifact_update", &args, |group, asked| group.run(asked));
     assert_eq!(stale.unwrap_err().how, How::Failed);
+
+    // Sections that were shown of two versions are not known together.
+    let mut third = Turn::new(&home, Request::default());
+    let shows_one = |turn: &Turn<'_>, name: &str| {
+        let args = json!({"path": path, "section": name});
+        turn.with(
+            "artifact_list",
+            args.as_object().unwrap(),
+            |group, asked| {
+                let shown = inert(&group.run(asked).unwrap().text);
+                group.delivered(asked, &format!("<data origin=\"file\">{shown}</data>"));
+            },
+        );
+    };
+    shows_one(&third, "");
+    shows_one(&third, "Pots");
+    assert!(third.binds("artifact_update", &change).is_ok());
+    let mut third = Turn::new(&home, Request::default());
+    shows_one(&third, "Pots");
+    let more = json!({"path": path, "sections": [section("Pots", "Four.")]});
+    let bound = other.binds("artifact_update", &more).unwrap();
+    run(&other, "artifact_update", &bound);
+    shows_one(&third, "");
+    let stale = third.binds("artifact_update", &change).unwrap_err();
+    assert_eq!(stale.how, How::Nudged, "{}", stale.why);
 
     let gone = run(&turn, "artifact_delete", shows);
     assert_eq!(gone.text, format!("Deleted artifact {path}."));

@@ -3,6 +3,7 @@
 
 use std::{env, sync::LazyLock, time::Duration};
 
+use jarvis_gate::Request;
 use jarvis_program::words::fill;
 use jarvis_system::until::Until;
 use serde_json::{Map, Value, json};
@@ -30,11 +31,14 @@ pub fn default_workspace() -> &'static str {
 
 /// Whose request it is. The toolbox refuses by itself what is not the user's.
 pub fn caller(asked: &Asked<'_>) -> Value {
-    let (request, moment) = (&asked.moment.request, asked.moment);
+    whose(&asked.moment.request, asked.moment.is_contained)
+}
+
+fn whose(request: &Request, is_contained: bool) -> Value {
     json!({
         "foreign": request.foreign,
         "delegated": request.delegated,
-        "sandboxed": moment.is_contained,
+        "sandboxed": is_contained,
         "noted": request.noted,
         "scheduled": request.scheduled,
         "overlap": request.overlap,
@@ -108,4 +112,53 @@ fn found(mut said: Value, whose: &str) -> Result<Value, Failed> {
         OWN
     };
     Err(Failed::new(how, text("text")).said_by(origin, text("note")))
+}
+
+#[cfg(test)]
+mod tests {
+    use jarvis_gate::Request;
+    use serde_json::json;
+
+    use super::{How, found, whose};
+
+    #[test]
+    fn the_toolbox_is_told_whose_request_it_is() {
+        let usual = json!({
+            "foreign": false, "delegated": false, "sandboxed": false,
+            "noted": "", "scheduled": false, "overlap": false,
+        });
+        let is = |request: Request, name: &str| {
+            let mut expected = usual.clone();
+            expected[name] = true.into();
+            assert_eq!(whose(&request, false), expected, "{name}");
+        };
+        let no = Request::default;
+        assert_eq!(whose(&no(), false), usual);
+        assert_eq!(whose(&no(), true)["sandboxed"], true);
+        #[rustfmt::skip]
+        let () = {
+            is(Request { foreign: true, ..no() }, "foreign");
+            is(Request { delegated: true, ..no() }, "delegated");
+            is(Request { scheduled: true, ..no() }, "scheduled");
+            is(Request { overlap: true, ..no() }, "overlap");
+        };
+        let closed = Request {
+            noted: "closed".into(),
+            ..no()
+        };
+        assert_eq!(whose(&closed, false)["noted"], "closed");
+    }
+
+    #[test]
+    fn why_a_call_failed_is_a_programs_word_only_where_it_is() {
+        let why = |kind: &str, outside: bool| {
+            let failed = json!({"kind": kind, "text": "a", "note": "b", "outside": outside});
+            let failed = found(json!({"failed": failed}), "process").unwrap_err();
+            (failed.how, failed.origin)
+        };
+        assert_eq!(why("operation", true), (How::Failed, "process".into()));
+        assert_eq!(why("refused", false), (How::Refused, "tool_status".into()));
+        assert_eq!(why("stopped", false).0, How::Stopped);
+        assert_eq!(why("uncertain", false), (How::Uncertain, "process".into()));
+    }
 }
