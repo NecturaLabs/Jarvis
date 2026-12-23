@@ -60,8 +60,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The Rust engine answers the requests in Jarvis Web, with the same tools and the limits you set under `[chat]`.
-  `jarvis-tools` makes the web look-ups for it. A Python worker answers without a usable engine, and always with
-  `engine = "python"` under `[webchat]`. `engine_accounts` names accounts that get the other of the two.
+  `jarvis-tools` makes the web look-ups for it. Without a usable engine Jarvis Web says that it is under maintenance,
+  `jarvisctl doctor` fails and the log says why.
 - The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
   runs it and keeps the conversation. Python answers with `engine = "python"` under
   `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without
@@ -1334,6 +1334,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- The settings `engine` and `engine_accounts` under `[webchat]`, with the Python worker they chose. The Rust engine
+  answers everyone in Jarvis Web. A configuration that still has them works and gives a warning that names them.
 - `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your
   settings, memory, transcripts, recordings, keys, models or voices, and says at the end where they are. With one of the
   old options it stops, exits 2 and removes nothing. `--remove-models` could delete model files of your own that lay in
@@ -1360,6 +1362,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Repeating reminders and requests come again at once after the PC's clock was ahead and is set right. A clock that is
   wrong for a moment brings none back and loses none.
 - When the PC was off or asleep for several times of a repeating reminder or request, the latest of them counts.
+- The first request in Jarvis Web after a start no longer reads every file of Jarvis's Python packages to find the
+  compiled ones. On a busy disk that took more than half a minute.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
@@ -1380,6 +1384,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   server that nobody has started since login.
 - Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
   Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
+- `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it
+  does for `[agent] engine_program`.
+- With the Rust engine, look-ups that begin together are all decided and logged before the first one runs, for the voice
+  service and for Jarvis Web. The engine now says with each call how many follow, so it and Jarvis have to be of the
+  same version: `jarvisctl update` builds both.
+- In Jarvis Web, Jarvis can change and delete an artifact from an earlier request once it has read all of it. The
+  Rust engine never told its tools which files it had read, so they always asked for another read.
+- The Rust engine reads a file again after somebody else changed it, and after a restart in the middle of a request.
+  It took the second read for a repeated one, so Jarvis could not change the file.
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
   before.
 - A call that `jarvis-tools` cannot read ends by itself: Python does it, and the other calls the program has go on.
@@ -1404,9 +1417,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - A screenshot of a web page that has moved on to another site is named after the site it shows, not the one that was
   opened.
+- Jarvis Web goes on with its own context window when the model server names one it cannot have. On the Rust engine
+  every request ended.
+- The Rust engine no longer loads the first part of a guide a second time when the model asks for it by number.
 - What you ruled out in a request to Jarvis Web ("change nothing", "run no commands") stays ruled out when you add
   words.
+- A site in Jarvis Web is handed over although Jarvis also tried to save a separate artifact you had not asked for.
+  That artifact is refused, and on the Rust engine the refusal counted as unfinished work.
+- A request that the model server turns down ends at once. On the Rust engine it was sent again for over two minutes.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
+  That now also holds for a request that was heard in PC audio and that you took over.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
@@ -1442,8 +1462,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   is no longer cut or summarized because its size was guessed too high.
 - When the oldest exchanges of a long conversation cannot be summarized, Jarvis forgets several at once and not one after
   each reply. The model server then reads the whole conversation again only once in many requests.
-- When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
-  when that is so at the start. The engine answers again once its program is back.
+- When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, a request gets the maintenance
+  message. The engine answers again once its program is back.
 - When Jarvis Web forgot some of the memories you chose and then failed on one, the audit log named none of them. It
   now names those that are gone, and says so when one got no answer (`memory_forget_unknown`).
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.

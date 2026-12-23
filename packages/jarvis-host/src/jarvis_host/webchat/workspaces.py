@@ -121,18 +121,6 @@ def _open_dir(root: Path, parts: list[str]) -> int:
     return fd
 
 
-def project_fd(root: Path, rel: str) -> int:
-    """Open a named, non-hidden project directory. The caller closes the descriptor.
-
-    Raises:
-        ValueError: the requested directory is hidden or not below the root.
-    """
-    parts = _clean_parts(root, rel)
-    if not parts or any(part.startswith(".") for part in parts):
-        raise ValueError
-    return _open_dir(root, parts)
-
-
 def list_dir(root: Path, rel: str = "") -> dict[str, object]:
     """List regular files and subdirectories inside `root` without following symlinks."""
     parts = _clean_parts(root, rel)

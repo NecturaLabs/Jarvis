@@ -8,7 +8,6 @@ import pytest
 from webchat_engine import REFUSED, FilterProgram, ListModel, with_model
 
 from jarvis.model import ModelCancelledError, ModelError
-from jarvis.operations import Operation, Registry, Result
 from jarvis_host.webchat import webfilter
 from jarvis_host.webchat.webfilter import Judge, Leaving, Refusal, known, leaving
 
@@ -118,23 +117,6 @@ def test_addresses_without_a_site_count_each_on_their_own(monkeypatch: pytest.Mo
     for number in range(webfilter.MOST_SITES):
         assert judge.links([f"blob:{number}"]) == [""]
     assert judge.links(["blob:more"]) == [webfilter.TOO_MANY.text]
-
-
-def test_every_road_is_shut_where_nobody_judges() -> None:
-    ran: list[str] = []
-
-    def op(name: str) -> Operation:
-        return Operation(name, name, {}, lambda _args: Result(ran.append(name) or "Done."))
-
-    names = [*webfilter.ROADS, "memory_save"]
-    shut = webfilter.without_web(Registry(map(op, names)))
-    for name in names:
-        found = shut.get(name)
-        assert found is not None
-        result = found.run({})
-        blocked = Result(webfilter.NO_WEB, ok=False, category="blocked")
-        assert result == (blocked if name in webfilter.ROADS else Result("Done."))
-    assert ran == ["memory_save"]
 
 
 @contextlib.contextmanager

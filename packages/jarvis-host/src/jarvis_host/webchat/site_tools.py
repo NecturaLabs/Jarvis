@@ -1,4 +1,4 @@
-"""Worker side of Sites. A proposal leaves the worker only on normal completion."""
+"""The tool for Sites. A proposal reaches the server only when a request completes normally."""
 
 import json
 import re

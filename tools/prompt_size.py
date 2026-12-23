@@ -25,7 +25,7 @@ total to a recorded ceiling.
 
     uv run python tools/prompt_size.py
     uv run python tools/prompt_size.py --channel voice --json
-    uv run python tools/prompt_size.py --channel web --json  # assembled totals only
+    uv run python tools/prompt_size.py --channel web --json  # on the built engine
     uv run python tools/prompt_size.py --config my-config.toml --as-configured
     uv run python tools/prompt_size.py --client  # the native CLI's embedded prompt and tools
 """
@@ -48,12 +48,14 @@ from router_bench import (
     offering_everything,
     settings_for,
 )
+from web_turn import web_turn
 
 from jarvis import config
 from jarvis.memory import tokens
 from jarvis.model import StrataModel
 from jarvis.toolgroups import CORE_NAME
 from jarvis_host import app, osskills, plugins, skills
+from jarvis_host.enginelink import BUILT
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
@@ -61,7 +63,6 @@ from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import VoiceControl
-from jarvis_host.webchat import webconfig, worker
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -201,11 +202,11 @@ def sizes_for(
     return found
 
 
-def web_requests(
-    base: config.Config, *, everything: bool = True, vision: bool = False
-) -> dict[str, dict[str, Any]]:
-    """Return the first request that Jarvis Web's worker sends in each mode, by the mode's name."""
-    found: dict[str, dict[str, Any]] = {}
+def web_request(base: config.Config, program: Path, *, vision: bool = False) -> dict[str, Any]:
+    """Return the first request that Jarvis Web's engine sends to the model.
+
+    It is offered a browser, whatever this computer has.
+    """
     captured: list[str] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
@@ -219,57 +220,34 @@ def web_requests(
 
     with tempfile.TemporaryDirectory(prefix="jarvis-web-") as folder:
         root = Path(folder)
-        workspace = str(root / "workspace")
-        settings = config.FilesConfig(
-            workspace=workspace, read_roots=[workspace], write_roots=[workspace], hidden_allow=[]
-        )
-        with (
-            isolated(root),
-            offering_everything() if everything else contextlib.nullcontext(),
-            mock.patch.object(config, "load", return_value=base),
-            mock.patch.object(webconfig, "web_files", return_value=settings),
-            mock.patch.object(app.TranscriptSearch, "index", return_value=app.Index()),
-        ):
+        with isolated(root), mock.patch.object(config, "load", return_value=base):
             model = StrataModel(
                 config.ModelConfig(base_url="http://127.0.0.1:9999/v1", model="fixture"),
                 "fixture",
                 transport=httpx.MockTransport(reply),
             )
-            for mode in ("normal", "coding"):
-                # Compare legacy entry flags with identical, empty history on each call.
-                captured.clear()
-                worker.answer(
-                    model,
-                    [],
-                    "Hello",
-                    lambda _: None,
-                    mode=mode,
-                    workspace_shell=True,
-                    vision=vision,
-                )
-                found[mode] = json.loads(captured[0].replace(workspace, "/workspace"))
-    return found
-
-
-def web_sizes(base: config.Config, *, everything: bool = True) -> list[Sizes]:
-    """Measure the formatted system message and exact schemas sent by each Web mode."""
-    rows: list[Sizes] = []
-    for mode, body in web_requests(base, everything=everything).items():
-        tools = body.get("tools", [])
-        size = tokens(json.dumps(tools))
-        rows.append(
-            Sizes(
-                f"web-{mode}",
-                tokens(body["messages"][0]["content"]),
-                0,
-                0,
-                0,
-                size,
-                len(tools),
-                (GroupSize("all", len(tools), size),),
+            browser = Path("/usr/bin/true")
+            web_turn(
+                model,
+                [],
+                "Hello",
+                program=program,
+                profile=root / "p1",
+                browser=browser,
+                vision=vision,
             )
-        )
-    return rows
+    (body,) = captured
+    return json.loads(body)
+
+
+def web_size(base: config.Config, program: Path) -> Sizes:
+    """Measure the system message and the schemas of a request of Jarvis Web, on its engine."""
+    body = web_request(base, program)
+    tools = body.get("tools", [])
+    size = tokens(json.dumps(tools))
+    everything = (GroupSize("all", len(tools), size),)
+    prompt = tokens(body["messages"][0]["content"])
+    return Sizes("web", prompt, 0, 0, 0, size, len(tools), everything)
 
 
 def table(found: Sequence[Sizes]) -> str:
@@ -322,6 +300,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="measure the prompt and the schemas the native CLI embeds, by tool group",
     )
+    parser.add_argument(
+        "--engine",
+        type=Path,
+        default=BUILT,
+        help="what answers the web (default: the built engine)",
+    )
     parser.add_argument("--json", action="store_true", help="print the sizes as JSON")
     return parser
 
@@ -355,7 +339,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         base, [c for c in CHANNELS if c in channels], everything=not args.as_configured
     )
     if "web" in channels:
-        found.extend(web_sizes(base, everything=not args.as_configured))
+        found.append(web_size(base, args.engine))
     if args.json:
         print(
             json.dumps([{**asdict(s), "other": s.other, "first_call": s.first_call} for s in found])
