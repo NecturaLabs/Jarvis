@@ -42,6 +42,11 @@ impl Wrong {
     fn new(why: impl Into<String>) -> Self {
         Self(why.into())
     }
+
+    /// Whether the page is one that somebody else wrote, or changed.
+    pub fn is_not_built(&self) -> bool {
+        self.0 == NOT_BUILT
+    }
 }
 
 type Result<T> = std::result::Result<T, Wrong>;
@@ -255,7 +260,7 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
 }
 
 /// Its message names only fields: never what they hold. A list is no form, though serde takes one.
-fn form<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+pub fn form<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     let form = if value.is_object() {
         serde_json::from_value(value).ok()
     } else {

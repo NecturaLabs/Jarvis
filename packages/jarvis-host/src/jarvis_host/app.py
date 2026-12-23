@@ -20,7 +20,6 @@ from jarvis import (
     replyguard,
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
-from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MemoryStore
@@ -106,8 +105,8 @@ from jarvis_host.personaprompt import (
 )
 from jarvis_host.recording import NAME as RECORD_NAME
 from jarvis_host.recording import OutputRecorder
-from jarvis_host.reports import BuiltReports
 from jarvis_host.router import toolbox_section, use_tools_operation
+from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
@@ -1015,10 +1014,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *(
             [
                 todo_operation(todos or TodoList()),
-                *ArtifactOps.operations_for(
-                    files_boundary(config).workspace,
-                    BuiltReports.of(config.tools),
-                    limits.tool_text_chars,
+                *artifact_operations(
+                    config.tools, files_boundary(config).workspace, limits.tool_text_chars
                 ),
             ]
             if channel == "chat"

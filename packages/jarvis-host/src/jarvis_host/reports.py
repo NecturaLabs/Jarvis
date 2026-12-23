@@ -10,7 +10,7 @@ import json
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
-from jarvis.artifacts import NotBuiltError
+from jarvis.artifacts import SAID, NotBuiltError
 from jarvis.operations import OperationError
 
 if TYPE_CHECKING:
@@ -35,8 +35,7 @@ def _check_length(fields: dict[str, Any]) -> None:
         OperationError: the fields are too long.
     """
     if len(json.dumps(fields, ensure_ascii=False).encode()) > LONGEST:
-        msg = f"The report is longer than {LONGEST} bytes. Shorten it, or make two of it."
-        raise OperationError(msg)
+        raise OperationError(SAID["report_size"].format(limit=LONGEST))
 
 
 class BuiltReports:

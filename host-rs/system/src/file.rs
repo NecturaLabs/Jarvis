@@ -1,9 +1,13 @@
 //! Opens a file whose path was checked before, so that nothing put in its place since is read.
 
 use std::{
+    ffi::OsStr,
     fs::File,
     io::Read as _,
-    os::{fd::OwnedFd, unix::fs::MetadataExt as _},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::fs::MetadataExt as _,
+    },
     path::Path,
 };
 
@@ -61,8 +65,13 @@ pub fn open_regular(path: &Path, single: bool) -> Result<File, Refusal> {
         error if is_swapped(error) => Refusal::Swapped,
         _ => Refusal::Unopened,
     })?;
+    open_regular_in(folder, name, single)
+}
+
+/// The same for a name in an open folder.
+pub fn open_regular_in(folder: impl AsFd, name: &OsStr, single: bool) -> Result<File, Refusal> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = openat(&folder, name, flags, Mode::empty());
+    let file = openat(folder, name, flags, Mode::empty());
     let file = File::from(file.map_err(|error| match error {
         Errno::NOENT => Refusal::Missing,
         _ => Refusal::Unopened,

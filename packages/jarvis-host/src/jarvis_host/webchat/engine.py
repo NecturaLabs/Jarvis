@@ -202,15 +202,15 @@ class EngineSandbox:
         )
 
     def tool_program(self) -> Path | None:
-        """Return the program for the web look-ups, or None when Python makes them.
+        """Return the program for the tools, or None when there is none that can be used.
 
-        It is checked here, for its sandbox has no sources to compare it with.
+        Pages of reports need it whatever the settings say. It is checked here, for its sandbox has
+        no sources to compare it with.
         """
-        if self.tools.web != "rust":
-            return None
         path = toolprogram.chosen(self.tools)
         if why := toolprogram.problem(path):
-            log.warning("Python makes the web look-ups: %s.", hostprogram.nameless(why, path))
+            shown = hostprogram.nameless(why, path)
+            log.warning("Jarvis Web's tools have no Rust program: %s.", shown)
             return None
         return path
 
@@ -569,6 +569,9 @@ class _Run:
                 tool_program=self.sandbox.tool_program(),
             ),
             {
+                "in_rust": [
+                    name for name in toolhost.GROUPS if getattr(self.sandbox.tools, name) == "rust"
+                ],
                 "spotify": python.spotify_client_id,
                 "search_url": python.search_url,
                 "vision": start.get("vision"),
