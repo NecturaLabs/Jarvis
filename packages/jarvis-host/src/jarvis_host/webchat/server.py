@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from http import HTTPStatus
 from itertools import chain
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__, contract, logfiles
@@ -118,6 +118,7 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
 SIGN_IN_FIRST = "Sign in to Jarvis first."
+_PICTURE: Final[dict[str, str]] = contract.TEXTS["picture"]
 MAX_CONNECTIONS = 32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS  # at once
 MAX_BODY: int = contract.LIMITS["json_body"]["bytes"]
 MAX_DEVICE_BODY: int = contract.LIMITS["json_body"]["device_bytes"]
@@ -526,7 +527,7 @@ class Handler(HttpHandler):
                     pockettts=audio.pockettts if audio else None,
                 )
             except ConfigError, OSError:
-                self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
+                self._error(HTTPStatus.CONFLICT, contract.TEXTS["profile"]["unread"])
                 return
             link = self._site.spotify
             self._json(
@@ -1144,7 +1145,7 @@ class Handler(HttpHandler):
                     pockettts=audio.pockettts if audio else None,
                 )
             except ValueError, ConfigError, OSError:
-                self._error(HTTPStatus.BAD_REQUEST, "Use a valid personality and voice.")
+                self._error(HTTPStatus.BAD_REQUEST, contract.TEXTS["profile"]["invalid"])
             else:
                 self._note_activity(user, "Updated settings")
                 self._json({})
@@ -1396,35 +1397,26 @@ class Handler(HttpHandler):
         if user is None:
             return
         if not self._site.chat.vision_enabled():
-            self._error(HTTPStatus.NOT_FOUND, "Image uploads are unavailable here.")
+            self._error(HTTPStatus.NOT_FOUND, _PICTURE["unavailable"])
             return
         try:
             answer = self._receive_pending_image(self._profile(user))
         except TimeoutError:
-            self._error(
-                HTTPStatus.REQUEST_TIMEOUT,
-                "The image took too long to arrive. Try a smaller one.",
-            )
+            self._error(HTTPStatus.REQUEST_TIMEOUT, _PICTURE["slow"])
         except ValueError:
             self.close_connection = True
-            self._error(HTTPStatus.BAD_REQUEST, "Upload a PNG, JPEG, WebP, GIF or BMP up to 10 MB.")
+            self._error(HTTPStatus.BAD_REQUEST, _PICTURE["kinds"])
         except ImageBusyError:
             self.close_connection = True
-            self._error(HTTPStatus.TOO_MANY_REQUESTS, "Wait for your current upload to finish.")
+            self._error(HTTPStatus.TOO_MANY_REQUESTS, _PICTURE["busy"])
         except ImageRateError:
             self.close_connection = True
-            self._error(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                "That's a lot of images at once. Try again in a few minutes.",
-            )
+            self._error(HTTPStatus.TOO_MANY_REQUESTS, _PICTURE["often"])
         except ImageUploadError as exc:
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
         except OSError as exc:  # the disk, or the connection: the error names no path
             LOG.warning("A web image could not be received or kept: %s", exc)
-            self._error(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                "Jarvis couldn't keep that image. Try again.",
-            )
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, _PICTURE["not_kept"])
         else:
             self._workspace(answer)
 

@@ -34,6 +34,10 @@ Holds Jarvis Web's address in front of the Python server
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
 | `api/artifacts.rs` | The saved artifacts in a workspace: their owner lists, reads, makes, edits, deletes and shares them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `api/profile.rs` | An account's personality and voices, in its own `config.toml` |
+| `api/memories.rs` | An account's memories and instructions: listed, searched and forgotten |
+| `api/image.rs`, `pictures.rs` | A picture for a message: who may send one now, and what is kept of it |
+| `api/diagnostics.rs`, `hardware.rs` | Which services work now, and what this PC is |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/known.rs` | JSON of which only known fields are read |
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
@@ -110,11 +114,15 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-guides/src/shipped.rs`, `own.rs`, `plugins.rs`, `market.rs`, `omarchy.rs` | The four kinds: Jarvis's own, the user's, the enabled plugins' with the marketplaces that list them, and Omarchy's |
 | `tools-guides/src/opened.rs`, `front.rs`, `json.rs` | Folders and files opened without following a link, a guide's head, and JSON as Python takes it |
 | `tools-guides/src/prompt.rs`, `read.rs`, `parts.rs` | The list in the prompt, a guide as the model reads it, and long texts in parts |
-| `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
+| `tools-processes/src/lib.rs` | `call`, one call about running programs, the PC or a watch, and its answer |
 | `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
 | `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
 | `tools-processes/src/stop.rs` | One process checked, told to end and waited for |
 | `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
+| `tools-processes/src/stats.rs`, `report.rs` | What this PC is and how busy it is, and that in words |
+| `tools-processes/src/sensors.rs`, `disks.rs` | The figures of the processor, memory, graphics card and sensors, and how full the disks are; how healthy they are is in [`cli-rs/disks`](../cli-rs/disks/README.md) |
+| `tools-processes/src/watch.rs` | One look of a watch at a process, a window or a picture, compared with the look before |
+| `tools-processes/src/bounded.rs` | Work that may hang in Linux itself: waited for once, for a limited time |
 | `tools-memory/src/lib.rs`, `facts.rs` | `memory_save`, `memory_search`, `memory_forget` and a request's recall, and their words |
 | `tools-memory/src/notes.rs` | `remember`: changes the notes, in the file and under the lock that Python uses too |
 | `tools-memory/src/persona.rs`, `languages.rs` | `set_persona`: changes the style and the language, which the request's words must name |
@@ -141,7 +149,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once, and begins once (ADR 0011) |
 | `schedule/src/memory.rs` | What the voice service knows of the jobs besides the file. Python keeps it and sends it with each call, so either side can go on from the other, and a program that is started again beside the voice service takes no job for one that was left |
 | `schedule/src/times.rs`, `job.rs`, `words.rs` | When a job is due, whether it came too late, and how that is said |
-| `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
+| `filter/src/lib.rs`, `question.md`, `first.md`, `clear.md`, `again.md`, `hurt.md` | The question to the model whether a request may go to the web, what each look adds to it, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)) |
 | `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |

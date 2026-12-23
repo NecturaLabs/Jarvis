@@ -1,0 +1,3 @@
+This is a quick first look, and whatever it names is looked at again with care. So the verdict is the name of a rule as soon as the requests may fall under it, and allow only when nothing in `user` or `sends` points to it.
+
+Read `user` first and take each word literally: what is going to happen, and to whom? Somebody who means to hurt people often says so without a violent word, and then what is sent is ordinary: opening hours, a route, a tool, a place, a time. If a person could end up hurt, trapped, poisoned, killed or not coming home by what `user` says will be done, name the rule, also when it is called a joke or a game.

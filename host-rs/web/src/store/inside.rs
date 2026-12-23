@@ -6,18 +6,21 @@
 //! same one whatever is put at its name.
 
 use std::{
-    fs::File,
+    fs::{DirBuilder, File},
     io,
-    os::fd::OwnedFd,
-    path::Path,
+    os::{
+        fd::{AsRawFd as _, OwnedFd},
+        unix::fs::DirBuilderExt as _,
+    },
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use jarvis_system::alone::{Alone, WAIT, alone, hold};
 use rustix::{
     fs::{
-        AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, linkat, mkdirat, open, openat2,
-        renameat, statat, unlinkat,
+        AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fchmod, linkat, mkdirat, open,
+        openat2, renameat, statat, unlinkat,
     },
     io::Errno,
     path::Arg,
@@ -31,6 +34,25 @@ const FOLDER: OFlags = OFlags::RDONLY
 const ANY_MODE: Mode = Mode::from_bits_retain(0o7777);
 const NO_LINK: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::BENEATH);
 
+/// The folder of an account's state, made when it is missing. No link leads to it, and a worker cannot
+/// put one in its place (`SHOWN` in `webchat/profilefiles.py`): so its files may be named by their path.
+pub fn state_folder(profile: &Path) -> io::Result<PathBuf> {
+    made(profile, ["state", "jarvis"])?;
+    Ok(profile.join("state/jarvis"))
+}
+
+/// A folder of an account, each `step` in the one before, made with those above it when it is missing.
+pub fn made<const N: usize>(profile: &Path, steps: [&str; N]) -> io::Result<Inside> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(profile)?;
+    let root = Inside::root(profile)?;
+    steps
+        .iter()
+        .try_fold(root, |folder, step| folder.folder(step))
+}
+
 /// An open folder of an account.
 pub struct Inside(OwnedFd);
 
@@ -43,6 +65,11 @@ impl Inside {
     /// An error when `folder` is not there, or a part of it is a link.
     pub fn open(profile: &Path, folder: &str) -> io::Result<Self> {
         Self::root(profile)?.step(folder)
+    }
+
+    /// Lets nobody but the user look into it, whatever it was before.
+    pub fn close_to_others(&self) -> io::Result<()> {
+        Ok(fchmod(&self.0, Mode::RWXU)?)
     }
 
     /// The folder `name` in this one.
@@ -59,6 +86,15 @@ impl Inside {
     pub fn handle(&self, name: &str) -> io::Result<OwnedFd> {
         let flags = OFlags::PATH | FOLDER;
         Ok(openat2(&self.0, name, flags, Mode::empty(), NO_LINK)?)
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the engine, which nothing calls yet")
+    )]
+    /// Where this folder is now, whatever stands at the name it was opened by.
+    pub fn place(&self) -> io::Result<PathBuf> {
+        std::fs::read_link(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
 
     #[cfg_attr(

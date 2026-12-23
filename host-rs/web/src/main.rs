@@ -15,9 +15,11 @@ mod door;
 )]
 mod engine;
 mod files;
+mod hardware;
 mod head;
 mod link;
 mod pages;
+mod pictures;
 mod plain;
 mod query;
 mod quic;

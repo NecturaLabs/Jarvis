@@ -152,6 +152,11 @@ class Sampler:
         self._sys = sys
         self._last_cpu: tuple[int, int] | None = None
 
+    @property
+    def system(self) -> Path:
+        """Where the sensors are read: `/sys`."""
+        return self._sys
+
     def sample(self) -> Stats:
         """Return the PC's load now."""
         used, total = self._memory()
@@ -214,7 +219,7 @@ class Sampler:
         """Return the graphics card with the most memory (the one models and games run on)."""
         best: tuple[int, Path] | None = None
         with contextlib.suppress(OSError):
-            for card in (self._sys / "class/drm").glob("card*/device"):
+            for card in sorted((self._sys / "class/drm").glob("card*/device")):
                 total = _number(card / "mem_info_vram_total")
                 if total is not None and (best is None or total > best[0]):
                     best = (total, card)
@@ -238,7 +243,7 @@ class Sampler:
         """Return the primary graphics card's hardware model name when available."""
         best: tuple[int, Path] | None = None
         with contextlib.suppress(OSError):
-            for card in (self._sys / "class/drm").glob("card*/device"):
+            for card in sorted((self._sys / "class/drm").glob("card*/device")):
                 total = _number(card / "mem_info_vram_total")
                 if total is not None and (best is None or total > best[0]):
                     best = (total, card)

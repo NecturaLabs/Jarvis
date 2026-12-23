@@ -1172,6 +1172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-disks"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-distribution"
 version = "0.1.0"
 dependencies = [

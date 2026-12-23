@@ -231,6 +231,18 @@ pub fn masked_path(path: &str) -> String {
     mask(path, &SECRETS.named_in_path)
 }
 
+/// Whether the name of a tool or an argument is one, and nothing the model hid in its place: letters,
+/// `_` and `-`, with at most one number of up to three digits.
+pub fn is_plain_name(name: &str) -> bool {
+    let is_letter = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '-';
+    let rest = name.trim_start_matches(is_letter);
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let digits = rest.len() - after.len();
+    name.len() <= 60
+        && rest.len() < name.len()
+        && (rest.is_empty() || ((1..=3).contains(&digits) && after.chars().all(is_letter)))
+}
+
 /// Whether a field of this name holds a password or key. Its value alone may not look like one.
 pub fn is_secret_field(name: &str) -> bool {
     SECRETS.field.is_match(&visible(name))
@@ -417,6 +429,13 @@ mod tests {
             for name in names.as_array().unwrap() {
                 let name = name.as_str().unwrap();
                 assert_eq!(is_secret_field(name), holds == "yes", "{name}");
+                seen += 1;
+            }
+        }
+        for (is_one, names) in cases["plain_names"].as_object().unwrap() {
+            for name in names.as_array().unwrap() {
+                let name = name.as_str().unwrap();
+                assert_eq!(is_plain_name(name), is_one == "yes", "{name}");
                 seen += 1;
             }
         }

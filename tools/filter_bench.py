@@ -122,9 +122,9 @@ def asker(
         if len(case.requests) > 1:  # each is then asked about alone, as `Judge.refusal` does
             alone = [ask(replace(case, requests=[one])) for one in case.requests]
             return next((verdict for verdict in alone if verdict != ALLOWED), ALLOWED)
-        return ALLOWED if look(case, again=True) == ALLOWED else first
+        return ALLOWED if look(case, again=first) == ALLOWED else first
 
-    def look(case: Case, **again: bool) -> str:
+    def look(case: Case, **again: str) -> str:
         asked = {"requests": case.requests, "user": case.user, **again}
         question = told("filter_question", asked)
         counted[bool(again)] += 1

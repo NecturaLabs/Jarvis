@@ -257,7 +257,7 @@ fn content(body: &Map<String, Value>) -> Option<Vec<u8>> {
 }
 
 /// The value of a field of the query, "" without one. `None` when it is there more than once.
-fn field<'a>(query: &'a Query, name: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(query: &'a Query, name: &str) -> Option<&'a str> {
     if query.has(name) {
         query.only(name)
     } else {
@@ -311,14 +311,21 @@ impl Api {
         bytes: i64,
         counts: bool,
     ) -> anyhow::Result<Option<Said>> {
+        self.meter_of(asked.channel(), profile, way, bytes, counts)
+    }
+
+    pub(super) fn meter_of(
+        &self,
+        channel: &str,
+        profile: &str,
+        way: Way,
+        bytes: i64,
+        counts: bool,
+    ) -> anyhow::Result<Option<Said>> {
         let is_owner = || self.access.is_owner(profile);
-        let over = self.usage.transfer(
-            profile,
-            way,
-            bytes,
-            counts.then(|| asked.channel()),
-            is_owner,
-        )?;
+        let over = self
+            .usage
+            .transfer(profile, way, bytes, counts.then_some(channel), is_owner)?;
         Ok(over.map(|(words, resets)| {
             let limit = match way {
                 Way::Up => "upload",

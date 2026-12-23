@@ -23,7 +23,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web and the terminal client refuse their users two uses of the web: sexual content involving minors, and planning
   violence or terrorism. The served model judges each search, address, download and site that a command contacts with
   the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
-  allowed, and so does what is unclear; what is refused is looked at a second time first. Your own requests are not judged. `jarvisctl webchat filter` lists both and
+  allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt people counts also when it is told without a violent word. Your own requests are not judged. `jarvisctl webchat filter` lists both and
   switches the one about violence off or on; the one about minors is always on.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
@@ -45,8 +45,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
   Steam games and web pages, and change the PC's volume, media players and power. It is off by default: set
   `desktop = "rust"` under `[tools]`.
-- `jarvis-tools` can also list your running programs and stop the one you mean. Python still watches them. It is off by
+- `jarvis-tools` can also list your running programs and stop the one you mean, tell how your PC is doing and look at what
+  you have Jarvis watch. A graphics driver or disk that hangs then costs a few seconds and its own figures. It is off by
   default: set `processes = "rust"` under `[tools]`.
+- `jarvis-tools` also tells how healthy your drives are, as they say themselves: how much of their life is used, spare
+  blocks, bad sectors or media errors, temperature, hours and what was written. Ask how the PC is doing and a drive is named
+  only when it warns: it says it is failing, has a figure at its maker's limit, has errors, runs out of spare blocks or has
+  used 90% of its life. Figures older than an hour come with their age. UDisks
+  gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
@@ -76,7 +82,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
   holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
-  model server off, a look-up that must be checked first is refused at once. It signs accounts in at Spotify
+  model server off, a look-up that must be checked first is refused at once. It answers for an account's
+  profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
   restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
@@ -1427,6 +1434,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A watch on a program ends when three looks in a row fail, not after any three. The same goes for a watch for a freeze
+  while its window is out of sight.
 - When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.

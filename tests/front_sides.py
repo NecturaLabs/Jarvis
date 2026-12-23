@@ -32,6 +32,7 @@ from jarvis_host.webchat.front import FrontServer
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
 
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.webchat.engine import EngineSandbox
+    from jarvis_host.webchat.speech import Speech
 
 type Line = tuple[tuple[str, object], ...]
 SITE = "https://chat.example.test"
@@ -201,11 +203,14 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
     sandbox: EngineSandbox | None = None,
     spotify: str = "",
     research: ResearchGateway | None = None,
+    search: str = "",
+    speech: Speech | None = None,
 ) -> Generator[Side]:
     """Run one server on accounts of its own, behind the Rust program or not.
 
     One that comes `before` it left its accounts in `root`, and what a restart goes on with.
-    `spotify` is the address of a test's own, for accounts to link.
+    `spotify` is the address of a test's own, for accounts to link, and `search` that of its search
+    service, which Diagnostics asks after.
     """
 
     def respond(_request: httpx.Request) -> httpx.Response:
@@ -220,13 +225,14 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
     site = Site(
         SITE,
         root,
-        ChatService(model or mocked, sandbox=sandbox),
+        ChatService(model or mocked, sandbox=sandbox, speech=speech),
         auth,
         page=PAGE,
         google=google,
         usage=usage,
         spotify=_link(store, spotify, rust=rust),
         research=research or ResearchGateway(),
+        services=ServiceMonitor(search),
     )
     backend = entry.listener(0, site, None, WebchatConfig(server="python"))
     assert isinstance(backend, Server)
