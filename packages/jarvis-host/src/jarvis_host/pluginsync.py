@@ -18,7 +18,6 @@ import re
 import shutil
 import sys
 import time
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
@@ -27,7 +26,7 @@ from jarvis import config, contract, paths
 from jarvis.audit import AuditLog, last_event
 from jarvis_host import pluginchange, pluginheads, plugins
 from jarvis_host.pluginchange import Change, _when
-from jarvis_host.update import EndlessError, UpdateError
+from jarvis_host.plugingit import _REASON, Git, PluginError, TooMuchSaidError, _said, shown
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -39,7 +38,6 @@ _SAID: Final[dict[str, str]] = contract.PLUGINS["said"]
 _LIMITS: Final[dict[str, int]] = contract.PLUGINS["limits"]
 _GIT: Final[dict[str, Any]] = contract.PLUGINS["git"]
 CLONE_S: Final = _LIMITS["clone_s"]
-GIT_S: Final = _LIMITS["git_s"]
 # Enough history to see that a new commit builds on the one held.
 FETCH_DEPTH: Final = _LIMITS["first_history"]
 # A repository bigger than this (`.git` included) is not used.
@@ -49,40 +47,18 @@ MAX_DEPTH: Final = _LIMITS["most_history"]
 # Commits added to a clone's history at a time, after the first FETCH_DEPTH.
 DEEPEN_STEP: Final = _LIMITS["more_history"]
 MAX_FOLDERS: Final = _LIMITS["nested_folders"]  # one in another, in a repository
-# What starts Git: it ends with Jarvis, and gets so much memory and no more.
-MOST_MEMORY: Final = _LIMITS["git_bytes"]
-STARTED_BY: Final[tuple[str, ...]] = tuple(
-    word.format(bytes=MOST_MEMORY) for word in _GIT["started_by"]
-)
-# What Git and the system say when there is no more.
-_NO_MEMORY: Final = ("out of memory", "cannot allocate memory")
 MAX_FILES: Final = _LIMITS["files"]  # with the folders, in one commit
 MAX_AUDITED_FILES = pluginchange.MAX_AUDITED_FILES
 # Of skill text changes `jarvisctl plugins review` shows for one repository.
 MAX_REVIEW_CHARS: Final = _LIMITS["review"]
-_REASON: Final = _LIMITS["reason"]
 _OTHERS_WRITE = 0o022
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
-# Everything Git is told on every call: no hooks, https only, no links written, no submodules.
-SAFE: Final[tuple[str, ...]] = tuple(
-    word for setting in _GIT["settings"] for word in ("-c", setting)
-)
-# What Git may inherit: where it is and the network settings. Nothing else of the owner's
-# environment: their home, Git configuration, credentials and `GIT_*` settings stay out.
-INHERITED: Final[tuple[str, ...]] = tuple(_GIT["inherited"])
-# Letters that print as nothing: fillers, a blank braille cell, variation selectors.
-_BLANKS: Final = tuple((int(low, 16), int(high, 16)) for low, high in contract.PLUGINS["blank"])
 _PREFIX = re.compile(rf"[0-9a-f]{{{_LIMITS['accept']},64}}")
 # The tree with no files by the length of its id. A repository with nothing installed is compared
 # with it, and a checkout takes its attributes from it.
 _EMPTY_TREE: Final = {int(length): tree for length, tree in _GIT["empty_tree"].items()}
-_NOT_FOUND: Final = _SAID["no_git"]
 _REF = re.compile(rf"{plugins.NAME.pattern}@{plugins.NAME.pattern}")
-
-
-class PluginError(Exception):
-    """A plugin step that could not complete."""
 
 
 class UsageError(PluginError):
@@ -93,15 +69,6 @@ class OffBranchError(PluginError):
     """A commit that is no longer on the repository's branch, or not shown to be."""
 
 
-class TooMuchSaidError(PluginError):
-    """Git said more than is read. `said` has the start of it."""
-
-    def __init__(self, message: str, said: str) -> None:
-        """Keep what was said by then."""
-        super().__init__(message)
-        self.said = said
-
-
 @dataclass(slots=True)
 class Follow:
     """What moving a repository to a newer commit needs: the heads seen, the wait and the clock."""
@@ -110,96 +77,6 @@ class Follow:
     wait_s: float
     clock: Callable[[], float]
     audit: AuditLog
-
-
-def _env(cwd: Path, *, local: bool = False, attributes: str = "") -> dict[str, str]:
-    env = {name: os.environ[name] for name in INHERITED if name in os.environ}
-    # The plugins folder can lie in a repository of the owner's, which has settings, too.
-    env[_GIT["not_above"]] = str(cwd.parent)
-    if local:
-        env.update(_GIT["local"])  # a partial clone must not fetch what it is asked about
-    if attributes:
-        env[_GIT["attributes_of"]] = attributes
-    env.update(_GIT["environment"])
-    return env
-
-
-def _said(name: str, /, **about: object) -> str:
-    return _SAID[name].format(**about)
-
-
-class Git:
-    """Runs Git with the safe settings through the launcher the CLI gave."""
-
-    def __init__(self, launch: Launch) -> None:
-        """Run every command through `launch`."""
-        super().__init__()
-        self._launch = launch
-
-    def run(
-        self,
-        cwd: Path,
-        *args: str,
-        timeout: float = GIT_S,
-        abort_when: Callable[[], bool] | None = None,
-        local: bool = False,
-        attributes: str = "",
-    ) -> tuple[int, str]:
-        """Return Git's exit status and its output (errors included).
-
-        With `local` Git answers from what the clone holds and never fetches a missing object.
-        With `attributes` it takes those from this tree, and not from the files of the repository.
-
-        Raises:
-            PluginError: Git is missing, ran past `timeout` or was stopped by `abort_when`.
-            TooMuchSaidError: a watched Git (`abort_when`) said more than is read.
-        """
-        watch = {} if abort_when is None else {"abort_when": abort_when}
-        try:
-            done = self._launch(
-                ("git", *SAFE, *args),
-                cwd=cwd,
-                timeout=timeout,
-                env=_env(cwd, local=local, attributes=attributes),
-                show=False,
-                **watch,
-            )
-        except FileNotFoundError as error:
-            raise PluginError(_NOT_FOUND) from error
-        except EndlessError as error:
-            msg = _said("git_endless", command=args[0])
-            raise TooMuchSaidError(msg, error.said.strip()) from error
-        except (OSError, UpdateError) as error:
-            raise PluginError(plugins.tidy(str(error), _REASON)) from error
-        return done.returncode, (done.stdout or "").strip() or (done.stderr or "").strip()
-
-    def read(
-        self,
-        cwd: Path,
-        *args: str,
-        timeout: float = GIT_S,
-        abort_when: Callable[[], bool] | None = None,
-        attributes: str = "",
-    ) -> str:
-        """Return what Git printed.
-
-        Raises:
-            PluginError: Git failed.
-        """
-        code, out = self.run(
-            cwd, *args, timeout=timeout, abort_when=abort_when, attributes=attributes
-        )
-        if code and any(words in out.lower() for words in _NO_MEMORY):
-            raise PluginError(_said("git_memory", command=args[0], limit=MOST_MEMORY // 2**20))
-        if code:
-            why = plugins.tidy(shown(out), _REASON)
-            raise PluginError(_said("git_failed", command=args[0], why=why))
-        return out
-
-    def head(self, folder: Path) -> tuple[str, str]:
-        """Return the commit a downloaded repository is at, and its date."""
-        commit, _, date = self.read(folder, "log", "-1", "--format=%H %cI").partition(" ")
-        return commit, date
 
 
 def _tree_bytes(folder: Path) -> int:
@@ -1007,26 +884,6 @@ def _update(cfg: config.Config, launch: Launch) -> int:
     if any(change.action in {"downloaded", "updated"} for change in changes):
         print(_SAID["after_restart"])
     return int(any(change.action == "failed" for change in changes))
-
-
-def _hidden(char: str) -> bool:
-    """Return whether `char` is a control, format or blank-looking character a person cannot see."""
-    return char not in "\n\t" and (
-        unicodedata.category(char) in {"Cc", "Cf", "Zl", "Zp"}
-        or any(low <= ord(char) <= high for low, high in _BLANKS)
-    )
-
-
-def shown(text: str) -> str:
-    r"""Return `text` with every control, invisible and blank-looking character shown as `?`.
-
-    So is each that ends a line but `\n`: a skill could make a line look like another one with it.
-
-    What a repository's text and file names say reaches only the owner's terminal, and a terminal
-    obeys escape sequences, so none is passed on. Characters that print as nothing (a Hangul
-    filler, a blank braille cell, variation selectors) are marked too, so text cannot hide.
-    """
-    return "".join("?" if _hidden(char) else char for char in text)
 
 
 def text_diff(git: Git, folder: Path, before: str, after: str, *paths: str) -> str:

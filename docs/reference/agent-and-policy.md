@@ -231,6 +231,13 @@ With `[tools] gate = "compare"` each decision is also told to `besidegate.py`, w
 
 **Must not.** Run anything from a downloaded repository, or fetch with no plugin enabled.
 
+### `plugingit.py`
+
+**Owns.** Running Git for plugins in Python, with only the settings and variables of `contracts/plugins.json`, a limit of
+memory and of what it may say; and `shown`, which marks each letter of a repository's text that would hide or end a line.
+
+**Must not.** Give Git anything of the user's, or run another program.
+
 ### `pluginchange.py`
 
 **Owns.** The CLI line and audit fields for each result of `jarvisctl plugins update`.

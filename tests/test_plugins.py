@@ -26,7 +26,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import TRUSTED_ORIGINS, Origin
-from jarvis_host import app, cli, osskills, pluginheads, plugins, pluginsync, skills
+from jarvis_host import app, cli, osskills, plugingit, pluginheads, plugins, pluginsync, skills
 from jarvis_host.app import no_action_operation
 from jarvis_host.cli import entry as cli_entry
 from jarvis_host.pc.files import FileRefusalError
@@ -770,8 +770,8 @@ class FakeGit:
             raise FileNotFoundError(2, "No such file or directory", str(cwd))
         self.abort_when = abort_when
         self.calls.append((args, dict(env)))
-        words = args[1 + len(pluginsync.SAFE) :]
-        assert args[1 : 1 + len(pluginsync.SAFE)] == pluginsync.SAFE
+        words = args[1 + len(plugingit.SAFE) :]
+        assert args[1 : 1 + len(plugingit.SAFE)] == plugingit.SAFE
         return self._answer(args, words, cwd)
 
     def _answer(
@@ -967,7 +967,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
         ("acme/market", "downloaded", "a" * 40)
     ]
     (clone, env) = git.calls[0]
-    words = clone[1 + len(pluginsync.SAFE) :]
+    words = clone[1 + len(plugingit.SAFE) :]
     assert words[:8] == (
         "clone",
         "--depth",
@@ -980,7 +980,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
     )
     assert "--" in words
     assert words[-2] == URL
-    safe = " ".join(pluginsync.SAFE)
+    safe = " ".join(plugingit.SAFE)
     for flag in (
         "core.hooksPath=/dev/null",
         "protocol.allow=never",
@@ -995,7 +995,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
     assert env["HOME"] == "/dev/null"  # Git would send a login of `~/.netrc` to any host
     assert (
         not set(env)
-        - set(pluginsync.INHERITED)
+        - set(plugingit.INHERITED)
         - {
             "HOME",
             "GIT_CEILING_DIRECTORIES",
@@ -1851,7 +1851,7 @@ def test_the_remote_is_asked_first_and_nothing_is_downloaded_when_it_has_not_mov
     (change,) = run_sync(git, data, update=True)
 
     assert change.action == "current"
-    words = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    words = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
     assert [w[0] for w in words] == ["log", "ls-remote"]
     assert words[1][-2:] == (URL, "HEAD")
     assert all(env["GIT_CONFIG_GLOBAL"] == "/dev/null" for _, env in git.calls)
@@ -2139,7 +2139,7 @@ def test_a_ready_commit_further_back_than_the_first_fetch_is_found_by_deepening(
     change = update(git, data, waiting)
 
     assert (change.action, change.after) == ("updated", B)
-    asked = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    asked = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
     assert any(w[:2] == ("fetch", "--deepen") for w in asked)
 
 
@@ -2469,7 +2469,7 @@ def test_the_review_shows_the_skill_text_that_changed_and_only_that(
     assert row["accepted"] is False
     assert installed_commit(data) == A  # nothing moved
     assert list(folder(data).parent.iterdir()) == [folder(data)]  # the comparison copy is gone
-    asked = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    asked = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
     shown = next(w for w in asked if w[0] == "diff" and "--name-only" not in w)
     assert shown[-2:] == ("--", plugins.SKILL_PATHSPEC)
     assert "--no-ext-diff" in shown
@@ -2782,7 +2782,7 @@ def test_a_source_the_marketplace_update_newly_names_is_held_for_its_own_wait(
     assert (market.action, far.action, far.name) == ("updated", "held", "far@market")
     assert far.line().startswith("far@market: first download of " + D[:12])
     assert not own_folder(data).exists()  # nothing of it was downloaded
-    assert not any(c[1 + len(pluginsync.SAFE)] == "clone" and ELSEWHERE in c for c, _ in git.calls)
+    assert not any(c[1 + len(plugingit.SAFE)] == "clone" and ELSEWHERE in c for c, _ in git.calls)
     assert {s.name for s in plugins.load(settings(enabled=BOTH), data).skills} == {"tidy:style"}
     row = audit_rows()[-1]
     assert (row["name"], row["result"], row["before"], row["after"]) == (

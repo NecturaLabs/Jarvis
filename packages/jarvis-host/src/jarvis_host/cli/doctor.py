@@ -31,6 +31,7 @@ from jarvis_host import (
     hostprogram,
     models,
     modes,
+    plugingit,
     pluginsync,
     privacy,
     ramguard,
@@ -976,7 +977,7 @@ def launch_for_plugins(  # ruff: ignore[too-many-parameters] - the launcher's ow
         env=env,
         show=show,
         abort_when=abort_when,
-        started_by=pluginsync.STARTED_BY,
+        started_by=plugingit.STARTED_BY,
     )
 
 
