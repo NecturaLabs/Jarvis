@@ -158,7 +158,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
 | `cli-rs/local/src/calc.rs`, `fraction.rs` | The calculator, one for the terminal client, the engine and `calculate` here |
 | `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
-| `system/src/listen.rs` | Where the programs of a scope listen |
+| `system/src/listen.rs` | Where the programs of a scope listen, and whether a connection is the user's own |
 | `system/src/until.rs` | Until when a call may still change something |
 | `system/src/state.rs` | A private JSON file with a version, its lock, and what happens to one that cannot be used |
 | `system/src/alone.rs` | One change in a folder at a time, by a lock that the programs in Python take too |

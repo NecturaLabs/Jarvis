@@ -467,6 +467,39 @@ def test_a_renewal_under_way_does_not_undo_the_login(stage: Stage) -> None:
     assert "authorized_at" in login.file
 
 
+def test_a_renewal_after_the_login_takes_the_new_one(stage: Stage) -> None:
+    """The voice service wants a token while the login is under way, and waits for it."""
+    write_private_json(paths.live_state_dir() / "spotify-token.json", OLDER)
+
+    login = stage(
+        "rust",
+        {**RIGHT, "waits": False},
+        {"asked": 1},
+        {"renew": True},
+        {"rest": 0.3},
+        {"free": True},
+        grants=({**GRANT, "held": True},),
+    )
+
+    assert [form["grant_type"] for form in login.asked] == ["authorization_code"]
+    assert (login.code, login.renewed) == (0, ["acc-secret"])
+
+
+def test_an_answer_counts_only_when_its_sender_is_known(stage: Stage) -> None:
+    login = stage("rust", {"leave": "/callback?code=stolen&state=STATE"}, {"rest": 0.2}, RIGHT)
+
+    assert [form["code"] for form in login.asked] == ["code-secret"]
+    assert (login.code, login.told) == (0, [CONNECTED])
+
+
+def test_other_connections_leave_the_login_the_files_it_needs(stage: Stage) -> None:
+    limited = ["/usr/bin/prlimit", "--nofile=560", *stage.command("rust")]
+
+    login = stage("rust", {"connect": 1}, {"connect": 600}, {**RIGHT, "over": 0}, command=limited)
+
+    assert (login.code, login.told) == (0, [CONNECTED])
+
+
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL])
 @pytest.mark.parametrize(
     "steps",
@@ -594,3 +627,12 @@ def test_python_signs_in_when_the_authorities_are_not_there(
         (folder / "cacert.pem").write_text(trusted, encoding="ascii")
 
     assert ask_program(environment, "spotify-login", "--no-browser").returncode == 7
+
+
+def test_python_signs_in_when_it_is_not_clear_which_authorities_it_trusts(stage: Stage) -> None:
+    packages = stage.authorities.parent.parent
+    other = packages.parent.parent / "python3.99" / "site-packages"
+    shutil.copytree(packages, other)
+
+    # What stands in for Python here ends with 7.
+    assert ask_program(stage.environment, "spotify-login", "--no-browser").returncode == 7

@@ -12,8 +12,10 @@ import fcntl
 import json
 import os
 import re
+import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -172,6 +174,16 @@ class Stage:
         for _ in range(count):
             self.idle.append(self._open({}))
             self.idle[-1].sendall(step.get("sends", "").encode())
+
+    def leave(self, target: str, _: dict[str, Any]) -> None:
+        """Ask, and be gone before the command can look who asked."""
+        state = parse_qs(urlsplit(self.page).query)["state"][0]
+        self.command.send_signal(signal.SIGSTOP)
+        gone = self._open({})
+        gone.sendall(f"GET {target.replace('STATE', state)} HTTP/1.1\r\n\r\n".encode())
+        gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        gone.close()
+        self.command.send_signal(signal.SIGCONT)
 
     def lock(self, *_: object) -> None:
         """Take the lock on the login, as a program does that renews it. It stays taken."""

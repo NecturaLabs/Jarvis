@@ -1,14 +1,15 @@
 //! `jarvisctl spotify-login`: connects Jarvis to the user's own Spotify account.
 //!
 //! Spotify sends the browser back to a small server on this PC, which is there for one login. Every
-//! program of the PC can reach it. It takes the first answer with the login's own `state`, and what
-//! else comes changes nothing. No code and no token is ever said.
+//! program of the PC can reach it. It takes the first answer with the login's own `state` that comes
+//! from a program of the same user, and what else comes changes nothing. No code and no token is ever
+//! said.
 
 use std::{
     convert::Infallible,
     fs,
     io::{self, ErrorKind, Write as _},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     sync::{Arc, Mutex, PoisonError},
@@ -24,7 +25,7 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use jarvis_services::{Place, builds::find, reason, trouble};
-use jarvis_system::{folder, until::Until};
+use jarvis_system::{folder, listen::is_own, until::Until};
 use jarvis_tools_spotify::{
     consent::Consent,
     facts::{FACTS, say, seconds},
@@ -39,7 +40,7 @@ use subtle::ConstantTimeEq as _;
 use tokio::{
     net::{TcpListener, TcpStream},
     runtime,
-    sync::oneshot,
+    sync::{Semaphore, oneshot},
     time::{sleep, timeout},
 };
 
@@ -48,6 +49,9 @@ use crate::{door::Answer, line::Asked, shown, status::Settings};
 const CALLBACK: &str = "/callback";
 /// The largest head of a request. Python takes a line as long.
 const LARGEST_HEAD: usize = 64 * 1024;
+/// How many connections are taken at once. More wait, so that the login keeps the files it needs of
+/// the 1024 a program may have open.
+const MOST: usize = 512;
 /// Until when the code may be sent to Spotify, and when its answer must be saved. Another program may
 /// be renewing the older login, and that is waited for.
 const LONGEST_SEND: Duration = Duration::from_secs(90);
@@ -94,8 +98,10 @@ pub fn answer(asked: &Asked, settings: &Settings, place: &Place, python: &Path) 
 fn trusted(python: &Path) -> Option<PathBuf> {
     let environment = python.ancestors().nth(2)?;
     let pythons = fs::read_dir(environment.join("lib")).ok()?.flatten();
-    let mut files = pythons.map(|python| python.path().join("site-packages/certifi/cacert.pem"));
-    files.find(|file| file.is_file())
+    let files = pythons.map(|python| python.path().join("site-packages/certifi/cacert.pem"));
+    let mut files = files.filter(|file| file.is_file());
+    // With two Pythons there, only the one that runs knows which file is its own.
+    files.next().filter(|_| files.next().is_none())
 }
 
 fn words(name: &str, with: &[(&str, &str)]) -> String {
@@ -160,7 +166,7 @@ async fn sign_in(
     let consent = consent.map_err(|error| reason(&error))?;
     show(&callback, &consent.page).map_err(|error| system(&error))?;
 
-    let back = back(listener, consent.state);
+    let back = back(listener, consent.state, is_own);
     let back = timeout(seconds(FACTS.limits.sign_in_s), back).await;
     let Back { said, done, read } = back.map_err(|_| words("late", &[]))?;
     let saved = match said {
@@ -208,24 +214,41 @@ struct Back {
 /// The end of a connection, for the one that brings the right answer.
 type Read = Mutex<Option<oneshot::Receiver<Infallible>>>;
 
+/// Whether the user's own program is at the first of these ends of a connection.
+type IsOwn = fn(SocketAddr, SocketAddr) -> bool;
+
 /// Where the browser comes back to. It opens once.
 struct Door {
     state: String,
+    is_own: IsOwn,
     first: Mutex<Option<oneshot::Sender<Back>>>,
 }
 
 /// Waits for the one right answer. The port is free again after it.
-async fn back(listener: TcpListener, state: String) -> Back {
+async fn back(listener: TcpListener, state: String, is_own: IsOwn) -> Back {
     let (first, mut came) = oneshot::channel();
     let first = Mutex::new(Some(first));
-    let door = Arc::new(Door { state, first });
+    let door = Arc::new(Door {
+        state,
+        is_own,
+        first,
+    });
+    let room = Arc::new(Semaphore::new(MOST));
     loop {
+        let next = async {
+            let place = room.clone().acquire_owned().await;
+            (place, listener.accept().await)
+        };
         tokio::select! {
             biased;
             Ok(back) = &mut came => return back,
-            opened = listener.accept() => match opened {
-                Ok((stream, _)) => {
-                    tokio::spawn(serve(stream, door.clone()));
+            (place, opened) = next => match opened {
+                Ok((stream, from)) => {
+                    let door = door.clone();
+                    tokio::spawn(async move {
+                        serve(stream, from, door).await;
+                        drop(place);
+                    });
                 }
                 Err(_) => sleep(AGAIN).await,
             },
@@ -234,12 +257,15 @@ async fn back(listener: TcpListener, state: String) -> Back {
 }
 
 /// Answers one request. A connection that says nothing ends by itself, and holds up no other.
-async fn serve(stream: TcpStream, door: Arc<Door>) {
+async fn serve(stream: TcpStream, from: SocketAddr, door: Arc<Door>) {
+    let Ok(here) = stream.local_addr() else {
+        return;
+    };
     let (open, read) = oneshot::channel();
     let read = Mutex::new(Some(read));
     let service = service_fn(|request: Request<Incoming>| {
         let (door, read) = (&door, &read);
-        async move { Ok::<_, Infallible>(door.answer(&request, read).await) }
+        async move { Ok::<_, Infallible>(door.answer(&request, [from, here], read).await) }
     });
     let served = http1::Builder::new()
         .timer(TokioTimer::new())
@@ -268,7 +294,12 @@ fn take<T>(one: &Mutex<Option<T>>) -> Option<T> {
 }
 
 impl Door {
-    async fn answer(&self, request: &Request<Incoming>, read: &Read) -> Page {
+    async fn answer(
+        &self,
+        request: &Request<Incoming>,
+        ends: [SocketAddr; 2],
+        read: &Read,
+    ) -> Page {
         if request.method() != Method::GET {
             return page(StatusCode::NOT_IMPLEMENTED, "page_failed");
         }
@@ -276,15 +307,19 @@ impl Door {
             return page(StatusCode::NOT_FOUND, "page_failed");
         }
         let query = request.uri().query().unwrap_or_default();
-        match self.lets_in(query, read).await {
+        match self.lets_in(query, ends, read).await {
             Some(true) => page(StatusCode::OK, "page_done"),
             _ => page(StatusCode::BAD_REQUEST, "page_failed"),
         }
     }
 
     /// Hands over the first right answer, and waits for whether it made a login.
-    async fn lets_in(&self, query: &str, read: &Read) -> Option<bool> {
+    async fn lets_in(&self, query: &str, ends: [SocketAddr; 2], read: &Read) -> Option<bool> {
         let said = said(query, &self.state)?;
+        // Another user of the PC can read `state` in the command line of the browser.
+        if !(self.is_own)(ends[0], ends[1]) {
+            return None;
+        }
         let (first, read) = (take(&self.first)?, take(read)?);
         let (done, ends) = oneshot::channel();
         first.send(Back { said, done, read }).ok()?;
@@ -315,7 +350,7 @@ fn said(query: &str, state: &str) -> Option<Result<String, String>> {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::net::{IpAddr, SocketAddr};
+    use std::net::IpAddr;
 
     use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
     use tokio::{
@@ -369,7 +404,7 @@ mod tests {
     async fn a_connection_that_never_asks_is_closed() {
         let listener = open(0).await.unwrap();
         let place = listener.local_addr().unwrap();
-        let waits = tokio::spawn(back(listener, "state".into()));
+        let waits = tokio::spawn(back(listener, "state".into(), is_own));
         for start in ["", "GET /callback?code=c&state=state HTTP/1.1\r\n"] {
             let mut other = TcpStream::connect(place).await.unwrap();
             other.write_all(start.as_bytes()).await.unwrap();
@@ -382,6 +417,27 @@ mod tests {
             assert!(begun.elapsed() <= idle + Duration::from_secs(1), "{start}");
         }
         assert!(!waits.is_finished());
+    }
+
+    #[tokio::test]
+    async fn another_user_of_the_pc_does_not_answer() {
+        for (is_own, lets_in) in [(is_own as IsOwn, true), (|_, _| false, false)] {
+            let listener = open(0).await.unwrap();
+            let place = listener.local_addr().unwrap();
+            let waits = tokio::spawn(back(listener, "state".into(), is_own));
+            let mut browser = TcpStream::connect(place).await.unwrap();
+            let asked = b"GET /callback?code=c&state=state HTTP/1.1\r\n\r\n";
+            browser.write_all(asked).await.unwrap();
+
+            if lets_in {
+                assert_eq!(waits.await.unwrap().said, Ok("c".into()));
+            } else {
+                let mut said = String::new();
+                let _ = timeout(READS, browser.read_to_string(&mut said)).await;
+                assert!(said.starts_with("HTTP/1.1 400 "), "{said}");
+                assert!(!waits.is_finished());
+            }
+        }
     }
 
     #[tokio::test]

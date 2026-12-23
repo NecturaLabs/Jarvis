@@ -385,6 +385,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
 - `jarvisctl spotify-login` is answered by the Rust program too, with the same words, exit codes and permissions. The page in
   the browser says that Jarvis is connected only once the login is saved, and a login that cannot be saved is told as such.
+  Only a browser that runs as the same user of the PC can bring the login back.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.
