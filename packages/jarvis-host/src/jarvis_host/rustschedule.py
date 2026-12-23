@@ -10,6 +10,7 @@ so it can end at any time, and what one side decided the other never decides aga
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Final, cast, override
@@ -91,6 +92,18 @@ class _Jobs:
             "memory": self._store.memory(),
             **setting,
         }
+        was_there = os.path.lexists(self._path)
+        try:
+            return self._answer(name, args, within, where)
+        except UncertainOutcomeError:
+            if was_there and not os.path.lexists(self._path):
+                # It set a damaged file aside, and nobody else knows that yet.
+                self._store.remember({**self._store.memory(), "lost": True})
+            raise
+
+    def _answer(
+        self, name: str, args: dict[str, Any], within: float, where: dict[str, Any]
+    ) -> dict[str, Any] | None:
         try:
             said = self._program.call(name, args, session=SESSION, within=within, setting=where)
         except TimeoutError as exc:
@@ -137,6 +150,8 @@ class RustJobStore(JobStore):
 
     @override
     def look(self, now: float, steady: float) -> list[Due]:
+        if self._unheard:  # the last answer was lost, and the program may fail each time
+            return super().look(now, steady)
         done = self._jobs.ask("schedule_take", {}, wait=WAIT_DUE_S, within=WITHIN_DUE_S)
         if done is None:
             return super().look(now, steady)
@@ -244,12 +259,15 @@ class RustScheduleOps(ScheduleOps):
 
 
 def _program(tools: ToolsConfig) -> ToolProgram | None:
-    """Return the program when `[tools] schedule` chooses it."""
+    """Return the program when `[tools] schedule` chooses it: one of its own.
+
+    When a slow disk keeps it from answering in time, it is ended with all that it runs.
+    """
     if tools.schedule != "rust":
         return None
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
 
-    return toolprogram.shared(toolprogram.chosen(tools))
+    return toolprogram.shared(toolprogram.chosen(tools), SESSION)
 
 
 def job_store(tools: ToolsConfig, path: Path) -> JobStore:

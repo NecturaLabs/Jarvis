@@ -11,6 +11,7 @@ import pytest
 from jarvis.config import ToolsConfig
 from jarvis.operations import OperationError, UncertainOutcomeError, request_scope
 from jarvis.policy import Origin
+from jarvis_host import toolprogram
 from jarvis_host.rustschedule import (
     WITHIN_S,
     RustJobStore,
@@ -19,12 +20,11 @@ from jarvis_host.rustschedule import (
     schedule_ops,
 )
 from jarvis_host.schedule import PAUSE_DUE_S, BusyError, JobStore, ScheduleOps
+from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from jarvis_host.toolprogram import ToolProgram
 
 type Answer = Callable[[str, dict[str, Any]], dict[str, Any] | None]
 SAID = {"text": "Done.", "spoken": "Yes.", "is_failed": False, "is_models": True}
@@ -156,7 +156,9 @@ def test_the_program_is_told_whose_request_it_is_and_how_long_it_has(path: Path)
 
 
 @pytest.mark.parametrize("lost", LOST)
-def test_jobs_given_out_without_a_word_are_given_once_more(path: Path, lost: Answer) -> None:
+def test_jobs_given_out_without_a_word_are_given_once_more_by_python(
+    path: Path, lost: Answer
+) -> None:
     clock = _Clock()
     JobStore(path, clock).add({"text": "tea", "in_minutes": 5})
     JobStore(path, clock).add({"text": "stretch", "repeat": "every", "every_minutes": 5})
@@ -183,8 +185,7 @@ def test_jobs_given_out_without_a_word_are_given_once_more(path: Path, lost: Ans
     clock.now += PAUSE_DUE_S
     again = store.take_due()
 
-    unheard = [setting["memory"]["unheard"] for _name, _args, setting in link.calls]
-    assert unheard == [False, False, True]
+    assert len(link.calls) == 2
     assert sorted(due.job.text for due in again) == ["stretch", "tea"]
     assert {due.late_s for due in again} == {PAUSE_DUE_S}
     clock.now += PAUSE_DUE_S
@@ -211,6 +212,44 @@ def test_an_answer_without_what_is_known_is_none(path: Path, wrong: dict[str, An
 
     with pytest.raises(UncertainOutcomeError):
         RustScheduleOps(link.program, path).add({"text": "tea", "in_minutes": 5})
+
+
+def test_python_looks_itself_after_a_look_that_was_lost(path: Path) -> None:
+    clock = _Clock()
+    link = Link(_ends)  # it fails inside, each time, and that is no crash
+    store = RustJobStore(link.program, path, clock, clock)
+    JobStore(path, clock).add({"text": "tea", "in_minutes": 5})
+    clock.now += 300
+
+    with pytest.raises(UncertainOutcomeError):
+        store.take_due()
+    clock.now += PAUSE_DUE_S
+
+    assert [due.job.text for due in store.take_due()] == ["tea"]
+    assert len(link.calls) == 1
+
+
+@pytest.mark.parametrize("lost", LOST)
+def test_that_a_damaged_file_was_set_aside_is_told_also_when_the_answer_is_lost(
+    path: Path, lost: Answer
+) -> None:
+    clock = _Clock()
+    path.parent.mkdir()
+    path.write_text("{", encoding="utf-8")
+
+    def answer(name: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        """Set the file aside, as the program does before it writes a new one, and end."""
+        if path.exists():
+            path.rename(path.with_name("schedule.json.bad-1"))
+        return lost(name, args)
+
+    store = RustJobStore(Link(answer).program, path, clock, clock)
+    with pytest.raises(UncertainOutcomeError):
+        store.take_due()
+    clock.now += PAUSE_DUE_S
+
+    (due,) = store.take_due()
+    assert "were damaged" in due.job.text
 
 
 def test_the_lock_is_waited_for_from_when_the_program_reads_the_call(path: Path) -> None:
@@ -269,3 +308,23 @@ def test_the_setting_chooses_the_side(path: Path) -> None:
 
     assert [type(ops(rust)), type(job_store(rust, path))] == [RustScheduleOps, RustJobStore]
     assert [type(ops(python)), type(job_store(python, path))] == [ScheduleOps, JobStore]
+
+
+def test_a_reminder_that_hangs_ends_no_other_work(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[ToolProgram] = []
+    ask = ToolProgram.call
+
+    def call(self: ToolProgram, name: str, args: dict[str, Any], **more: Any) -> object:  # ruff: ignore[any-type] - as `ToolProgram.call`
+        given.append(self)
+        return ask(self, name, args, **more)
+
+    monkeypatch.setattr(ToolProgram, "call", call)
+    tools = ToolsConfig(schedule="rust", program="/nonexistent/jarvis-tools")
+    job_store(tools, path).take_due()
+    schedule_ops(tools, path, twelve_hour=True, voice_running=lambda: True).list_jobs({})
+
+    others = toolprogram.shared(toolprogram.chosen(tools))  # a download, a page, a song
+    assert given
+    assert others not in given
