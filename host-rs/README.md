@@ -364,6 +364,8 @@ Libraries for whoever runs a request with the engine: Jarvis Web, and Jarvis on 
 |---|---|
 | `model/src/server.rs`, `trust.rs` | The connection to the model server, and which certificate one on another machine may show |
 | `model/src/client.rs` | One question to it and its answer: what is sent, the pieces as they come, a second try, and why there is none |
+| `model/src/fault.rs` | Why there is no answer, in the user's words and in those of the audit log (`contracts/model_server.json`) |
+| `model/src/pc.rs`, `openers.rs` | The server as the requests of this PC ask it, one client for each mode: the look at the memory before a load, whether it is off, and the first words that are made less likely. Nothing calls it yet |
 | `model/src/calls.rs` | The model calls of one request, one at a time, each in the model's turn |
 | `model/src/asks.rs`, `spent.rs` | The model as the filters ask it, and what a call costs |
 | `model/src/stand.rs` | A stand-in for the model server, for tests (`--features stand`) |

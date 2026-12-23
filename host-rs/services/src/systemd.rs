@@ -102,6 +102,20 @@ impl Systemd<'_> {
         matches!(&*self.state(unit), "active" | "activating" | "reloading")
     }
 
+    /// Whether a unit was stopped, or never started, by whoever decides about it. One that is not
+    /// there, that its own check kept from starting, or that systemd does not tell of, was not.
+    pub fn turned_off(&self, unit: &str) -> bool {
+        let asked = "--property=LoadState,ActiveState,ConditionResult,ConditionTimestampMonotonic";
+        let said = printed(&mut self.command(&["show", asked, unit]), ASK);
+        let Some((_, said)) = said.filter(|(status, _)| status.success()) else {
+            return false;
+        };
+        let is = |line: &str| said.lines().any(|said| said == line);
+        // A unit that nobody started, or that systemd forgot since, says no as well, at time 0.
+        let was_kept = is("ConditionResult=no") && !is("ConditionTimestampMonotonic=0");
+        is("LoadState=loaded") && is("ActiveState=inactive") && !was_kept
+    }
+
     /// Clears the failed state of those units that are in it. Such a unit refuses to start once it
     /// reached its limit of starts. Only those: systemd forgets a unit that is stopped and needed
     /// by none, and complains when asked to reset it.
