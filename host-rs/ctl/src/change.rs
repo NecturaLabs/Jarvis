@@ -40,6 +40,8 @@ use serde_json::{Map, Value, json};
 use crate::{
     agent, control,
     door::Answer,
+    forget::marked,
+    journal::is_coloured,
     line::{Asked, LINE, filled},
     memory::kept_by,
     overview, plugins, private,
@@ -116,6 +118,19 @@ impl Talk for Call {
             let _ = writeln!(io::stderr(), "{text}");
         }
     }
+
+    fn check(&mut self, what: &str, failed: Option<&str>) {
+        let line = match failed {
+            None => format!("{} {what}", self.marked("ok", "32")),
+            Some(why) => format!("{} {what}  -> {why}", self.marked("FAIL", "1;31")),
+        };
+        self.line(&line);
+    }
+
+    fn note(&mut self, line: &str) {
+        let line = format!("{} {line}", self.marked("note", "36"));
+        self.line(&line);
+    }
 }
 
 impl Call {
@@ -131,6 +146,11 @@ impl Call {
             fields: Map::new(),
             unheard: false,
         })
+    }
+
+    /// The word that a line begins with, in colour on a terminal.
+    fn marked(&self, word: &str, colour: &str) -> String {
+        marked(word, colour, !self.agent && is_coloured())
     }
 
     /// The answer that `work` gives, which returns the exit code.
@@ -152,7 +172,7 @@ impl Call {
     fn close(mut self, code: u8) -> ExitCode {
         if self.agent {
             let said = match self.command {
-                "model" | "pc-audio" | "wake" => {
+                "model" | "pc-audio" | "wake" | "start" | "stop" | "restart" => {
                     agent::lines(self.command, &self.lines.join("\n"), &self.errors, code)
                 }
                 name => {

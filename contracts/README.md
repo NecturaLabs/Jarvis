@@ -29,7 +29,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `callers.json` | What the people in a call may have the terminal client do ([ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md)): the `tools` of the catalog that are theirs with each argument they may use (`true`, or its only values), the arguments and values that are `withheld`, other `descriptions` for those tools, and every tool that is `refused`. A test fails when a tool, or an argument of theirs, is on neither side. The client and the server's Spotify route keep to it and refuse what is not listed. `refusal`, `failed` and `done` are what the model reads in place of an answer that would tell of the user's account, player or queue. `running` names the file in the runtime folder that the client holds locked while the mode runs, so that the voice service on the same PC can tell. |
 | `help.json` | The terminal client's commands, help text and settings names. |
 | `replies.json` | What Jarvis's own answers are checked for. By the engine and in Python: the words that the result of a call begins with when it did not work (`failed_call`), what is said of one that may have taken effect (`uncertain_call`), the stock interjections before one (`openers`), and as regular expressions a stock offer of more help after one (`offer`). In Python so far: the claim that a program is open or running (`program_state`; a match with the group `then` does not count) and a question about what was meant (`asked_meant`). They are matched without regard to case, and never against what the user says. |
-| `logs.json` | What a log line of any program holds: its fields, levels and outcomes, how a code and an error of Python look, and every event with what it means. |
+| `logs.json` | What a log line of any program holds: its fields, levels and outcomes, how a code and an error of Python look, every event with what it means, and how the files are named, limited and cleaned up. |
 | `web.json` | What the web tools of the host share: the services and limits, the words of each answer and failure, how much of what was found is told and kept (`answers`), the signs of a verification screen, what may go out with a search, a place or an address, how many given addresses a chat keeps, the tables of countries, regions and weather, in `lookups` what a signed-in computer may ask the web for, in `leaves` which tool sends what to the web, for the filters, and in `public_code` the hosts that builds read from. |
 | `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, and the words of each answer and failure. |
 | `settings.json` | Every setting of the host: its type, default, limits, further rules and what it does, with the words of each error ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md)). Rust reads `config.toml` by it. The Python models have the same rules for one more release, and a test compares them. |
@@ -42,6 +42,8 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `media.json` | What Python and Rust share about downloading and watching videos: the limits, and the words of each answer and failure. |
 | `desktop.json` | What Python and Rust share about the desktop: the limits, how a game's window and a program's entry are told, and the words of the window list, of a screenshot, of what is opened, and of what is done to a window, the volume, the media players and the power. |
 | `about.json` | What Python and Rust share about what Jarvis says of itself: every sentence, the limits of a settings file that is read, and which names of a setting say that it holds a secret. |
+| `prompt.json` | The sentences of the system prompt around its templates: who Jarvis is, what its tools can do, what it hears, how it writes numbers, its toolbox, the user's own instructions, the notes after the prompt (`notes`, `earlier`), what it is told of a call that was cut or came with others (`calls`), and what Jarvis says about its own work in each language (`status`). `rules` differ between the PC and the web. `{name}` is filled in. |
+| `prompts/` | The templates of the system prompt: `core` for every front end, one for each channel and answer length, and `coding`; those with `-web` are Jarvis Web's. A line that begins `- [[tool]] ` is there only while that tool is offered. |
 | `skills.json` | What Python and Rust share about the guides the model reads: their limits, which of Jarvis's own are for the web only, what is said of Omarchy's, and the words of the prompt's list, of each part and of why a file is left out. |
 | `processes.json` | What Python and Rust share about running programs: the limits, the words of a spoken name that name no program, what is never stopped and why (`programs` by name, `beginnings` by how a name begins, `units` by systemd unit, `rules` for what a process is), and the words of the lists and of a stop that is not made. `stats` and `watch` hold the limits of `pc_stats` and of a look of a watch, with how long each part is waited for. |
 | `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. `document` is what an HTML artifact may do in its frame, with the hashes of the scripts that may run and the tags that are left out. |
@@ -67,7 +69,7 @@ How each side reads them:
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its
-  link. Jarvis's own guides are read through their links in `jarvis/prompts/`.
+  link. Jarvis's own guides and the templates of `prompts/` are read through their links in `jarvis/prompts/`.
 - **The page:** `import { message } from "@contracts/limits.json"`. Types come from the file, too. A list whose
   values make a type is an object, because TypeScript keeps only the names of an object.
 
@@ -95,7 +97,8 @@ A name in braces is filled in by the code that builds the operation. With dots i
 
 `name@web` is the same tool with another definition for Jarvis Web.
 
-`index.json` has the `groups` in their order, the `fronts` with the channel of each, what each of the `flags` means, how
+`index.json` has the `groups` in their order, the `fronts` with the channel of each, what each of the `flags` means, what
+`[boundaries.classes]` may name although nobody here is offered it (`classes`: the tools that need one of its `flags`, and `names`), how
 much the model can write in one `answer`, the arguments the agent itself adds to a look-up, what the web's engine does itself (`web`), and the `order` in which the
 model gets the tools. Its cached prompt begins with them, so a new tool goes where it belongs and moves no other.
 

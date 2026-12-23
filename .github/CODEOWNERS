@@ -17,6 +17,7 @@
 /packages/jarvis/src/jarvis/callgate.py        @Nectura
 /packages/jarvis/src/jarvis/gatewire.py        @Nectura
 /packages/jarvis/src/jarvis/grounding.py       @Nectura
+/host-rs/agent/                                @Nectura
 /host-rs/gate/                                 @Nectura
 /cli-rs/grounding/                             @Nectura
 /contracts/gate.json                           @Nectura

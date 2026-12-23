@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use jarvis_logs::{ENDING, is_day, severity};
 use jarvis_settings::words;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use regex::Captures;
@@ -40,7 +41,6 @@ macro_rules! pattern {
     };
 }
 pub(crate) use pattern;
-pattern!(DAY, r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z");
 pattern!(
     TIME,
     r"\A[12][0-9]{3}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])\z"
@@ -81,17 +81,6 @@ struct Query {
     limit: i64,
 }
 
-fn level(name: &str) -> u8 {
-    match name {
-        "CRITICAL" | "FATAL" => 50,
-        "ERROR" => 40,
-        "WARNING" | "WARN" => 30,
-        "INFO" => 20,
-        "DEBUG" => 10,
-        _ => 0,
-    }
-}
-
 impl Query {
     /// `None` for a value Python has to read or refuse.
     fn of(asked: &Asked) -> Option<Self> {
@@ -100,7 +89,7 @@ impl Query {
             since: asked
                 .value("--since")
                 .map_or(Some(None), |span| seconds(span).map(Some))?,
-            level: level(&asked.value("--level").unwrap_or("debug").to_uppercase()),
+            level: severity(&asked.value("--level").unwrap_or("debug").to_uppercase()),
             request: text("--request"),
             account: text("--account"),
             process: text("--program"),
@@ -118,7 +107,7 @@ impl Query {
                 .is_none_or(|asked| record.get(key).and_then(Value::as_str) == Some(asked.as_str()))
         };
         let request = || record.get("request").map(text).unwrap_or_default();
-        record.get("level").map_or(0, |name| level(&text(name))) >= self.level
+        record.get("level").map_or(0, |name| severity(&text(name))) >= self.level
             && self
                 .request
                 .as_ref()
@@ -359,8 +348,7 @@ fn files(root: &Path, first: Option<Date>) -> Vec<PathBuf> {
     };
     let mut found = Vec::new();
     for folder in inside(root) {
-        let Some(day) = name(&folder).filter(|name| DAY.is_match(name) && !folder.is_symlink())
-        else {
+        let Some(day) = name(&folder).filter(|name| is_day(name) && !folder.is_symlink()) else {
             continue;
         };
         let is_early = |first| day.parse::<Date>().map_or(true, |day| day < first);
@@ -368,7 +356,7 @@ fn files(root: &Path, first: Option<Date>) -> Vec<PathBuf> {
             continue;
         }
         found.extend(inside(&folder).into_iter().filter(|path| {
-            let log = |name: String| name.trim_start_matches('.').ends_with(".jsonl");
+            let log = |name: String| name.trim_start_matches('.').ends_with(ENDING);
             name(path).is_some_and(log) && path.is_file()
         }));
     }

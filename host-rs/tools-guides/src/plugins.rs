@@ -54,6 +54,21 @@ impl Loaded {
         self.listed.iter().map(|guide| &*guide.name)
     }
 
+    /// The guides whose whole text is in the prompt `slot` (`voice`, `chat` or `coding`).
+    pub(crate) fn always_on(&self, slot: &str) -> &[String] {
+        let on = self.active.iter().find(|(known, _)| *known == slot);
+        on.map_or(&[], |(_, names)| names)
+    }
+
+    /// That text, each guide after an empty line.
+    pub(crate) fn text(&self, slot: &str) -> String {
+        let text = |name: &String| {
+            let section = self.sections.iter().find(|(known, _)| known == name);
+            section.map(|(_, text)| format!("\n{text}"))
+        };
+        self.always_on(slot).iter().filter_map(text).collect()
+    }
+
     /// Why any was left out.
     pub fn notes(&self) -> &[String] {
         &self.notes

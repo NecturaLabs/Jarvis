@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::LazyLock};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::Refused;
+use crate::{Refused, migrate::Moves};
 
 pub static CONTRACT: LazyLock<Contract> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../contracts/services.json"))
@@ -109,6 +109,7 @@ pub struct Contract {
     pub voice_memory_gib: u64,
     /// How much of `MemoryHigh` `MemoryMax` is.
     pub memory_max_percent: u128,
+    pub moves: Moves,
     pub profile: Profile,
     pub loading: Loading,
     /// The files `uv` makes in an environment beside those of the packages, as a regular

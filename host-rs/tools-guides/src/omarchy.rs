@@ -114,7 +114,7 @@ pub fn most_parts(room: usize) -> usize {
 
 #[derive(Default, Serialize)]
 pub struct Installed {
-    guides: Vec<Guide>,
+    pub(crate) guides: Vec<Guide>,
     /// What did not fit in the catalog: a guide, or one of its files.
     left_out: Vec<(String, Option<String>)>,
 }

@@ -153,9 +153,11 @@ def test_what_manages_the_model_server_is_refused_in_the_sandbox(
     assert (code, tree_of(paths.live_state_dir())) == (2, before)
     keep_file(sandbox.parent / "profile", "live\n")
     if command != "unload":
-        # In live the program shows the modes itself, and leaves the others to Python.
-        left = ask_program(environment, command, *agent).returncode
-        assert left == (0 if command == "model" else 7)
+        live = ask_program(environment, command, *agent)
+        assert "run `jarvisctl profile live` first" not in live.stdout + live.stderr
+        # `model` and `start` are the program's own there. The first shows the modes, the second
+        # finds no systemd here. The rest is Python's.
+        assert live.returncode == {"model": 0, "start": 1}.get(command, 7)
 
 
 @pytest.mark.parametrize("words", [[], ["status"], ["unload"], ["logs", "--files"]])

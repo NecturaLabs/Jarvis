@@ -23,9 +23,11 @@ use jarvis_program::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    agent, archive, change, control, doctor, forget, help, journal,
+    agent, archive,
+    change::{self, Call},
+    control, doctor, forget, help, journal, lifecycle,
     line::{Asked, LINE, is_agent},
-    logs, memory, overview, profile, shown, spotify,
+    logs, memory, migrate, overview, profile, shown, spotify,
     status::{self, Settings},
     switch, tools,
 };
@@ -135,6 +137,10 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "doctor"
             | "profile"
             | "spotify-login"
+            | "start"
+            | "stop"
+            | "restart"
+            | "migrate-paths"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
     let is_right =
@@ -193,7 +199,10 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             let answer = Answer::Goes(journal::follow(&values)?);
             Some(noted(notes, answer, agent))
         }
-        "logs" => Some(Answer::Goes(logs::follow(state.join("logs"), asked)?)),
+        "logs" => Some(Answer::Goes(logs::follow(
+            state.join(jarvis_logs::FOLDER),
+            asked,
+        )?)),
         "pause" | "resume" | "hush" if asked.is_bare() => {
             Some(control::answer(asked.command, agent))
         }
@@ -219,6 +228,20 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             Some(noted(settings.notes, answer, agent))
         }
         "profile" => switch::profile(asked, agent, place),
+        // The sandbox's settings say nothing of the server that both profiles share.
+        "start" | "stop" | "restart" => {
+            let settings = match place.sandbox {
+                true => Settings::none(),
+                false => status::settings(place)?,
+            };
+            let call = Call::new(asked, agent, &settings.notes, place)?;
+            let answer = lifecycle::answer(call, asked, &settings.values)?;
+            Some(noted(settings.notes, answer, agent))
+        }
+        "migrate-paths" => {
+            let call = Call::new(asked, agent, &[], place)?;
+            migrate::answer(call, asked)
+        }
         "archive" => archive::answer(asked, agent, state).map(|said| Answer::Said(said, 0)),
         "forget" if asked.has("--everything") => forget::answer(place),
         "doctor" => doctor::answer(asked, agent, place.clone()),
@@ -240,7 +263,7 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
 
 /// The records of the log files.
 fn records(asked: &Asked, agent: bool, state: &Path) -> Option<Answer> {
-    let records = logs::read(&state.join("logs"), asked)?;
+    let records = logs::read(&state.join(jarvis_logs::FOLDER), asked)?;
     let said = if agent {
         let count = records.len();
         let records: Vec<_> = records.into_iter().map(Value::Object).collect();

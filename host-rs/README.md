@@ -223,7 +223,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins`, `doctor` and `spotify-login`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins`, `doctor`, `spotify-login`, `start`, `stop`, `restart` and `migrate-paths`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
   --programs` asks it of a whole build that is kept beside a damaged one.
@@ -253,6 +253,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/change.rs` | The settings commands with a value. All of it is checked first, and Python gets what is not certain; once something is saved, nothing is left to Python. Only a voice service that runs is restarted, and the model never |
 | `settings/src/voices.rs`, `languages.rs` | The voices and languages there are to choose from, with the user’s own from `[audio]` |
 | `ctl/src/tools.rs` | `tools`: every tool that this PC can offer, with its setting. Python makes Jarvis's own folder for the list when it is missing; this only looks |
+| `ctl/src/lifecycle.rs`, `migrate.rs` | `start`, `stop` and `restart`, and `migrate-paths`, on the library `services`. Python gets a start it cannot watch, before systemd is asked for anything |
 | `ctl/src/spotify.rs` | `spotify-login`: the server on 127.0.0.1 that the browser comes back to, for one login. The consent page and the saved login are `tools-spotify`'s |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
 | `ctl/src/performance.rs` | What the model server says of its last request |
@@ -270,7 +271,8 @@ into the contract, the Python model, `docs/configuration.md` and `config.example
 
 ## `services`: the units, and what starts and stops them
 
-A library for `jarvisctl`, which uses `plugins/` of it and parts for the doctor. The rest is not in use yet: Python's `services.py` still writes these files. Both write from
+The library behind `plugins`, `start`, `stop`, `restart` and `migrate-paths` of `jarvisctl`, with parts for the doctor. Python's
+`services.py` still writes these files for `setup`, `update` and `uninstall`. Both write from
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
 of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
@@ -287,6 +289,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
 | `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
 | `services/src/lifecycle.rs` | `start`, `stop` and `restart` |
+| `services/src/migrate.rs` | Copies what the host kept in the terminal client's folders, each entry whole or not at all |
 | `services/src/setup.rs` | `setup` in its three roles: all of Jarvis here, only the model server, or a client of one |
 | `services/src/loading.rs` | The line on a terminal while the model loads |
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
@@ -334,6 +337,32 @@ answers.
 | `operations/src/groups.rs` | The groups that `use_tools` opens |
 | `operations/src/web.rs` | The same tools in the words of Jarvis Web, and as the engine of its chats takes them |
 | `operations/examples/told.rs`, `looked.rs` | Say what the library makes of a case, and compare what it finds on a PC, for a comparison with Python |
+
+## `agent`: a whole request of the user of this PC
+
+What `jarvis_host/app.py` and the agent of `packages/jarvis` do around a request on the PC. No program uses it yet:
+so far it writes what the model reads before a request.
+
+| File | What it does |
+|---|---|
+| `agent/src/setup.rs` | What a front works with in a mode: its settings, limits, tools, and where they may read and write |
+| `agent/src/prompt.rs`, `said.rs` | The system prompt, from `contracts/prompts/` and `contracts/prompt.json`, the same bytes as Python's |
+| `agent/src/notes.rs` | What follows it and may change with each request: the day, the voice, the style, the user's details and their notes |
+| `agent/src/limits.rs`, `mode.rs` | What a request may use, and the settings as coding mode has them |
+| `agent/src/start.rs`, `room.rs` | What the engine is given for a request, and how much of the window the conversation may take |
+
+## `logs`: the log files
+
+Writes Jarvis's log files for a program that no Python process started
+([ADR 0074](../docs/adr/0074-one-log-format-for-every-program.md)). The head of `logs/src/lib.rs` shows how a program uses it.
+
+| File | Holds |
+|---|---|
+| `logs/src/lib.rs` | `LogFiles`: opens the files for a program, and gives the places its lines go to |
+| `logs/src/line.rs` | One line: what may be in it, in Python's order |
+| `logs/src/files.rs` | The files of a process by day and size, the share of each account, and the clean-up of old files |
+| `logs/src/model_log.rs` | The model server's log, moved aside once it is large |
+| `logs/examples/written.rs` | Writes what `tests/test_log_program.py` says, which compares the files with Python's. Never installed. |
 
 ## `model`, `records`, `pictures`: what every request needs
 
@@ -391,6 +420,7 @@ uv run pytest -p rust_persona_plugin tests/test_persona.py tests/test_owner.py
 uv run pytest tests/test_persona_program.py
 uv run pytest -p rust_calc_plugin tests/test_calc.py
 uv run pytest tests/test_rustcalc.py
+JARVIS_LOG_PROGRAM=$PWD/host-rs/target/release/examples/written uv run pytest tests/test_log_program.py
 uv run python tools/engine_tests.py
 ~~~
 

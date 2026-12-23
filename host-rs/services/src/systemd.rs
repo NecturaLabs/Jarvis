@@ -16,6 +16,7 @@ use crate::{
     contract::said,
     lifecycle::Talk,
     place::Place,
+    python::trouble,
     units::{JARVIS, SPEECH},
 };
 
@@ -84,7 +85,8 @@ impl Systemd<'_> {
                 1
             }
             Err(error) => {
-                talk.warn(&said("no_systemctl", &[("why", error.to_string())]));
+                let why = trouble(&error, "systemctl");
+                talk.warn(&said("no_systemctl", &[("why", why)]));
                 1
             }
         }

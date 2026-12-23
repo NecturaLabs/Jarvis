@@ -170,6 +170,11 @@
       "kokoro_phoneme_map"
     ]
   },
+  "moves": {
+    "from": "jarvis",
+    "to": "jarvis-host",
+    "clients": ["tester-auth.json", "trusted-folders.json", "tui-history", "sessions"]
+  },
   "voice_memory_gib": 4,
   "memory_max_percent": 110,
   "profile": {
@@ -215,6 +220,11 @@
     "not_a_size": "memory_max must be a number with an optional K, M, G or T, not {value}",
     "no_unit": "the remote client has no Strata unit",
     "on_the_backend": "the Strata run config is on the backend",
+    "serves_only": "backend mode only serves the model. Run this command on the Jarvis client.",
+    "key_unread": "cannot read the Strata API key at {path}; check the private key file",
+    "no_api_key": "no Strata API key at {path}; run `{command}`",
+    "classes_unknown": "boundaries.classes names no operation: {names}; fix the name or remove it",
+    "classes_needed": "boundaries.classes switches off {names}, which is how Jarvis answers, not a tool; remove it",
     "no_run_config": "strata.run_config is not set: run `strata launch` for the model, then `jarvisctl setup --run-config <its strata-<model>.json>`",
     "unread": "cannot read the Strata run config {path}: {why}",
     "not_a_run_config": "{path} is not a Strata run config (no Strata engine and arguments in it)",
@@ -336,6 +346,11 @@
     "venv_unread": "it cannot be looked through ({why})",
     "venv_filled": "something was put into it meanwhile",
     "link_changed": "it no longer links to Jarvis's environment",
+    "moves_would": "would copy {item}",
+    "moves_copied": "copied {item}",
+    "moves_failed": "{item} could not be copied",
+    "moves_nothing": "Nothing to migrate; jarvis-host paths are already populated.",
+    "moves_skipped": "skipped {count} existing or user-CLI entry/entries",
     "keeps_config": "your settings and skills",
     "keeps_state": "your memory, transcripts, recordings, audit log and keys",
     "keeps_models": "model and voice files",
