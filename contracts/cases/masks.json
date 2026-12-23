@@ -1,5 +1,11 @@
 {
   "texts": [
+    {"text": "login?pwd=hunter-two&x=1", "shown": "login?pwd=[redacted]"},
+    {"text": "PASSWD=hunter run", "shown": "PASSWD=[redacted] run"},
+    {"text": "pw=hunter", "shown": "pw=[redacted]"},
+    {"text": "a.example/?pw=hunter", "shown": "a.example/?pw=[redacted]"},
+    {"text": "npw=3 view=pw PWD=/home/me cd"},
+    {"text": "pwd"},
     {
       "text": "api_key = ghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1\nnext line",
       "shown": "api_key = [redacted]\nnext line"
