@@ -1,0 +1,42 @@
+{
+  "summary": "Jarvis itself: its version, model, voice, settings, limits, config files and which environment, live or sandbox, it runs in.",
+  "operations": {
+    "about_jarvis": {
+      "description": [
+        {
+          "$when": "!web",
+          "$say": "Your own facts: version, model, voice, wake word, boundaries, limits, files. Paths and settings come last, to give only if the owner asks."
+        },
+        {
+          "$when": "web",
+          "$say": "Your name, version and context window, as Diagnostics gives them."
+        }
+      ],
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "side_effect": false
+    },
+    "read_jarvis_file": {
+      "description": "Read one of your own config files, or one [section] of it.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string", "enum": "{files}"},
+          "section": {"type": "string", "maxLength": 60}
+        },
+        "required": ["file"],
+        "additionalProperties": false
+      },
+      "side_effect": false
+    },
+    "switch_profile": {
+      "description": "Switch Jarvis to its live or its sandbox profile, when the owner asks for it in any words. The sandbox has its own memory, settings and persona, where people heard in PC audio may use the web, memory and talking tools freely. Takes effect after this reply.",
+      "parameters": {
+        "type": "object",
+        "properties": {"profile": {"type": "string", "enum": ["live", "sandbox"]}},
+        "required": ["profile"],
+        "additionalProperties": false
+      },
+      "summary": "switch to {profile|the other}"
+    }
+  }
+}

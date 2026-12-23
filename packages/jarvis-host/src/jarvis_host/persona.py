@@ -190,50 +190,15 @@ class PersonaStore:
     def operation(self, *, spoken: bool = True) -> Operation:
         """Return `set_persona`."""
         codes = ", ".join(f"{code} {lang.name}" for code, lang in LANGUAGES.items())
-        lang_desc = (
-            f"The language to reply and speak in, only when the owner's words name it: {codes}; "
-            "empty for English. Leave it out to keep the current one. Another language: say you "
-            "can't speak it."
-            if spoken
-            else f"The spoken text-to-speech language, only when asked to switch to one of: "
-            f"{codes}; empty for English. Leave it out to keep the current one. For written "
-            "replies in any other language, just write in it (or note it in style)."
-        )
-        return Operation(
-            "set_persona",  # NAME, written out for the product-rule scan
-            "Change how you talk when the owner asks you to act, talk or sound like someone or "
-            "some way, or to speak another language, for now; it holds until they ask you to "
-            "stop. Pass only what changes; an empty style and an empty language go back to "
-            "your own.",
-            {
-                "type": "object",
-                "properties": {
-                    "style": {
-                        "type": "string",
-                        "maxLength": MAX_STYLE,
-                        "description": (
-                            "The style in a few words: who or what to sound like and how (their "
-                            "energy, slang, catchphrases), or empty to stop. Leave it out to keep "
-                            "the current one."
-                        ),
-                    },
-                    "language": {
-                        "type": "string",
-                        "enum": ["", *LANGUAGES],
-                        "description": lang_desc,
-                    },
-                },
-                "additionalProperties": False,
-            },
+        return Operation.of(
+            "set_persona",
             self._run,
-            # The style stays in the system prompt: an action like any other.
-            side_effect=True,
+            {"spoken": spoken, "codes": codes},
             spoken_summary=lambda args: (
                 "change how I talk"
                 if args.get("style") or args.get("language")
                 else "talk as usual"
             ),
-            contained=True,
         )
 
 

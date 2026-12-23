@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     agent, archive, change, control, doctor, forget, help, journal,
     line::{Asked, LINE, is_agent},
-    logs, memory, overview, profile, shown,
+    logs, memory, overview, profile, shown, spotify,
     status::{self, Settings},
     switch,
 };
@@ -132,6 +132,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "unload"
             | "doctor"
             | "profile"
+            | "spotify-login"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
     let is_right =
@@ -218,6 +219,11 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
         "forget" if asked.has("--everything") => forget::answer(place),
         "doctor" => doctor::answer(asked, agent, place.clone()),
         "memory" => memory::answer(asked, agent, place),
+        "spotify-login" => {
+            let settings = status::settings(place)?;
+            let answer = spotify::answer(asked, &settings, place, python)?;
+            Some(noted(settings.notes, answer, agent))
+        }
         "status" => {
             let settings = status::settings(place)?;
             let (said, code) = status::answer(asked, agent, &settings, place)?;

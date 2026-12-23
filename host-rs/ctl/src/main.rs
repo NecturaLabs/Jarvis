@@ -18,6 +18,7 @@ mod performance;
 mod private;
 mod profile;
 mod shown;
+mod spotify;
 mod status;
 mod switch;
 mod wrap;

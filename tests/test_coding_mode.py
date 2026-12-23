@@ -1186,8 +1186,8 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     def pages(**_kw: object) -> PageReader:
         return PageReader(client)
 
-    monkeypatch.setattr("jarvis_host.app.Searxng", search)
-    monkeypatch.setattr("jarvis_host.app.PageReader", pages)
+    monkeypatch.setattr("jarvis_host.web.online.Searxng", search)
+    monkeypatch.setattr("jarvis_host.web.online.PageReader", pages)
 
     # The stand-ins above are for Python's clients.
     config = installed.model_copy(update={"tools": ToolsConfig(web="python")})

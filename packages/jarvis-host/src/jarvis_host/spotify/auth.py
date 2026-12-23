@@ -51,7 +51,8 @@ _EXPIRY_MARGIN_S = LIMITS["expiry_margin_s"]
 _TOKEN_S = LIMITS["token_s"]
 GRANT_LIFETIME_DAYS = LIMITS["login_days"]
 _DAY_S = 86400.0
-_CALLBACK_IDLE_S = 5
+_SIGN_IN_S: Final = LIMITS["sign_in_s"]
+_CALLBACK_IDLE_S: Final = LIMITS["sign_in_idle_s"]
 _SERVER_ERROR = 500
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
 
@@ -128,22 +129,20 @@ def _handler(result: _Callback, done: threading.Event) -> type[BaseHTTPRequestHa
             params = urllib.parse.parse_qs(parsed.query)
             heard = params.get("state", [""])[0]
             if not secrets.compare_digest(heard.encode(), result.state.encode()) or done.is_set():
-                self._reply(HTTPStatus.BAD_REQUEST, "Login failed.")
+                self._reply(HTTPStatus.BAD_REQUEST, say("sign_in", "page_failed"))
                 return
             if "error" in params:
                 code = _error_code(params["error"][0]) or "unknown"
-                result.error = f"Spotify refused: {code}"
+                result.error = say("sign_in", "refused", code=code)
             elif "code" in params and params["code"][0]:
                 result.code = params["code"][0]
             else:
-                self._reply(HTTPStatus.BAD_REQUEST, "Login failed.")
+                self._reply(HTTPStatus.BAD_REQUEST, say("sign_in", "page_failed"))
                 return
             if result.code is not None:
-                self._reply(
-                    HTTPStatus.OK, "Jarvis is connected to Spotify. You can close this tab."
-                )
+                self._reply(HTTPStatus.OK, say("sign_in", "page_done"))
             else:
-                self._reply(HTTPStatus.BAD_REQUEST, "Login failed.")
+                self._reply(HTTPStatus.BAD_REQUEST, say("sign_in", "page_failed"))
             done.set()
 
         @override
@@ -169,7 +168,7 @@ def login(  # ruff: ignore[too-many-parameters] - `http` and `clock` are test se
     port: int,
     token_path: Path,
     show_url: Callable[[str], None],
-    timeout_s: float = 900.0,
+    timeout_s: float = _SIGN_IN_S,
     *,
     http: httpx.Client | None = None,
     clock: Callable[[], float] = time.time,
@@ -193,8 +192,8 @@ def login(  # ruff: ignore[too-many-parameters] - `http` and `clock` are test se
     try:
         server = _Server(("127.0.0.1", port), _handler(result, done))
     except OSError as exc:
-        why = "is already in use" if exc.errno == errno.EADDRINUSE else f"can't be used ({exc})"
-        msg = f"the login's callback port {port} {why}; free it or change `spotify.redirect_port`"
+        name = "port_used" if exc.errno == errno.EADDRINUSE else "port_unusable"
+        msg = say("sign_in", name, port=port, why=exc)
         raise SpotifyAuthError(msg) from exc
     thread = threading.Thread(
         target=server.serve_forever,
@@ -206,7 +205,7 @@ def login(  # ruff: ignore[too-many-parameters] - `http` and `clock` are test se
     try:
         show_url(authorize_url(client_id, port, challenge, state, asked))
         if not done.wait(timeout_s):
-            msg = "the login was not finished in time"
+            msg = say("sign_in", "late")
             raise SpotifyAuthError(msg)
     finally:
         server.shutdown()

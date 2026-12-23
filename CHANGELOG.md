@@ -97,7 +97,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
-  restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
+  restart, with the pictures' names and what the memory held on it. A stop that arrives before its message now holds
+  over a restart, too. Queued messages and words you add to a
   request outlast a crash of the program, and a request that a restart cut goes on before a new message does. When one of the two servers
   hangs, a request that needs it ends after half a minute and your next message can go out. The
   Python server still makes the replies. It answers the rest, and everything without the program or with
@@ -309,6 +310,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
+  is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
+  its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
+  of a second longer. It needs `bwrap` (the `bubblewrap` package)
+  ([ADR 0087](docs/adr/0087-a-small-process-reads-pages.md)).
 - What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
   secret in quotes is left out to its last word, and so is all under a heading such as `[credentials]`, a value on the
   line after its key, and what is called `pass`, `cookie` or `password2`. A folder in the place of such a file is said
@@ -400,6 +406,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   minute what a switch killed before that left behind. Ctrl+C while the model loads ends only the waiting.
 - `jarvisctl model` and `jarvisctl profile` are answered by the Rust program, also when they switch, with the same words,
   exit codes and `--agent` line.
+- `jarvisctl spotify-login` is answered by the Rust program too, with the same words, exit codes and permissions. The page in
+  the browser says that Jarvis is connected only once the login is saved, and a login that cannot be saved is told as such.
+  Only a browser that runs as the same user of the PC can bring the login back.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.

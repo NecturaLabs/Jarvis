@@ -155,17 +155,8 @@ class OutputRecorder:
 
     def operation(self) -> Operation:
         """Return the recording control for the running voice service."""
-        return Operation(
-            "voice_record",  # NAME, written out for the product-rule scan
-            "Record Jarvis's own spoken and sung audio, only when the owner asks to record, save "
-            "or keep it. Never start it because a song or a sound is about to play: singing or "
-            "speaking is not a request to record. Stop saves it as a private WAV file.",
-            {
-                "type": "object",
-                "properties": {"action": {"type": "string", "enum": ["start", "stop"]}},
-                "required": ["action"],
-                "additionalProperties": False,
-            },
+        return Operation.of(
+            "voice_record",
             self._run,
             prepare=_owner_only,
             spoken_summary=lambda args: (

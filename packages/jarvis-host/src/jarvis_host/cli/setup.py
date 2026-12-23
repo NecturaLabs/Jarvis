@@ -25,7 +25,8 @@ from jarvis_host.cli.common import load_config, pinned_bytes
 from jarvis_host.cli.units import SYSTEMCTL_S, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, said
-from jarvis_host.spotify.auth import SpotifyAuthError, login, redirect_uri, scopes
+from jarvis_host.spotify.auth import login, redirect_uri, scopes
+from jarvis_host.spotify.errors import SpotifyAuthError, say
 
 if TYPE_CHECKING:
     import argparse
@@ -533,15 +534,12 @@ def cmd_spotify_login(args: argparse.Namespace) -> int:
     """Run the PKCE login and store the tokens."""
     cfg = load_config()
     if not cfg.spotify.client_id:
-        print(
-            "jarvis: set the client ID first: jarvisctl setup --spotify-client-id <id>",
-            file=sys.stderr,
-        )
+        print(f"jarvis: {say('sign_in', 'no_client_id')}", file=sys.stderr)
         return 2
 
     def show(url: str) -> None:
-        print(f"Redirect URI your app must list: {redirect_uri(cfg.spotify.redirect_port)}")
-        print(f"Open this link and allow access:\n\n{url}\n")
+        print(say("sign_in", "callback", callback=redirect_uri(cfg.spotify.redirect_port)))
+        print(say("sign_in", "open", page=url))
         if not args.no_browser and shutil.which("xdg-open"):
             subprocess.Popen(
                 ["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -556,7 +554,7 @@ def cmd_spotify_login(args: argparse.Namespace) -> int:
             asked=scopes(playlist_changes=cfg.spotify.playlist_changes),
         )
     except (SpotifyAuthError, OSError) as exc:
-        print(f"jarvis: Spotify login failed: {exc}", file=sys.stderr)
+        print(f"jarvis: {say('sign_in', 'failed', why=exc)}", file=sys.stderr)
         return 1
-    print("Spotify connected.")
+    print(say("sign_in", "done"))
     return 0

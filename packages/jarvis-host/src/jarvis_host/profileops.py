@@ -76,18 +76,8 @@ def _serious(args: dict[str, Any]) -> str:
 
 def operation(tools: ToolsConfig | None = None) -> Operation:
     """Return `switch_profile`, made by the side that `[tools] switching` names."""
-    return Operation(
-        "switch_profile",  # NAME, written out for the product-rule scan
-        "Switch Jarvis to its live or its sandbox profile, when the owner asks for it in any "
-        "words. The sandbox has its own memory, settings and persona, where people heard in PC "
-        "audio may use the web, memory and talking tools freely. Takes effect after this reply.",
-        {
-            "type": "object",
-            "properties": {"profile": {"type": "string", "enum": list(paths.PROFILES)}},
-            "required": ["profile"],
-            "additionalProperties": False,
-        },
+    return Operation.of(
+        "switch_profile",
         functools.partial(_switch, tools=tools),
         serious=_serious,
-        spoken_summary=lambda args: f"switch to {args.get('profile', 'the other')}",
     )

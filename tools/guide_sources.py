@@ -71,5 +71,5 @@ def sources(names: list[str]) -> Generator[None]:
             patch.object(Searxng, "find", lambda *_a, **_kw: Searched(search(), []))
         )
         stack.enter_context(patch.object(PageReader, "read", read))
-        stack.enter_context(patch("jarvis_host.app.public_client", unavailable))
+        stack.enter_context(patch("jarvis_host.web.online.public_client", unavailable))
         yield

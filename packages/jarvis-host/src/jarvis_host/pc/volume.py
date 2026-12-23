@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import contract
+from jarvis import contract, operationdata
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -23,8 +23,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 SINK = "@DEFAULT_AUDIO_SINK@"  # wpctl's name for the default output, whichever device it is
-MAX_PERCENT = 100  # never above full: wpctl allows more, and that distorts
-MAX_DELTA = MAX_PERCENT  # a step as large as the whole range, so any asked step reaches an end
+MAX_PERCENT = operationdata.limit(
+    "pc_volume", "percent", "maximum"
+)  # never above full: wpctl allows more, and that distorts
 _VOLUME = re.compile(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)(\s*\[MUTED\])?")
 _SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["volume"]
 _WAYS = ("percent", "delta", "mute")
@@ -133,25 +134,9 @@ class VolumeOps:
     def operations(self) -> list[Operation]:
         """Return `pc_volume`."""
         return [
-            Operation(
+            Operation.of(
                 "pc_volume",
-                "The PC's own output volume, not Spotify's: everything it plays (games, videos, "
-                "calls, Spotify). No argument reads it; percent sets it; delta turns it up "
-                "(positive) or down; mute true or false. When the owner names Spotify, or "
-                "Spotify plays and they mean the music, use Spotify's own volume instead "
-                "(spotify_change_volume, or spotify_set_volume for a level), unless they name "
-                "the PC, a game or a video.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "percent": {"type": "integer", "minimum": 0, "maximum": MAX_PERCENT},
-                        "delta": {"type": "integer", "minimum": -MAX_DELTA, "maximum": MAX_DELTA},
-                        "mute": {"type": "boolean"},
-                    },
-                    "additionalProperties": False,
-                },
                 self.run,
-                clamped=frozenset({"delta", "percent"}),
                 spoken_summary=self.summary,
                 prepare=self.prepare,
             )

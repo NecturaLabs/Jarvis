@@ -42,13 +42,12 @@ from jarvis.web.page import NoTextError, PageError, PageReader
 from jarvis.web.page import Page as PageRead
 from jarvis_host import app as app_module
 from jarvis_host.app import PAGE_HEADROOM, no_action_operation, web_operations
-from jarvis_host.web import forecast
+from jarvis_host.web import forecast, online
 from jarvis_host.web import ops as web_ops
 from jarvis_host.web.arctic import ArcticShift, RedditBusyError
 from jarvis_host.web.forecast import utc_offset
 from jarvis_host.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
 from jarvis_host.web.ops import (
-    MAX_RESULTS,
     NO_HOME,
     PAGE_KEPT_S,
     REMEMBERED,
@@ -351,7 +350,7 @@ def test_bad_arguments_are_refused_before_running(name: str, args: dict[str, Any
     assert net.seen == []
 
 
-@pytest.mark.parametrize(("count", "used"), [(0, 1), (9, MAX_RESULTS)])
+@pytest.mark.parametrize(("count", "used"), [(0, 1), (9, 8)])
 def test_a_result_count_out_of_range_runs_at_its_end(count: int, used: int) -> None:
     op = _op(_ops(Net()), "web_search")
 
@@ -2452,9 +2451,9 @@ def _wired(
     def reddit(**_kw: object) -> ArcticShift:
         return ArcticShift(client)
 
-    monkeypatch.setattr(app_module, "Searxng", search)
-    monkeypatch.setattr(app_module, "PageReader", pages)
-    monkeypatch.setattr(app_module, "ArcticShift", reddit)
+    monkeypatch.setattr(online, "Searxng", search)
+    monkeypatch.setattr(online, "PageReader", pages)
+    monkeypatch.setattr(online, "ArcticShift", reddit)
     config = Config(tools=ToolsConfig(web="python"))  # whose clients these stand for
     return app_module.channel_registry(
         config, [], app_module.channel_limits(config, channel), channel, off=off

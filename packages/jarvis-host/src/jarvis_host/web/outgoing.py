@@ -324,8 +324,6 @@ def check_place(place: str) -> None:
 
 # --- addresses ------------------------------------------------------------------------------
 
-# Said to the model where it is told how to read a page, and no check.
-NO_DETAILS = "Never write the {person}'s details into an address."
 # Characters of the longest address that is remembered as given.
 MAX_ADDRESS: Final[int] = _RULES["given"]["characters"]
 _GIVEN: Final[int] = _RULES["given"]["kept"]  # addresses remembered as given, the newest
