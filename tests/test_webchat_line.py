@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 TITLE_TOKENS = 40
 CHAT = "c" * 32
@@ -125,7 +125,7 @@ def line(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[_Line]:
     rust = request.param == "rust"
     with serving(tmp_path / "state", rust=rust, model=model) as side:
         worker = _Worker(Workspaces(tmp_path / "files"))
-        side.site.chat.sandbox = cast("Sandbox", worker)
+        side.site.chat.sandbox = cast("EngineSandbox", worker)
         side.site.terms().accept(side.kept["owner profile"], TERMS_VERSION)
         line = _Line(side, model.asked, worker)
         yield line

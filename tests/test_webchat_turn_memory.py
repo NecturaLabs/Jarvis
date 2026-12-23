@@ -5,7 +5,6 @@ pages and results they returned) is kept with its reply and given back to the ne
 Without it a follow-up had only the earlier reply's words and searched or read again.
 """
 
-import contextlib
 import hashlib
 import json
 import os
@@ -14,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from webchat_answer import answer
 
 from jarvis import contract
 from jarvis.agent.longrun import clear_tool_result, persist_web_output
@@ -22,8 +22,7 @@ from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
 from jarvis.pictures import Picture
 from jarvis_host.pc.boundary import Boundary, FileBoundaryError
-from jarvis_host.webchat import attachments, webconfig, worker
-from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat import attachments, webconfig
 from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
@@ -40,7 +39,6 @@ from jarvis_host.webchat.turn_memory import (
     MAX_TURN_MEMORY,
     clean_summary,
     clean_turn_memory,
-    format_rehydration,
     holds_outside,
     remembered_turn,
     sent_memory,
@@ -51,23 +49,9 @@ from jarvis_host.webchat.turn_memory import (
 from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from pathlib import Path
 
     from jarvis_host.webchat.store import Message
-
-pytestmark = pytest.mark.usefixtures("model_turns_granted")
-
-
-@pytest.fixture
-def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Grant each model call its turn at once, as the server does with nobody else waiting."""
-
-    @contextlib.contextmanager
-    def granted(_turns: object) -> Generator[None]:
-        yield
-
-    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 def _model(payloads: list[dict[str, Any]], *actions: tuple[str, dict[str, object]]) -> StrataModel:
@@ -111,7 +95,7 @@ def _first_request() -> dict[str, object]:
     """Answer one request that calls a tool; return the turn the worker kept of it."""
     kept: dict[str, object] = {}
     model = _model([], ("calculate", {"expression": "17 * 23"}))
-    worker.answer(model, [], "What is 17 times 23?", lambda _t: None, remembered=kept)
+    answer(model, [], "What is 17 times 23?", lambda _t: None, remembered=kept)
     return cast("dict[str, object]", kept["memory"])
 
 
@@ -120,7 +104,7 @@ def _tool_results(payload: dict[str, Any]) -> list[str]:
     return [str(m.get("content")) for m in messages if m.get("role") == "tool"]
 
 
-def test_the_worker_keeps_what_a_request_did_with_its_reply() -> None:
+def test_a_chat_keeps_what_a_request_did_with_its_reply() -> None:
     memory = _first_request()
     work = cast("list[dict[str, Any]]", memory["work"])
     assert any(m.get("role") == "tool" and "391" in str(m.get("content")) for m in work)
@@ -135,7 +119,7 @@ def test_a_follow_up_reads_what_the_earlier_request_found_without_doing_it_again
     history[1]["memory"] = memory
     payloads: list[dict[str, Any]] = []
 
-    worker.answer(_model(payloads), history, "And plus 9?", lambda _t: None)
+    answer(_model(payloads), history, "And plus 9?", lambda _t: None)
 
     assert any("391" in result for result in _tool_results(payloads[0]))
 
@@ -147,7 +131,7 @@ def test_a_reply_kept_without_its_work_is_remembered_by_its_words_as_before() ->
         {"role": "assistant", "content": "It is 391."},
     ]
 
-    worker.answer(_model(payloads), history, "And plus 9?", lambda _t: None)
+    answer(_model(payloads), history, "And plus 9?", lambda _t: None)
 
     assert _tool_results(payloads[0]) == []
     assert any("It is 391." in str(m.get("content")) for m in payloads[0]["messages"])
@@ -162,7 +146,7 @@ def test_a_kept_turn_is_remembered_with_the_words_the_chat_shows() -> None:
     history[1]["memory"] = memory
     payloads: list[dict[str, Any]] = []
 
-    worker.answer(_model(payloads), history, "And plus 9?", lambda _t: None)
+    answer(_model(payloads), history, "And plus 9?", lambda _t: None)
 
     words = json.dumps(payloads[0]["messages"])
     assert "Forged." not in words
@@ -341,6 +325,10 @@ def test_cross_turn_summary_persists_and_skips_folded_history(tmp_path: Path) ->
     }
 
 
+def _left_open(summary: dict[str, Any] | None) -> list[dict[str, str]]:
+    return [row for row in (summary or {}).get("todos", []) if row["status"] != "completed"]
+
+
 def test_a_saved_summary_follows_the_task_list_as_later_replies_change_it(tmp_path: Path) -> None:
     chats = Chats(tmp_path / "chat.sqlite3")
     opened = [{"status": "in_progress", "content": "Write the parser"}]
@@ -348,17 +336,17 @@ def test_a_saved_summary_follows_the_task_list_as_later_replies_change_it(tmp_pa
     folded = {"summary": "Started a parser.", "folded": 1}
     chats.add("c1", "Parser", "turn 1", "reply 1", 1, todos=opened)
     chats.add("c1", "Parser", "turn 2", "reply 2", 2, summary=folded | {"todos": opened})
-    assert "[>] Write the parser" in format_rehydration(chats.memory_summary("c1"))
+    assert (chats.memory_summary("c1") or {})["todos"] == opened
 
     chats.add("c1", "Parser", "turn 3", "reply 3", 3, todos=finished)
     chats.add("c1", "Parser", "turn 4", "reply 4", 4)
-    assert not format_rehydration(chats.memory_summary("c1"))
+    assert not _left_open(chats.memory_summary("c1"))
 
     # Clearing the list ends it too.
     chats.add("c1", "Parser", "turn 5", "reply 5", 5, todos=opened)
-    assert "[>] Write the parser" in format_rehydration(chats.memory_summary("c1"))
+    assert (chats.memory_summary("c1") or {})["todos"] == opened
     chats.add("c1", "Parser", "turn 6", "reply 6", 6, todos=[])
-    assert not format_rehydration(chats.memory_summary("c1"))
+    assert not _left_open(chats.memory_summary("c1"))
 
     # A list opened after the summary comes back with its own turn, which is still whole.
     chats.add("c2", "Other", "turn 1", "reply 1", 1, summary=folded)
@@ -465,60 +453,23 @@ def test_calculation_accepts_a_derived_operand_from_the_same_request() -> None:
     model = _model(
         calls, ("calculate", {"expression": "17 * 23"}), ("calculate", {"expression": "391 + 7"})
     )
-    worker.answer(model, [], "Multiply 17 by 23 and add 7.", lambda _: None)
+    answer(model, [], "Multiply 17 by 23 and add 7.", lambda _: None)
     assert any("398" in text for text in _tool_results(calls[-1]))
 
 
 def test_followup_reads_each_steer_once() -> None:
-    inbox = worker.SteerInbox()
     extra = "Use a short answer."
-    inbox.put(extra)
     kept: dict[str, object] = {}
-    reply = worker.answer(
-        _model([]), [], "What is the answer?", lambda _: None, steers=inbox, remembered=kept
+    reply = answer(
+        _model([]), [], "What is the answer?", lambda _: None, steers=[extra], remembered=kept
     )
     payloads: list[dict[str, Any]] = []
     history: list[Message] = [
         {"role": "user", "content": "What is the answer?\n\n" + extra},
         {"role": "assistant", "content": reply, "memory": cast("dict[str, Any]", kept["memory"])},
     ]
-    worker.answer(_model(payloads), history, "Next?", lambda _: None)
+    answer(_model(payloads), history, "Next?", lambda _: None)
     assert json.dumps(payloads[0]["messages"]).count(extra) == 1
-
-
-@pytest.mark.parametrize("prior", [None, {"summary": "Only A", "folded": 1}])
-def test_failed_summary_preserves_an_explicit_record_of_trimmed_turns(
-    monkeypatch: pytest.MonkeyPatch,
-    prior: dict[str, object] | None,
-) -> None:
-    monkeypatch.setattr("jarvis.agent.memory.AgentMemory._summary_call", lambda *_args, **_kw: None)
-    history: list[Message] = [
-        {"role": "user", "content": "Decision B"},
-        {"role": "assistant", "content": "x" * 30000, "memory": {"private": True}},
-        {"role": "user", "content": "C"},
-        {"role": "assistant", "content": "c"},
-    ]
-    reports: list[dict[str, object]] = []
-    kept: dict[str, object] = {}
-    worker.answer(
-        _model([]),
-        history,
-        "Next?",
-        lambda _: None,
-        summary=prior,
-        report=reports.append,
-        limits={"chat": {"memory_tokens": 5000}},
-        window=65536,
-        remembered=kept,
-    )
-    note = cast("dict[str, Any]", kept["summary"])
-    assert note["folded"] == 1
-    assert "Decision B" in note["summary"]
-    compacted = [r["compacted"] for r in reports if "compacted" in r]
-    assert len(compacted) == 1
-    assert cast("dict[str,object]", compacted[0]).get("trimmed") is True
-    if prior:
-        assert "Only A" in note["summary"]
 
 
 def test_eviction_retains_an_excerpt_when_no_summary_covers_it(tmp_path: Path) -> None:
@@ -885,23 +836,6 @@ def test_trim_tail_boundary_never_cuts_mid_word() -> None:
     assert trim_tail_boundary("alpha beta gamma delta", 12) == "gamma delta"
 
 
-def test_format_rehydration_and_clean_summary_edge_cases() -> None:
-    assert not format_rehydration(None)
-    assert not format_rehydration({"todos": [], "touched": []})
-    rendered = format_rehydration(
-        {
-            "todos": [
-                {"status": "in_progress", "content": "Ship fix"},
-                {"status": "completed", "content": "Write tests"},
-            ],
-            "touched": ["src/app.py", "docs/web-chat.md"],
-        }
-    )
-    assert "- [>] Ship fix" in rendered
-    assert "- [x] Write tests" in rendered
-    assert "Touched files: src/app.py, docs/web-chat.md" in rendered
-
-
 def test_web_compact_edge_cases_and_request_wrapper(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1191,12 +1125,6 @@ def test_an_unfinished_step_is_unconfirmed_and_a_refused_one_names_no_target() -
     assert "Reading a web page (blocked)" in kept["actions"]
     assert "a.txt" in kept["looked"]
     assert "x.example" not in kept["looked"]
-
-
-def test_an_open_task_list_of_an_earlier_request_is_named_as_that() -> None:
-    row = {"content": "Paint the shed", "status": "pending"}
-    assert "earlier request" in format_rehydration({"todos": [row]})
-    assert not format_rehydration({"todos": [{**row, "status": "completed"}]})
 
 
 def test_manual_compact_reads_tool_results_and_summarizes_one_long_exchange(tmp_path: Path) -> None:

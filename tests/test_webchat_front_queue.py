@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 CHAT = "c" * 32
 SAID = contract.TEXTS
@@ -29,7 +29,7 @@ SAID = contract.TEXTS
 @pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
 def server(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Served]:
     worker = Working(Workspaces(tmp_path / "files"))
-    sandbox = cast("Sandbox", worker)
+    sandbox = cast("EngineSandbox", worker)
     with serving(tmp_path / "state", rust=request.param == "rust", sandbox=sandbox) as side:
         yield Served(side, worker)
         worker.closing.set()

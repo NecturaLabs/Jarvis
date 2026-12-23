@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 pytestmark = needs_program  # both servers, in each order
 CHAT = "c" * 32
@@ -58,7 +58,7 @@ class _Changeover:
     def _serve(self, root: Path, number: int, before: Side | None) -> Served:
         worker = Working(Workspaces(self.folder / "files"))
         self.opened.callback(worker.closing.set)
-        sandbox = cast("Sandbox", worker)
+        sandbox = cast("EngineSandbox", worker)
         side = self.opened.enter_context(
             serving(root, rust=self.is_rust[number], before=before, sandbox=sandbox)
         )
@@ -204,7 +204,7 @@ def test_neither_side_waits_for_good_when_both_are_busy(tmp_path: Path, *, rust:
             return "Done."
 
     worker = _Busy(Workspaces(tmp_path / "files"))
-    with serving(tmp_path / "state", rust=rust, sandbox=cast("Sandbox", worker)) as side:
+    with serving(tmp_path / "state", rust=rust, sandbox=cast("EngineSandbox", worker)) as side:
         server = Served(side, worker)
 
         def talk(who: str) -> None:

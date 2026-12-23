@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 pytestmark = needs_program
 DAY = 86_400_000
@@ -319,7 +319,7 @@ class _Pair:
         self.servers = [Served(side, Working(Workspaces(files))) for side in chats]
         self.names: list[dict[str, str]] = [{}, {}]
         for server in self.servers:
-            server.side.site.chat.sandbox = cast("Sandbox", server.worker)
+            server.side.site.chat.sandbox = cast("EngineSandbox", server.worker)
 
     def ask(self, path: str, **body: object) -> None:
         for server in self.servers:

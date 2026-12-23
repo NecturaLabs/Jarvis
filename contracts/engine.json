@@ -3,7 +3,7 @@
     "hello": {
       "required": {
         "versions": [
-          1
+          2
         ]
       },
       "optional": {
@@ -264,7 +264,7 @@
   "from_engine": {
     "hello": {
       "required": {
-        "version": 1,
+        "version": 2,
         "engine": "0.1.0"
       },
       "optional": {}
@@ -292,7 +292,8 @@
           "High water at noon"
         ],
         "reviewed": false,
-        "automatic": false
+        "automatic": false,
+        "following": 0
       },
       "optional": {}
     },

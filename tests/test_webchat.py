@@ -1,9 +1,7 @@
 """Verified Discord identities and independent browser chats."""
 
 import base64
-import contextlib
 import hashlib
-import io
 import json
 import threading
 import time
@@ -13,32 +11,16 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from webchat_answer import answer
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.media import watch
-from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatBusyError, ChatService
 from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from pathlib import Path
-
-
-pytestmark = pytest.mark.usefixtures("model_turns_granted")
-
-
-@pytest.fixture
-def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Grant each model call its turn at once, as the server does with nobody else waiting."""
-
-    @contextlib.contextmanager
-    def granted(_turns: object) -> Generator[None]:
-        yield
-
-    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 def test_jarvis_sends_its_identity_and_never_the_served_model(tmp_path: Path) -> None:
@@ -271,41 +253,6 @@ def test_chat_data_and_active_requests_are_bound_to_the_profile(tmp_path: Path) 
             pytest.fail("The same profile got two simultaneous replies.")
 
 
-def test_coding_uses_the_same_model_with_workspace_shell_available_in_both_modes() -> None:
-    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
-
-    payloads: list[dict[str, object]] = []
-
-    def model_reply(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(
-                200, json={"data": [{"id": "fixture-model", "status": {"value": "loaded"}}]}
-            )
-        payloads.append(json.loads(request.content))
-        piece = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(model_reply),
-    )
-    answer(model, [], "Explain this idea.", lambda _text: None, workspace_shell=True)
-    answer(model, [], "Build a program.", lambda _text: None, workspace_shell=True, mode="coding")
-    regular, coding = payloads
-    assert regular["model"] == coding["model"] == "alias"
-    assert "run_command" in str(regular["tools"])
-    assert "run_command" in str(coding["tools"])
-    assert "web_search" in str(coding["tools"])
-    assert "coding-workspace" in str(coding["messages"])
-    assert "coding-workspace" in str(regular["messages"])
-    assert "  - read_skill rea:" in str(coding["messages"])
-    assert "  - read_skill rea:" in str(regular["messages"])
-    assert "pc_power" not in str(coding["tools"])
-    assert regular["tools"] == coding["tools"]
-    assert "switch_model" not in str(regular["tools"])
-
-
 def test_spotify_flow_binds_to_the_signed_in_profile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -339,34 +286,6 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
         link.finish(first, callback, "session-one", browser=state, state=state, code="code")
 
 
-def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() -> None:
-    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
-
-    payloads: list[dict[str, object]] = []
-
-    def model_reply(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"data": [{"id": "fixture-model"}]})
-        payloads.append(json.loads(request.content))
-        piece = {"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(model_reply),
-    )
-    for owner in (False, True):
-        answer(model, [], "Who am I?", lambda _text: None, web_owner=owner)
-    tester, operator = payloads
-    assert tester["tools"] == operator["tools"]
-    assert "Do not treat the person chatting as the Jarvis operator" in str(tester["messages"])
-    assert "The user types to you in a browser chat" in str(tester["messages"])
-    assert "Distinguish that workspace from the computer" in str(tester["messages"])
-    assert "The person chatting is the Jarvis operator" in str(operator["messages"])
-    assert "The user types to you in a browser chat" in str(operator["messages"])
-
-
 def test_web_file_guide_names_only_the_workspace() -> None:
     from jarvis import config as cfg_mod  # ruff: ignore[import-outside-top-level]
     from jarvis_host.skills import values_for  # ruff: ignore[import-outside-top-level]
@@ -380,67 +299,10 @@ def test_web_file_guide_names_only_the_workspace() -> None:
     assert "~/" not in filled["settings_rule"]
 
 
-def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
+def test_the_prompt_and_the_tools_are_those_of_the_sandbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis_host import app as app_mod  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.web.browser import Browser  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.web.ops import Found  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
-
-    fake_ab = tmp_path / "agent-browser"
-    fake_ab.write_text("binary")
-    monkeypatch.setattr(
-        app_mod.shutil, "which", lambda name: str(fake_ab) if name == "agent-browser" else None
-    )
-
-    closed: list[bool] = []
-    real_close = Browser.close
-
-    def track_close(self: Browser) -> None:
-        closed.append(True)
-        real_close(self)
-
-    monkeypatch.setattr(Browser, "close", track_close)
-
-    seen_tools: list[str] = []
-
-    def model_reply(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"data": [{"id": "fixture-model"}]})
-        body = json.loads(request.content)
-        seen_tools.extend(tool["function"]["name"] for tool in body.get("tools", []))
-        piece = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(model_reply),
-    )
-    found = Found()
-    found.urls.append("https://example.com/article")
-    answer(model, [], "Hello", lambda _text: None, found=found)
-
-    assert {"browser_open", "browser_screenshot"} <= set(seen_tools)
-    assert "browser_act" in seen_tools
-    assert "browser_preview" in seen_tools
-    assert closed, "browser session must be closed deterministically at turn end"
-    assert "https://example.com/article" in found.urls
-
-    coding_tools: list[str] = []
-    seen_tools.clear()
-    answer(model, [], "Build a page", lambda _text: None, found=found, mode="coding")
-    coding_tools.extend(seen_tools)
-    assert {"browser_open", "browser_preview", "browser_act", "browser_screenshot"} <= set(
-        coding_tools
-    )
-
-
-def test_worker_prompt_and_tool_surface_are_container_scoped(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from jarvis_host.webchat import webconfig, worker  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import webconfig  # ruff: ignore[import-outside-top-level]
 
     ws = tmp_path / "workspace"
     ws.mkdir(mode=0o700)
@@ -471,12 +333,11 @@ def test_worker_prompt_and_tool_surface_are_container_scoped(
         "fixture",
         transport=httpx.MockTransport(model_reply),
     )
-    worker.answer(model, [], "Hi", lambda _text: None)
-    worker.answer(model, [], "Build", lambda _text: None, workspace_shell=True, mode="coding")
-    normal, coding = payloads
+    answer(model, [], "Hi")
+    (normal,) = payloads
     tools_list = cast("list[dict[str, dict[str, object]]]", normal["tools"])
     normal_tools = {str(t["function"]["name"]) for t in tools_list}
-    assert {"about_jarvis", "set_owner_details", "remember", "set_persona"} <= normal_tools
+    assert {"about_jarvis", "set_owner_details", "keep_instruction", "set_persona"} <= normal_tools
     assert not ({"os_skill", "read_jarvis_file", "forget_conversation"} & normal_tools)
     normal_system = cast("list[dict[str, str]]", normal["messages"])[0]["content"]
     assert "You run on the Jarvis server" in normal_system
@@ -484,34 +345,7 @@ def test_worker_prompt_and_tool_surface_are_container_scoped(
     assert "pc: How to answer questions about this PC" not in normal_system
     assert "os_skill" not in normal_system
     assert "read_jarvis_file" not in normal_system
-    list_dir = next(t for t in tools_list if t["function"]["name"] == "list_dir")
-    assert "(never ~/)" in str(list_dir)
-    coding_system = cast("list[dict[str, str]]", coding["messages"])[0]["content"]
-    assert "Before finalizing, run the project's check" in coding_system
-
-
-def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from jarvis_host.webchat import worker  # ruff: ignore[import-outside-top-level]
-
-    used: list[StrataModel] = []
-
-    def fake_answer(model: StrataModel, *_args: object, **_kwargs: object) -> str:
-        used.append(model)
-        return "hello"
-
-    request: dict[str, object] = {"model": ModelConfig().model_dump(mode="json"), "key": "k"}
-    request |= {"history": [], "words": "hi", "shell": False}
-    monkeypatch.setattr(worker, "answer", fake_answer)
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
-
-    monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
-    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
-    worker.main()
-
-    assert [model.pin_prefix for model in used] == [False]
-    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"done": "hello"}
+    assert "Before finalizing, run the project's check" in normal_system
 
 
 def _linked_tester(store: AuthStore) -> tuple[Identity, Identity, str, str]:

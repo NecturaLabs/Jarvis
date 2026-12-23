@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 type Line = tuple[tuple[str, object], ...]
 SITE = "https://chat.example.test"
@@ -189,7 +189,7 @@ def serving(
     rust: bool,
     model: StrataModel | None = None,
     before: Side | None = None,
-    sandbox: Sandbox | None = None,
+    sandbox: EngineSandbox | None = None,
 ) -> Generator[Side]:
     """Run one server on accounts of its own, behind the Rust program or not.
 

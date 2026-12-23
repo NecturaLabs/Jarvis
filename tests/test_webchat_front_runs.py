@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 FOLLOW = "/api/run/follow"
 REQUEST = "a" * 32
@@ -116,7 +116,7 @@ class _Running:
 @pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
 def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
     worker = _Worker(Workspaces(tmp_path / "files"))
-    sandbox = cast("Sandbox", worker)
+    sandbox = cast("EngineSandbox", worker)
     with serving(tmp_path / "state", rust=request.param == "rust", sandbox=sandbox) as server:
         yield server
         worker.ends.set()

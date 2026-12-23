@@ -28,7 +28,7 @@ from jarvis_host.webchat.store import Chats
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 PROFILE, CHAT, REQUEST = "a" * 32, "c" * 32, "e" * 32
 FILE = Path(__file__).parent.parent / "contracts" / "cases" / "turn.json"
@@ -71,7 +71,7 @@ class _Program:
         return work
 
     def engine(self, does: Callable[[SimpleNamespace], str]) -> None:
-        self.service.sandbox = cast("Sandbox", _Engine(does))
+        self.service.sandbox = cast("EngineSandbox", _Engine(does))
 
 
 class _Work:

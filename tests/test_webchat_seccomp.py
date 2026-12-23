@@ -2,25 +2,24 @@
 
 import errno
 import json
-import os
 import platform
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
-from typing import Self
 
 import pytest
 
-from jarvis.operations import OperationError, request_scope
-from jarvis_host.webchat import seccomp, shell
+from jarvis_host.webchat import seccomp
+from jarvis_host.webchat.engine_sandbox import prepared
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or platform.machine() != "x86_64", reason="an x86-64 Linux filter"
 )
 
 # Loads the filter given on stdin into this process, then makes each call and prints its errno.
-_PROBE = textwrap.dedent(
+PROBE = textwrap.dedent(
     """
     import ctypes, json, os, socket, subprocess, sys, threading
 
@@ -97,7 +96,7 @@ REFUSED = {
 
 def _probe(mode: str) -> dict[str, object]:
     done = subprocess.run(
-        [sys.executable, "-I", "-c", _PROBE, mode],
+        [sys.executable, "-I", "-c", PROBE, mode],
         input=seccomp.program(),
         capture_output=True,
         check=True,
@@ -145,71 +144,15 @@ def test_the_filter_refuses_to_build_for_another_architecture(
         seccomp.program()
 
 
-def test_every_command_runs_under_the_filter(monkeypatch: pytest.MonkeyPatch) -> None:
-    started: list[tuple[list[str], tuple[int, ...], bytes]] = []
-    close = os.close
-
-    class Done:
-        def __init__(self, argv: list[str], pass_fds: tuple[int, ...] = (), **_kw: object) -> None:
-            fd = int(argv[argv.index("--seccomp") + 1])
-            started.append((argv, pass_fds, os.pread(fd, 1 << 16, 0)))
-            self.stdout = None
-
-        def __enter__(self) -> Self:
-            return self
-
-        def __exit__(self, *_exc: object) -> None:
-            return None
-
-    monkeypatch.setattr(shell.os.path, "ismount", lambda _path: True)
-    monkeypatch.setattr(shell, "open_tmp", lambda _root: 99)
-    monkeypatch.setattr(shell.os, "close", lambda fd: None if fd == 99 else close(fd))
-    monkeypatch.setattr(shell.subprocess, "Popen", Done)
-    with request_scope(foreign=False, words="list my files"), pytest.raises(OperationError):
-        shell.operation().run({"command": "ls"})
-
-    ((argv, fds, program),) = started
-    bwrap = argv[argv.index(shell.BWRAP) : argv.index("/usr/bin/python3")]
-    assert int(bwrap[bwrap.index("--seccomp") + 1]) in fds
-    assert program == seccomp.program()
-
-
-def test_a_command_on_another_architecture_is_refused_in_words(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(seccomp.platform, "machine", lambda: "aarch64")
-    monkeypatch.setattr(shell.os.path, "ismount", lambda _path: True)
-    monkeypatch.setattr(shell, "open_tmp", lambda _root: 99)
-    close = os.close
-    monkeypatch.setattr(shell.os, "close", lambda fd: None if fd == 99 else close(fd))
-
-    with (
-        request_scope(foreign=False, words="list my files"),
-        pytest.raises(OperationError, match="x86-64"),
-    ):
-        shell.operation().run({"command": "ls"})
-
-
-@pytest.mark.local
-def test_a_real_command_is_refused_io_uring_and_still_runs_python_and_node(
+def test_no_command_runs_on_another_architecture(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    if not Path(shell.BWRAP).is_file():
-        pytest.skip("bwrap is not installed")
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    (workspace / "probe.py").write_text(_PROBE, encoding="utf-8")
-    monkeypatch.setattr(shell, "WORKSPACE", str(workspace))
-    monkeypatch.setattr(shell.os.path, "ismount", lambda _p: True)
-    node = " && node -e 'console.log(6 * 7)'" if Path("/usr/bin/node").is_file() else ""
+    monkeypatch.setattr(seccomp.platform, "machine", lambda: "aarch64")
+    (tmp_path / "profile").mkdir()
+    (tmp_path / "workspace").mkdir()
 
-    with request_scope(foreign=False, words="run the probe"):
-        result = shell.operation().run({"command": f"python3 -I probe.py plain < /dev/null{node}"})
-
-    assert result.ok, result.text
-    seen = json.loads(result.text.splitlines()[1])
-    assert {name: seen[name] for name in REFUSED} == REFUSED
-    assert seen["thread"] is True
-    assert seen["child"] == 0
-    if node:
-        assert result.text.rstrip().endswith("42")
+    with (
+        pytest.raises(WorkspaceError),
+        prepared(Path("/usr/bin/true"), tmp_path / "profile", tmp_path / "workspace"),
+    ):
+        pytest.fail("prepared a sandbox without the filter")

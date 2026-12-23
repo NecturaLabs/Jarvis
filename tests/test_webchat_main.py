@@ -14,12 +14,15 @@ import pytest
 
 from jarvis import config
 from jarvis.config import AudioConfig, Config
-from jarvis_host import services
+from jarvis.model import ModelError
+from jarvis.pictures import Picture
+from jarvis_host import hostprogram, services
+from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import sandbox
+from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.auth import AuthStore, Identity
 from jarvis_host.webchat.usage import Spent, UsageStore
-from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -53,26 +56,74 @@ def test_a_stop_signal_drains_the_runs_and_then_stops_the_server() -> None:
         signal.signal(signal.SIGTERM, before)
 
 
-def test_going_back_leaves_the_engine_only_what_it_had_begun(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_the_server_starts_without_a_usable_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = cast("Any", SimpleNamespace(profiles_of=lambda _account: ["p2"]))
-    worker = sandbox.Sandbox(cast("Any", None))
-    cut: dict[str, object] = {"version": ENGINE_CHECKPOINT}
+    named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"))
+    setup = sandbox.Sandbox(cast("Any", None))
+    answers = entry.with_engine(setup, named, config.ToolsConfig())
+    assert answers.setup is setup
+    assert not answers.usable()
+    assert "Jarvis Web answers nobody: there is no program at the set path." in caplog.text
+    assert str(tmp_path) not in caplog.text
+    monkeypatch.setattr("jarvis_host.enginelink.problem", lambda _path: "")
+    (tmp_path / "jarvis-engine").write_text("a build that fits")
+    assert answers.usable()  # without a new start
 
-    def chosen(**settings: Any) -> Any:  # ruff: ignore[any-type] - settings, and what they choose
-        named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"), **settings)
-        return entry.with_engine(worker, named, store, config.ToolsConfig())
 
-    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "")
-    back = chosen(engine="python")
-    assert back.takes("p1", None, cut)
-    assert not back.takes("p1", None, None)
-    assert chosen(engine="python", engine_accounts=["ada"]).takes("p2", None, None)
-    assert chosen().takes("p1", None, None)
-    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "it is missing")
-    assert chosen(engine="python") is worker
-    assert chosen() is worker
+def _build(path: Path, said: str, mode: int = 0o755) -> None:
+    path.write_text(f"#!/bin/sh\necho {said}\n", encoding="utf-8")
+    path.chmod(mode)
+
+
+@pytest.mark.parametrize(
+    ("said", "mode", "current", "why"),
+    [
+        (f"{NAME} 0.1.0 protocol 0", 0o755, True, "built from another version of Jarvis"),
+        (f"{NAME} 0.1.0 protocol {PROTOCOL}", 0o644, True, "does not run"),
+        (f"{NAME} 0.1.0 protocol {PROTOCOL}", 0o755, False, "built from other sources than its"),
+    ],
+    ids=["protocol", "runs", "sources"],
+)
+def test_an_engine_refused_at_the_start_answers_nobody_until_one_fits(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    said: str,
+    mode: int,
+    *,
+    current: bool,
+    why: str,
+) -> None:
+    program, moved_on = tmp_path / "at" / NAME, [not current]
+    program.parent.mkdir()
+    monkeypatch.setattr(hostprogram, "checkouts_of", lambda _path: [tmp_path])
+    monkeypatch.setattr(hostprogram, "_is_current", lambda _said, _root: not moved_on[0])
+    _build(program, said, mode)
+    named = config.WebchatConfig(engine_program=str(program))
+    answers = entry.with_engine(sandbox.Sandbox(cast("Any", None)), named, config.ToolsConfig())
+    model = cast("Any", None)
+
+    def ask() -> str:
+        return answers.reply(
+            tmp_path, model, [], "When?", cancelled=lambda: False, draft=lambda _text: None,
+            pictures=[Picture("A tide", "image/png", b"", 1, 1)],
+        )  # fmt: skip
+
+    for _ in range(2):
+        with pytest.raises(ModelError, match="no usable engine"):
+            ask()
+    told = [r.getMessage() for r in caplog.records if "answers nobody" in r.getMessage()]
+    assert len(told) == 1
+    assert why in told[0]
+    # Whatever mends it counts at once, also what leaves the file's text and time as they are.
+    if mode == 0o644:
+        program.chmod(0o755)
+    elif not current:
+        moved_on[0] = False
+    else:
+        _build(program, f"{NAME} 0.1.0 protocol {PROTOCOL}")
+    assert ask() == UNREAD_PICTURES
 
 
 def test_a_start_takes_up_the_runs_the_last_stop_set_aside(tmp_path: Path) -> None:

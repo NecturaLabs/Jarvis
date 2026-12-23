@@ -471,7 +471,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::added;
+    use crate::agent::{added, notes};
 
     fn chat(turns: &[Value]) -> Conversation {
         let mut chat = Conversation::new(Path::new("."), "low", 0.);
@@ -487,6 +487,46 @@ mod tests {
         turns
             .map(|turn| turn["request"].as_str().unwrap())
             .collect()
+    }
+    #[test]
+    fn words_added_to_a_request_are_told_once_and_in_their_place() {
+        let adds = |text: &str| {
+            let mut steer: crate::Steer = text.to_owned().into();
+            steer.origin = crate::Origin::User;
+            steer
+        };
+        for (between, said, person) in [
+            ("\n", false, ""),
+            ("\n\n", false, ""),
+            ("\n", true, ""),
+            ("\n", true, "the owner"),
+        ] {
+            let message = |text: &str| {
+                let told = notes::named_note(&notes::joined(&adds(text), said), person);
+                json!({"role":"user","content":told})
+            };
+            let request = ["Paint it", "in blue", "and dry it"].join(between);
+            let mut one = turn(&request, "", false);
+            one["work"] = json!([
+                message("in blue"),
+                {"role":"assistant","content":"Yes."},
+                message("and dry it"),
+            ]);
+            let told = json!(chat(&[one]).messages(usize::MAX)).to_string();
+            for words in ["Paint it", "in blue", "and dry it"] {
+                assert_eq!(told.matches(words).count(), 1, "{said} {person} {told}");
+            }
+        }
+        // Words that only end like the added ones stay.
+        let mut other = turn("Paint it in blue", "", false);
+        other["work"] = json!([{"role":"user","content":notes::joined(&adds("in blue"), false)}]);
+        let told = chat(&[other]).messages(usize::MAX);
+        assert!(
+            told[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Paint it in blue\n")
+        );
     }
     fn seconds(n: u64) -> Duration {
         Duration::from_secs(n)

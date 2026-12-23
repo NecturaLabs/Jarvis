@@ -58,8 +58,6 @@ SUBPROCESS_FILES = {
     "jarvis_host/webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope "
     "and bwrap with only its profile mounted (ADR 0046), and `cat` in a scope that wants "
     "the speech process's unit while the server runs (ADR 0069)",
-    "jarvis_host/webchat/shell.py": "the browser profile's typed `run_command`, in a network "
-    "namespace with checked public proxy egress (ADR 0048)",
     "jarvis_host/webchat/usrview.py": "ldd over the allowed programs, to show browser chat's "
     "sandboxes only the libraries those load",
     "jarvis_host/webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's "
