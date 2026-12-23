@@ -59,7 +59,12 @@ from jarvis_host.webchat.taskcheck import site_complete
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.videos import TurnVideos
 from jarvis_host.webchat.web_state import clean_web_state
-from jarvis_host.webchat.webconfig import apply_limits, effort_limits, workspace_limits
+from jarvis_host.webchat.webconfig import (
+    apply_limits,
+    effort_limits,
+    served_window,
+    workspace_limits,
+)
 from jarvis_host.webchat.webfilter import Asks, Checks, Judge
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -285,7 +290,7 @@ class EngineSandbox:
         turn = run.events.web_turn
         budgets, starts_at = self.budgets(effort, look=bool(run.pictures))
         prior = turn.prior_summary if turn is not None else None
-        run.window = window or config.Config().strata.context
+        run.window = served_window(window) or config.Config().strata.context
         run.session, run.words, run.effort = session, words, effort
         run.lookups = Lookups.of(budgets, run.window)
         folded = prior.get("folded") if isinstance(prior, dict) else 0

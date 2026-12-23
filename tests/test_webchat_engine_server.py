@@ -1109,6 +1109,15 @@ def test_only_calls_the_model_made_are_shown(line: Line) -> None:
     assert line.stats["outcomes"] == {"ok": 1}
 
 
+@pytest.mark.parametrize(("served", "planned"), [(65536, 65536), (None, 49152), (10**9, 49152)])
+def test_a_request_plans_with_the_window_the_model_server_serves(
+    line: Line, served: int | None, planned: int
+) -> None:
+    line.ask(DONE, window=served)
+    (start,) = line.told("start")
+    assert start["window"] == planned
+
+
 @pytest.mark.parametrize("trimmed", [False, True])
 def test_the_page_is_told_when_the_oldest_exchanges_were_left_out(
     line: Line, *, trimmed: bool

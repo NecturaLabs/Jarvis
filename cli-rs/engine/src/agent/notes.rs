@@ -126,6 +126,16 @@ fn added(words: &str, said: bool) -> String {
     }
 }
 
+/// The words of a message that `added` made, whoever it says they are from.
+pub fn added_words(text: &str) -> Option<&str> {
+    if let Some(words) = text.strip_suffix(ADDED_AFTER) {
+        return words.strip_suffix("\n\n");
+    }
+    let (begin, end) = ADDED.split_once("The user")?;
+    let (person, words) = text.strip_prefix(begin)?.split_once(end)?;
+    (!person.contains(['(', ')', '\n'])).then(|| words.strip_prefix(' '))?
+}
+
 /// Comes before more words heard in what the computer plays.
 const HEARD_MORE: &str = TEXTS.at("request").at("heard_more").words();
 /// Words heard in what the computer plays, after whose they are.

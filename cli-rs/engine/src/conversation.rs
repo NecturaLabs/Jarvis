@@ -1,5 +1,5 @@
 //! What a chat holds and how the model reads it again. Where it is kept is the client's part.
-use crate::inert;
+use crate::{agent::notes, inert};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
@@ -336,13 +336,8 @@ impl Conversation {
                 raw
             };
             for user in work.iter().rev().filter(|v| v["role"] == "user") {
-                if let Some(rest) = user["content"]
-                    .as_str()
-                    .and_then(|s| prompt.strip_suffix(s))
-                    .and_then(|s| s.strip_suffix('\n'))
-                {
-                    prompt = rest;
-                }
+                let told = user["content"].as_str().unwrap_or_default();
+                prompt = without(prompt, notes::added_words(told).unwrap_or(told));
             }
             let mut items = vec![json!({"role":"user","content":prompt})];
             if let Some(note) = summary {
@@ -466,6 +461,15 @@ impl Conversation {
     }
 }
 
+/// A request without the words added to it last, which the work tells in their place. A web page
+/// keeps an empty line before them.
+fn without<'a>(request: &'a str, added: &str) -> &'a str {
+    let rest = request
+        .strip_suffix(added)
+        .and_then(|rest| rest.strip_suffix('\n'));
+    rest.map_or(request, |rest| rest.strip_suffix('\n').unwrap_or(rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,6 +488,46 @@ mod tests {
         turns
             .map(|turn| turn["request"].as_str().unwrap())
             .collect()
+    }
+    #[test]
+    fn words_added_to_a_request_are_told_once_and_in_their_place() {
+        let adds = |text: &str| {
+            let mut steer: crate::Steer = text.to_owned().into();
+            steer.origin = crate::Origin::User;
+            steer
+        };
+        for (between, said, person) in [
+            ("\n", false, ""),
+            ("\n\n", false, ""),
+            ("\n", true, ""),
+            ("\n", true, "the owner"),
+        ] {
+            let message = |text: &str| {
+                let told = notes::named_note(&notes::joined(&adds(text), said), person);
+                json!({"role":"user","content":told})
+            };
+            let request = ["Paint it", "in blue", "and dry it"].join(between);
+            let mut one = turn(&request, "", false);
+            one["work"] = json!([
+                message("in blue"),
+                {"role":"assistant","content":"Yes."},
+                message("and dry it"),
+            ]);
+            let told = json!(chat(&[one]).messages(usize::MAX)).to_string();
+            for words in ["Paint it", "in blue", "and dry it"] {
+                assert_eq!(told.matches(words).count(), 1, "{said} {person} {told}");
+            }
+        }
+        // Words that only end like the added ones stay.
+        let mut other = turn("Paint it in blue", "", false);
+        other["work"] = json!([{"role":"user","content":notes::joined(&adds("in blue"), false)}]);
+        let told = chat(&[other]).messages(usize::MAX);
+        assert!(
+            told[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Paint it in blue\n")
+        );
     }
     fn seconds(n: u64) -> Duration {
         Duration::from_secs(n)

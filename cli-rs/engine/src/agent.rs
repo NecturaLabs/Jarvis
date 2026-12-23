@@ -4,7 +4,7 @@ mod begin;
 mod checkpoint;
 mod dispatch;
 mod intent;
-mod notes;
+pub(crate) mod notes;
 mod prompt;
 mod receipts;
 mod record;

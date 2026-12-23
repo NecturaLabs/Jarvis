@@ -1295,6 +1295,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - A screenshot of a web page that has moved on to another site is named after the site it shows, not the one that was
   opened.
+- Words you add while Jarvis works are no longer told to the model twice in your next request, in Jarvis Web and in
+  the terminal.
+- Jarvis Web goes on with its own context window when the model server names one it cannot have. On the Rust engine
+  every request ended.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
 - A name in `files.deny` now also shuts a file whose name stores an accent apart from its letter, as some systems do.
 - Jarvis Web's instructions no longer name `browser_preview` when you have switched it off.
