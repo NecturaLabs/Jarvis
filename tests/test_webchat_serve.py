@@ -862,6 +862,14 @@ def _starting(site: Path, python: Path) -> Generator[tuple[subprocess.Popen[str]
         server.communicate()
 
 
+def _runs(pid: int) -> bool:
+    """Whether a process has not ended; one that nobody waited for yet has."""
+    try:
+        return bool(Path(f"/proc/{pid}/cmdline").read_bytes())
+    except OSError:
+        return False
+
+
 def _stands_in(tmp_path: Path, script: str) -> Path:
     """Make a program in the place of Python."""
     python = tmp_path / "python"
@@ -878,6 +886,7 @@ def test_a_stop_while_python_starts_is_a_good_end(site: Path, tmp_path: Path, wh
     with _starting(site, python) as (server, child):
         if who == "both":  # and the end of Python is seen first
             os.kill(child, signal.SIGTERM)
+            assert wait_until(lambda: not _runs(child), timeout_s=10)
         server.terminate()
         assert server.wait(20) == 0
         assert not Path(f"/proc/{child}/cmdline").exists()

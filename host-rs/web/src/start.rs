@@ -42,7 +42,7 @@ const LAST_AT_START: Duration = Duration::from_secs(5);
 /// systemd ends both after 90 s.
 const LONGEST_STOP: Duration = Duration::from_secs(45);
 /// A stop that reaches both programs may end the Python server before it is seen here.
-const MOMENT: Duration = Duration::from_millis(200);
+const MOMENT: Duration = Duration::from_secs(1);
 const NAME: &str = "program.jarvis-web";
 /// Whose a line is, and what wrote it: only the log files say so.
 const OF_FILES: [&str; 9] = [
